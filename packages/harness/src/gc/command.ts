@@ -23,15 +23,7 @@ import {
   type ValueParser,
   withDefault,
 } from "../../../../plugin/shared/vendor/optique.mjs";
-import type { KindName } from "./types.ts";
-
-const KINDS = [
-  "worktrees",
-  "tool-state",
-  "scratch",
-  "receipts",
-  "orca-terminals",
-] as const satisfies readonly KindName[];
+import { GC_KINDS } from "../shared/gc-declaration.ts";
 
 /** A day's receipts (`2026-10-31`) or one run's id, as `receiptPaths` names them. */
 export const RECEIPT_QUERY = /^(?:\d{4}-\d{2}-\d{2}|[\dTZ.-]+-\d+-[a-f\d-]+)$/;
@@ -73,7 +65,7 @@ const collection = object({
     }),
   ),
   kind: optional(
-    option("--kind", choice(KINDS, { metavar: "KIND" }), {
+    option("--kind", choice(GC_KINDS, { metavar: "KIND" }), {
       description: message`Only this kind of resource.`,
     }),
   ),

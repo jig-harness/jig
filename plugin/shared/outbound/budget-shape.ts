@@ -40,9 +40,13 @@ function validWindow(w: unknown): w is BudgetWindow {
     orNull(r.remaining, () => true) &&
     orNull(r.resetAt, nonNegative) &&
     (r.refillMs === undefined || orNull(r.refillMs, (n) => n > 0)) &&
-    [r.readAt, r.answeredAt, r.snapshotSentAt, r.answeredOrdinarilyAt].every(
-      optionalNonNegative,
-    ) &&
+    [
+      r.readAt,
+      r.answeredAt,
+      r.balanceSentAt,
+      r.snapshotSentAt,
+      r.answeredOrdinarilyAt,
+    ].every(optionalNonNegative) &&
     validPending(r.pending) &&
     validOverflow(r.overflow) &&
     (r.estimated === undefined || typeof r.estimated === "boolean")

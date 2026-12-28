@@ -12,18 +12,26 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnKilled,
+} from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   encodeIdentity,
   ownIdentity,
 } from "../../../../plugin/shared/liveness.ts";
 import { writeScratchOwner } from "../../../../packages/harness/src/shared/scratch-owner.ts";
+import { withoutRetired } from "../../../../packages/harness/src/shared/fixture-registry-index.ts";
 import {
   cachedFixtureEnclosure,
-  withoutRetired,
   nextFixtureRegistryPage,
   registerFixtureScope,
+  retireFixtureScope,
 } from "../../../../packages/harness/src/shared/test-fixture-registry.ts";
+import {
+  fixtureRegistryUsage,
+  retiredFixtureRoot,
+} from "../../../../packages/harness/src/shared/fixture-registry-index.ts";
 import { fixtureRetirement } from "../../../../packages/harness/src/gc/kinds/fixture-retirement.ts";
 import { scratchKind } from "../../../../packages/harness/src/gc/kinds/scratch.ts";
 import { runCollection } from "../../../../packages/harness/src/gc/runner.ts";
@@ -223,6 +231,100 @@ test("an unacknowledged launch keeps its registration", async () => {
   expect(readdirSync(f.store)).toHaveLength(1);
 });
 
+test("collection removes partial and empty retirement remainders only", async () => {
+  const f = fixture();
+  registerExited(f.store, [{ root: join(f.base, "gone-killed") }]);
+  const [name] = readdirSync(f.store);
+  const registry = join(f.store, name ?? "");
+  const scopeFile = readdirSync(registry).find((entry) =>
+    entry.startsWith("scope-"),
+  );
+  if (!scopeFile) throw new Error("expected a scope file");
+  // What a kill leaves at each point after the atomic isolation: contents
+  // partly removed, or every entry gone with only the folder left.
+  const retired = retiredFixtureRoot(f.store);
+  mkdirSync(retired);
+  const partialName = `${name}.00000000-0000-4000-8000-000000000001`;
+  const partial = join(retired, partialName);
+  renameSync(registry, partial);
+  rmSync(join(partial, "nodes"), { recursive: true });
+  const emptyName = `${name}.00000000-0000-4000-8000-000000000002`;
+  mkdirSync(join(retired, emptyName));
+  mkdirSync(join(retired, "unrelated"));
+  expect(fixtureRegistryUsage(f.store)).toMatchObject({
+    ok: true,
+    value: { count: 0 },
+  });
+  const report = await run(f, false);
+  expect(
+    report.receipt.resources.filter((line) =>
+      line.resource.startsWith("fixture-retired-remainder:"),
+    ),
+  ).toHaveLength(2);
+  expect(readdirSync(retired).sort()).toEqual([
+    partialName,
+    emptyName,
+    "unrelated",
+  ]);
+  const { receipt } = await run(f, true);
+  expect(
+    receipt.resources
+      .filter((line) => line.resource.startsWith("fixture-retired-remainder:"))
+      .map((line) => line.outcome),
+  ).toEqual(["collected", "collected"]);
+  expect(readdirSync(retired)).toEqual(["unrelated"]);
+  expect(readdirSync(f.store)).toEqual([]);
+});
+
+test("retirement removes the registration from the store before deleting its contents", async () => {
+  const f = fixture();
+  registerExited(f.store, [{ root: join(f.base, "gone-isolated") }]);
+  const [name] = readdirSync(f.store);
+  const { receipt } = await run(f, true);
+  expect(retiredIn(receipt.resources)).toEqual([name ?? ""]);
+  expect(readdirSync(f.store)).toEqual([]);
+  expect(readdirSync(retiredFixtureRoot(f.store))).toEqual([]);
+});
+
+test("retiring a scope keeps a registration that holds another scope, and isolates the last", () => {
+  const f = fixture();
+  const first = registerFixtureScope(join(f.base, "first"), undefined, f.store);
+  if (!first.ok) throw new Error(first.failure.reason);
+  const { registry } = first.value;
+  const second = registerFixtureScope(
+    join(f.base, "second"),
+    first.value,
+    f.store,
+  );
+  if (!second.ok) throw new Error(second.failure.reason);
+  expect(retireFixtureScope(join(f.base, "first"), registry)).toMatchObject({
+    ok: true,
+  });
+  expect(
+    readdirSync(registry).filter((entry) => entry.startsWith("scope-")),
+  ).toHaveLength(1);
+  expect(existsSync(join(registry, "nodes"))).toBe(true);
+  expect(retireFixtureScope(join(f.base, "second"), registry)).toMatchObject({
+    ok: true,
+  });
+  expect(readdirSync(f.store)).toEqual([]);
+  expect(readdirSync(retiredFixtureRoot(f.store))).toEqual([]);
+});
+
+test("a registration missing its node records is kept and reported", async () => {
+  const f = fixture();
+  registerExited(f.store, [{ root: join(f.base, "gone-unreadable") }]);
+  const [name] = readdirSync(f.store);
+  const registry = join(f.store, name ?? "");
+  rmSync(join(registry, "nodes"), { recursive: true });
+  const { receipt } = await run(f, true);
+  expect(retiredIn(receipt.resources)).toEqual([]);
+  expect(batchLines(receipt.resources)).toMatchObject([
+    { outcome: "unverified", details: { kept: [{ state: "unverified" }] } },
+  ]);
+  expect(readdirSync(f.store)).toEqual([name ?? ""]);
+});
+
 test("an opaque launch keeps its registration only while a scratch scope encloses its root", async () => {
   const f = fixture();
   const enclosing = join(f.base, "enclosing");
@@ -380,6 +482,33 @@ test("the enclosure index is reused across batches only while the store is uncha
   expect(cachedFixtureEnclosure(f.store, first)).not.toBe(first);
 });
 
+test("a store that changed is read again only where it changed", () => {
+  const f = fixture();
+  for (const name of ["a", "b", "c"])
+    registerExited(f.store, [{ root: join(f.base, name) }]);
+  const old = new Date(Date.now() - 3_600_000);
+  const folders = readdirSync(f.store).map((name) => join(f.store, name));
+  for (const folder of folders) utimesSync(folder, old, old);
+  const first = cachedFixtureEnclosure(f.store);
+  const [same = "", changed = "", removed = ""] = folders;
+  // Unreadable to a second read, with a change time that shows no change.
+  writeFileSync(join(same, "unexpected"), "");
+  utimesSync(same, old, old);
+  rmSync(removed, { recursive: true });
+  const node = readdirSync(join(changed, "nodes"))[0] ?? "";
+  const root = join(f.base, "later");
+  expect(
+    registerFixtureScope(root, { registry: changed, node }, f.store).ok,
+  ).toBe(true);
+  const next = cachedFixtureEnclosure(f.store, first).index;
+  expect(next.complete).toBe(true);
+  expect([...next.held.keys()].sort()).toEqual([same, changed].sort());
+  expect(next.roots.get(root)).toEqual(new Set([changed]));
+  // A folder that did change and cannot be read leaves the index incomplete.
+  writeFileSync(join(changed, "unexpected"), "");
+  expect(cachedFixtureEnclosure(f.store, first).index.complete).toBe(false);
+});
+
 test("the cached enclosure index survives the collector's own retirements", () => {
   const f = fixture();
   registerExited(f.store, [{ root: join(f.base, "a") }]);
@@ -396,3 +525,55 @@ test("the cached enclosure index survives the collector's own retirements", () =
   expect(next.index.held.has(join(f.store, gone ?? ""))).toBe(false);
   expect(next.index.held.size).toBe(1);
 });
+
+test.each([false, true])(
+  "a collector killed during registration deletion recovers on the next run (last scope: %s)",
+  async (lastScope) => {
+    const f = fixture();
+    const root = join(f.base, "scope-interrupted");
+    if (lastScope) mkdirSync(root);
+    registerExited(f.store, [{ root }]);
+    const [name] = readdirSync(f.store);
+    const registry = join(f.store, name ?? "");
+    const retired = retiredFixtureRoot(f.store);
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        "-e",
+        `
+        import { mock } from "bun:test";
+        import * as fs from "node:fs";
+        import { dirname, join } from "node:path";
+        const remove = fs.rmSync;
+        mock.module("node:fs", () => ({ ...fs, rmSync(path, options) {
+          if (path === ${JSON.stringify(registry)} || dirname(path) === ${JSON.stringify(retired)}) {
+            remove(join(path, "nodes"), { recursive: true });
+            process.kill(process.pid, "SIGKILL");
+          }
+          return remove(path, options);
+        } }));
+        const { runCollection } = await import(${JSON.stringify(import.meta.resolve("../../../../packages/harness/src/gc/runner.ts"))});
+        const { scratchKind } = await import(${JSON.stringify(import.meta.resolve("../../../../packages/harness/src/gc/kinds/scratch.ts"))});
+        const { base, store } = ${JSON.stringify(f)};
+        const kind = scratchKind(base, [join(base, "scope-")], "fixture declaration", 0, store);
+        await runCollection([kind], { collect: true, receiptRoot: join(base, "receipts") });
+      `,
+      ],
+      { timeout: 5000, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnKilled(child);
+    expect(child.signalCode).toBe("SIGKILL");
+    const { receipt } = await run(f, true);
+    expect(receipt.resources).toContainEqual(
+      expect.objectContaining({
+        resource: expect.stringMatching(/^fixture-retired-remainder:/),
+        outcome: "collected",
+      }),
+    );
+    expect(fixtureRegistryUsage(f.store)).toMatchObject({
+      ok: true,
+      value: { count: 0 },
+    });
+  },
+);

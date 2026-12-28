@@ -16,12 +16,16 @@ import {
   howToRead,
 } from "./health-page.ts";
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
+import { HealthStallSection } from "./health-stall-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
+import { refusedSourceAlerts } from "./health-source-reads.ts";
 import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { HealthUseSection } from "./health-use-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { pauseText } from "./pause-words.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
+import { PrioritiesSection } from "./priorities-section.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
 import { RolloutSection } from "./rollout-section.ts";
 import { hostHref } from "./routes.ts";
@@ -38,12 +42,12 @@ const unservedMs = 20 * repaintMs;
 const changeGapMs = 5_000;
 // A host filter follows pages until it finds the host; bound the traversal.
 const lookupPages = 20;
-const unavailable = "Host capacity unavailable.";
-const unserved = "The Hub does not report its hosts’ capacity yet.";
-const healthUnavailable = "Fleet health unavailable.";
+const unavailable = "Machine capacity unavailable.";
+const unserved = "Jig does not report machine capacity yet.";
+const healthUnavailable = "Health unavailable.";
 const incompleteLookup =
-  "Host lookup incomplete; the host was not found in the pages read.";
-const restarted = "The host list restarted from its first page.";
+  "Machine lookup incomplete; the machine was not found in the pages read.";
+const restarted = "The machine list restarted from its first page.";
 
 interface HostLookup {
   readonly hostId: string;
@@ -51,14 +55,26 @@ interface HostLookup {
   readonly seen: Set<string>;
 }
 
+/** Before the Hub answers, Health shows what this device kept: only what the
+ * person could see then, so nothing here asks for a right. */
+function keptHealth({ authority, kept, view }: LiveState): boolean {
+  return !authority && !!kept && !!view?.health.hosts;
+}
+
+/** The hosts to show. All that were kept were in scope. */
+function scopeOf(state: LiveState) {
+  return keptHealth(state) ? "all" : state.authority?.fleetScope;
+}
+
 function readsHealth(state: LiveState): boolean {
+  if (keptHealth(state)) return true;
   return !!state.authority?.capabilities.some(
     (name) => name === "health.read" || name === "fleet.read",
   );
 }
 
 function readsHosts(state: LiveState): boolean {
-  return readsHealth(state) && state.authority?.fleetScope !== "none";
+  return readsHealth(state) && scopeOf(state) !== "none";
 }
 
 export class FleetHealth {
@@ -70,9 +86,11 @@ export class FleetHealth {
   readonly #totals: HealthTotalsSection;
   readonly #deliveries: DeliveredUsageSection;
   readonly #use: HealthUseSection;
+  readonly #stall: HealthStallSection;
   readonly #facts = h("div", "health-facts-row");
   readonly #capacity = h("div", "");
   readonly #reports = h("div", "");
+  readonly #priorities: PrioritiesSection;
   readonly #rollout: RolloutSection;
   readonly #details: HTMLElement;
   readonly #accounts = h("section", "health-card budget-list");
@@ -108,14 +126,17 @@ export class FleetHealth {
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #disposed = false;
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
     this.#totals = new HealthTotalsSection(viewer);
     this.#deliveries = new DeliveredUsageSection(viewer);
     this.action = this.#totals.action;
+    this.#priorities = new PrioritiesSection(viewer);
     this.#rollout = new RolloutSection(viewer);
     this.#use = new HealthUseSection(viewer);
+    this.#stall = new HealthStallSection(viewer);
     this.#state = viewer.state;
     this.#hostId = hostId;
     // An earlier view's refused read still holds this one back.
@@ -125,7 +146,7 @@ export class FleetHealth {
     this.#filter = h(
       "label",
       "facet-field host-filter",
-      h("span", "", "Host"),
+      h("span", "", "Machine"),
       this.#picker,
     );
     this.#picker.addEventListener("change", () => {
@@ -139,7 +160,7 @@ export class FleetHealth {
       this.#position,
       this.#next,
     );
-    this.#navigation.setAttribute("aria-label", "Host pages");
+    this.#navigation.setAttribute("aria-label", "Machine pages");
     this.#back.addEventListener("click", () => {
       this.#pages.back();
       this.#restart = undefined;
@@ -158,7 +179,7 @@ export class FleetHealth {
     this.#details = h(
       "div",
       "host-results",
-      h("div", "host-bar", h("h2", "", "Hosts"), this.#filter),
+      h("div", "host-bar", h("h2", "", "Machines"), this.#filter),
       this.#hosts,
       this.#navigation,
     );
@@ -166,6 +187,8 @@ export class FleetHealth {
       "section",
       "fleet-health",
       this.#alerts,
+      this.#stall.root,
+      this.#accounts,
       this.#use.root,
       h(
         "div",
@@ -182,7 +205,7 @@ export class FleetHealth {
           this.#reports,
         ),
       ),
-      this.#accounts,
+      this.#priorities.root,
       this.#rollout.root,
       this.#details,
       howToRead(),
@@ -247,13 +270,16 @@ export class FleetHealth {
   }
 
   dispose(): void {
+    this.#disposed = true;
     this.#signal?.abort();
     this.#signal = undefined;
     this.#healthSignal?.abort();
     this.#healthSignal = undefined;
     this.#totals.dispose();
+    this.#priorities.dispose();
     this.#deliveries.dispose();
     this.#use.dispose();
+    this.#stall.dispose();
     this.#rollout.dispose();
     clearTimeout(this.#timer);
   }
@@ -355,10 +381,13 @@ export class FleetHealth {
     )
       this.#request();
     this.#refreshHealth();
-    const allowed = readsHealth(this.#state);
+    // What these sections show is read from the Hub, never kept.
+    const allowed = !!this.#state.authority && readsHealth(this.#state);
     this.#totals.update(this.#state, allowed);
+    this.#priorities.update(this.#state, allowed);
     this.#deliveries.update(this.#state, allowed);
     this.#use.update(this.#state, allowed);
+    this.#stall.update(this.#state);
     this.#rollout.update(this.#state, allowed);
     this.#render();
   }
@@ -484,7 +513,7 @@ export class FleetHealth {
    * may not name never matches, so it loads and answers as an unknown one does.
    */
   #matches(hosts: readonly HostCapacityEntry[]): boolean {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     return hosts.some(
       (host) => host.hostId === this.#hostId && hostFilterable(host, scope),
     );
@@ -502,7 +531,7 @@ export class FleetHealth {
     feed: ReadonlyMap<string, HostCapacityEntry>,
     dropped: ReadonlyMap<string, HostCapacityEntry>,
   ): HostCapacityEntry[] {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     if (this.#hostId) {
       const host =
         feed.get(this.#hostId) ??
@@ -557,28 +586,36 @@ export class FleetHealth {
   /** One answer for every host a filter cannot show, whatever the reason. */
   #statusText(empty: boolean): string {
     const { authority, phase } = this.#state;
-    if (!authority) return "Waiting for the Hub feed.";
+    if (!authority && !keptHealth(this.#state)) return "Waiting for Jig.";
     if (!readsHosts(this.#state))
-      return "Your access does not include host details.";
+      return "Your access does not include machine details.";
     if (this.#message && !this.#inFeed()) return this.#message;
     if (!empty) return this.#restart ?? "";
-    if (phase !== "live") return "Waiting for the Hub feed.";
-    if (this.#signal || !this.#page) return "Loading hosts…";
-    return this.#hostId ? "No matching host." : "No hosts to show.";
+    if (phase !== "live") return "Waiting for Jig.";
+    if (this.#signal || !this.#page) return "Loading machines…";
+    return this.#hostId ? "No matching machine." : "No machines to show.";
   }
 
   #renderAlerts(): void {
-    const { authority, phase, view } = this.#state;
-    const alerts: string[] = [];
-    if (!authority || !view) alerts.push("Waiting for the Hub feed.");
+    const { authority, pause, phase, view } = this.#state;
+    const alerts: string[] = pause ? [pauseText(pause)] : [];
+    if (!view || !(authority || keptHealth(this.#state)))
+      alerts.push("Waiting for Jig.");
     else if (!readsHealth(this.#state))
-      alerts.push("Your access does not include fleet health.");
+      alerts.push("Your access does not include health.");
     else {
       if (phase !== "live")
         alerts.push("Not live. Values are from the last report.");
       if (view.health.quarantineActive)
-        alerts.push("The Hub is in quarantine. It offers no new work.");
-      alerts.push(...tokenRenewalAlerts(view.health));
+        alerts.push(
+          phase === "live"
+            ? "Jig is in quarantine. It offers no new work."
+            : "At the last report Jig was in quarantine and offered no new work.",
+        );
+      alerts.push(
+        ...tokenRenewalAlerts(view.health, phase === "live"),
+        ...refusedSourceAlerts(view.health, phase === "live"),
+      );
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));
@@ -588,7 +625,7 @@ export class FleetHealth {
     this.#renderAlerts();
     const { authority, now, phase, view } = this.#state;
     const shown = view && readsHealth(this.#state) ? view.health : undefined;
-    this.#totals.show(!!shown);
+    this.#totals.show(!!shown && !!authority);
     this.#facts.hidden = !shown;
     const wholeFleet = authority?.fleetScope === "all";
     const first = this.#pages.index === 1;
@@ -598,7 +635,7 @@ export class FleetHealth {
       complete: first && this.#page?.page.hasMore === false,
       current: (hostId: string) => this.#current(hostId),
       filterable: (host: HostCapacityEntry) =>
-        hostFilterable(host, authority?.fleetScope),
+        hostFilterable(host, scopeOf(this.#state)),
       now,
     };
     paint(
@@ -607,6 +644,7 @@ export class FleetHealth {
         ? healthFacts(shown, hosts, {
             ...scope,
             live: phase === "live",
+            rows: view?.rows.values() ?? [],
             known: authority?.capabilities.includes("health.read") ?? false,
           })
         : [],
@@ -625,7 +663,7 @@ export class FleetHealth {
         now,
         live: this.#current(host.hostId),
         wholeFleet: authority?.fleetScope === "all",
-        filterable: hostFilterable(host, authority?.fleetScope),
+        filterable: hostFilterable(host, scopeOf(this.#state)),
         selected: host.hostId === this.#hostId,
         held: heldResults(this.#state.view?.rows.values() ?? [], host.hostId),
       }),
@@ -643,7 +681,7 @@ export class FleetHealth {
   }
 
   #renderPicker(): void {
-    const scope = this.#state.authority?.fleetScope;
+    const scope = scopeOf(this.#state);
     const known = this.#feed();
     for (const [hostId, entry] of this.#dropped)
       if (!known.has(hostId)) known.set(hostId, entry.host);
@@ -656,8 +694,8 @@ export class FleetHealth {
     this.#filter.hidden = !canPick;
     const selected = canPick ? (this.#hostId ?? "") : "";
     if (selected && !options.some(({ value }) => value === selected))
-      options.push(choice(selected, "Selected host"));
-    const next = [choice("", "All visible hosts"), ...options];
+      options.push(choice(selected, "Selected machine"));
+    const next = [choice("", "All visible machines"), ...options];
     const changed =
       next.length !== this.#picker.options.length ||
       next.some((option, index) => {
@@ -686,6 +724,7 @@ export class FleetHealth {
   }
 
   #render(): void {
+    if (this.#disposed) return;
     paintAccountBudgets(
       this.#accounts,
       this.#state.view?.health,

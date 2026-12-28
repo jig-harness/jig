@@ -42,6 +42,14 @@ describe("command lines", () => {
       ["make", "b"],
     ]);
   });
+
+  test("keep empty quoted words", () => {
+    expect(commandSegments(`bun run lint '' && echo "" | wc`)).toEqual([
+      ["bun", "run", "lint", ""],
+      ["echo", ""],
+      ["wc"],
+    ]);
+  });
 });
 
 describe("facts", () => {

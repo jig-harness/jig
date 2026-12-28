@@ -2,14 +2,18 @@
 // secrets and a `sources` configuration, a registry on the fake GitHub that
 // binds one repository and one team to it, and a loopback server that answers
 // for both source APIs.
-import { object } from "../../packages/hub/src/server/wire.ts";
 import { Database } from "bun:sqlite";
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { dirname, join } from "node:path";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import { administrationSocket } from "../../packages/hub/src/program/administration-channel.ts";
+import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   repoPartition,
   trackerPartition,
@@ -22,6 +26,8 @@ import {
 } from "./hub-intake-fixture.ts";
 import { issueData, linearIssue, pullData } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+import { sendRequest } from "./hub-server-wire.ts";
+import { frame } from "./hub-viewer-requests.ts";
 import {
   attested,
   githubRegistry,
@@ -30,6 +36,17 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+
+export function webhookHealth(feed: string, token: string) {
+  return sendRequest(new URL(feed), {
+    path: "/feed/snapshot",
+    headers: [
+      ["Authorization", `Bearer ${token}`],
+      ["X-Jig-Webhook-Refusals", "1"],
+    ],
+    body: JSON.stringify(frame("viewer.snapshot", { views: ["health"] })),
+  });
+}
 
 const OWNER = { databaseId: Number(LOCATION.ownerId) };
 const REPO_ID = 1001;
@@ -80,14 +97,25 @@ export const pullDelivery = (
 export const issueDelivery = (
   updatedAt = "2026-12-16T10:00:00Z",
   number = 12,
+  body = "",
 ) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt, body },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
+
+/** At most 60 events of one issue, a second apart, each with a text of one MiB. */
+export const longIssueDeliveries = (count: number) =>
+  Array.from({ length: count }, (_, n) =>
+    issueDelivery(
+      `2026-12-16T11:00:${String(n).padStart(2, "0")}Z`,
+      12,
+      "x".repeat(1024 * 1024),
+    ),
   );
 
 /** The same event of a repository this Hub does not read. */
@@ -126,6 +154,23 @@ export function sourcesConfig(
   };
   return sources(file, registry);
 }
+
+/** The sources of an operator who names no registry and no token for one. */
+export function withoutRegistry(cwd: string) {
+  const {
+    registries: _registries,
+    registryTokenFile: _token,
+    ...sources
+  } = sourcesConfig(cwd);
+  return sources;
+}
+
+/** A log in a file, so that no database server is needed. */
+export const logIn = ({ databasePath }: { readonly databasePath: string }) => ({
+  recoveryLogPath: join(dirname(databasePath), "recovery-log.sqlite"),
+  recoveryUrlFile: undefined,
+  recoveryOperatorUrlFile: undefined,
+});
 
 function sources(
   file: (name: string, text: string) => string,
@@ -180,18 +225,59 @@ const repositoryAnswer = (fields: object) => ({
   },
 });
 
+function requestedPulls(
+  query: string,
+  aliases: RegExp,
+  pull: (number: number) => object | undefined,
+) {
+  return [...query.matchAll(aliases)].map(([, alias, number]) => {
+    const data = object(object(pull(Number(number)))?.data);
+    return [String(alias), object(data?.repository)?.pullRequest] as const;
+  });
+}
+
 function batchAnswer(
   query: string,
   pull: (number: number) => object | undefined,
 ) {
-  const aliases = [
-    ...query.matchAll(/(pull\d+): pullRequest\(number: (\d+)\)/g),
-  ];
-  const fields = aliases.map(([, alias, number]) => {
-    const data = object(object(pull(Number(number)))?.data);
-    return [String(alias), object(data?.repository)?.pullRequest];
-  });
+  const fields = requestedPulls(
+    query,
+    /(pull\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
   return repositoryAnswer(Object.fromEntries(fields));
+}
+
+function mergeabilityAnswer(
+  query: string,
+  pull: (number: number) => object | undefined,
+) {
+  const pulls = requestedPulls(
+    query,
+    /(p\d+): pullRequest\(number: (\d+)\)/g,
+    pull,
+  );
+  const fields = pulls.map(([alias, answer]) => {
+    const found = object(answer);
+    if (!found) return [alias, null];
+    const base = object(object(found.baseRef)?.target)?.oid ?? found.baseRefOid;
+    return [
+      alias,
+      {
+        number: found.number,
+        state: found.state,
+        headRefOid: found.headRefOid,
+        baseRefName: found.baseRefName,
+        baseRefOid: found.baseRefOid,
+        mergeable:
+          found.mergeable === undefined ? "MERGEABLE" : found.mergeable,
+        mergeStateStatus: found.mergeStateStatus,
+        baseRef: { target: { oid: base } },
+      },
+    ];
+  });
+  const { repository } = repositoryAnswer(Object.fromEntries(fields)).data;
+  return { data: { r0: repository } };
 }
 
 interface SourceState {
@@ -236,6 +322,7 @@ const ANSWERS: Readonly<
         ref && branches?.[ref.replace(/^refs\/heads\//, "")]
           ? { target: { oid: branches[ref.replace(/^refs\/heads\//, "")] } }
           : null,
+      priorityPolicy: null,
     }),
   JigOpenIssues: ({ issue }) =>
     repositoryAnswer({
@@ -285,12 +372,12 @@ const ANSWERS: Readonly<
   }),
 };
 
-const REPOSITORY: SourceSubject = {
+const REPOSITORY = {
   kind: "repository",
   forgeId: LOCATION.forgeId,
   ownerId: LOCATION.ownerId,
   repoId: String(REPO_ID),
-};
+} as const satisfies SourceSubject;
 const TEAM_ISSUES: SourceSubject = {
   kind: "tracker",
   trackerInstanceId: WORKSPACE,
@@ -308,8 +395,24 @@ async function bind(
   registry: ReturnType<typeof githubRegistry>,
   instanceId: string,
   readme = "Source bindings.\n",
+  unmanaged: readonly string[] = [],
 ) {
-  seed(registry.repository, [{ "README.md": readme }]);
+  const records = await Promise.all(
+    unmanaged.map(
+      async (repoId) =>
+        [
+          await registryPath({ ...REPOSITORY, repoId }),
+          unmanagedRecordText(),
+        ] as const,
+    ),
+  );
+  seed(registry.repository, [
+    {
+      "README.md": readme,
+      [await registryPath(REPOSITORY)]: unmanagedRecordText(),
+      ...Object.fromEntries(records),
+    },
+  ]);
   const bindings = ownerOf(registry);
   for (const subject of [REPOSITORY, TEAM_ISSUES]) {
     const bound = await bindings.activate(subject, {
@@ -337,12 +440,20 @@ async function bind(
 export async function openSources(
   instanceId: string,
   appLog?: (request: Request) => Promise<Response> | Response,
-  { bound = true } = {},
+  {
+    bound = true,
+    unmanaged = [],
+  }: {
+    bound?: boolean;
+    /** More repositories that the registry has a record of, bound to nobody. */
+    unmanaged?: readonly string[];
+  } = {},
 ) {
   const registry = githubRegistry();
-  if (bound) await bind(registry, instanceId);
+  if (bound) await bind(registry, instanceId, undefined, unmanaged);
   else seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
   const asked: string[] = [];
+  const refused: string[] = [];
   const state: SourceState = {
     down: false,
     issue: {},
@@ -355,11 +466,23 @@ export async function openSources(
     query: string,
     variables: Parameters<(typeof ANSWERS)[string]>[1],
   ) {
-    return operation === "JigPullBatch"
-      ? batchAnswer(query, (number) =>
-          answers.JigPullReadiness?.(state, { number }),
-        )
-      : (answers[operation]?.(state, variables) ?? { data: null });
+    if (operation === "JigPullBatch")
+      return batchAnswer(query, (number) =>
+        answers.JigPullReadiness?.(state, { number }),
+      );
+    if (operation === "JigBaseMergeability")
+      return mergeabilityAnswer(query, (number) =>
+        (answers.JigPullReadiness ?? answers.JigPull)?.(state, { number }),
+      );
+    return answers[operation]?.(state, variables) ?? { data: null };
+  }
+
+  /** Refuse a request for its credential. It need not be a query, so its body
+   * is not parsed. */
+  function refuse(body: string): Response {
+    const operation = /"query":"query (\w+)/.exec(body)?.[1];
+    if (operation !== undefined) refused.push(operation);
+    return Response.json({ message: "Bad credentials" }, { status: 401 });
   }
 
   async function answer(request: Request): Promise<Response> {
@@ -382,8 +505,7 @@ export async function openSources(
           ...(body === "" ? {} : { body }),
         },
       );
-    if (token !== `Bearer ${TOKENS[source]}`)
-      return Response.json({ message: "Bad credentials" }, { status: 401 });
+    if (token !== `Bearer ${TOKENS[source]}`) return refuse(body);
     if (request.method === "GET")
       return state.rest?.(path.join("/")) ?? Response.json({});
     const { query, variables } = JSON.parse(body);
@@ -407,6 +529,8 @@ export async function openSources(
   });
   return {
     registry,
+    /** What each source query is answered with, by operation name. */
+    answers,
     /** The owner moves the repository to another Hub, and leaves the team. */
     async moveRepository() {
       const moved = await ownerOf(registry).transfer(REPOSITORY, {
@@ -422,6 +546,8 @@ export async function openSources(
     rewrite: () => bind(registry, instanceId, "Another history.\n"),
     /** The source queries so far, by operation name. */
     asked,
+    /** The source queries refused for their credential, by operation name. */
+    refused,
     state,
     /** What GitHub says of each pull request, beside the sample's fields. Only
      * the open ones are listed. */

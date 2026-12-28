@@ -3,7 +3,10 @@
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -14,15 +17,24 @@ import {
   linearRoute,
   parseLinearWorkId,
 } from "../publisher/linear.ts";
+import { issueAuthors } from "../publisher/issue-authors.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
+import {
+  GitHubRateLimited,
+  LinearRateLimited,
+  Unanswered,
+} from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
-import { publisherDirectory } from "../publisher/publications.ts";
+import {
+  openPublications,
+  publisherDirectory,
+} from "../publisher/publications.ts";
+import { keepResult } from "../publisher/recovery.ts";
 import { hubResults, measuredResult } from "../publisher/results.ts";
 import {
   checkTokens,
@@ -31,7 +43,7 @@ import {
   SettingsProblem,
 } from "../publisher/settings.ts";
 import type { HostPorts } from "./attempt.ts";
-import type { Finished } from "./finished.ts";
+import { type Finished, moveLeftOutput, unpublishedFiles } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import {
   type HostHub,
@@ -40,20 +52,28 @@ import {
   type ReleaseReason,
 } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { askOpsCheck } from "./ops-check.ts";
 import {
   claimLinearIssue,
+  claimToUndo,
+  launchBlocksClaimUndo,
   observeLinearClaim,
   undoLinearClaim,
-  workerMayHaveStarted,
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
+import { GitHubLimited, GitHubUnanswered } from "./request-limit.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
 
+/** How long the next process looks for the end of an agent whose result is
+ * kept. The attempt's lease is not renewed meanwhile. */
+const EXIT_MS = 30_000;
+const EXIT_LOOK_MS = 1_000;
+
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured"
+  "answer" | "files" | "executionMeta" | "measured" | "description"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -71,19 +91,26 @@ type Effects = Pick<
   HostPorts,
   | "ledger"
   | "finish"
+  | "asked"
+  | "proposed"
+  | "refused"
   | "measure"
   | "refuses"
   | "conflictRefusal"
   | "over"
   | "outlives"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
 > & { readonly resume: ResumePublication };
 
 /** What the publisher needs to know of a claim. */
-function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
+export function claimOf({
+  offer,
+  grant,
+}: Pick<Held, "offer" | "grant">): PublicationClaim | undefined {
   const { target } = offer;
   const { workId, attempt, leaseId, evidenceRevision, authorityGeneration } =
     grant;
@@ -98,7 +125,8 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   if (target.targetKind === "pickup")
     return { ...claim, baseSha: target.baseSha, baseBranch: target.baseBranch };
   if (target.targetKind === "followup") {
-    const { prNumber, mergeSha, baseBranch, issueWorkId, takenOver } = target;
+    const { prNumber, mergeSha, baseBranch } = target;
+    const { clearStateLabels, issueWorkId, pickupLabel, takenOver } = target;
     return {
       ...claim,
       baseSha: mergeSha,
@@ -106,6 +134,8 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
       followup: {
         prNumber,
         ...(issueWorkId ? { issueWorkId } : {}),
+        ...(clearStateLabels ? { clearStateLabels } : {}),
+        ...(pickupLabel ? { pickupLabel } : {}),
         ...(takenOver ? { takenOver } : {}),
       },
     };
@@ -127,13 +157,23 @@ function claimOf({ offer, grant }: Held): PublicationClaim | undefined {
   );
 }
 
-/** Why an answer holds no change to publish. */
-const whyNothing = (
-  answer: Exclude<Finished["answer"], { kind: "proposed" }>,
-) =>
-  answer.kind === "refused"
-    ? `${answer.code}: ${answer.reason}`
-    : "The harness ended without an answer";
+/** How an attempt ends whose answer holds no change to publish. A Linear issue
+ * whose agent refused it waits for a person at the Hub. */
+function endOf(
+  { workId, round, followup }: PublicationClaim,
+  answer: Exclude<Finished["answer"], { kind: "proposed" | "asked" }>,
+) {
+  if (answer.kind === "ended")
+    return {
+      state: "failed",
+      reason: "The harness ended without an answer",
+    } as const;
+  const isLinearPickup = !round && !followup && parseLinearWorkId(workId);
+  return {
+    state: isLinearPickup ? "person" : "failed",
+    reason: `${answer.code}: ${answer.reason}`,
+  } as const;
+}
 
 /** Throws when the publisher's settings or its token cannot be used, because
  * work that nobody can publish is better not started. */
@@ -185,6 +225,17 @@ export function hostEffects(
         ? await publisher.observe({ request } as Published)
         : undefined;
     },
+    sentText: ({ request }) =>
+      request.effectKind === "forge.write"
+        ? publisher.sentText({ request } as Published)
+        : undefined,
+    /** Only the code, because a message can quote the text. */
+    onTextLost({ request: { workId, attempt } }, error) {
+      const isCoded =
+        error instanceof HubRefusal || error instanceof EnrollmentFailure;
+      const reason = isCoded ? error.code : "unreadable-record";
+      log("sent-text-unknown", { workId, attempt, reason });
+    },
   });
   /** An effect whose end could not be looked for is named, and the others go
    * on. */
@@ -196,6 +247,30 @@ export function hostEffects(
         log("recovery-failed", { workId, attempt, effectKind, reason });
       }
   }
+  /** Whether nothing of an attempt still runs. The process that kept its result
+   * may have ended before it saw the agent's session end. Nothing here waits
+   * for the Hub, which hears of the end before it admits any write. */
+  async function agentEnded(
+    { workId, attempt }: PublicationClaim,
+    signal: AbortSignal,
+  ) {
+    const wasLaunched = ledger
+      .history(workId, attempt)
+      .some(({ slot }) => slot === "launch");
+    if (!wasLaunched || ledger.launchEnded(workId, attempt)) return true;
+    const failed = (error: unknown) =>
+      log("recovery-failed", { workId, attempt, reason: String(error) });
+    const until = now() + EXIT_MS;
+    while (now() < until) {
+      await sleep(EXIT_LOOK_MS, signal);
+      if (signal.aborted) return false;
+      if (await ledger.lookForLaunchEnd(workId, attempt).catch(failed)) {
+        void recover().catch(failed);
+        return true;
+      }
+    }
+    return false;
+  }
   const report = hubResults(hub.client, hub.self);
   const publisher = createPublisher({
     instanceId,
@@ -204,18 +279,25 @@ export function hostEffects(
     effects: {
       /** While the hub takes the agent for running, it admits nothing else of
        * the attempt. It may have been away when the agent ended. */
-      async perform(lease, effect, handOver, beforeHandOver) {
+      async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
         const heard = () =>
           ledger
             .history(lease.workId, lease.attempt)
             .every(({ slot, reported }) => slot !== "launch" || reported);
         if (!heard()) await recover();
         return heard()
-          ? await ledger.perform(lease, effect, handOver, beforeHandOver)
+          ? await ledger.perform(
+              lease,
+              effect,
+              handOver,
+              beforeHandOver,
+              beforeReserve,
+            )
           : { state: "not-started", code: "hub-unreachable", reported: false };
       },
     },
     report,
+    askOpsCheck: askOpsCheck(config),
     dashboardDecision: (prepared) => decisions.get(keyOf(prepared)),
     now,
     sleep,
@@ -271,24 +353,40 @@ export function hostEffects(
             );
           }
         },
-        async undoClaim(grant, record, ended, why) {
+        async undoClaim(grant, record, ended, lease) {
           const { workId, attempt } = grant;
           const tries = ledger.history(workId, attempt);
           const written = writtenClaim(record, tries);
-          if (written.revision === undefined || workerMayHaveStarted(tries))
-            return;
+          if (!written) return undefined;
+          if (launchBlocksClaimUndo(tries, lease?.afterLaunch))
+            return lease?.afterLaunch === "shutdown"
+              ? "worker-exit-pending"
+              : undefined;
+          const traced = await claimToUndo(
+            settings,
+            grant,
+            record,
+            tries,
+            lease?.afterLaunch === "shutdown",
+          );
+          if ("reason" in traced) {
+            log("claim-left", { workId, attempt, reason: traced.reason });
+            return undefined;
+          }
           const left = await undoLinearClaim(
             settings,
             grant,
-            written,
+            traced,
             ended,
-            why,
+            lease?.holds,
+            lease?.live,
           );
           log(left ? "claim-left" : "claim-undone", {
             workId,
             attempt,
             ...left,
           });
+          return undefined;
         },
         claim: (offer, grant, signal, record, save) =>
           claimLinearIssue({
@@ -326,6 +424,11 @@ export function hostEffects(
     const history = () => ledger.history(workId, attempt);
     if (!publisher.canResume({ claim }, history())) return undefined;
     return async (lease) => {
+      if (!(await agentEnded(claim, lease.signal))) {
+        log("unpublished", { workId, attempt, reason: "agent-may-run" });
+        return "host-shutdown";
+      }
+      moveLeftOutput(config, leaseId);
       const ended = await publisher
         .resume(
           {
@@ -351,16 +454,33 @@ export function hostEffects(
         });
       if (ended === "refused") return "host-shutdown";
       if (ended?.state === "published")
-        rmSync(join(config.unpublished, leaseId), {
+        rmSync(unpublishedFiles(config, leaseId), {
           recursive: true,
           force: true,
         });
-      if (ended) log("finished", { workId, attempt, ...ended });
+      if (ended?.state === "asked")
+        log("finished", { workId, attempt, state: ended.state });
+      else if (ended) log("finished", { workId, attempt, ...ended });
       return undefined;
     };
   };
 
   return {
+    async ownIssues(repo, nodeIds, { signal, timeoutMs }) {
+      const token = tokenUse.for(settings, repo);
+      const ending = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+      try {
+        return await issueAuthors(settings.forge.api, token)(nodeIds, ending);
+      } catch (error) {
+        if (error instanceof SettingsProblem)
+          throw new ProgramFailed(error.message);
+        if (!(error instanceof Unanswered)) throw error;
+        const failed = new ToolFailed(error.message);
+        throw error instanceof GitHubRateLimited
+          ? new GitHubLimited(failed, error.retryAfterMs)
+          : new GitHubUnanswered(failed);
+      }
+    },
     ...(linearPort ? { linear: linearPort } : {}),
     ...(mergeTick ? { mergeTick } : {}),
     ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
@@ -417,11 +537,53 @@ export function hostEffects(
     },
     async measure(grant, measured) {
       try {
-        await report(measuredResult(grant, measured));
+        await report(measuredResult(grant, measured, publisher.written(grant)));
       } catch (error) {
         // The attempt had closed with a report of its own.
         if (!(error instanceof HubRefusal) || error.code !== "key-reused")
           throw error;
+      }
+    },
+    asked(held, { question }) {
+      const claim = claimOf(held);
+      if (claim) publisher.questions.keep(claim, question);
+    },
+    proposed(held, { proposal }, executionMeta) {
+      const claim = claimOf(held);
+      if (!claim) return;
+      const files = unpublishedFiles(config, claim.leaseId);
+      const publications = openPublications(publisherDirectory(state));
+      keepResult(claim, publications.of(instanceId, claim), {
+        proposal,
+        files,
+        ...(executionMeta ? { executionMeta } : {}),
+      });
+    },
+    async refused(held, refused, signal) {
+      const claim = claimOf(held);
+      if (!claim) return false;
+      const { workId, attempt, leaseId } = claim;
+      const measured = measuredIn(join(config.attempts, leaseId), held.grant);
+      try {
+        const ended = await publisher.fail(
+          { claim, signal, measured },
+          endOf(claim, { kind: "refused", ...refused }),
+        );
+        if (ended) log("finished", { workId, attempt, ...ended });
+        return true;
+      } catch (error) {
+        // The earlier process told the Hub, in words of its own.
+        if (error instanceof HubRefusal && error.code === "key-reused")
+          return true;
+        // Thrown on, it would end every process that finds the slot.
+        if (
+          !(error instanceof HubRefusal) ||
+          isDisowned(error) ||
+          mayAnswerLater(error)
+        )
+          throw error;
+        log("unpublished", { workId, attempt, reason: error.code });
+        return false;
       }
     },
     async finish(finished) {
@@ -432,6 +594,7 @@ export function hostEffects(
         grant,
         executionMeta,
         measured,
+        description,
         files,
         signal,
         obstacle,
@@ -439,6 +602,17 @@ export function hostEffects(
         leaseWake,
       } = finished;
       const { workId, attempt } = claim;
+      const told = {
+        claim,
+        signal,
+        ...(executionMeta ? { executionMeta } : {}),
+        measured,
+      };
+      if (answer.kind === "asked") {
+        const ended = await publisher.questions.tell(told, answer.question);
+        if (ended) log("finished", { workId, attempt, state: ended.state });
+        return;
+      }
       const ended =
         answer.kind === "proposed"
           ? await publisher.publish({
@@ -446,6 +620,7 @@ export function hostEffects(
               proposal: answer.proposal,
               ...(executionMeta ? { executionMeta } : {}),
               measured,
+              ...(description === undefined ? {} : { description }),
               files,
               lease: () => grant,
               obstacle,
@@ -453,15 +628,7 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               signal,
             })
-          : await publisher.fail(
-              {
-                claim,
-                signal,
-                ...(executionMeta ? { executionMeta } : {}),
-                measured,
-              },
-              whyNothing(answer),
-            );
+          : await publisher.fail(told, endOf(claim, answer));
       if (ended?.state === "published")
         rmSync(files, { recursive: true, force: true });
       else if (answer.kind === "proposed")

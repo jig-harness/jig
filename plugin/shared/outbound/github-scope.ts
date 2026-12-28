@@ -26,7 +26,8 @@
  * with a token in the environment: a token names its own user whatever the
  * repository.
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { resolve } from "node:path";
 import { credentialKey } from "./budget.ts";
 import { apiRoute, VALUED } from "./gh-route.ts";
@@ -35,6 +36,8 @@ import { gitConfigEnvOverride, gitIdentityEnv } from "../git-env.ts";
 import { swallow } from "../errors.ts";
 import { failed, ok, type Outcome } from "../outcome.ts";
 import { currentMs } from "../time.ts";
+import { spawnCommand } from "../windows-command.ts";
+import { windowsProcessLifecycle } from "../windows-process.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -189,7 +192,7 @@ const ORIGINS_KEPT = 256;
 /** How long a read of a directory's remote is reused, so a changed remote is read again. */
 const ORIGIN_TTL_MS = 30_000;
 
-/** What this process read of each directory's repository, by its resolved path. */
+/** What this process read of a directory's repository, for the Git environment used. */
 const origins = new Map<string, { repo: string | null; at: number }>();
 
 /** One local `git` read in `dir`: its stdout, or `null` when the read failed (a spawn error, a timeout), which is not an absence. */
@@ -255,33 +258,50 @@ function gitReadAsync(
   return new Promise<string | null>((resolve) => {
     let settled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let child: ReturnType<typeof spawn>;
+    let child: ReturnType<typeof spawnCommand>;
+    const windows = windowsProcessLifecycle(env);
+    const detached = !windows.enabled;
     try {
-      child = spawn(git, ["-C", dir, ...args], {
-        env: gitIdentityEnv(env),
+      child = spawnCommand([git, "-C", dir, ...args], {
+        env: windows.env,
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
+        detached,
       });
     } catch (error) {
+      windows.dispose();
       swallow(error, "a directory whose remote cannot be read addresses none");
       return resolve(null);
     }
+    windows.bind(child, detached);
+    // A cancelled or timed-out probe kills the whole process tree on both
+    // POSIX (detached process group + descendants) and Windows (verified
+    // process-tree termination), not only the immediate `git` wrapper.
+    const killTree = (): void => {
+      windows.signal(child, detached, "SIGKILL");
+      child.stdout?.destroy();
+      child.stderr?.destroy();
+      child.unref();
+    };
     const finish = (value: string | null): void => {
       if (settled) return;
       settled = true;
       if (timer !== undefined) clearTimeout(timer);
       opts.signal?.removeEventListener("abort", onAbort);
+      // Tree verification retains its registry until it settles. A slow
+      // process-table read must not extend the caller's deadline.
+      windows.finish(() => undefined);
       resolve(value);
     };
     const onAbort = (): void => {
-      child.kill("SIGKILL");
+      killTree();
       finish(null);
     };
     const chunks: string[] = [];
     child.stdout?.setEncoding("utf8");
     child.stdout?.on("data", (chunk: string) => void chunks.push(chunk));
     timer = setTimeout(() => {
-      child.kill("SIGKILL");
+      killTree();
       finish(null);
     }, remainingMs);
     timer.unref?.();
@@ -349,7 +369,7 @@ export async function originRepoFresh(
   opts: OriginReadOptions = {},
 ): Promise<string | null> {
   if (gitConfigEnvOverride(env)) return null;
-  return readOriginRepoAsync(resolve(dir), env, opts);
+  return readOriginRepoAsync(resolve(dir), gitIdentityEnv(env), opts);
 }
 
 /** Bounds one fresh origin read: either cancels it, or gives the whole read one epoch deadline. */
@@ -456,7 +476,7 @@ async function readOriginRepoAsync(
 ): Promise<string | null> {
   const resolved = await gitReadAsync(
     at,
-    ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+    ["config", "--includes", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
     env,
     opts,
   );
@@ -465,7 +485,7 @@ async function readOriginRepoAsync(
   if (repo !== null) return repo;
   const url = await gitReadAsync(
     at,
-    ["config", "--get", `remote.${remote}.url`],
+    ["config", "--includes", "--get", `remote.${remote}.url`],
     env,
     opts,
   );
@@ -506,6 +526,31 @@ export function ghRunScope(
     repoOfName(env.GH_REPO) ??
     (origin === undefined ? originRepo(cwd ?? process.cwd()) : origin)
   );
+}
+
+/** Resolve the same scope with a cancellable Git probe when the call has bounds. */
+export async function ghRunScopeForCall(
+  args: readonly string[],
+  env: Env,
+  cwd: string | undefined,
+  opts: OriginReadOptions,
+): Promise<string | null> {
+  const named = ghRunScope(args, env, cwd, null);
+  if (named !== null || githubToken(env) !== null) return named;
+  const at = resolve(cwd ?? process.cwd());
+  // Git can consult configuration overrides, home directories and PATH
+  // wrappers. Key by the entire invocation environment without retaining it.
+  const entries = Object.entries(env).filter(
+    ([, value]) => value !== undefined,
+  );
+  const key = createHash("sha256")
+    .update(JSON.stringify([at, entries.sort()]))
+    .digest("hex");
+  const known = origins.get(key);
+  if (known !== undefined && currentMs() - known.at < ORIGIN_TTL_MS)
+    return known.repo;
+  const repo = await readOriginRepoAsync(at, env, opts);
+  return repo === null ? null : keep(key, repo);
 }
 
 /**

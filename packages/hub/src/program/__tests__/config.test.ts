@@ -64,6 +64,36 @@ test("start keeps the operator connection out of the configuration", () => {
       config.storage,
     );
 
+    // A breaker entry of no source is refused with the file, so a start with
+    // one never fences the running Hub.
+    const declare = (key: string) => () => {
+      const sources = {
+        github: {
+          callsPerHour: 100,
+          webhookSecretFiles: [join(dir, "webhook")],
+          tokenFile: join(dir, "token"),
+          repositories: [
+            {
+              owner: "example",
+              ownerId: "7",
+              name: "repo",
+              repositoryId: "11",
+            },
+          ],
+        },
+        breakers: [{ key, safeCheck: false }],
+      };
+      writeFileSync(
+        join(dir, "breakers.json"),
+        JSON.stringify({ ...JSON.parse(text), sources }),
+      );
+      return readConfig(join(dir, "breakers.json"), "provision");
+    };
+    expect(declare("github-deliveries")).not.toThrow();
+    expect(declare("no-such-key")).toThrow(
+      "sources.breakers names a key this Hub does not register",
+    );
+
     // The log is a file or in PostgreSQL, never both and never neither.
     const { recoveryUrlFile, recoveryOperatorUrlFile, ...neither } =
       JSON.parse(text);
@@ -72,18 +102,63 @@ test("start keeps the operator connection out of the configuration", () => {
       return readConfig(join(dir, "log.json"), "start").recovery;
     };
     const recoveryLogPath = join(dir, "log.sqlite");
+    const recoveryCopyPath = join(dir, "copy.sqlite");
     expect(read({ ...neither, recoveryLogPath })).toEqual({
       logPath: recoveryLogPath,
+    });
+    expect(read({ ...neither, recoveryLogPath, recoveryCopyPath })).toEqual({
+      logPath: recoveryLogPath,
+      copyPath: recoveryCopyPath,
     });
     for (const fields of [
       neither,
       { ...neither, recoveryUrlFile },
       { ...neither, recoveryLogPath: "relative/log.sqlite" },
+      { ...neither, recoveryLogPath, recoveryCopyPath: recoveryLogPath },
+      { ...neither, recoveryLogPath, recoveryCopyPath: "relative/copy.sqlite" },
+      { ...neither, recoveryCopyPath },
+      {
+        ...neither,
+        recoveryCopyPath,
+        recoveryUrlFile,
+        recoveryOperatorUrlFile,
+      },
       { ...neither, recoveryLogPath, recoveryUrlFile, recoveryOperatorUrlFile },
       { ...neither, recoveryLogPath, recoveryOperatorUrlFile },
       { ...neither, recoveryLogPath, serviceWorker: "off" },
     ])
       expect(() => read(fields)).toThrow();
+
+    // The database too is a file or in PostgreSQL, and then the Hub needs a
+    // place for its own files.
+    const { databasePath, ...without } = JSON.parse(text);
+    const databaseUrlFile = join(dir, "database");
+    writeFileSync(databaseUrlFile, `${url}\n`, { mode: 0o600 });
+    const statePath = join(dir, "state");
+    const stored = (fields: object) => {
+      const file = join(dir, "database.json");
+      writeFileSync(file, JSON.stringify(fields));
+      const { storage } = readConfig(file, "start");
+      expect(readConfig(file, "provision").storage).toEqual(storage);
+      return storage;
+    };
+    expect(stored({ ...without, databaseUrlFile, statePath })).toMatchObject({
+      databasePath: statePath,
+      postgres: { url },
+    });
+    expect(stored({ ...without, databasePath }).postgres).toBe(undefined);
+    for (const fields of [
+      without,
+      { ...without, databaseUrlFile },
+      { ...without, statePath },
+      { ...without, databasePath, databaseUrlFile, statePath },
+      { ...without, databasePath, statePath },
+      { ...without, databaseUrlFile: "relative/url", statePath },
+      { ...without, databaseUrlFile, statePath: "relative/state" },
+    ])
+      expect(() => stored(fields)).toThrow();
+    writeFileSync(databaseUrlFile, "mysql://127.0.0.1/hub");
+    expect(() => stored({ ...without, databaseUrlFile, statePath })).toThrow();
     expect(config.server.serviceWorker).toBe(true);
     writeFileSync(
       join(dir, "sw-off.json"),
@@ -92,6 +167,34 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(
       readConfig(join(dir, "sw-off.json"), "start").server.serviceWorker,
     ).toBe(false);
+    const questions = (agentQuestions: unknown) => {
+      const file = join(dir, "questions.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(text), agentQuestions }),
+      );
+      return readConfig(file, "start").agentQuestions;
+    };
+    for (const invalid of ["true", 1, null, [], {}])
+      expect(() => questions(invalid)).toThrow("Invalid agentQuestions");
+    expect(config.agentQuestions).toBe(false);
+    expect(questions(false)).toBe(false);
+    expect(questions(true)).toBe(true);
+    const claimKeys = (sourceInstanceClaimKeys: unknown) => {
+      const file = join(dir, "claim-keys.json");
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(text), sourceInstanceClaimKeys }),
+      );
+      return readConfig(file, "start").storage.sourceInstanceClaimKeys;
+    };
+    for (const invalid of ["true", 1, null, [], {}])
+      expect(() => claimKeys(invalid)).toThrow(
+        "Invalid sourceInstanceClaimKeys",
+      );
+    expect(config.storage.sourceInstanceClaimKeys).toBe(false);
+    expect(claimKeys(false)).toBe(false);
+    expect(claimKeys(true)).toBe(true);
     const term = (fields: object) => {
       writeFileSync(
         join(dir, "term.json"),
@@ -117,6 +220,16 @@ test("start keeps the operator connection out of the configuration", () => {
     ).toBe(0);
     for (const pushFrontTermDays of [0, 31, 1.5, "7", null])
       expect(() => term({ pushFrontTermDays })).toThrow();
+    writeFileSync(
+      join(dir, "leads.json"),
+      JSON.stringify({
+        ...JSON.parse(text),
+        runOutWarning: { accountHours: 2 },
+      }),
+    );
+    expect(
+      readConfig(join(dir, "leads.json"), "provision").runOutLeads,
+    ).toEqual({ diskMs: 24 * 3_600_000, accountMs: 2 * 3_600_000 });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

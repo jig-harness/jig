@@ -1,5 +1,7 @@
+import { chmodSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { bindUnixSocket } from "../server/unix-socket.ts";
 import { Refusal } from "./failure.ts";
 
 function closeServer(server: Server) {
@@ -23,7 +25,9 @@ export interface Reservations {
 
 export async function reserveListeners(
   listeners: Readonly<Partial<Record<HubListener, HubAddress>>>,
+  options?: { readonly chmod?: (path: string, mode: number) => void },
 ): Promise<Reservations> {
+  const chmod = options?.chmod ?? chmodSync;
   const servers: Partial<Record<HubListener, Server>> = {};
   const release = async () => {
     await Promise.all(Object.values(servers).map(closeServer));
@@ -37,13 +41,23 @@ export async function reserveListeners(
       server.maxConnections = 0;
       servers[name] = server;
       try {
-        await new Promise<void>((resolve, reject) => {
-          server.once("error", reject);
-          server.listen(
-            { host: address.hostname, port: address.port },
-            resolve,
-          );
-        });
+        const listen = () =>
+          new Promise<void>((resolve, reject) => {
+            const listening = () => {
+              server.off("error", reject);
+              resolve();
+            };
+            server.once("error", reject);
+            if ("path" in address) server.listen(address.path, listening);
+            else
+              server.listen(
+                { host: address.hostname, port: address.port },
+                listening,
+              );
+          });
+        if ("path" in address) await bindUnixSocket(address.path, listen);
+        else await listen();
+        if ("path" in address) chmod(address.path, 0o600);
       } catch (cause) {
         throw new Refusal(
           "listener-bind-failed",

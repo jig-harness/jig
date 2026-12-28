@@ -338,7 +338,10 @@ export async function startedHub(f: Fixture, clock: Clock = { ms: NOON }) {
   return m;
 }
 
-type Result = Extract<WorkResultRequest["payload"], { resultKind: "terminal" }>;
+type Result = Exclude<
+  Extract<WorkResultRequest["payload"], { resultKind: "terminal" }>,
+  { outcome: "asked" }
+>;
 type RunEvidence = NonNullable<Result["runEvidence"]>;
 
 export const runOf = (

@@ -19,6 +19,7 @@ import {
   leaseStaleMin,
   renewAfterMs,
   type Session,
+  SESSION_LEASE_HELD_EXIT,
   type TreeLease,
   treeLeaseLock,
   treeLeaseRef,
@@ -45,7 +46,7 @@ function checkNoForeignSessionInTree(held: TreeLease | null): void {
   if (held === null || !leaseAlive(held)) return;
   if (held.holder === "worktree") {
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `drive-state.ts: this working tree already has a sessionless resolver active on PR #${held.pr}.`,
       `It took the tree's presence record at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
       "",
@@ -58,7 +59,7 @@ function checkNoForeignSessionInTree(held: TreeLease | null): void {
     );
   }
   fail(
-    11,
+    SESSION_LEASE_HELD_EXIT,
     `drive-state.ts: this working tree is already being driven by a live session (pid ${held.pid} on ${held.host || "this host"}, currently PR #${held.pr}).`,
     `It took the tree lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
     "",
@@ -373,7 +374,7 @@ export function assertTreeLeaseUnchanged(
   const held = readTreeLease(treeLeaseRef(stateDir, actor));
   if (sameAdmission(held, admitted)) return;
   fail(
-    11,
+    SESSION_LEASE_HELD_EXIT,
     `drive-state.ts: this working tree's TREE lease (admitted for PR #${admitted.pr}) was taken over while this command waited for the state lock.`,
     held === null
       ? "The lease this command was admitted on is gone."
@@ -398,7 +399,7 @@ function reportIdentifiedTreeTakeover(
   if (leaseAlive(held) && !isRecycledPid(held, session, actor)) {
     if (held.holder === "worktree") {
       fail(
-        11,
+        SESSION_LEASE_HELD_EXIT,
         `drive-state.ts: this working tree already has a sessionless resolver active on PR #${held.pr} — this command is for PR #${canonicalPr}.`,
         `It took the tree's presence record at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
         "",
@@ -414,7 +415,7 @@ function reportIdentifiedTreeTakeover(
       );
     }
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `drive-state.ts: this working tree is already being driven by another live session (pid ${held.pid} on ${held.host || "this host"}) — it is on PR #${held.pr}, this command is for PR #${canonicalPr}.`,
       `It took the tree lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
       "",
@@ -446,7 +447,7 @@ function reportSessionlessTreeTakeover(
   if (leaseAlive(held)) {
     if (held.holder === "session") {
       fail(
-        11,
+        SESSION_LEASE_HELD_EXIT,
         `drive-state.ts: this working tree is already being driven by a live session (pid ${held.pid} on ${held.host || "this host"}, currently PR #${held.pr}).`,
         `It took the tree lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
         "",
@@ -463,7 +464,7 @@ function reportSessionlessTreeTakeover(
       );
     }
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `drive-state.ts: this working tree already has a sessionless resolver active on PR #${held.pr} — this command is for PR #${canonicalPr}.`,
       `It took the tree's presence record at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
       "",

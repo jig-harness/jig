@@ -210,31 +210,43 @@ function codexTotal(total: Line): CodexTotal {
   };
 }
 
-/** What `now` adds to `before`; a total that went down started again, and all of it is new. */
-function codexDelta(before: CodexTotal | null, now: CodexTotal): CodexTotal {
+/** What `now` adds to `before`; a total that went down started again, and all of it is new. Shared with `codexRollout` in `transcript-usage.ts`. */
+export function codexDelta<T extends Record<keyof T, number>>(
+  before: T | null,
+  now: T,
+): T {
   if (before === null) return now;
-  const keys = Object.keys(now) as (keyof CodexTotal)[];
+  const keys = Object.keys(now) as (keyof T)[];
   if (keys.some((k) => now[k] < before[k])) return now;
-  return {
-    input: now.input - before.input,
-    cached: now.cached - before.cached,
-    cacheWrite: now.cacheWrite - before.cacheWrite,
-    output: now.output - before.output,
-    reasoning: now.reasoning - before.reasoning,
-  };
+  return Object.fromEntries(
+    keys.map((key) => [key, now[key] - before[key]]),
+  ) as T;
 }
 
 /**
  * Whether the first total after a `session_meta` continues the one before or
- * started again: a request's own usage equal to the total shows a new
+ * started again: a request's complete input and output equal to the total show a new
  * counter. A subagent's rollout carries its parent's record without a new
- * counter, so the record alone shows neither.
+ * counter, so the record alone shows neither. Shared with `codexRollout` in
+ * `transcript-usage.ts`.
  */
-function sinceMeta(info: Line | null, now: CodexTotal) {
+export function sinceMeta(
+  info: Line | null,
+  now: Pick<CodexTotal, "input" | "output">,
+) {
   const last = mapping(info?.last_token_usage);
-  if (last === null) return "unknown";
-  const own = codexTotal(last);
-  return own.input === now.input && own.output === now.output
+  const input = last?.input_tokens;
+  const output = last?.output_tokens;
+  if (
+    typeof input !== "number" ||
+    typeof output !== "number" ||
+    badCount(input) ||
+    badCount(output) ||
+    input > now.input ||
+    output > now.output
+  )
+    return "unknown";
+  return input === now.input && output === now.output
     ? "restarted"
     : "continued";
 }

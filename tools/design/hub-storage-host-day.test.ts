@@ -1,8 +1,12 @@
 // What a host did in its last day, from reports as a dispatcher sends them: the
 // one that proposes a result says what the run took, and the one that ends the
 // attempt only says how it ended.
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { type SQL, sql } from "drizzle-orm/sql";
+import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
+import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import { readHostMetrics } from "../../packages/hub/src/storage/measurement/host-metrics.ts";
 import {
   ALPHA,
   BETA,
@@ -15,7 +19,7 @@ import {
   startedHub,
   usageOf,
 } from "./hub-measurement-fixture.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt, onPostgres } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -23,6 +27,7 @@ import {
 } from "./hub-storage-recovery-fixture.ts";
 
 const MINUTE = 60_000;
+const dialect = new SQLiteSyncDialect();
 type Report = Parameters<MeasuredHub["report"]>[1];
 
 /** Three samples of a host whose four slots were free for half of the time. */
@@ -71,7 +76,7 @@ async function reportSlots({ hub }: MeasuredHub) {
 
 /** The Hub's own record of a launch whose agent started and has exited. */
 function launched(f: Fixture, workId: string, ranMs: number) {
-  using db = new Database(f.config.databasePath, { readwrite: true });
+  using db = databaseAt(f.config.databasePath, { readwrite: true });
   db.run(
     `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
     VALUES ('work',?,?,1,?,'launch','{}','digest',?,'settled',?,?)`,
@@ -123,7 +128,17 @@ test("a host's last day has what its runs took, also when the last report does n
 
   const metrics = () => hub.hostMetrics24h(reader, runner.hostId);
   // Nobody knows how long the failed attempt ran, so no median is made up.
-  expect(metrics()).toEqual({ ok: true, metrics: null });
+  expect(metrics()).toEqual({
+    ok: true,
+    metrics: {
+      completedAttempts: 1,
+      failedAttempts: 1,
+      abortedAttempts: 0,
+      medianAttemptDurationMs: null,
+      slotUtilizationPct: 50,
+      tokenSummary: { inputTokens: 100, outputTokens: 10 },
+    },
+  });
   launched(f, BETA.workId, 3 * MINUTE);
   expect(metrics()).toEqual({
     ok: true,
@@ -141,21 +156,53 @@ test("a host's last day has what its runs took, also when the last report does n
     const read = metrics();
     return read.ok ? read.metrics?.medianAttemptDurationMs : undefined;
   };
-  using db = new Database(f.config.databasePath, { readwrite: true });
+  using db = databaseAt(f.config.databasePath, { readwrite: true });
   // A later launch whose exit nobody proved hides no earlier one.
   db.run(
-    `INSERT INTO effect SELECT p,'launch-later',work_id,attempt_no,?,effect_kind,target_body,digest,
+    `INSERT INTO effect (p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,
+      expires_ms,status,evidence,consumed_ms) SELECT p,'launch-later',work_id,attempt_no,?,effect_kind,target_body,digest,
       expires_ms,status,'{}',consumed_ms+1 FROM effect WHERE reservation=?`,
     ["8".repeat(32), `launch-${BETA.workId}`],
   );
   expect(median()).toBe(2 * MINUTE);
   // Another run of the attempt shares the event of its last report.
   db.run(
-    `INSERT INTO observation SELECT p,source,event_id,revision+1,binding,occurred_ms,observed_ms,coverage,
+    `INSERT INTO observation (p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,
+      generation,host_id,run_id,parent_id,external_actor_id,principal_id,details,boundary)
+      SELECT p,source,event_id,revision+1,binding,occurred_ms,observed_ms,coverage,
       work_id,attempt_no,generation,host_id,'another-run',parent_id,external_actor_id,principal_id,
       json_object('resultKind','proposal','execution',json_object('durationMs',?)),boundary
       FROM observation WHERE work_id=? AND json_extract(details,'$.resultKind')='terminal'`,
     [5 * MINUTE, BETA.workId],
   );
   expect(median()).toBe(3 * MINUTE);
+
+  // The rest is about SQLite's own query plan.
+  if (onPostgres) return;
+  using stored = databaseAt(f.config.databasePath, {
+    readonly: true,
+    safeIntegers: true,
+  });
+  const queries = drizzle(stored);
+  const plans: string[] = [];
+  const planned: Queries = {
+    run: queries.run.bind(queries),
+    all<T>(query: SQL): T[] {
+      if (dialect.sqlToQuery(query).sql.includes("o.run_id IS NOT"))
+        plans.push(
+          ...queries
+            .all<{ detail: string }>(sql`EXPLAIN QUERY PLAN ${query}`)
+            .map(({ detail }) => detail)
+            .filter((line) => /^(SEARCH|SCAN) o\b/.test(line)),
+        );
+      return queries.all<T>(query);
+    },
+  };
+  expect(readHostMetrics(planned, reader, runner.hostId, NOON)).toEqual(
+    metrics(),
+  );
+  // The other reports of an attempt are found by the attempt, not by time.
+  expect(plans).toHaveLength(2);
+  for (const line of plans)
+    expect(line).toContain("work_id=? AND attempt_no=?");
 });

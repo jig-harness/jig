@@ -30,7 +30,7 @@ describe("cleanEnv", () => {
 });
 
 describe("makeClone", () => {
-  test("spawned with inherited pass variables, the clone's environment has none", () => {
+  test("called in a process that holds pass variables, the clone's environment has none", () => {
     const r = Bun.spawnSync(
       [
         process.execPath,
@@ -42,7 +42,7 @@ describe("makeClone", () => {
         "probe: clone env",
       ],
       {
-        env: { ...process.env, ...INHERITED, [PROBE]: "1" },
+        env: { ...process.env, [PROBE]: "1" },
         stdout: "pipe",
         stderr: "pipe",
         timeout: 120_000,
@@ -53,6 +53,9 @@ describe("makeClone", () => {
   });
 
   test.skipIf(process.env[PROBE] === undefined)("probe: clone env", () => {
+    // The test preload removes a pass's variables, so this probe's own process
+    // sets them once its preloads have run.
+    Object.assign(process.env, INHERITED);
     expect(process.env.JIG_DRIVE_PASS_TOKEN).toBe("secret");
     const c = makeClone();
     try {

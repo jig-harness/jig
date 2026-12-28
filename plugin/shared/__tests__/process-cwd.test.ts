@@ -2,11 +2,16 @@
  * process-cwd.ts: a process listing is an answer only when it is complete.
  * Errors that name a process which ended are accepted, and so is one whose
  * working directory its owner cannot read because it holds privileges its
- * owner lacks or runs in a nested PID namespace (a container's); any other
+ * owner lacks or runs in a nested PID namespace (a container's) that does
+ * not mount the tree (nested-mounts.test.ts has one that does); a process
+ * whose working directory path is too long for the kernel to return also
+ * makes the listing no answer, naming that process; any other
  * error, an ordinary process of the probe's own PID namespace whose
- * directory cannot be read included, makes the listing no answer.
+ * directory cannot be read and that does not prove to be exiting included,
+ * makes the listing no answer.
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import {
   cwdHolders,
   detachedCarriers,
@@ -14,6 +19,7 @@ import {
   parseCwdListing,
   scanCwds,
   type AsyncProbeRun,
+  type CwdAnswer,
   type ProbeRun,
 } from "../../../packages/harness/src/shared/process-cwd.ts";
 import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
@@ -49,17 +55,44 @@ function statusSection(entry: RunResult): string {
   return `${kept ? `${kept}\n` : ""}==rc:0==\n`;
 }
 
-/** A runner answering the listing with `listing`, and batched status probes from `statuses`. */
+/**
+ * A runner answering the listing with `listing`, batched status probes from
+ * `statuses`, and the probe resolving a tree's symbolic links from `resolved`
+ * (each tree resolving to itself when absent there). A process whose mounts
+ * are asked for is in a container that mounts none of the host's trees.
+ */
 function runner(
   listing: RunResult,
   statuses: Record<string, RunResult> = {},
+  resolved: Record<string, RunResult> = {},
+  /** The mount probe's return code for a pid; one without an entry is read. */
+  mounted: Record<string, 1 | 2> = {},
 ): { run: ProbeRun; calls: string[][] } {
   const calls: string[][] = [];
   const run: ProbeRun = (argv, cwd) => {
     calls.push(argv);
+    if (argv[0] === "sh" && argv[3] === "resolve") {
+      expect(cwd).toBe("/");
+      const tree = argv[4] as string;
+      return resolved[tree] ?? result(0, `${tree}\n`);
+    }
     if (argv[0] === "sh" && argv.length === 3) {
       expect(cwd).toBe("/");
       return listing;
+    }
+    if (argv[0] === "sh" && argv[3] === "mounts") {
+      expect(cwd).toBe("/");
+      const sections = argv
+        .slice(4)
+        .map((pid) =>
+          mounted[pid] === undefined
+            ? `==pid:${pid}==\n90 80 0:50 / /\n==rc:0==\n`
+            : `==pid:${pid}==\n==rc:${mounted[pid]}==\n`,
+        );
+      return result(
+        0,
+        `==self==\n20 1 8:1 / /\n==rc:0==\n${sections.join("")}`,
+      );
     }
     if (argv[0] === "sh" && argv[3] === "sh") {
       expect(cwd).toBe("/");
@@ -149,6 +182,21 @@ describe("cwdHolders", () => {
       ),
     );
     expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+  });
+
+  test("is no answer when a working directory path is too long to read, naming that process", () => {
+    const { run, calls } = runner(
+      result(
+        1,
+        "/proc/1\t/\n/proc/42\t\n",
+        "find: '/proc/42/cwd': File name too long\n",
+      ),
+    );
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
+      unknown: "process 42's working directory path is too long to read",
+    });
+    // The refusal comes before any status probe is asked.
+    expect(calls).toHaveLength(1);
   });
 
   test("accepts a process that exits while find visits its task directory", () => {
@@ -251,6 +299,128 @@ describe("cwdHolders", () => {
     expect(cwdHolders(runner(result(0, "")).run, TOP)).toEqual({
       unknown: "the process listing failed (exit 0): no output",
     });
+  });
+});
+
+describe("lsof's warnings about mounts it cannot stat", () => {
+  const warning = (mount: string) =>
+    `lsof: WARNING: can't stat() nfs file system ${mount}\n      Output information may be incomplete.\n`;
+  const assumed = '      assuming "dev=1000006" from mount table\n';
+  const listing = "p1\nfcwd\nn/\np7\nfcwd\nn/w/holder/a\n";
+  const unrelated =
+    warning("/Volumes/Backups") + assumed + warning("/w/holder-2");
+  /** The one listing's answer for `top`, asked both ways; `real` is `top` resolved on the host. */
+  const answers = async (stderr: string, top: string, real = top) => {
+    const { run } = runner(
+      result(1, listing, stderr),
+      {},
+      { [top]: result(0, `${real}\n`) },
+    );
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "darwin",
+    );
+    return [cwdHolders(run, top, "darwin"), holdersIn(scan, top, real)];
+  };
+
+  test("a mount that neither holds the tree nor lies inside it is set aside", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, TOP)).toEqual([held, held]);
+    const free = { pids: [] };
+    expect(await answers(unrelated, "/w/other")).toEqual([free, free]);
+  });
+
+  test.each(["/", "/w", TOP, `${TOP}/cache`])(
+    "the tree's own mount, or one inside it, is no answer: %s",
+    async (mount) => {
+      const unknown = {
+        unknown: `lsof could not stat the file system at ${mount}`,
+      };
+      expect(await answers(unrelated + warning(mount), TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    },
+  );
+
+  test("a mount holding the tree only as resolved on the host is no answer", async () => {
+    const unknown = {
+      unknown: "lsof could not stat the file system at /mnt/work",
+    };
+    expect(
+      await answers(warning("/mnt/work"), "/work/tree", "/mnt/work/tree"),
+    ).toEqual([unknown, unknown]);
+    // The resolved name is compared too, not instead of the given one.
+    const free = { pids: [] };
+    expect(
+      await answers(warning("/mnt/other"), "/work/tree", "/mnt/work/tree"),
+    ).toEqual([free, free]);
+  });
+
+  test("an unrelated warning still lets both probes find a holder under the resolved tree", async () => {
+    const held = { pids: ["7"] };
+    expect(await answers(unrelated, "/alias/tree", TOP)).toEqual([held, held]);
+  });
+
+  test("OpenBSD's cwd listing ignores a warning only outside the queried tree", async () => {
+    // Recorded from lsof 4.99.7 on OpenBSD 7.9 after the device cache was warm.
+    const mount = "/tmp/hidden/mount";
+    const stderr = `lsof: WARNING: can't stat() mfs file system ${mount}\n      Output information may be incomplete.\n      assuming "dev=0" from mount table\n`;
+    const { run } = runner(
+      result(0, "p76864\nn/tmp/work\np93583\nn/tmp/work\n", stderr),
+    );
+    const held = { pids: ["76864", "93583"] };
+    const unknown = {
+      unknown: `lsof could not stat the file system at ${mount}`,
+    };
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "openbsd",
+    );
+    expect(cwdHolders(run, "/tmp/work", "openbsd")).toEqual(held);
+    expect(holdersIn(scan, "/tmp/work", "/tmp/work")).toEqual(held);
+    expect(cwdHolders(run, mount, "openbsd")).toEqual(unknown);
+    expect(holdersIn(scan, mount, mount)).toEqual(unknown);
+  });
+
+  test("a tree that cannot be resolved on the host is no answer beside a warning", async () => {
+    const { run, calls } = runner(
+      result(1, listing, warning("/Volumes/Backups")),
+      {},
+      { [TOP]: result(1, "", `cd: ${TOP}: No such file or directory`) },
+    );
+    expect(cwdHolders(run, TOP, "darwin")).toEqual({
+      unknown: `lsof could not stat a file system and ${TOP} cannot be resolved to compare with it: cd: ${TOP}: No such file or directory`,
+    });
+    // Without a warning the tree is not resolved at all.
+    const quiet = runner(result(0, listing));
+    expect(cwdHolders(quiet.run, TOP, "darwin")).toEqual({ pids: ["7"] });
+    expect(quiet.calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "darwin",
+    );
+    expect(holdersIn(scan, TOP)).toEqual({
+      unknown:
+        "lsof could not stat the file system at /Volumes/Backups and the tree's resolved name is unknown",
+    });
+  });
+
+  test("an escaped mount name, or any other line beside a warning, is no answer", async () => {
+    for (const line of [
+      "lsof: WARNING: can't stat() nfs file system /Volumes/a\\x01b",
+      "lsof: no pwd entry for UID 1001",
+    ]) {
+      const unknown = { unknown: line };
+      expect(await answers(`${unrelated}${line}\n`, TOP)).toEqual([
+        unknown,
+        unknown,
+      ]);
+    }
   });
 });
 
@@ -406,6 +576,11 @@ describe("scanCwds and holdersIn", () => {
       result(1, "/proc/1\t/\n", "find: boom\n"),
       {},
     ],
+    [
+      "a working directory path too long to read",
+      result(1, "/proc/1\t/\n", "find: '/proc/42/cwd': File name too long\n"),
+      {},
+    ],
     ["a failed listing", result(2, "", "lsof: not found\n"), {}],
     [
       "a partial lsof name beside a denied ordinary process",
@@ -428,7 +603,9 @@ describe("scanCwds and holdersIn", () => {
         "linux",
       );
       for (const tree of trees)
-        expect(holdersIn(scan, tree)).toEqual(cwdHolders(run, tree, "linux"));
+        expect(holdersIn(scan, tree, tree)).toEqual(
+          cwdHolders(run, tree, "linux"),
+        );
     },
   );
 
@@ -461,7 +638,7 @@ describe("scanCwds and holdersIn", () => {
           {},
           "linux",
         );
-        expect(holdersIn(scan, TOP)).toEqual(answer);
+        expect(holdersIn(scan, TOP, TOP)).toEqual(answer);
       }
     },
   );
@@ -612,12 +789,102 @@ describe("scanCwds and holdersIn", () => {
       };
       // Own process has no elevated capabilities and is in our PID namespace,
       // while nonexistent pid 999999999 vanished; the live probe must inspect
-      // both in one shell run and fail closed on own.
+      // both in one shell run and fail closed on own, which the mount probe
+      // then does not find exiting.
       const answer = cwdHolders(run, TOP, "linux");
-      expect(calls).toHaveLength(2);
+      expect(calls).toHaveLength(3);
+      expect(calls[1]?.slice(4)).toEqual([own, "999999999"]);
+      expect(calls[2]?.slice(3)).toEqual(["mounts", own]);
       expect(answer).toEqual({
         unknown: `process ${own}'s working directory cannot be read`,
       });
     },
+  );
+});
+
+// A process that is exiting loses its working directory before it stops being
+// listed, while its status still reads like a live one's.
+describe("an ordinary process whose directory went as it exited", () => {
+  const listing = result(0, "/proc/1\t/\n/proc/2\t/w/holder\n/proc/42\t\n");
+  const statuses = { "42": statusFile(NO_CAPS, "42") };
+  const unknown = { unknown: "process 42's working directory cannot be read" };
+
+  test.each<[string, 1 | 2 | undefined, CwdAnswer]>([
+    [
+      "is passed over once the mount probe proves it exited",
+      1,
+      { pids: ["2"] },
+    ],
+    ["blocks when its exit cannot be proved", 2, unknown],
+    ["blocks while its mounts still read", undefined, unknown],
+  ])("%s", async (_label, rc, answer) => {
+    const { run } = runner(
+      listing,
+      statuses,
+      {},
+      rc === undefined ? {} : { "42": rc },
+    );
+    expect(cwdHolders(run, "/w/holder", "linux")).toEqual(answer);
+    const scan = await scanCwds(
+      async (argv, cwd) => run(argv, cwd),
+      {},
+      "linux",
+    );
+    expect(holdersIn(scan, "/w/holder", "/w/holder")).toEqual(answer);
+  });
+
+  test("another one that is not exiting still blocks beside it", () => {
+    const { run } = runner(
+      result(0, "/proc/42\t\n/proc/43\t\n"),
+      { ...statuses, "43": statusFile(NO_CAPS, "43") },
+      {},
+      { "42": 1 },
+    );
+    expect(cwdHolders(run, TOP, "linux")).toEqual({
+      unknown: "process 43's working directory cannot be read",
+    });
+  });
+
+  test.skipIf(process.platform !== "linux")(
+    "a real process that exited and was not reaped is passed over",
+    async () => {
+      // `sleep` never reaps the child its shell started; the shell might, so
+      // the child ends (at the end of its input) only once `sleep` runs.
+      const parent = Bun.spawn(
+        [
+          "sh",
+          "-c",
+          "exec 3<&0; (read -r x) <&3 >&- & echo $!; exec sleep 30 3<&- >&-",
+        ],
+        { stdin: "pipe", stdout: "pipe", stderr: "ignore" },
+      );
+      try {
+        const pid = (await new Response(parent.stdout).text()).trim();
+        const state = () =>
+          /^State:\s+(\S)/m.exec(
+            readFileSync(`/proc/${pid}/status`, "utf8"),
+          )?.[1];
+        const until = performance.now() + 10_000;
+        const comm = () =>
+          readFileSync(`/proc/${parent.pid}/comm`, "utf8").trim();
+        while (comm() === "sh" && performance.now() < until) await Bun.sleep(5);
+        parent.stdin.end();
+        while (state() !== "Z" && performance.now() < until) await Bun.sleep(5);
+        expect(state()).toBe("Z");
+        const run: ProbeRun = (argv, cwd) => {
+          if (argv.length === 3)
+            return result(0, `/proc/1\t/\n/proc/${pid}\t\n`);
+          const proc = Bun.spawnSync(argv, {
+            ...(cwd === undefined ? {} : { cwd }),
+          });
+          return result(proc.exitCode ?? 1, proc.stdout.toString());
+        };
+        expect(cwdHolders(run, TOP, "linux")).toEqual({ pids: [] });
+      } finally {
+        parent.kill("SIGKILL");
+        await parent.exited;
+      }
+    },
+    20_000,
   );
 });

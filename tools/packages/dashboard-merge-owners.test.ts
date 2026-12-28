@@ -16,6 +16,7 @@ import type { HostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import type { Target } from "../../packages/dispatcher/src/publisher/merge-github.ts";
 import { publisherMergeCycle } from "../../packages/dispatcher/src/publisher/merge-send.ts";
+import { CLOSES_NOTHING } from "./hub-merge-fixture.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { mergeMountExposes } from "../../packages/harness/src/merge-isolation-inside.ts";
 import type {
@@ -32,7 +33,6 @@ const IDS: Record<string, number> = { [A]: 1001, [B]: 1002 };
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const MERGED = "c".repeat(40);
-const empty = { nodes: [], pageInfo: { hasNextPage: false } };
 
 const targetIn = (repo: string): Target => ({
   actionKind: "merge.send",
@@ -54,7 +54,13 @@ const TRAILER = (repo: string) =>
 function standInForge() {
   const seen: { token: string | null; call: string }[] = [];
   /** What the repositories allow, and their file on the base branch. */
-  const methods = { merge: true, squash: true, file: null as object | null };
+  const methods = {
+    merge: true,
+    squash: true,
+    file: null as object | null,
+    /** The issue #5 that each pull request closes. */
+    issue: undefined as object | undefined,
+  };
   const answer = (path: string, repo: string) => {
     if (path.endsWith("/permission"))
       return Response.json({ permission: "write" });
@@ -75,6 +81,8 @@ function standInForge() {
         enforcement: "active",
         current_user_can_bypass: "never",
       });
+    if (path.endsWith("/issues/5"))
+      return Response.json({ number: 5, state: "open", ...methods.issue });
     if (path.endsWith("/merge")) return new Response(null, { status: 502 });
     if (path.includes("/commits/"))
       return Response.json({
@@ -104,6 +112,7 @@ function standInForge() {
         variables: { owner: string; name: string };
       };
       const repo = `${variables.owner}/${variables.name}`;
+      const { issue } = methods;
       return Response.json({
         data: {
           repository: {
@@ -121,8 +130,13 @@ function standInForge() {
               baseRefName: "main",
               baseRef: { target: { oid: BASE, file: methods.file } },
               headRef: { target: { oid: HEAD, statusCheckRollup: null } },
-              labels: empty,
-              reviewThreads: { ...empty, totalCount: 0 },
+              ...CLOSES_NOTHING,
+              closingIssuesReferences: {
+                nodes: issue
+                  ? [{ number: 5, repository: { nameWithOwner: repo } }]
+                  : [],
+                pageInfo: { hasNextPage: false },
+              },
             },
           },
         },
@@ -267,19 +281,25 @@ const EVERY_CALL = [
   "GET main",
   "POST graphql",
 ];
+/** The merge App may not read issues, so the publisher's token does. */
+const CLOSES = "POST graphql";
 const READ_AFTER = ["PUT merge", "GET 7", `GET ${MERGED}`];
 
 test("every request of a merge carries the merge token of its repository's owner", async () => {
   await using host = world();
-  for (const token of ["merge-a-token", "merge-b-token"]) {
+  for (const owner of ["a", "b"]) {
     host.seen.length = 0;
     await host.tick();
-    expect(host.seen).toEqual(
-      [...EVERY_CALL, ...EVERY_CALL, ...READ_AFTER].map((call) => ({
-        token: `Bearer ${token}`,
-        call,
-      })),
-    );
+    const merges = `Bearer merge-${owner}-token`;
+    const inspected = [
+      ...EVERY_CALL.map((call) => ({ token: merges, call })),
+      { token: `Bearer publish-${owner}-token`, call: CLOSES },
+    ];
+    expect(host.seen).toEqual([
+      ...inspected,
+      ...inspected,
+      ...READ_AFTER.map((call) => ({ token: merges, call })),
+    ]);
   }
   const outcome = { kind: "merged", mergeCommitSha: MERGED };
   expect(host.settled).toMatchObject([
@@ -294,8 +314,31 @@ test("an offer in the other owner's repository gets that owner's token", async (
   await host.tick();
   expect(host.polls[0]?.forRepository).toBe(A);
   expect(new Set(host.seen.map(({ token }) => token))).toEqual(
-    new Set(["Bearer merge-b-token"]),
+    new Set(["Bearer merge-b-token", "Bearer publish-b-token"]),
   );
+});
+
+test("an operator step added to the closed issue during review holds the merge back", async () => {
+  await using host = world();
+  host.offers(() => ({ step: "prepare", target: targetIn(A) }));
+  const sent = () => host.seen.filter(({ call }) => call === "PUT merge");
+  host.methods.issue = { labels: [{ name: "manual-ops" }], body: null };
+  await host.tick();
+  expect(sent()).toEqual([]);
+  expect(host.seen.at(-1)).toEqual({
+    token: "Bearer publish-a-token",
+    call: "GET 5",
+  });
+  expect(host.logged).toContainEqual(
+    expect.objectContaining({
+      event: "merge-waiting",
+      code: "operator-steps",
+      reason: expect.stringContaining(`would close ${A}#5`),
+    }),
+  );
+  host.methods.issue = { labels: [], body: null };
+  await host.tick();
+  expect(sent()).toHaveLength(1);
 });
 
 test("a merge without a usable method sends nothing and says why once", async () => {
@@ -378,7 +421,7 @@ for (const [name, spoil, reason] of OFF)
     await host.tick();
     expect(host.settled).toMatchObject([{ requestId: "wish-1002" }]);
     expect(new Set(host.seen.map(({ token }) => token))).toEqual(
-      new Set(["Bearer merge-b-token"]),
+      new Set(["Bearer merge-b-token", "Bearer publish-b-token"]),
     );
   });
 
@@ -455,19 +498,11 @@ test("a host without the dashboard's private files reports no owner ready, and s
 });
 
 const ONE_OWNER = [
-  ["app", "merge-a-token", [...EVERY_CALL, ...EVERY_CALL, ...READ_AFTER]],
+  ["app", "merge-a-token", EVERY_CALL],
   [
     "publisher",
     "publish-a-token",
-    [
-      "GET permission",
-      "GET main",
-      "POST graphql",
-      "GET permission",
-      "GET main",
-      "POST graphql",
-      ...READ_AFTER,
-    ],
+    ["GET permission", "GET main", "POST graphql"],
   ],
 ] as const;
 for (const [identity, token, calls] of ONE_OWNER)
@@ -483,9 +518,15 @@ for (const [identity, token, calls] of ONE_OWNER)
       },
     }));
     await host.tick();
-    expect(host.seen).toEqual(
-      calls.map((call) => ({ token: `Bearer ${token}`, call })),
-    );
+    const inspected = [
+      ...calls.map((call) => ({ token: `Bearer ${token}`, call })),
+      { token: "Bearer publish-a-token", call: CLOSES },
+    ];
+    expect(host.seen).toEqual([
+      ...inspected,
+      ...inspected,
+      ...READ_AFTER.map((call) => ({ token: `Bearer ${token}`, call })),
+    ]);
     expect(host.settled).toMatchObject([{ requestId: "wish-1001" }]);
     // A failed proof stops new merges. One that was sent is still settled.
     host.seen.length = 0;

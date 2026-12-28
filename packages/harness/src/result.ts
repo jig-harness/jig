@@ -60,6 +60,7 @@ const RESULT = closed(
     ),
     proposedBranch: words(255),
     checksPassed: flag,
+    unrelatedChecks: listOf(text(/^[^\0]{1,128}$/u), 0, 64),
     threadOutcomes: listOf(
       closed({
         threadId: subject,

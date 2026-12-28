@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -15,6 +15,21 @@ import {
   type Deps,
   main,
 } from "../../../../packages/harness/src/skills/file-issue/validate-labels.ts";
+import {
+  type Call,
+  jira,
+  routes,
+} from "../../../../plugin/shared/__tests__/tracker/jira-fixtures.ts";
+
+const tempDirs: string[] = [];
+const makeTempDir = (prefix: string) => {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
+};
+afterAll(() => {
+  for (const dir of tempDirs) rmSync(dir, { recursive: true, force: true });
+});
 
 const lintScript = join(
   import.meta.dir,
@@ -122,7 +137,7 @@ describe("the taxonomy lint and a field-only category", () => {
   });
 
   test("the lint command passes a field-only category and fails a malformed one", () => {
-    const dir = mkdtempSync(join(tmpdir(), "field-only-lint-"));
+    const dir = makeTempDir("field-only-lint-");
     const good = join(dir, "good.yaml");
     const bad = join(dir, "bad.yaml");
     writeFileSync(good, taxonomyText(FIELD_ONLY));
@@ -190,7 +205,7 @@ describe("the label validator and a field-only category", () => {
 });
 
 describe("validate-labels.ts with a field-only category", () => {
-  const dir = mkdtempSync(join(tmpdir(), "field-only-validate-"));
+  const dir = makeTempDir("field-only-validate-");
   const path = join(dir, "label-taxonomy.yaml");
   writeFileSync(path, taxonomyText(FIELD_ONLY));
   const labels = ["feature", "area:api", "fixversion:2.4"];
@@ -207,15 +222,23 @@ describe("validate-labels.ts with a field-only category", () => {
       console.error = error;
     }
   };
-  /** A tracker whose labels are `names`, recording which it was asked about. */
+  /** A tracker whose labels are `names`, backing only `prefixes` as read-only fields. */
   const tracker = (names: string[], prefixes = ["fixversion:"]) => {
     let opened = 0;
     const deps: Deps = {
-      fieldLabelPrefixes: () => prefixes,
       openTracker: () => {
         opened++;
         return {
           listLabels: async () => names.map((name) => ({ name, group: null })),
+          fieldLabelProblems: async (asked) =>
+            new Map(
+              asked
+                .filter((p) => !prefixes.includes(p))
+                .map((p) => [
+                  p,
+                  `the configured tracker has no field read as labels with the prefix '${p}' (issue_tracker.jira.field_labels)`,
+                ]),
+            ),
         };
       },
       readStdin: async () => "",
@@ -263,10 +286,10 @@ describe("validate-labels.ts with a field-only category", () => {
     );
     const drafts: string[][] = [];
     const deps: Deps = {
-      fieldLabelPrefixes: () => ["fixversion:"],
       openTracker: () => ({
         listLabels: async () =>
           ["feature", "area:api"].map((name) => ({ name, group: null })),
+        fieldLabelProblems: async () => new Map(),
         filedAs: async (draft) => {
           drafts.push(draft.labels);
           return { nativeType: null, labels: draft.labels };
@@ -298,7 +321,7 @@ describe("validate-labels.ts with a field-only category", () => {
   });
 
   test("with --check-tracker: a field-only category with no tracker field behind its prefix is invalid", async () => {
-    const { deps, opened } = tracker(["feature", "area:api"], []);
+    const { deps } = tracker(["feature", "area:api"], []);
     const { code, out } = await capture(
       ["--check-tracker", "--taxonomy", path, ...labels],
       deps,
@@ -307,6 +330,524 @@ describe("validate-labels.ts with a field-only category", () => {
     expect(out).toContain(
       "category 'fixversion' is 'field_only: true', but the configured tracker has no field read as labels with the prefix 'fixversion:'",
     );
-    expect(opened()).toBe(0);
+  });
+
+  test("with --check-tracker: an unused unmapped field-only category is also invalid", async () => {
+    const { deps } = tracker(["feature", "area:api"], []);
+    const { code, out } = await capture(
+      ["--check-tracker", "--taxonomy", path, "feature", "area:api"],
+      deps,
+    );
+    expect(code).toBe(3);
+    expect(out).toContain(
+      "category 'fixversion' is 'field_only: true', but the configured tracker has no field read as labels with the prefix 'fixversion:'",
+    );
+  });
+
+  test("with --check-tracker: a tracker without field-label support rejects field-only categories", async () => {
+    const deps: Deps = {
+      openTracker: () => ({
+        listLabels: async () =>
+          ["feature", "area:api"].map((name) => ({ name, group: null })),
+      }),
+      readStdin: async () => "",
+    };
+    const { code, out } = await capture(
+      ["--check-tracker", "--taxonomy", path, "feature", "area:api"],
+      deps,
+    );
+    expect(code).toBe(3);
+    expect(out).toContain(
+      "category 'fixversion' is 'field_only: true', but the configured tracker has no field read as labels with the prefix 'fixversion:'",
+    );
+  });
+});
+
+describe("validate-labels.ts --check-tracker against Jira field backing", () => {
+  const dir = makeTempDir("field-only-jira-");
+  const writeTaxonomy = (name: string, body: string) => {
+    const file = join(dir, name);
+    writeFileSync(file, body);
+    return file;
+  };
+  const taxPath = writeTaxonomy("fixversion.yaml", taxonomyText(FIELD_ONLY));
+  const SITE_FIELDS = [
+    {
+      id: "fixVersions",
+      name: "Fix versions",
+      schema: { type: "array", items: "version", system: "fixVersions" },
+      clauseNames: ["fixVersion"],
+    },
+    {
+      id: "customfield_10050",
+      name: "Size",
+      schema: { type: "option" },
+    },
+    {
+      id: "customfield_10060",
+      name: "Work Type",
+      schema: { type: "option" },
+    },
+    {
+      id: "priority",
+      name: "Priority",
+      schema: { type: "priority", system: "priority" },
+    },
+    {
+      id: "issuetype",
+      name: "Issue Type",
+      schema: { type: "issuetype", system: "issuetype" },
+    },
+    {
+      id: "customfield_10070",
+      name: "Team",
+      schema: { type: "option" },
+    },
+    {
+      id: "customfield_10071",
+      name: "Team",
+      schema: { type: "option" },
+    },
+    {
+      id: "customfield_10080",
+      name: "Driver",
+      schema: { type: "user" },
+    },
+    {
+      id: "customfield_10090",
+      name: "Notes",
+      schema: {
+        type: "string",
+        custom: "com.atlassian.jira.plugin.system.customfieldtypes:textarea",
+      },
+    },
+  ];
+  const siteLabels = {
+    values: ["feature", "bug", "small", "area:api"],
+    startAt: 0,
+    maxResults: 1000,
+    total: 4,
+    isLast: true,
+  };
+  const capture = async (argv: string[], deps: Deps) => {
+    const lines: string[] = [];
+    const { log, error } = console;
+    console.log = (line: string) => lines.push(line);
+    console.error = (line: string) => lines.push(line);
+    try {
+      return { code: await main(argv, deps), out: lines.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = error;
+    }
+  };
+  const jiraDeps = (
+    overlay: Parameters<typeof jira>[1],
+    fieldResponse: unknown = SITE_FIELDS,
+  ): Deps => ({
+    openTracker: () =>
+      jira(
+        routes({
+          "GET field": fieldResponse,
+          "GET label": siteLabels,
+        }),
+        overlay,
+      ).t,
+    readStdin: async () => "",
+  });
+
+  test("passes when every field-only category maps to one non-facet field of a supported type", async () => {
+    const deps = jiraDeps({
+      issue_tracker: {
+        jira: { field_labels: { "Fix versions": "fixversion:" } },
+      },
+    });
+    const used = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+        "fixversion:2.4",
+      ],
+      deps,
+    );
+    expect(used.code).toBe(0);
+    expect(JSON.parse(used.out).fieldOnly).toEqual(["fixversion:2.4"]);
+    const unused = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+      ],
+      deps,
+    );
+    expect(unused.code).toBe(0);
+  });
+
+  test("refuses an unused field-only category mapped to no field", async () => {
+    const deps = jiraDeps({ issue_tracker: { jira: { field_labels: {} } } });
+    const { code, out } = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+      ],
+      deps,
+    );
+    expect(code).toBe(3);
+    expect(JSON.parse(out).errors[0]).toContain("fixversion:");
+  });
+
+  test("refuses a field-only category mapped to a field that keeps size, type or priority", async () => {
+    const sizeTax = writeTaxonomy(
+      "size-field-only.yaml",
+      `version: 1
+types: [{ id: feature }, { id: bug }]
+statuses: [{ id: todo }]
+groups:
+  - id: size
+    labels: [{ id: small }, { id: large }]
+categories:
+  - id: area
+    prefix: "area:"
+    labels: [{ id: api }]
+  - id: sizing
+    prefix: "sizing:"
+    field_only: true
+    labels: [{ id: small }]
+`,
+    );
+    // By field name, and by id alias (facets uses id, field_labels uses name)
+    for (const facetField of ["Size", "customfield_10050"]) {
+      const deps = jiraDeps({
+        issue_tracker: {
+          jira: { field_labels: { Size: "sizing:" } },
+          facets: { size: { store: "field", field: facetField } },
+        },
+        taxonomy: { types: ["feature", "bug"], sizes: ["small", "large"] },
+      });
+      const { code, out } = await capture(
+        [
+          "--check-tracker",
+          "--json",
+          "--taxonomy",
+          sizeTax,
+          "feature",
+          "small",
+          "area:api",
+        ],
+        deps,
+      );
+      expect(code).toBe(3);
+      expect(JSON.parse(out).errors[0]).toContain(
+        "keeps the size facet and is written by the adapter itself",
+      );
+    }
+
+    // Type facet field
+    const typeDeps = jiraDeps({
+      issue_tracker: {
+        jira: { field_labels: { "Work Type": "fixversion:" } },
+        facets: { type: { store: "field", field: "customfield_10060" } },
+      },
+      taxonomy: { types: ["feature", "bug"], sizes: null },
+    });
+    const typeRes = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+      ],
+      typeDeps,
+    );
+    expect(typeRes.code).toBe(3);
+    expect(JSON.parse(typeRes.out).errors[0]).toContain(
+      "keeps the type facet and is written by the adapter itself",
+    );
+
+    // Native issuetype field
+    const nativeTypeDeps = jiraDeps({
+      issue_tracker: {
+        jira: { field_labels: { "Issue Type": "fixversion:" } },
+        facets: { type: { store: "native" } },
+      },
+      taxonomy: { types: ["feature", "bug"], sizes: null },
+    });
+    const nativeTypeRes = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+      ],
+      nativeTypeDeps,
+    );
+    expect(nativeTypeRes.code).toBe(3);
+    expect(JSON.parse(nativeTypeRes.out).errors[0]).toContain(
+      "keeps the type facet and is written by the adapter itself",
+    );
+
+    // Native priority field
+    const prioDeps = jiraDeps({
+      issue_tracker: {
+        jira: { field_labels: { Priority: "fixversion:" } },
+      },
+      taxonomy: { types: ["feature", "bug"], sizes: null },
+    });
+    const prioRes = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "feature",
+        "area:api",
+      ],
+      prioDeps,
+    );
+    expect(prioRes.code).toBe(3);
+    expect(JSON.parse(prioRes.out).errors[0]).toContain(
+      "keeps the priority facet and is written by the adapter itself",
+    );
+  });
+
+  test("refuses when a configured facet field is missing or ambiguous instead of treating the field as free", async () => {
+    for (const [facetField, expected] of [
+      ["Team", "is the name of 2 fields of the site"],
+      ["Missing", "names no field of the site"],
+    ] as const) {
+      const deps = jiraDeps({
+        issue_tracker: {
+          jira: { field_labels: { customfield_10070: "fixversion:" } },
+          facets: { size: { store: "field", field: facetField } },
+        },
+        taxonomy: { types: ["feature", "bug"], sizes: ["small", "large"] },
+      });
+      const { code, out } = await capture(
+        [
+          "--check-tracker",
+          "--json",
+          "--taxonomy",
+          taxPath,
+          "feature",
+          "area:api",
+        ],
+        deps,
+      );
+      expect(code).toBe(1);
+      expect(out).toContain("issue_tracker.facets.size.field");
+      expect(out).toContain(expected);
+    }
+  });
+
+  test("keeps the local exit 3 verdict without reading site fields when missing facets have no filing payload", async () => {
+    let fieldReads = 0;
+    const deps: Deps = {
+      openTracker: () => ({
+        listLabels: async () => {
+          throw new Error("outage");
+        },
+        fieldLabelProblems: async () => {
+          fieldReads++;
+          throw new Error("outage");
+        },
+      }),
+      readStdin: async () => "",
+    };
+    const { code, out } = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        taxPath,
+        "--type",
+        "feature",
+        "area:api",
+      ],
+      deps,
+    );
+    expect(code).toBe(3);
+    expect(fieldReads).toBe(0);
+    expect(JSON.parse(out).missing).toContain("priority");
+  });
+
+  test("bounds fieldLabelProblems with an abort signal and cancels shared Jira discovery when the last waiter leaves", async () => {
+    let fieldSignal: AbortSignal | undefined;
+    let myselfSignal: AbortSignal | undefined;
+    const { t } = jira(
+      routes({
+        "GET myself": (call: Call) => {
+          myselfSignal = call.signal;
+          return new Promise((_resolve, reject) => {
+            call.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted myself")),
+            );
+          });
+        },
+        "GET field": (call: Call) => {
+          fieldSignal = call.signal;
+          return new Promise((_resolve, reject) => {
+            call.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted field")),
+            );
+          });
+        },
+      }),
+      {
+        issue_tracker: {
+          jira: { field_labels: { "Fix versions": "fixversion:" } },
+        },
+      },
+    );
+    const deps: Deps = {
+      openTracker: () => t,
+      readStdin: async () => "",
+      fieldCheckTimeoutMs: 40,
+    };
+    const { code, out } = await capture(
+      ["--check-tracker", "--taxonomy", taxPath, "feature", "area:api"],
+      deps,
+    );
+    expect(code).toBe(1);
+    expect(out).toContain("the tracker's fields could not be read");
+    expect(myselfSignal).toBeDefined();
+    expect(myselfSignal?.aborted).toBe(true);
+    expect(fieldSignal).toBeUndefined();
+
+    // When auth succeeds and GET field stalls, aborting the last waiter cancels GET field,
+    // while a second waiter keeps it alive until that waiter also leaves.
+    let slowFieldSignal: AbortSignal | undefined;
+    const slow = jira(
+      routes({
+        "GET field": (call: Call) => {
+          slowFieldSignal = call.signal;
+          return new Promise((_resolve, reject) => {
+            call.signal?.addEventListener("abort", () =>
+              reject(new Error("aborted field")),
+            );
+          });
+        },
+      }),
+      {
+        issue_tracker: {
+          jira: { field_labels: { "Fix versions": "fixversion:" } },
+        },
+      },
+    );
+    const first = new AbortController();
+    const second = new AbortController();
+    const p1 = slow.t.fieldLabelProblems?.(["fixversion:"], first.signal);
+    const p2 = slow.t.fieldLabelProblems?.(["fixversion:"], second.signal);
+    // Let GET myself resolve and GET field start.
+    const deadline = Date.now() + 2000;
+    while (slowFieldSignal === undefined && Date.now() < deadline)
+      await Bun.sleep(5);
+    expect(slowFieldSignal).toBeDefined();
+    first.abort(new Error("first left"));
+    await expect(p1).rejects.toThrow();
+    expect(slowFieldSignal?.aborted).toBe(false);
+    second.abort(new Error("second left"));
+    await expect(p2).rejects.toThrow();
+    expect(slowFieldSignal?.aborted).toBe(true);
+  });
+
+  test("refuses a field-only category whose field is missing, ambiguous or of an unsupported type", async () => {
+    const cases: Array<[Record<string, string>, string]> = [
+      [{ Missing: "fixversion:" }, "matches 0 fields"],
+      [{ Team: "fixversion:" }, "matches 2 fields"],
+      [{ Driver: "fixversion:" }, 'of type "user"'],
+      [{ Notes: "fixversion:" }, "rich text"],
+    ];
+    for (const [fieldLabels, expected] of cases) {
+      const deps = jiraDeps({
+        issue_tracker: { jira: { field_labels: fieldLabels } },
+      });
+      const { code, out } = await capture(
+        [
+          "--check-tracker",
+          "--json",
+          "--taxonomy",
+          taxPath,
+          "feature",
+          "area:api",
+        ],
+        deps,
+      );
+      expect(code).toBe(3);
+      expect(JSON.parse(out).errors[0]).toContain(expected);
+    }
+  });
+
+  test("reports an error for every broken field-only category in one run", async () => {
+    const multiTax = writeTaxonomy(
+      "multi.yaml",
+      `${taxonomyText(FIELD_ONLY)}  - id: driver
+    prefix: "driver:"
+    field_only: true
+    open: "[a-z]+"
+  - id: orphan
+    prefix: "orphan:"
+    field_only: true
+    open: "[a-z]+"
+`,
+    );
+    const deps = jiraDeps({
+      issue_tracker: {
+        jira: {
+          field_labels: { "Fix versions": "fixversion:", Driver: "driver:" },
+        },
+      },
+    });
+    const { code, out } = await capture(
+      [
+        "--check-tracker",
+        "--json",
+        "--taxonomy",
+        multiTax,
+        "feature",
+        "area:api",
+      ],
+      deps,
+    );
+    expect(code).toBe(3);
+    const errors = JSON.parse(out).errors as string[];
+    expect(errors).toHaveLength(2);
+    expect(
+      errors.some((e) => e.includes("driver") && e.includes('"user"')),
+    ).toBe(true);
+    expect(
+      errors.some((e) => e.includes("orphan") && e.includes("orphan:")),
+    ).toBe(true);
+  });
+
+  test("exits 1 when reading the tracker's fields fails", async () => {
+    const deps = jiraDeps(
+      {
+        issue_tracker: {
+          jira: { field_labels: { "Fix versions": "fixversion:" } },
+        },
+      },
+      new Error("connection refused"),
+    );
+    const { code, out } = await capture(
+      ["--check-tracker", "--taxonomy", taxPath, "feature", "area:api"],
+      deps,
+    );
+    expect(code).toBe(1);
+    expect(out).toContain("connection refused");
   });
 });

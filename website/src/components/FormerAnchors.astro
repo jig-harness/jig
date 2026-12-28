@@ -1,0 +1,17 @@
+---
+// Anchors a page had under earlier headings, at the part that answers them
+// now, so a saved link still lands. scripts/addresses.txt lists them.
+interface Props {
+  ids: readonly string[];
+}
+const { ids } = Astro.props;
+---
+
+{ids.map((id) => <span id={id} />)}
+
+<style>
+  span {
+    display: block;
+    scroll-margin-top: var(--sticky-top);
+  }
+</style>

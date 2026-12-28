@@ -2,7 +2,13 @@
 // suite: the attempt's directory with its frozen snapshot, the orders, and a
 // process whose frames are written and read one at a time with a deadline.
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { deflateSync } from "node:zlib";
 import { digestOf } from "../../../packages/harness/src/digest.ts";
@@ -156,7 +162,10 @@ export function bindCheckout(
   writeFileSync(join(workspace, ".git"), `gitdir: ${gitDir}\n`);
 }
 
-export function newAttempt(suite: Suite, name: string): Attempt {
+export function newAttempt(
+  suite: Pick<Suite, "scratch">,
+  name: string,
+): Attempt {
   const root = join(suite.scratch, "attempts", name);
   const outputDir = join(root, "artifacts", "w7-a3");
   mkdirSync(join(root, "snapshots"), { recursive: true });
@@ -291,7 +300,10 @@ export function planAgent(suite: Suite, plan: Fields): void {
 }
 
 /** What a process was started with, or nothing when it is gone or another user's. */
-function startedWith(pid: string, what: "cmdline" | "environ"): string {
+function startedWith(
+  pid: string,
+  what: "cmdline" | "environ" | "status",
+): string {
   try {
     return readFileSync(`/proc/${pid}/${what}`, "latin1");
   } catch (error) {
@@ -334,6 +346,22 @@ export const isolatedAgents = (suite: Suite): number[] =>
     )
     .map(Number);
 
+/** Whose child a process is, up to the first process of the host. */
+export function ancestorsOf(pid: number): number[] {
+  const above: number[] = [];
+  for (let at = pid; at > 1; ) {
+    at = Number(/^PPid:\t(\d+)$/m.exec(startedWith(String(at), "status"))?.[1]);
+    above.push(at);
+  }
+  return above;
+}
+
+/** The namespace of one kind that a process runs in. */
+export const namespaceOf = (
+  pid: number,
+  kind: "mnt" | "net" | "pid" | "user",
+): string => readlinkSync(`/proc/${pid}/ns/${kind}`);
+
 /** The host PID of the process that was asked to sleep exactly so long. */
 export const sleepingProcess = (sleep: unknown): string | undefined =>
   processes().find((pid) =>
@@ -342,6 +370,20 @@ export const sleepingProcess = (sleep: unknown): string | undefined =>
 
 export const isSleeping = (sleep: unknown): boolean =>
   sleepingProcess(sleep) !== undefined;
+
+/** Give both marked and detached processes time to exit after the harness dies. */
+export async function waitForAttemptExit(
+  suite: Suite,
+  ms: number,
+): Promise<void> {
+  const slept = agentLog(suite).flatMap(({ sleep }) => sleep ?? []);
+  const until = performance.now() + ms;
+  while (
+    performance.now() < until &&
+    (isolatedProcesses(suite).length > 0 || slept.some(isSleeping))
+  )
+    await Bun.sleep(10);
+}
 
 /** What the suite's agent wrote down since it was last planned. */
 export const agentLog = (suite: Suite): Fields[] => [

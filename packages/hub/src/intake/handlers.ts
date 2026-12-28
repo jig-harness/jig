@@ -4,7 +4,7 @@
 // before the reply says so.
 import { createHash } from "node:crypto";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
-import { RequestRefusal } from "../server/refusal.ts";
+import { failedCheck, RequestRefusal } from "../server/refusal.ts";
 import type {
   HubHandler,
   HubReply,
@@ -13,9 +13,8 @@ import type {
 } from "../server/types.ts";
 import { object } from "../server/wire.ts";
 import type { SourceTarget, StorageRefusal } from "../storage/index.ts";
-import { faultKind } from "./defect.ts";
+import { faultKind, type OnDefect } from "./defect.ts";
 import type { DeliveredItem, DeliveryMapping } from "./delivery.ts";
-import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
 import { mapGithubDelivery } from "./github-delivery.ts";
 import { mapLinearDelivery } from "./linear-delivery.ts";
 import type { SourceScope } from "./scope.ts";
@@ -25,10 +24,11 @@ import type { Json } from "./values.ts";
 
 export type WebhookStorage = StoragePort<
   "recordWebhookDelivery" | "issueNamespaces"
-> &
-  DrainStorage;
+>;
 
-export interface WebhookHandlerOptions extends WorkNotice {
+export interface WebhookHandlerOptions {
+  readonly nowMs: () => number;
+  readonly onDefect?: OnDefect;
   readonly storage: WebhookStorage;
   readonly scope: SourceScope;
   /** The stable ID of the forge whose webhook secret the listener checks. */
@@ -39,6 +39,11 @@ export interface WebhookHandlerOptions extends WorkNotice {
   };
   /** Told which label a recorded GitHub event put on an item or took off it. */
   readonly onLabel?: (target: SourceTarget, label: string) => void;
+  /** Told of a signed delivery answered 2xx with nothing to read: a kind the
+   * Hub does not use, or an item it keeps no row of. */
+  readonly onIgnored?:
+    | ((source: WebhookSource, event: string) => void)
+    | undefined;
 }
 
 const RETRY_MS = 2_000;
@@ -66,7 +71,7 @@ async function served<Concern extends { readonly subject: SourceSubject }>(
     }
     if (answer.kind === "served") kept.push(concern);
   }
-  if (kept.length === 0) throw new RequestRefusal("unauthorized");
+  if (kept.length === 0) throw failedCheck("scope", "unauthorized");
   return kept;
 }
 
@@ -84,9 +89,7 @@ function storageRefusal(code: StorageRefusal): RequestRefusal {
 
 type WebhookDelivery = Parameters<WebhookStorage["recordWebhookDelivery"]>[0];
 
-/** What became of one item of a delivery. `unkept` is final: the Hub has no
- * partition for the source, and sending the event again would not add one. */
-type Kept = "recorded" | "duplicate" | "unkept";
+type Kept = "recorded" | "duplicate";
 
 /** Make one delivery durable. The source learns a closed code at most, so the
  * supervisor is told what stood in the way. */
@@ -101,7 +104,6 @@ async function keep(
     const decision = await storage.recordWebhookDelivery(delivery);
     if (decision.ok) return decision.changed ? "recorded" : "duplicate";
     report(decision.code);
-    if (decision.code === "missing-partition") return "unkept";
     throw storageRefusal(decision.code);
   } catch (error) {
     if (!(error instanceof RequestRefusal)) report(faultKind(error));
@@ -109,24 +111,28 @@ async function keep(
   }
 }
 
-/** Keep one obligation, then tell the work partition. */
+/** Keep one obligation for the source scheduler to carry over. */
 async function record(
   options: WebhookHandlerOptions,
-  { target, identity }: DeliveredItem,
+  { target, identity, baseMove, baseOnly }: DeliveredItem,
   bodyDigest: string,
-  { deliveryHint, signal }: HubRequest,
+  { deliveryHint }: HubRequest,
   label: string | undefined,
 ): Promise<Kept> {
   const kept = await keep(options, {
     ...target,
-    authenticatedIdentity: identity,
+    authenticatedIdentity:
+      baseMove && deliveryHint !== undefined
+        ? JSON.stringify([identity, deliveryHint])
+        : identity,
     bodyDigest,
     ...(deliveryHint === undefined ? {} : { providerDeliveryId: deliveryHint }),
     receivedAtMs: options.nowMs(),
+    ...(baseMove ? { baseMove } : {}),
+    ...(baseOnly ? { baseOnly } : {}),
   });
   if (kept === "recorded" && label !== undefined)
     options.onLabel?.(target, label);
-  if (kept !== "unkept") await notifyWork(options, target.partition, signal);
   return kept;
 }
 
@@ -205,30 +211,34 @@ async function intake(
 ): Promise<HubReply> {
   const { message, rawBody } = request;
   const payload = object(message);
-  if (!payload) throw new RequestRefusal("invalid-request");
+  if (!payload) throw failedCheck("body", "invalid-request");
   if (
     source === "linear" &&
     options.linear &&
     payload.organizationId !== options.linear.organizationId
   )
-    throw new RequestRefusal("unauthorized");
+    throw failedCheck("scope", "unauthorized");
+  const ignored = () => {
+    options.onIgnored?.(source, request.webhookEvent ?? "unknown");
+    return REPLY.ignored;
+  };
   const bodyDigest = eventDigest(source, payload, rawBody);
   const mapped = map(payload, bodyDigest);
-  if (mapped.kind === "invalid") throw new RequestRefusal("invalid-request");
-  if (mapped.kind === "unscoped") return REPLY.ignored;
+  if (mapped.kind === "invalid") throw failedCheck("shape", "invalid-request");
+  if (mapped.kind === "unscoped") return ignored();
   if (mapped.kind === "untracked") {
     const concerns = configuredConcerns(options, [mapped]);
     if (concerns.length > 0) await served(options, concerns);
-    return REPLY.ignored;
+    return ignored();
   }
   const items = configuredConcerns(options, await itemsOf(options, mapped));
-  if (items.length === 0) return REPLY.ignored;
+  if (items.length === 0) return ignored();
   const kept = new Set<Kept>();
   const label = source === "github" ? changedGithubLabel(payload) : undefined;
   for (const item of await served(options, items))
     kept.add(await record(options, item, bodyDigest, request, label));
   if (kept.has("recorded")) return recordedFor(source);
-  return kept.has("duplicate") ? REPLY.duplicate : REPLY.ignored;
+  return REPLY.duplicate;
 }
 
 /** The handlers for `HubHandlers.webhooks`, by the listener's source name. */

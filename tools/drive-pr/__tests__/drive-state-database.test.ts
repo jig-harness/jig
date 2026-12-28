@@ -11,7 +11,7 @@ import { seedAcceptedLadder } from "./ladder-verdict-fixture.ts";
  * over is refused its post.
  */
 import { Database } from "bun:sqlite";
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -36,6 +36,13 @@ import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/st
 import { ACTOR } from "./drive-pr-harness.ts";
 import { scopedStateDir } from "./scoped-state-dir.ts";
 import { lockNames, readLease, readState, writeState } from "./state-rows.ts";
+
+// These cases spawn the real drive-state commands and kill them inside their
+// locked sections. Measured on an idle machine, the slowest case takes about
+// 3 s; a shared runner starved of CPU has taken these past the suite's 30s
+// per-test default. This is the end-to-end budget the suite's other driver
+// cases declare.
+setDefaultTimeout(120_000);
 
 const SCRIPTS = join(
   import.meta.dir,
@@ -77,7 +84,13 @@ function env(dir: string, extra: Record<string, string> = {}) {
       continue;
     out[k] = v;
   }
-  return { ...out, DRIVE_PR_STATE_DIR: dir, ...extra };
+  return {
+    ...out,
+    DRIVE_PR_STATE_DIR: dir,
+    DRIVE_PR_HANDOFF_DIR: join(dir, "handoff"),
+    DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox"),
+    ...extra,
+  };
 }
 
 function run(dir: string, args: string[], extra: Record<string, string> = {}) {
@@ -117,6 +130,7 @@ describe("the records registry", () => {
         "drive_state",
         "imports",
         "leases",
+        "local_loops",
         "locks",
         "review_rounds",
         "stops",
@@ -234,6 +248,29 @@ describe("two drive-state.ts commands at once", () => {
     ]);
     expectSpawnExit(next, 0);
     expect(next.stdout.toString().trim()).toBe("3");
+  });
+
+  it("does not bind an earlier head to a later shared round", () => {
+    const dir = stateDir();
+    expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 0);
+    expectSpawnExit(run(dir, ["count-round", "999", "--head", HEAD_B]), 0);
+
+    const earlier = run(dir, ["bump-round", "999", "--head", HEAD_A]);
+    expectSpawnExit(earlier, 3);
+    expect(earlier.stderr.toString()).toContain("round 1");
+    expect(readState(dir, "999")).toMatchObject({
+      lastCountedHead: HEAD_A,
+      rounds: 1,
+    });
+
+    const latest = run(dir, ["bump-round", "999", "--head", HEAD_B]);
+    expectSpawnExit(latest, 0);
+    expect(latest.stdout.toString().trim()).toBe("2");
+    expectSpawnExit(run(dir, ["bump-round", "999", "--head", HEAD_A]), 3);
+    expect(readState(dir, "999")).toMatchObject({
+      lastCountedHead: HEAD_B,
+      rounds: 2,
+    });
   });
 
   it("reports the current round when no head is named", () => {

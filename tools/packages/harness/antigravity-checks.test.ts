@@ -1,8 +1,8 @@
-// Scope: the Antigravity adapter's checks that start no process: which models
+// Scope: the Antigravity adapter's preflight checks: which models
 // select it, the CLI versions it accepts, the environment it strips of keys,
 // the redaction of sign-in values, and how a failed run is classified.
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -11,6 +11,7 @@ import {
   antigravityVersionProblem,
   classifyAntigravityFailure,
   NO_KEYRING,
+  probeAntigravityCli,
   redactOAuthText,
   validateProfileDir,
 } from "../../../packages/harness/src/antigravity.ts";
@@ -29,6 +30,35 @@ describe("Antigravity standalone harness unit checks", () => {
     expect(antigravityVersionProblem("2.0.0")).toContain("1.x");
     expect(antigravityVersionProblem("garbage")).toContain("could not read");
   });
+
+  test.skipIf(process.platform !== "linux")(
+    "a stuck version command holds the runner, but an order deadline does not",
+    async () => {
+      const dir = mkdtempSync(join(tmpdir(), "agy-probe-"));
+      const program = join(dir, "agy");
+      try {
+        writeFileSync(program, "#!/bin/sh\nexec /bin/sleep 30\n", {
+          mode: 0o700,
+        });
+        const probe = (budgetMs: number) =>
+          probeAntigravityCli({
+            program,
+            probeEnv: {},
+            deadlineAtMs: Date.now() + budgetMs,
+          });
+        expect(await probe(60_000)).toMatchObject({
+          code: "deadline-passed",
+          toolUnavailable: true,
+        });
+        const orderExpired = await probe(200);
+        expect(orderExpired).toMatchObject({ code: "deadline-passed" });
+        expect(orderExpired).not.toHaveProperty("toolUnavailable");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    },
+    15_000,
+  );
 
   test("refuses the person's own home as the runner's sign-in directory", () => {
     const person = realpathSync(mkdtempSync(join(tmpdir(), "agy-person-")));

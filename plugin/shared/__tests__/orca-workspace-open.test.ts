@@ -10,6 +10,7 @@ import {
   type OpenPort,
 } from "../../../packages/harness/src/shared/orca-workspace/port.ts";
 import type { RunResult } from "../../../packages/harness/src/shared/orca-workspace/runner.ts";
+import { ORCA_LIST_LIMIT } from "../orca.ts";
 import { failed, ok as answered } from "../outcome.ts";
 import { type Answer, fail, fakeContext, ok } from "./fake-context.ts";
 
@@ -59,6 +60,7 @@ function portOf(table: Record<string, Answer>, where = "") {
 }
 
 const show = "orca repo show --repo name:app";
+const list = `orca worktree list --repo id:${RID} --limit ${ORCA_LIST_LIMIT}`;
 const gitList = `git -C ${R} worktree list --porcelain -z`;
 const fetchBranch = `git -C ${R} fetch --prune origin +refs/heads/${B}:refs/remotes/origin/${B}`;
 const remoteRef = `git -C ${R} rev-parse --verify --quiet refs/remotes/origin/${B}`;
@@ -131,8 +133,9 @@ describe("openBranch", () => {
         [R, "main"],
         [WT, B],
       ]),
-      [`orca worktree list --repo id:${RID}`]: answer({
+      [list]: answer({
         worktrees: [row(B)],
+        truncated: false,
       }),
       [`test -x ${HOOK}`]: fail(1),
     });
@@ -149,8 +152,9 @@ describe("openBranch", () => {
         [R, "main"],
         [WT, B],
       ]),
-      [`orca worktree list --repo id:${RID}`]: answer({
+      [list]: answer({
         worktrees: [row(B)],
+        truncated: false,
       }),
       [`test -x ${HOOK}`]: ok(),
       [HOOK]: ok("installed\n"),

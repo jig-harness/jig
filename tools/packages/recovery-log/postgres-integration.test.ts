@@ -1,3 +1,4 @@
+import { documentedGrants } from "./documented-grants.ts";
 import { expect, test } from "bun:test";
 import { SQL } from "bun";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -393,17 +394,12 @@ function install(owner: SQL) {
       await owner
         .unsafe(await Bun.file(new URL(file, import.meta.url)).text())
         .simple();
-    const readme = await Bun.file(
-      new URL("../../../packages/hub/README.md", import.meta.url),
-    ).text();
-    const grants = readme.match(/```sql\n([\s\S]*?)\n```/)?.[1];
-    if (!grants) throw new Error("The recovery anchor grants are missing");
     await owner
       .unsafe(
         "CREATE ROLE hub_writer LOGIN; CREATE ROLE recovery_operator LOGIN;",
       )
       .simple();
-    await owner.unsafe(grants).simple();
+    await owner.unsafe(await documentedGrants()).simple();
   })();
   return installation;
 }

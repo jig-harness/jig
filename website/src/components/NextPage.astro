@@ -1,0 +1,43 @@
+---
+// The pages before and after this one in its family, at the end of the text.
+import type { NavLink } from "../lib/site.ts";
+
+interface Props {
+  prev?: NavLink;
+  next?: NavLink;
+}
+const { prev, next } = Astro.props;
+---
+
+<nav class="around" aria-label="Previous and next page">
+  {prev && <a class="prev" href={prev.href}><span aria-hidden="true">← </span><span class="vh">Previous: </span>{prev.label}</a>}
+  {next && <a class="next" href={next.href}><span class="vh">Next: </span>{next.label}<span aria-hidden="true"> →</span></a>}
+</nav>
+
+<style>
+  .around {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 24px;
+    margin-top: 56px;
+    padding-top: 14px;
+    border-top: 1px solid var(--line);
+  }
+  a {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35em;
+    min-height: var(--tap);
+    color: var(--accent);
+    font-size: 15px;
+    font-weight: 670;
+    text-decoration: none;
+  }
+  a:hover {
+    text-decoration: underline;
+  }
+  .next {
+    margin-left: auto;
+  }
+</style>

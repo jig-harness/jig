@@ -1,12 +1,25 @@
-import { DEFAULT_HOLD_LABELS } from "@jig/protocol/hold-labels";
+import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import {
+  checkPageEvidence,
+  MAX_PULL_READ_REQUESTS,
   MERGE_SEND_QUERY,
   mergeReadFingerprint,
+  type PullCheckPage,
+  pullCheckReplay,
 } from "@jig/protocol/merge-readiness";
 import type {
   PublisherMergeReply,
   PublisherMergeRequest,
 } from "@jig/protocol/contract";
+import {
+  type Answer,
+  fileOf,
+  type Json,
+  nodes,
+  record,
+  sha,
+} from "./merge-answers.ts";
+import { closingWait } from "./merge-closes.ts";
 
 export type Target = Extract<
   PublisherMergeReply["payload"],
@@ -16,16 +29,14 @@ type Settlement = Extract<
   PublisherMergeRequest["payload"],
   { step: "settle" }
 >["outcome"];
-type Json = Record<string, unknown>;
-interface Answer {
-  readonly status: number;
-  readonly body: unknown;
-}
 interface Github {
   readonly api: string;
   /** The token of a repository's owner. Each request about a target sends the
    * one for the target's own repository. */
   readonly token: (repo: string) => string;
+  /** Reads the issues that a merge closes, which the merge App may not. The
+   * publisher's own token when `identity` is `publisher`. */
+  readonly issueToken?: (repo: string) => string;
   readonly identity: "app" | "publisher";
   readonly fetch?: typeof fetch;
   /** Methods already sent in this publisher process, preserved across ticks. */
@@ -74,7 +85,9 @@ type MergeWaitCode =
   | "method-unreadable"
   | "methods-unknown"
   | "method-not-allowed"
-  | "no-method";
+  | "no-method"
+  | "issue-unread"
+  | "operator-steps";
 
 const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
   kind: "waiting",
@@ -82,18 +95,17 @@ const waiting = (code: MergeWaitCode, reason?: string): Inspection => ({
   ...(reason === undefined ? {} : { reason }),
 });
 
-const record = (value: unknown): Json =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? (value as Json)
-    : {};
-const sha = (value: unknown): value is string =>
-  typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 const branchPath = (name: string) =>
   name.split("/").map(encodeURIComponent).join("/");
 const BYTES = 1024 * 1024;
+// The recheck carries up to 19 pages in one answer, like the Hub reader.
+const CHECK_REPLAY_BYTES = 16 * BYTES;
 const RULES_PAGE = 100;
 
-async function responseBody(response: Response): Promise<unknown> {
+async function responseBody(
+  response: Response,
+  maxBytes: number,
+): Promise<unknown> {
   const chunks: Uint8Array[] = [];
   let size = 0;
   if (!response.body) return undefined;
@@ -103,7 +115,7 @@ async function responseBody(response: Response): Promise<unknown> {
       const part = await reader.read();
       if (part.done) break;
       size += part.value.byteLength;
-      if (size > BYTES) {
+      if (size > maxBytes) {
         await reader.cancel();
         return undefined;
       }
@@ -121,6 +133,7 @@ function githubRequest(options: Github, repo: string) {
     method = "GET",
     data?: object,
     cancellation?: AbortSignal,
+    maxBytes = BYTES,
   ): Promise<Answer> => {
     try {
       const response = await (options.fetch ?? fetch)(url, {
@@ -142,20 +155,12 @@ function githubRequest(options: Github, repo: string) {
       if (!response.ok) await response.body?.cancel();
       return {
         status: response.status,
-        body: response.ok ? await responseBody(response) : undefined,
+        body: response.ok ? await responseBody(response, maxBytes) : undefined,
       };
     } catch {
       return { status: 0, body: undefined };
     }
   };
-}
-
-function nodes(value: unknown): readonly unknown[] | undefined {
-  const connection = record(value);
-  return record(connection.pageInfo).hasNextPage === false &&
-    Array.isArray(connection.nodes)
-    ? connection.nodes
-    : undefined;
 }
 
 const mergeStateAllowed = (state: unknown, identity: Github["identity"]) =>
@@ -196,6 +201,233 @@ const asObject = (value: unknown): Json | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Json)
     : undefined;
+
+interface ConnectionPage {
+  readonly connection: Json;
+  readonly nodes: readonly unknown[];
+  readonly next: string | null;
+}
+
+function connectionPage(value: unknown): ConnectionPage | undefined {
+  const connection = asObject(value);
+  if (!connection || !Array.isArray(connection.nodes)) return undefined;
+  const { nodes } = connection;
+  const page = asObject(connection.pageInfo);
+  if (!page) return undefined;
+  if (page.hasNextPage === false) return { connection, nodes, next: null };
+  return page.hasNextPage === true &&
+    typeof page.endCursor === "string" &&
+    page.endCursor
+    ? { connection, nodes, next: page.endCursor }
+    : undefined;
+}
+
+class ConnectionPages {
+  readonly #nodes: unknown[] = [];
+  readonly #seen = new Set<string>();
+  readonly #pages = new Map<string | null, Json>();
+  #last: ConnectionPage;
+
+  constructor(first: ConnectionPage) {
+    this.#last = first;
+    this.#keep(null, first);
+  }
+
+  get next() {
+    return this.#last.next;
+  }
+
+  get combined() {
+    return { ...this.#last.connection, nodes: this.#nodes };
+  }
+
+  #keep(cursor: string | null, page: ConnectionPage) {
+    this.#pages.set(cursor, page.connection);
+    this.#last = page;
+    this.#nodes.push(...page.nodes);
+    if (page.next) this.#seen.add(page.next);
+  }
+
+  advance(value: unknown): boolean {
+    if (!this.next) return true;
+    const page = connectionPage(value);
+    if (!page || (page.next && this.#seen.has(page.next))) return false;
+    this.#keep(this.next, page);
+    return true;
+  }
+
+  checkPages(): PullCheckPage[] {
+    return Array.from(this.#pages, ([cursor, contexts]) => ({
+      ref: "headRef",
+      cursor,
+      contexts,
+    }));
+  }
+}
+
+const headTarget = (pull: Json) => record(record(pull.headRef).target);
+const headContexts = (pull: Json) =>
+  record(headTarget(pull).statusCheckRollup).contexts;
+
+function sameFirstCheckPage(first: Json, later: Json): boolean {
+  const rollup = headTarget(first).statusCheckRollup;
+  if (rollup === null || rollup === undefined)
+    return headTarget(later).statusCheckRollup === rollup;
+  return (
+    checkPageEvidence(headContexts(first)) ===
+    checkPageEvidence(headContexts(later))
+  );
+}
+
+function pageCore(pull: Json) {
+  return JSON.stringify([
+    pull.number,
+    pull.state,
+    pull.isDraft,
+    pull.headRefOid,
+    headTarget(pull).oid,
+    pull.headRefName,
+    asObject(pull.headRepository)?.databaseId,
+    pull.baseRefOid,
+    pull.baseRefName,
+    asObject(asObject(pull.baseRef)?.target)?.oid,
+    pull.updatedAt,
+    pull.mergeable,
+    pull.mergeStateStatus,
+  ]);
+}
+
+function mergePage(body: unknown) {
+  const envelope = asObject(body);
+  if (!envelope || envelope.errors !== undefined) return undefined;
+  const data = asObject(envelope.data);
+  const repo = asObject(data?.repository);
+  const pull = asObject(repo?.pullRequest);
+  return data && repo && pull ? { envelope, data, repo, pull } : undefined;
+}
+
+type MergePage = NonNullable<ReturnType<typeof mergePage>>;
+type RequestMergePage = (
+  variables: Readonly<Record<string, unknown>>,
+  query: string,
+  maxBytes?: number,
+) => Promise<Answer>;
+
+async function recheckMergePages(
+  first: MergePage,
+  checks: ConnectionPages | undefined,
+  requests: number,
+  request: RequestMergePage,
+): Promise<boolean> {
+  const pages = checks?.checkPages() ?? [];
+  if (pages.length < 2) return true;
+  if (requests >= MAX_PULL_READ_REQUESTS) return false;
+  const replay = pullCheckReplay(first.pull, pages);
+  const answer = await request(
+    replay.variables,
+    replay.query,
+    CHECK_REPLAY_BYTES,
+  );
+  const later = mergePage(answer.body);
+  return (
+    answer.status === 200 &&
+    later?.repo.databaseId === first.repo.databaseId &&
+    later?.repo.nameWithOwner === first.repo.nameWithOwner &&
+    replay.compare(later?.pull) === "same"
+  );
+}
+
+function withMergePages(
+  { envelope, data, repo, pull }: MergePage,
+  threads: ConnectionPages,
+  checks: ConnectionPages | undefined,
+): Answer {
+  const target = headTarget(pull);
+  const headRef = checks
+    ? {
+        ...record(pull.headRef),
+        target: {
+          ...target,
+          statusCheckRollup: {
+            ...record(target.statusCheckRollup),
+            contexts: checks.combined,
+          },
+        },
+      }
+    : pull.headRef;
+  return {
+    status: 200,
+    body: {
+      ...envelope,
+      data: {
+        ...data,
+        repository: {
+          ...repo,
+          pullRequest: { ...pull, headRef, reviewThreads: threads.combined },
+        },
+      },
+    },
+  };
+}
+
+async function gatherMergePages(
+  first: MergePage,
+  threads: ConnectionPages,
+  checks: ConnectionPages | undefined,
+  request: RequestMergePage,
+): Promise<Answer> {
+  const core = pageCore(first.pull);
+  let requests = 1;
+  for (; requests < MAX_PULL_READ_REQUESTS; requests += 1) {
+    const checkCursor = checks?.next;
+    if (!threads.next && !checkCursor) break;
+    const answer = await request(
+      {
+        ...(threads.next ? { threads: threads.next } : {}),
+        ...(checkCursor ? { checks: checkCursor } : {}),
+      },
+      MERGE_SEND_QUERY,
+    );
+    const later = mergePage(answer.body);
+    if (
+      answer.status !== 200 ||
+      !later ||
+      later.repo.databaseId !== first.repo.databaseId ||
+      later.repo.nameWithOwner !== first.repo.nameWithOwner ||
+      pageCore(later.pull) !== core ||
+      (!checkCursor && !sameFirstCheckPage(first.pull, later.pull)) ||
+      !threads.advance(later.pull.reviewThreads) ||
+      checks?.advance(headContexts(later.pull)) === false
+    )
+      return { status: answer.status, body: undefined };
+  }
+  if (threads.next || checks?.next) return { status: 200, body: undefined };
+  return (await recheckMergePages(first, checks, requests, request))
+    ? withMergePages(first, threads, checks)
+    : { status: 200, body: undefined };
+}
+
+/** Read the checks and review threads needed for the same fingerprint the Hub
+ * recorded. Each page must still describe the original comparison. */
+async function readMergePull(
+  first: Answer,
+  request: RequestMergePage,
+): Promise<Answer> {
+  const page = mergePage(first.body);
+  if (!page) return first;
+  const threads = connectionPage(page.pull.reviewThreads);
+  const rollup = headTarget(page.pull).statusCheckRollup;
+  const checks = connectionPage(headContexts(page.pull));
+  if (!threads || (rollup !== null && rollup !== undefined && !checks))
+    return first;
+  if (!threads.next && !checks?.next) return first;
+  return await gatherMergePages(
+    page,
+    new ConnectionPages(threads),
+    checks && new ConnectionPages(checks),
+    request,
+  );
+}
 
 /** Which merge methods one branch rule allows, or undefined when unreadable. */
 function ruleAllowance(raw: unknown): AllowedMethods | undefined {
@@ -263,21 +495,17 @@ function configuredMethod(
 ):
   | { readonly ok: true; readonly method?: MergeMethod }
   | { readonly ok: false } {
-  if (!("file" in baseTarget)) return { ok: false };
-  if (baseTarget.file === null) return { ok: true };
-  const file = asObject(baseTarget.file);
+  const file = fileOf(baseTarget);
   if (!file) return { ok: false };
-  const blob = asObject(file.object);
-  if (
-    !blob ||
-    !sha(blob.oid) ||
-    blob.__typename !== "Blob" ||
-    blob.isTruncated !== false ||
-    typeof blob.text !== "string" ||
-    blob.text.length > 256_000
-  )
-    return { ok: false };
-  return methodFromYaml(blob.text);
+  return file.text === undefined ? { ok: true } : methodFromYaml(file.text);
+}
+
+/** The text of that file in a comparison that is ready, undefined without one. */
+function policyText(body: unknown): string | undefined {
+  const { pullRequest } = record(record(record(body).data).repository);
+  const { file } = record(record(record(pullRequest).baseRef).target);
+  const { text } = record(record(file).object);
+  return typeof text === "string" ? text : undefined;
 }
 
 const METHOD =
@@ -349,9 +577,8 @@ function readyInspection(
   if (threads.some((item) => record(item).isResolved !== true))
     return waiting("threads-open");
   if (
-    labels.some((label) =>
-      DEFAULT_HOLD_LABELS.includes(String(record(label).name)),
-    )
+    matchedHoldLabel(labels.map((label) => String(record(label).name))) !==
+    undefined
   )
     return waiting("hold-label");
   if ("reason" in chosen) return waiting(chosen.code, chosen.reason);
@@ -618,22 +845,49 @@ export function mergeGithub(options: Github) {
           ? await appGuards(options, request, target, signal)
           : await publisherRules(request, repo, target.baseRef, signal);
       if (!ruleset) return waiting("rules-unread");
-      const [owner, name] = target.repo.split("/");
+      const [owner = "", name = ""] = target.repo.split("/");
       const graphql = options.api.endsWith("/api/v3")
         ? options.api.replace(/\/v3$/, "/graphql")
         : `${options.api}/graphql`;
-      const answer = await request(
-        graphql,
-        "POST",
-        {
-          query: MERGE_SEND_QUERY,
-          variables: { owner, name, number: target.prNumber },
-        },
+      const requestPage = (
+        variables: Readonly<Record<string, unknown>>,
+        query: string,
+        maxBytes?: number,
+      ) =>
+        request(
+          graphql,
+          "POST",
+          {
+            query,
+            variables: { owner, name, number: target.prNumber, ...variables },
+          },
+          signal,
+          maxBytes,
+        );
+      const answer = await requestPage({}, MERGE_SEND_QUERY);
+      if (answer.status !== 200) return waiting("github-unread");
+      const clean = cleanPull(answer.body, target, options.identity);
+      if (typeof clean === "string") return waiting(clean);
+      const page = await readMergePull(answer, requestPage);
+      const read = readyInspection(
+        page.body,
+        target,
+        options.identity,
+        ruleset,
+      );
+      if (read.kind !== "ready") return read;
+      const held = await closingWait(
+        githubRequest(
+          { ...options, token: options.issueToken ?? options.token },
+          target.repo,
+        ),
+        { api: options.api, graphql },
+        target,
+        read,
+        policyText(page.body),
         signal,
       );
-      return answer.status === 200
-        ? readyInspection(answer.body, target, options.identity, ruleset)
-        : waiting("github-unread");
+      return held ? waiting(held.code, held.reason) : read;
     },
 
     async send(

@@ -3,12 +3,17 @@ import { stopOnPermission } from "./permission-stop.ts";
 import {
   type RepairTask,
   type RepairDispatch,
+  passExitDisposition,
   passTimeoutSeconds,
   SINGLE_INSTANCE_LOCK_EXIT,
 } from "./settings.ts";
 
 import type { DriveLock } from "./locks.ts";
-import { NO_BACKGROUND_TASKS, withRepairPassPrompt } from "../pass-command.ts";
+import {
+  hourCache,
+  NO_BACKGROUND_TASKS,
+  withRepairPassPrompt,
+} from "../pass-command.ts";
 
 import { refreshAccountIdentityBeforeSpawn } from "./identity.ts";
 
@@ -25,6 +30,8 @@ import {
   snapshotQuotaSessions,
 } from "../quota/index.ts";
 import { resolveAccountIdentity, type AccountIdentity } from "../identity.ts";
+import type { RearmPass } from "./rearm.ts";
+import type { DriveRoundContext } from "./round-context.ts";
 import { parkOnWall, refusedSignIn, wallHeadline } from "./wall-park.ts";
 
 import { DRIVER_REPORT_VARIABLE } from "../../../../shared/driver-report.ts";
@@ -32,6 +39,7 @@ import { SESSION_VARIABLE } from "../../../../../../../plugin/shared/launched-se
 import { PASS_GUARD_ENV } from "../../../../../../../plugin/shared/drive-pass-guard.ts";
 import {
   cleanupPreparedPass,
+  type PreparedRoundPass,
   prepareRoundPass,
   repairRound,
   ROUND_VARIABLE,
@@ -42,7 +50,19 @@ import {
 
 import { span } from "../../../../../../../plugin/shared/trace.ts";
 
-import { finishDriverPassRegistrations, touchLock } from "./lifecycle.ts";
+import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
+import { clearPassFinish, readPassFinish } from "../state/pass-finish.ts";
+import { resolveStateDir } from "../state/store.ts";
+import { passAncestors } from "./pass-ancestry.ts";
+import {
+  currentCgroupNamespace,
+  newPassToken,
+  PASS_TOKEN_VARIABLE,
+  type PendingPass,
+  pendingPassCgroup,
+  pendingPassStart,
+} from "./pass-processes.ts";
+import { settleRepairPass } from "./repair-settlement.ts";
 
 import type { FailingStatus } from "../../../../shared/ci-status.ts";
 
@@ -75,7 +95,7 @@ export function passEnv(
   env[PASS_GUARD_ENV] = "1";
   env.JIG_OUTBOUND_CALLER = `pass:drive:${task?.task ?? "review"}:${env.JIG_LAUNCH ?? "manual"}`;
   // A headless pass has no next turn to receive a background task's result.
-  Object.assign(env, NO_BACKGROUND_TASKS);
+  Object.assign(env, NO_BACKGROUND_TASKS, hourCache(env));
   // DELETED UNCONDITIONALLY FIRST, then set only for a repair pass. An
   // ordinary review round must never inherit a repair task — not from this
   // driver's own environment, and not from an operator who exported one by
@@ -205,11 +225,34 @@ function repairSpawnRefusal(
   return null;
 }
 
+/**
+ * The no-dispatch result for a repair stopped at the spawn boundary after the
+ * mailbox checkpoint, or null when it may spawn. A caller stop comes first
+ * and awaits its recording. A preparation refusal comes next: nothing could
+ * spawn, so it reports not dispatched, callers charge no repair budget and
+ * release any reservation. The refusal was already written to stderr during
+ * preparation. The admitted path returns null without yielding.
+ */
+function repairStopBeforeSpawn(
+  stopBeforeSpawn: (() => Promise<number> | null) | undefined,
+  passPrepared: PreparedRoundPass,
+): Promise<RepairDispatch> | null {
+  const stop = stopBeforeSpawn?.();
+  if (stop != null)
+    return stop.then((code) => ({ dispatched: false, resumed: false, code }));
+  if (passPrepared.ok) return null;
+  return Promise.resolve({
+    dispatched: false,
+    resumed: false,
+    code: passExitDisposition(passPrepared.result.code).exit,
+  });
+}
+
 export async function runRepairPass(
   // `string[]`, not `readonly string[]`: `run()`'s own argv parameter is
   // mutable, and widening here would only move the variance error to the call.
   agent: string[],
-  // Mutable: the unwitnessed-deadline branch below needs to clear this array
+  // Mutable: a pass that cannot be witnessed gone clears this array (`unstoppedPassTasks`)
   // in place, the same way the ordinary-pass path clears `held` — see that
   // branch's own comment for why.
   locks: DriveLock[],
@@ -221,13 +264,12 @@ export async function runRepairPass(
   // SAME closure keeps this function's own re-check indistinguishable from
   // every other call site's (see this function's own pre-spawn re-check
   // below for why one is needed here at all).
-  mailboxCheckpoint: (opts?: {
-    beforePass?: boolean;
-  }) => Promise<"clear" | "resumed" | number>,
+  mailboxCheckpoint: DriveRoundContext["mailboxCheckpoint"],
   // What a `ci-repair` pass is told beside its detail.
   ci: RepairCi = {},
   deadlineSec: number | (() => number) = passTimeoutSeconds(),
   stopBeforeSpawn?: () => Promise<number> | null,
+  rearm: RearmPass = { agent },
 ): Promise<RepairDispatch> {
   // One more refresh, immediately before THIS spawn — not only at the PRIOR
   // pass's exit, below: the only other call in this function ran AFTER
@@ -252,11 +294,17 @@ export async function runRepairPass(
       "  the account-identity claim rewrite did not land before the repair pass — proceeding with a possibly-stale display; the heartbeat retries once this pass exits.",
     );
   }
-  // The pass's round, read before the checkpoint below, which stays the
-  // last await before the spawn.
+  // Read the pass's round before checking dispatch authorization.
   const pr = process.env.DRIVE_PR_TARGET ?? "";
   const round = await repairRound(pr);
+  // A finish record from an earlier pass at the same round must not answer
+  // for this one, exactly as a review pass retires its predecessor's record.
+  const stateDir = await resolveStateDir();
+  clearPassFinish(stateDir, pr);
   const env = withPassRound(passEnv({ task, detail, ...ci }), round);
+  // Everything the pass starts inherits it, so a task a held pass leaves
+  // running can be found before the round runs again.
+  env[PASS_TOKEN_VARIABLE] = newPassToken();
   // Route documented repair passes through drive-pr: it gates the dispatched
   // task before loading any task-specific repair guidance.
   const repairAgent = withRepairPassPrompt(agent, {
@@ -274,8 +322,7 @@ export async function runRepairPass(
   // takeover notification or directive, so an install placed after the
   // checkpoint would let a claim revoked or a directive posted during its
   // probes still spawn the pass. Prepared first, the checkpoint below
-  // stays the last await before the spawn, exactly as its own comment
-  // promises.
+  // stays the last await before an admitted spawn.
   const passPrepared = prepareRoundPass(prepared?.argv ?? repairAgent, {
     env: prepared?.env ?? env,
   });
@@ -286,33 +333,25 @@ export async function runRepairPass(
   let identity!: ReturnType<typeof resolveAccountIdentity>;
   let preexisting!: ReturnType<typeof snapshotQuotaSessions>;
   let passStartedAt!: ReturnType<typeof Temporal.Now.instant>;
+  // Where the pass's descendants are looked for; the spawn fills in its pid.
+  const spawned = passIdentityBeforeSpawn(env);
   try {
-    // Re-checked HERE, after the identity refresh above, not only by the
-    // caller before this function was invoked: that refresh is itself an await
-    // a mailbox directive can land during, so the caller's own pre-dispatch
-    // checkpoint does not cover the gap between it and this spawn — this call
-    // is what makes THIS spawn's own checkpoint the LAST await before `run()`,
-    // matching the ordinary-pass site's invariant, the ledger's claim check
-    // included: a takeover posted during the status wait or a pause before
-    // this repair must not leave a pass running beside the successor.
+    // Walked before the checkpoint, as a review pass's is: the walk covers
+    // every vendor's session tree synchronously and can block for seconds.
+    preexisting = snapshotQuotaSessions();
+    // Rechecked after the preparation, whose identity refresh is itself an
+    // await a directive or takeover can land during.
     const blocked = repairSpawnRefusal(
       await mailboxCheckpoint({ beforePass: true }),
     );
     if (blocked !== null) return blocked;
     // Only a refusal awaits its recording. The admitted path spawns without
     // yielding after the mailbox checkpoint.
-    const stop = stopBeforeSpawn?.();
-    if (stop != null)
-      return { dispatched: false, resumed: false, code: await stop };
+    const refused = repairStopBeforeSpawn(stopBeforeSpawn, passPrepared);
+    if (refused !== null) return await refused;
+    identity = resolveAccountIdentity(agent);
     const resolvedDeadlineSec =
       typeof deadlineSec === "function" ? deadlineSec() : deadlineSec;
-    // The before half of reading a refused sign-in, taken last before the
-    // spawn as a review pass takes its own (`review-dispatch.ts`), and the
-    // account the pass bills, as it is spawned — attributing a wall to the
-    // credentials that started this pass, not a login that may replace them
-    // while it runs.
-    identity = resolveAccountIdentity(agent);
-    preexisting = snapshotQuotaSessions();
     passStartedAt = Temporal.Now.instant();
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(
@@ -323,6 +362,10 @@ export async function runRepairPass(
           ...(resolvedDeadlineSec > 0
             ? { timeoutSec: resolvedDeadlineSec }
             : {}),
+          onSpawn: (spawnedHandle) => {
+            spawned.pgid = spawnedHandle.pid;
+            spawned.start = pendingPassStart(spawnedHandle.pid);
+          },
         },
       ),
     );
@@ -336,25 +379,13 @@ export async function runRepairPass(
     // with `runRoundPass`'s own cleanup, which runs when the pass ends.
     cleanupPreparedPass(passPrepared);
   }
-  const registrationsDone = await finishDriverPassRegistrations(locks);
-  driverRuntime.activePass = null;
-  if (!registrationsDone)
-    return {
-      dispatched: true,
-      code: 1,
-      timedOut: false,
-      // Cleanup could not be confirmed and the locks were dropped.
-      unwitnessed: true,
-      postPassMailboxExit: null,
-    };
-  // Mirror the ordinary-pass path's PASS_DEADLINE handling: re-poll the
-  // witnessed-termination check before this driver's own exit handler
-  // releases its locks (see `unwitnessedRepairTimeout` for the state that
-  // check exists to prevent).
-  const unwitnessed = await unwitnessedRepairTimeout(res, handle, locks);
-  if (unwitnessed !== null) return unwitnessed;
-  for (const lock of locks) touchLock(lock);
-  await refreshIdentityAfterRepair(locks, agent);
+  const pushHeld = repairPushHeld(stateDir, pr, round, res);
+  const unsettled = await settleRepairPass(res, handle, locks, agent, {
+    spawned,
+    task,
+    pushHeld,
+  });
+  if (unsettled !== null) return unsettled;
   // A pass refused its account's sign-in did no work: it is reported as not
   // dispatched, so no caller charges its budget, and the drive parks on the
   // account rather than stopping on the pull request.
@@ -362,7 +393,12 @@ export async function runRepairPass(
     res,
     task,
     { since: passStartedAt, snapshot: preexisting, prepared },
-    { pr, agent, identity, mailboxCheckpoint },
+    {
+      pr,
+      ...rearm,
+      identity,
+      mailboxCheckpoint,
+    },
   );
   if (signedOut !== null)
     return { dispatched: false, resumed: false, code: signedOut };
@@ -376,9 +412,11 @@ export async function runRepairPass(
     dispatched: true,
     code: res.code,
     timedOut: res.timedOut,
+    pushHeld,
     providerWall: res.providerWall,
     providerTransportReset: res.providerTransportReset,
     providerIdentity: identity,
+    permissionRequest: res.permissionRequest,
     postPassMailboxExit:
       typeof mailboxAfterRepairPass === "number"
         ? mailboxAfterRepairPass
@@ -392,46 +430,30 @@ export async function runRepairPass(
   };
 }
 
-/**
- * The dispatch result for a repair pass whose deadline kill could not be
- * witnessed, or null when termination was witnessed (or the pass never
- * timed out). `run` resolving once its own SIGKILL escalation FIRES is
- * proof a signal was SENT, not that the process group is actually GONE —
- * a descendant in uninterruptible sleep, or one that escaped the group,
- * can outlive it. A live repair descendant under a released lock is the
- * exact two-drivers-one-tree state those locks exist to prevent; the
- * ordinary path does the same witness via `passHandle.stop()` re-joining
- * the memoised wait `RunHandle.stop()` performs.
- */
-async function unwitnessedRepairTimeout(
+/** Whether this pass's launch- and round-bound finish record reports `PUSH_HELD`; a driver timeout outranks it. */
+function repairPushHeld(
+  stateDir: string,
+  pr: string,
+  round: number,
   res: RoundPassResult,
-  handle: (typeof driverRuntime)["activePass"],
-  locks: DriveLock[],
-): Promise<RepairDispatch | null> {
-  if (!res.timedOut || handle === null || (await handle.stop())) return null;
-  console.error(
-    "  the repair pass hit its deadline and its termination could NOT be witnessed — some descendant may still be running.",
-  );
-  console.error(
-    "  NOT releasing this drive's locks: a live pass under a released lock is the",
-  );
-  console.error(
-    "  exact two-drivers-one-tree state they exist to prevent. Confirm the tree is",
-  );
-  console.error(
-    "  actually gone, then re-arm: the next drive recovers a lock whose driver has exited.",
-  );
-  locks.length = 0;
-  // No post-pass checkpoint here: termination could not be witnessed, so
-  // a descendant may still be running — this return must stay quick
-  // rather than risk blocking on a pause wait against a tree in that
-  // state.
+): boolean {
+  if (res.timedOut) return false;
+  const launch = launchOf(process.env) ?? "";
+  return readPassFinish(stateDir, pr, launch, round)?.state === "PUSH_HELD";
+}
+
+/** Where a pass's descendants are looked for; its spawn fills in the rest. */
+export function passIdentityBeforeSpawn(env: NodeJS.ProcessEnv): PendingPass {
+  const ancestors = passAncestors();
+  const cgroup = pendingPassCgroup();
+  const cgroupNamespace = currentCgroupNamespace();
   return {
-    dispatched: true,
-    code: res.code,
-    timedOut: true,
-    unwitnessed: true,
-    postPassMailboxExit: null,
+    token: env[PASS_TOKEN_VARIABLE] ?? "",
+    pgid: undefined,
+    start: undefined,
+    ...(ancestors === undefined ? {} : { ancestors }),
+    ...(cgroup === undefined ? {} : { cgroup }),
+    ...(cgroupNamespace === undefined ? {} : { cgroupNamespace }),
   };
 }
 
@@ -482,6 +504,7 @@ function signInRefusal(
       since,
       now,
       preexistingSessions: snapshot.files,
+      preexistingTranscripts: snapshot.transcripts,
       ...(prepared !== null ? { correlation: prepared.correlation } : {}),
     },
     snapshot.truncatedByVendor,
@@ -533,37 +556,4 @@ async function stopIfSignInRefused(
       : "a refused sign-in is not slept through",
     stop,
   );
-}
-
-/**
- * The account-identity refresh after a repair pass, as the ordinary pass
- * takes it after its own.
- */
-async function refreshIdentityAfterRepair(
-  locks: DriveLock[],
-  agent: string[],
-): Promise<void> {
-  // Mirror the ordinary-pass path's post-pass refresh, bounded retry
-  // included: `activePass` is already `null` (above), which is the exact
-  // window a file-backed login change during THIS repair pass needs closed
-  // before the next spawn — the CI-repair budget (default 2) lets the loop
-  // re-gate and dispatch a second repair pass well inside one heartbeat
-  // interval, same as the ordinary path's own back-to-back-spawn risk. A
-  // bare, unretried call here left a merely-transient rewrite failure
-  // unretried right up to that next spawn — see
-  // `refreshAccountIdentityBeforeSpawn`'s own header. Its `compromised` side
-  // effect is picked up by both call sites' existing
-  // `if (compromised !== '')` check immediately after this returns —
-  // there is nothing further to do with it here.
-  const identitySynced = await refreshAccountIdentityBeforeSpawn(locks, agent);
-  if (driverRuntime.compromised === "" && !identitySynced) {
-    // Not a takeover — an ordinary, still-unresolved transient failure
-    // after every retry. Proceeding anyway, same posture as the
-    // ordinary-pass spawn: the heartbeat resumes retrying once this repair
-    // pass's caller reaches its own next tick, and a repair pass must not
-    // stall over a DISPLAY value.
-    console.error(
-      "  the account-identity claim rewrite did not land after the repair pass — proceeding with a possibly-stale display; the heartbeat retries before the next spawn.",
-    );
-  }
 }

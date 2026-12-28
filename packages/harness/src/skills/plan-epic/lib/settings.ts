@@ -3,12 +3,12 @@
  * configuration reader (`shared/consumer.ts`), never from the file directly.
  */
 
-import { splitCommandWords } from "../../../shared/command-words.ts";
 import {
   readConfig,
   withSource,
 } from "../../../../../../plugin/shared/consumer.ts";
 import { JigError } from "../../../../../../plugin/shared/errors.ts";
+import { opsCheckWords } from "../../../../../../plugin/shared/ops-check.ts";
 import { isRecord } from "./model.ts";
 
 export const DEFAULT_MAX_PLAN_AGE_DAYS = 30;
@@ -22,6 +22,8 @@ export const SCOPE_SIGNS = [
   "outside_work",
   "none",
 ] as const;
+/** The fixed values `plan_epic.scope.follow_up_type` accepts beside a mapping. */
+export const SCOPE_FOLLOW_UP_TYPES = ["chosen"] as const;
 
 /**
  * How strictly the planner applies the scope rule. No setting turns off the
@@ -70,28 +72,11 @@ class SettingError extends JigError<"plan-epic-setting"> {
   }
 }
 
-/** The words of the ops check command, from a command line or a list of words. */
-function commandWords(command: unknown): string[] {
-  let words: string[];
-  if (typeof command === "string") {
-    const split = splitCommandWords(command);
-    if (!split.ok)
-      throw new SettingError(
-        `plan_epic.ops_check_command has an ${split.failure.reason}`,
-      );
-    words = split.value;
-  } else if (
-    Array.isArray(command) &&
-    command.every((w) => typeof w === "string")
-  )
-    words = command as string[];
-  else
-    throw new SettingError(
-      "plan_epic.ops_check_command must be a command line or a list of words",
-    );
-  if (words.length === 0)
-    throw new SettingError("plan_epic.ops_check_command must name a program");
-  return words;
+/** The words of the ops check command, or null; throws on a value that names none. */
+function commandWords(command: unknown): string[] | null {
+  const words = opsCheckWords(command);
+  if (!words.ok) throw new SettingError(words.failure.reason);
+  return words.value;
 }
 
 function planAgeDays(value: unknown): number {
@@ -122,7 +107,11 @@ function scopeChoice<T extends string>(
 
 /** `plan_epic.scope.follow_up_type`: `chosen`, or a mapping of the original epic's type to the follow-up's. */
 function followUpType(value: unknown): PlanEpicScope["followUpType"] {
-  if (value === undefined || value === "chosen") return "chosen";
+  if (
+    value === undefined ||
+    (SCOPE_FOLLOW_UP_TYPES as readonly unknown[]).includes(value)
+  )
+    return "chosen";
   const fail = () =>
     new SettingError(
       "plan_epic.scope.follow_up_type must be chosen or a mapping of an epic type to its follow-up's type, each a non-empty string",
@@ -172,10 +161,8 @@ function parse(values: Record<string, unknown>): PlanEpicSettings {
       throw new SettingError(
         `plan_epic.${key} is not a setting (known: ${[...KNOWN].join(", ")})`,
       );
-  const command = section.ops_check_command;
   return {
-    opsCheckCommand:
-      command === undefined || command === null ? null : commandWords(command),
+    opsCheckCommand: commandWords(section.ops_check_command),
     maxPlanAgeDays: planAgeDays(section.max_plan_age_days),
     scope: parseScope(section.scope),
   };

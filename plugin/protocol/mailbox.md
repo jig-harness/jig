@@ -67,7 +67,7 @@ wins:
 
 | Command | `resume` may target it | Meaning |
 | --- | --- | --- |
-| `hold-push` | yes | Holds every push the drive makes through `guarded-push.ts`: the push is refused with exit 17 (`PUSH_HELD`) until a `resume` with target `hold-push`. The drive goes on with its rounds. |
+| `hold-push` | yes | Holds every push the drive makes through `guarded-push.ts`: the push is refused with exit 17 (`PUSH_HELD`) until a `resume` with target `hold-push`. After a pass's push is refused the driver waits for the resume, bounded by `DRIVE_PR_PAUSE_MAX_SEC` like a pause, then re-runs the round; a wait that outlasts it ends the drive with exit 27 (`PUSH_HOLD_TIMEOUT`). |
 | `pause` | yes | Holds the driver at its next checkpoint, keeping its locks, until a `resume` with target `pause`; one that lasts past `DRIVE_PR_PAUSE_MAX_SEC` ends the drive with exit 19 (`MAILBOX_PAUSE_TIMEOUT`). |
 | `stop` | yes | Ends the driver at its next checkpoint with exit 18 (`MAILBOX_STOPPED`), after any running pass finishes; one that also carries `now` ends it at once, cancelling the running pass, with exit 143. One naming a `generation` ends that driver alone; one naming none ends every later driver in the working tree too, until a `resume` with target `stop`. |
 | `resume` | no | Clears the directive its `target` names. With target `stop` it also withdraws every stop addressed to a generation. |
@@ -106,7 +106,7 @@ the drive writes each:
 | --- | --- | --- |
 | `received` | pass | A pass saw the inbox message the record's `id` names (`mailbox.ts ack`), and has not answered it; the message is no longer shown as unseen. |
 | `done` | pass | A pass answered the inbox message the record's `id` names (`mailbox.ts respond`); the answer is in `response`. |
-| `ack` | driver | The driver of the record's `generation` acted on the `stop` or `pause` directive the record's `id` names, so a sender sees the directive took effect. |
+| `ack` | driver | The driver of the record's `generation` acted on the `stop`, `pause` or `hold-push` directive the record's `id` names, so a sender sees the directive took effect. |
 
 <!-- /protocol:generated -->
 

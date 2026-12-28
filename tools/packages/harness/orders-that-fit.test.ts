@@ -88,11 +88,8 @@ describe("order text names the patch commit and workflow right", () => {
     const merging = promptFor("conflict.resolve", { noWorkflowPush: true });
     expect(merging).toContain("take the base's version whole");
 
-    const readOnly = promptFor("review.respond", {
-      readOnly: true,
-      noWorkflowPush: true,
-    });
-    expect(readOnly).not.toContain(".github/workflows/");
+    const review = promptFor("review.respond", { noWorkflowPush: true });
+    expect(review).toContain(".github/workflows/");
   });
 
   test("patchInvalid correction requires a replacement patch and cannot drop it on review.respond", () => {

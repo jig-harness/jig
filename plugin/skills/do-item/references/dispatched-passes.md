@@ -135,7 +135,9 @@ report. In such a pass:
   full run of the repository's gates costs a large share of this pass's
   deadline: run the full gate command at most twice for each validation
   the repository's plan and the skill's workflow require, each in the
-  foreground and never in the background polled with sleeps; a pre-push
+  foreground (one command, or the launch and waits of
+  [Long checks](claim-and-delegation.md#delegation-installed-dependencies-and-footprint))
+  and never in the background polled with sleeps; a pre-push
   hook that runs the full gates counts as a run, and a failed run counts
   too. A validation required before a commit or the pre-PR review runs and
   passes before it, and no pre-push hook run can satisfy it: a hook run
@@ -253,7 +255,7 @@ report. In such a pass:
 | `do-item write-footprint` | Record an item's predicted footprint: the pickup's, the footprint scout's, or `file-issue`'s from a diff | Issue key, `--source <pickup\|scout\|filing>`, `--paths <file>` or `--diff`, optional `--base <ref>` and `--dry-run` | JSON summary of the written record (the payload with `--dry-run`); exit `3` when no path was named, nothing written |
 | `do-item determine_type` | Derive an issue's work type and its depth-table row | Issue JSON (path or `-`) | JSON `{ type, evidence, depth }` |
 | `do-item determine_agent` | Route an issue to an agent and its scouts, and list its guidance and review gates | Issue JSON (path or `-`) | JSON with agent, scouts, guidance and gates |
-| `do-item determine_route` | Derive the implementer's route: agent, complexity tier (from type, size and complex flags), effort, the runtime's model, and the reasons | Issue JSON (path or `-`) | JSON `{ agent, type, size, tier, effort, model, runtime_model, runtime_effort, runtime, declared, fields, reasons }` |
+| `do-item determine_route` | Derive the implementer's route: agent, complexity tier (from type, size and complex flags), effort, the runtime's model, and the reasons | Issue JSON (path or `-`) | JSON `{ agent, type, size, tier, effort, model, runtime_model, delegation_model, runtime_effort, runtime, declared, fields, reasons }`, with `delegation_model` present when the route selects a model |
 | `do-item select_scout_finding` | Pick the newest Scout Findings comment and judge freshness | Comments JSON (`--input` or stdin), `--git-head` or `--current-hash` | JSON decision (`reuse`/`rerun`/`run`) |
 | `do-item select_execution_issue` | Read an epic's Execution Plan and list eligible sub-issues | Selection JSON (`--input` or stdin) | JSON `{ present, eligible, gates, mergeConflicts }` |
 | `do-item reconcile_parent_status` | Decide a parent's status from its sub-issues | `ReconcileInput` JSON (`--input` or stdin) | JSON decision (`verdict`, `parentState`, `parentStateName`, `reason`) |

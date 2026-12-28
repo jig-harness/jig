@@ -2,6 +2,7 @@
 // bundle of `src/main.ts` with the protocol inlined, and a manifest that
 // has no scripts and no dependencies. The output holds no timestamps and no
 // absolute paths, so the same inputs give the same bytes in any directory.
+import type { BunPlugin } from "bun";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
@@ -50,23 +51,37 @@ const staticFiles = [
   "relay.html",
 ];
 
-const cachedIcons = [
-  "apple-touch-icon.png",
-  "favicon.svg",
-  "icon-192.png",
-  "icon-512.png",
-  "icon-maskable-512.png",
-];
+function relayIntegrity(out: string, file: string): string {
+  const digest = createHash("sha256").update(readFileSync(join(out, file)));
+  return `sha256-${digest.digest("base64")}`;
+}
 
-/** Deterministic cache bucket name derived from the static icons the worker caches. */
-function swCacheName(src: string): string {
-  const hash = createHash("sha256");
-  for (const file of cachedIcons) {
-    hash.update(file);
-    hash.update("\0");
-    hash.update(readFileSync(join(src, file)));
-  }
-  return `jig-relay-${hash.digest("hex").slice(0, 12)}`;
+/** Pin network entry files and give the worker the exact public build to install. */
+function relayShell(out: string): Record<string, string> {
+  const assets = [...staticFiles, "styles.css", "relay.js"];
+  const path = join(out, "relay.html");
+  const html = readFileSync(path, "utf8").replace(
+    /"(\.\/(relay\.js|styles\.css))"/g,
+    (_, href: string, file: string) =>
+      `"${href}" integrity="${relayIntegrity(out, file)}"`,
+  );
+  writeFileSync(path, html);
+  const files = Object.fromEntries(
+    assets.map((file) => [`/${file}`, relayIntegrity(out, file)]),
+  );
+  const digest = createHash("sha256")
+    .update(JSON.stringify(files))
+    .digest("hex");
+  const build = `jig-relay-${digest.slice(0, 24)}`;
+  writeFileSync(
+    path,
+    html.replace("<html ", `<html data-dashboard-build="${build}" `),
+  );
+  files["/relay.html"] = relayIntegrity(out, "relay.html");
+  return {
+    __JIG_SW_CACHE_NAME__: JSON.stringify(build),
+    __JIG_SW_SHELL_FILES__: JSON.stringify(files),
+  };
 }
 
 /**
@@ -82,10 +97,8 @@ function servedFiles(src: string) {
       return readFileSync(join(src, file), "utf8");
     },
   );
-  const cacheName = swCacheName(src);
   return {
     inputs,
-    cacheName,
     write(out: string) {
       for (const file of staticFiles)
         copyFileSync(join(src, file), join(out, file));
@@ -155,17 +168,56 @@ function writeManifest(root: string, dir: string, out: string) {
   );
 }
 
+const SESSION = "packages/hub/src/storage/postgres/session";
+/** Where the Hub's own code starts its worker thread for PostgreSQL. */
+const WORKER_FILE = 'new URL("./session-worker.ts", import.meta.url), {';
+
+/** Put the worker's program into the Hub's as text, so the installed Hub stays
+ * one file that its digest covers. */
+async function sessionWorker(root: string) {
+  const result = await Bun.build({
+    entrypoints: [join(root, `${SESSION}-worker.ts`)],
+    root,
+    target: "bun",
+    format: "esm",
+    packages: "bundle",
+    env: "disable",
+    metafile: true,
+    throw: false,
+  });
+  const [program] = result.outputs;
+  if (!result.success || !program || !result.metafile)
+    throw new BuildError(
+      `packages/hub: the session worker failed: ${result.logs.map(String).join("; ")}`,
+    );
+  const starter = realpathSync(join(root, `${SESSION}.ts`));
+  const [before, after, ...more] = readFileSync(starter, "utf8").split(
+    WORKER_FILE,
+  );
+  if (before === undefined || after === undefined || more.length)
+    throw new BuildError(`${SESSION}.ts: starts its worker in another way`);
+  const contents = `${before}${JSON.stringify(await program.text())}, { eval: true,${after}`;
+  const plugin: BunPlugin = {
+    name: "session-worker",
+    setup(build) {
+      build.onLoad({ filter: /[\\/]postgres[\\/]session\.ts$/ }, ({ path }) =>
+        realpathSync(path) === starter ? { contents, loader: "ts" } : undefined,
+      );
+    },
+  };
+  return { inputs: Object.keys(result.metafile.inputs), plugin };
+}
+
 async function bundleEntry(
   root: string,
   dir: string,
   out: string,
   entry: "main" | "relay" | "sw",
-  cacheName: string | undefined,
+  {
+    define,
+    plugins = [],
+  }: { define?: Record<string, string>; plugins?: BunPlugin[] } = {},
 ): Promise<string[]> {
-  const define =
-    entry === "sw" && cacheName !== undefined
-      ? { __JIG_SW_CACHE_NAME__: JSON.stringify(cacheName) }
-      : undefined;
   const result = await Bun.build({
     entrypoints: [join(root, dir, "src", `${entry}.ts`)],
     outdir: out,
@@ -177,6 +229,7 @@ async function bundleEntry(
     packages: "bundle",
     naming: "[name].js",
     ...(define ? { define } : {}),
+    plugins,
     // The bundle must not read build-time variables from the environment.
     env: "disable",
     metafile: true,
@@ -218,12 +271,20 @@ export async function buildPackage(
   const app = dir === "packages/app";
   const beside = app ? servedFiles(join(root, dir, "src")) : undefined;
   const inputs = (beside?.inputs ?? []).map((file) => realpathSync(file));
-  const entries: readonly ("main" | "relay" | "sw")[] = app
-    ? ["main", "relay", "sw"]
-    : ["main"];
-  for (const entry of entries) {
+  const worker = dir === "packages/hub" ? await sessionWorker(root) : undefined;
+  inputs.push(
+    ...(worker?.inputs ?? []),
+    ...(await bundleEntry(root, dir, out, "main", {
+      plugins: worker ? [worker.plugin] : [],
+    })),
+  );
+  if (beside) {
+    beside.write(out);
+    inputs.push(...(await bundleEntry(root, dir, out, "relay")));
     inputs.push(
-      ...(await bundleEntry(root, dir, out, entry, beside?.cacheName)),
+      ...(await bundleEntry(root, dir, out, "sw", {
+        define: relayShell(out),
+      })),
     );
   }
   const outside = outsideInputs(
@@ -238,7 +299,6 @@ export async function buildPackage(
       `${dir}: ${outsideProblem("the bundle", outside, allowed).join(" ")}`,
     );
   }
-  beside?.write(out);
   writeManifest(root, dir, out);
   return { files: artifactFiles(dir), digest: artifactDigest(out) };
 }

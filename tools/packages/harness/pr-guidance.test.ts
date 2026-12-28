@@ -55,6 +55,13 @@ function commitAll(root: string, message: string): string {
   return git(root, ["rev-parse", "HEAD"]);
 }
 
+test("the order keeps load tests within the agent's share", () => {
+  const prompt = pickupPrompt("a".repeat(40), undefined);
+  expect(prompt).toContain(
+    "Keep load tests within your CPU share. Start at most one worker per whole core of your cap, use one worker if the cap is unknown, and rate-limit that worker if your cap is below one core.",
+  );
+});
+
 function pickupPrompt(
   baseSha: string,
   prGuidance: ReturnType<typeof readBasePrGuidance> | undefined,

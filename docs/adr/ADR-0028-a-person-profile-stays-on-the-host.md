@@ -2,10 +2,10 @@
 title: "ADR-0028: A person's profile stays on the host, beside the machine file, and every schedule shares one parser"
 type: adr
 status: approved
-description: "A person's own preferences (time zone, routine, timed override, personal chat delivery) will live in one host-local person profile, $JIG_HOME/person.yaml or the file serve[].profile names, read by one fail-closed reader; serve[] in the machine file stays host authorization and identity; individual priorities stay in a sibling file; every weekly schedule and time zone will go through one shared Temporal schedule primitive with five invariants; a routine never widens autonomy; teams, devices and hub sync stay out"
+description: "A person's own preferences (time zone, routine, timed override, personal chat delivery) will live in one host-local person profile, $JIG_HOME/person.yaml or the file serve[].profile names, read by one fail-closed reader; serve[] in the machine file stays host authorization and identity; individual priorities stay in a sibling file, and reach a hub only when its owner sends them with a command; every weekly schedule and time zone will go through one shared Temporal schedule primitive with five invariants; a routine never widens autonomy; teams, devices and hub sync stay out"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-12-08
+version: "1.1"
+last_updated: 2026-12-21
 owner: maintainers
 decision_date: 2026-11-27
 supersedes: ~
@@ -202,8 +202,14 @@ whose profile leaves the field unset.
   (`process.platform`) and enrolled per host on the hub
   ([ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md),
   [control-plane design](../../design/control-plane.md)).
-- **The hub never receives a person's local declarations.** ADR-0016, the
-  control-plane design and the priorities design bar it. The hub's one
+- **No host sends a person's local declarations to the hub.** ADR-0016, the
+  control-plane design and the priorities design bar it. One record can get
+  there another way: the hub's owner may hand over an individual priorities
+  record with the administrator's
+  [`priorities` command](../../packages/hub/README.md#start-work-by-declared-priorities),
+  run on the hub's own machine. It is then a setting of that hub, like a
+  grant, and orders what the hub starts for everyone it serves. The command
+  removes it again. The hub's one
   identity mapping stays the `chat-link` a person makes with `/jig link`,
   verified by the forge sign-in that `/jig link` runs through the app (ADR-0022). A routine shared across
   hosts through the hub would need an amendment of this record, reviewed
@@ -297,5 +303,5 @@ by the code that implements it, in its own tests:
   priorities file readable.
 
 Review checks the rest, which no pattern can: that a routine mode never
-reaches an autonomy level, a merge or a human gate, and that no person
-declaration reaches the hub.
+reaches an autonomy level, a merge or a human gate, and that no host sends a
+person's declaration to the hub.

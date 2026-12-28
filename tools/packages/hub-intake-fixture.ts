@@ -6,20 +6,31 @@ import { createHash, createHmac, generateKeyPairSync } from "node:crypto";
 import {
   BRANCH,
   seededStore,
+  START_MS,
+  unmanagedRecordText,
 } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import type { RegistryLocation } from "../../packages/hub/src/core/source-bindings/registry-location.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
-import type { SourceSubject } from "../../packages/hub/src/core/source-bindings/subjects.ts";
+import {
+  registryPath,
+  type SourceSubject,
+} from "../../packages/hub/src/core/source-bindings/subjects.ts";
 import {
   createBindingScope,
   createWebhookHandlers,
   createWebhookVerifier,
+  type DrainStorage,
   type IntakeDefect,
+  notifyWork,
   type WebhookStorage,
 } from "../../packages/hub/src/intake/index.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
-import type { HubHandlers } from "../../packages/hub/src/server/types.ts";
+import type {
+  HubHandlers,
+  HubOptions,
+  WebhookRefusal,
+} from "../../packages/hub/src/server/types.ts";
 import { object } from "../../packages/hub/src/server/wire.ts";
 import {
   type HubStorage,
@@ -93,8 +104,46 @@ function addPartitions(db: Database): void {
 
 /** Real bindings over an in-memory registry: one repository and one team are
  * pinned to this Hub, the foreign repository to another. */
+/** Writes an explicit unmanaged record for a tracker namespace before it is activated. */
+export async function seedTrackerUnmanaged(
+  registry: {
+    readRef(branch: string): Promise<string | null>;
+    writeCommit(input: {
+      parent: string | null;
+      files: Record<string, string>;
+      message: string;
+      timeMs: number;
+    }): Promise<string>;
+    updateRef(
+      branch: string,
+      next: string,
+      expected: string | null,
+    ): Promise<"updated" | "conflict">;
+  },
+  trackerInstanceId: string,
+  trackerNamespace: string,
+): Promise<void> {
+  const path = await registryPath({
+    kind: "tracker",
+    trackerInstanceId,
+    trackerNamespace,
+  });
+  const head = await registry.readRef(BRANCH);
+  const commit = await registry.writeCommit({
+    parent: head,
+    files: { [path]: unmanagedRecordText() },
+    message: "owner edit",
+    timeMs: START_MS,
+  });
+  if ((await registry.updateRef(BRANCH, commit, head)) !== "updated")
+    throw new HubFixtureError("seeding a tracker record lost an update");
+}
+
 export async function openBindings(forgeId = FORGE) {
-  const registry = await seededStore();
+  const registry = await seededStore({
+    "README.md": "Source bindings.\n",
+    [await registryPath(TEAM_SUBJECT)]: unmanagedRecordText(),
+  });
   const bindings = createSourceBindings({
     store: registry,
     location: { ...LOCATION, forgeId },
@@ -126,6 +175,7 @@ export function openIntakeStorage(scratchRoot?: string) {
   addPartitions(provisioned.db);
   const storage = openHubStorage(provisioned.config);
   return {
+    config: provisioned.config,
     db: provisioned.db,
     storage,
     reopen: () => openHubStorage(provisioned.config),
@@ -160,12 +210,30 @@ const EMPTY_HEAD = {
   digest: `sha256:${createHash("sha256").digest("hex")}`,
 };
 
+/** Signs whatever it is asked to, for a Hub that never stops writing. */
+const writingAuthority: NonNullable<HubOptions["authority"]> = {
+  fence: {
+    instanceId: INSTANCE_ID,
+    coordinatorFenceToken: 1,
+    recoveryEpoch: RECOVERY_EPOCH,
+  },
+  isWriting: () => true,
+  ready: () => Promise.resolve(true),
+  quarantine: () => ({ active: false, endsAtMs: null }),
+  claimOwnerLive: () => true,
+  sign: (emit) => Promise.resolve({ ok: true, value: emit() }),
+  signAdmission: () => Promise.resolve({ ok: false, code: "unavailable" }),
+  signReservation: () => Promise.resolve({ ok: false, code: "unavailable" }),
+};
+
 /** A started Hub whose webhooks listener runs the intake, and the calls that
  * reached a handler. */
 export async function openIntake(
   options: {
-    storage?: (storage: HubStorage) => WebhookStorage;
+    storage?: (storage: HubStorage) => WebhookStorage & DrainStorage;
     secrets?: { github?: readonly string[]; linear?: readonly string[] };
+    /** The Hub waits for its disk all the time, as far as its lanes know. */
+    isWriting?: boolean;
   } = {},
 ) {
   const opened = openIntakeStorage();
@@ -173,13 +241,18 @@ export async function openIntake(
   const defects: IntakeDefect[] = [];
   const serverDefects: unknown[] = [];
   const handled: string[] = [];
+  const refusals: WebhookRefusal[] = [];
+  const ignored: string[] = [];
   const nowMs = () => CLOCK_MS;
+  const storage = options.storage?.(opened.storage) ?? opened.storage;
+  const onDefect = (defect: IntakeDefect) => defects.push(defect);
   const intake = createWebhookHandlers({
-    storage: options.storage?.(opened.storage) ?? opened.storage,
+    onIgnored: (source, event) => ignored.push(`${source}/${event}`),
+    storage,
     scope,
     forgeId: FORGE,
     nowMs,
-    onDefect: (defect) => defects.push(defect),
+    onDefect,
   });
   const webhooks: HubHandlers["webhooks"] = Object.fromEntries(
     Object.entries(intake).map(([source, handler]) => [
@@ -215,6 +288,7 @@ export async function openIntake(
     dashboardOrigin: ORIGIN,
     signingKey: generateKeyPairSync("ed25519").privateKey,
     now: nowMs,
+    ...(options.isWriting ? { authority: writingAuthority } : {}),
     handlers: { webhooks },
     auth: {
       webhook: createWebhookVerifier({
@@ -225,6 +299,7 @@ export async function openIntake(
     onDefect: ({ cause }) => {
       serverDefects.push(cause);
     },
+    onWebhookRefusal: (refusal) => refusals.push(refusal),
   });
   if (!started.ok) {
     opened[Symbol.dispose]();
@@ -239,6 +314,14 @@ export async function openIntake(
     defects,
     serverDefects,
     handled,
+    /** Each refused webhook request the listener reported. */
+    refusals,
+    /** `source/event` of each signed delivery answered 2xx with nothing to read. */
+    ignored,
+    webhooks: listeners.webhooks,
+    stop,
+    drain: (partition = REPO_PARTITION) =>
+      notifyWork({ storage, nowMs, onDefect }, partition),
     /** Send exact bytes and raw header lines to one webhook route. */
     send: (source: "github" | "linear", request: Delivery) =>
       sendRequest(listeners.webhooks, {
@@ -265,7 +348,7 @@ const hmac = (secret: string, body: string) =>
  * headers a source adds. */
 export function githubDelivery(
   payload: object | string,
-  options: { secret?: string; deliveryId?: string } = {},
+  options: { secret?: string; deliveryId?: string; event?: string } = {},
 ): Delivery & { body: string } {
   const body = typeof payload === "string" ? payload : JSON.stringify(payload);
   return {
@@ -275,7 +358,7 @@ export function githubDelivery(
         "X-Hub-Signature-256",
         `sha256=${hmac(options.secret ?? SECRETS.github[0], body)}`,
       ],
-      ["X-GitHub-Event", "pull_request"],
+      ["X-GitHub-Event", options.event ?? "pull_request"],
       ["X-GitHub-Delivery", options.deliveryId ?? "delivery-1"],
     ],
   };

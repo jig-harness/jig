@@ -26,11 +26,13 @@ const thread = (more: object = {}) => ({
 
 let node: object | null;
 let failure: object | undefined;
+let looked: string;
 let writes: { name: string; variables: unknown }[];
 beforeEach(() => {
   node = thread();
   failure = undefined;
   writes = [];
+  looked = "";
 });
 
 const server = Bun.serve({
@@ -44,7 +46,10 @@ const server = Bun.serve({
       variables: unknown;
     };
     const [, kind, name = ""] = /^(\w+) (\w+)/.exec(query) ?? [];
-    if (kind === "query") return Response.json({ data: { node } });
+    if (kind === "query") {
+      looked = query;
+      return Response.json({ data: { node } });
+    }
     if (failure) return Response.json({ data: null, errors: [failure] });
     writes.push({ name, variables });
     const made = {
@@ -74,6 +79,26 @@ test("a thread gets its reply, and a review's own text a comment", async () => {
     { name: "JigReply", variables: { id: "thread-1", body: "Done." } },
     { name: "JigComment", variables: { id: "pull-id", body: "Done." } },
   ]);
+});
+
+test("a summary comment is answered on its own pull request, once", async () => {
+  const summary = (comments: object, more: object = {}) => ({
+    __typename: "IssueComment",
+    pullRequest: { ...pull, comments, ...more },
+  });
+  node = summary({ nodes: [] });
+  expect(looked).toBe("");
+  expect(await threads.replied(place, MARK)).toBeUndefined();
+  expect(looked).toContain("... on IssueComment { pullRequest {");
+  expect(await threads.reply(place, "Done.")).toEqual({ id: "reply-2" });
+  node = summary(said(true));
+  expect(await threads.replied(place, MARK)).toBe("comment-1");
+  // One of another pull request, or of an issue, gets nothing.
+  node = summary({ nodes: [] }, { number: 8 });
+  expect(await threads.reply(place, "Done.")).toHaveProperty("refused");
+  node = { __typename: "IssueComment", pullRequest: null };
+  expect(await threads.reply(place, "Done.")).toHaveProperty("refused");
+  expect(writes).toHaveLength(1);
 });
 
 test("a reply is found by its mark only when this account wrote it", async () => {

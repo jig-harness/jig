@@ -1,6 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
+import { keyFingerprint } from "../../packages/protocol/src/host-proof.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { freshKeys } from "../../packages/dispatcher/src/enrollment/join.ts";
 import type { HubListener } from "../../packages/hub/src/server/types.ts";
 import {
   BEARER,
@@ -795,6 +797,42 @@ describe("installed Hub listeners", () => {
         detail: expect.stringContaining("late fixture defect"),
       });
       await checkRenewal("renew-after-deadline");
+    } finally {
+      await hub.release();
+    }
+  });
+
+  test("refuses a join in the challenge lane after 2 s and releases the lane", async () => {
+    const id = "held-join-handler";
+    const challenge = Buffer.from("timeout-join-challenge").toString(
+      "base64url",
+    );
+    const keys = freshKeys();
+    const joinRequest: WireRequest = {
+      path: "/v1/join",
+      body: JSON.stringify(
+        message(id, "join.start", {
+          role: "dispatcher",
+          hostMode: "dispatcher",
+          hostKind: "shared",
+          totalSlots: 4,
+          label: "runner",
+          requestedScope: {
+            repositories: ["acme/app"],
+            queues: ["default"],
+          },
+          publicKey: keys.publicKey,
+          keyFingerprint: keyFingerprint(keys.publicKey),
+          encryptionPublicKey: keys.encryptionPublicKey,
+          encryptionKeyFingerprint: keyFingerprint(keys.encryptionPublicKey),
+          challenge,
+        }),
+      ),
+    };
+    try {
+      await signedRefusal(joinRequest, 504, "deadline-passed", challenge);
+      expect((await hub.cancelled(id)).deadlineAtMs).toBe(CLOCK_MS + 2_000);
+      await fetchEpoch(hub);
     } finally {
       await hub.release();
     }

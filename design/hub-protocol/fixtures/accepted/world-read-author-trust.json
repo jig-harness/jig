@@ -1,0 +1,12 @@
+{
+  "kind": "world.read",
+  "v": 1,
+  "id": "msg-world-trust",
+  "payload": {
+    "workId": "w410",
+    "include": [
+      "threads"
+    ],
+    "authorTrust": true
+  }
+}

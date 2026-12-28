@@ -207,6 +207,8 @@ export interface NotifyDeliveryStore {
   markSentAttempt(input: {
     readonly deliveryId: string;
     readonly sentAtMs: number;
+    /** Lease time until which concurrent callers defer while the POST is in flight. */
+    readonly inFlightUntilMs?: number;
   }): Awaitable<Outcome<void, "store-unavailable">>;
   recordReceipt(input: {
     readonly deliveryId: string;

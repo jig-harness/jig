@@ -5,7 +5,7 @@ import {
   isWorkerSnapshotFile,
   type WorkerSnapshotFile,
 } from "@jig/protocol/worker-files";
-import { canonicalJson, digestOf } from "./digest.ts";
+import { digestOf } from "./digest.ts";
 import { fileBelow } from "./paths.ts";
 import type { Order } from "./protocol.ts";
 import {
@@ -114,22 +114,3 @@ export function readSnapshot(
     pullProblem(found.value, order);
   return problem ?? found;
 }
-
-/** Everything in a snapshot but when it was taken: what a proposal was built on. */
-function prerequisites(snapshot: WorkerSnapshotFile): string {
-  const {
-    snapshotId: _id,
-    evidenceRevision: _revision,
-    observedAtMs: _at,
-    ...facts
-  } = snapshot;
-  return canonicalJson(facts);
-}
-
-/** Whether work done on `before` still stands on `after`. */
-export const stillHolds = (
-  before: WorkerSnapshotFile,
-  after: WorkerSnapshotFile,
-): boolean =>
-  after.evidenceRevision >= before.evidenceRevision &&
-  prerequisites(before) === prerequisites(after);

@@ -17,8 +17,9 @@ import {
   requiredFailureMayBeStale,
   evaluateFinalCi,
 } from "./convergence-ci.ts";
+import { PROBE_STOP_REASON_MAX } from "../status/probe-stop.ts";
 import { DRIVE_EXIT } from "../status/terminal-states.ts";
-import { shellQuote } from "../../../../../../../plugin/shared/drive/cli.ts";
+import { publicReleaseHoldInstruction } from "../state/stop-ci-hold-record.ts";
 import { readCiState } from "../ci-hold-state.ts";
 import {
   ciHoldTimeoutSeconds,
@@ -42,6 +43,22 @@ function nothingToSettle(
   if (context.dryRun) return true;
   const reviewer = status.reviewer as { reviewedShaSource?: unknown } | null;
   return reviewer?.reviewedShaSource === "draft-skip";
+}
+
+function stopWithHoldRecovery(
+  reason: string,
+  instruction: string,
+  detail = "",
+): void {
+  const recovery = `${reason} For guarded release, run ${instruction}`;
+  if (recovery.length + 1 <= PROBE_STOP_REASON_MAX) {
+    stopReadyFailureCiHold(`${recovery}.${detail}`);
+    return;
+  }
+  console.error(recovery);
+  stopReadyFailureCiHold(
+    `${reason} See the drive output for the full guarded release command.${detail}`,
+  );
 }
 
 /** Release a drive-owned transition only at the head certified by convergence. */
@@ -71,11 +88,12 @@ async function settleHoldAfterReadyError(
     "--expect-transition",
     transition,
   ];
-  const command = ["ci-hold.ts", ...args].map(shellQuote).join(" ");
+  const instruction = publicReleaseHoldInstruction(context.pr, {
+    head,
+    transition,
+  });
   if (hold.adopted === true) {
-    stopReadyFailureCiHold(
-      `The drive kept an adopted CI hold. To release that transition on the reviewed head, run ${command}.`,
-    );
+    stopWithHoldRecovery("The drive kept an adopted CI hold.", instruction);
     return;
   }
   const release = await run(scriptArgv(ciHold, args), {
@@ -88,8 +106,10 @@ async function settleHoldAfterReadyError(
     );
     return;
   }
-  stopReadyFailureCiHold(
-    `CI hold release was not confirmed. Retry the guarded release with ${command}. The release reported ${childFailureDetail(release)}.`,
+  stopWithHoldRecovery(
+    "CI hold release was not confirmed.",
+    instruction,
+    ` The release reported ${childFailureDetail(release)}.`,
   );
 }
 

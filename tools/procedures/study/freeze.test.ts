@@ -118,6 +118,25 @@ describe("a frozen case", () => {
     expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
   });
 
+  test("stops a stalled reader promptly when the caller's signal aborts", async () => {
+    const stop = new AbortController();
+    const stalled: EvidenceReader = {
+      name: "changed_paths",
+      version: "1",
+      read: () => new Promise(() => undefined),
+    };
+    setTimeout(() => stop.abort(), 50);
+    const began = performance.now();
+    const made = await freezeCases(
+      { ...freezer(), readers: [stalled] },
+      subject,
+      [chosen(head)],
+      stop.signal,
+    );
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(made).toMatchObject({ ok: false, failure: { code: "stopped" } });
+  });
+
   test("a grant that no longer holds stops the case before another launch", async () => {
     const lost: EvidenceReader = {
       name: "changed_paths",

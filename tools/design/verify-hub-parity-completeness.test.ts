@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { cpSync, mkdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { verifyHubParity } from "./hub-parity/inventory.ts";
 import {
@@ -47,6 +47,24 @@ process.exit(2);
 }
 
 describe("hub parity record completeness", () => {
+  test("a workflow that left the tree without a listed deletion is named", () => {
+    const dir = copyParity();
+    const path = join(dir, "deletions.json");
+    const list = JSON.parse(readFileSync(path, "utf8")) as {
+      deletions: { workflows: string[] }[];
+    };
+    list.deletions = list.deletions.filter(
+      ({ workflows }) => !workflows.includes("skill:steward"),
+    );
+    writeFileSync(path, JSON.stringify(list));
+    const unlisted = verifyHubParity(REPO_ROOT, dir).filter((problem) =>
+      problem.includes("lists no deletion of it"),
+    );
+    expect(unlisted).toEqual([
+      "skill:steward: a captured release installs it and this tree does not, but deletions.json lists no deletion of it",
+    ]);
+  });
+
   test("a tree whose top-level help fails fails closed despite a complete captured release", () => {
     const tree = treeListing(["gc", "budget", "upgrade"], { root: true });
     expect(verifyHubParity(tree, PARITY)).toContain(

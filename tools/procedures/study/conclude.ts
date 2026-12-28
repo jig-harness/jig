@@ -8,6 +8,7 @@ import {
   ok,
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
+import { parseMs } from "../../../plugin/shared/time.ts";
 import { digestOf } from "../canonical.ts";
 import { PACKET_FILE, writeAtomically } from "../store/location.ts";
 import type { StoreCode } from "../store/store.ts";
@@ -22,7 +23,7 @@ import {
 import type { StudyHost } from "./host.ts";
 import { renderStudyReport } from "./markdown.ts";
 import { type StudyReport, studyReport } from "./model.ts";
-import type { PacketKey } from "./packet.ts";
+import type { Packet, PacketKey } from "./packet.ts";
 import { completeCases } from "./pairs.ts";
 import { policyOf } from "./prepare.ts";
 import { notRunning } from "./running.ts";
@@ -69,6 +70,45 @@ export function gradeStudy(
     : copied;
 }
 
+/** When the packet that `key` belongs to was made. Expiry removes `packet.json` while its key stays, so a saved copy can still be graded. */
+function packetCreatedAt(
+  directory: string,
+  key: PacketKey,
+): Outcome<number, "damaged"> {
+  const recorded =
+    key.created_at === undefined ? null : parseMs(key.created_at);
+  if (recorded !== null && !Number.isFinite(recorded))
+    return failed(
+      "damaged",
+      `${join(directory, KEY_FILE)} does not record a valid packet creation time`,
+    );
+  const path = join(directory, PACKET_FILE);
+  if (existsSync(path)) {
+    const onDisk = readOwn<Packet>(directory, PACKET_FILE);
+    if (!onDisk.ok) return onDisk;
+    if (onDisk.value?.digest !== key.packet)
+      return failed(
+        "damaged",
+        `${path} does not match ${join(directory, KEY_FILE)}; run \`report\` to finish writing the packet`,
+      );
+    const stat = attempt(
+      "damaged",
+      `${path} is not a packet that can be read`,
+      () => Math.floor(statSync(path).mtimeMs),
+    );
+    if (!stat.ok) return stat;
+    // The key records the wall clock while the file carries the kernel's coarse mtime.
+    return ok(recorded === null ? stat.value : Math.min(recorded, stat.value));
+  }
+  if (recorded !== null) return ok(recorded);
+  const keyPath = join(directory, KEY_FILE);
+  return attempt(
+    "damaged",
+    `${keyPath} is not a packet key that can be read`,
+    () => Math.floor(statSync(keyPath).mtimeMs),
+  );
+}
+
 function takeGrades(
   study: SealedStudy,
   raw: unknown,
@@ -83,11 +123,7 @@ function takeGrades(
   if (key.value === null)
     return failed("no-packet", "the study has no packet yet: run it first");
   const { grader } = sealed.plan.study;
-  const packetAt = attempt(
-    "damaged",
-    `${join(directory, PACKET_FILE)} is not a packet that can be read`,
-    () => Math.floor(statSync(join(directory, PACKET_FILE)).mtimeMs),
-  );
+  const packetAt = packetCreatedAt(directory, key.value);
   if (!packetAt.ok) return packetAt;
   const grades = checkGrades(
     raw,

@@ -10,7 +10,6 @@
  * parentheses hold nothing else: items by number ("item 4", "items 14 and
  * 15") or a group by name ("Later").
  */
-import type { PlateName } from "../plates.ts";
 import {
   blocks,
   listItems,
@@ -240,26 +239,3 @@ export function parseFeatures(markdown: string): Features {
     features: rest.map((s) => feature(s.title, s.body)),
   };
 }
-
-/**
- * The plate drawn beside each feature, by the id of its heading. The site
- * owns this choice; the tests check every feature has one and every plate
- * named is drawn.
- */
-export const FEATURE_PLATES: Record<string, PlateName> = {
-  "an-audit-of-where-you-stand": "theodolite",
-  "a-work-item-carried-from-pickup-to-merge": "crate",
-  // Stands in for the `timer` plate, which design/website.md's plate table
-  // holds as not yet drawn.
-  "a-line-that-runs-with-nobody-at-the-keyboard": "numberer",
-  "review-in-tiers-with-an-arbiter-for-contested-findings": "sieves",
-  "a-learning-loop-built-into-the-process": "ratchet",
-  "decisions-recorded-found-again-and-turned-into-checks": "ledger",
-  "design-and-planning-grounded-in-the-repository": "pantograph",
-  "gates-that-ship-with-their-tests-each-on-a-named-rung": "stepladder",
-  "change-notes-and-a-changelog-nobody-fights-over": "spindle",
-  "workspaces-for-many-agents-on-one-machine": "bays",
-  "one-configuration-file-read-in-layers": "stencils",
-  "documents-that-say-what-is-true-now": "scraper",
-  "adopt-one-module-at-a-time-sized-by-a-profile": "wrenches",
-};

@@ -1,15 +1,19 @@
 // Scope: the host's publisher in a conflict round: one merge commit of exactly
 // the two commits that the round was offered for, or nothing.
 import { strict as assert } from "node:assert";
+import { mkdirSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import {
   BRANCH,
   Killed,
   type PublisherScratch,
   publisherScratch,
+  REPO,
+  TOKEN,
 } from "./publisher-fixture.ts";
 
 /** These hosts do not wait for their owner. */
@@ -225,14 +229,52 @@ test("a resolution may keep the branch exactly as it is", async () => {
   );
 });
 
+test("an approved merge is pushed when the base only advanced", async () => {
+  await using host = publisherScratch();
+  const { head, base, resolved, claim } = host.conflict();
+  const proposal = host.propose(resolved(BOTH));
+  host.onWait((count) => {
+    if (count > 1) return;
+    host.remote.commit("LATER.md", "later\n");
+    host.remote.git("push", "--quiet", "origin", "main");
+    const { id } = JSON.parse(host.cli("proposals").stdout);
+    expectSpawnExit(host.cli("approve", id), 0);
+  });
+  expect(await host.start().publish(host.request(proposal, claim))).toEqual(
+    published,
+  );
+  // The merge commit keeps the base commit that the round was offered for.
+  expect(host.remote.show("show", "-s", "--format=%P", BRANCH)).toBe(
+    `${head} ${base}`,
+  );
+  expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
+test("a conflict check reads the exact base from a fresh publisher copy", async () => {
+  await using host = publisherScratch();
+  const { claim } = host.conflict();
+  const publisher = host.start();
+  expect(
+    await publisher.conflictRefusal(
+      { claim: { ...host.claim, ...claim }, signal: host.stop.signal },
+      true,
+    ),
+  ).toBeUndefined();
+});
+
 test.each([
   [
-    "the base moves",
-    (host: PublisherScratch) => {
-      host.remote.commit("LATER.md", "later\n");
-      host.remote.git("push", "--quiet", "origin", "main");
+    "the base is rewritten",
+    ({ remote }: PublisherScratch) => {
+      remote.git(
+        "push",
+        "--quiet",
+        "--force",
+        "origin",
+        `${remote.baseSha}:refs/heads/main`,
+      );
     },
-    "The base branch moved while the round resolved its conflict",
+    "The base branch no longer contains the round's recorded base commit",
   ],
   [
     "the branch moves",
@@ -271,6 +313,78 @@ test.each([
     },
     "The commit does not merge the base branch into the pull request",
   ],
+  [
+    "the pull request gets a hold label",
+    ({ forge }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "jig:hold" }],
+      }));
+    },
+    "The pull request carries the hold label jig:hold",
+  ],
+  [
+    "the base makes one of its labels a hold label",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      remote.commit(".config/jig.yaml", "ci:\n  hold_label: frozen\n");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The pull request carries the hold label frozen",
+  ],
+  [
+    "the base replaces .config/jig.yaml with a symlink",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const work = remote.git("rev-parse", "--show-toplevel").trim();
+      mkdirSync(join(work, ".config"), { recursive: true });
+      symlinkSync("../README.md", join(work, ".config/jig.yaml"));
+      remote.git("add", ".config/jig.yaml");
+      remote.git("commit", "--quiet", "-m", "symlink policy");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
+  [
+    "the base replaces .config/jig.yaml with a submodule",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const target = remote.show("rev-parse", "main");
+      remote.git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `160000,${target},.config/jig.yaml`,
+      );
+      remote.git("commit", "--quiet", "-m", "submodule policy");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
+  [
+    "the base replaces .config with a symlink",
+    ({ forge, remote }: PublisherScratch) => {
+      forge.pulls = forge.pulls.map((pull) => ({
+        ...pull,
+        labels: [{ name: "frozen" }],
+      }));
+      const work = remote.git("rev-parse", "--show-toplevel").trim();
+      symlinkSync("README.md", join(work, ".config"));
+      remote.git("add", ".config");
+      remote.git("commit", "--quiet", "-m", "symlink config dir");
+      remote.git("push", "--quiet", "origin", "main");
+    },
+    "The base branch's hold labels could not be read",
+  ],
 ])("an approved merge is not pushed once %s", async (_name, change, reason) => {
   await using host = publisherScratch();
   const { resolved, claim } = host.conflict();
@@ -288,6 +402,41 @@ test.each([
     reason,
   });
   expect(host.remote.show("rev-parse", BRANCH)).toBe(before);
+});
+
+test("readPublicationPolicy separates absent, regular, non-regular and unreadable policy", async () => {
+  await using host = publisherScratch();
+  const copy = gitRepository(
+    join(host.root, "policy-read.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  const absent = host.remote.show("rev-parse", "main");
+  const ok = host.remote.commit(".config/jig.yaml", "ci:\n  hold_label: x\n");
+  host.remote.git("rm", "--quiet", ".config/jig.yaml");
+  const work = host.remote.git("rev-parse", "--show-toplevel").trim();
+  mkdirSync(join(work, ".config/jig.yaml"), { recursive: true });
+  host.remote.put(".config/jig.yaml/nested", "not a file\n");
+  host.remote.git("add", ".config/jig.yaml/nested");
+  host.remote.git("commit", "--quiet", "-m", "directory policy");
+  host.remote.git("push", "--quiet", "origin", "main");
+  const directory = host.remote.show("rev-parse", "main");
+  await copy.prepare("main", directory);
+
+  expect(await copy.readPublicationPolicy(absent)).toEqual({
+    status: "absent",
+  });
+  expect(await copy.readPublicationPolicy(ok)).toEqual({
+    status: "ok",
+    text: "ci:\n  hold_label: x\n",
+  });
+  expect(await copy.readPublicationPolicy(directory)).toEqual({
+    status: "unreadable",
+  });
+  expect(await copy.readPublicationPolicy("0".repeat(40))).toEqual({
+    status: "unreadable",
+  });
 });
 
 test("a merge that arrived is not sent again, also when the base moved since", async () => {

@@ -17,6 +17,7 @@ import type { PacketKey } from "./packet.ts";
 import {
   attemptsIn,
   incompletePairs,
+  refusedCases,
   settledReport,
   unfinishedCases,
 } from "./pairs.ts";
@@ -96,7 +97,7 @@ export interface StudyReport {
     /** `no-packet` when its words expired before it was graded, so only a copy can be. */
     state: "nothing-to-grade" | "waiting" | "no-packet" | "graded";
     grader: string | null;
-    /** A week after the last attempt; `null` before there is one. */
+    /** A week after the last scheduled case or a stop; `null` before any run or attempt. */
     due: string | null;
     finished_at: string | null;
     /** Whether it was graded by then, or still can be. */
@@ -328,18 +329,29 @@ function procedureReport(
   };
 }
 
-/** Who grades, by when, and whether that was or can still be in time. The week starts with the last attempt. */
+/** Who grades, by when, and whether that was or can still be in time. The week starts with the last scheduled case, a stop, or a case the run log alone ends. */
 function gradingOf({
   sealed,
   facts,
+  logs,
   key,
   grades,
   packet,
   nowMs,
 }: ReportInput): StudyReport["grading"] {
-  const ended = facts.settlements
-    .filter(({ study }) => study === sealed.id)
+  const settled = facts.settlements
+    .filter(({ study, number }) => study === sealed.id && number === 1)
     .map(({ finishedAt }) => parseMs(finishedAt));
+  const stopped = logs.flatMap((log) => {
+    const run = sealed.runs.find((one) => one.instance === log.instance);
+    if (run === undefined) return [];
+    const attempts = attemptsIn(facts, sealed.id, log.instance);
+    const ends =
+      stopOf(run, attempts, log) !== null ||
+      refusedCases(run, attempts, log.reasons).length > 0;
+    return ends ? [parseMs(log.finished_at)] : [];
+  });
+  const ended = [...settled, ...stopped].filter(Number.isFinite);
   const due = ended.length === 0 ? null : Math.max(...ended) + WEEK_MS;
   const items =
     (key?.observations.length ?? 0) + (key?.recommendations.length ?? 0);

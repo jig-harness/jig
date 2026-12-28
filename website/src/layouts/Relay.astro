@@ -1,0 +1,120 @@
+---
+import "../styles/global.css";
+import "../styles/motion.css";
+import Header from "../components/Header.astro";
+import Logo from "../components/Logo.astro";
+import { REPO_URL } from "../lib/routes.ts";
+import { currentRelease, shownMenu } from "../lib/site.ts";
+
+interface Props {
+  title: string;
+  description?: string;
+}
+
+const {
+  title,
+  description = "Delivery practices for teams that build and maintain software with AI coding agents.",
+} = Astro.props;
+const { version } = currentRelease();
+const pageTitle = title === "Jig" ? "Jig Harness: from issue to merge" : `${title} · Jig Harness`;
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <title>{pageTitle}</title>
+    <script is:inline>
+      // Before the page paints: the reader's choice of the light theme, and
+      // whether the page may move (styles/motion.css).
+      try {
+        if (localStorage.getItem("jig-theme") === "light")
+          document.documentElement.dataset.theme = "light";
+      } catch {}
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
+        document.documentElement.dataset.motion = "on";
+    </script>
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <Header />
+
+    <main id="main">
+      <slot />
+    </main>
+
+    <footer class="foot">
+      <div class="foot-row wrap">
+        <a class="foot-home" href="/" aria-label="Jig home"><Logo width={88} height={44} /></a>
+        {shownMenu().map((n) => <a href={n.href}>{n.label}</a>)}
+        <a href="/whats-new/">What's new in v{version}</a>
+        <a href={`${REPO_URL}/blob/main/LICENSE`}>Apache License 2.0</a>
+        <a href={REPO_URL}>GitHub ↗</a>
+      </div>
+    </footer>
+
+    <div class="tip" role="tooltip" id="term-tip" hidden data-tip></div>
+
+    <script>
+      import "../scripts/site.ts";
+      import "../scripts/motion.ts";
+      import "../scripts/pick.ts";
+    </script>
+  </body>
+</html>
+
+<style>
+  .skip {
+    position: absolute;
+    left: -9999px;
+  }
+  .skip:focus {
+    left: 16px;
+    top: 8px;
+    z-index: 50;
+    background: var(--card);
+    padding: 6px 10px;
+    border-radius: var(--r);
+  }
+
+  .foot {
+    border-top: 1px solid var(--line);
+  }
+  .foot-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 30px;
+    padding-block: 32px;
+    font-size: 14px;
+  }
+  .foot-row a {
+    display: flex;
+    align-items: center;
+    min-height: var(--tap);
+    color: var(--muted);
+    text-decoration: none;
+  }
+  .foot-row a:hover {
+    color: var(--accent);
+  }
+  .foot-row .foot-home {
+    margin-left: -5px;
+    margin-right: auto;
+  }
+  @media (max-width: 560px) {
+    .foot-row {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 2px 12px;
+    }
+    .foot-row .foot-home {
+      grid-column: 1 / -1;
+      margin-bottom: 8px;
+    }
+  }
+</style>

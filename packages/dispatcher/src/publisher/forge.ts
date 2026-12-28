@@ -1,6 +1,7 @@
 // Scope: how the publisher asks GitHub's REST API, and three of its requests:
 // which repository this is, whether a branch has a pull request, and opening
 // one as a draft. A redirect is never followed, so a renamed repository is refused.
+// A refusal for a rate limit applied nothing, and throws `GitHubRateLimited`.
 import { withoutHubMark } from "@jig/protocol/hub-mark";
 import {
   type EarlierComment,
@@ -8,8 +9,15 @@ import {
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import {
+  GitHubRateLimited,
+  gitHubRateLimit,
+  person,
+  PublicationProblem,
+  Unanswered,
+} from "./problem.ts";
 import { rememberOAuthScopes } from "./workflow-right.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
@@ -73,6 +81,23 @@ function shownPull(value: unknown): ShownPull | undefined {
     : undefined;
 }
 
+/** The text of an answer, which is at most `ANSWER_BYTES` long. Throws when
+ * GitHub refused the request for a rate limit. */
+async function answerText(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > ANSWER_BYTES) throw new Unanswered("The answer is too large");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  const { status, headers } = response;
+  const limited = gitHubRateLimit(status, headers, text, currentMs);
+  if (limited) throw limited;
+  return text;
+}
+
 /** GitHub's REST API for one repository. */
 export function githubApi(api: string, repo: string, token: () => string) {
   async function ask(
@@ -101,20 +126,16 @@ export function githubApi(api: string, repo: string, token: () => string) {
           : AbortSignal.timeout(DEADLINE_MS),
       });
       rememberOAuthScopes(rawToken, response.headers.get("x-oauth-scopes"));
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const chunk of response.body ?? []) {
-        size += chunk.byteLength;
-        if (size > ANSWER_BYTES)
-          throw new Unanswered("The answer is too large");
-        chunks.push(chunk);
-      }
-      const text = Buffer.concat(chunks).toString("utf8");
+      const text = await answerText(response);
       return {
         status: response.status,
-        body: response.status < 300 ? JSON.parse(text) : undefined,
+        body:
+          response.status < 300 && response.status !== 204
+            ? JSON.parse(text)
+            : undefined,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubRateLimited) throw error;
       throw new Unanswered("GitHub did not answer");
     }
   }
@@ -193,8 +214,8 @@ export function githubForge(api: string, repo: string, token: () => string) {
       if (typeof name !== "string" || typeof branch !== "string" || !branch)
         throw new Unanswered("GitHub did not describe the repository");
       if (name.toLowerCase() !== repo)
-        throw new PublicationProblem(
-          "person",
+        throw person(
+          "forge-repo-mismatch",
           `GitHub answers for another repository than ${repo}`,
         );
       return branch;
@@ -208,10 +229,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
         shown.number !== prNumber ||
         !matches(shown, branch, baseBranch)
       )
-        throw new PublicationProblem(
-          "person",
-          "The pull request no longer uses the recorded base and head branches",
-        );
+        throw person("pull-branches-changed");
     },
 
     /** The pull request of this branch, whatever its state. */
@@ -228,10 +246,13 @@ export function githubForge(api: string, repo: string, token: () => string) {
         const shown = readable(await ask(path, undefined, "GET", signal));
         if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
         comments.push(
-          ...shown.map(object).map(({ body, author_association, user }) => ({
-            body: String(body ?? ""),
-            vouched: isVouched(author_association, object(user).type),
-          })),
+          ...shown
+            .map(object)
+            .map(({ body, created_at, author_association, user }) => ({
+              body: String(body ?? ""),
+              createdAt: String(created_at ?? ""),
+              vouched: isVouched(author_association, object(user).type),
+            })),
         );
         if (shown.length < COMMENTS) return earlierLineOf(comments);
       }
@@ -239,7 +260,7 @@ export function githubForge(api: string, repo: string, token: () => string) {
     },
 
     async roundComparison(prNumber: number, signal?: AbortSignal) {
-      const { state, base, head } = object(
+      const { state, base, head, labels } = object(
         readable(await ask(`/pulls/${prNumber}`, undefined, "GET", signal)),
       );
       const { ref: baseBranch, sha: baseSha } = object(base);
@@ -261,7 +282,12 @@ export function githubForge(api: string, repo: string, token: () => string) {
         throw new Unanswered(
           "GitHub did not describe the pull request comparison",
         );
-      return { baseBranch, baseSha, branch, headSha };
+      const names = Array.isArray(labels)
+        ? labels.map((label) => object(label).name)
+        : undefined;
+      if (!names?.every((name) => typeof name === "string"))
+        throw new Unanswered("GitHub did not list the pull request's labels");
+      return { baseBranch, baseSha, branch, headSha, labels: names };
     },
 
     /** Open the draft, unless the branch already has a pull request. Throws

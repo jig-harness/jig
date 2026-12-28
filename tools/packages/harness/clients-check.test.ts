@@ -75,6 +75,15 @@ if [ "${mode}" = "bad-settings" ]; then
   echo "error: invalid value for agentMode in $SETTINGS: unknown value" >&2
   exit 2
 fi
+# The probe only reads: no command, and nothing written but its output.
+python3 - "$SETTINGS" "$OUT" <<'PY' || exit 3
+import json, sys
+p = json.load(open(sys.argv[1]))["permissions"]
+writes = [a for a in p["allow"] if a.startswith("write_file(")]
+assert "command(*)" in p["deny"] and "unsandboxed(*)" in p["deny"], p
+assert "command(*)" not in p["allow"] and "unsandboxed(*)" not in p["allow"], p
+assert writes == ["write_file(%s)" % sys.argv[2]], writes
+PY
 if [ "${mode}" = "bad-host" ]; then
   python3 -c 'import os, socket; host, port = os.environ["HTTPS_PROXY"].replace("http://", "").split(":"); s = socket.create_connection((host, int(port)), 3); s.sendall(b"CONNECT telemetry.evil.invalid:443 HTTP/1.1\\r\\n\\r\\n"); s.recv(128); s.close()' 2>/dev/null || true
 fi
@@ -153,12 +162,24 @@ if [ "$1" = "login" ] && [ "$2" = "status" ]; then
   exit 0
 fi
 OUT=""
+LEGACY_EFFORT=""
+EFFORT=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --add-dir) OUT="$2"; shift 2 ;;
+    --effort) EFFORT="$2"; shift 2 ;;
+    model_reasoning_effort=*) LEGACY_EFFORT="$1"; shift ;;
     *) shift ;;
   esac
 done
+if [ "${mode}" = "no-legacy-effort" ] && [ -n "$LEGACY_EFFORT" ]; then
+  echo "error: unknown configuration field 'model_reasoning_effort' for -c/--config. Use --effort <LEVEL>." >&2
+  exit 2
+fi
+if [ "${mode}" = "no-legacy-effort" ] && [ "$EFFORT" != "low" ]; then
+  echo "error: the smoke run asked for effort low and got '$EFFORT'" >&2
+  exit 2
+fi
 if [ "${mode}" = "bad-settings" ]; then
   echo "error: --strict-config: unknown key skills.include_instructions" >&2
   exit 2
@@ -330,6 +351,27 @@ describe.skipIf(skipsIsolation("client-checks"))(
 
       const codexDir = join(scratch, "cand-codex-ok");
       const codexBin = writeCandidate(codexDir, "codex", codexScript("ok"));
+      writeCandidate(codexDir, "codex-code-mode-host", "#!/bin/sh\nexit 0\n");
+      writeCandidate(codexDir, "codex-exec-server", "#!/bin/sh\nexit 0\n");
+      const codexRes = await checkCandidate({
+        tool: "codex",
+        version: "0.180.0",
+        program: codexBin,
+        pluginRoot,
+        harnessPath: installedHarness,
+        forges: [{ host: "github.com", apiBase: "https://api.github.com" }],
+        env: baseEnv("codex"),
+      });
+      expect(codexRes).toMatchObject({ ok: true });
+    }, 60_000);
+
+    test("smoke-runs a Codex candidate with the effort spelling its version takes (#4915)", async () => {
+      const codexDir = join(scratch, "cand-codex-effort");
+      const codexBin = writeCandidate(
+        codexDir,
+        "codex",
+        codexScript("no-legacy-effort"),
+      );
       writeCandidate(codexDir, "codex-code-mode-host", "#!/bin/sh\nexit 0\n");
       writeCandidate(codexDir, "codex-exec-server", "#!/bin/sh\nexit 0\n");
       const codexRes = await checkCandidate({

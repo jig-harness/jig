@@ -16,6 +16,8 @@ import { tmpdir } from "node:os";
 import nodePath, { delimiter, join } from "node:path";
 import { swallow } from "../errors.ts";
 import { currentMs } from "../time.ts";
+import type { OutboundFailure } from "./failure.ts";
+import { endedFailure } from "./forge-pacing.ts";
 import {
   type DirectApiRequest,
   type DirectParseOptions,
@@ -45,6 +47,7 @@ const RATE_LIMIT_RE = /rate limit/i;
 interface DirectFetchOptions extends DirectParseOptions {
   env?: Env;
   timeoutSec?: number;
+  deadlineAt?: number;
   maxBufferBytes?: number;
   signal?: AbortSignal;
   onSpawn?: (handle: {
@@ -200,23 +203,31 @@ function remainingSec(deadlineAt: number): number {
   return Math.max(0, Math.ceil((deadlineAt - currentMs()) / 1000));
 }
 
-/** Resolve `work` with `late` when `deadlineAt` passes first, so an awaited probe cannot outlive the call. */
+/** Resolve `work` with `late` when `deadlineAt` passes or `signal` aborts first, so an awaited probe cannot outlive the call. */
 async function withinDeadline<T>(
   work: Promise<T>,
   deadlineAt: number,
   late: T,
+  signal?: AbortSignal,
 ): Promise<T> {
   const leftMs = deadlineAt - currentMs();
-  if (leftMs <= 0) return late;
+  if (leftMs <= 0 || signal?.aborted) return late;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
   const expiry = new Promise<T>((resolveLate) => {
     timer = setTimeout(() => resolveLate(late), leftMs);
     timer.unref?.();
+    if (signal !== undefined) {
+      onAbort = () => resolveLate(late);
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
   });
   try {
     return await Promise.race([work, expiry]);
   } finally {
     if (timer !== undefined) clearTimeout(timer);
+    if (signal !== undefined && onAbort !== undefined)
+      signal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -225,9 +236,8 @@ function probeAuthToken<T extends GhRun, O>(
   host: string,
   scope: string | null,
   env: Env,
-  probeBudgetSec: number,
+  cwd: string | undefined,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
 ): Promise<string | null> {
   const tokenArgs =
     host === "github.com"
@@ -235,15 +245,18 @@ function probeAuthToken<T extends GhRun, O>(
       : ["auth", "token", "--hostname", host];
   const tokenEnv =
     scope !== null && !env.GH_REPO ? { ...env, GH_REPO: scope } : env;
-  const tokenTimeout = Math.min(AUTH_TIMEOUT_SEC, probeBudgetSec);
-  return cliRun(tokenArgs, {
-    ...(rawOpts as Record<string, unknown>),
+  // Shared across concurrent callers, so the probe runs with its own lifetime
+  // and never inherits the initiating caller's signal, deadline, stdin, or
+  // output hooks; each caller bounds its own wait in `withinDeadline`.
+  const probeOpts: Record<string, unknown> = {
     env: tokenEnv,
     stderr: "pipe",
     stdout: "pipe",
-    timeoutSec: Math.max(1, tokenTimeout),
-    onSpawn: undefined,
-  } as O)
+    timeoutSec: AUTH_TIMEOUT_SEC,
+    ...(cwd === undefined ? {} : { cwd }),
+  };
+  let pending: Promise<string | null>;
+  pending = cliRun(tokenArgs, probeOpts as O)
     .then((res) => {
       const valid = extractValidToken(res);
       storeToken(cacheKey, valid, currentMs());
@@ -255,8 +268,11 @@ function probeAuthToken<T extends GhRun, O>(
       return null;
     })
     .finally(() => {
-      tokenInFlight.delete(cacheKey);
+      if (tokenInFlight.get(cacheKey) === pending) {
+        tokenInFlight.delete(cacheKey);
+      }
     });
+  return pending;
 }
 
 interface AuthScope {
@@ -284,33 +300,18 @@ function authScope(
   return { host, scope, cacheKey };
 }
 
-/** The in-flight token probe for `cacheKey`, starting one under this call's remaining budget. */
+/** The in-flight token probe for `cacheKey`, starting one with its own lifetime. */
 function startTokenProbe<T extends GhRun, O>(
   cacheKey: string,
   host: string,
   scope: string | null,
   env: Env,
+  cwd: string | undefined,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
-  deadlineAt: number,
 ): Promise<string | null> {
   const existing = tokenInFlight.get(cacheKey);
   if (existing !== undefined) return existing;
-  // The probe is part of this call's budget: it may not spend the whole
-  // deadline and leave a later stage to start afresh.
-  const probeBudget = Math.max(1, remainingSec(deadlineAt));
-  const pending = probeAuthToken(
-    cacheKey,
-    host,
-    scope,
-    env,
-    probeBudget,
-    cliRun,
-    {
-      ...(rawOpts as Record<string, unknown>),
-      timeoutSec: probeBudget,
-    } as O,
-  );
+  const pending = probeAuthToken(cacheKey, host, scope, env, cwd, cliRun);
   tokenInFlight.set(cacheKey, pending);
   return pending;
 }
@@ -320,7 +321,6 @@ async function resolveAuthToken<T extends GhRun, O>(
   env: Env,
   opts: DirectFetchOptions,
   cliRun: (argv: string[], options: O) => Promise<T>,
-  rawOpts: O,
   deadlineAt: number,
   origin: string | null | undefined,
 ): Promise<{ token: string; fromEnv: boolean; cacheKey?: string } | null> {
@@ -334,17 +334,9 @@ async function resolveAuthToken<T extends GhRun, O>(
       ? null
       : { token: cached.token, fromEnv: false, cacheKey };
   }
-  if (remainingSec(deadlineAt) <= 0) return null;
-  const pending = startTokenProbe(
-    cacheKey,
-    host,
-    scope,
-    env,
-    cliRun,
-    rawOpts,
-    deadlineAt,
-  );
-  const token = await withinDeadline(pending, deadlineAt, null);
+  if (remainingSec(deadlineAt) <= 0 || opts.signal?.aborted) return null;
+  const pending = startTokenProbe(cacheKey, host, scope, env, opts.cwd, cliRun);
+  const token = await withinDeadline(pending, deadlineAt, null, opts.signal);
   return token === null ? null : { token, fromEnv: false, cacheKey };
 }
 
@@ -489,6 +481,7 @@ function makeRunResult<T extends GhRun>(fields: {
   timedOut: boolean;
   bufferExceeded?: boolean;
   httpStatus?: number;
+  held?: OutboundFailure;
 }): T {
   const tail = fields.stderr.trimEnd();
   return {
@@ -499,6 +492,7 @@ function makeRunResult<T extends GhRun>(fields: {
     bufferExceeded: fields.bufferExceeded ?? false,
     spawnFailed: false,
     stderrTail: tail,
+    ...(fields.held === undefined ? {} : { held: fields.held }),
     ...(fields.httpStatus === undefined
       ? {}
       : { httpStatus: fields.httpStatus }),
@@ -639,6 +633,16 @@ function timeoutRunResult<T extends GhRun>(): T {
   });
 }
 
+function unsentRun<T extends GhRun>(failure: OutboundFailure): T {
+  return makeRunResult<T>({
+    code: 1,
+    stdout: "",
+    stderr: failure.reason,
+    timedOut: false,
+    held: failure,
+  });
+}
+
 function refusedRedirectResult<T extends GhRun>(reason: string): { result: T } {
   return {
     result: makeRunResult<T>({
@@ -697,15 +701,28 @@ async function sendDirectRequest<T extends GhRun>(
 ): Promise<
   { response: Response; body: string; tookMs: number } | { result: T }
 > {
+  const headers = buildRequestHeaders(req, token);
+  const late = endedFailure(
+    deadlineAt,
+    opts.signal,
+    "before sending the HTTP request",
+  );
+  if (late !== null) return { result: unsentRun<T>(late) };
   const lifecycle = createAbortLifecycle(opts, deadlineAt);
   const startedAt = currentMs();
   const maxBytes = opts.maxBufferBytes ?? DEFAULT_MAX_BUFFER_BYTES;
   const method = req.kind === "graphql" ? "POST" : "GET";
   const body = req.kind === "graphql" ? req.body : undefined;
   try {
+    const stopped = endedFailure(
+      deadlineAt,
+      lifecycle.controller.signal,
+      "before sending the HTTP request",
+    );
+    if (stopped !== null) return { result: unsentRun<T>(stopped) };
     const response = await fetchImpl(req.url, {
       method,
-      headers: buildRequestHeaders(req, token),
+      headers,
       signal: lifecycle.controller.signal,
       redirect: "manual",
       ...(body === undefined ? {} : { body }),
@@ -739,7 +756,8 @@ async function executeDirectRequest<T extends GhRun>(
   fetchImpl: typeof fetch,
   deadlineAt: number,
 ): Promise<T> {
-  if (remainingSec(deadlineAt) <= 0) return timeoutRunResult<T>();
+  if (directOpts.deadlineAt === undefined && remainingSec(deadlineAt) <= 0)
+    return timeoutRunResult<T>();
   const attempt = await sendDirectRequest<T>(
     parsed,
     auth.token,
@@ -793,6 +811,13 @@ function cliFallback<T extends GhRun, O extends { timeoutSec?: number }>(
   opts: O,
   deadlineAt: number,
 ): Promise<T> {
+  const directOpts = opts as DirectFetchOptions;
+  const late = endedFailure(
+    directOpts.deadlineAt ?? Infinity,
+    directOpts.signal,
+    "before starting the CLI fallback",
+  );
+  if (late !== null) return Promise.resolve(unsentRun<T>(late));
   const left = remainingSec(deadlineAt);
   if (left <= 0) return Promise.resolve(timeoutRunResult<T>());
   return cliRun(argv, { ...opts, timeoutSec: left } as O);
@@ -853,6 +878,7 @@ export function withDirectGhFetch<
     // request; no later stage starts once it is spent, and the fallback gets
     // only what is left.
     const deadlineAt =
+      directOpts.deadlineAt ??
       currentMs() + Math.max(1, directOpts.timeoutSec ?? 30) * 1000;
 
     // Classify the call before any local Git read: a mutating or unsupported
@@ -861,8 +887,20 @@ export function withDirectGhFetch<
     // timeout. Only an eligible call whose `{owner}`/`{repo}` placeholder
     // needs this invocation's Git context has to read it first.
     let parsed = parseDirectApiCall(argv, env, directOpts);
-    if (parsed === null && !originNeededForPlaceholder(argv, env)) {
-      return cliFallback(cliRun, argv, opts, deadlineAt);
+    if (parsed === null) {
+      // Only an eligible call whose one missing input is the placeholder's
+      // origin needs the Git read: a parse that still fails with a resolved
+      // slug is ineligible for another reason (a mutation, `--jq`) and must
+      // reach the CLI without waiting on a slow probe.
+      const placeholderOnly =
+        originNeededForPlaceholder(argv, env) &&
+        parseDirectApiCall(argv, env, {
+          ...directOpts,
+          repoSlug: "placeholder/probe",
+        }) !== null;
+      if (!placeholderOnly) {
+        return cliFallback(cliRun, argv, opts, deadlineAt);
+      }
     }
     const origin = await resolveOrigin(argv, env, directOpts, deadlineAt);
     if (origin !== undefined) {
@@ -887,7 +925,6 @@ export function withDirectGhFetch<
       env,
       directOpts,
       cliRun,
-      opts,
       deadlineAt,
       origin,
     );

@@ -1,0 +1,45 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "wr-question-01",
+  "payload": {
+    "idempotencyKey": "result-12-1",
+    "workId": "issue:github.com:1001:12",
+    "attempt": 1,
+    "leaseId": "0123456789abcdef0123456789abcdef",
+    "resultKind": "terminal",
+    "outcome": "asked",
+    "evidenceRevision": 5,
+    "question": {
+      "schema": "parked-decision/v1",
+      "class": "scope",
+      "call": {
+        "id": "Q1",
+        "question": "Which export format should the report use?",
+        "options": [
+          {
+            "id": "A",
+            "name": "CSV",
+            "summary": "Plain rows.",
+            "pay": [
+              "No types."
+            ]
+          },
+          {
+            "id": "B",
+            "name": "JSON",
+            "summary": "Typed rows.",
+            "pay": [
+              "Larger files."
+            ]
+          }
+        ],
+        "recommended": "A",
+        "why": "Every reader of the report opens it."
+      },
+      "steps": [],
+      "alreadyDone": "Read the exporter and its callers."
+    },
+    "completedAtMs": 1765900000000
+  }
+}

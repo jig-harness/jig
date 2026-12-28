@@ -7,17 +7,14 @@ import type {
   ViewerTokenRevokeRequest,
   ViewerTokenRevokedReply,
 } from "@jig/protocol/contract";
-import {
-  hex,
-  intersect,
-  sha256,
-  tokenProblem,
-  uniqueSorted,
-} from "./authority.ts";
+import { holdsOn } from "./access.ts";
+import { hex, intersect, sha256, tokenProblem } from "./authority.ts";
+import { uniqueSorted } from "./sorted.ts";
 import {
   refuse,
   succeed,
   type BearerViewerAccess,
+  type LiveViewerGrant,
   type ViewerProof,
   type ViewerResult,
   type ViewerTokenDirectory,
@@ -105,6 +102,27 @@ function proofOf(actor: TokenActor): ViewerProof | undefined {
   return "session" in actor ? actor.session : actor.bearer;
 }
 
+/** Which of these repositories the grant gives with every asked capability.
+ * Without a choice, a token gets those and no other. */
+function repositoriesFor(
+  grant: LiveViewerGrant,
+  asked: readonly string[] | undefined,
+  capabilities: LiveViewerGrant["capabilities"],
+): string[] | undefined {
+  if (!capabilities.every((one) => grant.capabilities.includes(one)))
+    return undefined;
+  if (!grant.parts) {
+    const repos = uniqueSorted(asked ?? grant.repositories);
+    return repos.every((repo) => grant.repositories.includes(repo))
+      ? repos
+      : undefined;
+  }
+  const given = (repo: string) =>
+    capabilities.every((capability) => holdsOn(grant, capability, repo));
+  const repos = uniqueSorted(asked ?? grant.repositories.filter(given));
+  return repos.length && repos.every(given) ? repos : undefined;
+}
+
 function ownerOf(actor: TokenActor): string {
   if ("administratorFor" in actor) return actor.administratorFor;
   return "session" in actor
@@ -158,6 +176,25 @@ function issued(
   };
 }
 
+/** What a token's replacement may hold. It stands on the session that made the
+ * first one, so another session's groups never carry it on. */
+function standingOf(
+  transaction: ViewerTokenTransaction,
+  prior: ViewerTokenRecord,
+): ViewerResult<{
+  readonly held: LiveViewerGrant;
+  readonly capabilities: LiveViewerGrant["capabilities"];
+}> {
+  const held = transaction.grantOf(prior);
+  const capabilities = intersect(prior.capabilities, held?.capabilities ?? []);
+  return held && capabilities.length
+    ? succeed({ held, capabilities })
+    : refuse(
+        "outside-scope",
+        "The viewer grant leaves this token no capability.",
+      );
+}
+
 export function createViewerTokens(
   instanceId: string,
   directory: ViewerTokenDirectory,
@@ -170,76 +207,85 @@ export function createViewerTokens(
       payload: ViewerTokenIssueRequest["payload"],
       signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenIssuedReply["payload"]>> {
-      return directory.write(ownerOf(issuer), signal, async (transaction) => {
-        const now = nowMs();
-        const actor = writeActor(issuer, transaction, now, signal);
-        if (!actor.ok) return actor;
-        const { grant } = transaction;
-        const repos = uniqueSorted(payload.repositories ?? grant.repositories);
-        const capabilities = uniqueSorted(payload.capabilities);
-        if (
-          (payload.tokenClass === "service-read") !==
-            (grant.principalKind === "service") ||
-          capabilities.length === 0 ||
-          capabilities.includes("work.merge") ||
-          repos.some((repo) => !grant.repositories.includes(repo)) ||
-          capabilities.some(
-            (capability) => !grant.capabilities.includes(capability),
+      return directory.write(
+        ownerOf(issuer),
+        signal,
+        async (transaction) => {
+          const now = nowMs();
+          const actor = writeActor(issuer, transaction, now, signal);
+          if (!actor.ok) return actor;
+          const { grant } = transaction;
+          const capabilities = uniqueSorted(payload.capabilities);
+          const repos = repositoriesFor(
+            grant,
+            payload.repositories,
+            capabilities,
+          );
+          if (
+            (payload.tokenClass === "service-read") !==
+              (grant.principalKind === "service") ||
+            capabilities.length === 0 ||
+            capabilities.includes("work.merge") ||
+            repos === undefined
           )
-        )
-          return refuse(
-            "outside-scope",
-            "The requested viewer token scope exceeds the viewer grant.",
-          );
-        if (payload.ttlMs < 1 || payload.ttlMs > DAY)
-          return refuse(
-            "invalid-request",
-            "The token lifetime must be positive and at most 24 hours.",
-          );
-        if (transaction.spent("issue", payload.idempotencyKey))
-          return refuse(
-            "key-reused",
-            "This issue key is spent. List tokens to check the outcome.",
-          );
-        if (transaction.activeCount(now) >= MAX_ACTIVE)
-          return refuse(
-            "rate-limited",
-            "This viewer already holds the maximum number of active tokens.",
-          );
-        const renewedUntilMs =
-          ("session" in issuer ? issuer.session.authenticatedAtMs : now) +
-          SIGN_IN_WINDOW;
-        const { secret, record } = await newToken({
-          tokenClass: payload.tokenClass,
-          label: payload.label,
-          principalId: ownerOf(issuer),
-          repositories: repos,
-          capabilities,
-          createdAtMs: now,
-          renewedUntilMs,
-          expiresAtMs: Math.min(
-            now + payload.ttlMs,
-            grant.expiresAtMs,
+            return refuse(
+              "outside-scope",
+              "The requested viewer token scope exceeds the viewer grant.",
+            );
+          if (payload.ttlMs < 1 || payload.ttlMs > DAY)
+            return refuse(
+              "invalid-request",
+              "The token lifetime must be positive and at most 24 hours.",
+            );
+          if (transaction.spent("issue", payload.idempotencyKey))
+            return refuse(
+              "key-reused",
+              "This issue key is spent. List tokens to check the outcome.",
+            );
+          if (transaction.activeCount(now) >= MAX_ACTIVE)
+            return refuse(
+              "rate-limited",
+              "This viewer already holds the maximum number of active tokens.",
+            );
+          const renewedUntilMs =
+            ("session" in issuer ? issuer.session.authenticatedAtMs : now) +
+            SIGN_IN_WINDOW;
+          const { secret, record } = await newToken({
+            tokenClass: payload.tokenClass,
+            label: payload.label,
+            principalId: ownerOf(issuer),
+            repositories: repos,
+            capabilities,
+            createdAtMs: now,
             renewedUntilMs,
-          ),
-          grantRevision: grant.grantRevision,
-          ...(payload.clientCorrelationId === undefined
-            ? {}
-            : { clientCorrelationId: payload.clientCorrelationId }),
-        });
-        const admittedAt = nowMs();
-        const current = writeActor(issuer, transaction, admittedAt, signal);
-        if (!current.ok) return current;
-        if (record.expiresAtMs <= admittedAt)
-          return refuse("grant-stale", "The token expired before admission.");
-        const commit = await transaction.issue(
-          record,
-          payload.idempotencyKey,
-          signal,
-          proofOf(issuer),
-        );
-        return commit.ok ? succeed(issued(secret, record, now)) : commit;
-      });
+            expiresAtMs: Math.min(
+              now + payload.ttlMs,
+              grant.expiresAtMs,
+              renewedUntilMs,
+            ),
+            grantRevision: grant.grantRevision,
+            ...("session" in issuer && issuer.session.sessionHash
+              ? { sessionHash: issuer.session.sessionHash }
+              : {}),
+            ...(payload.clientCorrelationId === undefined
+              ? {}
+              : { clientCorrelationId: payload.clientCorrelationId }),
+          });
+          const admittedAt = nowMs();
+          const current = writeActor(issuer, transaction, admittedAt, signal);
+          if (!current.ok) return current;
+          if (record.expiresAtMs <= admittedAt)
+            return refuse("grant-stale", "The token expired before admission.");
+          const commit = await transaction.issue(
+            record,
+            payload.idempotencyKey,
+            signal,
+            proofOf(issuer),
+          );
+          return commit.ok ? succeed(issued(secret, record, now)) : commit;
+        },
+        proofOf(issuer),
+      );
     },
 
     refresh(
@@ -279,22 +325,16 @@ export function createViewerTokens(
               "rate-limited",
               "This viewer already holds the maximum number of active tokens.",
             );
-          const capabilities = intersect(
-            prior.capabilities,
-            grant.capabilities,
-          );
-          if (!capabilities.length)
-            return refuse(
-              "outside-scope",
-              "The viewer grant leaves this token no capability.",
-            );
+          const standing = standingOf(transaction, prior);
+          if (!standing.ok) return standing;
+          const { held, capabilities } = standing.value;
           const renewedUntilMs = Math.max(
             prior.renewedUntilMs,
             session.authenticatedAtMs + SIGN_IN_WINDOW,
           );
           const expiresAtMs = Math.min(
             now + DAY,
-            grant.expiresAtMs,
+            held.expiresAtMs,
             renewedUntilMs,
           );
           if (expiresAtMs <= now)
@@ -307,12 +347,13 @@ export function createViewerTokens(
             label: prior.label,
             principalId: session.principalId,
             predecessorId: prior.tokenId,
-            repositories: intersect(prior.repositories, grant.repositories),
+            repositories: intersect(prior.repositories, held.repositories),
             capabilities,
             createdAtMs: now,
             expiresAtMs,
             renewedUntilMs,
             grantRevision: grant.grantRevision,
+            ...(prior.sessionHash ? { sessionHash: prior.sessionHash } : {}),
             ...(payload.clientCorrelationId === undefined
               ? {}
               : { clientCorrelationId: payload.clientCorrelationId }),
@@ -347,6 +388,7 @@ export function createViewerTokens(
           );
           return commit.ok ? succeed(issued(secret, record, now)) : commit;
         },
+        session,
       );
     },
 
@@ -392,6 +434,7 @@ export function createViewerTokens(
               })
             : commit;
         },
+        proofOf(actor),
       );
     },
 
@@ -400,61 +443,66 @@ export function createViewerTokens(
       payload: ViewerTokenListRequest["payload"],
       signal: AbortSignal,
     ): Promise<ViewerResult<ViewerTokenListReply["payload"]>> {
-      return directory.read(ownerOf(actor), signal, async (transaction) => {
-        const now = nowMs();
-        const current = currentActor(actor, transaction, now);
-        if (!current.ok) return current;
-        const { grantRevision, scopeDigest } = transaction.grant;
-        const bearer = current.value;
-        const scope = [
-          instanceId,
-          ownerOf(actor),
-          bearer?.tokenId ?? null,
-          grantRevision,
-          scopeDigest,
-        ];
-        const after =
-          payload.pageCursor === undefined
-            ? ""
-            : await readTokenPageCursor(cursorKey, scope, payload.pageCursor);
-        if (after === undefined)
-          return refuse(
-            "cursor-invalid",
-            "The token page cursor does not match the current grant.",
-          );
-        const limit = payload.limit ?? 50;
-        const listed =
-          bearer === undefined
-            ? transaction.listAfter(after, limit + 1)
-            : [
-                bearer,
-                bearer.rotation
-                  ? transaction.token(bearer.rotation.successorId)
-                  : undefined,
-              ]
-                .filter(
-                  (record): record is ViewerTokenRecord =>
-                    record !== undefined && record.tokenId > after,
-                )
-                .sort((a, b) => (a.tokenId < b.tokenId ? -1 : 1));
-        const items = listed.slice(0, limit).map(tokenMetadata);
-        const last = items.at(-1);
-        const nextCursor =
-          listed.length > limit && last !== undefined
-            ? await makeTokenPageCursor(cursorKey, scope, last.tokenId)
-            : null;
-        return succeed({
-          items,
-          serverTimeMs: now,
-          page: {
-            limit,
-            nextCursor,
-            hasMore: nextCursor !== null,
-            watermarkRevision: grantRevision,
-            totalEstimate: null,
-          },
-        });
-      });
+      return directory.read(
+        ownerOf(actor),
+        signal,
+        async (transaction) => {
+          const now = nowMs();
+          const current = currentActor(actor, transaction, now);
+          if (!current.ok) return current;
+          const { grantRevision, scopeDigest } = transaction.grant;
+          const bearer = current.value;
+          const scope = [
+            instanceId,
+            ownerOf(actor),
+            bearer?.tokenId ?? null,
+            grantRevision,
+            scopeDigest,
+          ];
+          const after =
+            payload.pageCursor === undefined
+              ? ""
+              : await readTokenPageCursor(cursorKey, scope, payload.pageCursor);
+          if (after === undefined)
+            return refuse(
+              "cursor-invalid",
+              "The token page cursor does not match the current grant.",
+            );
+          const limit = payload.limit ?? 50;
+          const listed =
+            bearer === undefined
+              ? transaction.listAfter(after, limit + 1)
+              : [
+                  bearer,
+                  bearer.rotation
+                    ? transaction.token(bearer.rotation.successorId)
+                    : undefined,
+                ]
+                  .filter(
+                    (record): record is ViewerTokenRecord =>
+                      record !== undefined && record.tokenId > after,
+                  )
+                  .sort((a, b) => (a.tokenId < b.tokenId ? -1 : 1));
+          const items = listed.slice(0, limit).map(tokenMetadata);
+          const last = items.at(-1);
+          const nextCursor =
+            listed.length > limit && last !== undefined
+              ? await makeTokenPageCursor(cursorKey, scope, last.tokenId)
+              : null;
+          return succeed({
+            items,
+            serverTimeMs: now,
+            page: {
+              limit,
+              nextCursor,
+              hasMore: nextCursor !== null,
+              watermarkRevision: grantRevision,
+              totalEstimate: null,
+            },
+          });
+        },
+        proofOf(actor),
+      );
     },
   };
 }

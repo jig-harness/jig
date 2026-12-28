@@ -663,7 +663,7 @@ export class CredentialVault {
     unlock: boolean,
     signal: AbortSignal,
   ): Promise<void> {
-    if (!this.#viewer) throw new VaultRefusal("Connect to the Hub first.");
+    if (!this.#viewer) throw new VaultRefusal("Connect to Jig first.");
     const changed = (kept: readonly StoredCredential[]) => {
       const credentials = change(kept);
       const fault = mappingFault(credentials);
@@ -695,7 +695,7 @@ export class CredentialVault {
     signal: AbortSignal,
   ): Promise<void> {
     const viewer = this.#viewer;
-    if (!viewer) throw new VaultRefusal("Connect to the Hub first.");
+    if (!viewer) throw new VaultRefusal("Connect to Jig first.");
     let stored: Stored = { v: 1, kind: "plain", ...viewer, credentials };
     if (key && handle) {
       const sealed = await key.seal(

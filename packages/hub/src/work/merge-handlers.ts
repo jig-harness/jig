@@ -1,3 +1,4 @@
+import { holdsOn } from "../core/viewer/access.ts";
 import type { MergeControl, MergeShowRequest } from "@jig/protocol/contract";
 import type { IdentityContext } from "../identity/context.ts";
 import { reply } from "../identity/joins.ts";
@@ -14,7 +15,9 @@ import { checkAuthority } from "../viewer/recovery-authority.ts";
 export type MergeOptions = Pick<
   MergeDecisionScope,
   "repositories" | "readiness" | "isolatedHost"
->;
+> & {
+  readonly looked?: (repo: string, pull: number, again: boolean) => void;
+};
 
 function scopeFor(request: HubRequest, options: MergeOptions) {
   const { access } = sessionOf(request);
@@ -36,6 +39,40 @@ function scopeFor(request: HubRequest, options: MergeOptions) {
 /** A page from before the reason existed refuses a reply that has it. */
 const withoutReason = (item: MergeControl): MergeControl =>
   item.wish ? { ...item, wish: withoutWait(item.wish) } : item;
+
+/** A page from before the names existed refuses a reply that has them. */
+const withoutBlockers = ({
+  failedChecks: _checks,
+  unread: _unread,
+  ...item
+}: MergeControl): MergeControl => item;
+
+/** A page from before findings had a word of their own refuses that word. It
+ * says that the review threads are open, which asks for the same thing. */
+function withoutFindings({
+  openFindings: _findings,
+  unread,
+  ...item
+}: MergeControl): MergeControl {
+  const known = unread?.filter((fact) => fact !== "findings");
+  return {
+    ...item,
+    waitsFor: [
+      ...new Set(
+        item.waitsFor.map((wait) => (wait === "findings" ? "threads" : wait)),
+      ),
+    ],
+    ...(known?.length ? { unread: known } : {}),
+  };
+}
+
+function forPage(request: HubRequest, items: readonly MergeControl[]) {
+  return items.map((item) => {
+    const reasoned = request.mergeWaitReason ? item : withoutReason(item);
+    const named = request.mergeFindings ? reasoned : withoutFindings(reasoned);
+    return request.mergeBlockers ? named : withoutBlockers(named);
+  });
+}
 
 function refusal(code: string): RequestRefusal {
   switch (code) {
@@ -97,11 +134,16 @@ export function mergeHandlers(
       const shown = hub.showMergeWishes(message.payload.workIds, scope);
       await checkAuthority(hub, request.signal);
       viewerValue(verifyAccess(scope.access));
+      for (const { repoId, prNumber } of shown.items)
+        options.looked?.(
+          repoId,
+          prNumber,
+          request.askMergeAgain === true &&
+            holdsOn(scope.access, "work.merge", repoId),
+        );
       return reply(context, message, "merge.status", {
         ...shown,
-        ...(request.mergeWaitReason
-          ? {}
-          : { items: shown.items.map(withoutReason) }),
+        items: forPage(request, shown.items),
         ...grant(scope.access),
       });
     },

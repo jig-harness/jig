@@ -1,3 +1,4 @@
+import type { WorkIdentities } from "../core/viewer/ports.ts";
 // Scope: what an administrator does about viewers on the server itself
 // (OP-ID-09 and OP-ID-13): grant one its scope, issue it a token, and revoke a
 // viewer or one token. A revocation is reported only once every partition has
@@ -9,7 +10,7 @@ import type { StoredViewer } from "../storage/index.ts";
 import { viewerSubject } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
 import { accepted, viewerValue } from "./refusals.ts";
-import { namedViewer, viewerName } from "./viewer-names.ts";
+import { isOidcPrincipal, namedViewer, viewerName } from "./viewer-names.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
 const ADMISSION_MS = 5_000;
@@ -19,16 +20,23 @@ const view = ({ version: _version, ...viewer }: StoredViewer) => ({
   ...viewer,
 });
 
-function known(name: string) {
-  const viewer = namedViewer(name);
-  if (!viewer) throw new RequestRefusal("invalid-request");
-  return viewer;
-}
-
 export function viewerAdministration(
-  { hub, now, random, onViewerRevoked, onViewerGrantNarrowed }: IdentityContext,
+  {
+    hub,
+    now,
+    random,
+    oidc,
+    onViewerRevoked,
+    onViewerGrantNarrowed,
+  }: IdentityContext,
   { directory, tokens }: ViewerSessions,
 ) {
+  function known(name: string) {
+    const viewer = namedViewer(name, oidc?.issuer);
+    if (!viewer) throw new RequestRefusal("invalid-request");
+    return viewer;
+  }
+
   /** Wake held reads first, then carry the grant to every partition. */
   async function confirm(principalId: string) {
     directory.announce(principalId);
@@ -39,6 +47,9 @@ export function viewerAdministration(
     viewers: () =>
       hub.viewers().map((viewer) => ({
         ...view(viewer),
+        ...(isOidcPrincipal(viewer.principalId)
+          ? hub.viewerProfile(viewer.principalId)
+          : {}),
         tokens: hub
           .tokensOf(viewer.principalId, now())
           .map(({ tokenId, tokenClass, label, expiresAtMs }) => ({
@@ -49,9 +60,13 @@ export function viewerAdministration(
           })),
       })),
 
+    /** Grant a viewer these terms and no others. For a person of the company's
+     * provider they may be none: that only lifts a revocation, and leaves what
+     * their groups give. */
     async allowViewer(request: {
       readonly viewer: string;
       readonly forgeLogin?: string;
+      readonly workIdentities?: WorkIdentities;
       readonly forgeLogins?: Readonly<Record<string, string>>;
       readonly capabilities: readonly ViewerCapability[];
       readonly repositories: readonly string[];
@@ -61,6 +76,8 @@ export function viewerAdministration(
     }) {
       const { viewer: name, lifetimeMs, actor, ...scope } = request;
       const named = known(name);
+      if (!scope.capabilities.length && !isOidcPrincipal(named.principalId))
+        throw new RequestRefusal("invalid-request");
       const { viewer } = accepted(
         await hub.grantViewer(
           { ...named, ...scope, expiresAtMs: now() + lifetimeMs },
@@ -68,7 +85,10 @@ export function viewerAdministration(
         ),
       );
       await confirm(named.principalId);
-      onViewerGrantNarrowed?.(named.principalId, scope.repositories);
+      // Without a repository of their own, a member of a mapped group may still
+      // have devices for the repositories the group gives.
+      if (viewer.signInEndsAtMs === undefined)
+        onViewerGrantNarrowed?.(named.principalId, scope.repositories);
       return view(viewer);
     },
 

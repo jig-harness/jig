@@ -18,6 +18,8 @@
  * predicate keeps a pull request partial when one is still incomplete, since
  * it cannot rule out an unread failing check, thread, approval or reviewer.
  */
+import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
+import { repositoryAuthorTrust } from "../../../shared/trusted-authors.ts";
 import { OVERLAY_RELPATH } from "../../../../../../plugin/shared/config-layers.ts";
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import {
@@ -865,6 +867,36 @@ function recordPartials(
   }
 }
 
+/**
+ * Read permission in the same repository and within the facts read's deadline.
+ * It authorizes a merge, so no answer kept from an earlier read is reused.
+ */
+async function verifyAuthors(
+  slug: string | null,
+  pulls: Map<number, ForgeFacts>,
+  deadline: number,
+): Promise<void> {
+  const leftMs = Math.ceil(deadline - currentMs());
+  if (leftMs <= 0) return;
+  const trust = repositoryAuthorTrust(slug ?? "{owner}/{repo}", {
+    env: ghRepoEnvFor(slug),
+    timeoutSec: leftMs / 1000,
+    signal: AbortSignal.timeout(leftMs),
+    permissionStore: null,
+  });
+  await Promise.all(
+    [...pulls].map(async ([number, facts]) => {
+      if (!facts.author || !VOUCHED_ASSOCIATIONS.has(facts.authorAssociation))
+        return;
+      const writer = await trust(facts.author, facts.authorAssociation);
+      pulls.set(number, {
+        ...facts,
+        authorRepositoryWriter: currentMs() < deadline ? writer : null,
+      });
+    }),
+  );
+}
+
 export async function readMergeFacts(
   slug: string | null,
   numbers: readonly number[],
@@ -902,5 +934,6 @@ export async function readMergeFacts(
     if (facts !== undefined)
       read.pulls.set(n, await completePull(slug, pull, facts, read, deadline));
   }
+  await verifyAuthors(slug, read.pulls, deadline);
   return ok(read);
 }

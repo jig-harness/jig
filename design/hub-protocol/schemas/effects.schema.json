@@ -51,6 +51,13 @@
               "type": "string",
               "pattern": "^[a-z0-9][a-z0-9-]{0,31}$"
             },
+            "account": {
+              "$ref": "common.schema.json#/$defs/accountBudgetName"
+            },
+            "metered": {
+              "const": true,
+              "type": "boolean"
+            },
             "effort": {
               "enum": ["low", "medium", "high", "max"],
               "type": "string"
@@ -62,6 +69,9 @@
             "supplier": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,63}$"
+            },
+            "briefProfile": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             }
           },
           "additionalProperties": false
@@ -411,6 +421,62 @@
               "minLength": 1,
               "maxLength": 64
             },
+            "removeLabels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "maxItems": 64,
+              "uniqueItems": true
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
+            },
+            "bindingAuthorityGeneration": {
+              "$ref": "common.schema.json#/$defs/posSeq"
+            }
+          },
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "required": [
+            "sourceInstanceId",
+            "itemId",
+            "action",
+            "targetState",
+            "removeLabels",
+            "bodyDigest",
+            "bindingAuthorityGeneration"
+          ],
+          "properties": {
+            "sourceInstanceId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "itemId": {
+              "$ref": "common.schema.json#/$defs/subjectId"
+            },
+            "action": {
+              "type": "string",
+              "const": "park-issue"
+            },
+            "targetState": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            },
+            "removeLabels": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "maxItems": 64,
+              "uniqueItems": true
+            },
             "bodyDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
@@ -476,8 +542,8 @@
               "$ref": "common.schema.json#/$defs/subjectId"
             },
             "action": {
-              "type": "string",
-              "const": "comment"
+              "enum": ["comment", "operator-comment"],
+              "type": "string"
             },
             "bodyDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
@@ -512,9 +578,6 @@
             "titleDigest": {
               "$ref": "common.schema.json#/$defs/sha256Digest"
             },
-            "bodyDigest": {
-              "$ref": "common.schema.json#/$defs/sha256Digest"
-            },
             "assignee": {
               "$ref": "common.schema.json#/$defs/nullableString"
             },
@@ -526,6 +589,9 @@
                 "maxLength": 64
               },
               "maxItems": 64
+            },
+            "bodyDigest": {
+              "$ref": "common.schema.json#/$defs/sha256Digest"
             },
             "bindingAuthorityGeneration": {
               "$ref": "common.schema.json#/$defs/posSeq"

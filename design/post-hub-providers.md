@@ -5,7 +5,7 @@ account can run a task on a shared machine and what it will cost. A team
 needs the same reviewed tools on every machine without giving a task
 another person's credentials.
 
-This proposal extends [plan items 49 and 59](plan.md). It builds on the
+This proposal extends [the hub](control-plane.md) (retired plan item 49) and [plan item 59](plan.md). It builds on the
 [provider account design](provider-accounts.md), [agent harness interface](../docs/adr/ADR-0026-the-agent-harness-is-an-interface.md)
 and [hosted Hub](hosted-hub.md). The following controls are proposed for
 incremental adoption. A supported local application alone proves neither

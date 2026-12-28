@@ -55,6 +55,8 @@ export interface RunFile {
   items?: Partial<Record<string, ItemPlan>>;
   /** Read-only contributions found by the latest references check. */
   archivedReferences?: string[];
+  /** Contributions the latest references check found closed since the merge, whose keys the branch carries. */
+  closedAtMergeReferences?: string[];
   /** Contributions whose latest archive-status read failed. */
   archiveReferenceFailures?: ArchiveReferenceFailure[];
 }

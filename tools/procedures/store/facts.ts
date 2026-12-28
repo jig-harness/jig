@@ -8,6 +8,7 @@ import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import type { Goal, Intervention } from "../../outcome-check/handoff.ts";
 import { parseHandoff } from "../../outcome-check/record.ts";
 import { sha256Hex } from "./identity.ts";
+import { V2_CONTENT_FIRST_AT_SQL } from "./schema.ts";
 import type {
   DispositionRecord,
   InterventionRecord,
@@ -142,26 +143,52 @@ interface BundleRow {
   study: string;
   digest: string;
   content: string | null;
+  content_first_at: string | null;
+}
+
+/**
+ * Read availability from v3's table or apply the migration's conservative
+ * policy when a read-only connection still sees the v2 table.
+ */
+function bundleSource(db: Database) {
+  const migrated =
+    db
+      .query(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = 'bundle_contents'",
+      )
+      .get() !== null;
+  return migrated
+    ? { table: "bundle_contents", availability: "content_first_at" }
+    : { table: "bundles", availability: V2_CONTENT_FIRST_AT_SQL };
 }
 
 /**
  * Every bundle first recorded by the instant, its bytes checked against its
- * digest. Which bytes are there is as it is now: expired text cannot come
- * back, so no view shows it as evidence.
+ * digest. Which bytes are there is as it is now, except that bytes restored
+ * after expiry count only from when they were recorded again: expired text
+ * cannot come back to an earlier view, so no view before it shows them as
+ * evidence.
  */
-function bundleFacts(db: Database, asOf: string): BundleFact[] {
+function bundleFacts(
+  db: Database,
+  asOf: string,
+  { table, availability }: ReturnType<typeof bundleSource>,
+): BundleFact[] {
   const facts: BundleFact[] = [];
   const rows = db
     .query(
-      "SELECT study, digest, content FROM bundles WHERE first_at <= ? ORDER BY study, digest",
+      `SELECT study, digest, content, (${availability}) AS content_first_at
+       FROM ${table}
+       WHERE first_at <= ?
+       ORDER BY study, digest`,
     )
     .iterate(asOf) as IterableIterator<BundleRow>;
-  for (const { study, digest, content } of rows)
+  for (const { study, digest, content, content_first_at } of rows)
     facts.push({
       study,
       digest,
       state:
-        content === null
+        content === null || content_first_at === null || content_first_at > asOf
           ? "expired"
           : sha256Hex(content) === digest
             ? "present"
@@ -176,18 +203,24 @@ function bundleText(
   study: string,
   digest: string,
   asOf: string,
+  { table, availability }: ReturnType<typeof bundleSource>,
 ): string | null {
   const row = db
     .query(
-      "SELECT content FROM bundles WHERE study = ? AND digest = ? AND first_at <= ?",
+      `SELECT content FROM ${table}
+       WHERE study = ? AND digest = ?
+         AND first_at <= ?
+         AND (${availability}) <= ?`,
     )
-    .get(study, digest, asOf) as { content: string | null } | null;
+    .get(study, digest, asOf, asOf) as { content: string | null } | null;
   const content = row?.content ?? null;
   return content !== null && sha256Hex(content) === digest ? content : null;
 }
 
 /** Read every fact that had happened by `asOfMs`. */
 export function loadFacts(db: Database, asOfMs: number): Facts {
+  const asOf = isoFromMs(asOfMs);
+  const source = bundleSource(db);
   const meta = db
     .query("SELECT repository, revision FROM store_meta")
     .get() as {
@@ -233,7 +266,14 @@ export function loadFacts(db: Database, asOfMs: number): Facts {
     rechecks: eventsOf<RecheckRecord>(db, "recheck").filter((item) =>
       before(item.at),
     ),
-    bundles: bundleFacts(db, isoFromMs(asOfMs)),
-    text: (study, digest) => bundleText(db, study, digest, isoFromMs(asOfMs)),
+    bundles: bundleFacts(db, asOf, source),
+    text: (study, digest) =>
+      source.table === "bundle_contents"
+        ? bundleText(db, study, digest, asOf, source)
+        : db
+            .transaction(() =>
+              bundleText(db, study, digest, asOf, bundleSource(db)),
+            )
+            .deferred(),
   };
 }

@@ -43,6 +43,7 @@ import {
 import {
   ciAreas,
   ciMatrix,
+  ciTestDirs,
   countTestFiles,
   emptyOwnTestDirs,
   fullMatrix,
@@ -50,7 +51,9 @@ import {
   type Matrix,
   ownTestsProblems,
   selectsDeepest,
+  separateSuiteDirs,
 } from "./area-validation.ts";
+import { dirsOverlap } from "./gates-narrow.ts";
 import {
   fileReader,
   NO_REACH,
@@ -147,6 +150,8 @@ export function catalogProblems(doc: unknown): string[] {
       ...graphProblems(doc as SharedCatalog),
       ...ownTestsProblems(doc as SharedCatalog),
     );
+  if (problems.length === 0)
+    problems.push(...narrowedOwnTestsProblems(doc as Document));
   return [...new Set(problems)];
 }
 
@@ -237,6 +242,54 @@ function selectionAreas(
         seed.add(id);
   }
   return { seed, resolved: applyImpliedClosure(seed, whole) };
+}
+
+/**
+ * Narrowing removes deep job seeds while leaving the test directories alone.
+ * Check each narrowed path in isolation so another changed file cannot hide a
+ * missing suite job by selecting it or triggering the full matrix.
+ */
+function narrowedOwnTestsProblems(doc: Document): string[] {
+  if (deepestProfile(doc) === undefined) return [];
+  const suites = separateSuiteDirs(doc);
+  if (suites.length === 0) return [];
+  return Object.entries(NARROWED_ON_BASE).flatMap(([base, paths]) => {
+    const narrowed = new Set(paths);
+    return paths.flatMap((file) =>
+      narrowedFileProblems(file, doc, narrowed, suites).map(
+        (problem) => `${base}: ${problem}`,
+      ),
+    );
+  });
+}
+
+function narrowedFileProblems(
+  file: string,
+  doc: Document,
+  narrowed: ReadonlySet<string>,
+  suites: { id: string; dir: string }[],
+): string[] {
+  const files = [file];
+  const resolution = resolveAreas(files, doc.areas);
+  const { seed, resolved } = selectionAreas(files, doc, narrowed, resolution);
+  const validation = jigValidation({
+    changedFiles: files,
+    catalog: doc,
+    seed,
+    resolved,
+  });
+  if (selectsDeepest(validation, doc)) return [];
+
+  const dirs = ciTestDirs(files, doc);
+  return suites.flatMap(({ id, dir }) => {
+    if (resolved.has(id)) return [];
+    const overlap = dirs.find((testDir) => dirsOverlap(testDir, dir));
+    return overlap === undefined
+      ? []
+      : [
+          `${file} selects ./${overlap} but does not select ${id}'s separate suite ./${dir}`,
+        ];
+  });
 }
 
 /**

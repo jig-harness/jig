@@ -55,6 +55,70 @@ describe("subagent and batch routing", () => {
     ).toBeUndefined();
   });
 
+  it("keeps diagnostic field paths separate from human-readable source labels", () => {
+    const defaultCell = subagentModelCell(
+      { routing: { subagents: { ci_repair: { "claude-code": "standard" } } } },
+      "claude-code",
+      "ci_repair",
+      "rearm",
+    );
+    expect(defaultCell).toEqual({
+      model: "sonnet",
+      field: "routing.models.claude-code.standard",
+      source: "the default for claude-code",
+      stage: false,
+    });
+
+    const legacyCell = subagentModelCell(
+      {
+        routing: {
+          models: { codex: { strategic: "sol" } },
+          subagents: { ci_repair: { codex: "complex" } },
+        },
+      },
+      "codex",
+      "ci_repair",
+    );
+    expect(legacyCell).toEqual({
+      model: "sol",
+      field: "routing.models.codex.complex",
+      source: "routing.models.codex.strategic",
+      stage: false,
+    });
+
+    const driveStageCell = subagentModelCell(
+      {
+        routing: {
+          stages: {
+            drive: { models: { "claude-code": { standard: "opus" } } },
+          },
+          subagents: { ci_repair: { "claude-code": "standard" } },
+        },
+      },
+      "claude-code",
+      "ci_repair",
+      "rearm",
+    );
+    expect(driveStageCell).toEqual({
+      model: "opus",
+      field: "routing.stages.rearm.models.claude-code.standard",
+      source: "routing.stages.drive.models.claude-code.standard",
+      stage: true,
+    });
+
+    const directCell = subagentModelCell(
+      { routing: { subagents: { scout: { codex: "luna" } } } },
+      "codex",
+      "scout",
+    );
+    expect(directCell).toEqual({
+      model: "luna",
+      field: "routing.subagents.scout.codex",
+      source: "routing.subagents.scout.codex",
+      stage: false,
+    });
+  });
+
   it("reports an explicitly selected tier without a model for the runtime", () => {
     const routing = { subagents: { ci_repair: { other: "standard" } } };
     expect(() => subagentModelCell({ routing }, "other", "ci_repair")).toThrow(
@@ -186,6 +250,30 @@ describe("ci_repair role policy", () => {
       JSON.stringify({ model: "gpt-6.1-terra" }),
     );
   });
+
+  it.each([
+    ["scout", "sonnet"],
+    ["ci_repair", "opus"],
+  ])(
+    "outputs the alias for an open %s Agent-tool model field",
+    (role, model) => {
+      const base = commit(
+        `routing:\n  subagents:\n    ${role}:\n      claude-code: ${model}\n`,
+      );
+      const result = resolveRole(role, "claude-code", {
+        DRIVE_PR_POLICY_BASE: base,
+      });
+      expectSpawnExit(
+        {
+          ...result,
+          stdout: result.stdout ?? null,
+          stderr: result.stderr ?? null,
+        },
+        0,
+      );
+      expect(JSON.parse(String(result.stdout))).toEqual({ model });
+    },
+  );
 
   it("fails closed when the driver's trusted base is unreadable", () => {
     commit("routing:\n  subagents:\n    ci_repair:\n      codex: complex\n");

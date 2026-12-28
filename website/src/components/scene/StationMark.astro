@@ -1,0 +1,139 @@
+---
+// A round station mark of the station map: a sign in a lit ring, its name
+// under it. With `pick` it is a button that shows the part of that name in its
+// figure (scripts/pick.ts); the chosen one is filled, with a ring that goes
+// out once. `current` fills one that is no button.
+// Place it on a rail with left and top; its centre is the point.
+import { SIGNS, type Sign, type Tone } from "../../lib/scene.ts";
+
+interface Props {
+  name: string;
+  sign: Sign;
+  tone?: Tone;
+  pick?: string;
+  /** A number before the name. */
+  n?: string;
+  current?: boolean;
+  class?: string;
+  style?: string;
+}
+const { name, sign, tone = "accent", pick, n, current = false, class: cls, style } = Astro.props;
+const control = pick ? ({ type: "button", "data-pick": pick, disabled: true } as const) : {};
+const Tag = pick ? "button" : "span";
+---
+
+<Tag class:list={["stop", tone, { current }, cls]} style={style} {...control}>
+  <span class="lens"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={SIGNS[sign]} /></svg></span>
+  <span class="name">{n && <b>{n}</b>}{name}</span>
+</Tag>
+
+<style>
+  .stop {
+    --signal: var(--accent);
+    --r: clamp(48px, 4.35vw, 62px);
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    color: var(--signal);
+    font: inherit;
+  }
+  button.stop:enabled {
+    cursor: pointer;
+  }
+  .amber {
+    --signal: var(--amber);
+  }
+  .blue {
+    --signal: var(--blue);
+  }
+  .red {
+    --signal: var(--red);
+  }
+  .lens {
+    display: grid;
+    place-items: center;
+    width: var(--r);
+    height: var(--r);
+    border: 1.5px solid var(--signal);
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 0, color-mix(in srgb, var(--signal) 24%, var(--card)), var(--card));
+    box-shadow:
+      0 0 0 5px var(--bg),
+      0 0 0 6px color-mix(in srgb, var(--signal) 20%, transparent),
+      0 0 23px color-mix(in srgb, var(--signal) 24%, transparent);
+    transition:
+      transform 0.3s,
+      box-shadow 0.3s;
+  }
+  svg {
+    width: 45%;
+    height: 45%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.8;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .stop:enabled:is(:hover, :focus-visible) .lens {
+    transform: scale(1.09);
+  }
+  .stop:is(.current, [aria-pressed="true"]) .lens {
+    background: var(--signal);
+    color: var(--on-accent);
+    box-shadow:
+      0 0 0 5px var(--bg),
+      0 0 0 7px var(--signal),
+      0 0 0 15px color-mix(in srgb, var(--signal) 13%, transparent),
+      0 0 46px color-mix(in srgb, var(--signal) 46%, transparent);
+  }
+  .stop:is(.current, [aria-pressed="true"])::before {
+    content: "";
+    position: absolute;
+    inset: -14px;
+    border: 1px solid var(--signal);
+    border-radius: 50%;
+    opacity: 0;
+    animation: ring 1.1s ease-out;
+  }
+  @keyframes ring {
+    from {
+      opacity: 1;
+      transform: scale(0.7);
+    }
+    to {
+      opacity: 0;
+      transform: scale(1.6);
+    }
+  }
+  .name {
+    position: absolute;
+    top: calc(100% + 13px);
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 3px 6px;
+    border-radius: 6px;
+    background: color-mix(in srgb, var(--card) 90%, transparent);
+    color: var(--ink);
+    font-size: clamp(14px, 1.16vw, 16px);
+    font-weight: 680;
+    line-height: 1.2;
+    white-space: nowrap;
+  }
+  .stop:is(.current, [aria-pressed="true"]) .name,
+  .stop:enabled:hover .name {
+    color: var(--signal);
+  }
+  .name b {
+    margin-right: 5px;
+    color: var(--signal);
+    font: 500 0.84em var(--mono);
+  }
+  @media (max-width: 760px) {
+    .stop {
+      --r: 46px;
+    }
+  }
+</style>

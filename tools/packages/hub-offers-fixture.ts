@@ -1,6 +1,7 @@
+import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
-import { expect } from "bun:test";
+import { expect, spyOn } from "bun:test";
 import { randomBytes } from "node:crypto";
 import {
   openPostgresRecoveryCoordinator,
@@ -12,6 +13,8 @@ import {
 } from "./recovery-log/postgres-fixture.ts";
 import { createDispatch } from "../../packages/hub/src/program/dispatch.ts";
 import {
+  githubCloseLabelsFor,
+  githubParkingFor,
   type IssueSource,
   takeTurns,
 } from "../../packages/hub/src/program/issue-offers.ts";
@@ -78,6 +81,25 @@ export function feedOf(
   }
   return {
     ask,
+    /** A long poll that the Hub holds by now. It looks again only for a poll it
+     * admitted, had nothing for and let wait. Admission waits for the disk, so
+     * no fixed time can stand for that. */
+    async hold(cursor: string | null) {
+      const look = hub.hub.feedAsked;
+      using looks = spyOn(hub.hub, "feedAsked");
+      const waiting = Promise.withResolvers<void>();
+      looks.mockImplementation((...asked) => {
+        if (looks.mock.calls.length > 1) waiting.resolve();
+        return look(...asked);
+      });
+      const answer = ask(cursor, { waitMs: 30_000 });
+      const early = answer.then(({ status }) => {
+        throw new HubFixtureError(`the poll was not held: ${status}`);
+      });
+      await Promise.race([waiting.promise, early]);
+      early.catch(() => undefined);
+      return { answer };
+    },
     async poll(cursor: string | null, more?: object): Promise<Served> {
       const reply = await ask(cursor, more);
       const { status, ...message } = reply;
@@ -91,16 +113,41 @@ export function feedOf(
 export async function openOffers({
   partition = true,
   withoutDeclines = false,
+  checkProviderPolicy = false,
   rollout,
   wrapLog,
   teamRepositories,
   takeOverAuthors,
+  dashboardApprovalHosts,
+  agentQuestions,
+  sourceInstanceClaimKeys = false,
+  forgeId = FORGE,
+  relay,
+  pickupLabel,
+  repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }],
+  scope = SCOPE,
 }: {
+  /** The dashboard's files, where a test opens the page. */
+  relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
+  /** Optional GitHub pickup label protected from follow-up label removals. */
+  pickupLabel?: string;
+  /** The repositories configured in the Hub, by ID and offer name. */
+  repositories?: NonNullable<Parameters<typeof openHub>[2]>["repositories"];
+  /** The repository names the joining host's grant allows. */
+  scope?: typeof SCOPE;
+  /** The hosts whose agents are known not to reach the dashboard. */
+  dashboardApprovalHosts?: readonly string[];
+  agentQuestions?: (() => boolean) | undefined;
+  /** Whether the stored claim keys name the source instance. */
+  sourceInstanceClaimKeys?: boolean;
+  /** The forge of the repository, where a test needs GitHub's own name. */
+  forgeId?: string;
   /** The authors whose pull requests the Hub takes over. */
   takeOverAuthors?: readonly string[];
   teamRepositories?: ReadonlyMap<string, string>;
   partition?: boolean;
   withoutDeclines?: boolean;
+  checkProviderPolicy?: boolean;
   /** The local recovery log as a test bends it. */
   wrapLog?: NonNullable<Parameters<typeof openHub>[2]>["wrapLog"];
   rollout?: NonNullable<Parameters<typeof openHub>[2]>["rollout"];
@@ -115,23 +162,43 @@ export async function openOffers({
       openPostgresRecoveryCoordinator(database.login("operator")),
     ),
   };
+  let sourceRef: IssueSource | undefined;
   const hub = await openHub(scratch, INSTANCE_ID, {
     ...(recovery ? { recovery } : {}),
     ...(rollout ? { rollout } : {}),
+    ...(relay ? { relay } : {}),
+    ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
+    ...(agentQuestions ? { agentQuestions } : {}),
+    sourceInstanceClaimKeys,
     withoutDeclines,
+    ...(checkProviderPolicy
+      ? {
+          providerRefusal: (
+            ...args: Parameters<ReturnType<typeof providerRefusalFor>>
+          ) => providerRefusalFor(source)(...args),
+        }
+      : {}),
     pickupLabels: ["ready"],
+    githubParking: (repositoryId, scope) =>
+      githubParkingFor(sourceRef)(repositoryId, scope),
+    githubCloseLabels: (repositoryId, scope) =>
+      githubCloseLabelsFor(sourceRef)(repositoryId, scope),
     ...(wrapLog ? { wrapLog } : {}),
-    repositories: [{ repositoryId: String(REPO_ID), repoId: REPO }],
+    repositories,
   });
-  if (partition) expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
+  if (partition)
+    expect((await hub.hub.addPartition(trackerPartition(forgeId))).ok).toBe(
+      true,
+    );
   const host = openHost(scratch, hub);
-  const asked = { ...request, scope: SCOPE };
+  const asked = { ...request, scope };
   const reads = await openReads({
     // A restart opens the storage again: the readers follow it.
     storage: new Proxy(hub.hub, {
       get: (_, key) => Reflect.get(hub.hub, key, hub.hub),
     }),
     nowMs: scratch.clock.now,
+    forgeId,
     ...(teamRepositories ? { teamRepositories } : {}),
     ...(takeOverAuthors ? { takeOverAuthors } : {}),
   });
@@ -139,14 +206,16 @@ export async function openOffers({
   reads.answer("JigIssue", () => issueAnswer());
   const inTurn = takeTurns();
   const source: IssueSource = {
-    forgeId: FORGE,
+    forgeId,
     repositories: [
       { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
     ],
     scope: reads.scope,
     refresher: reads.refresher,
     reader: reads.github,
+    ...(pickupLabel ? { pickupLabel } : {}),
   };
+  sourceRef = source;
   const command = (
     change: Partial<IssueSource> = {},
     storage: RecoveredHubStorage = hub.hub,

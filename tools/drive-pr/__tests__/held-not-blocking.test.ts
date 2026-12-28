@@ -4,7 +4,7 @@
  * convergence still counts them.
  */
 import { describe, expect, it } from "bun:test";
-import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { classify } from "../../../packages/harness/src/skills/drive-pr/summary-findings.ts";
 
 const classifyBeyondThisPr = (

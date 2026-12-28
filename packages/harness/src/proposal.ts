@@ -3,24 +3,36 @@
 // tokens its tool reported.
 import type { AgentEnd } from "./agent.ts";
 import { classifyAntigravityFailure, GOOGLE_TOKENS } from "./antigravity.ts";
-import { collectArtifacts, isDiscarded } from "./artifacts.ts";
+import {
+  type Collected,
+  collectArtifacts,
+  isDiscarded,
+  type Secret,
+} from "./artifacts.ts";
 import { CONTENT_CHECKS, ORDER_KINDS, proposalPayload } from "./orders.ts";
 import { isolationRefusal, signInsOf } from "./isolation.ts";
 import { patchApplyProblem } from "./patch-check.ts";
 import { fileBelow } from "./paths.ts";
 import type { Prepared } from "./prepare.ts";
+import { askedIn, mayAsk, type Question } from "./question.ts";
 import type { Order } from "./protocol.ts";
 import type { InstalledTool } from "./record.ts";
 import { malformedHandIn, ok, type Outcome, refuse } from "./refusal.ts";
 import {
   parseResult,
+  type Proposal,
   RESULT_BYTES,
   RESULT_FILE,
+  RESULT_SCHEMA,
   type ResultField,
 } from "./result.ts";
-import { correctionProblem, type RefusedHandIn } from "./refused-handin.ts";
+import {
+  correctionProblem,
+  questionCorrectionProblem,
+  type RefusedHandIn,
+} from "./refused-handin.ts";
 import { now } from "./time.ts";
-import { type ModelUsage, readsOnly, TOOLS } from "./tools.ts";
+import { type ModelUsage, TOOLS } from "./tools.ts";
 import { startingCommit } from "./working-rules.ts";
 
 /** The tokens the tool reported, in the protocol's form. */
@@ -94,39 +106,19 @@ function endProblem(toolId: InstalledTool["id"], end: AgentEnd) {
   return undefined;
 }
 
-/** Reject patch artifacts or code-fix claims produced by a read-only tool. */
-function readOnlyArtifactProblem(
-  toolId: InstalledTool["id"],
-  kind: Order["kind"],
-  proposal: {
-    readonly artifacts: readonly { readonly kind: string }[];
-    readonly threadOutcomes?: readonly { readonly disposition: string }[];
-    readonly summaryOutcomes?: readonly { readonly disposition: string }[];
-  },
-) {
-  if (!readsOnly(toolId, kind)) return undefined;
-  if (proposal.artifacts.some((a) => a.kind === "patch"))
-    return refuse(
-      "effect-forbidden",
-      `read-only ${toolId} attempts may not propose code patches`,
-    );
-  const claimedFix =
-    proposal.threadOutcomes?.some((t) => t.disposition === "fixed") === true ||
-    proposal.summaryOutcomes?.some((s) => s.disposition === "fixed") === true;
-  if (claimedFix)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${toolId} attempts may not claim fixed code dispositions`,
-    );
-  return undefined;
+interface HandedIn {
+  readonly proposal: Proposal;
+  readonly made: Collected;
 }
 
-/** Reads the result envelope and all listed files with the same checks as hand-in. */
+/** Reads the result envelope and all listed files with the same checks as
+ * hand-in. `asks` says whether the order lets its agent ask a person. */
 export function readHandIn(
   kind: Order["kind"],
   outputDir: string,
-  held: readonly import("./artifacts.ts").Secret[] = [],
-) {
+  held: readonly Secret[] = [],
+  asks = false,
+): Outcome<HandedIn | { readonly question: Question }> {
   const { artifacts, fields } = ORDER_KINDS[kind];
   const body = fileBelow(outputDir, RESULT_FILE, "the agent's result", {
     most: RESULT_BYTES,
@@ -134,10 +126,11 @@ export function readHandIn(
   if (!body.ok) return malformedHandIn(body.reason);
   if (isDiscarded(outputDir, body.value, held))
     return refuse("internal-defect", "the agent's result held its sign-in");
-  const proposal = parseResult(
-    body.value.toString("utf8"),
-    Object.keys(fields) as ResultField[],
-  );
+  const text = body.value.toString("utf8");
+  const asked = askedIn(text, RESULT_SCHEMA, asks);
+  if (asked !== undefined)
+    return asked.ok ? ok({ question: asked.value }) : asked;
+  const proposal = parseResult(text, Object.keys(fields) as ResultField[]);
   if (!proposal.ok) return proposal;
   const made = collectArtifacts(
     outputDir,
@@ -153,7 +146,7 @@ export function readHandIn(
 export function handInPatchProblem(
   kind: Order["kind"],
   outputDir: string,
-  made: import("./artifacts.ts").Collected,
+  made: Collected,
   commit: string,
   gitCommonDir: string,
   gitProgram = process.env.JIG_CHECKOUT_GIT ?? "/usr/bin/git",
@@ -173,7 +166,7 @@ export function handInPatchProblem(
   );
 }
 
-/** The proposal the agent's files make, checked and measured. */
+/** The proposal the agent's files make, checked and measured, or its question. */
 export function proposalOf(
   order: Order,
   prepared: Prepared,
@@ -194,15 +187,21 @@ export function proposalOf(
     ...secrets,
     ...(prepared.tool.id === "antigravity" ? GOOGLE_TOKENS : []),
   ];
-  const handIn = readHandIn(order.kind, prepared.outputDir, held);
-  if (!handIn.ok) return handIn;
-  const { proposal, made } = handIn.value;
-  const readOnly = readOnlyArtifactProblem(
-    prepared.tool.id,
+  const handIn = readHandIn(
     order.kind,
-    proposal,
+    prepared.outputDir,
+    held,
+    mayAsk(order),
   );
-  if (readOnly !== undefined) return readOnly;
+  if (!handIn.ok) return handIn;
+  if ("question" in handIn.value) {
+    const { workId, attempt } = order.payload;
+    const { question } = handIn.value;
+    return (
+      questionCorrectionProblem(original) ?? ok({ workId, attempt, question })
+    );
+  }
+  const { proposal, made } = handIn.value;
   const commit = startingCommit(order);
   const patchProblem =
     gitCommonDir && commit

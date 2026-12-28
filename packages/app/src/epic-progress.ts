@@ -1,7 +1,13 @@
 // Scope: how far each epic is, counted from the issues a viewer may see. An
 // epic is what the tracker names as one, or an issue that others are part of.
 import type { ViewerRowUpdate, WorkflowState } from "@jig/protocol/contract";
-import { collectIssues, type EpicIssue, issueIdentity } from "./epic-graph.ts";
+import {
+  collectIssues,
+  type EpicIssue,
+  issueIdentity,
+  issueWorkId,
+  parentIssueOf,
+} from "./epic-graph.ts";
 import { hostedIssue } from "./personal-write.ts";
 import { relayHref } from "./routes.ts";
 
@@ -41,8 +47,9 @@ const ended = (step: Step) => step === "done" || step === "cancelled";
 
 /** The step an issue says it is at, before its blockers are asked. */
 function statedStep({ workflowState, state }: EpicIssue): Step {
+  if (state === "running" && (!workflowState || !ended(workflowState)))
+    return "in-progress";
   if (workflowState) return workflowState;
-  if (state === "running") return "in-progress";
   return state === undefined || state === "closed" ? "unknown" : "open";
 }
 
@@ -62,7 +69,8 @@ function waitsOf(issue: EpicIssue, issues: ReadonlyMap<string, EpicIssue>) {
   return { waits, partial };
 }
 
-function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
+function epicOf(issue: EpicIssue) {
+  const { ref, epicId } = issue;
   if (epicId)
     return JSON.stringify([
       "epic",
@@ -70,9 +78,8 @@ function epicOf({ ref, epicId, parentIssueId }: EpicIssue) {
       ref.namespace,
       epicId,
     ]);
-  return parentIssueId
-    ? issueIdentity({ ...ref, issueId: parentIssueId })
-    : undefined;
+  const parent = parentIssueOf(issue);
+  return parent && issueIdentity(parent);
 }
 
 type Named = Pick<Epic, "name" | "key" | "own" | "href">;
@@ -113,6 +120,25 @@ function identityOf(
   };
 }
 
+const isOpen = ({ issue, step }: EpicChild) =>
+  !ended(step) && issue.closedAtMs == null && issue.state !== "closed";
+
+/** An epic whose own issue nobody sees, as the Hub drops one that closed. It
+ * is called by its number, or by a child where its tracker gives it none. */
+function untitled(issue: EpicIssue): Named {
+  const parent = parentIssueOf(issue);
+  const issueId = parent?.issueId ?? "";
+  const key = /^\d+$/.test(issueId)
+    ? issueLabel(issueId)
+    : `Parent of ${issueLabel(issue.issueKey)}`;
+  return {
+    name: key.startsWith("#") ? `Epic ${key}` : key,
+    key,
+    own: undefined,
+    href: relayHref("work", parent && issueWorkId(parent)),
+  };
+}
+
 const common = (names: ReadonlySet<string | undefined>) =>
   names.size === 1 ? [...names][0] : undefined;
 
@@ -135,12 +161,14 @@ function epicFrom(
       step: step === "open" && found.waits.length ? "blocked" : step,
     } as const;
   });
+  const local = members.filter(({ parentIssueRef }) => !parentIssueRef);
   const repoId =
-    named.own?.repoId ?? common(new Set(members.map(({ row }) => row?.repoId)));
+    named.own?.repoId ?? common(new Set(local.map(({ row }) => row?.repoId)));
   return { id, ...named, repoId, children, waits, partialWaits };
 }
 
-/** The epics of these rows by name. One nobody can name is left out. */
+/** The epics of these rows by name. One whose own issue is not seen stays
+ * while a child of it is open. */
 export function epicsOf(rows: Iterable<ViewerRowUpdate>): Epic[] {
   const { issues } = collectIssues(rows);
   const groups = new Map<string, EpicIssue[]>();
@@ -154,8 +182,10 @@ export function epicsOf(rows: Iterable<ViewerRowUpdate>): Epic[] {
   const epics: Epic[] = [];
   for (const [id, members] of groups) {
     const [first] = members;
-    const named = first && identityOf(id, first, issues);
-    if (named) epics.push(epicFrom(id, named, members, issues));
+    if (!first) continue;
+    const named = identityOf(id, first, issues);
+    const epic = epicFrom(id, named ?? untitled(first), members, issues);
+    if (named || epic.children.some(isOpen)) epics.push(epic);
   }
   return epics.sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -166,11 +196,42 @@ export function epicSteps({ children }: Epic) {
     children.filter(({ step }) => steps.includes(step)).length;
   const done = count("done");
   const started = count("in-progress");
+  const waiting = count("queued", "blocked");
   return {
     done,
     started,
+    waiting,
     todo: children.length - done - started - count("cancelled"),
   };
+}
+
+/** Find the epic of the selected issue or a pull request's linked issue. */
+export function epicForSelection(
+  workId: string,
+  row: ViewerRowUpdate | undefined,
+  epics: readonly Epic[],
+): Epic | undefined {
+  const own = epics.find((epic) => epic.own?.workId === workId);
+  if (own) return own;
+  if (row) {
+    for (const issue of collectIssues([row]).issues.values()) {
+      const explicit = epics.find(({ id }) => id === epicOf(issue));
+      if (explicit) return explicit;
+    }
+  }
+  const linked = row?.linkedIssues?.map(issueIdentity) ?? [];
+  const child = epics.find(({ children }) =>
+    children.some(
+      ({ issue }) => issue.workId === workId || linked.includes(issue.id),
+    ),
+  );
+  if (child) return child;
+  if (!row?.epicId) return undefined;
+  const named = epics.filter(
+    ({ key, repoId }) =>
+      key === issueLabel(row.epicId ?? "") && repoId === row.repoId,
+  );
+  return named.length === 1 ? named[0] : undefined;
 }
 
 /** The epic that a record is part of, itself or by an issue it is for. */

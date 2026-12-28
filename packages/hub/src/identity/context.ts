@@ -1,3 +1,4 @@
+import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: what every identity operation of one Hub instance works with.
 import {
   createHash,
@@ -11,15 +12,30 @@ import {
   signJoinGrant,
   wirePublicKey,
 } from "@jig/protocol/host-proof";
+import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { GithubReader } from "../intake/github-reader.ts";
+import type { OidcSignIn } from "./sign-in.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
   StoredJoin,
 } from "../storage/enrollment-records.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
+import type { OfferedWork } from "../storage/offers.ts";
 import { canonicalJson } from "../storage/records.ts";
+
+/** The company's identity provider, as far as it decides who may do what. */
+export interface OidcAccess {
+  readonly issuer: string;
+  /** The ID token's claim that lists the person's groups. */
+  readonly groupClaim: string;
+  readonly groupGrants: readonly GroupGrant[];
+  /** The repositories this Hub serves now, for a group that is given `all`. */
+  readonly served: () => readonly string[];
+  /** How people sign in. Without it the two sign-in routes answer nothing. */
+  readonly signIn?: OidcSignIn | undefined;
+}
 
 export interface HubIdentityOptions {
   readonly hub: RecoveredHubStorage;
@@ -34,11 +50,25 @@ export interface HubIdentityOptions {
   /** Where the Hub reads what became of a push or a pull request. */
   readonly forge?: ForgeReader;
   readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly githubParking?: (
+    repositoryId: string,
+    scope: readonly string[],
+  ) => Promise<GitHubParking | undefined>;
+  readonly githubCloseLabels?: (
+    repositoryId: string,
+    scope: readonly string[],
+  ) => Promise<readonly string[] | undefined>;
+  /** Without it nobody signs in with the company's provider. */
+  readonly oidc?: OidcAccess | undefined;
   /** What the trusted front sends with each request it verified. */
   readonly frontSecret?: string;
   /** The configured GitHub label that requests evaluation of an open issue. */
   readonly githubPickupLabel?: string | undefined;
+  readonly providerRefusal?:
+    | ((offer: OfferedWork, signal: AbortSignal) => Promise<string | undefined>)
+    | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
+  readonly agentQuestions?: boolean;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
   /** Synchronous cleanup hooks invoked before acknowledging revocation,

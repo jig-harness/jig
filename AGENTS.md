@@ -44,7 +44,9 @@ Read in order when starting a session:
   Jig's default. Maintainer process belongs in CONTRIBUTING.md, `AGENTS.md`,
   `design/` and code comments.
 - **Voice.** Visitor pages (`README.md`, `FACTORY.md`, `FEATURES.md`,
-  `ROADMAP.md`, site copy) follow [docs/VOICE.md](docs/VOICE.md).
+  `ROADMAP.md`, site copy) follow [docs/VOICE.md](docs/VOICE.md). The names
+  users read (Jig, the hub, machine) are
+  [ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
 - **Values vs mechanisms.** Split material from working repos on entry:
   repo-agnostic mechanism in `reference/` or a skill; repo values as
   placeholders, config or neutral examples.
@@ -79,9 +81,7 @@ Read in order when starting a session:
 
 Details in [CONTRIBUTING.md](CONTRIBUTING.md).
 
-- **One cohesive pull request per piece of work**, against `main` (hosted
-  hub program work: `hub-1.0`,
-  [ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)), with
+- **One cohesive pull request per piece of work**, against `main`, with
   Conventional Commits and—when a Jig user would notice (always for
   `plugin/`)—a [change note](changes/README.md). Never edit `CHANGELOG.md`'s
   open sections or bump the plugin version by hand; the post-merge release
@@ -96,9 +96,10 @@ Details in [CONTRIBUTING.md](CONTRIBUTING.md).
   [ADR-0007](docs/adr/ADR-0007-source-file-size-ratchet.md).
 - **Parallel worktrees**: reuse a branch before creating one, never use
   `git stash`, install only with `bun install`.
-- **Pull requests** open as drafts and drive until every thread resolves. Leave
-  merging to a person or the dispatcher under the default branch's
-  [delegated merge policy](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
+- **Pull requests** open as drafts and drive until every thread resolves. Do not
+  merge unless the maintainer set you to and `main`'s
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) allows it.
+  Check the exact head. In doubt, treat the change as reserved.
   After merge, [`/jig:followup`](plugin/skills/followup/SKILL.md) settles
   remaining arms (including Jig's `followup.arms` in `.config/jig.yaml`).
 - **File issues through `/jig:file-issue`** (or `do-item tracker create` after

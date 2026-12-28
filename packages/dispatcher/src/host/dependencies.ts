@@ -4,12 +4,19 @@
 // no script of the repository or of a package. The files that the commands
 // work on belong to the repository, and an agent may have written them. So
 // they run in an isolation of their own: it holds the system's programs, the
-// worktree and an empty home, reaches the registries it may reach, and nothing
-// else of this host or its network.
+// mise installations that the base commit pins and the host has, the worktree
+// and an empty home, reaches the registries it may reach, and nothing else of
+// this host or its network.
 import { spawn } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import {
+  describePinnedTools,
+  type HostEnvironment,
+  type PinnedToolInstall,
+  resolvePinnedTools,
+} from "@jig/protocol/pinned-tools";
 import { isRegistry } from "./config.ts";
 import { ProgramFailed } from "./process.ts";
 import {
@@ -18,6 +25,7 @@ import {
   RELAY,
 } from "./registry-gateway.ts";
 import { registriesOf, type Setup } from "./setup.ts";
+import type { PacedGroup } from "./write-pace.ts";
 
 const HOME = "setup-home";
 /** Where an isolated agent finds programs too, so both use the same ones. */
@@ -50,6 +58,10 @@ export interface Allowed {
   readonly programs?: readonly string[];
   /** Registries the host's owner added, as `host:port`. */
   readonly registries?: readonly string[];
+  /** Holds back how fast the commands write. */
+  readonly pace?: PacedGroup | undefined;
+  /** The host's environment, where mise keeps the installation of its user. */
+  readonly env?: HostEnvironment;
 }
 
 const PACKAGE_MANAGERS: readonly PackageManager[] = [
@@ -80,13 +92,14 @@ export function removeTree(path: string): void {
   }
 }
 
-/** The arguments that run a shell command, with no variable of this process. */
+/** The arguments that run a program, with no variable of this process. */
 const isolated = (
-  command: string,
+  command: readonly string[],
   workspace: string,
   home: string,
   way: string,
   programs: readonly string[],
+  pinned: readonly PinnedToolInstall[],
 ): string[] => [
   ...["--unshare-all", "--unshare-user", "--disable-userns"],
   ...["--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv"],
@@ -96,11 +109,16 @@ const isolated = (
   ...["--bind", workspace, workspace, "--bind", home, "/home/setup"],
   // It says where the repository is, and the harness follows it outside.
   ...["--ro-bind-try", join(workspace, ".git"), join(workspace, ".git")],
+  ...pinned.flatMap((tool) => ["--ro-bind", tool.installDir, tool.at]),
   ...["--setenv", "HOME", "/home/setup"],
-  ...["--setenv", "PATH", programs.join(":")],
+  ...[
+    "--setenv",
+    "PATH",
+    [...pinned.flatMap((tool) => tool.pathDirs), ...programs].join(":"),
+  ],
   // Away from the worktree, whose settings could load code into the runtime.
   ...["--chdir", "/", "--", RUNTIME, "--config=/dev/null", "--no-env-file"],
-  ...["--no-install", "-e", RELAY, WAY, workspace, "/bin/sh", "-c", command],
+  ...["--no-install", "-e", RELAY, WAY, workspace, ...command],
 ];
 
 /** The last lines of what a command printed, as a journal can hold them. */
@@ -117,10 +135,21 @@ const missingProgram = (said: string): string | undefined =>
   /^(?:.*: )?(\S+): (?:command )?not found$/m.exec(said)?.[1] ??
   /: command not found: (\S+)$/m.exec(said)?.[1];
 
-/** Run bubblewrap to its end, and return its exit code and its last lines. */
-async function runIsolated(args: readonly string[], signal: AbortSignal) {
+/** Run bubblewrap to its end, and return its exit code and its last lines.
+ * `onStdout` gets what it prints on standard output. */
+async function runIsolated(
+  args: readonly string[],
+  signal: AbortSignal,
+  onStdout?: (chunk: Buffer) => void,
+  pace?: PacedGroup,
+) {
   if (signal.aborted) return { code: null, said: "" };
-  const child = spawn("/usr/bin/bwrap", args, {
+  const bwrap = "/usr/bin/bwrap";
+  const [program = bwrap, ...rest] = pace?.within(bwrap, args) ?? [
+    bwrap,
+    ...args,
+  ];
+  const child = spawn(program, rest, {
     // What is inside can read the variables bubblewrap itself started with.
     env: {},
     stdio: ["ignore", "pipe", "pipe"],
@@ -129,7 +158,7 @@ async function runIsolated(args: readonly string[], signal: AbortSignal) {
   const keep = (chunk: Buffer) => {
     printed = Buffer.concat([printed, chunk]).subarray(-SAID_BYTES);
   };
-  child.stdout.on("data", keep);
+  child.stdout.on("data", onStdout ?? keep);
   child.stderr.on("data", keep);
   const { promise, resolve } = Promise.withResolvers<number | null>();
   child.on("error", (error) => {
@@ -193,6 +222,12 @@ function refusedRegistriesNote(refused: readonly string[]): string {
   return `; the registry gateway refused ${refused.join(", ")}${hint}`;
 }
 
+/** Why a setup may have met its time limit on a host that names a rate. */
+const pacedNote = (mibPerSecond: number | undefined): string =>
+  mibPerSecond === undefined
+    ? ""
+    : `; this host holds what its preparations write to about ${mibPerSecond} MiB each second (preparationMiBPerSecond in host.json), and the stops for that count`;
+
 /** Format the diagnostic for a setup step that did not succeed. */
 export function setupFailureMessage(failure: {
   readonly name: string;
@@ -201,12 +236,14 @@ export function setupFailureMessage(failure: {
   readonly programs: readonly string[];
   readonly refused: readonly string[];
   readonly timedOutMinutes?: number;
+  /** The rate the step was held to, when it was. */
+  readonly mibPerSecond?: number | undefined;
 }): string {
   const { name, code, said, programs, refused, timedOutMinutes } = failure;
   const lines = said && `\n${said}`;
   const blocked = refusedRegistriesNote(refused);
   if (timedOutMinutes !== undefined)
-    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${blocked}${lines}`;
+    return `${name} still ran when the ${timedOutMinutes} minutes for the setup were over${pacedNote(failure.mibPerSecond)}${blocked}${lines}`;
   const missing = code === SHELL_NOT_FOUND && missingProgram(said);
   // A path is the repository's own, not a program of this host.
   const where = missing && !missing.includes("/");
@@ -222,8 +259,23 @@ export async function prepareWorkspace(
   workspace: string,
   setup: Setup,
   signal: AbortSignal,
-  { programs = PROGRAMS, registries: added = [] }: Allowed = {},
+  {
+    programs = PROGRAMS,
+    registries: added = [],
+    env = process.env,
+    pace,
+  }: Allowed = {},
 ): Promise<void> {
+  const pinned =
+    setup.tools === undefined || setup.tools.length === 0
+      ? { provided: [], missing: [] }
+      : resolvePinnedTools(setup.tools, env);
+  if (pinned.missing.length > 0)
+    throw new ProgramFailed(
+      `The base commit pins ${describePinnedTools(pinned.missing)}, which ${
+        pinned.missing.length === 1 ? "is" : "are"
+      } not installed on this host under mise`,
+    );
   const steps = stepsOf(workspace, setup);
   if (steps.length === 0) return;
   // Another attempt must not get what this repository's files put there.
@@ -235,8 +287,17 @@ export async function prepareWorkspace(
     using gateway = await openWay([...registriesOf(setup.lockfiles), ...added]);
     for (const { command, name } of steps) {
       const { code, said } = await runIsolated(
-        isolated(command, workspace, home, gateway.path, programs),
+        isolated(
+          ["/bin/sh", "-c", command],
+          workspace,
+          home,
+          gateway.path,
+          programs,
+          pinned.provided,
+        ),
         ended,
+        undefined,
+        pace,
       );
       // Only what this step asked for: an earlier one may have got past a 403.
       const refused = gateway.takeRefused();
@@ -250,6 +311,7 @@ export async function prepareWorkspace(
             programs,
             refused,
             timedOutMinutes: setup.minutes,
+            mibPerSecond: pace?.mibPerSecond,
           }),
         );
       if (code === 0) continue;
@@ -270,4 +332,38 @@ export async function prepareWorkspace(
       // It goes with the attempt, whose end reports what it cannot remove.
     }
   }
+}
+
+/** Run one program in a prepared `workspace`, in the isolation of its setup
+ * and without a way to any registry. It mounts no mise installation, so the
+ * program sees the system's programs alone. `said` is the end of its standard
+ * error. */
+export async function runInWorkspace(
+  root: string,
+  workspace: string,
+  command: readonly string[],
+  signal: AbortSignal,
+  maxOutputBytes: number,
+) {
+  const home = join(root, HOME);
+  mkdirSync(home, { mode: 0o700, recursive: true });
+  const ended = new AbortController();
+  const chunks: Buffer[] = [];
+  let size = 0;
+  using gateway = await openWay([]);
+  const { code, said } = await runIsolated(
+    isolated(command, workspace, home, gateway.path, PROGRAMS, []),
+    AbortSignal.any([signal, ended.signal]),
+    (chunk) => {
+      size += chunk.byteLength;
+      if (size > maxOutputBytes) ended.abort();
+      else chunks.push(chunk);
+    },
+  );
+  return {
+    code,
+    said,
+    stdout: Buffer.concat(chunks).toString("utf8"),
+    isTooLong: size > maxOutputBytes,
+  };
 }

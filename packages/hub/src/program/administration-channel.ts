@@ -14,12 +14,14 @@ import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import {
   type Input,
+  integer,
   InvalidCommand,
   RefusedCommand,
   text,
 } from "./administration-input.ts";
 import type { Dispatch, IssueName } from "./dispatch.ts";
 import { effectCommands } from "./effect-commands.ts";
+import type { PrioritiesCommand } from "./priorities-command.ts";
 import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import type { TakeOver } from "./take-over.ts";
@@ -57,11 +59,15 @@ function scopeIn(input: Input): HostScope {
 
 /** What the commands act on. */
 export type Operations = Administration & {
+  readonly hasJira?: boolean | undefined;
   readonly dispatch?: Dispatch;
   readonly takeOver?: TakeOver;
+  readonly priorities?: PrioritiesCommand | undefined;
   readonly bindings?: SourceBindingCommands | undefined;
   readonly rollout?: RolloutCommands;
   readonly modelPerformance?: () => unknown;
+  readonly reviewerHealth?: () => unknown;
+  readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
 };
 
 const ISSUE = /^([a-z0-9._-]+\/[a-z0-9._-]+)#([1-9]\d{0,8})$/;
@@ -80,7 +86,8 @@ function nameIn(input: Input, field: string, what: string): IssueName {
   return name;
 }
 
-const KEY = /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/;
+/** As Linear or Jira shows it. A Jira project key may hold an underscore. */
+const KEY = /^[A-Za-z][A-Za-z0-9_]*-[1-9]\d*$/;
 
 /** The issue that a person names for a pull request: one of the same
  * repository, or the key that its tracker gives it. */
@@ -109,14 +116,32 @@ const commands: Readonly<
   Record<string, (operations: Operations, input: Input) => unknown>
 > = {
   ...viewerCommands,
+  "reviewer-health": (operations) => {
+    if (!operations.reviewerHealth) throw noSource();
+    return operations.reviewerHealth();
+  },
   "model-performance": (operations) => {
     if (!operations.modelPerformance)
       throw new InvalidCommand("unknown command");
     return operations.modelPerformance();
   },
+  releases: (operations, input) => {
+    if (!operations.releases) throw noSource();
+    return operations.releases(text(input, "repository"));
+  },
   dispatch: (operations, input) => {
     if (!operations.dispatch) throw noSource();
-    return operations.dispatch(nameIn(input, "issue", "issue"));
+    const named = text(input, "issue");
+    if (KEY.test(named))
+      return operations.dispatch({ key: named.toUpperCase() });
+    const issue = numbered(named);
+    if (!issue)
+      throw new InvalidCommand(
+        operations.hasJira
+          ? "name the issue as <owner>/<repository>#<number>, or by its tracker key"
+          : "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+      );
+    return operations.dispatch(issue);
   },
   "take-over": (operations, input) => {
     if (!operations.takeOver) throw noSource();
@@ -128,9 +153,17 @@ const commands: Readonly<
       ...(issue === undefined ? {} : { issue }),
     });
   },
+  priorities: (operations, input) => {
+    if (!operations.priorities) throw noSource();
+    return operations.priorities(input);
+  },
   ...effectCommands,
   "bind-source-bind": (operations, input) =>
-    bindingsOf(operations).bind(text(input, "target"), text(input, "actor")),
+    bindingsOf(operations).bind(
+      text(input, "target"),
+      text(input, "actor"),
+      input.repository === undefined ? undefined : text(input, "repository"),
+    ),
   "bind-source-remove": (operations, input) =>
     bindingsOf(operations).remove(text(input, "target"), text(input, "actor")),
   "bind-source-read": (operations, input) =>
@@ -148,6 +181,21 @@ const commands: Readonly<
       text(input, "target"),
       text(input, "actor"),
       input.withoutOutsideCheck === true,
+    ),
+  "give-back": (operations, input) =>
+    bindingsOf(operations).giveBack(
+      text(input, "target"),
+      text(input, "actor"),
+      input.stop === true,
+      input.handoff === undefined
+        ? undefined
+        : integer(input, "handoff", Number.MAX_SAFE_INTEGER),
+    ),
+  "take-back": (operations, input) =>
+    bindingsOf(operations).takeBack(
+      text(input, "target"),
+      text(input, "actor"),
+      input.otherStopped === true,
     ),
   rollout: (operations, input) => {
     if (!operations.rollout) throw new InvalidCommand("unknown command");

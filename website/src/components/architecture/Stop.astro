@@ -1,0 +1,17 @@
+---
+// The number of a step, where it happens in the figure.
+interface Props {
+  n: number;
+  x: number;
+  y: number;
+  r?: number;
+}
+const { n, x, y, r = 13 } = Astro.props;
+---
+
+<g data-from={n} class="ghost">
+  <g class="stop-n">
+    <circle cx={x} cy={y} r={r} />
+    <text x={x} y={y + r * 0.36} font-size={Math.max(13.25, r * 1.1)}>{n}</text>
+  </g>
+</g>

@@ -124,6 +124,11 @@ export const countedAt = ({
 /** The same time in SQL, for a row named `o`. The index is on this expression. */
 export const countedSql = sql.raw("COALESCE(o.occurred_ms,o.observed_ms)");
 
+/** The order in which evidence is counted, page by page. */
+export const countedOrder = sql.raw(
+  "ORDER BY COALESCE(o.occurred_ms,o.observed_ms),o.source,o.event_id,o.revision",
+);
+
 /** True for the newest row `o` of a fact. The reports of one attempt share an
  * event, and each run among them is a fact of its own. */
 export const newestSql = sql.raw(`NOT EXISTS (SELECT 1 FROM observation AS n
@@ -156,6 +161,14 @@ export function fields(value: unknown): Fields | undefined {
     ? (value as Fields)
     : undefined;
 }
+
+export const whole = (value: unknown) =>
+  typeof value === "number" && Number.isSafeInteger(value) ? value : null;
+
+export const nonNegative = (value: unknown) => {
+  const n = whole(value);
+  return n !== null && n >= 0 ? n : null;
+};
 
 const optionalInteger = (value: bigint | null, field: string) =>
   value === null ? null : storedInteger(value, field);
@@ -204,12 +217,16 @@ function decode(row: StoredRow): Evidence[] {
 }
 
 /** Stored evidence that matches a condition on the row `o`. */
-export function readEvidence(tx: Queries, where: SQL): Evidence[] {
+export function readEvidence(
+  tx: Queries,
+  where: SQL,
+  from = sql`observation AS o`,
+): Evidence[] {
   return tx
     .all<StoredRow>(
       sql`SELECT o.p,o.source,o.event_id,o.revision,o.binding,o.occurred_ms,o.observed_ms,o.coverage,
         o.work_id,o.attempt_no,o.generation,o.host_id,o.run_id,o.parent_id,o.external_actor_id,o.principal_id,o.boundary,o.details
-      FROM observation AS o WHERE ${where}`,
+      FROM ${from} WHERE ${where}`,
     )
     .flatMap(decode);
 }

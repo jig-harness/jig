@@ -27,11 +27,18 @@ import {
   old,
   operator,
 } from "./rolling-upgrade/hub-fixture.ts";
-import { ask, browser, frame, terms } from "./hub-viewer-requests.ts";
+import {
+  ask,
+  browser,
+  frame,
+  holdNamed,
+  terms,
+} from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, PULL, storeWork } from "./hub-work-fixture.ts";
 import {
   HEAD,
   BASE,
+  CLOSES_NOTHING,
   EVIDENCE,
   mergeTerms,
   keep,
@@ -597,6 +604,7 @@ test("a hold the Hub records ends the wish, and lifting it does not revive it", 
         workId: release.workId,
         idempotencyKey: "release-1",
         expectedEvidenceRevision: release.evidenceRevision,
+        holdId: holdNamed("hold-1"),
       }),
     ),
   ).toMatchObject({ status: 200 });
@@ -665,8 +673,7 @@ test("the governed parser and real publisher bind the same forge snapshot", asyn
     isDraft: false,
     mergeable: "MERGEABLE",
     mergeStateStatus: "CLEAN",
-    labels: connection,
-    reviewThreads: { ...connection, totalCount: 0 },
+    ...CLOSES_NOTHING,
     baseRef: { target: { oid: BASE, file: { object: policy } } },
     headRef: { target: { oid: HEAD, statusCheckRollup: null } },
   };

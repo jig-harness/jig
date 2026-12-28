@@ -76,6 +76,7 @@ let capturing: Promise<unknown> | null = null;
 let sampler: ReturnType<typeof setInterval> | null = null;
 let captureCalls = 0;
 let reapCalls = 0;
+let reapSucceeded: boolean | null = null;
 let lastLaunch = 0;
 /** When a created worker last exited: the sampler drains one interval past it. */
 let lastWorkerExit = 0;
@@ -321,7 +322,10 @@ function needsTeardownReap(): boolean {
   );
 }
 
-/** The telemetry a test reads: the two table reads count capture and the teardown reap. */
+/**
+ * The telemetry a test reads: capture and teardown reap counts, plus whether
+ * the teardown reap's process-table read succeeded (`null` when skipped).
+ */
 function statsValue() {
   return {
     hasSpawned: activity.hasSpawned,
@@ -330,6 +334,7 @@ function statsValue() {
     liveAsyncChildren: activity.liveAsyncChildren,
     captureCalls,
     reapCalls,
+    reapSucceeded,
   };
 }
 
@@ -401,10 +406,15 @@ afterAll(async () => {
   // started no child, applied no shell template, and created no worker thread
   // (whose own globals can spawn unseen).
   const shouldReap = needsTeardownReap();
-  if (shouldReap) reapCalls++;
+  if (!shouldReap) {
+    writeTeardownStats();
+    return;
+  }
+  const report = await reapSurvivingDescendants(process.pid, {}, [
+    ...captured.values(),
+  ]);
+  reapCalls++;
+  reapSucceeded = report !== null;
   writeTeardownStats();
-  if (!shouldReap) return;
-  reportReap(
-    await reapSurvivingDescendants(process.pid, {}, [...captured.values()]),
-  );
+  reportReap(report);
 }, HOOK_TIMEOUT_MS);

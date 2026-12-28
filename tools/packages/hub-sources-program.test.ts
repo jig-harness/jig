@@ -17,7 +17,12 @@ import {
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import { readBatch } from "../../packages/harness/src/hub/watch-batch.ts";
 import { installEnv } from "./artifact-check.ts";
-import { provisionAnchor, withProgram } from "./hub-program-install.ts";
+import {
+  BURST,
+  provisionAnchor,
+  sendBurst,
+  withProgram,
+} from "./hub-program-install.ts";
 import { sendRequest } from "./hub-server-wire.ts";
 import {
   CREDENTIALS,
@@ -25,6 +30,7 @@ import {
   issueDelivery,
   ISSUE_PARTITION,
   LINEAR_PARTITION,
+  longIssueDeliveries,
   openSources,
   pullDelivery,
   readHub,
@@ -33,6 +39,7 @@ import {
   sourcesConfig,
   teamDelivery,
   until,
+  webhookHealth,
 } from "./hub-sources-fixture.ts";
 import { frame } from "./hub-viewer-requests.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
@@ -674,7 +681,8 @@ test.skipIf(!postgres)(
 test.skipIf(!postgres)(
   "installed Hub recovers a GitHub burst, downtime and an interrupted repair",
   async () => {
-    await withProgram(async ({ cwd, config, run, serve, clock }) => {
+    await withProgram(async (program) => {
+      const { cwd, config, run, serve, clock, enrollment } = program;
       const gitHub = appDeliveryLog(clock.now);
       await using apis = await openSources(config.instanceId, gitHub.answer);
       const baseSources = sourcesConfig(cwd, apis.registry);
@@ -718,7 +726,7 @@ test.skipIf(!postgres)(
       let originalThrough = 0;
       const replay = issueDelivery("2026-12-10T00:00:00Z");
       let listener = "";
-      const burst = await serve(async ({ webhooks }) => {
+      const burst = await serve(async ({ feed, host, webhooks }) => {
         listener = webhooks;
         await until(
           "first delivery-log checkpoint",
@@ -726,33 +734,54 @@ test.skipIf(!postgres)(
             gitHub.pages.length > 0 && (through() ?? 0) > clock.now() - 40_000,
         );
         originalThrough = through() ?? 0;
-        const deliveries = [
-          replay,
-          ...Array.from({ length: 49 }, (_, n) =>
-            issueDelivery(
-              Temporal.Instant.fromEpochMilliseconds(
-                1_800_000_000_000 + n * 1000,
-              ).toString(),
-            ),
-          ),
-        ];
-        const replies = await Promise.all(
-          deliveries.map((delivery) => send(webhooks, delivery)),
+        const deliveries = [replay, ...longIssueDeliveries(BURST - 1)];
+        const replies = await sendBurst(anchor.owner, deliveries, (delivery) =>
+          send(webhooks, delivery),
         );
-        refused = replies.filter((status) => status === 503).length;
+        refused = replies.filter((status) => status !== 202).length;
+        // Busy, or an upload that a newer one cut off: nothing else is expected.
+        expect(new Set([202, 503, 504, ...replies]).size).toBe(3);
         expect(refused).toBeGreaterThan(0);
         for (const [index, delivery] of deliveries.entries())
           gitHub.add(delivery, replies[index] ?? 500);
         gitHub.add(replay, 503, undefined, null);
         gitHub.add(replay, 503, undefined, 9999);
-        expect(count()).toBe(50 - refused);
+        expect(count()).toBe(BURST - refused);
+
+        const viewer = "front:alice@example.com";
+        const { administer } = enrollment(host);
+        writeFileSync(
+          join(cwd, "health-reader.json"),
+          JSON.stringify({
+            capabilities: ["work.read", "health.read"],
+            repositories: ["example-owner/sample"],
+          }),
+        );
+        await administer(["allow", viewer, "--scope", "health-reader.json"]);
+        const { token } = await administer([
+          "token",
+          viewer,
+          "--class",
+          "human-cli",
+        ]);
+        const answer = await webhookHealth(feed, token);
+        expect(answer.status).toBe(200);
+        expect(JSON.parse(answer.bytes.toString())).toMatchObject({
+          payload: { health: { webhookRefusals: { total: refused } } },
+        });
       }, start);
+      const busyLogs = burst.filter(
+        ({ event, fields }) =>
+          event === "hub.webhook.refused" && fields.code === "hub-busy",
+      );
+      expect(busyLogs.length).toBeGreaterThan(0);
+      expect(busyLogs[0]?.fields).toMatchObject({
+        source: "github",
+        check: "busy",
+      });
       expect(
-        burst.filter(
-          ({ event, fields }) =>
-            event === "hub.webhook.refused" && fields.code === "hub-busy",
-        ),
-      ).toHaveLength(refused);
+        new Set(busyLogs.map(({ atMs }) => Math.floor(atMs / 60_000))).size,
+      ).toBe(busyLogs.length);
 
       // Advance the installed program's clock while the service is down. GitHub
       // attempts a real socket delivery and keeps its failure.
@@ -796,11 +825,11 @@ test.skipIf(!postgres)(
       };
       await serve(async ({ webhooks }) => {
         const end = performance.now() + 25_000;
-        while (count() < 51 && performance.now() < end) {
+        while (count() < BURST + 1 && performance.now() < end) {
           await gitHub.sendQueued((delivery) => send(webhooks, delivery));
           await Bun.sleep(50);
         }
-        expect(count()).toBe(51);
+        expect(count()).toBe(BURST + 1);
         expect(gitHub.posts.length).toBe(refused + 1 + sentBeforeKill);
         expect(gitHub.pages.some((query) => query.includes("cursor"))).toBe(
           true,

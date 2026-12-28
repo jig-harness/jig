@@ -4,7 +4,7 @@ import { reportPassLeftovers } from "./restart.ts";
 import { QUOTA_PARKED_EXIT } from "./settings.ts";
 import { driveState, driveTs } from "./paths.ts";
 import { runDriveState } from "../state/client.ts";
-import { armCommand, passBotsOnly } from "./rearm.ts";
+import { armCommand, passBotsOnly, type RearmPass } from "./rearm.ts";
 import {
   type AccountIdentity,
   accountHash,
@@ -14,10 +14,8 @@ import type { QuotaBlock } from "../quota/index.ts";
 import { isoOf } from "../../../../../../../plugin/shared/time.ts";
 
 /** What a wall the drive cannot sleep through needs of the drive. */
-export interface WallStop {
+export interface WallStop extends RearmPass {
   pr: string;
-  /** The pass command, for the re-arm the stop prints. */
-  agent: string[];
   /** The account the pass that met the wall billed, resolved as it was spawned. */
   identity: AccountIdentity;
   mailboxCheckpoint: () => Promise<number | "resumed" | "clear">;
@@ -70,7 +68,7 @@ export async function parkOnWall(
       : "  Do not re-arm on that account before the reset; a pass billing ANOTHER account may pick it up now:",
   );
   console.error(
-    `    ${armCommand(driveTs, stop.pr, passBotsOnly(stop.agent), "", stop.agent)}`,
+    `    ${armCommand(driveTs, stop.pr, passBotsOnly(stop.agent), "", stop.agent, stop)}`,
   );
   // Record the park BEFORE this process exits: once this
   // returns, nothing refreshes this drive's claim any further, and

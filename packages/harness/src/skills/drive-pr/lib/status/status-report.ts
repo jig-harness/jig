@@ -3,6 +3,7 @@
  * `drive-status.ts --json` prints: its fields, and the empty report an
  * evaluation starts from, in which every measurement reads as not measured.
  */
+import type { RecordedRoundEvidence } from "../state/churn-facts.ts";
 import type { RoundGap } from "../state/round-records.ts";
 import type { CiReport } from "./evidence.ts";
 import type { OpenComments } from "./round-observation.ts";
@@ -23,6 +24,7 @@ export interface StatusReport extends CiReport {
   baseRefName: string;
   headRefName: string;
   baseHead: string;
+  createdAt: string;
   /** `null` until the snapshot measured it, for the same reason the work
    * counts below start null: `false` is the claim "GitHub answered, and this
    * PR is Ready for review", and every gate ahead of the snapshot returns
@@ -139,6 +141,24 @@ export function optionalListingFields(report: StatusReport) {
     : { listingPagesRead: report.listingPagesRead };
 }
 
+/** The CI fields `drive-status.ts --json` prints for `report`. */
+export function ciPayload(report: StatusReport) {
+  return {
+    ci: report.ci,
+    failingCheckNames: report.failingCheckNames,
+    failingCheckRunNames: report.failingCheckRunNames,
+    failingStatusNames: report.failingStatusNames,
+    pendingCheckRunNames: report.pendingCheckRunNames,
+    pendingStatusNames: report.pendingStatusNames,
+    unsettledCheckRunNames: report.unsettledCheckRunNames,
+    unsettledStatusNames: report.unsettledStatusNames,
+    completedCheckRunNames: report.completedCheckRunNames,
+    completedStatusNames: report.completedStatusNames,
+    failingRuns: report.failingRuns,
+    failingStatuses: report.failingStatuses ?? null,
+  };
+}
+
 /** The reviewer fields `drive-status.ts --json` prints for the report. */
 export function reviewerPayload(report: StatusReport, app: string | null) {
   return {
@@ -152,11 +172,22 @@ export function reviewerPayload(report: StatusReport, app: string | null) {
   };
 }
 
+/** Review comments observed on the open threads, excluding the drive's own replies and transparent follow-ups; `null` when unread or truncated. */
+function observedReviewComments(
+  comments: OpenComments | RoundGap,
+): number | null {
+  if (typeof comments === "string") return null;
+  const replies = new Set(comments.replies);
+  return comments.ids.filter((id) => !replies.has(id)).length;
+}
+
 /** The round observation `record-paths` records for this round, stamped at write time. */
-export function roundObservationOf(report: StatusReport) {
+export function roundObservationOf(
+  report: StatusReport,
+): RecordedRoundEvidence {
   return {
     head: report.apiHead || null,
-    newComments: null,
+    newComments: observedReviewComments(report.openThreadComments),
     unresolvedThreads: report.threadsOpen ?? null,
     observedAt: isoFromMs(currentMs()),
     buildFailed:
@@ -183,6 +214,7 @@ export function emptyReport(): StatusReport {
     baseRefName: "",
     headRefName: "",
     baseHead: "",
+    createdAt: "",
     isDraft: null,
     reviewerPresent: false,
     reviewerStatus: "",
@@ -216,6 +248,12 @@ export function emptyReport(): StatusReport {
     failingCheckNames: null,
     failingCheckRunNames: null,
     failingStatusNames: null,
+    pendingCheckRunNames: null,
+    pendingStatusNames: null,
+    unsettledCheckRunNames: null,
+    unsettledStatusNames: null,
+    completedCheckRunNames: null,
+    completedStatusNames: null,
     failingRuns: null,
   };
 }

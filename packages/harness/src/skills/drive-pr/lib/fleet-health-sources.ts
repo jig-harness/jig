@@ -119,12 +119,42 @@ export interface Candidates {
   /** True when a listing hit its cap, so the oldest PRs were not read. */
   capped: boolean;
   /**
-   * True when the REST floor stopped the listing before its end: `prs` is a
-   * prefix of the update-ordered list, so the figures built on it are lower
-   * bounds. The oldest PRs were not read — or, when the floor stopped the
-   * closing re-read, the newest updates were not seen.
+   * True when the REST floor stopped the walk before its end: `prs` is a
+   * prefix of the update-ordered list, so the oldest PRs were not read and the
+   * figures built on it are lower bounds.
    */
   floorStopped: boolean;
+  /**
+   * True when the REST floor refused the closing re-read of page 1: PRs
+   * updated while the walk ran may be missing, or kept as the walk read them.
+   * With `floorStopped` false the walk itself reached its end.
+   */
+  rereadStopped?: boolean;
+}
+
+/**
+ * What a listing did not read, one sentence per bound the report must name.
+ * A stopped walk and a refused closing re-read are separate gaps: the first
+ * leaves out the oldest PRs, the second the newest updates.
+ */
+export function listingGaps(c: Candidates, limit: number): string[] {
+  const gaps: string[] = [];
+  if (c.capped) {
+    gaps.push(
+      `a PR listing holds more than --limit ${limit}; the oldest were not read, so every figure is a lower bound`,
+    );
+  }
+  if (c.floorStopped) {
+    gaps.push(
+      "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound",
+    );
+  }
+  if (c.rereadStopped) {
+    gaps.push(
+      "the shared REST budget reached the floor reserved for the other agents before the PR listing's closing re-read, so pull requests updated during the listing may be missing or out of date and every figure is a lower bound",
+    );
+  }
+  return gaps;
 }
 
 /** Pages of 100 read before a listing gives up and reports itself capped. */
@@ -222,16 +252,15 @@ export async function listCandidatePrs(
     }
     return rows.map((row, i) => parseRestPr(row, i));
   };
-  // A page the floor refused reads as an empty one, which the walk already
-  // treats as its end: the listing keeps the pages it read and says it
-  // stopped (`floorStopped`), never a shorter population as complete.
-  const pageOrStopped = async (page: number): Promise<PrListing[]> => {
+  // A page the floor refused is `null`: the listing keeps the pages it read
+  // and says which read stopped (`floorStopped`, `rereadStopped`), never a
+  // shorter population as complete.
+  const pageOrStopped = async (page: number): Promise<PrListing[] | null> => {
     try {
       return await readPage(page);
     } catch (err) {
       if (!(err instanceof BudgetError)) throw err;
-      floorStopped = true;
-      return [];
+      return null;
     }
   };
   const keep = (p: PrListing): boolean =>
@@ -245,6 +274,10 @@ export async function listCandidatePrs(
       break;
     }
     const listed = await pageOrStopped(page);
+    if (listed === null) {
+      floorStopped = true;
+      break;
+    }
     if (listed.length === 0) break;
     for (const p of listed) if (keep(p)) byNumber.set(p.number, p);
     // Ordered by update time, so the first page ending behind the window ends the walk.
@@ -259,8 +292,9 @@ export async function listCandidatePrs(
   // list, behind the page already read: read page 1 again and add what is new.
   // A PR already seen may have been edited or merged meanwhile: the fresher read
   // replaces the retained row. Best-effort: the floor stopping it leaves the
-  // walk's own rows as they were, said by `floorStopped`.
-  for (const p of await pageOrStopped(1)) {
+  // walk's own rows as they were, said by `rereadStopped`.
+  const reread = await pageOrStopped(1);
+  for (const p of reread ?? []) {
     if (!keep(p)) continue;
     const seen = byNumber.get(p.number);
     if (seen === undefined || p.updatedAt > seen.updatedAt)
@@ -273,7 +307,12 @@ export async function listCandidatePrs(
     a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0,
   );
   if (prs.length > limit) capped = true;
-  return { prs: prs.slice(0, limit), capped, floorStopped };
+  return {
+    prs: prs.slice(0, limit),
+    capped,
+    floorStopped,
+    rereadStopped: reread === null,
+  };
 }
 
 /**
@@ -629,26 +668,50 @@ export async function fetchEpicActivity(
 /**
  * Epics whose NEWEST verdict comment in the window is an accepting one
  * (ACCEPT or ACCEPT-WITH-FOLLOWUPS).
+ *
+ * Uses `commentsContaining` on `epic-acceptance-verdict` to discover
+ * candidates, then reads each candidate epic's full comment history up to
+ * `win.untilMs` so an edited metadata-only comment (whose verdict line was
+ * removed) or a pre-window verdict edited during the window still enters
+ * ordering and cannot be hidden by the substring or `createdIn` filter.
+ *
+ * A comment edited at or after `win.untilMs` cannot be read back to the body
+ * it had inside the window: the tracker keeps no revision, and its current
+ * body may have been an accepting verdict then or a rejecting one now. Such
+ * an epic is recorded in `gaps` rather than guessed either way.
  */
 export async function fetchAcceptedEpics(
   tracker: Tracker,
   win: WindowSpec,
   epicLabel: string,
+  gaps: string[] = [],
 ): Promise<Set<string>> {
   const found = await tracker.commentsContaining({
     text: "epic-acceptance-verdict",
     issueLabel: epicLabel,
     createdIn: win,
   });
-  const byIssue = new Map<string, typeof found>();
-  for (const comment of found) {
-    const prior = byIssue.get(comment.issue);
-    if (prior === undefined) byIssue.set(comment.issue, [comment]);
-    else prior.push(comment);
-  }
+  const issues = new Set(found.map((comment) => comment.issue));
   const accepted = new Set<string>();
-  for (const [issue, comments] of byIssue) {
-    const verdict = newestEpicVerdict(comments);
+  for (const issue of issues) {
+    const { comments: all } = await tracker.issueComments(issue);
+    const upToWindow = all.filter((comment) => {
+      const createdMs = parseMs(comment.createdAt);
+      return Number.isFinite(createdMs) && createdMs < win.untilMs;
+    });
+    const editedAfterCutoff = upToWindow.filter((comment) => {
+      if (comment.editedAt === undefined || comment.editedAt === null)
+        return false;
+      const editedMs = parseMs(comment.editedAt);
+      return !Number.isFinite(editedMs) || editedMs >= win.untilMs;
+    });
+    if (editedAfterCutoff.length > 0) {
+      gaps.push(
+        `epic ${issue}: ${editedAfterCutoff.length} comment(s) edited at or after the window end, so its in-window acceptance cannot be reconstructed from the current bodies (comment ids ${editedAfterCutoff.map((comment) => comment.id ?? "without id").join(", ")})`,
+      );
+      continue;
+    }
+    const verdict = newestEpicVerdict(upToWindow, issue);
     if (verdict === "ACCEPT" || verdict === "ACCEPT-WITH-FOLLOWUPS")
       accepted.add(issue);
   }

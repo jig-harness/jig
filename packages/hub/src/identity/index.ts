@@ -16,16 +16,22 @@ import {
   type RolloutOptions,
 } from "../rollout/host-handlers.ts";
 import { hostStatusHandlers } from "../work/host-status.ts";
+import { gcCandidateHandlers } from "../work/gc-candidates.ts";
 import { mergeHandlers, type MergeOptions } from "../work/merge-handlers.ts";
 import { resultHandlers } from "../work/results.ts";
 import { hostAuth } from "./authentication.ts";
+import { companySignIn } from "./company-sign-in.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
+import { signInHandlers } from "./sign-in.ts";
+import { groupTally, signInReport } from "./sign-in-report.ts";
 import { viewerSessions } from "./viewer-sessions.ts";
+import type { PullReader } from "../viewer/linked-pulls.ts";
 import { leaseHandlers, type OfferedTarget } from "../work/leases.ts";
+import { ownerLeaseHandlers } from "../work/owner-leases.ts";
 import { worldHandlers } from "../work/world.ts";
 
 export interface HubHandlerOptions extends HubIdentityOptions {
@@ -36,6 +42,8 @@ export interface HubHandlerOptions extends HubIdentityOptions {
   readonly offeredTarget?: (offerId: string) => OfferedTarget | undefined;
   /** Without it this Hub takes part in no rolling upgrade. */
   readonly rollout?: RolloutOptions | undefined;
+  /** Reads and names a pull request in the way of a retry. */
+  readonly pullReader?: PullReader | undefined;
 }
 
 export async function createHubIdentity({
@@ -43,15 +51,20 @@ export async function createHubIdentity({
   offeredTarget = () => undefined,
   merge,
   rollout,
+  pullReader,
   ...options
 }: HubHandlerOptions) {
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
+  const tally = groupTally();
+  const signIn = companySignIn(context, viewers, tally.count);
   const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
     context,
     viewers,
     repositoryOf,
+    merge?.looked,
+    pullReader,
   );
   const mergeOptions: MergeOptions = {
     repositories: merge?.repositories ?? [],
@@ -75,21 +88,31 @@ export async function createHubIdentity({
         ...hostHandlers(context),
         ...rolloutHostHandlers(context, rollout),
         ...leaseHandlers({ ...context, offeredTarget }),
+        ...ownerLeaseHandlers(context),
         ...effectHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
         ...hostStatusHandlers(context),
+        ...gcCandidateHandlers(context),
         ...worldHandlers(context),
       },
-      auth: { ...auth, ...controls, ...merges },
+      auth: {
+        ...auth,
+        ...controls,
+        ...merges,
+        ...signInHandlers(context, viewers, signIn),
+      },
       feed: { ...feed, ...controls, ...merges },
     },
     administration: {
       ...administration(context),
       ...viewerAdministration(context, viewers),
       ...effectAdministration(context),
+      ...signInReport(context, tally),
     },
     viewers,
+    /** What follows once a company's ID token is checked. */
+    signIn,
     /** What a joining host pins before its first request. */
     keyFingerprint: context.hubKeyFingerprint,
   };

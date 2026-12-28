@@ -13,7 +13,58 @@ import type {
   IntakeAcceptedReply,
   TrackerObservedRequest,
 } from "@jig/protocol/contract";
-import type { PollOptions } from "../main.ts";
+import type { PollClock, PollOptions } from "../main.ts";
+
+/** A poll clock that advances only when `wait` is called, never on wall time. */
+function createControlledPollClock(
+  startWallMs = Temporal.Now.instant().epochMilliseconds,
+): PollClock {
+  let wall = startWallMs;
+  let mono = 0;
+  const timeouts = new Set<{
+    readonly at: number;
+    readonly controller: AbortController;
+  }>();
+  function advance(ms: number): void {
+    const target = mono + Math.max(0, ms);
+    for (;;) {
+      const due = [...timeouts]
+        .filter((entry) => entry.at <= target)
+        .sort((a, b) => a.at - b.at)[0];
+      if (!due) break;
+      const step = Math.max(0, due.at - mono);
+      wall += step;
+      mono += step;
+      timeouts.delete(due);
+      due.controller.abort();
+    }
+    const rest = target - mono;
+    wall += rest;
+    mono += rest;
+  }
+  return {
+    wallMs: () => wall,
+    monotonicMs: () => mono,
+    async wait(ms, signal) {
+      if (signal.aborted) throw signal.reason ?? new Error("aborted");
+      advance(ms);
+      if (signal.aborted) throw signal.reason ?? new Error("aborted");
+    },
+    timeout(ms) {
+      const entry = {
+        at: mono + Math.max(0, ms),
+        controller: new AbortController(),
+      };
+      timeouts.add(entry);
+      return {
+        signal: entry.controller.signal,
+        clear: () => {
+          timeouts.delete(entry);
+        },
+      };
+    },
+  };
+}
 
 const peer = { versions: [1] };
 export const target = {
@@ -87,17 +138,16 @@ export function refusal(
 export async function fixture(use: (options: PollOptions) => Promise<void>) {
   const dir = await mkdtemp(join(tmpdir(), "jig-integration-"));
   const checkpointPath = join(dir, "checkpoint.json");
+  const clock = createControlledPollClock();
   try {
     await use({
       target,
       checkpointPath,
+      clock,
       limits: {
         maxPages: 4,
         pageItems: 2,
         minReadIntervalMs: 1,
-        // Real checkpoint I/O and pacing can outlast 1 s on a busy runner.
-        // CI reached 1.66 s; 50 single-core contention runs with a 1.1 s
-        // acknowledgement stall peaked at 1.16 s after giving I/O headroom.
         timeoutMs: 5000,
         maxSpend: 10,
       },

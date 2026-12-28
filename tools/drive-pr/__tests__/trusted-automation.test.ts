@@ -52,19 +52,32 @@ function entry(over: Partial<TrustedAuthor> = {}): TrustedAuthor {
   };
 }
 
-const manifest = (patch: string): AutomationFile => ({
+const doc = (over: Record<string, unknown> = {}) => ({
+  name: "left-pad",
+  version: "1.0.0",
+  ...over,
+});
+const manifestFile = (
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  over: Partial<AutomationFile> = {},
+): AutomationFile => ({
   path: "package.json",
   previous: null,
-  patch,
+  before: JSON.stringify(before),
+  after: JSON.stringify(after),
+  ...over,
 });
 const lockfile: AutomationFile = {
   path: "pnpm-lock.yaml",
   previous: null,
-  patch: null,
+  before: null,
+  after: null,
 };
 const bump = (before: string, after: string, key = "left-pad") =>
-  manifest(
-    `@@ -9,7 +9,7 @@\n   "dependencies": {\n-    "${key}": "${before}",\n+    "${key}": "${after}",\n   },`,
+  manifestFile(
+    doc({ dependencies: { [key]: before } }),
+    doc({ dependencies: { [key]: after } }),
   );
 
 function automation(over: Partial<AutomationFacts> = {}): AutomationFacts {
@@ -273,7 +286,7 @@ describe("a listed bot's pull request is the repository's own only when every ru
         automation: {
           files: [
             lockfile,
-            { path: "src/index.ts", previous: null, patch: null },
+            { path: "src/index.ts", previous: null, before: null, after: null },
           ],
         },
       },
@@ -287,7 +300,8 @@ describe("a listed bot's pull request is the repository's own only when every ru
             {
               path: "package.json",
               previous: "src/package.json.tmpl",
-              patch: null,
+              before: null,
+              after: null,
             },
           ],
         },
@@ -343,8 +357,9 @@ describe("a listed bot's pull request is the repository's own only when every ru
       {
         automation: {
           files: [
-            manifest(
-              `${'@@ -9,7 +9,7 @@\n   "dependencies": {\n'}+    "left-pad": "^1.0.0",`,
+            manifestFile(
+              doc(),
+              doc({ dependencies: { "left-pad": "^1.0.0" } }),
             ),
           ],
         },
@@ -357,7 +372,7 @@ describe("a listed bot's pull request is the repository's own only when every ru
   });
 });
 
-describe("the update type a manifest diff shows", () => {
+describe("the update type a manifest document change shows", () => {
   it.each([
     [[bump("^1.2.3", "^1.2.4")], "patch"],
     [[bump("~1.2.3", "~1.4.0")], "minor"],
@@ -372,21 +387,22 @@ describe("the update type a manifest diff shows", () => {
   it.each([
     [
       "another manifest",
-      [{ path: "go.mod", previous: null, patch: "" }],
+      [{ path: "go.mod", previous: null, before: null, after: null }],
       "go.mod is not a manifest",
     ],
     [
-      "a manifest with no diff",
-      [{ path: "package.json", previous: null, patch: null }],
-      "gives no diff",
+      "a manifest with no documents",
+      [{ path: "package.json", previous: null, before: null, after: null }],
+      "has no base and head manifest blobs",
     ],
     [
       "a dependency added",
-      [
-        manifest(
-          `${'@@ -9,7 +9,7 @@\n   "dependencies": {\n'}+    "left-pad": "^1.0.0",`,
-        ),
-      ],
+      [manifestFile(doc(), doc({ dependencies: { "left-pad": "^1.0.0" } }))],
+      "added or removed",
+    ],
+    [
+      "a dependency removed",
+      [manifestFile(doc({ dependencies: { "left-pad": "^1.0.0" } }), doc())],
       "added or removed",
     ],
     [
@@ -394,21 +410,47 @@ describe("the update type a manifest diff shows", () => {
       [bump("npm:x@1.0.0", "npm:x@1.0.1")],
       "not a version update",
     ],
-    [
-      "a hunk that does not show its section",
-      [manifest('-    "left-pad": "^1.0.0",\n+    "left-pad": "^1.0.1",')],
-      "does not show its section",
-    ],
     ["a prerelease", [bump("^1.2.3-rc.1", "^1.2.3")], "not a version update"],
     [
-      "a line that is not a key and its version",
-      [manifest('-  "scripts": {')],
-      "not a key and its version",
+      "a manifest that changes no version",
+      [manifestFile(doc(), doc())],
+      "changes no dependency's version",
     ],
     [
-      "a manifest that changes no version",
-      [manifest(' "a": "b"')],
-      "changes no dependency's version",
+      "a dependency changed to a non-string value",
+      [
+        manifestFile(
+          doc({ dependencies: { "left-pad": "^1.0.0" } }),
+          doc({ dependencies: { "left-pad": 1 } }),
+        ),
+      ],
+      "not a string version range",
+    ],
+    [
+      "a dependency section that is not an object",
+      [
+        manifestFile(
+          doc({ dependencies: { "left-pad": "^1.0.0" } }),
+          doc({ dependencies: ["left-pad"] }),
+        ),
+      ],
+      "not a JSON object",
+    ],
+    [
+      "a null dependency section beside an allowed update",
+      [
+        manifestFile(
+          doc({
+            dependencies: { "left-pad": "^1.0.0" },
+            peerDependencies: null,
+          }),
+          doc({
+            dependencies: { "left-pad": "^1.0.1" },
+            peerDependencies: null,
+          }),
+        ),
+      ],
+      "peerDependencies is not a JSON object",
     ],
   ])("does not read %s", (_what, files, why) => {
     const read = updateTypeOf(files as AutomationFile[]);
@@ -437,7 +479,7 @@ describe("the pull request's listings", () => {
     { filename: "pnpm-lock.yaml", status: "modified", patch: "@@ lock" },
   ];
 
-  it("reads each commit's linked author, committer and signature, and keeps a manifest's changed lines only", () => {
+  it("reads each commit's linked author, committer and signature, and leaves manifest documents for the blob read", () => {
     expect(parseListings([commit()], fileList(), HEAD)).toEqual(
       ok({
         head: HEAD,
@@ -453,9 +495,10 @@ describe("the pull request's listings", () => {
           {
             path: "package.json",
             previous: null,
-            patch: '@@ x\n+  "a": "1",',
+            before: null,
+            after: null,
           },
-          { path: "pnpm-lock.yaml", previous: null, patch: null },
+          { path: "pnpm-lock.yaml", previous: null, before: null, after: null },
         ],
       }),
     );
@@ -540,25 +583,37 @@ describe("the rules a review found open", () => {
   });
 
   it("does not read the package's own version as a dependency", () => {
-    const own = manifest(
-      '@@ -1,5 +1,5 @@\n-  "version": "1.2.3",\n+  "version": "1.2.4",',
+    const own = manifestFile(
+      doc({ version: "1.2.3" }),
+      doc({ version: "1.2.4" }),
     );
     expect(updateTypeOf([own]).ok).toBe(false);
   });
 
   it("does not read a change outside the dependency sections", () => {
-    const engines = manifest(
-      '@@ -1,5 +1,5 @@\n   "engines": {\n-    "node": ">=18.1.0",\n+    "node": ">=18.1.1",',
+    const engines = manifestFile(
+      doc({ engines: { node: ">=18.1.0" } }),
+      doc({ engines: { node: ">=18.1.1" } }),
     );
     expect(updateTypeOf([engines]).ok).toBe(false);
   });
 
-  it("does not read a package changed in two sections without their headings", () => {
-    const twice = manifest(
-      '@@ -9,3 +9,3 @@\n-    "x": "1.0.0",\n+    "x": "1.0.1",\n@@ -20,3 +20,3 @@\n-    "x": "1.0.0",\n+    "x": "2.0.0",',
+  it("reads changes across all four dependency sections together", () => {
+    const across = manifestFile(
+      doc({
+        dependencies: { "left-pad": "^1.0.0" },
+        devDependencies: { "right-pad": "^1.0.0" },
+        peerDependencies: { "peer-pad": "^1.0.0" },
+        optionalDependencies: { "opt-pad": "^1.0.0" },
+      }),
+      doc({
+        dependencies: { "left-pad": "^1.0.1" },
+        devDependencies: { "right-pad": "^1.1.0" },
+        peerDependencies: { "peer-pad": "^1.0.1" },
+        optionalDependencies: { "opt-pad": "^2.0.0" },
+      }),
     );
-    const read = updateTypeOf([twice]);
-    expect(read.ok).toBe(false);
+    expect(updateTypeOf([across])).toEqual(ok("major"));
   });
 
   it("classifies ranges the policy can read and refuses the rest", () => {
@@ -569,7 +624,12 @@ describe("the rules a review found open", () => {
 
   it("enforces update types per change, not by the largest", () => {
     const mixed = {
-      files: [bump("^1.2.3", "^1.3.0"), bump("^2.0.0", "^2.0.1", "other")],
+      files: [
+        manifestFile(
+          doc({ dependencies: { "left-pad": "^1.2.3", other: "^2.0.0" } }),
+          doc({ dependencies: { "left-pad": "^1.3.0", other: "^2.0.1" } }),
+        ),
+      ],
     };
     const minorOnly = entry({ updateTypes: ["minor"] });
     const v = verdict({ automation: mixed }, minorOnly);
@@ -667,9 +727,11 @@ describe("the kept read", () => {
     expect(read?.ok).toBe(false);
   });
 
-  it("does not read at all where an own association already satisfies condition 8", async () => {
-    const own = forgeFacts(BASE, { authorAssociation: "MEMBER" });
-    expect(await automationFor("o/r", own, rules, 5, cache())).toBeUndefined();
+  it("still checks a listed bot when association alone cannot satisfy condition 8", async () => {
+    const associated = forgeFacts(BASE, { authorAssociation: "MEMBER" });
+    expect(await automationFor("o/r", associated, rules, 5, cache())).toEqual(
+      ok(kept.facts),
+    );
   });
 
   it("does not read at all where a qualifying approval already satisfies condition 8", async () => {
@@ -700,119 +762,224 @@ describe("the kept read", () => {
 
 describe("structure, ranges, moves and counts", () => {
   const read = (files: AutomationFile[]) => updateTypeOf(files);
-  it("reads a hunk that starts at the file's first line and shows its root object", () => {
-    const patch =
-      '@@ -1,4 +1,4 @@\n {\n   "dependencies": {\n-    "a": "^1.0.0",\n+    "a": "^1.0.1"\n   }';
-    expect(read([manifest(patch)])).toEqual(ok("patch"));
+
+  it("refuses an edit in a nested non-dependency object formatted with root-like indentation", () => {
+    const padding = Array.from(
+      { length: 10 },
+      (_, i) => `  "field-${i}": ${i},`,
+    ).join("\n");
+    const before = `{
+  "name": "left-pad",
+  "config": {
+${padding}
+  "dependencies": {
+    "left-pad": "^1.0.0"
+  }
+  },
+  "scripts": {
+    "test": "bun test"
+  }
+}`;
+    const after = before.replace("^1.0.0", "^1.0.1");
+    const file: AutomationFile = {
+      path: "package.json",
+      previous: null,
+      before,
+      after,
+    };
+    expect(read([file]).ok).toBe(false);
   });
-  it("reads a hunk whose context holds a whitespace-only line", () => {
-    const patch =
-      '@@ -1,5 +1,5 @@\n {\n   "dependencies": {\n \n-    "a": "^1.0.0",\n+    "a": "^1.0.1"\n   }';
-    const listed = parseListings(
-      [
-        {
-          sha: HEAD,
-          author: { login: "renovate[bot]" },
-          committer: { login: "renovate[bot]" },
-          commit: { verification: { verified: true } },
-        },
-      ],
-      [
-        {
-          filename: "package.json",
-          status: "modified",
-          patch,
-          additions: 1,
-          deletions: 1,
-        },
-      ],
-      HEAD,
-    );
-    expect(listed.ok).toBe(true);
-    if (listed.ok)
-      expect(updateTypeOf(listed.value.files)).toEqual(ok("patch"));
+
+  it("classifies a dependency version bump far below its section opener", () => {
+    const dependencies: Record<string, string> = {};
+    for (let i = 0; i < 8; i++) dependencies[`dep-${i}`] = "^1.0.0";
+    dependencies["left-pad"] = "^1.2.3";
+    const afterDeps = { ...dependencies, "left-pad": "^1.2.4" };
+    const before = JSON.stringify(doc({ dependencies }), null, 2);
+    const after = JSON.stringify(doc({ dependencies: afterDeps }), null, 2);
+    const file: AutomationFile = {
+      path: "package.json",
+      previous: null,
+      before,
+      after,
+    };
+    const lines = after.split("\n");
+    expect(
+      lines.findIndex((line) => line.includes('"dependencies"')),
+    ).toBeLessThan(lines.findIndex((line) => line.includes('"left-pad":')) - 3);
+    expect(read([file])).toEqual(ok("patch"));
+    expect(
+      verdict(
+        { automation: { files: [file] } },
+        entry({ updateTypes: ["patch"] }),
+      ).met,
+    ).toBe(true);
   });
-  it("does not read a patch whose context has a boundary beside other syntax", () => {
-    const patch =
-      '@@ -9,7 +9,7 @@\n   "dependencies": {\n   }, "other": {\n-    "a": "^1.0.0",\n+    "a": "^1.0.1",';
-    const listed = parseListings(
-      [
-        {
-          sha: HEAD,
-          author: { login: "renovate[bot]" },
-          committer: { login: "renovate[bot]" },
-          commit: { verification: { verified: true } },
-        },
-      ],
-      [
-        {
-          filename: "package.json",
-          status: "modified",
-          patch,
-          additions: 1,
-          deletions: 1,
-        },
-      ],
-      HEAD,
-    );
-    expect(listed.ok).toBe(true);
-    if (listed.ok) expect(updateTypeOf(listed.value.files).ok).toBe(false);
+
+  it.each([
+    [
+      "scripts",
+      manifestFile(
+        doc({ scripts: { test: "bun test" } }),
+        doc({ scripts: { test: "bun test --watch" } }),
+      ),
+    ],
+    [
+      "overrides",
+      manifestFile(
+        doc({ overrides: { a: "1.0.0" } }),
+        doc({ overrides: { a: "1.0.1" } }),
+      ),
+    ],
+    [
+      "a nested key",
+      manifestFile(
+        doc({ config: { nested: { value: 1 } } }),
+        doc({ config: { nested: { value: 2 } } }),
+      ),
+    ],
+    [
+      "a dependency added",
+      manifestFile(doc(), doc({ dependencies: { "left-pad": "^1.0.0" } })),
+    ],
+    [
+      "a dependency removed",
+      manifestFile(doc({ dependencies: { "left-pad": "^1.0.0" } }), doc()),
+    ],
+  ])("refuses an edit in %s", (_what, file) => {
+    expect(read([file]).ok).toBe(false);
   });
+
+  it("does not let formatting-only changes outside or inside hide a semantic edit", () => {
+    const before = `{
+    "name": "left-pad",
+    "scripts": {"test": "bun test"},
+    "dependencies": {
+        "left-pad": "^1.0.0",
+        "other": "^2.0.0"
+    }
+}`;
+    const after = `{"name":"left-pad","scripts":{"test":"bun test"},"dependencies":{"other":"^2.0.0","left-pad":"^1.0.1"}}`;
+    const file: AutomationFile = {
+      path: "package.json",
+      previous: null,
+      before,
+      after,
+    };
+    expect(read([file])).toEqual(ok("patch"));
+  });
+
+  const withValue = (before: string, after: string): AutomationFile => ({
+    path: "package.json",
+    previous: null,
+    before: `{"config":{"value":${before}},"dependencies":{"left-pad":"^1.0.0"}}`,
+    after: `{"config":{"value":${after}},"dependencies":{"left-pad":"^1.0.1"}}`,
+  });
+
+  it.each([
+    ["9007199254740992", "9007199254740993"],
+    ["0.1", "0.10000000000000000001"],
+    ["0", "1e-400"],
+    ["1e400", "1e401"],
+    ["1", "-1"],
+    ["1", "10"],
+    ["1", '"1e0"'],
+    ["1.00e-9007199254740991", "1e-9007199254740990"],
+    ["10.00e+9007199254740990", "1e+9007199254740990"],
+  ])(
+    "refuses a number outside the sections changed from %s to %s",
+    (before, after) => {
+      const result = read([withValue(before, after)]);
+      expect(result.ok).toBe(false);
+      if (!result.ok)
+        expect(result.failure.reason).toContain(
+          "config is outside the dependency sections and changed",
+        );
+    },
+  );
+
+  it.each([
+    ["1", "1.0"],
+    ["100", "1E+2"],
+    ["0.5", "50e-2"],
+    ["0", "0.0e5"],
+    ["1.00e-9007199254740991", "1e-9007199254740991"],
+    ["10.00e+9007199254740990", "1e+9007199254740991"],
+  ])("reads the number %s respelled as %s as unchanged", (before, after) => {
+    expect(read([withValue(before, after)])).toEqual(ok("patch"));
+  });
+
+  it.each([
+    "1e-9007199254740993",
+    "1.2e-9007199254740991",
+    "10e+9007199254740991",
+  ])("refuses a number whose exponent cannot be held exactly (%s)", (huge) => {
+    const result = read([withValue(huge, huge)]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.reason).toContain("exponent");
+  });
+
+  it("refuses a version whose numbers cannot be compared exactly", () => {
+    expect(
+      read([bump("^9007199254740992.0.0", "9007199254740993.0.0")]).ok,
+    ).toBe(false);
+  });
+
+  it("refuses a manifest document with duplicate keys", () => {
+    const file: AutomationFile = {
+      path: "package.json",
+      previous: null,
+      before: '{"dependencies":{"left-pad":"^1.0.0"}}',
+      after: '{"dependencies":{"left-pad":"^1.0.0","left-pad":"^1.0.1"}}',
+    };
+    const result = read([file]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.failure.reason).toContain("repeats the key");
+  });
+
+  it.each([
+    ["an array", "[]"],
+    ["null", "null"],
+    ["text that is not JSON", "{"],
+  ])("refuses a manifest document that is %s", (_what, text) => {
+    const file: AutomationFile = {
+      path: "package.json",
+      previous: null,
+      before: '{"dependencies":{"left-pad":"^1.0.0"}}',
+      after: text,
+    };
+    expect(read([file]).ok).toBe(false);
+  });
+
   it("does not pin an exclusive range to its own bound", () => {
     expect(read([bump(">1.2.3", "1.2.3")]).ok).toBe(false);
     expect(read([bump("<1.2.3", "1.2.3")]).ok).toBe(false);
     expect(read([bump("^1.2.3", "1.2.3")])).toEqual(ok("pin"));
   });
+
   it("refuses a listing that repeats a file or a commit", () => {
     const f = { filename: "a", status: "modified" };
     expect(checkFilePage([f, f]).ok).toBe(false);
     const c = { sha: HEAD };
     expect(checkCommitPage([c, c], HEAD).ok).toBe(false);
   });
-  it("does not read an edit after the dependency section closed", () => {
-    const patch =
-      '@@ -9,7 +9,7 @@\n   "dependencies": {\n     "a": "^1.0.0"\n   },\n-  "version": "1.0.0",\n+  "version": "1.0.1",';
-    expect(read([manifest(patch)]).ok).toBe(false);
-    const closed =
-      '@@ -9,7 +9,7 @@\n   "dependencies": {\n     "a": "^1.0.0"\n   },\n-    "x": "1.0.0",\n+    "x": "1.0.1",';
-    expect(read([manifest(closed)]).ok).toBe(false);
-  });
-  it("does not read a nested object named like a dependency section", () => {
-    const patch =
-      '@@ -9,7 +9,7 @@\n   "config": {\n     "dependencies": {\n-      "a": "^1.0.0",\n+      "a": "^1.0.1",';
-    expect(read([manifest(patch)]).ok).toBe(false);
-  });
+
   it("tells a bare partial range from an exact version", () => {
     expect(read([bump("1.2", "1.3")])).toEqual(ok("minor"));
     expect(read([bump("1.2.3", "1.3")]).ok).toBe(false);
     expect(read([bump("1.2", "1.2.0")])).toEqual(ok("pin"));
   });
+
   it("does not read a file moved to a lockfile name from another name", () => {
     expect(
-      read([{ path: "pnpm-lock.yaml", previous: "notes.txt", patch: null }]).ok,
+      read([
+        {
+          path: "pnpm-lock.yaml",
+          previous: "notes.txt",
+          before: null,
+          after: null,
+        },
+      ]).ok,
     ).toBe(false);
-  });
-  it("withholds a manifest patch whose line counts differ from the file's", () => {
-    const listed = parseListings(
-      [
-        {
-          sha: HEAD,
-          author: { login: "renovate[bot]" },
-          committer: { login: "renovate[bot]" },
-          commit: { verification: { verified: true } },
-        },
-      ],
-      [
-        {
-          filename: "package.json",
-          status: "modified",
-          patch: '@@ x\n+  "a": "1",',
-          additions: 2,
-          deletions: 0,
-        },
-      ],
-      HEAD,
-    );
-    expect(listed.ok && listed.value.files[0]?.patch).toBeNull();
   });
 });

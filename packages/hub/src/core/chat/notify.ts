@@ -17,6 +17,7 @@ import type {
   NotifyFailureCode,
   NotifyOutcome,
   ReadOnlyNotice,
+  ReadOnlySlackWebhookPayload,
   SlackWebhookSendResult,
   SlackWebhookTransport,
 } from "./notify-types.ts";
@@ -104,14 +105,11 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
   const retryDelayMs = options.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
   const nextId = options.idGenerator ?? (() => crypto.randomUUID());
 
-  async function recordPostSendBudgetFailure(
+  async function saveAcceptedReceipt(
     deliveryId: string,
     notice: ReadOnlyNotice,
     accepted: AcceptedDelivery,
-    code: string,
-    reconciliation: UnsettledBudget,
-  ): Promise<NotifyOutcome> {
-    reportDiagnostic(options.onDiagnostic, "budget", code);
+  ): Promise<NotificationReceipt | null> {
     const receipt: NotificationReceipt = {
       deliveryId,
       occurrence: notice.occurrence,
@@ -123,18 +121,36 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
     const saved = await options.store.recordReceipt({ deliveryId, receipt });
     if (!saved.ok) {
       reportDiagnostic(options.onDiagnostic, "store", saved.failure.code);
+      return null;
+    }
+    return receipt;
+  }
+
+  async function recordPostSendFailure(
+    deliveryId: string,
+    notice: ReadOnlyNotice,
+    accepted: AcceptedDelivery,
+    code: string,
+    reconciliation?: UnsettledBudget,
+  ): Promise<NotifyOutcome> {
+    if (reconciliation !== undefined) {
+      reportDiagnostic(options.onDiagnostic, "budget", code);
+    }
+    const extra = reconciliation === undefined ? {} : { reconciliation };
+    const receipt = await saveAcceptedReceipt(deliveryId, notice, accepted);
+    if (receipt === null) {
       return failed("store-unavailable", {
         requests: 1,
         retryAfterMs: null,
         deliveryId,
-        reconciliation,
+        ...extra,
       });
     }
     return failed(mapCallFailure(code), {
       requests: 1,
       retryAfterMs: null,
       deliveryId,
-      reconciliation,
+      ...extra,
     });
   }
 
@@ -145,10 +161,11 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
     retryAfterMs: number | null,
     reconciliation?: UnsettledBudget,
     uncertain = false,
+    alreadyMarked = false,
   ): Promise<NotifyOutcome> {
     const finishedAtMs = options.governed.clock.wallMs();
     const extra = reconciliation === undefined ? {} : { reconciliation };
-    if (requests === 1) {
+    if (requests === 1 && !alreadyMarked) {
       const marked = await options.store.markSentAttempt({
         deliveryId,
         sentAtMs: finishedAtMs,
@@ -195,6 +212,120 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
     });
   }
 
+  async function persistDeliveredReceipt(
+    deliveryId: string,
+    notice: ReadOnlyNotice,
+    accepted: AcceptedDelivery,
+  ): Promise<NotifyOutcome> {
+    const receipt = await saveAcceptedReceipt(deliveryId, notice, accepted);
+    if (receipt === null) {
+      return failed("store-unavailable", {
+        requests: 1,
+        retryAfterMs: null,
+        deliveryId,
+      });
+    }
+    return ok({ status: "delivered", receipt });
+  }
+
+  async function sendGovernedDelivery(
+    deliveryId: string,
+    notice: ReadOnlyNotice,
+    payload: ReadOnlySlackWebhookPayload,
+    nowMs: number,
+    inFlightUntilMs: number,
+    signal?: AbortSignal,
+  ): Promise<NotifyOutcome> {
+    const deadline = startDeadline(options.governed.clock, {
+      allowancesMs: [deadlineMs],
+      ...(signal === undefined ? {} : { signal }),
+    });
+
+    let transportRetryAfterMs: number | null = null;
+    let transportResult: SlackWebhookSendResult | null = null;
+    let acceptedDelivery: AcceptedDelivery | null = null;
+    let markFailed = false;
+    let markedBeforeSend = false;
+    const outcome = await governedCall(options.governed, {
+      key: notice.destination,
+      cost: 1,
+      deadline,
+      requestId: `${deliveryId}:${nowMs}`,
+      send: async ({ destination, deadline: sendDeadline }) => {
+        const marked = await options.store.markSentAttempt({
+          deliveryId,
+          sentAtMs: options.governed.clock.wallMs(),
+          inFlightUntilMs,
+        });
+        if (!marked.ok) {
+          markFailed = true;
+          reportDiagnostic(options.onDiagnostic, "store", marked.failure.code);
+          return {
+            kind: "refused",
+            code: "local-contention",
+            unsent: true,
+          };
+        }
+        markedBeforeSend = true;
+        const sent = await options.transport.send({
+          destination,
+          payload,
+          deadline: sendDeadline,
+          nowMs: options.governed.clock.wallMs(),
+        });
+        transportResult = sent;
+        if (sent.kind === "success") {
+          acceptedDelivery = sent.value;
+        }
+        if (sent.retryAfterMs !== undefined) {
+          transportRetryAfterMs = sent.retryAfterMs;
+        }
+        return sent;
+      },
+    });
+
+    if (outcome.ok) {
+      return persistDeliveredReceipt(deliveryId, notice, outcome.value);
+    }
+
+    const { failure } = outcome;
+    if (markFailed) {
+      const extra =
+        failure.reconciliation === undefined
+          ? {}
+          : { reconciliation: failure.reconciliation };
+      return failed("store-unavailable", {
+        requests: 0,
+        retryAfterMs: null,
+        deliveryId,
+        ...extra,
+      });
+    }
+    const sent = acceptedDelivery as AcceptedDelivery | null;
+    if (sent === null) {
+      const last = transportResult as SlackWebhookSendResult | null;
+      return recordFailure(
+        deliveryId,
+        failure.code,
+        failure.requests,
+        failure.waitMs ?? transportRetryAfterMs,
+        failure.reconciliation,
+        mayHaveLanded(failure.requests, last),
+        markedBeforeSend,
+      );
+    }
+    // Slack accepted the post, but the governed call still failed (e.g.
+    // caller cancelled, deadline expired, or budget settlement failed):
+    // persist the receipt so no retry duplicates it, and return the failure.
+    return recordPostSendFailure(
+      deliveryId,
+      notice,
+      sent,
+      failure.code,
+      failure.reconciliation,
+    );
+  }
+
   return {
     async notify(
       notice: ReadOnlyNotice,
@@ -210,13 +341,14 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
 
       const payload = rendered.value;
       const nowMs = options.governed.clock.wallMs();
+      const inFlightUntilMs = nowMs + deadlineMs + 1_000;
       const begun = await options.store.begin({
         deliveryId: nextId(),
         occurrence: notice.occurrence,
         destination: notice.destination,
         argumentsJson: canonicalArguments(notice, payload.text),
         nowMs,
-        inFlightUntilMs: nowMs + deadlineMs + 1_000,
+        inFlightUntilMs,
       });
       if (!begun.ok) {
         return failed("store-unavailable", {
@@ -246,89 +378,14 @@ export function createSlackNotifier(options: SlackNotifierOptions) {
         });
       }
 
-      const { deliveryId } = begun.value;
-      const deadline = startDeadline(options.governed.clock, {
-        allowancesMs: [deadlineMs],
-        ...(callOptions?.signal === undefined
-          ? {}
-          : { signal: callOptions.signal }),
-      });
-
-      let transportRetryAfterMs: number | null = null;
-      let transportResult: SlackWebhookSendResult | null = null;
-      let acceptedDelivery: AcceptedDelivery | null = null;
-      const outcome = await governedCall(options.governed, {
-        key: notice.destination,
-        cost: 1,
-        deadline,
-        requestId: `${deliveryId}:${nowMs}`,
-        send: async ({ destination, deadline: sendDeadline }) => {
-          const sent = await options.transport.send({
-            destination,
-            payload,
-            deadline: sendDeadline,
-            nowMs: options.governed.clock.wallMs(),
-          });
-          transportResult = sent;
-          if (sent.kind === "success") {
-            acceptedDelivery = sent.value;
-          }
-          if (sent.retryAfterMs !== undefined) {
-            transportRetryAfterMs = sent.retryAfterMs;
-          }
-          return sent;
-        },
-      });
-
-      let accepted: AcceptedDelivery;
-      if (outcome.ok) {
-        accepted = outcome.value;
-      } else {
-        const { failure } = outcome;
-        const sent = acceptedDelivery as AcceptedDelivery | null;
-        if (sent === null) {
-          const last = transportResult as SlackWebhookSendResult | null;
-          return recordFailure(
-            deliveryId,
-            failure.code,
-            failure.requests,
-            failure.waitMs ?? transportRetryAfterMs,
-            failure.reconciliation,
-            mayHaveLanded(failure.requests, last),
-          );
-        }
-        if (failure.reconciliation !== undefined) {
-          return recordPostSendBudgetFailure(
-            deliveryId,
-            notice,
-            sent,
-            failure.code,
-            failure.reconciliation,
-          );
-        }
-        // Slack accepted the post before the call ran out of time, so the
-        // notice is delivered and must not become due again.
-        accepted = sent;
-      }
-
-      const receipt: NotificationReceipt = {
-        deliveryId,
-        occurrence: notice.occurrence,
-        destination: notice.destination,
-        deliveredAtMs: options.governed.clock.wallMs(),
-        status: accepted.status,
-        host: accepted.host,
-      };
-      const saved = await options.store.recordReceipt({ deliveryId, receipt });
-      if (!saved.ok) {
-        return failed("store-unavailable", {
-          requests: 1,
-          retryAfterMs: null,
-          deliveryId,
-        });
-      }
-
-      return ok({ status: "delivered", receipt });
+      return sendGovernedDelivery(
+        begun.value.deliveryId,
+        notice,
+        payload,
+        nowMs,
+        inFlightUntilMs,
+        callOptions?.signal,
+      );
     },
   };
 }

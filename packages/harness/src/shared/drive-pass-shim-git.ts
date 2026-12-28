@@ -11,8 +11,11 @@
  * the destination is a positively identified scratch repository.
  */
 
+import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
+import { swallow } from "../../../../plugin/shared/errors.ts";
+import { windowsCommand } from "../../../../plugin/shared/windows-command.ts";
 
 const GIT_PREFIX_OPTIONS_WITH_VALUE = new Set([
   "-C",
@@ -21,6 +24,8 @@ const GIT_PREFIX_OPTIONS_WITH_VALUE = new Set([
   "--work-tree",
   "--namespace",
   "--config-env",
+  "--attr-source",
+  "--shallow-file",
 ]);
 
 /** Push options whose value git requires as a separate token, so the token
@@ -90,23 +95,52 @@ export function normalizePathEntry(entry: string): string {
   return safeRealpath(entry.replace(/[\\/]+$/, "") || entry);
 }
 
+/**
+ * Prepare a resolved binary invocation for direct `spawnSync`: native images
+ * run directly, while Windows `.cmd`/`.bat` launchers are wrapped through
+ * `windowsCommand` so `cmd.exe` executes them with verbatim escaping.
+ */
+export function prepareChildLaunch(
+  program: string,
+  args: string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+): {
+  command: string;
+  args: string[];
+  windowsVerbatimArguments?: boolean;
+} {
+  return platform === "win32"
+    ? windowsCommand([program, ...args], { cwd, env })
+    : { command: program, args };
+}
+
 export function runGitProbe(
   realGit: string,
   args: string[],
   cwd: string,
   env: Record<string, string | undefined>,
 ): { ok: boolean; code: number | null; stdout: string } {
-  const result = Bun.spawnSync([realGit, ...args], {
+  let launch: ReturnType<typeof prepareChildLaunch>;
+  try {
+    launch = prepareChildLaunch(realGit, args, cwd, env);
+  } catch (error) {
+    swallow(error, "the git probe command could not be prepared for execution");
+    return { ok: false, code: null, stdout: "" };
+  }
+  const result = spawnSync(launch.command, launch.args, {
     cwd,
     env,
-    stdout: "pipe",
-    stderr: "pipe",
+    encoding: "utf8",
     timeout: 5000,
+    killSignal: "SIGKILL",
+    windowsVerbatimArguments: launch.windowsVerbatimArguments,
   });
   return {
-    ok: result.exitCode === 0,
-    code: result.exitCode,
-    stdout: result.stdout.toString("utf8"),
+    ok: !result.error && result.status === 0,
+    code: result.error ? null : result.status,
+    stdout: result.stdout ?? "",
   };
 }
 

@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
-import { setTimeout as wait } from "node:timers/promises";
+import { type PollClock, systemPollClock } from "./clock.ts";
 import {
   type Checkpoint,
   type Cursor,
@@ -65,6 +65,8 @@ export interface PollOptions {
    * recorded gap again; an inventory reader scans the whole scope again. */
   repair?: boolean;
   signal?: AbortSignal;
+  /** Clock for timestamps, pacing, and deadlines. Defaults to real time. */
+  clock?: PollClock | undefined;
   /** Synchronous callback for private local diagnostics. */
   onDiagnostic?: PollDiagnosticHandler;
 }
@@ -95,7 +97,6 @@ export interface PollResult {
 type SettledPage = Omit<Pending, "request">;
 
 const active = new Set<string>();
-const wallMs = () => Temporal.Now.instant().epochMilliseconds;
 
 function validLimits(limits: PollLimits, readCost: number): boolean {
   return (
@@ -139,17 +140,17 @@ function withoutScan(state: Checkpoint): Checkpoint {
 }
 
 /** A scan has no pages to read again: a later one must see the whole scope. */
-function missedScan(): Omit<Gap, "id"> {
+function missedScan(nowMs: number): Omit<Gap, "id"> {
   return {
     reason: "incomplete-scan",
     from: null,
     to: null,
-    recordedAtMs: wallMs(),
+    recordedAtMs: nowMs,
   };
 }
 
-function abandonedScan(state: Checkpoint): Checkpoint {
-  const gap = missedScan();
+function abandonedScan(state: Checkpoint, nowMs: number): Checkpoint {
+  const gap = missedScan(nowMs);
   return {
     ...withoutScan(state),
     ...recordGap(state, gap),
@@ -165,10 +166,11 @@ function syncedLog(
   { nextCursor, done, gap }: SettledPage,
   { kind }: PollSource,
   by: RepairedBy,
+  nowMs: number,
 ): GapLog {
   const log = { gaps, repairs };
   if (kind === "inventory") {
-    if (gap) return recordGap(log, missedScan());
+    if (gap) return recordGap(log, missedScan(nowMs));
     return done ? coverScans(log, by) : log;
   }
   if (!gap) return log;
@@ -177,7 +179,7 @@ function syncedLog(
     from: cursor,
     // A sync that stays where it was missed everything after it.
     to: nextCursor === cursor ? null : nextCursor,
-    recordedAtMs: wallMs(),
+    recordedAtMs: nowMs,
   });
 }
 
@@ -337,19 +339,19 @@ export async function poll(options: PollOptions): Promise<PollResult> {
   }
   if (active.has(path)) return { ...initial, status: "local-contention" };
   active.add(path);
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), limits.timeoutMs);
-  const deadlineAt = performance.now() + limits.timeoutMs;
+  const clock = options.clock ?? systemPollClock;
+  const timer = clock.timeout(limits.timeoutMs);
+  const deadlineAt = clock.monotonicMs() + limits.timeoutMs;
   const deadline = options.signal
-    ? AbortSignal.any([controller.signal, options.signal])
-    : controller.signal;
+    ? AbortSignal.any([timer.signal, options.signal])
+    : timer.signal;
   try {
-    return await pollPages(options, path, deadline, deadlineAt);
+    return await pollPages(options, path, deadline, deadlineAt, clock);
   } catch (error) {
     const failure = reportFailure(error, options.onDiagnostic);
     return attachPollFailure({ ...initial, status: failure.code }, failure);
   } finally {
-    clearTimeout(timer);
+    timer.clear();
     active.delete(path);
   }
 }
@@ -359,6 +361,7 @@ async function pollPages(
   path: string,
   deadline: AbortSignal,
   deadlineAt: number,
+  clock: PollClock,
 ): Promise<PollResult> {
   const key = JSON.stringify([
     target.hubInstanceId,
@@ -427,7 +430,7 @@ async function pollPages(
     { done, gap, repairOf }: SettledPage,
     refusal: Refusal | undefined,
   ): PollResult | undefined {
-    const now = wallMs();
+    const now = clock.wallMs();
     if (gap) next.lastGapAtMs = now;
     // A range read again says nothing about how far the sync has come.
     if (done && repairOf === undefined && whole(next))
@@ -447,9 +450,10 @@ async function pollPages(
     page: SettledPage,
     refusal?: Refusal,
   ): PollResult | undefined {
-    const by = { repairedAtMs: wallMs(), repairedBy: target.credentialId };
+    const now = clock.wallMs();
+    const by = { repairedAtMs: now, repairedBy: target.credentialId };
     if (page.repairOf === undefined) {
-      const log = syncedLog(next, page, source, by);
+      const log = syncedLog(next, page, source, by, now);
       // Reading the scope again in this run would only repeat the failed scan.
       if (source.kind === "inventory" && page.gap)
         for (const { id } of log.gaps) unavailable.add(id);
@@ -479,34 +483,45 @@ async function pollPages(
   // A batch the Hub refuses for good would be resent identically on every run,
   // so its page is dropped and recorded as a gap. A scan cannot skip a page, so
   // an inventory request abandons the scan and the next run starts a new one.
-  // Any other refusal concerns the transport, credential, grant or Hub and
-  // keeps the request pending: dropping it would lose every page. The Hub also
-  // answers `invalid-request` for a skewed clock, version skew or a wrong
-  // route, so a second such page waits until the Hub has accepted a batch. A
-  // repair page never waits: its gap is still recorded, and holding it would
-  // stop the ordinary sync over a page that was dropped before.
+  // Keep the request pending on other refusals. Even a correlated
+  // `invalid-request` can come from clock skew, version skew or a wrong route.
   function dropRefused(
     pending: Pending,
     error: unknown,
   ): PollResult | undefined {
+    if (
+      error instanceof PollStopped &&
+      error.code === "invalid-request" &&
+      error.operation === "hub-refusal"
+    ) {
+      const atMs = clock.wallMs();
+      const { repairOf } = pending;
+      // Let the next repair try other ranges before this refused one.
+      const gaps =
+        repairOf === undefined
+          ? state.gaps
+          : state.gaps.map((gap) =>
+              gap.id === repairOf ? { ...gap, triedAtMs: atMs } : gap,
+            );
+      save({
+        ...state,
+        gaps,
+        pending: { ...pending, invalidRequestAtMs: atMs },
+      });
+    }
     if (!(error instanceof BatchRefused)) throw error;
     const inventory = pending.request.kind.startsWith("intake.inventory.");
-    const ambiguous =
-      !inventory &&
-      pending.repairOf === undefined &&
-      error.code === "invalid-request";
-    if (ambiguous && state.unconfirmedDrop) throw error;
     const failure = reportFailure(error, onDiagnostic);
     const { cursor } = readFrom(state, pending) ?? state;
     const refusal: Refusal = {
       code: error.code,
-      atMs: wallMs(),
+      atMs: clock.wallMs(),
       cursor,
     };
     refusalFailure = failure;
     if (inventory) {
       save({
-        ...abandonedScan(state),
+        ...abandonedScan(state, clock.wallMs()),
         lastRefusal: refusal,
       });
       refused += 1;
@@ -514,7 +529,6 @@ async function pollPages(
     }
     const next: Checkpoint = { ...state };
     delete next.pending;
-    if (ambiguous) next.unconfirmedDrop = true;
     return settlePage(next, { ...pending, gap: true }, refusal);
   }
 
@@ -525,7 +539,7 @@ async function pollPages(
     checkRequest(request);
     let response: Awaited<ReturnType<typeof sendRequest>>;
     try {
-      response = await sendRequest(request, send, deadline);
+      response = await sendRequest(request, send, deadline, clock);
     } catch (error) {
       return dropRefused(pending, error);
     }
@@ -539,7 +553,7 @@ async function pollPages(
           cause:
             "The inventory boundary does not match the target or its time window",
         });
-      if (response.payload.expiresAtMs <= wallMs())
+      if (response.payload.expiresAtMs <= clock.wallMs())
         throw new PollStopped("scan-boundary-expired");
       save({
         ...withoutScan(state),
@@ -548,7 +562,7 @@ async function pollPages(
       return undefined;
     }
 
-    const next: Checkpoint = { ...state, lastAcknowledgedAtMs: wallMs() };
+    const next: Checkpoint = { ...state, lastAcknowledgedAtMs: clock.wallMs() };
     delete next.pending;
     delete next.unconfirmedDrop;
     if (request.kind === "intake.inventory.submit") {
@@ -567,8 +581,8 @@ async function pollPages(
   }
 
   function admitRead(incomplete: boolean): void {
-    save({ ...state, lastReadAtMs: wallMs(), incomplete });
-    lastReadElapsedMs = performance.now();
+    save({ ...state, lastReadAtMs: clock.wallMs(), incomplete });
+    lastReadElapsedMs = clock.monotonicMs();
     reads += 1;
     spend += source.readCost;
   }
@@ -632,23 +646,38 @@ async function pollPages(
     return undefined;
   }
 
+  async function waitForPace(pause: number): Promise<PollResult | undefined> {
+    if (pause >= deadlineAt - clock.monotonicMs())
+      return result("rate-limited");
+    await bounded(deadline, "read-pace", () => clock.wait(pause, deadline));
+    return undefined;
+  }
+
+  function rereadInvalidPage(pending: Pending): PollResult | undefined {
+    const next = { ...state };
+    delete next.pending;
+    if (pending.repairOf === undefined)
+      return settlePage(next, { ...pending, gap: true });
+    save(next);
+    return undefined;
+  }
+
+  function savedPace(at: number | undefined): number {
+    const now = clock.wallMs();
+    // A wall clock corrected after a refusal can precede the saved timestamp.
+    return at === undefined || at > now
+      ? 0
+      : limits.minReadIntervalMs - (now - at);
+  }
+
   async function prepareNextPage(): Promise<PollResult | undefined> {
-    const savedPause =
-      state.lastReadAtMs === undefined
-        ? 0
-        : state.lastReadAtMs + limits.minReadIntervalMs - wallMs();
+    const savedPause = savedPace(state.lastReadAtMs);
     const elapsedPause =
       lastReadElapsedMs === undefined
         ? 0
-        : lastReadElapsedMs + limits.minReadIntervalMs - performance.now();
+        : lastReadElapsedMs + limits.minReadIntervalMs - clock.monotonicMs();
     const pause = Math.max(savedPause, elapsedPause);
-    if (pause >= deadlineAt - performance.now()) return result("rate-limited");
-    if (pause > 0) {
-      await bounded(deadline, "read-pace", () =>
-        wait(pause, undefined, { signal: deadline }),
-      );
-      return undefined;
-    }
+    if (pause > 0) return waitForPace(pause);
 
     if (source.kind === "inventory" && !state.scan) {
       preparePending(startScan(target));
@@ -657,13 +686,30 @@ async function pollPages(
     return readNextPage();
   }
 
+  async function resumePending(
+    pending: Pending,
+  ): Promise<PollResult | undefined> {
+    if (pending.invalidRequestAtMs !== undefined) {
+      const pause = savedPace(pending.invalidRequestAtMs);
+      if (pause > 0) return waitForPace(pause);
+      // An explicit repair can reread a refused range. A paused repair
+      // already has a gap and does not have to hold up the ordinary sync.
+      if (
+        source.kind === "observations" &&
+        (repair || pending.repairOf !== undefined)
+      )
+        return rereadInvalidPage(pending);
+    }
+    return acceptPending(pending);
+  }
+
   async function pollPage(): Promise<PollResult | undefined> {
-    if (deadline.aborted || performance.now() >= deadlineAt)
+    if (deadline.aborted || clock.monotonicMs() >= deadlineAt)
       return result("deadline-passed");
     const { pending, scan } = state;
-    if (scan && scan.boundary.expiresAtMs <= wallMs())
+    if (scan && scan.boundary.expiresAtMs <= clock.wallMs())
       throw new PollStopped("scan-boundary-expired");
-    if (pending) return acceptPending(pending);
+    if (pending) return resumePending(pending);
     if (repair && !dueGap())
       return result(whole(state) ? "complete" : "incomplete");
     if (source.readCost > limits.maxSpend - spend) return result("spend-limit");
@@ -686,7 +732,7 @@ async function pollPages(
       source.kind === "inventory"
     ) {
       try {
-        save(abandonedScan(state));
+        save(abandonedScan(state, clock.wallMs()));
       } catch (clearError) {
         const cleared = reportFailure(clearError, onDiagnostic);
         return attachPollFailure(result(cleared.code), cleared);

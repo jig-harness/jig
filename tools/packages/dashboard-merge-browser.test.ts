@@ -14,6 +14,7 @@ import type {
   PublisherMergeReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import { buildPackage } from "./build-package.ts";
+import { launchOptions } from "./dashboard-browser-fixture.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -21,13 +22,13 @@ import {
   ORIGIN,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { CLOSES_NOTHING } from "./hub-merge-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
 import { keepPull, openWork, PULL } from "./hub-work-fixture.ts";
 
 const HEAD = "a".repeat(40);
 const BASE = "b".repeat(40);
 const MERGED = "c".repeat(40);
-const EMPTY = { nodes: [], pageInfo: { hasNextPage: false, endCursor: null } };
 const RAW = {
   number: 7,
   state: "OPEN",
@@ -36,8 +37,7 @@ const RAW = {
   isDraft: false,
   mergeable: "MERGEABLE",
   mergeStateStatus: "CLEAN",
-  labels: EMPTY,
-  reviewThreads: { ...EMPTY, totalCount: 0 },
+  ...CLOSES_NOTHING,
   baseRef: { target: { oid: BASE } },
   headRef: { target: { oid: HEAD, statusCheckRollup: null } },
 };
@@ -245,14 +245,14 @@ async function browserMerge(standing: boolean) {
     join(scratch.directory, "feed.sock"),
     hub.listeners.feed.origin,
   );
-  const browser = await chromium.launch({
-    channel: "chrome",
-    headless: true,
-  });
+  const browser = await chromium.launch(launchOptions());
   const page = await browser.newPage({
     viewport: { width: 1440, height: 900 },
   });
   const calls: string[] = [];
+  // What the page was to show next: a stalled run names it.
+  let step = "the pull request's heading";
+  let snapshotHeld: PromiseWithResolvers<void> | undefined;
   try {
     const wishKeys: string[] = [];
     let feedSocket = feed.path;
@@ -267,6 +267,9 @@ async function browserMerge(standing: boolean) {
       headers.set("Tailscale-User-Login", "alice@example.com");
       try {
         if (path === "/feed/merge/show") await showHeld;
+        // Keep retries held too, so the feed cannot go live before Merge answers.
+        if (path === "/feed/snapshot" && snapshotHeld !== undefined)
+          await snapshotHeld.promise;
         const response = await fetch(`http://localhost${path}`, {
           unix: path.startsWith("/feed/") ? feedSocket : assetsSocket,
           headers,
@@ -307,20 +310,46 @@ async function browserMerge(standing: boolean) {
       forgeLogin: "alice-github",
       capabilities: ["work.read", "work.merge"],
     });
+    // The open page hears of its new rights and closes the pull request. A
+    // reload before or after that would start from different addresses.
+    step = "the open page to hear of Alice's new rights";
+    await page.waitForURL(`${ORIGIN}/#merge`, { timeout: 8_000 });
+    step = "the heading after Alice may merge";
+    await open();
     await page.reload();
     await heading.waitFor({ timeout: 8_000 });
     expect(await merge.count()).toBe(0);
     await tick();
+    const snapshot = Promise.withResolvers<void>();
+    if (standing) snapshotHeld = snapshot;
     await page.reload();
     if (standing) {
       const toggle = page.getByRole("switch", {
         name: "Merge when ready",
         exact: true,
       });
+      step = "the Merge pane's answer while the feed's snapshot is held";
+      await page
+        .locator('[data-merge-status="answered"]')
+        .waitFor({ timeout: 8_000 });
+      // The page read Merge before its feed went live: the order under test.
+      step = "the feed to stay behind the Merge pane's answer";
+      expect(
+        await page.locator(".connection").getAttribute("data-phase"),
+      ).not.toBe("live");
+      snapshot.resolve();
+      snapshotHeld = undefined;
+      // The switch comes with the live feed, however early Merge's answer came.
+      step = "the live feed after the publisher's report";
+      await page
+        .locator('.connection[data-phase="live"]')
+        .waitFor({ timeout: 8_000 });
+      step = "the Merge when ready switch on the live feed";
       await toggle.waitFor({ timeout: 8_000 });
       expect(await toggle.getAttribute("aria-checked")).toBe("false");
       await page.setViewportSize({ width: 390, height: 844 });
       await toggle.click();
+      step = "the switch on after the press";
       await visible(
         async () => (await toggle.getAttribute("aria-checked")) === "true",
       );
@@ -341,6 +370,7 @@ async function browserMerge(standing: boolean) {
       assetsSocket = restartedAssets.path;
       feedSocket = restartedFeed.path;
       await page.reload();
+      step = "the standing wish on after the Hub restart";
       await visible(
         async () => (await toggle.getAttribute("aria-checked")) === "true",
       );
@@ -350,6 +380,7 @@ async function browserMerge(standing: boolean) {
         baseRef: { target: { oid: BASE, file: { object: policy } } },
       };
       await recordComparison();
+      step = "the publisher's merge";
       const worker = publisherProcess(github.url.origin, ask);
       try {
         await Promise.race([
@@ -369,9 +400,11 @@ async function browserMerge(standing: boolean) {
       expect(worker.signalCode).toBe("SIGKILL");
       expect(writes).toMatchObject([{ sha: HEAD }]);
       await page.reload();
+      step = "Checking GitHub after the host's death";
       await page
         .getByText("Checking GitHub", { exact: true })
         .waitFor({ timeout: 8_000 });
+      step = "GitHub's confirmation after the host restarts";
       await host.restart();
       confirmed = true;
       await tick();
@@ -386,6 +419,7 @@ async function browserMerge(standing: boolean) {
       expect(writes).toHaveLength(1);
       return;
     }
+    step = "the Merge button";
     await merge.waitFor({ timeout: 8_000 });
     // The first pick opens beside the list. Asking to merge it chooses it, so
     // the pane keeps following it once the merge takes it off the list.
@@ -426,18 +460,21 @@ async function browserMerge(standing: boolean) {
       name: "Check request",
       exact: true,
     });
+    step = "Check request after the lost answers";
     await recover.waitFor({ timeout: 8_000 });
     await page.goto(`${ORIGIN}/#work`);
     await open();
     await recover.waitFor({ timeout: 8_000 });
     await page.reload();
     await recover.click({ timeout: 8_000 });
+    step = "the queued merge";
     await page
-      .getByText("In line", { exact: true })
+      .locator("[data-merge-status]", { hasText: "Queued" })
       .waitFor({ timeout: 8_000 });
     // A silent host turns new merges off. The waiting one can still be cancelled.
     await ask({ ...POLL, isolated: false });
     await page.reload();
+    step = "Cancel merge for a silent host";
     await page
       .getByRole("button", { name: "Cancel merge", exact: true })
       .waitFor({ timeout: 8_000 });
@@ -446,9 +483,11 @@ async function browserMerge(standing: boolean) {
     await tick();
     expect(writes).toMatchObject([{ sha: HEAD }]);
     await page.reload();
+    step = "Checking GitHub after the merge was sent";
     await page
       .getByText("Checking GitHub", { exact: true })
       .waitFor({ timeout: 8_000 });
+    step = "GitHub's confirmation";
     expect(await page.getByText("Merged", { exact: true }).count()).toBe(0);
     confirmed = true;
     await tick();
@@ -487,10 +526,11 @@ async function browserMerge(standing: boolean) {
     ).toBe(true);
   } catch (error) {
     throw new Error(
-      `${calls.join("\n")}\n${await page.locator("body").textContent()}`,
+      `Stalled waiting for ${step}\n${calls.join("\n")}\n${await page.locator("body").textContent()}`,
       { cause: error },
     );
   } finally {
+    snapshotHeld?.resolve();
     await browser.close();
   }
 }

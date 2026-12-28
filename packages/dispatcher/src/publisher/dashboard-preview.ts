@@ -9,7 +9,7 @@ import type { PublicationPreview } from "@jig/protocol/contract";
 import { publicationPreviewBytes } from "@jig/protocol/publication-preview";
 import { digestOf } from "./proposal.ts";
 import type { ChangedFile, gitRepository } from "./git.ts";
-import { PublicationProblem } from "./problem.ts";
+import { person } from "./problem.ts";
 import type { Prepared, Publication } from "./publications.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -209,10 +209,7 @@ export async function requireUnguarded(
   }
   const own = await ownFiles(git, prepared, round?.merges);
   if (protectedPaths(own, await git.publicationPolicy()).length > 0)
-    throw new PublicationProblem(
-      "person",
-      "The base branch protects a changed file since the proposal was prepared",
-    );
+    throw person("protected-file-added");
 }
 
 export function previewOf(
@@ -225,7 +222,7 @@ export function previewOf(
   config: string | undefined,
   diff: string | undefined,
   round?: PublicationPreview["round"],
-  own: readonly ChangedFile[] = files,
+  protectedFiles?: readonly string[],
 ): PublicationPreview | undefined {
   const paths = files.map(({ path }) => path).sort();
   if (
@@ -244,13 +241,14 @@ export function previewOf(
     paths.some((path) => path.length > 512 || /[\p{C}\uFFFD]/u.test(path))
   )
     return undefined;
-  const protectedFiles = protectedPaths(own, config).sort();
   const material = {
     commit,
     title,
     body,
     files: paths,
-    protectedFiles,
+    protectedFiles: protectedFiles
+      ? [...protectedFiles]
+      : protectedPaths(files, config).sort(),
     ...(round ? { round } : {}),
     ...(diff !== undefined && diff.length <= 24_576 && !diff.includes("\uFFFD")
       ? { diff }

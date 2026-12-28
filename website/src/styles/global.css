@@ -1,22 +1,29 @@
-/* The site's palette, type and reading system. Two themes: each token holds
-   its light and dark value (light-dark()), and `color-scheme` picks one: the
-   reader's system setting, unless the theme switch set `data-theme` on
-   <html>. Every color on the site is one of these tokens. */
+/* Relay, the site's look: its palette, type and reading system. Two themes:
+   each token holds its light and dark value (light-dark()), and
+   `color-scheme` picks one. Dark is the default, whatever the system says;
+   `data-theme` on <html> is always set, and the header's switch changes it.
+   Every color on the site is one of these tokens. One typeface, Manrope, serves headings, text and controls; exact
+   evidence (commits, commands, identifiers) is set in the monospace. */
+@font-face {
+  font-family: Manrope;
+  src: url(/fonts/manrope.woff2) format("woff2");
+  font-weight: 200 800;
+  font-display: swap;
+}
+
 :root {
-  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua",
-    "URW Palladio L", Georgia, serif;
-  --sans: system-ui, -apple-system, "Segoe UI", Ubuntu, Cantarell, "Noto Sans",
-    sans-serif;
+  --sans: Manrope, system-ui, -apple-system, "Segoe UI", Ubuntu, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas,
     "Liberation Mono", monospace;
-  --r-tag: 4px;
-  --r: 8px;
-  --r-card: 12px;
-  --r-panel: 14px;
+  /* A control's corner is 9px; a grouped surface's is 14 to 17px. */
+  --r-tag: 5px;
+  --r: 9px;
+  --r-card: 14px;
+  --r-panel: 17px;
   --tap: 44px;
-  /* The content column: 1200px wide, with a gutter that never drops below
+  /* The content column: 1240px wide, with a gutter that never drops below
      16px. Bands still run the full width. */
-  --gutter: max(clamp(16px, 3vw, 40px), calc((100vw - 1200px) / 2));
+  --gutter: max(clamp(16px, 5vw, 72px), calc((100vw - 1240px) / 2));
 }
 
 /* `hidden` hides, whatever display a component's own rule sets: a profile's
@@ -26,23 +33,29 @@
 }
 
 :root {
-  color-scheme: light dark;
-  --outer: light-dark(#e8e4dd, #0d0b09);
-  --bg: light-dark(#f9f6f1, #1a1713);
-  --card: light-dark(#fffdfa, #23201c);
-  --sunk: light-dark(#f0ece5, #13100d);
-  --ink: light-dark(#251e18, #ebe7e0);
-  --muted: light-dark(#59514a, #b8b3ac);
-  --line: light-dark(#d5d0c8, #433f3a);
-  --line-strong: light-dark(#867f77, #847f78);
-  --accent: light-dark(#1a6444, #82d2a8);
-  --accent-hover: light-dark(#005031, #9fe7c0);
-  --on-accent: light-dark(#fcfaf6, #0e1913);
-  --accent-soft: light-dark(#dbf2e4, #1b3427);
-  --hl: light-dark(#f7e8af, #4e3e09);
-  --hl-line: light-dark(#815b1f, #ddc276);
-  --focus: light-dark(#0267c7, #7dbaff);
-  --shadow: light-dark(rgba(37, 30, 24, 0.12), rgba(0, 0, 0, 0.45));
+  color-scheme: dark;
+  --outer: light-dark(#e8f1f5, #050c14);
+  --bg: light-dark(#f4f9fc, #08111c);
+  --card: light-dark(#ffffff, #0e1e2b);
+  --sunk: light-dark(#e8f1f5, #0b1824);
+  --raised: light-dark(#e8f1f5, #142837);
+  --ink: light-dark(#091d30, #f4f9ff);
+  --muted: light-dark(#465e72, #a9bdce);
+  --line: light-dark(#c5d8e2, #273d50);
+  --line-strong: light-dark(#66808f, #6b8599);
+  /* Mint marks the route: links, the current choice, a pass. */
+  --accent: light-dark(#006e60, #81ffe0);
+  --accent-hover: light-dark(#005247, #b3ffec);
+  --on-accent: light-dark(#ffffff, #06201e);
+  --accent-soft: light-dark(#d9f0ec, #113038);
+  /* The status hues, each paired with text and a shape: review, repair, stop. */
+  --blue: light-dark(#095dad, #8acaff);
+  --amber: light-dark(#8a4804, #ffbf77);
+  --red: light-dark(#b13126, #ff9e92);
+  --hl: light-dark(#ffe8cc, #43301b);
+  --hl-line: var(--amber);
+  --focus: var(--accent);
+  --shadow: light-dark(rgba(9, 29, 48, 0.12), rgba(0, 0, 0, 0.45));
 }
 
 /* Syntax highlighting: Shiki's css-variables theme reads these. Each is a
@@ -68,8 +81,11 @@
   color-scheme: light;
 }
 
-[data-theme="dark"] {
-  color-scheme: dark;
+/* Paper is white, whichever theme the reader picked. */
+@media print {
+  [data-theme="dark"] {
+    color-scheme: light;
+  }
 }
 
 *,
@@ -78,13 +94,9 @@
   box-sizing: border-box;
 }
 
-/* Where a sticky rail or an anchor jump stops: below the sticky header, and
-   below the section bar it holds on a page of a section. */
+/* Where a sticky rail or an anchor jump stops. The header scrolls away. */
 :root {
-  --sticky-top: 84px;
-}
-:root:has(.section-bar) {
-  --sticky-top: 128px;
+  --sticky-top: 24px;
 }
 
 html {
@@ -96,7 +108,11 @@ html {
 body {
   margin: 0;
   font-family: var(--sans);
-  font-size: 17px;
+  font-size: 16.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  /* Manrope draws "(c)" in a list as a copyright sign. */
+  font-variant-ligatures: no-common-ligatures;
   line-height: 1.62;
   -webkit-font-smoothing: antialiased;
 }
@@ -142,9 +158,11 @@ details > summary::-webkit-details-marker {
   display: none;
 }
 
+/* Animation is styles/motion.css's; a transition stops with it. */
 @media (prefers-reduced-motion: reduce) {
-  * {
-    animation: none !important;
+  *,
+  *::before,
+  *::after {
     transition: none !important;
     scroll-behavior: auto !important;
   }
@@ -164,29 +182,102 @@ details > summary::-webkit-details-marker {
   padding-inline: var(--gutter);
 }
 
+/* A page is a run of bands, each closed by a hairline. */
 .band {
-  padding-block: clamp(48px, 7vw, 96px);
+  padding-block: clamp(48px, 5.6vw, 88px);
+  border-bottom: 1px solid var(--line);
+}
+main > .band:last-child {
+  border-bottom: 0;
 }
 
-.band-sunk {
-  background: var(--sunk);
-  border-block: 1px solid var(--line);
-  position: relative;
-  isolation: isolate;
+/* A band's or a page's heading beside its one paragraph. */
+.head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 48px;
+}
+.head-row > .lede {
+  max-width: 44ch;
 }
 
-/* The scaffolding lattice (public/plates/lattice.webp), faint behind a sunk
-   band, drawn in the ink token so it follows the theme. */
-.band-sunk::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  background: var(--ink);
-  -webkit-mask: url(/plates/lattice.webp) 0 0 / 640px repeat;
-  mask: url(/plates/lattice.webp) 0 0 / 640px repeat;
-  opacity: 0.08;
-  pointer-events: none;
+/* A grouped surface: a figure, a set of rows, a card that is a link. */
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--r-panel);
+  background: linear-gradient(145deg, var(--card), color-mix(in srgb, var(--card) 25%, var(--bg)));
+}
+a.panel {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+a.panel:hover {
+  border-color: var(--accent);
+}
+
+/* ---------- buttons and links that lead on ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 0 20px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: 740 15px/1.3 var(--sans);
+  text-decoration: none;
+  cursor: pointer;
+  transition: box-shadow 0.25s;
+}
+.btn:hover {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+.btn.outline {
+  border-color: var(--line-strong);
+  background: transparent;
+  color: var(--ink);
+}
+/* A link on a line of its own. */
+.go {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 670;
+  text-decoration: none;
+}
+.go:hover {
+  text-decoration: underline;
+}
+.go::after {
+  content: "→";
+  margin-left: 0.4em;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px clamp(16px, 2vw, 30px);
+}
+/* Paper drops a button's fill, and its light text with it. */
+@media print {
+  .btn {
+    border-color: var(--accent);
+    background: none;
+    color: var(--accent);
+  }
+}
+@media (max-width: 860px) {
+  .head-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 
 /* A link to a skill, the agent or a tool whose text is the bare name draws
@@ -236,11 +327,12 @@ details > summary::-webkit-details-marker {
 
 /* ---------- type ---------- */
 .eyebrow {
-  font-family: var(--sans);
+  font-family: var(--mono);
   font-size: 12px;
-  letter-spacing: 0.08em;
+  line-height: 1.5;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--accent);
 }
 
@@ -254,27 +346,42 @@ details > summary::-webkit-details-marker {
 }
 
 .display {
-  font-family: var(--serif);
-  font-weight: 500;
+  font-family: var(--sans);
+  font-weight: 650;
   line-height: 1.08;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.052em;
+  word-spacing: 0.05em;
   text-wrap: balance;
   margin: 0;
 }
 
+/* The word a headline turns on, in mint: <em> in a .display. */
+.display em {
+  font-style: normal;
+  color: var(--accent);
+}
+
 h1.display {
-  font-size: clamp(34px, 4vw, 58px);
+  font-size: clamp(40px, 5vw, 68px);
 }
 
 h2.display {
-  font-size: clamp(26px, 2.6vw, 36px);
+  font-size: clamp(32px, 3.4vw, 48px);
+}
+
+h3.display {
+  font-size: clamp(21px, 1.75vw, 25px);
+  letter-spacing: -0.035em;
+  line-height: 1.2;
 }
 
 .lede {
-  font-size: clamp(17px, 1.4vw, 19px);
-  line-height: 1.55;
+  font-size: clamp(16.5px, 1.3vw, 19px);
+  line-height: 1.62;
   max-width: 62ch;
   margin: 0;
+  color: var(--muted);
+  text-wrap: pretty;
 }
 
 .muted {
@@ -301,10 +408,10 @@ h2.display {
 .prose h3,
 .prose h4,
 .prose h5 {
-  font-family: var(--serif);
-  font-weight: 500;
+  font-family: var(--sans);
+  font-weight: 650;
   line-height: 1.25;
-  letter-spacing: -0.005em;
+  letter-spacing: -0.03em;
   text-wrap: balance;
   margin: 32px 0 12px;
 }
@@ -411,6 +518,71 @@ h2.display {
   border-bottom: 1px solid var(--line);
   vertical-align: top;
 }
+/* A word in a cell stays whole; only code may break, so a column of short
+   names is as wide as its longest name. */
+.prose :is(th, td) {
+  overflow-wrap: break-word;
+}
+.prose td code {
+  overflow-wrap: anywhere;
+}
+/* A table with five or more columns scrolls sideways before a column of code
+   or of sentences becomes a few letters wide. */
+.prose tr:has(> :nth-child(5)) > td:has(code) {
+  min-width: 12ch;
+}
+.prose tr:has(> :nth-child(5)) > td:last-child {
+  min-width: 28ch;
+}
+
+/* On a phone each row of a table with three or more columns is a block: its
+   first cell as the heading, then each cell under its column's name
+   (lib/rehype-blocks.ts). */
+@media (width <= 620px) {
+  .prose .rows :is(table, tbody, tr, td) {
+    display: block;
+    min-width: 0;
+    width: auto;
+  }
+  .prose .rows thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+  }
+  .prose .rows tr {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--line-strong);
+  }
+  .prose .rows td,
+  .prose .rows tr:has(> :nth-child(5)) > td {
+    min-width: 0;
+    padding: 0;
+    border: 0;
+  }
+  .prose .rows td + td {
+    margin-top: 9px;
+  }
+  .prose .rows td:empty {
+    display: none;
+  }
+  .prose .rows td + td::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 600;
+  }
+  .prose .rows td:first-child {
+    font-size: 16px;
+    font-weight: 650;
+  }
+  .prose .rows td:first-child code {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
 
 /* A fenced code block: its language, a Copy button, the code. */
 .code {
@@ -451,8 +623,12 @@ h2.display {
   color: var(--accent);
   border: 1px solid var(--line-strong);
   border-radius: 999px;
+  /* As wide as "Copied", which it says after a press. */
+  min-width: 74px;
   padding: 5px 9px;
   cursor: pointer;
+  flex: none;
+  white-space: nowrap;
 }
 
 .copy:hover {
@@ -508,7 +684,6 @@ a.out::after {
   color: var(--accent);
 }
 
-
 .tip-more {
   display: inline-block;
   margin-top: 6px;
@@ -560,138 +735,13 @@ a.out::after {
   color: var(--muted);
 }
 
-.result-none,
-.result-keys {
-  margin: 0;
-  padding: 10px 12px;
-  font-size: 14px;
-}
-
-.result-keys {
-  font: 11px var(--mono);
-  color: var(--muted);
-  background: var(--sunk);
-}
-
 /* ---------- page layout and shared controls ---------- */
-.page {
-  padding-top: clamp(22px, 3vw, 44px);
-  padding-bottom: 64px;
-}
-
-.page.with-side {
-  display: flex;
-  flex-wrap: wrap;
-  gap: clamp(24px, 4vw, 56px);
-  align-items: flex-start;
-}
-
-.main {
-  flex: 999 1 560px;
-  min-width: 0;
-  max-width: var(--main-max, 820px);
-}
-
-.intro {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 76ch;
-  margin-bottom: 26px;
-}
-
-.intro h1 {
-  font-size: clamp(30px, 3.2vw, 46px);
-}
-
-.intro p {
-  margin: 0;
-  text-wrap: pretty;
-}
-
-/* An intro beside its plate; the plate drops out below 1000px. */
-.intro-row {
-  display: flex;
-  gap: clamp(24px, 4vw, 56px);
-  align-items: center;
-  margin-bottom: 26px;
-}
-
-.intro-row .intro {
-  flex: 1 1 0;
-  min-width: 0;
-  margin-bottom: 0;
-}
-
-.intro-plate {
-  flex: 0 0 clamp(300px, 36%, 460px);
-}
-
-@media (max-width: 1000px) {
-  .intro-plate {
-    display: none;
-  }
-}
-
-/* A bleed: the plate leaves the column, larger and behind the intro, its
-   frame reaching past the window's right edge and feathered on its left,
-   right and lower edges so the drawing eases into the page from beyond it.
-   Add `bleed` to an `.intro-row`. `--bleed-w` is the plate's width and
-   `--bleed-shift` the share of it past the window's edge; a plate that fills
-   more of its own frame sets both smaller on the row. Below 1000px it is an ordinary
-   intro and the plate drops out. */
-@media (width > 1000px) {
-  .page:has(.intro-row.bleed) {
-    overflow-x: clip;
-  }
-
-  .intro-row.bleed {
-    --bleed-w: min(58vw, 940px);
-    --bleed-shift: 0.08;
-    position: relative;
-    min-height: clamp(380px, 34vw, 520px);
-  }
-
-  .intro-row.bleed .intro {
-    position: relative;
-    z-index: 1;
-    flex: 0 1 56%;
-  }
-
-  .intro-row.bleed .intro-plate {
-    position: absolute;
-    top: 50%;
-    right: calc(-1 * var(--gutter) - var(--bleed-shift) * var(--bleed-w));
-    width: var(--bleed-w);
-    translate: 0 -50%;
-    pointer-events: none;
-    -webkit-mask-image:
-      linear-gradient(to right, transparent 8%, #000 46%, #000 68%, transparent 92%), linear-gradient(to bottom, #000 72%, transparent);
-    -webkit-mask-composite: source-in;
-    mask-image:
-      linear-gradient(to right, transparent 8%, #000 46%, #000 68%, transparent 92%), linear-gradient(to bottom, #000 72%, transparent);
-    mask-composite: intersect;
-  }
-}
-
-.crumbs {
-  font-size: 14px;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 14px;
-}
-
 .source {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 18px;
   margin: 24px 0 0;
   font-size: 14px;
-}
-
-.grow {
-  flex: 1;
 }
 
 .chips {
@@ -725,118 +775,6 @@ a.out::after {
   color: var(--accent);
 }
 
-/* A section folded under a one-line summary. */
-.fold {
-  border-bottom: 1px solid var(--line);
-}
-
-.fold > summary {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 16px;
-  padding: 14px 0;
-  align-items: start;
-}
-
-.fold-text {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.fold-title {
-  font-weight: 600;
-  font-size: 18px;
-}
-
-.fold-lead {
-  font-size: 14.5px;
-  color: var(--muted);
-  line-height: 1.45;
-}
-
-.fold-open {
-  font-size: 12px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  padding: 3px 8px;
-  margin-top: 3px;
-}
-
-.fold[open] .fold-open {
-  background: var(--sunk);
-}
-
-.fold > summary:hover .fold-open {
-  border-color: var(--accent);
-}
-
-.fold-body {
-  padding: 4px 0 18px;
-}
-
-/* A numbered list drawn as rows: the number, then the item. */
-.numbered {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-.numbered li {
-  display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 10px;
-  padding: 11px 0;
-  border-bottom: 1px solid var(--line);
-}
-
-.numbered p {
-  margin: 0;
-  line-height: 1.58;
-  max-width: 70ch;
-}
-
-.num {
-  font-family: var(--serif);
-  font-size: 13px;
-  padding-top: 3px;
-}
-
-/* A step's number in a box. */
-.step-n {
-  width: 36px;
-  height: 36px;
-  border: 1px solid var(--line);
-  border-radius: var(--r);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-family: var(--serif);
-  font-weight: 500;
-  font-size: 15px;
-}
-
-/* A label set into the top edge of a framed group (the factory figures). */
-.frame-tag {
-  position: absolute;
-  top: -12px;
-  left: 12px;
-  background: var(--card);
-  color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 3px 8px;
-  border-radius: var(--r-tag);
-  font-weight: 600;
-  text-decoration: none;
-}
-.frame-tag.inline {
-  position: static;
-  flex: none;
-}
-
 /* A profile switch: one pill per profile, the chosen one marked. */
 .pills {
   display: flex;
@@ -857,8 +795,8 @@ a.out::after {
   border-color: var(--accent);
 }
 .pills button[aria-checked="true"] {
-  font-weight: 600;
-  border: 1.5px solid var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
   background: var(--accent-soft);
 }
 

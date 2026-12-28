@@ -6,9 +6,10 @@ host. If a host loses contact with the Hub, it cannot admit a new managed
 launch or write. The local harness remains available for work outside managed
 scope.
 
-This guide describes the hosted Hub on `hub-1.0`. In the earlier plugin,
-the optional Hub shared reads and leases while each local dispatcher decided
-what to start. Those outage and ownership rules apply to that release.
+This guide describes the hosted Hub on `main`. In the earlier plugin
+release (`v0.442.5`), the optional Hub shared reads and leases while each
+local dispatcher decided what to start. Those outage and ownership rules
+apply to that release.
 See the [historical runbook](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/README.md)
 and the [plans for later expansion](../../design/post-hub-operations.md).
 

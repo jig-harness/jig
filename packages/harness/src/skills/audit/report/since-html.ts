@@ -137,13 +137,18 @@ const moduleCell = (id: string, title: string, marks: Marks) =>
 function levelTable(input: ReportInput, c: Comparison, marks: Marks): string {
   const changes = levelChanges(c, input.modules);
   if (changes.length === 0) return "";
+  const split = changes.some((l) => l.differsToday);
   const rows = changes
     .map(
       (l) =>
-        `<tr>${moduleCell(l.id, l.module, marks)}<td>${esc(l.prior)}</td>${moveCell({ word: l.current, move: l.move })}</tr>`,
+        `<tr>${moduleCell(l.id, l.module, marks)}<td>${esc(l.prior)}</td>${moveCell({ word: l.current, move: l.move })}${split ? `<td>${esc(l.currentCatalog)}</td>` : ""}</tr>`,
     )
     .join("");
-  return `<h3 class="sev-h">${esc(LABEL.levelsChanged)}</h3><table class="chgt lvt"><thead><tr><th scope="col">${esc(LABEL.module)}</th><th scope="col">${esc(LABEL.prior)}</th><th scope="col">${esc(LABEL.now)}</th></tr></thead><tbody>${rows}</tbody></table>`;
+  const nowHead = split ? LABEL.nowPriorCriteria : LABEL.now;
+  const todayHead = split
+    ? `<th scope="col">${esc(LABEL.nowTodayCriteria)}</th>`
+    : "";
+  return `<h3 class="sev-h">${esc(LABEL.levelsChanged)}</h3><table class="chgt lvt"><thead><tr><th scope="col">${esc(LABEL.module)}</th><th scope="col">${esc(LABEL.prior)}</th><th scope="col">${esc(nowHead)}</th>${todayHead}</tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 function moveCell(l: TrendRow["levels"][number]): string {

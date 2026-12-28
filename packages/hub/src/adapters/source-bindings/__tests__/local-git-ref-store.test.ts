@@ -7,6 +7,7 @@ import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BRANCH,
+  delegate,
   FORK,
   LOCATION,
   manualClock,
@@ -17,6 +18,7 @@ import {
 } from "../../../core/source-bindings/__tests__/fixtures.ts";
 import { gitRefStoreContract } from "../../../core/source-bindings/__tests__/ref-store-contract.ts";
 import {
+  type GitRefStore,
   RegistryOperationError,
   TransientRegistryError,
 } from "../../../core/source-bindings/git-ref-store.ts";
@@ -54,6 +56,20 @@ function git(args: string[], stdin?: string): string {
   return result.stdout.toString().trim();
 }
 
+/**
+ * A test-only protected view of a local Git store. The local adapter itself
+ * reports no protection; this lets the port contract and the service tests
+ * exercise the Git operations without claiming the local adapter is protected.
+ */
+function protectedStore(store: LocalGitRefStore): GitRefStore {
+  return delegate(store, {
+    protection: async () => ({
+      nonFastForwardBlocked: true,
+      deletionBlocked: true,
+    }),
+  });
+}
+
 /** A protected registry where `REPO` is managed by `hub-a`, with its head and its root commit. */
 async function managedRegistry(): Promise<{
   dir: string;
@@ -63,7 +79,7 @@ async function managedRegistry(): Promise<{
   const dir = await startedRegistry();
   const root = git(["--git-dir", dir, "rev-parse", BRANCH]);
   expect(
-    await service(new LocalGitRefStore(dir)).activate(REPO, {
+    await service(protectedStore(new LocalGitRefStore(dir))).activate(REPO, {
       instanceId: "hub-a",
       unresolvedSends: 0,
     }),
@@ -97,12 +113,25 @@ async function startedRegistry(): Promise<string> {
 }
 
 gitRefStoreContract("the local Git registry", async (options) => ({
-  store: new LocalGitRefStore(emptyRegistry(options.protected)),
+  store: options.protected
+    ? protectedStore(new LocalGitRefStore(emptyRegistry(true)))
+    : new LocalGitRefStore(emptyRegistry(false)),
   location: LOCATION,
   nowMs: manualClock().nowMs,
 }));
 
 describe("local Git registry", () => {
+  test("reports no protection even where receive.* is set, because a local writer bypasses it", async () => {
+    const dir = emptyRegistry(true);
+    expect(await new LocalGitRefStore(dir).protection(BRANCH)).toEqual({
+      nonFastForwardBlocked: false,
+      deletionBlocked: false,
+    });
+    expect(await service(new LocalGitRefStore(dir)).verify(REPO)).toMatchObject(
+      refused("registry-unprotected"),
+    );
+  });
+
   test("a replacement object cannot stand in for the protected head", async () => {
     const { dir, head, root } = await managedRegistry();
     // A parentless commit with the tree from before the record existed.
@@ -115,23 +144,23 @@ describe("local Git registry", () => {
       "forged",
     ]);
     git(["--git-dir", dir, "replace", head, forged]);
-    expect(await service(new LocalGitRefStore(dir)).verify(REPO)).toMatchObject(
-      { mode: "managed", pinnedInstanceId: "hub-a" },
-    );
+    expect(
+      await service(protectedStore(new LocalGitRefStore(dir))).verify(REPO),
+    ).toMatchObject({ mode: "managed", pinnedInstanceId: "hub-a" });
   });
 
   test("a shallow registry cannot prove its history", async () => {
     const { dir, head } = await managedRegistry();
     writeFileSync(join(dir, "shallow"), `${head}\n`);
-    expect(await service(new LocalGitRefStore(dir)).verify(REPO)).toMatchObject(
-      refused("shallow"),
-    );
+    expect(
+      await service(protectedStore(new LocalGitRefStore(dir))).verify(REPO),
+    ).toMatchObject(refused("shallow"));
   });
 
   test("a location branch in revision syntax is refused, never read as an older commit", async () => {
     const { dir } = await managedRegistry();
     expect(
-      await service(new LocalGitRefStore(dir), manualClock(), {
+      await service(protectedStore(new LocalGitRefStore(dir)), manualClock(), {
         ...LOCATION,
         branch: `${BRANCH}~1`,
       }).verify(REPO),
@@ -331,6 +360,15 @@ describe("local Git registry", () => {
     expect(performance.now() - started).toBeLessThan(5_000);
   });
 
+  test("a call's stop ends it and a pre-aborted call sends nothing", async () => {
+    const dir = await startedRegistry();
+    const stop = new AbortController();
+    stop.abort();
+    await expect(
+      new LocalGitRefStore(dir).readRef(BRANCH, { signal: stop.signal }),
+    ).rejects.toBeInstanceOf(TransientRegistryError);
+  });
+
   test("a git command that never ends is stopped and fails as an outage", async () => {
     const dir = await startedRegistry();
     rmSync(join(dir, "config"));
@@ -345,16 +383,17 @@ describe("local Git registry", () => {
   test("signed checkpoints verify, accept changes, refuse forgeries, and detect rewrites in a real bare Git repo", async () => {
     const dir = await startedRegistry();
     const store = new LocalGitRefStore(dir);
+    const exposed = protectedStore(store);
     const clock = manualClock(START_MS);
     const trusted = await generateCheckpointKeyPair("owner-k1");
     const bindings = createSourceBindings({
-      store,
+      store: exposed,
       location: LOCATION,
       nowMs: clock.nowMs,
       checkpointKeys: [trusted.publicKey],
     });
     const earlyReader = createSourceBindings({
-      store,
+      store: exposed,
       location: LOCATION,
       nowMs: clock.nowMs,
       checkpointKeys: [trusted.publicKey],
@@ -418,14 +457,14 @@ describe("local Git registry", () => {
     });
 
     // A fresh reader without the trusted key refuses the checkpointed registry.
-    expect(await service(store, clock).verify(REPO)).toMatchObject(
+    expect(await service(exposed, clock).verify(REPO)).toMatchObject(
       refused("checkpoint-untrusted"),
     );
 
     // A forged/untrusted-key checkpoint appended to the bare branch is refused by a reader trusting only trusted.publicKey.
     const rogue = await generateCheckpointKeyPair("rogue-k1");
     const rogueWriter = createSourceBindings({
-      store,
+      store: exposed,
       location: LOCATION,
       nowMs: clock.nowMs,
       checkpointKeys: [trusted.publicKey, rogue.publicKey],
@@ -448,7 +487,7 @@ describe("local Git registry", () => {
     });
     git(["--git-dir", dir, "update-ref", `refs/heads/${BRANCH}`, cleanAlt]);
     const altBuilder = createSourceBindings({
-      store,
+      store: exposed,
       location: LOCATION,
       nowMs: clock.nowMs,
       checkpointKeys: [trusted.publicKey],

@@ -11,7 +11,12 @@ import {
 import { driveTs } from "./paths.ts";
 import { runDriveState } from "../state/client.ts";
 
-import { armCommand, passBotsOnly, readDriveState } from "./rearm.ts";
+import {
+  armCommand,
+  passBotsOnly,
+  readDriveState,
+  rearmPass,
+} from "./rearm.ts";
 
 import { runConvergencePhase } from "./convergence.ts";
 
@@ -96,8 +101,9 @@ async function stopHitlParked(
     "  verified repository writer. Once every one is answered, re-arm: the re-arm unparks",
   );
   console.error("  them and hands the answers to the first round:");
+  const rearm = rearmPass(context);
   console.error(
-    `    ${armCommand(driveTs, context.pr, passBotsOnly(context.agent), "", context.agent)}`,
+    `    ${armCommand(driveTs, context.pr, passBotsOnly(rearm.agent), "", rearm.agent, rearm)}`,
   );
   // A park is a finished drive too, and the one whose cost a human is
   // about to weigh by hand — so it gets the same economy block the

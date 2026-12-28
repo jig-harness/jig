@@ -35,6 +35,7 @@ export const PUSH_EVENT_KINDS = [
   "followup-failed",
   "publication-waiting",
   "token-renewal",
+  "reviewer-silent",
 ] as const;
 export type PushEventKind = (typeof PUSH_EVENT_KINDS)[number];
 

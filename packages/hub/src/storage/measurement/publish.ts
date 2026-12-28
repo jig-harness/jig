@@ -11,6 +11,7 @@ import {
   boundaryOf,
   UNKNOWN_KEY,
 } from "./boundary.ts";
+import { dayInPages, forgetDay, reopenDay } from "./day-pages.ts";
 import { isPurged } from "./erased.ts";
 import {
   countedAt,
@@ -26,11 +27,14 @@ import {
   monthOf,
   type Resolution,
 } from "./periods.ts";
+import { relativesOf } from "./samples.ts";
 import { EMPTY, encodeStats, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
   definitionOf,
   monthTotals,
+  type Move,
+  movedTotals,
   storedDays,
   storedTotals,
   type Total,
@@ -75,6 +79,9 @@ export interface Change {
   readonly atMs: number;
   /** The canonical list of the repositories it tells something about. */
   readonly boundary: string;
+  /** The fact as it counted before and as it counts now, where both are known.
+   * Without it the whole day is worked out again. */
+  readonly move?: Move;
 }
 
 export const changeOf = (
@@ -179,13 +186,19 @@ function settleDay(
   startMs: number,
   nowMs: number,
   concern?: Concern,
+  totals: ReadonlyMap<string, Total> = dayTotals(
+    tx,
+    partition,
+    startMs,
+    concern?.kinds,
+  ),
 ) {
   const trimmed = trimmedOf(tx, partition, startMs);
   const isOld = startMs < horizons(nowMs).evidenceMs;
   reconcile(
     tx,
     { partition, resolution: "day", startMs },
-    dayTotals(tx, partition, startMs),
+    totals,
     ({ kind, boundary, stats }, before) => {
       if (isPurged(tx, boundaryOf(boundary), startMs)) return "withdrawn";
       // Evidence of an old day may be gone, so fewer figures are not trusted.
@@ -199,6 +212,26 @@ function settleDay(
     nowMs,
     concern,
   );
+}
+
+/** Late work proof changes only merge figures. The merge rows have already
+ * been counted, so reconciling them need not read checks or other evidence. */
+export function settleMergeDay(
+  tx: Queries,
+  partition: string,
+  day: number,
+  nowMs: number,
+  totals: ReadonlyMap<string, Total>,
+  boundaries: readonly string[],
+) {
+  const concern: Concern = {
+    kinds: new Set(["merge"]),
+    boundaries: new Set(boundaries),
+  };
+  settleDay(tx, partition, day, nowMs, concern, totals);
+  const month = monthOf(day);
+  if (month < progressOf(tx, partition).monthMs)
+    settleMonth(tx, partition, month, nowMs, concern);
 }
 
 export function settleMonth(
@@ -223,8 +256,26 @@ export function settleMonth(
   );
 }
 
+/** The totals of a stored day after these changes, without reading its other
+ * facts. An old day may have lost some, which only reading them shows. */
+function totalsAfter(
+  tx: Queries,
+  partition: string,
+  day: number,
+  kinds: ReadonlySet<MeasuredKind>,
+  changes: readonly Change[],
+  nowMs: number,
+) {
+  if (day < horizons(nowMs).evidenceMs) return undefined;
+  const moves = changes.flatMap(({ move }) => (move ? [move] : []));
+  return moves.length === changes.length
+    ? movedTotals(tx, partition, day, kinds, moves)
+    : undefined;
+}
+
 /** Evidence of these kinds changed in these places. Bring every stored period it
- * is counted in up to date. A day that is not stored yet needs nothing. */
+ * is counted in up to date. A day that is not stored yet only counts them when it
+ * is, so a day that is being counted reads these places again. */
 export function evidenceChanged(
   tx: Queries,
   partition: string,
@@ -234,16 +285,30 @@ export function evidenceChanged(
 ) {
   const { dayMs, monthMs } = progressOf(tx, partition);
   const { dailyMs } = horizons(nowMs);
+  // Another claim of the same charge can stand from now on, and no change names it.
+  const movesOthers = kinds.includes("claim");
+  for (const { atMs } of changes) reopenDay(tx, partition, atMs, movesOthers);
   const days = Map.groupBy(changes, ({ atMs }) => dayOf(atMs));
   const months = new Map<number, Concern>();
+  const concerned = new Set(kinds);
+  // Settling writes totals and no evidence, so all the days can share it.
+  const relatives = relativesOf(tx);
   for (const [day, changed] of days) {
     if (day >= dayMs || day < dailyMs) continue;
     const boundaries = new Set(changed.map(({ boundary }) => boundary));
-    settleDay(tx, partition, day, nowMs, { kinds: new Set(kinds), boundaries });
+    settleDay(
+      tx,
+      partition,
+      day,
+      nowMs,
+      { kinds: concerned, boundaries },
+      totalsAfter(tx, partition, day, concerned, changed, nowMs) ??
+        dayTotals(tx, partition, day, concerned, relatives),
+    );
     const month = monthOf(day);
     const held = months.get(month)?.boundaries ?? [];
     months.set(month, {
-      kinds: new Set(kinds),
+      kinds: concerned,
       boundaries: new Set([...held, ...boundaries]),
     });
   }
@@ -269,18 +334,33 @@ export function nextCounted(
 }
 
 /** Store the totals of the next finished day. Days without evidence are passed
- * over, and an empty day stays without totals. */
-export function publishNextDay(tx: Queries, partition: string, nowMs: number) {
+ * over, and an empty day stays without totals. A decision counts one page of
+ * the day and answers true while pages are left. The last one stores all totals
+ * together with the progress, so no reader and no restart sees half a day. */
+export function publishNextDay(
+  tx: Queries,
+  partition: string,
+  nowMs: number,
+): boolean {
   const through = progressOf(tx, partition);
   const today = dayOf(nowMs);
-  if (through.dayMs >= today) return;
+  if (through.dayMs >= today) {
+    forgetDay(tx, partition);
+    return false;
+  }
   const from = Math.max(through.dayMs, horizons(nowMs).dailyMs);
+  // Asked before every page: evidence can still arrive for an earlier day.
   const day = Math.min(dayOf(nextCounted(tx, partition, from) ?? today), today);
-  if (day < today) settleDay(tx, partition, day, nowMs);
+  if (day < today) {
+    const totals = dayInPages(tx, partition, day);
+    if (!totals) return true;
+    settleDay(tx, partition, day, nowMs, undefined, totals);
+  }
   saveProgress(tx, partition, {
     ...through,
     dayMs: Math.min(day + DAY_MS, today),
   });
+  return false;
 }
 
 /** Store the totals of the next month whose days are all stored. */

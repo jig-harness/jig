@@ -51,7 +51,6 @@ import { now } from "../time.ts";
 import { TOOL_IDS, TOOLS, type ToolId } from "../tools.ts";
 import {
   type Admission,
-  LAUNCH_PROOF,
   type Proof,
   provenTargets,
   type VerifierMemory,
@@ -64,7 +63,8 @@ import {
   githubToken,
   machineTransport,
 } from "./github.ts";
-import { operatorRegistries } from "./registries.ts";
+import { LAUNCH_PROOF } from "./launch-proof.ts";
+import { operatorStatement } from "./registries.ts";
 import { runTargets } from "./run-targets.ts";
 import { WORKFLOW_NAMES, type WorkflowName, WORKFLOWS } from "./workflows.ts";
 
@@ -159,7 +159,7 @@ function toolOf(
     : (programProblem(tool.program, tool.id) ?? ok(tool));
 }
 
-/** What the proof reads with: the operator's registries and the person's own credential, for the public API only. */
+/** What the proof reads with: what the operator says of the registries and the person's own credential, for the public API only. */
 export function admissionFor(
   { record }: Installed,
   place: Place,
@@ -172,13 +172,14 @@ export function admissionFor(
       "authority-unverified",
       `the installation record does not name ${GITHUB_API} for ${GITHUB}, the one address a credential may go to`,
     );
-  const registries = operatorRegistries(place);
-  if (!registries.ok) return registries;
+  const stated = operatorStatement(place);
+  if (!stated.ok) return stated;
   const read = githubToken(record.programs, place.caller.cwd, env);
   return "token" in read
     ? ok({
-        github: githubAs(read.token, machineTransport(), signal),
-        registries: registries.value,
+        github: githubAs(read.token, machineTransport(read.token, env), signal),
+        stated: stated.value,
+        env,
       })
     : refuse(
         "authority-unverified",
@@ -231,7 +232,7 @@ async function targetsProblem(
   if (!Bun.deepEquals(again.value, proof.value))
     return refuse(
       "authority-unverified",
-      "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner or a fork's parent); start it again",
+      "what GitHub shows of the repositories this run writes to changed while it was being proven (an ID, an owner, a fork's parent or a pull request's head); start it again",
     );
   // The second proof took its time as well.
   const last = seen();

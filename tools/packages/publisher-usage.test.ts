@@ -193,3 +193,34 @@ test("a Hub that does not know the newer parts of a report gets it without them"
   expect(known[2]).toContain("tokenBreakdown");
   expect(known[2]).not.toContain("turns");
 });
+
+test("a Hub that does not know the checks found outside the change gets a repair proposal without them", async () => {
+  const sent: Payload[] = [];
+  const toHub = hubResults(
+    {
+      signed: async (_path: string, { payload }: { payload: Payload }) => {
+        sent.push(payload);
+        if ("unrelatedChecks" in payload)
+          throw new HubRefusal("invalid-request", "Unknown property");
+        return {};
+      },
+    } as unknown as HubClient,
+    () => ({}) as HostSigner,
+  );
+  const report = {
+    ...measuredResult(
+      {
+        workId: WORK,
+        attempt: 1,
+        leaseId: LEASE,
+        evidenceRevision: 1,
+      } as Grant,
+      MEASURED,
+    ),
+    unrelatedChecks: [],
+  } as unknown as Payload;
+  await toHub(report);
+  expect(sent).toHaveLength(2);
+  expect(sent[1]).not.toHaveProperty("unrelatedChecks");
+  expect(sent[1]?.usage).toEqual(report.usage);
+});

@@ -5,7 +5,7 @@ to update the same record. An engineer wants to know what improved,
 what remains difficult to change and whether the race recurs in use.
 A passing build alone answers none of those questions.
 
-This study for [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This study for [the hub](control-plane.md) (retired plan item 49)
 proposes an independent assessment of the engineering solution at a
 specific revision. Preserve it as a judgment made with the evidence
 available then. Measure what happened afterwards separately. A team

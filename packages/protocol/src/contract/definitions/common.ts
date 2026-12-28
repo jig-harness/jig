@@ -3,6 +3,7 @@
 import { Type } from "typebox";
 import { type ContractDocument, OneOf, OpaqueMap } from "../portable.ts";
 import { accountBudgetDefinitions } from "./account-budgets.ts";
+import { commonDecision } from "./common-decision.ts";
 import { commonMerge } from "./common-merge.ts";
 
 export const common: ContractDocument = {
@@ -11,6 +12,21 @@ export const common: ContractDocument = {
   title: "Hosted Hub Protocol Common Definitions",
   definitions: {
     ...accountBudgetDefinitions,
+    postgresMajor: Type.Integer({ minimum: 10, maximum: 99 }),
+    testPostgres: Type.Object(
+      {
+        major: Type.Ref("#/$defs/postgresMajor"),
+        urlEnv: Type.Array(
+          Type.String({
+            maxLength: 64,
+            pattern: "^(?:[A-Z][A-Z0-9_]*_)?(?:DATABASE_URL|DB_URL)$",
+          }),
+          { minItems: 1, maxItems: 8, uniqueItems: true },
+        ),
+      },
+      { additionalProperties: false },
+    ),
+    ...commonDecision,
     publicationPreview: Type.Object(
       {
         digest: Type.Ref("#/$defs/sha256Digest"),
@@ -324,6 +340,12 @@ export const common: ContractDocument = {
         author: Type.String({ minLength: 1, maxLength: 128 }),
         body: Type.String({ minLength: 1, maxLength: 8192 }),
         createdAtMs: Type.Ref("#/$defs/epochMs"),
+        authorTrust: Type.Optional(
+          Type.Enum(["writer", "app", "outside", "unknown"], {
+            type: "string",
+          }),
+        ),
+        clipped: Type.Optional(Type.Literal(true)),
       },
       { additionalProperties: false },
     ),
@@ -400,6 +422,9 @@ export const common: ContractDocument = {
       ],
       { type: "string" },
     ),
+    weightedLane: Type.Enum(["core", "tactical", "peripheral", "bug-other"], {
+      type: "string",
+    }),
     mergeReadiness: Type.Enum(["ready", "checking", "blocked"], {
       type: "string",
     }),

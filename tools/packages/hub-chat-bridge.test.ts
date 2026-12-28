@@ -20,7 +20,8 @@ import {
 } from "../../packages/hub/src/core/viewer/ports.ts";
 import { createWorkRequests } from "../../packages/hub/src/core/viewer/work-requests.ts";
 import { initial } from "../design/hub-storage-recovery-fixture.ts";
-import { openFixture } from "./hub-viewer-fixture.ts";
+import { openFixture, send } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 const now = 1_800_000_000_000;
 const team = "T0123456789";
@@ -37,6 +38,7 @@ const onWork = (kind: "work.retry" | "work.release") => ({
   workId: "work-7",
   expectedEvidenceRevision: 42,
 });
+const retry = { ...onWork("work.retry"), attempt: 1 } as const;
 const hold = {
   ...onWork("work.retry"),
   kind: "work.hold",
@@ -47,7 +49,7 @@ async function openBridge() {
   const fx = await openFixture();
   // Each principal's live grant, read again for every press.
   const grants = new Map<string, LiveViewerGrant>();
-  const links = createSqliteChatLinkStore(fx.db);
+  const links = createSqliteChatLinkStore(fx.hub());
   for (const name of ["alice", "bob"]) {
     grants.set(name, {
       principalId: name,
@@ -72,6 +74,7 @@ async function openBridge() {
     );
     expect(linked.ok).toBe(true);
   }
+  const journal = createSqliteInteractionJournal(fx.hub());
   /** Runs between the bridge's own grant check and the Hub's decision. */
   let beforeDecision: () => void = () => undefined;
   const bridge = createSlackActionBridge({
@@ -85,7 +88,7 @@ async function openBridge() {
     clock: createScriptedClock({ wallMs: now }),
     linkStore: links,
     membershipVerifier: FULL_MEMBER,
-    journal: createSqliteInteractionJournal(fx.db),
+    journal,
     directory: {
       resolveGrant({ principalId }) {
         const grant = grants.get(principalId);
@@ -140,11 +143,25 @@ async function openBridge() {
   return {
     fx,
     grants,
+    links,
+    journal,
+    bridge,
     press,
     onDecision(run: () => void) {
       beforeDecision = run;
     },
   };
+}
+
+function workRequestLogCount(
+  entries: readonly { readonly payload: Uint8Array }[],
+): number {
+  return entries.filter((entry) => {
+    const changes = JSON.parse(new TextDecoder().decode(entry.payload)) as {
+      table_name: string;
+    }[];
+    return changes.some((c) => c.table_name === "control_request");
+  }).length;
 }
 
 test("presses are decisions of the recovered coordinator, once each, under the person who pressed", async () => {
@@ -164,10 +181,10 @@ test("presses are decisions of the recovered coordinator, once each, under the p
     expect(new Set([...together, again].map(({ reply }) => reply)).size).toBe(
       1,
     );
-    expect(fx.entries).toHaveLength(1);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
     expect((await press("bob", "trigger-1", hold)).code).toBe("key-reused");
     expect((await press("bob", "trigger-2", stop)).code).toBe("recorded");
-    expect(fx.entries).toHaveLength(2);
+    expect(workRequestLogCount(fx.entries)).toBe(2);
 
     const pressed = () =>
       fx.db
@@ -191,9 +208,59 @@ test("presses are decisions of the recovered coordinator, once each, under the p
     ];
     expect(pressed()).toEqual(who);
     expect(keys()).toEqual(through);
+    const holdRow = fx.db
+      .query<{ request_id: string; arguments: string }, []>(
+        "SELECT request_id,arguments FROM control_request WHERE action='hold'",
+      )
+      .get();
+    expect(holdRow).not.toBeNull();
+    const expectedAttribution = {
+      via: "chat",
+      bridgeIdentity: "jig-chat-bridge",
+      workspaceId: team,
+      enterpriseId: null,
+      chatUserId: "U_alice",
+      forgeLogin: "alice",
+      principalId: "alice",
+      interactionId: "trigger-1",
+    } as const;
+    expect(JSON.parse(holdRow?.arguments ?? "{}").attribution).toEqual(
+      expectedAttribution,
+    );
+    const loggedAttributions = fx.entries.flatMap((entry) => {
+      const changes = JSON.parse(new TextDecoder().decode(entry.payload)) as {
+        table_name: string;
+        after_row: string | null;
+      }[];
+      return changes.flatMap((change) => {
+        if (
+          change.table_name !== "control_request" ||
+          change.after_row === null
+        )
+          return [];
+        const cells = JSON.parse(change.after_row) as unknown[];
+        const args = JSON.parse(String(cells[6] ?? "{}")) as {
+          attribution?: unknown;
+        };
+        return args.attribution === undefined ? [] : [args.attribution];
+      });
+    });
+    expect(loggedAttributions).toContainEqual(expectedAttribution);
+    expect(fx.hub().findViewerRequest(holdRow?.request_id ?? "")).toMatchObject(
+      {
+        ok: true,
+        value: { attribution: expectedAttribution },
+      },
+    );
     await fx.reopen();
     expect(pressed()).toEqual(who);
     expect(keys()).toEqual(through);
+    expect(fx.hub().findViewerRequest(holdRow?.request_id ?? "")).toMatchObject(
+      {
+        ok: true,
+        value: { attribution: expectedAttribution },
+      },
+    );
   } finally {
     fx.close();
   }
@@ -224,12 +291,197 @@ test("a press gets the refusals of a viewer command and the same limits on its e
     expect(
       await press("alice", "elsewhere", { ...stop, workId: "work-order" }),
     ).toMatchObject({ code: "not-found" });
-    expect(fx.entries).toHaveLength(3);
-    const released = await press("alice", "free", onWork("work.release"));
+    expect(workRequestLogCount(fx.entries)).toBe(3);
+    // A press that names no hold lifts none, and its reply lists them.
+    const listed = await press("alice", "several", onWork("work.release"));
+    expect(listed.code).toBe("work-stopped");
+    expect(listed.reply).toContain("3 holds or stops are in force");
+    const names = [
+      ...listed.reply.matchAll(
+        /• (hold:[0-9a-f]{12}) is a (hold|stop) by a person, since 2027-01-15T08:00Z/g,
+      ),
+    ].map(([, name]) => name as string);
+    expect(names).toHaveLength(3);
+    expect(listed.reply).toContain(
+      "/jig release sample/widgets work-7 42 &lt;name&gt;",
+    );
+    // A redelivery of the same press lists them again and lifts nothing.
+    expect(await press("alice", "several", onWork("work.release"))).toEqual(
+      listed,
+    );
+    const holds = fx.db
+      .query<{ holdId: string }, []>(
+        "SELECT request_id AS holdId FROM control_request WHERE action IN ('hold','stop')",
+      )
+      .all();
+    for (const { holdId } of holds.slice(1))
+      expect(
+        (
+          await send(fx.handler(), "release", {
+            workId: "work-7",
+            expectedEvidenceRevision: 42,
+            idempotencyKey: holdId,
+            holdId: holdNamed(holdId),
+          })
+        ).status,
+      ).toBe(200);
+    // Also the last one is lifted by its name alone.
+    const last = await press("alice", "last", onWork("work.release"));
+    expect(last.reply).toContain("1 hold or stop is in force");
+    const [name = ""] = names.filter((one) => last.reply.includes(one));
+    const release = { ...onWork("work.release"), holdId: name };
+    const released = await press("alice", "free", release);
     expect(released.reply).toContain("may not start at once");
-    const retried = await press("alice", "again", onWork("work.retry"));
+    // Slack delivers the press again after the hold is gone.
+    expect(await press("alice", "free", release)).toEqual(released);
+    expect(await press("alice", "gone", release)).toMatchObject({
+      code: "stale-revision",
+    });
+    const unnamed = await press("alice", "unnamed", onWork("work.retry"));
+    expect(unnamed).toMatchObject({ code: "invalid-request" });
+    expect(unnamed.reply).toContain(
+      "/jig retry sample/widgets work-7 42 attempt:",
+    );
+    const retried = await press("alice", "again", retry);
     expect(retried.reply).toContain("may not start at once");
-    expect(fx.entries).toHaveLength(5);
+    expect(workRequestLogCount(fx.entries)).toBe(7);
+  } finally {
+    fx.close();
+  }
+});
+
+test("a press takes both rights in the repository, and groups never add them up", async () => {
+  const { fx, grants, press } = await openBridge();
+  try {
+    await press("bob", "placed", hold);
+    const [placed] = fx.db
+      .query<{ id: string }, []>("SELECT request_id AS id FROM control_request")
+      .all();
+    const release = {
+      ...onWork("work.release"),
+      holdId: holdNamed(placed?.id ?? ""),
+    };
+    const grant = grants.get("alice");
+    if (grant === undefined) throw new Error("Missing grant.");
+    const part = (
+      repository: string,
+      capabilities: LiveViewerGrant["capabilities"],
+    ) => ({
+      repositories: [repository],
+      capabilities,
+      fleetScope: "none" as const,
+      visibleHostIds: [],
+      expiresAtMs: grant.expiresAtMs,
+    });
+    const both = ["sample/widgets", "sample/other"];
+    const cases: [string, LiveViewerGrant, string][] = [
+      ["acts", { ...grant, capabilities: ["work.operate"] }, "outside-scope"],
+      [
+        "reads elsewhere",
+        {
+          ...grant,
+          repositories: both,
+          parts: [
+            part("sample/widgets", ["work.operate"]),
+            part("sample/other", ["work.read"]),
+          ],
+        },
+        "not-found",
+      ],
+      [
+        "acts elsewhere",
+        {
+          ...grant,
+          repositories: both,
+          parts: [
+            part("sample/widgets", ["work.read"]),
+            part("sample/other", ["work.operate"]),
+          ],
+        },
+        "not-found",
+      ],
+    ];
+    const told: string[] = [];
+    const expected: string[] = [];
+    for (const [name, changed, code] of cases) {
+      grants.set("alice", changed);
+      for (const action of [retry, hold, release, stop]) {
+        const key = `${name}-${action.kind}`.replace(" ", "-");
+        const real = await press("alice", key, action);
+        const absent = await press("alice", `${key}-absent`, {
+          ...action,
+          workId: "work-order",
+        });
+        told.push(`${key}: ${real.code} ${real.reply === absent.reply}`);
+        expected.push(`${key}: ${code} true`);
+      }
+    }
+    expect(told).toEqual(expected);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
+    // Two groups that give one right each in this repository give both.
+    grants.set("alice", {
+      ...grant,
+      parts: [
+        part("sample/widgets", ["work.read"]),
+        part("sample/widgets", ["work.operate"]),
+      ],
+    });
+    expect((await press("alice", "joined", stop)).code).toBe("recorded");
+  } finally {
+    fx.close();
+  }
+});
+
+test("the repeat of a settled press takes both rights, and says no more than for absent work", async () => {
+  const { fx, grants, press } = await openBridge();
+  try {
+    const grant = grants.get("alice");
+    if (grant === undefined) throw new Error("Missing grant.");
+    const recorded = await press("alice", "recorded", hold);
+    expect(recorded.code).toBe("recorded");
+    // Held work is not tried again, which only a reader of the work is told.
+    const turnedDown = await press("alice", "turned-down", retry);
+    expect(turnedDown.code).toBe("work-stopped");
+    const part = (
+      repository: string,
+      capabilities: LiveViewerGrant["capabilities"],
+    ) => ({
+      repositories: [repository],
+      capabilities,
+      fleetScope: "none" as const,
+      visibleHostIds: [],
+      expiresAtMs: grant.expiresAtMs,
+    });
+    const cases: [string, LiveViewerGrant, string][] = [
+      ["acts", { ...grant, capabilities: ["work.operate"] }, "outside-scope"],
+      [
+        "reads-elsewhere",
+        {
+          ...grant,
+          repositories: ["sample/widgets", "sample/other"],
+          parts: [
+            part("sample/widgets", ["work.operate"]),
+            part("sample/other", ["work.read"]),
+          ],
+        },
+        "not-found",
+      ],
+    ];
+    for (const [name, changed, code] of cases) {
+      grants.set("alice", changed);
+      const absent = await press("alice", `${name}-absent`, {
+        ...hold,
+        workId: "work-order",
+      });
+      expect(absent.code).toBe(code);
+      expect(await press("alice", "recorded", hold)).toEqual(absent);
+      expect(await press("alice", "turned-down", retry)).toEqual(absent);
+    }
+    // The receipt is kept, and comes again with the rights.
+    grants.set("alice", grant);
+    expect(await press("alice", "recorded", hold)).toEqual(recorded);
+    expect(await press("alice", "turned-down", retry)).toEqual(turnedDown);
+    expect(workRequestLogCount(fx.entries)).toBe(1);
   } finally {
     fx.close();
   }
@@ -247,7 +499,77 @@ test("a grant that ends before or during the press records nothing", async () =>
       grants.set("alice", { ...grant, grantRevision: 2 });
     });
     expect((await press("alice", "changed", stop)).code).toBe("grant-stale");
-    expect(fx.entries).toHaveLength(0);
+    expect(workRequestLogCount(fx.entries)).toBe(0);
+  } finally {
+    fx.close();
+  }
+});
+
+test("chat link revocations, erasures, and journal admissions survive backup restore through the recovery log", async () => {
+  const { fx, links, press } = await openBridge();
+  const { join } = await import("node:path");
+  const signal = AbortSignal.timeout(5_000);
+  try {
+    // Take a backup while alice and bob links are active and before any interaction is admitted.
+    const backup = join(fx.dir, "pre-chat-backup.sqlite");
+    fx.db.query("VACUUM INTO ?").run(backup);
+
+    // Record a press, revoke alice's link, and erase bob's link AFTER the backup.
+    const recorded = await press("alice", "trig-before-restore", hold);
+    expect(recorded.code).toBe("recorded");
+    const revoked = await links.revokeLink(
+      {
+        workspaceId: team,
+        enterpriseId: null,
+        chatUserId: "U_alice",
+        revokedAtMs: now + 100,
+      },
+      signal,
+    );
+    expect(revoked).toEqual({ ok: true, value: true });
+    const erased = await links.eraseLink(
+      {
+        workspaceId: team,
+        enterpriseId: null,
+        chatUserId: "U_bob",
+      },
+      signal,
+    );
+    expect(erased).toEqual({ ok: true, value: true });
+
+    // Restore the backup taken before the revocation, erasure, and journal admission.
+    const restoredHub = await fx.reopen("restore", backup);
+
+    // 1. Restored alice link MUST stay revoked (never re-enabled by an older backup).
+    const afterLinks = createSqliteChatLinkStore(restoredHub);
+    const aliceFound = await afterLinks.findLink(
+      { workspaceId: team, enterpriseId: null, chatUserId: "U_alice" },
+      signal,
+    );
+    expect(aliceFound.ok && aliceFound.value?.revokedAtMs).toBe(now + 100);
+
+    // 2. Restored bob link MUST stay erased (deleted + purge marker replayed).
+    const bobFound = await afterLinks.findLink(
+      { workspaceId: team, enterpriseId: null, chatUserId: "U_bob" },
+      signal,
+    );
+    expect(bobFound).toEqual({ ok: true, value: undefined });
+
+    // 3. Restored journal MUST keep the admitted/settled interaction so deduplication is preserved.
+    const afterJournal = createSqliteInteractionJournal(restoredHub);
+    const tampered = await afterJournal.admit(
+      {
+        workspaceId: team,
+        interactionId: "trig-before-restore",
+        payloadDigest: "different-digest-after-restore",
+        nowMs: now + 200,
+      },
+      signal,
+    );
+    expect(tampered).toEqual({
+      ok: true,
+      value: { kind: "payload-mismatch" },
+    });
   } finally {
     fx.close();
   }

@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   eventually,
   hasUserManager,
@@ -17,13 +18,17 @@ import {
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
 import { attemptOnHub, isolated, launch } from "./hub-effects-fixture.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 const SLOW = 60_000;
 
 /** One claimed attempt whose launch runs in a service of this test's own. */
 async function launchedInService(effect: object, outside?: string) {
   const on = await attemptOnHub({ realTime: true });
-  const unit = `jig-effects-test-${crypto.randomUUID()}`;
+  const unit = `jig-effects-test-${crypto.randomUUID()}.service`;
   const at = (name: string) => join(on.directory, name);
   const control = (...args: string[]) =>
     Bun.spawnSync(["systemctl", "--user", ...args]);
@@ -38,28 +43,51 @@ async function launchedInService(effect: object, outside?: string) {
       : [];
   const nth = <T>(key: string, index: number) =>
     eventually(`${key} ${index}`, () => told<T>(key)[index]);
-  const started = Bun.spawnSync([
-    "systemd-run",
-    "--user",
-    "--quiet",
-    `--unit=${unit}`,
-    ...[
-      ...unitProperties().filter((each) => !each.startsWith("RestartSec=")),
-      "RestartSec=100ms",
-      `StandardError=append:${at("errors")}`,
-    ].flatMap((property) => ["-p", property]),
-    process.execPath,
-    "--no-env-file",
-    join(import.meta.dir, "hub-effects-unit.ts"),
-    on.directory,
-    JSON.stringify(on.lease),
-    JSON.stringify(effect),
-    ...(outside ? [outside] : []),
-  ]);
-  expect(String(started.stderr)).toBe("");
-  const worker = await nth<number>("worker", 0);
-  const reservation = await nth<string>("reservation", 0);
-  await nth("run", 0);
+  const program = join(import.meta.dir, "hub-effects-unit.ts");
+  let owner: Disposable | undefined;
+  let worker: number;
+  let reservation: string;
+  try {
+    owner = startGuardedUnit(
+      unit,
+      { directory: on.directory, program },
+      (dependencies) => {
+        const started = Bun.spawnSync([
+          "systemd-run",
+          "--user",
+          "--quiet",
+          "--collect",
+          `--unit=${unit}`,
+          ...[
+            ...unitProperties().filter(
+              (each) => !each.startsWith("RestartSec="),
+            ),
+            ...dependencies,
+            ...fixtureUnitLimits,
+            "RestartSec=100ms",
+            `StandardError=append:${at("errors")}`,
+          ].flatMap((property) => ["-p", property]),
+          process.execPath,
+          "--no-env-file",
+          program,
+          on.directory,
+          JSON.stringify(on.lease),
+          JSON.stringify(effect),
+          ...(outside ? [outside] : []),
+        ]);
+        expectSpawnExit(started, 0, "systemd-run");
+        expect(String(started.stderr)).toBe("");
+      },
+    );
+    worker = await nth<number>("worker", 0);
+    reservation = await nth<string>("reservation", 0);
+    await nth("run", 0);
+  } catch (error) {
+    owner?.[Symbol.dispose]();
+    await on[Symbol.asyncDispose]();
+    throw error;
+  }
+
   return {
     on,
     at,
@@ -82,6 +110,7 @@ async function launchedInService(effect: object, outside?: string) {
       return { found, held };
     },
     async [Symbol.asyncDispose]() {
+      owner[Symbol.dispose]();
       control("stop", unit);
       control("reset-failed", unit);
       for (const pid of [worker, ...told<number>("beside")])

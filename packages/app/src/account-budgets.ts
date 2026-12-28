@@ -3,63 +3,92 @@ import type {
   AccountBudgetWindow,
   ViewerHealthSummary,
 } from "@jig/protocol/contract";
+import {
+  budgetBalance,
+  budgetCalendar,
+  budgetLegend,
+  budgetRunway,
+  calendarTicks,
+} from "./account-budget-charts.ts";
+import {
+  type AccountPace,
+  accountPace,
+  type BudgetGap,
+  budgetGaps,
+  currentReading,
+  leadingWindow,
+  WEEK_MS,
+  windowDuration,
+} from "./account-pace.ts";
 import { h, paint } from "./dom.ts";
 import { age } from "./health-model.ts";
+import {
+  accountName,
+  type AccountProviders,
+  accountProviders,
+  providerMark,
+  providerName,
+} from "./provider-mark.ts";
 import { utcText } from "./wall-time.ts";
 
-const STALE_MS = 5 * 60_000;
 const MAX_DATE_MS = 8_640_000_000_000_000;
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "always" });
 const dateTime = new Intl.DateTimeFormat(undefined, {
   dateStyle: "medium",
   timeStyle: "short",
+  timeZone: "UTC",
 });
-const providers: Record<AccountBudget["provider"], string> = {
-  anthropic: "Anthropic",
-  openai: "OpenAI",
-  google: "Google",
-  openscale: "OpenScale",
-  melious: "Melious",
-  opencode: "OpenCode",
-  other: "Other provider",
-};
 
-/** Why there is no figure: a few words for the row, a sentence for the detail. */
 const unread = new Map<string, readonly [short: string, long: string]>([
   [
     "no-limit-published",
-    ["No limit to show", "The provider does not say how much is used."],
+    ["No limit to show", "The provider does not publish usage figures."],
   ],
   [
     "not-permitted",
     [
-      "Can’t be read",
-      "This sign-in may start work but not read its usage. An administrator has to give the host a full sign-in to this account.",
+      "Usage unavailable",
+      "Work can go on. Ask the machine administrator to configure a full sign-in for usage readings.",
     ],
   ],
+  ["read-failed", ["Usage unavailable", "Jig will try to read usage again."]],
   [
-    "sign-in-ended",
-    ["Sign in again", "The sign-in has ended. Sign in again on the host."],
+    "not-read-yet",
+    ["Not read yet", "Jig has yet to read usage for this account."],
   ],
   [
-    "read-failed",
+    "access-expired",
     [
-      "No answer",
-      "The provider gave no figure the last time. The host asks again by itself.",
+      "Usage out of date",
+      "Work can go on. Start Claude Code using the full sign-in configured for usage on this machine. Jig reads usage again after Claude Code renews that session.",
     ],
   ],
-  ["not-read-yet", ["Not read yet", "The host has not read this account yet."]],
 ]);
 
+const signInInstructions: Partial<Record<AccountBudget["provider"], string>> = {
+  anthropic:
+    "On the machine, open Claude Code with the profile configured for this account and run /login. If Jig uses a setup token to start work, run claude setup-token and replace that token in the configured sign-in.",
+  openai:
+    "On the machine, run codex login with CODEX_HOME set to the directory configured for this account.",
+  google:
+    "On the machine, run agy login with HOME set to the Antigravity profile configured for this account.",
+};
+
 function whyUnread({ provider, noReading = "" }: AccountBudget) {
+  if (noReading === "sign-in-ended")
+    return [
+      "Sign in again",
+      signInInstructions[provider] ??
+        "On the machine, renew the sign-in configured for this account.",
+    ] as const;
   if (provider === "openscale" && noReading === "no-limit-published")
     return [
       "No limit to show",
-      "A flat plan: it has no usage limit. It only limits how many agents run at once.",
+      "This flat plan limits how many agents can run at once.",
     ] as const;
   return (
     unread.get(noReading) ??
-    (["Not reported", "The host did not say why there is no figure."] as const)
+    (["Not reported", "Usage figures are unavailable."] as const)
   );
 }
 
@@ -72,130 +101,503 @@ function timeUntil(atMs: number, now: number): string {
     : relative.format(Math.ceil(hours / 24), "day");
 }
 
-function resetTime(atMs: number | null, now: number) {
+const calendarDate = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "short",
+  timeZone: "UTC",
+});
+const dayWord = new Intl.DateTimeFormat(undefined, {
+  weekday: "short",
+  timeZone: "UTC",
+});
+const clockTime = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+});
+
+function moment(at: number, now: number): string {
+  if (at - now > WEEK_MS) return dateTime.format(at);
+  const day =
+    calendarDate.format(at) === calendarDate.format(now)
+      ? "today"
+      : dayWord.format(at);
+  return `${day} ${clockTime.format(at)}`;
+}
+
+function resetTime(atMs: number | null, now: number, verb = "Resets") {
   if (atMs === null || atMs > MAX_DATE_MS)
     return h("span", "muted", "Reset unknown");
-  const due = atMs <= now;
-  const label = due ? "Reset due" : timeUntil(atMs, now);
+  const label = atMs <= now ? "Reset passed" : `${verb} ${moment(atMs, now)}`;
+  const full =
+    atMs <= now
+      ? `Reset was due ${dateTime.format(atMs)} UTC`
+      : `${verb} ${dateTime.format(atMs)} UTC`;
   const time = h("time", "budget-reset", label);
   time.dateTime = utcText(atMs);
-  time.title = dateTime.format(atMs);
-  time.setAttribute("aria-label", due ? label : `Resets ${label}`);
+  time.title = full;
+  time.setAttribute("aria-label", full);
   return time;
 }
 
-function used(window: AccountBudgetWindow | undefined): number {
-  return window?.usedPercent ?? -1;
+const groups = {
+  gemini: "Gemini models",
+  "claude-gpt": "Claude and GPT models",
+};
+type Group = keyof typeof groups | undefined;
+type Ticks = ReturnType<typeof calendarTicks>;
+
+const isLimited = ({ limitUntilMs, noReading }: AccountBudget, now: number) =>
+  noReading !== "sign-in-ended" &&
+  limitUntilMs !== null &&
+  limitUntilMs > now &&
+  limitUntilMs <= MAX_DATE_MS;
+
+function windowLabel(window: AccountBudgetWindow) {
+  const length = windowDuration(window);
+  if (length === WEEK_MS) return "Weekly limit";
+  if (length === 18_000_000) return "Five-hour limit";
+  if (length && length % 86_400_000 === 0)
+    return `${length / 86_400_000}-day limit`;
+  if (window.name === "monthly") return "Monthly limit";
+  return window.name === "weekly" ? "Long limit" : "Short limit";
 }
 
-function fullest({ windows }: AccountBudget) {
-  return windows.toSorted((a, b) => used(b) - used(a))[0];
+function figure(pace: AccountPace, stale: boolean) {
+  if (pace.left === null) return "Not reported";
+  const old =
+    stale || (pace.kind === "unavailable" && pace.reason === "reset-passed");
+  return `${old ? "Was " : ""}${Math.round(pace.left)}% left`;
 }
 
-const isLimited = ({ limitUntilMs }: AccountBudget, now: number) =>
-  limitUntilMs !== null && limitUntilMs > now;
-
-/** What the account has left. At its limit, only a share within the reserve
- * explains it, and an old figure is told as past. */
-function remaining(account: AccountBudget, now: number, stale: boolean) {
-  const window = fullest(account);
-  const free = window?.usedPercent == null ? null : 100 - window.usedPercent;
-  if (
-    isLimited(account, now) &&
-    (free === null || stale || free > (window?.reservePercent ?? 0))
-  )
-    return h("span", "budget-usage budget-limit", "Limit reached");
-  if (free === null || window?.usedPercent == null)
-    return h("span", "muted budget-usage", whyUnread(account)[0]);
-  const left = `${Math.round(free)}% left`;
-  if (stale) return h("span", "muted budget-usage", `Was ${left}`);
-  const gauge = h("meter");
-  gauge.min = 0;
-  gauge.max = 100;
-  gauge.value = window.usedPercent;
-  gauge.setAttribute("aria-label", "Share used");
-  return h("span", "budget-usage", gauge, h("span", "", left));
+function durationBeforeReset(ms: number): string {
+  const hours = ms / 3_600_000;
+  if (hours >= 24) {
+    const days = Math.round((hours / 24) * 10) / 10;
+    return `${days} ${days === 1 ? "day" : "days"}`;
+  }
+  if (hours >= 1) {
+    const count = Math.round(hours);
+    return `${count} ${count === 1 ? "hour" : "hours"}`;
+  }
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
 }
 
-function windowDetail(window: AccountBudgetWindow, now: number) {
-  const percent = window.usedPercent;
+const missingForecast = {
+  "new-window": "Too early to forecast",
+  duration: "Window length unavailable",
+  "reset-passed": "Waiting for a fresh reading",
+  "reset-unknown": "Forecast needs a reset time",
+  reading: "No current forecast",
+};
+
+function crossingWords(
+  reaches: number,
+  now: number,
+  reserve: number,
+  onPace: boolean,
+) {
+  if (reaches <= now)
+    return reserve ? "May be at reserve now" : "May be out now";
+  const end = reserve ? "Reaches reserve" : "Runs out";
+  return `${onPace ? "On pace · " : ""}${end} ${moment(reaches, now)}`;
+}
+
+function forecastWords(pace: AccountPace, now: number, compact = false) {
+  if (pace.kind === "reached")
+    return pace.reserve ? "At reserve now" : "Limit reached";
+  if (pace.kind === "unavailable") return missingForecast[pace.reason];
+  const { reaches, reset, reserve, spare, onPace } = pace;
+  if (reaches !== null && reset !== null) {
+    const text = crossingWords(reaches, now, reserve, onPace);
+    return compact
+      ? text
+      : `${text}, ${durationBeforeReset(reset - Math.max(now, reaches))} before reset`;
+  }
+  if (onPace) return "On pace";
+  const left = Math.round(spare);
+  if (!reserve) return `About ${left}% left at reset`;
+  return `About ${left}% above reserve${compact ? "" : " at reset"}`;
+}
+
+function tone(pace: AccountPace | undefined) {
+  if (pace?.kind === "reached") return "budget-risk";
+  if (pace?.kind !== "forecast") return "muted";
+  if (pace.reaches !== null) return "budget-risk";
+  return pace.onPace ? "" : "budget-room";
+}
+
+function windowDetail(pace: AccountPace, now: number, stale: boolean) {
+  const { window, reserve } = pace;
   return h(
     "li",
     "budget-window",
     h(
-      "strong",
-      "",
-      window.name === "weekly" ? "Weekly window" : "Short window",
+      "div",
+      "budget-window-head",
+      h("strong", "", windowLabel(window)),
+      h("span", "", figure(pace, stale)),
     ),
+    budgetBalance(pace, stale),
     h(
-      "span",
-      "",
-      percent === null ? "Not reported" : `${Math.round(percent)}% used`,
+      "div",
+      "budget-window-foot",
+      h("span", tone(pace), forecastWords(pace, now)),
+      resetTime(window.resetsAtMs, now),
     ),
-    window.reservePercent !== null &&
-      h("span", "", `${window.reservePercent}% reserved`),
-    resetTime(window.resetsAtMs, now),
+    reserve > 0 &&
+      h("div", "muted", `Jig keeps ${reserve}% in reserve for other work.`),
   );
 }
 
-function budgetRow(
-  account: AccountBudget,
-  now: number,
-  key: string,
-  open: boolean,
-) {
-  const window = fullest(account);
-  const reset = account.limitUntilMs ?? window?.resetsAtMs ?? null;
-  const hasFigure = window?.usedPercent != null;
-  const stale = account.readAtMs !== null && now - account.readAtMs >= STALE_MS;
-  const detail = h("details", "account-budget");
-  detail.dataset.account = key;
-  detail.open = open;
-  const summary = h(
-    "summary",
+function readingAge(account: AccountBudget, now: number, stale: boolean) {
+  if (account.readAtMs === null) return undefined;
+  if (account.readAtMs > now)
+    return h("p", "", "The reading time is ahead of this clock.");
+  const elapsed = age(account.readAtMs, now);
+  return h(
+    "p",
     "",
-    h("span", "budget-name", account.name),
-    remaining(account, now, stale),
+    stale ? `Usage was last read ${elapsed} ago.` : `Read ${elapsed} ago.`,
+  );
+}
+
+function runwayFor(
+  { lead, heldUntil, gaps }: BudgetRow,
+  now: number,
+  ticks: Ticks,
+) {
+  return budgetRunway(ticks, now, {
+    reset: heldUntil ?? lead?.reset ?? null,
+    gaps,
+    forecast: lead?.kind === "forecast",
+    newWindow:
+      !gaps.length &&
+      lead?.kind === "unavailable" &&
+      lead.reason === "new-window",
+  });
+}
+
+function recoveryTime(gap: BudgetGap, now: number) {
+  return resetTime(
+    gap.ends,
+    now,
+    gap.observedUntil === gap.ends ? "Back" : "Forecast back",
+  );
+}
+
+function outlook(
+  { account, lead, stale, heldUntil, gaps, windows }: BudgetRow,
+  now: number,
+) {
+  const gap = gaps[0];
+  const balance = lead?.left != null ? figure(lead, stale) : "";
+  if (heldUntil !== null)
+    return h(
+      "span",
+      "budget-outlook budget-risk",
+      h("strong", "", balance ? `${balance} · Limit reached` : "Limit reached"),
+      gap ? recoveryTime(gap, now) : resetTime(heldUntil, now, "Back"),
+    );
+  if (account.noReading === "sign-in-ended" || lead?.left == null)
+    return h("span", "budget-outlook muted", whyUnread(account)[0]);
+  return h(
+    "span",
+    "budget-outlook",
+    h(
+      "strong",
+      "",
+      balance,
+      " · ",
+      h("span", tone(lead), forecastWords(lead, now, true)),
+    ),
     h(
       "span",
-      "budget-timing",
-      (hasFigure || reset !== null) && resetTime(reset, now),
-      hasFigure &&
+      "budget-facts",
+      `${windowLabel(lead.window)} · `,
+      gap && gap.ends > (lead.reset ?? Infinity)
+        ? recoveryTime(gap, now)
+        : resetTime(lead.reset, now),
+      windows.some(
+        (window) => window !== lead && window.kind === "unavailable",
+      ) && h("span", "", " · Other window has no forecast"),
+      stale &&
         account.readAtMs !== null &&
-        h("small", "", `${age(account.readAtMs, now)} old`),
+        account.readAtMs <= now &&
+        ` · ${age(account.readAtMs, now)} old`,
     ),
   );
+}
+
+type BudgetRow = {
+  account: AccountBudget;
+  group: Group;
+  key: string;
+  windows: AccountPace[];
+  highestUsage: number;
+  lead: AccountPace | undefined;
+  heldUntil: number | null;
+  gaps: readonly BudgetGap[];
+  stale: boolean;
+};
+
+function budgetRow(
+  row: BudgetRow,
+  now: number,
+  ticks: Ticks,
+  detail = h("details"),
+) {
+  const { account, group, key, windows, heldUntil } = row;
+  const quiet =
+    account.noReading === "no-limit-published" && heldUntil === null;
+  detail.className = `account-budget${quiet ? " budget-quiet" : ""}`;
+  detail.dataset.account = key;
+  const summary = detail.querySelector("summary") ?? h("summary");
   summary.dataset.focus = key;
-  detail.append(
-    summary,
+  const identity = h(
+    "span",
+    "budget-identity",
+    h("span", "budget-name", providerMark(account.provider), account.name),
+    group &&
+      h(
+        "small",
+        "",
+        groups[group],
+        windows.every(({ window }) => window.applies === false) &&
+          " · No work configured",
+      ),
+  );
+  paint(summary, [
+    identity,
+    ...(!quiet ? [runwayFor(row, now, ticks)] : []),
+    outlook(row, now),
+  ]);
+  if (!summary.parentNode) detail.append(summary);
+
+  const explanation = budgetDetails(row, now);
+  const prior = detail.querySelector(".budget-details");
+  if (!prior) detail.append(explanation);
+  else if (prior.outerHTML !== explanation.outerHTML)
+    prior.replaceWith(explanation);
+  return detail;
+}
+
+function budgetDetails(
+  { account, windows, lead, stale, heldUntil, gaps }: BudgetRow,
+  now: number,
+) {
+  const gap = gaps[0];
+  return h(
+    "div",
+    "budget-details",
     h(
       "p",
       "muted",
-      providers[account.provider],
+      providerName(account.provider),
       account.shared ? " · Shared account" : "",
+    ),
+    account.models?.length &&
+      h("p", "", `Models: ${account.models.join(", ")}`),
+    readingAge(account, now, stale),
+    heldUntil !== null &&
+      gap &&
+      h("p", "", "Limit reached. ", recoveryTime(gap, now)),
+    (lead?.left == null || (stale && account.noReading)) &&
+      h("p", "", whyUnread(account)[1]),
+    windows.some((window) => window.kind === "forecast") &&
+      h("p", "muted budget-marker-key", "▲ Time left at an even pace"),
+    windows.length > 0 &&
+      h(
+        "ul",
+        "budget-windows",
+        ...windows.map((entry) => windowDetail(entry, now, stale)),
+      ),
+  );
+}
+
+function accountRows(
+  accounts: readonly AccountBudget[],
+  now: number,
+): BudgetRow[] {
+  const counts = new Map<string, number>();
+  return accounts.flatMap((account) => {
+    const name = `${account.provider}-${account.name}`;
+    const occurrence = (counts.get(name) ?? 0) + 1;
+    counts.set(name, occurrence);
+    const stale =
+      account.noReading === "access-expired" ||
+      account.noReading === "sign-in-ended" ||
+      (account.readAtMs !== null && !currentReading(account.readAtMs, now));
+    const paces = account.windows.map((w) =>
+      accountPace(w, account.readAtMs, now, stale),
+    );
+    const byGroup = Map.groupBy(paces, ({ window }) => window.group);
+    if (!byGroup.size) byGroup.set(undefined, []);
+    const heldUntil = isLimited(account, now) ? account.limitUntilMs : null;
+    return [...byGroup].map(([group, windows]) => {
+      const configured = windows.filter(
+        ({ window }) => window.applies !== false,
+      );
+      const chartWindows = configured.length ? configured : windows;
+      const referenceOnly = windows.length > 0 && configured.length === 0;
+      const groupHold = referenceOnly ? null : heldUntil;
+      return {
+        account,
+        key: `budget-${name}-${occurrence}-${group ?? "all"}`,
+        group,
+        windows,
+        highestUsage: Math.max(
+          -1,
+          ...configured.map(({ window }) => window.usedPercent ?? -1),
+        ),
+        lead: leadingWindow(chartWindows, true),
+        heldUntil: groupHold,
+        gaps: budgetGaps(chartWindows, now, groupHold, referenceOnly),
+        stale,
+      };
+    });
+  });
+}
+
+function usableNow(pace: AccountPace, now: number): number {
+  if (pace.kind === "forecast" && pace.reaches !== null && pace.reaches <= now)
+    return 0;
+  if (
+    pace.kind === "unavailable" &&
+    pace.reason !== "duration" &&
+    pace.reason !== "new-window"
+  )
+    return 0;
+  return (pace.left ?? 0) - pace.reserve;
+}
+
+function countsForJig({ account, windows }: BudgetRow): boolean {
+  if (account.noReading === "sign-in-ended") return false;
+  return (
+    !windows.length || windows.some(({ window }) => window.applies !== false)
+  );
+}
+
+function roomNow({ account, windows }: BudgetRow, now: number): number {
+  const applicable = windows.filter(({ window }) => window.applies !== false);
+  if (!applicable.length || isLimited(account, now)) return 0;
+  return Math.min(...applicable.map((pace) => usableNow(pace, now)));
+}
+
+function earlierReturn(gap: BudgetGap, other: BudgetGap): boolean {
+  const held = gap.observedUntil !== null;
+  const otherHeld = other.observedUntil !== null;
+  return held === otherHeld ? gap.ends < other.ends : held;
+}
+
+function returnWords(gap: BudgetGap): string {
+  if (gap.observedUntil === null) return "is forecast to regain budget first";
+  return gap.observedUntil === gap.ends
+    ? "is due back next"
+    : "is held and forecast to resume next";
+}
+
+function rowName({ account, group }: BudgetRow): HTMLElement {
+  const name = group ? `${account.name} · ${groups[group]}` : account.name;
+  return accountName(name, account.provider);
+}
+
+function accountHighlights(rows: readonly BudgetRow[], now: number) {
+  let room: { row?: BudgetRow; left: number } = { left: 0 };
+  let next: { row: BudgetRow; gap: BudgetGap } | undefined;
+  for (const row of rows.filter(countsForJig)) {
+    const [gap] = row.gaps;
+    if (gap && (!next || earlierReturn(gap, next.gap))) next = { row, gap };
+    const left = roomNow(row, now);
+    if (left > room.left) room = { row, left };
+  }
+  return [
+    ...(room.row ? [rowName(room.row), " has the most room now"] : []),
+    ...(room.row && next ? [", and "] : []),
+    ...(next
+      ? [
+          rowName(next.row),
+          ` ${returnWords(next.gap)} (${moment(next.gap.ends, now)})`,
+        ]
+      : []),
+  ];
+}
+
+function repoPhrase(repositories: readonly string[]): string {
+  if (repositories.length === 1) return ` in ${repositories[0]}`;
+  if (repositories.length === 2)
+    return ` in ${repositories[0]} and ${repositories[1]}`;
+  return repositories.length > 2
+    ? ` in ${repositories.length} repositories`
+    : "";
+}
+
+function accountPhrase(
+  accounts: readonly string[] | undefined,
+  providers: AccountProviders,
+): (HTMLElement | string)[] {
+  const [first, second] = (accounts ?? []).map((name) =>
+    accountName(name, providers.get(name)),
+  );
+  if (!accounts || !first) return ["account limits"];
+  if (!second) return [first];
+  if (accounts.length === 2) return [first, " and ", second];
+  return [first, ` and ${accounts.length - 1} other accounts`];
+}
+
+function waitBanner(
+  health: ViewerHealthSummary | undefined,
+  providers: AccountProviders,
+  now: number,
+): (HTMLElement | string)[] | undefined {
+  const until = health?.capacityWaitUntilMs ?? 0;
+  if (until <= now) return undefined;
+  const when = timeUntil(until, now);
+  const detail = health?.capacityWait;
+  if (!detail) return [`Work waits for capacity. Earliest reset ${when}.`];
+  const { items, repositories, accounts } = detail;
+  const count = `${items} ${items === 1 ? "item" : "items"}`;
+  const verb = items === 1 ? "waits" : "wait";
+  const timing = accounts?.length === 1 ? when : `earliest ${when}`;
+  return [
+    `${count}${repoPhrase(repositories)} ${verb} for `,
+    ...accountPhrase(accounts, providers),
+    ` to reset (${timing}).`,
+  ];
+}
+
+function budgetHeading(
+  budgets: readonly BudgetRow[],
+  ticks: Ticks,
+  now: number,
+  waiting?: HTMLElement,
+) {
+  const title = [h("h2", "", "Accounts"), ...(waiting ? [waiting] : [])];
+  if (
+    !budgets.some(
+      ({ account, windows }) => windows.length > 0 || isLimited(account, now),
+    )
+  )
+    return title;
+  const highlights = accountHighlights(budgets, now);
+  return [
+    ...title,
+    h(
+      "p",
+      "budget-highlights",
+      ...(highlights.length
+        ? [...highlights, "."]
+        : ["Waiting for current budget readings."]),
     ),
     h(
       "p",
-      "",
-      hasFigure
-        ? account.readAtMs !== null && `Read ${age(account.readAtMs, now)} ago.`
-        : whyUnread(account)[1],
+      "budget-caption",
+      "Next 7 days at the average pace of each window · UTC",
     ),
-    account.limitUntilMs === null || account.limitUntilMs > MAX_DATE_MS
-      ? h("span")
-      : h(
-          "p",
-          "",
-          "Limit reached until ",
-          h("time", "", dateTime.format(account.limitUntilMs)),
-        ),
-    h(
-      "ul",
-      "budget-windows",
-      ...account.windows.map((entry) => windowDetail(entry, now)),
-    ),
-  );
-  return detail;
+    budgetLegend(),
+    budgetCalendar(ticks, now),
+  ];
 }
 
 export function paintAccountBudgets(
@@ -204,47 +606,47 @@ export function paintAccountBudgets(
   showAccounts: boolean,
   now: number,
 ) {
-  const until = health?.capacityWaitUntilMs ?? 0;
   const accounts = showAccounts ? health?.accounts : undefined;
-  const waiting =
-    until > now
-      ? h(
-          "p",
-          "notice",
-          `Work waits for capacity. Earliest reset ${timeUntil(until, now)}.`,
-        )
-      : undefined;
+  const banner = waitBanner(health, accountProviders(accounts), now);
+  const waiting = banner && h("p", "notice", ...banner);
   if (!accounts?.length) {
     paint(node, waiting ? [waiting] : []);
     node.hidden = !waiting;
     return;
   }
   node.hidden = false;
-  const open = new Set(
-    [...node.querySelectorAll<HTMLDetailsElement>("details[open]")].map(
-      (row) => row.dataset.account,
+  const heading =
+    node.querySelector<HTMLElement>(".budget-heading") ??
+    h("header", "budget-heading");
+  const list =
+    node.querySelector<HTMLElement>(".budget-rows") ?? h("div", "budget-rows");
+  if (!list.parentNode) node.replaceChildren(heading, list);
+  const prior = new Map(
+    [...list.querySelectorAll<HTMLDetailsElement>("details[data-account]")].map(
+      (row) => [row.dataset.account, row],
     ),
   );
-  const counts = new Map<string, number>();
-  const ordered = accounts
-    .map((account) => {
-      const name = `${account.provider}-${account.name}`;
-      const occurrence = (counts.get(name) ?? 0) + 1;
-      counts.set(name, occurrence);
-      return { account, key: `budget-${name}-${occurrence}` };
-    })
+  const budgets = accountRows(accounts, now);
+  const retained = budgets.filter(({ key }) => prior.has(key));
+  const arriving = budgets
+    .filter(({ key }) => !prior.has(key))
     .sort(
       (a, b) =>
         Number(isLimited(b.account, now)) - Number(isLimited(a.account, now)) ||
-        used(fullest(b.account)) - used(fullest(a.account)) ||
+        Number(a.account.noReading === "no-limit-published") -
+          Number(b.account.noReading === "no-limit-published") ||
+        b.highestUsage - a.highestUsage ||
+        Number(b.windows.length > 0) - Number(a.windows.length > 0) ||
         a.account.name.localeCompare(b.account.name),
     );
-  const rows = ordered.map(({ account, key }) =>
-    budgetRow(account, now, key, open.has(key)),
-  );
-  paint(node, [
-    h("h2", "", "Accounts"),
-    ...(waiting ? [waiting] : []),
-    ...rows,
-  ]);
+  const ticks = calendarTicks(now);
+  paint(heading, budgetHeading(budgets, ticks, now, waiting));
+  // Keep the position and focus of existing rows as their forecasts change.
+  // Sort newly shown rows without moving the disclosures already on screen.
+  for (const budget of [...retained, ...arriving]) {
+    const row = budgetRow(budget, now, ticks, prior.get(budget.key));
+    if (!row.parentNode) list.append(row);
+    prior.delete(budget.key);
+  }
+  for (const row of prior.values()) row.remove();
 }

@@ -133,7 +133,8 @@ not an authenticated test of Jig in another runtime.
   seat, while still prohibiting raw inference proxying and sharing, pooling or
   reselling personal entitlements. Jig keeps Google sign-in inside the native
   client's isolated profile (`agy >= 1.5.30`) and keeps personal-seat runs
-  opt-in and bounded to read-only review workloads.
+  opt-in. The host runner configuration controls whether it serves pickups,
+  review responses or repairs.
   [Plugins](https://antigravity.google/docs/plugins/) ·
   [Skills](https://antigravity.google/docs/skills/) ·
   [Hooks](https://antigravity.google/docs/hooks/) ·

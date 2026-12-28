@@ -35,8 +35,21 @@ function confirmsReady(
   );
 }
 
+export const unansweredMerge = (row: ViewerRowUpdate) =>
+  row.reason?.startsWith("The forge gave no answer.") ? row.reason : undefined;
+
+function hasMergeBlocker(row: ViewerRowUpdate) {
+  return (
+    row.mergeReadiness === "blocked" ||
+    row.mergeableState === "dirty" ||
+    row.blockerKinds?.includes("conflict") ||
+    row.isDraft
+  );
+}
+
 export function mergeStatus(row: ViewerRowUpdate, now: number): MergeStatus {
   if (row.state === "merged" || row.state === "closed") return undefined;
+  if (unansweredMerge(row)) return "blocked";
   const deadline = mergeDeadline(row);
   if (deadline !== undefined && deadline <= now) return "checking";
   if (row.prNumber !== undefined && row.blockerKinds?.includes("hold"))
@@ -47,13 +60,7 @@ export function mergeStatus(row: ViewerRowUpdate, now: number): MergeStatus {
     row.mergeReadiness === "checking"
   )
     return "checking";
-  if (
-    row.mergeReadiness === "blocked" ||
-    row.mergeableState === "dirty" ||
-    row.blockerKinds?.includes("conflict") ||
-    row.isDraft
-  )
-    return "blocked";
+  if (hasMergeBlocker(row)) return "blocked";
   if (row.mergeReadiness === "ready" || row.state === "ready-to-merge")
     return confirmsReady(row, now, deadline) ? "ready" : "checking";
   return row.prNumber === undefined ? undefined : "checking";

@@ -16,6 +16,7 @@ import {
   writeRoundReport,
 } from "../../../packages/harness/src/skills/drive-pr/lib/state/round-report.ts";
 import {
+  type CheckRunFixture,
   gitCleanEnv,
   makeScratchRepo,
   park,
@@ -80,7 +81,12 @@ async function stallEndingWith(
   {
     unpushedCommit = false,
     failingRequiredCheck = false,
-  }: { unpushedCommit?: boolean; failingRequiredCheck?: boolean } = {},
+    checkRuns,
+  }: {
+    unpushedCommit?: boolean;
+    failingRequiredCheck?: boolean;
+    checkRuns?: CheckRunFixture[];
+  } = {},
 ) {
   const { file, env } = dispatched();
   // Unique per call: two unpushed-commit stalls in one file would otherwise
@@ -107,35 +113,37 @@ async function stallEndingWith(
       // The fixture's required checks, with `tests` completed as a failure:
       // the failed-check evidence the CI hold deadlock's name rests on. The
       // default set is all successes, which models the ordinary wait.
-      ...(failingRequiredCheck
-        ? {
-            withoutRequiredSuccess: true,
-            checkRuns: [
-              REVIEWER_RUN,
-              {
-                name: "code-quality-and-build",
-                status: "completed",
-                conclusion: "success",
-                app: "github-actions",
-                started: "2026-09-10T10:01:00Z",
-              },
-              {
-                name: "tests",
-                status: "completed",
-                conclusion: "failure",
-                app: "github-actions",
-                started: "2026-09-10T10:01:00Z",
-              },
-              {
-                name: "Schema gate",
-                status: "completed",
-                conclusion: "success",
-                app: "github-actions",
-                started: "2026-09-10T10:01:00Z",
-              },
-            ],
-          }
-        : {}),
+      ...(checkRuns !== undefined
+        ? { withoutRequiredSuccess: true, checkRuns }
+        : failingRequiredCheck
+          ? {
+              withoutRequiredSuccess: true,
+              checkRuns: [
+                REVIEWER_RUN,
+                {
+                  name: "code-quality-and-build",
+                  status: "completed",
+                  conclusion: "success",
+                  app: "github-actions",
+                  started: "2026-09-10T10:01:00Z",
+                },
+                {
+                  name: "tests",
+                  status: "completed",
+                  conclusion: "failure",
+                  app: "github-actions",
+                  started: "2026-09-10T10:01:00Z",
+                },
+                {
+                  name: "Schema gate",
+                  status: "completed",
+                  conclusion: "success",
+                  app: "github-actions",
+                  started: "2026-09-10T10:01:00Z",
+                },
+              ],
+            }
+          : {}),
     },
     repo.dir,
   );
@@ -367,6 +375,99 @@ describe("drive.ts's closing report", () => {
     expect(report.concluded).toStartWith(
       "PR #999's drive stalled: every stalled pass's round ended CI_HOLD_WAIT: the CI hold is not ready (exit 14)",
     );
+    const state = readState(stateDir, "999") as {
+      events: { kind: string; finish?: unknown }[];
+    };
+    expect(
+      state.events.findLast((event) => event.kind === "stop"),
+    ).toMatchObject({
+      finish: { state: "CI_HOLD_WAIT" },
+    });
+  }, 120_000);
+
+  it("keeps a stall ordinary when only an optional check failed while a required check is still running", async () => {
+    const { r, report, stateDir } = await stallEndingWith(
+      () => ({ state: "CI_HOLD_WAIT", reason: "the CI hold is not ready" }),
+      {
+        unpushedCommit: true,
+        checkRuns: [
+          REVIEWER_RUN,
+          {
+            name: "optional-lint",
+            status: "completed",
+            conclusion: "failure",
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+          {
+            name: "code-quality-and-build",
+            status: "completed",
+            conclusion: "success",
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+          {
+            name: "tests",
+            status: "completed",
+            conclusion: "success",
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+          {
+            name: "Schema gate",
+            status: "in_progress",
+            conclusion: null,
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+        ],
+      },
+    );
+    expect(r.stderr).not.toContain("CI hold deadlock");
+    expect(report.cause).toBe("environment");
+    const state = readState(stateDir, "999") as {
+      events: { kind: string; finish?: unknown }[];
+    };
+    expect(
+      state.events.findLast((event) => event.kind === "stop"),
+    ).toMatchObject({
+      finish: { state: "CI_HOLD_WAIT" },
+    });
+  }, 120_000);
+
+  it("keeps a stall ordinary when a required check failed while another required check is still running", async () => {
+    const { r, report, stateDir } = await stallEndingWith(
+      () => ({ state: "CI_HOLD_WAIT", reason: "the CI hold is not ready" }),
+      {
+        unpushedCommit: true,
+        checkRuns: [
+          REVIEWER_RUN,
+          {
+            name: "code-quality-and-build",
+            status: "completed",
+            conclusion: "success",
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+          {
+            name: "tests",
+            status: "completed",
+            conclusion: "failure",
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+          {
+            name: "Schema gate",
+            status: "in_progress",
+            conclusion: null,
+            app: "github-actions",
+            started: "2026-09-10T10:01:00Z",
+          },
+        ],
+      },
+    );
+    expect(r.stderr).not.toContain("CI hold deadlock");
+    expect(report.cause).toBe("environment");
     const state = readState(stateDir, "999") as {
       events: { kind: string; finish?: unknown }[];
     };

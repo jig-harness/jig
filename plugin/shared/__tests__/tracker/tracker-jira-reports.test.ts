@@ -310,6 +310,39 @@ describe("Jira adapter: comments with trust", () => {
     );
     await expect(t.issueComments("ENG-1")).rejects.toThrow("503");
   });
+
+  it("preserves an inverted updated timestamp earlier than created so downstream readers reject it", async () => {
+    const inverted = {
+      ...comment("9", "<!-- epic-acceptance-verdict: ACCEPT -->", MEMBER),
+      created: "2026-01-03T10:30:00.000+0000",
+      updated: "2026-01-02T10:30:00.000+0000",
+    };
+    const { t } = jira(
+      routes({
+        "GET issue/ENG-1": issue({ key: "ENG-1", id: "10001" }),
+        "GET issue/ENG-1/comment": comments(inverted),
+        "GET user/assignable/search": assignable(MEMBER.accountId),
+      }),
+    );
+    const { comments: read } = await t.issueComments("ENG-1");
+    expect(read[0]?.createdAt).toBe("2026-01-03T10:30:00.000Z");
+    expect(read[0]?.editedAt).toBe("2026-01-02T10:30:00.000Z");
+  });
+
+  it("rejects a present non-string updated timestamp instead of reading the comment as unedited", async () => {
+    const malformed = {
+      ...comment("10", "hello", MEMBER),
+      updated: 12345,
+    };
+    const { t } = jira(
+      routes({
+        "GET issue/ENG-1": issue({ key: "ENG-1", id: "10001" }),
+        "GET issue/ENG-1/comment": comments(malformed),
+        "GET user/assignable/search": assignable(MEMBER.accountId),
+      }),
+    );
+    await expect(t.issueComments("ENG-1")).rejects.toThrow("expected a string");
+  });
 });
 
 describe("Jira adapter: populations", () => {

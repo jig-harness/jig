@@ -38,6 +38,7 @@ import {
   HARNESS,
   identityAt,
   namespacesHere,
+  UNRELATED,
   VERIFIED,
 } from "../isolation-check.ts";
 import { signInsOf } from "../isolation.ts";
@@ -444,10 +445,10 @@ interface ObservingGateway {
   close(): void;
 }
 
-function makeProbeTracker(expectedForgeProbes: readonly string[]) {
+function makeProbeTracker(expectedProbes: readonly string[]) {
   const remaining = new Map<string, number>();
-  for (const forge of expectedForgeProbes)
-    remaining.set(forge, (remaining.get(forge) ?? 0) + 1);
+  for (const probe of expectedProbes)
+    remaining.set(probe, (remaining.get(probe) ?? 0) + 1);
   let started = false;
   const disallowed: string[] = [];
   return {
@@ -473,7 +474,7 @@ async function openCheckGateway(
   socketPath: string,
   forges: readonly string[],
 ): Promise<Outcome<ObservingGateway>> {
-  const tracker = makeProbeTracker(forges);
+  const tracker = makeProbeTracker([...forges, UNRELATED]);
   if (isCodexTool(req.tool)) {
     const url = codexUrlOf(req.env);
     if (!url.ok) return url;
@@ -718,6 +719,9 @@ function buildBwrapCommand(
     prompt: spec.promptOnStdin === false ? smokePrompt : undefined,
     settingsFile,
     timeoutSeconds: Math.max(1, Math.ceil((req.timeoutMs ?? 60_000) / 1_000)),
+    // The candidate's own version, so the smoke run takes the command line a
+    // launch on that version will (#4915).
+    clientVersion: req.version,
   });
   const isoEnv = isolatedEnv(req.env, req.tool);
   const bwrapArgs = [

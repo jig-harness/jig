@@ -26,9 +26,9 @@
  *   bun record.ts compare <prior> <current> [--json] [--date YYYY-MM-DD]
  *       fixed, regressed, still open, new, added by Jig since the prior
  *       audit's plugin version, removed, and apart from those, examined
- *       since or no longer examined (against a prior record that examined
- *       every criterion, the no-longer-examined ones are counted in one
- *       line, not listed);
+ *       since or no longer examined (when the current record declares a
+ *       profile and the prior one examined every criterion, the
+ *       no-longer-examined ones are counted in one line, not listed);
  *       configuration fields added since;
  *       each declined recommendation held, due, resolved or stale; refuses
  *       a current record that check finds incomplete
@@ -268,7 +268,9 @@ function compareCommand(inv: Invocation): number {
   }
   const result = compare(prior, current, inv.modules, loadSchema(), inv.date);
   console.log(
-    inv.json ? formatJson(result, inv.pretty) : renderComparison(result, prior),
+    inv.json
+      ? formatJson(result, inv.pretty)
+      : renderComparison(result, prior, current),
   );
   return 0;
 }

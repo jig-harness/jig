@@ -6,12 +6,20 @@ import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { CoverageGapReason } from "../storage/source-model.ts";
 import type { ListedIssues } from "./github-reader.ts";
-import { answerErrors, nextCursor } from "./graphql.ts";
-import { type LinkedForge, linearFacts, linearLabels } from "./linear-facts.ts";
+import { answerErrors, nextCursor, wholeList } from "./graphql.ts";
+import { createLinearIssueNumber } from "./linear-issue-number.ts";
+import {
+  type LinkedForge,
+  linearBlockers,
+  linearFacts,
+  linearLabels,
+  linearParent,
+} from "./linear-facts.ts";
 import {
   type GovernedSource,
   type InventoryAnswer,
   type PageReader,
+  type PageRequest,
   type ReadOutcome,
   type SourceAnswer,
   type SourcePage,
@@ -20,43 +28,61 @@ import {
   type TargetAnswer,
   unread,
 } from "./read.ts";
-import { parseTarget, scopeNamespace } from "./targets.ts";
-import { instantMs, type Json, stableId } from "./values.ts";
+import {
+  confirmedIds,
+  routeIssue,
+  type TeamRepositories,
+} from "./team-repositories.ts";
+import { issueTarget, parseTarget, scopeNamespace } from "./targets.ts";
+import { type TrackerLaneOptions, trackerLanes } from "./tracker-lanes.ts";
+import { instantMs, type Json, stableId, stated } from "./values.ts";
 
-export interface LinearReaderOptions extends GovernedSource {
+export interface LinearReaderOptions extends TrackerLaneOptions<PageRequest> {
   /** The stable ID of the Linear organization this reader's token belongs to. */
   readonly organizationId: string;
   /** Where linked pull requests live. Without it no link is asserted. */
   readonly forge?: LinkedForge;
-  /** Target repository ID per team ID, when configured for Work and offers. */
-  readonly teamRepositories?: ReadonlyMap<string, string>;
-  /** Pays for due issue reads when the hour has a share for deliveries. */
-  readonly deliveryBudgetKey?: string;
+  /** Target repository per team ID, when configured for Work and offers. */
+  readonly teamRepositories?: ReadonlyMap<string, TeamRepositories>;
 }
 
 export interface LinearReader extends SourceReader {
+  /** Which issue of a team has a number, for a key that nobody has read. */
+  readonly issueNumbered: ReturnType<typeof createLinearIssueNumber>;
   openIssues(
     teamId: string,
     cursor: string | null,
     signal?: AbortSignal,
-  ): Promise<ReadOutcome<ListedIssues>>;
+    selection?: LinearIssueSelection,
+  ): Promise<ReadOutcome<LinearListedIssues>>;
 }
+
+export type LinearIssueSelection =
+  | { readonly label: string }
+  | { readonly sinceMs: number; readonly throughMs: number };
+
+export interface LinearListedIssues extends ListedIssues {
+  readonly facts: ReadonlyMap<string, Extract<TargetAnswer, { kind: "found" }>>;
+  readonly authorityGeneration: number;
+}
+
+const issueFields = (members: number) => `
+  id identifier title url priority trashed updatedAt completedAt canceledAt
+  state { name type }
+  creator { id }
+  assignee { id displayName }
+  parent { id }
+  labels(first: ${members}) { nodes { name } pageInfo { hasNextPage } }
+  inverseRelations(first: ${members}) { nodes { type issue { id identifier team { id } } } pageInfo { hasNextPage } }
+  attachments(first: ${members}) { nodes { url } pageInfo { hasNextPage } }
+`;
 
 const LINEAR_ISSUE_QUERY = `query JigLinearIssue($team: String!, $issue: ID!) {
   organization { id }
   team(id: $team) {
     id
     issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
-      nodes {
-        id identifier title url priority trashed updatedAt completedAt canceledAt
-        state { name type }
-        creator { id }
-        assignee { id displayName }
-        parent { id }
-        labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
-        inverseRelations(first: 64) { nodes { type issue { id identifier team { id } } } pageInfo { hasNextPage } }
-        attachments(first: 64) { nodes { url } pageInfo { hasNextPage } }
-      }
+      nodes { ${issueFields(64)} }
     }
   }
   issues(filter: { id: { eq: $issue } }, includeArchived: true, first: 1) {
@@ -75,33 +101,75 @@ const LINEAR_ISSUES_QUERY = `query JigLinearIssues($team: String!, $cursor: Stri
   }
 }`;
 
-/** Open issues of one team, newest change first, bounded under Linear's 10,000-point query cap. */
-const LINEAR_OPEN_ISSUES_QUERY = `query JigLinearOpenIssues($team: String!, $cursor: String) {
+const OPEN_STATES = { type: { nin: ["completed", "canceled", "duplicate"] } };
+
+/** A page carries issue facts as well as IDs. Its nested connections have a
+ * lower limit than a direct read, keeping query complexity bounded. */
+const listingQuery = (
+  operation: string,
+  filtered: boolean,
+) => `query ${operation}(
+  $team: String!, $cursor: String${filtered ? ", $filter: IssueFilter!" : ""}
+) {
   organization { id }
   team(id: $team) {
     id
     issues(
       first: 50
       after: $cursor
-      orderBy: updatedAt
-      filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }
+      orderBy: ${filtered ? "updatedAt" : "createdAt"}
+      ${operation === CHANGED ? "includeArchived: true" : ""}
+      ${filtered ? "filter: $filter" : 'filter: { state: { type: { nin: ["completed", "canceled", "duplicate"] } } }'}
     ) {
-      nodes {
-        id
-        trashed
-        updatedAt
-        labels(first: 64) { nodes { name } pageInfo { hasNextPage } }
-      }
+      nodes { team { id } ${issueFields(8)} }
       pageInfo { hasNextPage endCursor }
     }
   }
 }`;
+
+const OPEN = "JigLinearOpenIssues";
+const MARKED = "JigLinearMarkedIssues";
+const CHANGED = "JigLinearChangedIssues";
+
+const timestamp = (ms: number) =>
+  Temporal.Instant.fromEpochMilliseconds(ms).toString({
+    fractionalSecondDigits: 3,
+  });
+
+function listingFilter(selection: LinearIssueSelection) {
+  if ("label" in selection)
+    return {
+      state: OPEN_STATES,
+      labels: { some: { name: { eq: selection.label } } },
+    };
+  return {
+    updatedAt: {
+      gte: timestamp(selection.sinceMs),
+      lte: timestamp(selection.throughMs),
+    },
+  };
+}
 
 interface Session {
   readonly organizationId: string;
   readonly teamId: string;
   readonly pages: PageReader;
 }
+
+/** The repository of an issue by its labels, among those its team's binding
+ * names. Undefined for a team without a mapping. */
+const repositoryOf = (
+  issue: Json,
+  mapping: TeamRepositories | undefined,
+  { trackerBinding }: SourcePage,
+): string | undefined =>
+  mapping === undefined
+    ? undefined
+    : routeIssue(
+        mapping,
+        linearLabels(issue) ?? null,
+        trackerBinding && confirmedIds(trackerBinding),
+      ).repositoryId;
 
 /** The expected team in an answer, or why the answer proves nothing about it. */
 function visibleTeam(
@@ -144,7 +212,7 @@ async function readIssue(
   session: Session,
   issueId: string,
   forge: LinkedForge | undefined,
-  repositoryId: string | undefined,
+  mapping: TeamRepositories | undefined,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const { organizationId, teamId, pages } = session;
   const answer = await pages.page({
@@ -166,6 +234,7 @@ async function readIssue(
     return unread("invalid-reply");
   // Linear keeps a deleted issue in the trash, and says so.
   if (issue.trashed === true) return gone(answer.value);
+  const repositoryId = repositoryOf(issue, mapping, answer.value);
   const facts = linearFacts(issue, {
     organizationId,
     teamId,
@@ -176,45 +245,114 @@ async function readIssue(
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
-/** The open issues one page shows, or undefined when a member is unreadable. */
-function listedOpenIssues(
+function listedIssue(
+  issue: Json,
+  organizationId: string,
+): ListedIssues["issues"][number] | undefined {
+  const itemId = stableId(issue.id);
+  const updatedAtMs = instantMs(issue.updatedAt);
+  if (itemId === undefined || updatedAtMs === undefined) return undefined;
+  const state = object(issue.state);
+  return {
+    itemId,
+    updatedAtMs,
+    labels: linearLabels(issue) ?? null,
+    ...stated("parentIssueId", linearParent(issue)),
+    blockedBy: wholeList(linearBlockers(issue, organizationId)) ?? null,
+    ...(typeof state?.name === "string" ? { state: state.name } : {}),
+    closed:
+      typeof state?.type === "string" &&
+      OPEN_STATES.type.nin.includes(state.type),
+  };
+}
+
+type ListingContext = Omit<
+  Parameters<typeof linearFacts>[1],
+  "repositoryId"
+> & {
+  readonly mapping: TeamRepositories | undefined;
+};
+
+/** One listed issue with the repository it goes to, as facts and to compare
+ * with what is stored. */
+function routedIssue(
+  issue: Json,
+  { mapping, ...team }: ListingContext,
+  page: SourcePage,
+) {
+  const seen = listedIssue(issue, team.organizationId);
+  if (!seen) return undefined;
+  const repositoryId = repositoryOf(issue, mapping, page);
+  // A page that cuts the labels short does not say where the issue goes.
+  const isRouted = typeof mapping !== "object" || seen.labels !== null;
+  return {
+    context: {
+      ...team,
+      ...(repositoryId === undefined ? {} : { repositoryId }),
+    },
+    listed: {
+      ...seen,
+      ...(isRouted ? { expectedRepositoryId: repositoryId ?? null } : {}),
+    },
+  };
+}
+
+function listedIssues(
   nodes: readonly unknown[],
-): ListedIssues["issues"] | undefined {
+  team: ListingContext,
+  page: SourcePage,
+) {
   const issues: ListedIssues["issues"][number][] = [];
+  const facts = new Map<string, Extract<TargetAnswer, { kind: "found" }>>();
   for (const node of nodes) {
     const issue = object(node);
-    const itemId = stableId(issue?.id);
-    const updatedAtMs = instantMs(issue?.updatedAt);
-    if (!issue || itemId === undefined || updatedAtMs === undefined)
-      return undefined;
-    if (issue.trashed !== true)
-      issues.push({
-        itemId,
-        updatedAtMs,
-        labels: linearLabels(issue) ?? null,
-      });
+    if (!issue) return undefined;
+    if (issue.trashed === true) continue;
+    const routed = routedIssue(issue, team, page);
+    if (!routed) return undefined;
+    const { context, listed } = routed;
+    const teamId = stableId(object(issue.team)?.id);
+    if (teamId !== undefined && teamId !== context.teamId) return undefined;
+    const found =
+      teamId === context.teamId ? linearFacts(issue, context) : undefined;
+    if (found) facts.set(issueTarget(context.teamId, listed.itemId), found);
+    issues.push(listed);
   }
-  return issues;
+  return { issues, facts };
 }
 
 async function listOpenIssues(
   session: Session,
   cursor: string | null,
-): Promise<ReadOutcome<ListedIssues>> {
+  context: ListingContext,
+  selection?: LinearIssueSelection,
+): Promise<ReadOutcome<LinearListedIssues>> {
+  const operation =
+    selection === undefined ? OPEN : "label" in selection ? MARKED : CHANGED;
   const answer = await session.pages.page({
-    operation: "JigLinearOpenIssues",
-    query: LINEAR_OPEN_ISSUES_QUERY,
-    variables: { team: session.teamId, cursor },
+    operation,
+    query: listingQuery(operation, selection !== undefined),
+    variables: {
+      team: session.teamId,
+      cursor,
+      ...(selection === undefined ? {} : { filter: listingFilter(selection) }),
+    },
   });
   if (!answer.ok) return answer;
   const visible = visibleTeam(answer.value, session);
   if ("reason" in visible) return unread(visible.reason);
   const { issues: connection } = visible.team;
   const nodes = object(connection)?.nodes;
-  const issues = Array.isArray(nodes) ? listedOpenIssues(nodes) : undefined;
+  const listed = Array.isArray(nodes)
+    ? listedIssues(nodes, context, answer.value)
+    : undefined;
   const next = nextCursor(connection);
-  return issues && next !== undefined
-    ? ok({ issues, next })
+  return listed && next !== undefined && (next === null || next !== cursor)
+    ? ok({
+        ...listed,
+        next,
+        authorityGeneration: answer.value.authorityGeneration,
+      })
     : unread("incomplete-read");
 }
 
@@ -263,12 +401,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       trackerNamespace: teamId,
     }) as const;
 
-  const background = {
-    ...options,
-    budgetKey: options.backgroundBudgetKey ?? options.budgetKey,
-  };
-  const urgent = { ...options, priority: true };
-  const delivery = { ...urgent, budgetKey: options.deliveryBudgetKey };
+  const { background, pollFrom, readFrom } = trackerLanes(options);
 
   const open = (
     teamId: string,
@@ -281,6 +414,7 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
   });
 
   return {
+    issueNumbered: createLinearIssueNumber(background, organizationId),
     subjectOf(of, namespace) {
       return of === partition && namespace !== null
         ? subject(namespace)
@@ -295,22 +429,34 @@ export function createLinearReader(options: LinearReaderOptions): LinearReader {
       if (parsed?.kind !== "issue" || parsed.namespace === null)
         return unread("outside-scope");
       const { itemId, namespace } = parsed;
-      const readFrom = (source: GovernedSource) =>
+      return await readFrom(priority, (source) =>
         readIssue(
           open(namespace, signal, source),
           itemId,
           forge,
           teamRepositories?.get(namespace),
-        );
-      if (priority !== "repair")
-        return await readFrom(priority === "pickup" ? urgent : background);
-      const answer = await readFrom(delivery);
-      return !answer.ok && answer.failure.code === "budget-exhausted"
-        ? await readFrom({ ...background, priority: true })
-        : answer;
+        ),
+      );
     },
-    async openIssues(teamId, cursor, signal) {
-      return await listOpenIssues(open(teamId, signal), cursor);
+    async openIssues(teamId, cursor, signal, selection) {
+      const listFrom = (source: GovernedSource) => {
+        const session = open(teamId, signal, source);
+        return listOpenIssues(
+          session,
+          cursor,
+          {
+            organizationId,
+            teamId,
+            observedAtMs: session.pages.startedAtMs,
+            ...(forge === undefined ? {} : { forge }),
+            mapping: teamRepositories?.get(teamId),
+          },
+          selection,
+        );
+      };
+      return selection === undefined
+        ? await listFrom(background)
+        : await pollFrom(listFrom);
     },
     async list(of, scope, cursor, signal) {
       const teamId = scopeNamespace(scope);

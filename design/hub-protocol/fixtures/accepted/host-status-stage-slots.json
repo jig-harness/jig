@@ -1,0 +1,19 @@
+{
+  "kind": "host.status",
+  "v": 1,
+  "id": "hs-stage",
+  "payload": {
+    "hostSampleSeq": 45,
+    "sampledAtMs": 1765900000000,
+    "availableSlots": 2,
+    "usableSlots": 2,
+    "stageSlots": {
+      "pickup": 1,
+      "repair": 2,
+      "followup": 2,
+      "review": 1
+    },
+    "activeAttempts": 1,
+    "degraded": false
+  }
+}

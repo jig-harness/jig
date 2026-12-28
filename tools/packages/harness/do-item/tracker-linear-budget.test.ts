@@ -1,6 +1,7 @@
+import { git } from "../git-fixture.ts";
 import { scriptArgs } from "../skill-script.ts";
 import { afterEach, describe, expect, it } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
@@ -373,13 +374,52 @@ describe("the Linear transport's request budget", () => {
       limitedUntil: reset,
       why: "Linear refused the request (HTTP 400, RATELIMITED)",
     });
-    const overlay = join(home, "overlay.yaml");
+    const configuration = join(home, ".config");
+    const overlay = join(configuration, "jig.yaml");
+    mkdirSync(configuration);
     await Bun.write(
       overlay,
       "issue_tracker:\n  adapter: linear\n  team: ENG\n",
     );
+    git(home, ["init", "-q", "-b", "main"]);
+    git(home, ["add", ".config/jig.yaml"]);
+    git(home, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@example.com",
+      "commit",
+      "-qm",
+      "Linear tracker policy",
+    ]);
+    git(home, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(home, [
+      "symbolic-ref",
+      "refs/remotes/origin/HEAD",
+      "refs/remotes/origin/main",
+    ]);
+
+    const request = join(home, "request");
+    const preload = join(home, "no-fetch.ts");
+    await Bun.write(
+      preload,
+      `
+      import { writeFileSync } from "node:fs";
+      globalThis.fetch = () => {
+        writeFileSync(${JSON.stringify(request)}, "");
+        throw new Error("unexpected network request");
+      };
+    `,
+    );
     const child = Bun.spawnSync(
-      [process.execPath, ...scriptArgs("do-item/tracker"), "claim", "ENG-4"],
+      [
+        process.execPath,
+        "--preload",
+        preload,
+        ...scriptArgs("do-item/tracker"),
+        "claim",
+        "ENG-4",
+      ],
       {
         cwd: home,
         env: {
@@ -395,6 +435,7 @@ describe("the Linear transport's request budget", () => {
       },
     );
     expectSpawnExit(child, 5);
+    expect(existsSync(request)).toBe(false);
     expect(child.stderr.toString()).toContain(
       `RATE-LIMITED until ${new Date(reset).toISOString()}`,
     );

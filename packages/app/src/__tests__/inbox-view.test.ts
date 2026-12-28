@@ -1,10 +1,18 @@
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
+import type { LiveState } from "../live-viewer.ts";
 import { relayHref } from "../routes.ts";
+import { WorkActions } from "../work-actions.ts";
+import { WorkDetail } from "../work-detail.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { question, REPO, writesFixture } from "./personal-fixtures.ts";
+
+type Capabilities = NonNullable<LiveState["authority"]>["capabilities"];
+
+/** A person who may operate and merge. */
+const MERGES: Capabilities = ["work.read", "work.operate", "work.merge"];
 
 useDocument();
 
@@ -45,13 +53,19 @@ async function open(
   items: ViewerInboxItem[],
   rows: ViewerRowUpdate[] = [],
   selected?: string,
+  capabilities?: Capabilities,
 ) {
   const fixture = await writesFixture();
   fixture.rows(...rows);
-  const { view: seen } = fixture.state;
+  const { view: seen, authority } = fixture.state;
   if (!seen) throw new Error("No view");
   const inbox = new Map(items.map((item) => [item.inboxId, item]));
-  fixture.set({ view: { ...seen, inbox } });
+  fixture.set({
+    view: { ...seen, inbox },
+    ...(capabilities && authority
+      ? { authority: { ...authority, capabilities: [...capabilities] } }
+      : {}),
+  });
   const view = new InboxView(fixture.state, fixture.writes);
   const show = (first = true, chosen = selected) =>
     view.update(fixture.state, chosen, first);
@@ -124,8 +138,8 @@ test("work that waits for a person without a question is named, with the way to 
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
-    "“Draft the export guide” waits for a person, and the Hub sends no question for it. Open it in Work",
+    "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
+    "“Draft the export guide” waits for a person, and Jig sends no question for it. Open it in Work",
   ]);
   expect(
     view.root.querySelector(".inbox-unasked a")?.getAttribute("href"),
@@ -158,7 +172,7 @@ test("work that waits for a person without a question is named, with the way to 
     [waiting, { ...waiting, workId: "w9", title: "Check the index" }],
   );
   expect(said(several.root, ".inbox-unasked p")).toEqual([
-    "2 items in Work wait for a person, and the Hub sends no question for them.",
+    "2 items in Work wait for a person, and Jig sends no question for them.",
   ]);
   expect(
     [...several.root.querySelectorAll(".inbox-unasked a")].map((node) => [
@@ -183,6 +197,30 @@ test("a Hub that did send a question says with an empty list that none is open",
   expect(said(view.root, "h2")[0]).toBe("Needs your answer · 0");
   expect(said(view.root, "section:first-child p")).toEqual([
     "No open requests in this view.",
+  ]);
+});
+
+test("an answer in the person's own words is bound to the question and receipted", async () => {
+  const { fixture, view, said, press, choose } = await open([question]);
+  const text =
+    view.detail.querySelector<HTMLInputElement>('input[type="text"]');
+  if (!text) throw new Error("No text field");
+  choose("in-words");
+  expect(said(view.detail, "fieldset label.facet-field")).toEqual([
+    "Your answer (public)",
+  ]);
+  expect(() => press("Preview answer")).toThrow("Cannot press");
+  text.value = "Only the first half";
+  text.dispatchEvent(new Event("input"));
+  press("Preview answer");
+  await until(() => view.detail.textContent?.includes("Confirm your answer"));
+  const sent = view.detail.querySelector("pre")?.textContent;
+  expect(sent).toStartWith("answer scope: Only the first half [16b74bb8ddf6]");
+  press("Send as Person");
+  await until(() => view.detail.textContent?.includes("Decision receipt"));
+  expect(fixture.github.comments.at(-1)?.body).toBe(sent);
+  expect(said(view.detail, ".send-panel > strong")).toEqual([
+    "You · in your own words",
   ]);
 });
 
@@ -321,7 +359,7 @@ test("an answer with no reply from GitHub is not called answered", async () => {
   view.dispose();
 });
 
-test("a question reads as the Markdown it is", async () => {
+test("a question displays its title and reason as plain text", async () => {
   const { decision } = question;
   if (!decision) throw new Error("No decision");
   const { call } = decision.framing;
@@ -334,7 +372,7 @@ test("a question reads as the Markdown it is", async () => {
       alreadyDone: "**Both** drafts",
       call: {
         ...call,
-        question: "Keep `draft.md`?",
+        question: "Keep `draft.md`\u202e?",
         why: "- one\n- two",
         options: [
           { ...yes, summary: "Adds `a.md`", pay: ["*Slow*"] },
@@ -343,9 +381,14 @@ test("a question reads as the Markdown it is", async () => {
       },
     }),
   ]);
-  expect(said(view.root, ".record-title code")).toEqual(["draft.md"]);
-  expect(said(view.detail, "h2 code")).toEqual(["draft.md"]);
-  expect(said(view.detail, ".inbox-question li")).toEqual(["one", "two"]);
+  expect(said(view.root, ".record-title")).toContain(
+    "Keep `draft.md`‹U+202E›?",
+  );
+  expect(said(view.detail, "h2")).toEqual(["Keep `draft.md`‹U+202E›?"]);
+  expect(said(view.detail, ".inbox-question li")).toEqual([]);
+  expect(view.detail.querySelector(".inbox-question")?.textContent).toContain(
+    "- one\n- two",
+  );
   expect(said(view.detail, ".inbox-evidence :is(code, strong)")).toEqual([
     "main",
     "Both",
@@ -423,7 +466,7 @@ test("action items appear in priority order with plain-language labels and direc
       createdAtMs: NOW - 5 * 60_000,
     },
   ];
-  const { view, show, said } = await open(items);
+  const { view, show, said } = await open(items, [], undefined, MERGES);
   // Action items come first when present, in strict priority order.
   expect(said(view.root, "h2")).toEqual([
     "Needs your action · 5",
@@ -431,11 +474,11 @@ test("action items appear in priority order with plain-language labels and direc
     "Recent outcomes · 0",
   ]);
   expect(said(view.root, ".inbox-row .record-title")).toEqual([
-    "Branch push outcome unknown for #2 · Auth fix",
-    "Draft pull request waits for approval: #3 · Export guide",
-    "Two repair rounds made no progress: PR #4 · Fix cache",
-    "Ready to merge: PR #5 · Add theme",
-    "No attempts remain: #9 · Retry loop",
+    "Did the branch push for “Auth fix” arrive?",
+    "Publish “Export guide”?",
+    "Take over “Fix cache”?",
+    "Merge “Add theme”?",
+    "Try “Retry loop” again?",
   ]);
   // Plain-language category labels (no raw enum strings).
   const firstRowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
@@ -520,16 +563,16 @@ test("escalated merge, agent launch, and write each give their accurate next ste
   // Agent launch names its host-reconnect / revoke path rather than a plain write check.
   show(true, "effect:launch-1");
   expect(view.detail.querySelector(".eyebrow")?.textContent).toBe(
-    "Unknown launch",
+    "#13 / Unknown launch",
   );
   expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
     "reconnect",
   );
 
-  // Ordinary write still points to destination check + resolve-effect.
+  // Ordinary write is settled on its own card.
   show(true, "effect:push-1");
   expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
-    "resolve-effect",
+    "looks at the destination again",
   );
   view.dispose();
 });
@@ -576,7 +619,7 @@ test("switching scope resets question-coverage latch so empty inbox does not cla
   show();
   expect(said(view.root, "h2")[0]).toBe("Needs your answer");
   expect(said(view.root, "section:first-child p")).toEqual([
-    "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.",
+    "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.",
   ]);
   view.dispose();
 });
@@ -646,4 +689,138 @@ test("human-blocked pull review item renders plain-language kind and links to Me
     "Open in Merge",
   );
   view.dispose();
+});
+
+test("an action says why it waits before the evidence, and an unknown summary stays whole", async () => {
+  const ready: ViewerInboxItem = {
+    inboxId: "merge-ready:x",
+    workId: "pull:github.com:1:5",
+    repoId: REPO,
+    category: "merge-ready",
+    summary: "Ready to merge: PR #5 · Fix: keep the theme",
+    createdAtMs: NOW - 60_000,
+  };
+  const { view, show, said } = await open(
+    [ready, { ...ready, inboxId: "merge-ready:y", summary: "A later wording" }],
+    [],
+    undefined,
+    MERGES,
+  );
+  expect(said(view.detail, "h2")).toEqual(["Merge “Fix: keep the theme”?"]);
+  expect(view.detail.querySelector(".inbox-why")?.textContent).toBe(
+    "Its checks and review requirements are met for this commit.",
+  );
+  const text = view.detail.textContent ?? "";
+  expect(text.indexOf("requirements are met")).toBeLessThan(
+    text.indexOf("Waiting since"),
+  );
+  // The bar beside a quotation belongs to an agent's words only.
+  expect(view.detail.querySelector("blockquote")).toBeNull();
+  expect(view.detail.querySelector("details")).toBeNull();
+  show(true, "merge-ready:y");
+  expect(said(view.detail, "h2")).toEqual(["A later wording"]);
+  view.dispose();
+});
+
+test("Inbox and Work show a decline as literal text", async () => {
+  const attemptDecline =
+    "outside-scope: **Needs a decision** <img src=x> [file](https://example.com)";
+  const item = {
+    inboxId: "exhausted:issue:github.com:1:9:1",
+    workId: "issue:github.com:1:9",
+    repoId: REPO,
+    category: "budget-exhausted" as const,
+    summary: "No attempts remain: #9 · Retry loop",
+    createdAtMs: NOW,
+    attemptDecline,
+  };
+  const { view } = await open([item], [], item.inboxId);
+  const fixture = await writesFixture();
+  const row = {
+    workId: item.workId,
+    repoId: item.repoId,
+    state: "blocked" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Attempt 1 ended: failed. No attempts remain.",
+    attemptDecline,
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    for (const field of [
+      view.detail.querySelector(".inbox-reported"),
+      detail.root.querySelector(".attempt-decline"),
+    ]) {
+      expect(field?.textContent).toBe(attemptDecline);
+      expect(field?.childElementCount).toBe(0);
+    }
+  } finally {
+    view.dispose();
+    detail.dispose();
+  }
+});
+
+test("Work links what a failed follow-up already wrote, and only web addresses", async () => {
+  const fixture = await writesFixture();
+  const url = "https://github.com/example/app/issues/31";
+  const row = {
+    workId: "pull:github.com:1:7",
+    repoId: REPO,
+    state: "waiting" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Follow-up attempt 1 failed.",
+    followupWrites: [
+      { what: "Filed", url },
+      { what: "Commented", url: "javascript:alert(1)" },
+    ],
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    const written = detail.root.querySelector(".followup-writes");
+    const lines = [...(written?.querySelectorAll("li") ?? [])];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      `Filed ${url}`,
+      "Commented javascript:alert(1)",
+    ]);
+    const links = [...(written?.querySelectorAll("a") ?? [])];
+    expect(links.map((link) => link.href)).toEqual([url]);
+  } finally {
+    detail.dispose();
+  }
+});
+
+test("a pause has one card on top of the Inbox, also without a view, until it ends", async () => {
+  const { state, writes } = await writesFixture();
+  const view = new InboxView(state, writes);
+  const cards = (next: Partial<LiveState>) => {
+    view.update({ ...state, ...next }, undefined, true);
+    return [...view.root.children].flatMap(({ className, textContent }) =>
+      className === "jig-pause" ? [textContent] : [],
+    );
+  };
+  const pause = {
+    sinceMs: NOW,
+    cause: "storage-error",
+    needs: "room",
+  } as const;
+  expect(cards({})).toEqual([]);
+  for (const seen of [state.view, undefined]) {
+    const [card, ...others] = cards({ view: seen, pause });
+    expect(others).toEqual([]);
+    expect(view.root.firstElementChild?.className).toBe("jig-pause");
+    expect(card).toContain("Jig is paused");
+    expect(card).toContain("Free space there");
+  }
+  expect(cards({})).toEqual([]);
 });

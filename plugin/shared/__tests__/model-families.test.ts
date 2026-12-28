@@ -9,6 +9,7 @@ import {
   familyOfModel,
   M0_TIERS,
   runtimeModel,
+  sameModel,
 } from "../model-families.ts";
 
 describe("the known families", () => {
@@ -67,13 +68,58 @@ describe("the known families", () => {
 });
 
 describe("runtimeModel", () => {
-  it("gives Claude Code the alias and Codex the model id", () => {
-    expect(runtimeModel("claude-code", "opus")).toBe("opus");
+  it("gives a compatible client both runtimes' model id for a family alias", () => {
+    for (const { alias, model } of familiesOf("claude-code")?.families ?? [])
+      expect(runtimeModel("claude-code", alias, true)).toBe(model);
+    expect(runtimeModel("claude-code", "opus")).toBe("claude-opus-5-5");
+    expect(runtimeModel("claude-code", "sonnet")).toBe("claude-sonnet-5-5");
     expect(runtimeModel("codex", "sol")).toBe("gpt-6.2-sol");
   });
 
-  it("passes a name outside the list, or a runtime with none, as written", () => {
+  it("keeps Claude's family alias for an alias-only launcher or delegation", () => {
+    for (const { alias } of familiesOf("claude-code")?.families ?? [])
+      expect(runtimeModel("claude-code", alias, false)).toBe(alias);
+    expect(runtimeModel("codex", "sol", false)).toBe("gpt-6.2-sol");
+  });
+
+  it("passes a pinned id or a name outside the list, or a runtime with none, as written", () => {
+    expect(runtimeModel("claude-code", "claude-opus-5-6")).toBe(
+      "claude-opus-5-6",
+    );
     expect(runtimeModel("codex", "gpt-house")).toBe("gpt-house");
     expect(runtimeModel("other", "terra")).toBe("terra");
+  });
+});
+
+describe("sameModel", () => {
+  it("compares an alias with the model id it names, and different releases apart", () => {
+    expect(sameModel("claude-code", "opus", "claude-opus-5-5")).toBe(true);
+    expect(sameModel("claude-code", "opus", "claude-opus-5-6")).toBe(false);
+    expect(sameModel("codex", "sol", "gpt-6.2-sol")).toBe(true);
+    expect(sameModel("codex", "gpt-6.1-sol", "gpt-6.2-sol")).toBe(false);
+  });
+
+  it("compares Claude aliases with the same context-window suffix", () => {
+    expect(sameModel("claude-code", "opus[1m]", "claude-opus-5-5[1m]")).toBe(
+      true,
+    );
+    expect(sameModel("claude-code", "opus[1m]", "claude-opus-5-5")).toBe(false);
+  });
+
+  it("keeps explicit snapshots and latest names distinct", () => {
+    const dated = "claude-opus-5-5-20260101";
+    expect(sameModel("claude-code", dated, dated)).toBe(true);
+    for (const other of [
+      "claude-opus-5-5-20260201",
+      "claude-opus-5-5@20260101",
+      "claude-opus-5-5",
+      "claude-opus-5-5-latest",
+    ])
+      expect(sameModel("claude-code", dated, other)).toBe(false);
+  });
+
+  it("compares names outside the list as written", () => {
+    expect(sameModel("other", "model-a", "model-a")).toBe(true);
+    expect(sameModel("other", "model-a", "model-b")).toBe(false);
   });
 });

@@ -1,9 +1,9 @@
 /**
  * Jig's own decline ladder, `.config/review-triage.yaml`, run through the
  * shipped `triage-ladder.ts` the way a review pass runs it: the file
- * validates, rounds 1 and 2 fix every finding, and from round 3 it keeps
- * blocker and high findings, the regressions a pull request's own fixes
- * caused and security and data-integrity findings, and declines the rest.
+ * validates, late rounds keep blocker and high findings and the regressions
+ * a pull request's own fixes caused, and decline docs, style and wording
+ * findings of medium and low severity.
  */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
@@ -64,13 +64,6 @@ describe("Jig's .config/review-triage.yaml", () => {
     expect(v.stance).toBe("accepted");
   });
 
-  test("fixes every finding through round 2", () => {
-    for (const category of ["docs", "style", "correctness"])
-      expect(verdict({ round: 2, severity: "low", category }).stance).toBe(
-        "accepted",
-      );
-  });
-
   test("keeps blocker and high findings in a late round", () => {
     for (const severity of ["blocker", "high"])
       expect(verdict({ round: 9, severity, category: "docs" }).stance).toBe(
@@ -90,7 +83,7 @@ describe("Jig's .config/review-triage.yaml", () => {
   });
 
   test("declines medium and low docs, style and wording findings late", () => {
-    for (const round of [3, 9])
+    for (const round of [5, 9])
       for (const category of ["docs", "style", "drift"])
         for (const severity of ["medium", "low"]) {
           const v = verdict({ round, severity, category });
@@ -115,16 +108,31 @@ describe("Jig's .config/review-triage.yaml", () => {
     expect(v.reply).toContain("**deferred**");
   });
 
-  test("keeps security and data-integrity findings from round 3", () => {
-    for (const category of ["security", "data-integrity"])
-      expect(verdict({ round: 3, severity: "low", category }).stance).toBe(
-        "accepted",
-      );
+  test("fixes every finding through round 3, not after", () => {
+    const stanceIn = (round: number) =>
+      verdict({ round, severity: "low", category: "docs" }).stance;
+    expect([3, 4].map(stanceIn)).toEqual(["accepted", "declined"]);
   });
 
-  test("declines medium correctness findings from round 3", () => {
-    expect(
-      verdict({ round: 3, severity: "medium", category: "correctness" }).stance,
-    ).toBe("declined");
+  test("keeps low security and data-integrity findings in every round", () => {
+    for (const round of [4, 7])
+      for (const category of ["security", "data-integrity"])
+        expect([
+          round,
+          category,
+          verdict({ round, severity: "low", category }).stance,
+        ]).toEqual([round, category, "accepted"]);
+  });
+
+  test("keeps correctness and compliance findings through round 6, not after", () => {
+    for (const category of ["correctness", "compliance"]) {
+      const stanceIn = (round: number) =>
+        verdict({ round, severity: "medium", category }).stance;
+      expect([category, ...[6, 7].map(stanceIn)]).toEqual([
+        category,
+        "accepted",
+        "declined",
+      ]);
+    }
   });
 });

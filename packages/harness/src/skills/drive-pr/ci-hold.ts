@@ -383,6 +383,9 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
       apps: policy.requiredApps,
       runs,
       latest,
+      ...(latest?.event === "unlabeled"
+        ? { floor: { after: latest.createdAt, watermark, strictAfter } }
+        : {}),
     });
   // A completed failure meets the hold precondition (a failure is a completed
   // run), so the hold must not be acquired over it: the push replaces a head

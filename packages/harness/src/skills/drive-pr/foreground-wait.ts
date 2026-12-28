@@ -197,6 +197,7 @@ const at = (dir: string, name: string) => join(dir, name);
 
 /** Signal one pid; already-gone or not-ours pids are skipped. */
 function signalPid(pid: number, signal: NodeJS.Signals): void {
+  if (pid <= 0) return;
   try {
     process.kill(pid, signal);
   } catch {
@@ -699,12 +700,17 @@ async function run(
   // A verified result requires the captured targets to be witnessed dead.
   // Unreadable snapshots withhold verified publication. If the complete tree could not
   // be captured, a later report retains treeWitnessed:false and says so.
-  const forceUnresolvedOwnedChild = () => {
-    if (process.platform !== "win32" || !tree.unresolved) return;
+  const forceUnresolvedOwnedChild = (): boolean => {
+    if (process.platform !== "win32") return false;
+    const childRunning = child.exitCode === null && child.signalCode === null;
+    const childMissing =
+      childRunning && !tree.targets.some((target) => target.pid === child.pid);
+    if (!tree.unresolved && !childMissing) return false;
     // A handle can safely end our command while CIM is unavailable, but cannot
     // establish what its unobserved descendants did during that outage.
     tree.unverifiable = true;
     forceOwnedChild(child);
+    return childRunning;
   };
   const settleWhenTerminated = (result: Result) => {
     if (settled || witnessing) return;
@@ -722,7 +728,7 @@ async function run(
         if (settled) return;
         lastRows = rows;
         trackForegroundAnchor(rows, tree);
-        forceUnresolvedOwnedChild();
+        const awaitingOwnedExit = forceUnresolvedOwnedChild();
         beginGrace();
         const now = currentMs();
         const due = tree.targets.filter(
@@ -735,6 +741,7 @@ async function run(
         ];
         const witnessGate = process.env[WITNESS_GATE_ENV];
         if (
+          awaitingOwnedExit ||
           tree.unresolved ||
           rows === null ||
           tree.targets.length > 0 ||

@@ -1,0 +1,114 @@
+---
+// What a map says about the part the reader chose: a heading and a few
+// sentences at the left, short named facts at the right. It lies in the
+// map's `.stack` (scripts/pick.ts), so the place is as tall as the longest.
+interface Props {
+  id?: string;
+  for: string;
+  eyebrow: string;
+  title: string;
+  text: string;
+  facts: readonly { name: string; value: string }[];
+}
+const { id, for: part, eyebrow, title, text, facts } = Astro.props;
+---
+
+<div class="entry" data-for={part} id={id}>
+  <div class="story">
+    <p class="eyebrow">{eyebrow}</p>
+    <h2 class="display">{title}</h2>
+    <p class="text">{text}</p>
+  </div>
+  <dl class="facts">
+    {facts.map((f) => <div><dt>{f.name}</dt><dd>{f.value}</dd></div>)}
+  </dl>
+</div>
+
+<style>
+  .entry {
+    display: grid;
+    grid-template-columns: 1fr 0.95fr;
+    gap: 5%;
+    padding: clamp(22px, 2.7vw, 40px) clamp(18px, 3vw, 44px);
+    scroll-margin-top: 440px;
+  }
+  .entry + .entry {
+    border-top: 1px solid var(--line);
+  }
+  :global(.live) .entry + .entry {
+    border-top: 0;
+  }
+  .eyebrow {
+    margin: 0;
+  }
+  h2.display {
+    margin: 12px 0 14px;
+    font-size: clamp(24px, 2.22vw, 32px);
+    line-height: 1.16;
+    letter-spacing: -0.045em;
+  }
+  .text {
+    margin: 0;
+    max-width: 58ch;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  .facts {
+    align-self: center;
+    margin: 0;
+    padding-left: 9%;
+    border-left: 1px solid var(--line);
+  }
+  .facts div {
+    display: grid;
+    grid-template-columns: 10ch 1fr;
+    gap: 20px;
+    padding: 12px 0;
+    font-size: 15px;
+    line-height: 1.5;
+  }
+  .facts div + div {
+    border-top: 1px solid var(--line);
+  }
+  dt {
+    color: var(--muted);
+    font: 500 13px/1.75 var(--mono);
+  }
+  dd {
+    margin: 0;
+    font-weight: 650;
+  }
+  /* On a phone the map says which part it is, close above. */
+  @media (width <= 760px) {
+    :global(.live) .eyebrow {
+      display: none;
+    }
+  }
+  @container (width <= 700px) {
+    .entry {
+      grid-template-columns: minmax(0, 1fr);
+      align-self: start;
+      gap: 14px;
+      padding: 18px clamp(18px, 7cqw, 28px) 14px;
+    }
+    .facts {
+      align-self: start;
+      padding: 0;
+      border: 0;
+      width: 100%;
+    }
+    .facts div {
+      gap: 12px;
+      padding: 7px 0;
+      font-size: 14.5px;
+    }
+    h2.display {
+      margin: 6px 0 8px;
+      font-size: 23px;
+    }
+    .text {
+      font-size: 15.5px;
+      line-height: 1.55;
+    }
+  }
+</style>

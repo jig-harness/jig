@@ -56,14 +56,23 @@ async function parserFor(argv: readonly string[]) {
 async function verbStatus(json: boolean): Promise<number> {
   const { gcStatus } = await import("./gc/status.ts");
   const { formatStatus } = await import("./gc/scheduler/job-status.ts");
-  const statuses = [await gcStatus()];
+  const status = await gcStatus();
+  const {
+    reason: _reason,
+    failing: _failing,
+    ...lastRun
+  } = status.lastRun ?? {};
   console.log(
     json
-      ? JSON.stringify(statuses, null, 2)
-      : statuses.map(formatStatus).join("\n"),
+      ? JSON.stringify(
+          [{ ...status, lastRun: status.lastRun === null ? null : lastRun }],
+          null,
+          2,
+        )
+      : formatStatus(status),
   );
   // An unreadable scheduler is not an absent job: report it, then fail.
-  return statuses.some((status) => status.error !== undefined) ? 1 : 0;
+  return status.error === undefined ? 0 : 1;
 }
 
 /** The refusal a managed worker gets for a verb that changes the machine, or null. */

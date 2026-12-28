@@ -1,9 +1,11 @@
 // Scope: Linear-backed follow-up tracker adapter and Linear pickup title helper
 // for the publisher. Keeps GitHub merge verification alongside Linear reads,
 // comments (with pull request link + HMAC mark), and workflow state transitions.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { issueItemOfBranch } from "@jig/protocol/attempt-branch";
-import { githubApi, object } from "./forge.ts";
+import { githubApi } from "./forge.ts";
 import {
+  isOpenLinearState,
   linearClient,
   type LinearRoute,
   linearRoute,
@@ -11,22 +13,27 @@ import {
   resolveLinearState,
   withIssueKey,
 } from "./linear.ts";
-import { PublicationProblem, StateStays, Unanswered } from "./problem.ts";
+import { person, StateStays } from "./problem.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import {
-  commitsOf,
+  githubMergeReader,
   githubTracker,
+  type ObservedWrite,
   type Tracker,
   type Written,
 } from "./tracker.ts";
 
-const momentOf = (value: unknown): number => {
-  try {
-    return Temporal.Instant.from(String(value)).epochMilliseconds;
-  } catch {
-    throw new Unanswered("GitHub did not say when it was merged");
-  }
-};
+/** Whether the work is a Linear issue. One of a source without a tracker here
+ * is refused, so it never reads as GitHub's. */
+function isLinearIssue(workId: string): boolean {
+  const kind = issueSourceKind(workId);
+  if (kind === undefined || kind === "github") return false;
+  if (kind === "linear") return parseLinearWorkId(workId) !== undefined;
+  throw person(
+    "linear-work-invalid",
+    `Unsupported source: this host has no tracker of kind ${kind}`,
+  );
+}
 
 /** Resolve and validate a Linear route for a pickup or follow-up claim. */
 function requireLinearRoute(
@@ -34,22 +41,25 @@ function requireLinearRoute(
   workId: string,
   repo: string,
 ): LinearRoute | undefined {
-  if (!parseLinearWorkId(workId)) return undefined;
+  if (!isLinearIssue(workId)) return undefined;
   const checked = linearRoute(settings.linear, workId, repo);
-  if ("refusal" in checked)
-    throw new PublicationProblem("person", checked.refusal);
+  if ("refusal" in checked) throw person(checked.code, checked.detail);
   return checked.route;
 }
 
-/** Verify a Linear pickup issue's key from Linear and include it in the title. */
-export async function linearPickupTitle(
+/** Verify a Linear pickup issue's key from Linear and include it in the title.
+ * Says what the description is now, if Linear shows it. */
+export async function linearPickupIssue(
   settings: PublisherSettings,
   workId: string,
   repo: string,
   title: string,
-): Promise<string> {
+): Promise<
+  | { readonly title: string; readonly description: string | undefined }
+  | undefined
+> {
   const route = requireLinearRoute(settings, workId, repo);
-  if (!route) return title;
+  if (!route) return undefined;
   const client = linearClient(
     route.work.organizationId,
     route.org.endpoint,
@@ -58,7 +68,10 @@ export async function linearPickupTitle(
   const read = await client.readIssue(route.work.teamId, route.work.itemId, {
     openOnly: false,
   });
-  return withIssueKey(title, read.issueKey);
+  return {
+    title: withIssueKey(title, read.issueKey),
+    description: read.bodyIncomplete ? undefined : read.issue.body,
+  };
 }
 
 /** Tracker adapter for settling a Linear issue after its GitHub PR merges. */
@@ -69,7 +82,7 @@ function linearFollowupTracker(
   githubToken: () => string,
   takenOver: boolean,
 ) {
-  const { ask, readable } = githubApi(settings.forge.api, repo, githubToken);
+  const forge = githubApi(settings.forge.api, repo, githubToken);
   const linearToken = tokenUse.of(route.org.tokenFile);
   const client = linearClient(
     route.work.organizationId,
@@ -82,36 +95,21 @@ function linearFollowupTracker(
     token: linearToken,
     prUrl: (prNumber: number) =>
       `${settings.forge.git}/${repo}/pull/${prNumber}`,
-    async merge(prNumber: number, mergeSha: string) {
-      const pull = object(readable(await ask(`/pulls/${prNumber}`)));
-      const branch = object(pull.head).ref;
-      const baseBranch = object(pull.base).ref;
-      const branchItem =
-        typeof branch === "string" ? issueItemOfBranch(branch) : undefined;
-      if (
-        pull.merged !== true ||
-        pull.merge_commit_sha !== mergeSha ||
-        (!takenOver && branchItem !== itemId) ||
-        typeof baseBranch !== "string"
-      )
-        throw new PublicationProblem(
-          "person",
-          "GitHub does not show this merge of a pull request for this Linear issue",
-        );
-      return {
-        issue: itemId,
-        baseBranch,
-        text: typeof pull.body === "string" ? pull.body : "",
-        mergedAtMs: momentOf(pull.merged_at),
-        commits: commitsOf(pull),
-      };
-    },
+    merge: githubMergeReader(
+      forge,
+      (branch) =>
+        takenOver || (branch && issueItemOfBranch(branch) === itemId)
+          ? itemId
+          : undefined,
+      "linear-merge-not-found",
+    ),
 
-    async issue(number: string, targetState?: string) {
+    async issue(number: string, targetState?: string, signal?: AbortSignal) {
       const state = await client.isClosed(
         teamId,
         number,
         targetState ?? route.team.settleState,
+        signal,
       );
       return {
         isClosed: state.isClosed,
@@ -119,6 +117,10 @@ function linearFollowupTracker(
         revision: state.revision,
         targetState: state.targetStateName,
         issueKey: state.issueKey,
+        labels: state.labels,
+        labelsIncomplete: state.labelsIncomplete,
+        body: state.body,
+        bodyIncomplete: state.bodyIncomplete,
         ...(state.url ? { url: state.url } : {}),
       };
     },
@@ -129,12 +131,52 @@ function linearFollowupTracker(
     commented: (number: string, mark: string, _sinceMs: number) =>
       client.commented(teamId, number, mark),
 
-    filed: async () => undefined,
+    filed: (mark: string, sinceMs: number, signal?: AbortSignal) =>
+      client.filed(teamId, itemId, mark, sinceMs, signal),
+
+    incompleteFiling: (mark: string, _sinceMs: number, signal?: AbortSignal) =>
+      client.incompleteFiling(teamId, itemId, mark, signal),
 
     comment: (number: string, body: string, mark: string): Promise<Written> =>
       client.comment(teamId, number, body, mark),
 
-    file: async (): Promise<Written> => ({ refused: 400 }),
+    file: (
+      title: string,
+      body: string,
+      mark: string,
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.createFollowup(teamId, itemId, title, body, mark, signal),
+
+    relateFiling: (mark: string, signal?: AbortSignal): Promise<Written> =>
+      client.relateFollowup(teamId, itemId, mark, signal),
+
+    canPark: (number: string, state: string) =>
+      client.canPark(teamId, number, state),
+
+    park: (
+      number: string,
+      state: string,
+      _replaces: readonly string[],
+      signal?: AbortSignal,
+    ): Promise<Written> =>
+      client.applyState(
+        teamId,
+        number,
+        state,
+        (read) => {
+          if (read.isClosed)
+            throw new StateStays(
+              "The issue was closed meanwhile, so it stays closed",
+            );
+          if (!isOpenLinearState(resolveLinearState(read.teamStates, state)))
+            throw new StateStays(
+              "Linear no longer shows an open parking state",
+            );
+          return undefined;
+        },
+        signal,
+      ),
 
     close(number: string, targetState?: string): Promise<Written> {
       const target = targetState ?? route.team.settleState ?? "Done";
@@ -162,7 +204,8 @@ export function linearAllowed(
   },
 ): boolean {
   const id = prepared.followup?.issueWorkId ?? prepared.workId;
-  if (!parseLinearWorkId(id)) return true;
+  const kind = issueSourceKind(id);
+  if (kind === undefined || kind === "github") return true;
   return !("refusal" in linearRoute(settings.linear, id, prepared.repo));
 }
 
@@ -212,7 +255,33 @@ export function followupTrackerFor(
   };
 }
 
-export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
+export type FollowupTracker = Omit<
+  Tracker,
+  "issue" | "close" | "comment" | "filed" | "file"
+> & {
+  readonly filed: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<ObservedWrite | undefined>;
+  readonly incompleteFiling?: (
+    mark: string,
+    sinceMs: number,
+    signal?: AbortSignal,
+  ) => Promise<
+    { readonly title: string; readonly description: string } | undefined
+  >;
+  /** Relate the filing that `incompleteFiling` found. It never files one. */
+  readonly relateFiling?: (
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
+  readonly file: (
+    title: string,
+    body: string,
+    mark: string,
+    signal?: AbortSignal,
+  ) => Promise<Written>;
   readonly comment: (
     number: string,
     body: string,
@@ -221,6 +290,7 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
   readonly issue: (
     number: string,
     targetState?: string,
+    signal?: AbortSignal,
   ) => Promise<{
     readonly isClosed: boolean;
     readonly inTargetState?: boolean;
@@ -228,6 +298,16 @@ export type FollowupTracker = Omit<Tracker, "issue" | "close" | "comment"> & {
     readonly targetState?: string;
     readonly issueKey?: string;
     readonly url?: string;
+    readonly labels: readonly string[];
+    readonly labelsIncomplete?: boolean;
+    readonly body: string;
+    readonly bodyIncomplete?: boolean;
   }>;
-  readonly close: (number: string, targetState?: string) => Promise<Written>;
+  readonly close: (
+    number: string,
+    targetState?: string,
+    clearLabels?: readonly string[],
+    signal?: AbortSignal,
+    alreadyClosed?: boolean,
+  ) => Promise<Written>;
 };

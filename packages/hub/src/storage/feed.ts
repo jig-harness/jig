@@ -3,6 +3,9 @@
 // caller applies the viewer's scope to every row it builds from them.
 import type { ViewerInboxItem } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
+import { REPAIR_READ_BOUND_MS } from "../drives/round.ts";
+import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
+import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import {
   type Decision,
   first,
@@ -11,7 +14,16 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
-import { FEED_DECISIONS, type FeedChange } from "./feed-changes.ts";
+import {
+  dashboardUnfinishedWork,
+  dashboardDeadline,
+} from "./dashboard-attention.ts";
+import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
+import type { RepairHostsChanged } from "./host-load.ts";
+import { changedRepairPlaces } from "./repair-place-feed.ts";
+import type { managedPullRoster } from "./followup.ts";
+import { RESULT_AWAY_MS, resultsOwedByHosts } from "./lapse.ts";
+import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
   readMergeWish,
@@ -19,13 +31,24 @@ import {
   type StoredMergeWish,
 } from "./merge-wish-rows.ts";
 import { managedPulls } from "./publication.ts";
+import { expiredReviewPermissions } from "./pull-readiness.ts";
+import { readinessDeadlinesAfter } from "./readiness-attempt.ts";
+import { repairWaitDeadlinesAfter } from "./round-waits.ts";
+import { standingWaitDeadlinesAfter } from "./standing-waits.ts";
 import { parseStoredJson } from "./records.ts";
-import { readPosition } from "./recover.ts";
+import { readPosition } from "./recovery-position.ts";
+import { sourceIneligibleDeadlinesAfter } from "./repo-hold-labels.ts";
 import type { SourceItemView } from "./source-model.ts";
 import { controlInForce } from "./work.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
+import {
+  type WorkRepository,
+  within,
+  workRepositoryContains,
+  workRepositoryMatches,
+} from "./work-repositories.ts";
 
-const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
+export const SNAPSHOT_LIFETIME_MS = 5 * 60_000;
 /** Snapshots kept for one viewer. A new one drops the oldest. */
 const SNAPSHOTS_PER_VIEWER = 4;
 
@@ -34,12 +57,14 @@ const SNAPSHOTS_PER_VIEWER = 4;
 export interface FeedPosition {
   readonly serial: number;
   readonly atMs: number;
+  readonly purgeStamp?: string;
 }
 
 export interface FeedChanges {
   readonly position: FeedPosition;
   /** Each changed work ID with the repositories it left. */
   readonly work: ReadonlyMap<string, readonly string[]>;
+  readonly canWait: boolean;
 }
 
 /** Whose snapshot it is, and of which query. */
@@ -105,7 +130,13 @@ function storedHeader(body: string): {
   if (typeof value?.serial !== "number" || typeof value.atMs !== "number")
     throw new HubStorageError("invalid-database", "invalid stored feed place");
   return {
-    position: { serial: value.serial, atMs: value.atMs },
+    position: {
+      serial: value.serial,
+      atMs: value.atMs,
+      ...(typeof value.purgeStamp === "string"
+        ? { purgeStamp: value.purgeStamp }
+        : {}),
+    },
     ...(typeof value.inboxStamp === "string"
       ? { inboxStamp: value.inboxStamp }
       : {}),
@@ -120,11 +151,18 @@ function storedHeader(body: string): {
 
 /** Work whose lease, offer or readiness ended in this time, and the targets of
  * the holds that did. */
-function lapsed(db: Queries, fromMs: number, toMs: number) {
+function lapsed(
+  db: Queries,
+  fromMs: number,
+  toMs: number,
+  repositoryIds?: readonly WorkRepository[],
+) {
   const ended = sql`expires_ms>${fromMs} AND expires_ms<=${toMs}`;
   const work = db.all<{ id: string }>(
     sql`SELECT work_id AS id FROM attempt WHERE p='work' AND terminal IS NULL AND ${ended}
       UNION SELECT work_id FROM offer WHERE p='work' AND status='pending' AND ${ended}
+      UNION SELECT id FROM (${sourceIneligibleDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT id FROM (${followupWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
       UNION SELECT pull_id FROM merge_wish WHERE p='work'
         AND json_extract(body,'$.wish.stage') IN ('waiting','checking','sending')
         AND json_extract(body,'$.wish.endsAtMs')>${fromMs}
@@ -132,7 +170,13 @@ function lapsed(db: Queries, fromMs: number, toMs: number) {
   );
   const unready = db.all<{ partition: string; item: string }>(
     sql`SELECT p AS partition,item FROM source_item
-      WHERE readiness_expires>${fromMs} AND readiness_expires<=${toMs}`,
+      WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
+        AND readiness_expires>${fromMs} AND readiness_expires<=${toMs}
+      UNION ${expiredReviewPermissions(fromMs, toMs, repositoryIds)}
+      UNION SELECT partition,item FROM (${readinessDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${repairWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${standingWaitDeadlinesAfter(fromMs)}) WHERE at<=${toMs}
+      UNION SELECT partition,item FROM (${askedRoundDeadlinesAfter(fromMs, REPAIR_READ_BOUND_MS)}) WHERE at<=${toMs}`,
   );
   const targets = db.all<{ id: string }>(
     sql`SELECT DISTINCT target AS id FROM control_request WHERE p='work'
@@ -174,16 +218,17 @@ function shows(
   db: Queries,
   workId: string,
   left: readonly string[],
-  repositoryIds: readonly string[],
+  repositoryIds: readonly WorkRepository[],
 ): boolean {
   const ref = sourceItemOf(workId);
-  const bound =
-    ref &&
-    first<{ repo: string | null }>(
-      db,
-      sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
-    );
-  return [...left, bound?.repo ?? ""].some((id) => repositoryIds.includes(id));
+  if (!ref) return false;
+  const bound = first<{ repo: string | null }>(
+    db,
+    sql`SELECT repo FROM source_item WHERE p=${ref.partition} AND item=${ref.item}`,
+  );
+  return [...left, bound?.repo ?? ""].some((id) =>
+    workRepositoryContains(repositoryIds, ref.partition, id),
+  );
 }
 
 /** Every value stated for a key, over all the entries. */
@@ -232,7 +277,11 @@ function expandTargetOrders(
   }
 }
 
-export function feedOperations(db: Queries, keepDerived: KeepDerived) {
+export function feedOperations(
+  db: Queries,
+  keepDerived: KeepDerived,
+  repairHostsChanged?: RepairHostsChanged,
+) {
   const serialNow = () =>
     storedInteger(readPosition(db)?.serial ?? 0, "recovery serial");
 
@@ -249,13 +298,119 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
       .map(({ delta }) => parseStoredJson(delta) as unknown as FeedChange);
   }
 
-  function collect(
+  /** Where each of these items is now. An item that is gone has no place. */
+  function placesOf(workIds: Iterable<string>): Map<string, string | null> {
+    const refs = [...workIds]
+      .map(sourceItemOf)
+      .filter((ref) => ref !== undefined)
+      .map(({ partition, item }) => [partition, item]);
+    if (!refs.length) return new Map();
+    const found = db.all<{
+      partition: string;
+      item: string;
+      repo: string | null;
+    }>(
+      sql`SELECT p AS partition,item,repo FROM source_item WHERE (p,item) IN (
+        SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+        FROM json_each(${JSON.stringify(refs)}))`,
+    );
+    return new Map(
+      found.flatMap(({ repo, ...ref }) => {
+        const workId = workIdOf(ref);
+        return workId === undefined ? [] : [[workId, repo] as const];
+      }),
+    );
+  }
+
+  /** The decisions of these that changed work in the repositories. It walks
+   * back from now, so each change counts for the repository its item was in
+   * then, whenever the question is asked. */
+  function admittedOf(
+    entries: readonly {
+      readonly serial: number;
+      readonly change: FeedChange;
+    }[],
+    repositoryIds: readonly WorkRepository[],
+  ): readonly number[] {
+    // Only an entry of an earlier version leaves its orders to be looked up.
+    const orders = gathered(
+      ordersOn(
+        db,
+        new Set(
+          entries.flatMap(({ change }) => (change.held ? [] : change.targets)),
+        ),
+      ).map(({ workId, target }) => [target, workId] as const),
+    );
+    const moves = new Map<string, boolean>();
+    /** Whether hosts and rules of this scope decide a repair place that the
+     * reader sees. */
+    const movesPlace = (scope: string) => {
+      const known =
+        moves.get(scope) ??
+        changedRepairPlaces(db, 0, 0, repositoryIds, undefined, [scope])
+          .length > 0;
+      moves.set(scope, known);
+      return known;
+    };
+    const named = entries.map(({ serial, change }) => ({
+      serial,
+      change,
+      workIds: [
+        ...change.items,
+        ...(change.waiting ?? []),
+        ...(change.rounds ?? []),
+        ...change.work,
+        ...change.targets,
+        ...(change.held ??
+          change.targets.flatMap((target) => orders.get(target) ?? [])),
+      ],
+    }));
+    const places = placesOf(new Set(named.flatMap(({ workIds }) => workIds)));
+    const admits = (workId: string, repositoryId: string | null | undefined) =>
+      repositoryId != null &&
+      workRepositoryMatches(repositoryIds, workId, repositoryId);
+    const found: number[] = [];
+    for (const { serial, change, workIds } of named.reverse()) {
+      const scopes = [
+        ...(change.hostGrantScopes ?? []),
+        ...(change.providerPolicyScopes ?? []),
+        ...(change.hostRouteScopes ?? []),
+      ];
+      const left = Object.entries(change.left);
+      if (
+        workIds.some((workId) => admits(workId, places.get(workId))) ||
+        left.some(([workId, repositoryId]) => admits(workId, repositoryId)) ||
+        scopes.some(movesPlace)
+      )
+        found.push(serial);
+      for (const [workId, repositoryId] of left)
+        places.set(workId, repositoryId);
+    }
+    return found.reverse();
+  }
+
+  function* collect(
     since: FeedPosition,
     nowMs: number,
-    repositoryIds: readonly string[],
+    repositoryIds: readonly WorkRepository[],
+    includeRounds: boolean,
   ) {
     const entries = entriesSince(since.serial);
-    const ended = lapsed(db, since.atMs, nowMs);
+    const ended = lapsed(db, since.atMs, nowMs, repositoryIds);
+    const repairPlaces = changedRepairPlaces(
+      db,
+      since.atMs,
+      nowMs,
+      repositoryIds,
+      repairHostsChanged?.(since.atMs, nowMs),
+      entries.flatMap(
+        ({
+          hostGrantScopes = [],
+          providerPolicyScopes = [],
+          hostRouteScopes = [],
+        }) => [...hostGrantScopes, ...providerPolicyScopes, ...hostRouteScopes],
+      ),
+    );
     const targets = new Set([
       ...entries.flatMap((entry) => entry.targets),
       ...ended.targets,
@@ -267,34 +422,104 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
         )
       : [];
     const items = new Set(entries.flatMap((entry) => entry.items));
+    const waiting = entries.flatMap(({ waiting = [], rounds = [] }) =>
+      includeRounds ? [...waiting, ...rounds] : waiting,
+    );
+    const orders = entries.flatMap((entry) => entry.work);
+    const ordinary =
+      items.size +
+      orders.length +
+      targets.size +
+      ended.work.length +
+      repairPlaces.length;
+    for (const workId of waiting) items.add(workId);
     const left = gathered(
       entries.flatMap((entry) => Object.entries(entry.left)),
     );
     const unlinked = gathered(
       entries.flatMap((entry) => Object.entries(entry.unlinked)),
     );
-    const linked = [...items].flatMap((workId) =>
-      shows(db, workId, left.get(workId) ?? [], repositoryIds)
-        ? [...linkedIds(db, workId), ...(unlinked.get(workId) ?? [])]
-        : [],
-    );
-    return new Map(
+    const linked: string[] = [];
+    for (const workId of items) {
+      yield;
+      if (shows(db, workId, left.get(workId) ?? [], repositoryIds))
+        linked.push(...linkedIds(db, workId), ...(unlinked.get(workId) ?? []));
+    }
+    const work = new Map(
       [
         ...items,
         ...linked,
-        ...entries.flatMap((entry) => entry.work),
+        ...orders,
         ...targets,
         ...ended.work,
+        ...repairPlaces,
         ...held.map(({ id }) => id),
       ].map((workId) => [workId, left.get(workId) ?? []]),
     );
+    return { work, canWait: waiting.length > 0 && ordinary === 0 };
+  }
+
+  function* changesAt(
+    since: FeedPosition,
+    nowMs: number,
+    repositoryIds: readonly WorkRepository[],
+    includeRounds = false,
+  ): Generator<void, FeedChanges | undefined> {
+    const serial = serialNow();
+    if (!reaches(since.serial, serial)) return undefined;
+    return {
+      position: { ...since, serial, atMs: Math.max(since.atMs, nowMs) },
+      ...(yield* collect(since, nowMs, repositoryIds, includeRounds)),
+    };
   }
 
   return {
-    feedPosition: (atMs: number): FeedPosition => ({
-      serial: readQuery(serialNow),
-      atMs,
-    }),
+    feedPurgeChanged: (
+      position: FeedPosition,
+      repositoryIds: readonly string[],
+    ) =>
+      readQuery(
+        () => position.purgeStamp !== measurementPurgeStamp(db, repositoryIds),
+      ),
+
+    feedPosition: (
+      atMs: number,
+      repositoryIds: readonly string[] = [],
+    ): FeedPosition =>
+      readQuery(() => {
+        const purgeStamp = measurementPurgeStamp(db, repositoryIds);
+        return {
+          serial: serialNow(),
+          atMs,
+          ...(purgeStamp ? { purgeStamp } : {}),
+        };
+      }),
+
+    /** The decisions after a serial that changed work in these repositories,
+     * in order, and the last serial looked at. Undefined when the feed no
+     * longer reaches back to it. */
+    feedAdmittedSince: (
+      since: number,
+      repositoryIds: readonly WorkRepository[],
+    ):
+      | { readonly serial: number; readonly admitted: readonly number[] }
+      | undefined =>
+      readQuery(() => {
+        const serial = serialNow();
+        if (!reaches(since, serial)) return undefined;
+        if (serial === since) return { serial, admitted: [] };
+        const entries = db
+          .all<{ serial: bigint; delta: string }>(
+            sql`SELECT stream_seq AS serial,delta FROM stream_delta
+              WHERE p='work' AND audience='viewer' AND stream_seq>${since}
+              ORDER BY stream_seq`,
+          )
+          .map(({ serial: at, delta }) => ({
+            serial: storedInteger(at, "feed serial"),
+            change: parseStoredJson(delta) as unknown as FeedChange,
+          }));
+        return { serial, admitted: admittedOf(entries, repositoryIds) };
+      }),
 
     /** The work that changed since a position, for a reader of these
      * repositories. It may name work of others, which the reader must drop.
@@ -303,16 +528,25 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     feedChanges(
       since: FeedPosition,
       nowMs: number,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
+      includeRounds = false,
     ): FeedChanges | undefined {
       return readQuery(() => {
-        const serial = serialNow();
-        if (!reaches(since.serial, serial)) return undefined;
-        return {
-          position: { serial, atMs: Math.max(since.atMs, nowMs) },
-          work: collect(since, nowMs, repositoryIds),
-        };
+        const scan = changesAt(since, nowMs, repositoryIds, includeRounds);
+        for (let next = scan.next(); ; next = scan.next())
+          if (next.done) return next.value;
       });
+    },
+
+    async feedChangesInSlices(
+      turn: () => Promise<void>,
+      ...args: Parameters<typeof changesAt>
+    ) {
+      const scan = changesAt(...args);
+      for (let next = scan.next(); ; next = scan.next()) {
+        if (next.done) return next.value;
+        await turn();
+      }
     },
 
     /** Whether something these repositories showed at a position was deleted
@@ -320,13 +554,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
      * position may still be sent. */
     workLeftSince: (
       serial: number,
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
     ): boolean =>
       readQuery(
         () =>
           !reaches(serial, serialNow()) ||
           entriesSince(serial).some(({ left }) =>
-            Object.values(left).some((id) => repositoryIds.includes(id)),
+            Object.entries(left).some(([workId, id]) =>
+              workRepositoryMatches(repositoryIds, workId, id),
+            ),
           ),
       ),
 
@@ -336,9 +572,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
     keepSnapshot(
       key: SnapshotKey,
       nowMs: number,
-      build: () => SnapshotContent,
+      build: () => SnapshotContent | undefined,
     ) {
       return keepDerived((tx) => {
+        const content = build();
+        if (!content) return undefined;
         const {
           position,
           repositoryIds,
@@ -346,7 +584,7 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           inboxStamp,
           inbox,
           inboxTruncated,
-        } = build();
+        } = content;
         tx.run(
           sql`DELETE FROM query_snapshot WHERE p='work' AND valid_until<=${nowMs}`,
         );
@@ -372,9 +610,10 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             operation,query_digest,watermark,stream_heads,valid_until)
           VALUES ('work',${key.principalId},${key.grantRevision},${key.scopeDigest},${key.audience},
             'viewer.snapshot',${key.queryDigest},${watermark},${headerBody},${nowMs + SNAPSHOT_LIFETIME_MS})`);
-        for (const { sort, workId, body } of rows)
-          tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
-            VALUES ('work',${watermark},${sort},${workId},${body})`);
+        tx.run(sql`INSERT INTO query_row (p,watermark,sort_tuple,stable_id,body)
+          SELECT 'work',${watermark},json_extract(value,'$.sort'),
+            json_extract(value,'$.workId'),json_extract(value,'$.body')
+          FROM json_each(${JSON.stringify(rows)})`);
         return watermark;
       });
     },
@@ -435,14 +674,16 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .map(({ work_id }) => work_id),
       ),
 
-    /** Escalated effect reservations for one work item, using the work-item index prefix. */
+    /** Escalated effect reservations for one work item, using the work-item index
+     * prefix. The `+` keeps SQLite from walking every effect of the partition
+     * to save this sort. */
     escalatedEffectsOf: (workId: string): readonly string[] =>
       readQuery(() =>
         db
           .all<{ reservation: string }>(
             sql`SELECT reservation FROM effect
                 WHERE p='work' AND work_id=${workId} AND status='escalated'
-                ORDER BY reservation`,
+                ORDER BY +reservation`,
           )
           .map(({ reservation }) => reservation),
       ),
@@ -489,15 +730,41 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           .filter((wish): wish is StoredMergeWish => wish !== undefined),
       ),
 
+    dashboardUnfinishedWork: (
+      repositoryIds: readonly WorkRepository[],
+      nowMs: number,
+      previousManagedPulls?: ReturnType<typeof managedPullRoster>,
+    ) =>
+      readQuery(() =>
+        dashboardUnfinishedWork(db, repositoryIds, nowMs, previousManagedPulls),
+      ),
+
+    /** Reuse stored decisions only across reads of existing issues. A missing
+     * journal window or any decision forces a read. */
+    dashboardIssueReads: (serial: number) =>
+      readQuery(() => {
+        if (!reaches(serial, serialNow())) return undefined;
+        const entries = entriesSince(serial);
+        if (!entries.every(({ onlyIssueReads }) => onlyIssueReads))
+          return undefined;
+        return {
+          items: entries.flatMap(({ items }) => items),
+          sameWorkGroups: entries.every(({ sameWorkGroups }) => sameWorkGroups),
+        };
+      }),
+
+    dashboardDeadline: (nowMs: number) =>
+      readQuery(() => dashboardDeadline(db, nowMs)),
+
     /** Candidate work IDs within `repositoryIds` that may produce an Inbox
      * item, without scanning idle backlog issues or unrelated repositories. */
     inboxCandidateWorkIds: (
-      repositoryIds: readonly string[],
+      repositoryIds: readonly WorkRepository[],
       nowMs: number,
+      followupInbox?: readonly string[],
     ): readonly string[] =>
       readQuery(() => {
         if (repositoryIds.length === 0) return [];
-        const repos = list(repositoryIds);
         const inRepos = (
           workIds: readonly string[],
           openIssueOnly = false,
@@ -508,14 +775,13 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ partition, item }) => [partition, item]);
           if (pairs.length === 0) return [];
           const openFilter = openIssueOnly
-            ? sql`AND source_kind='issue' AND closed_ms IS NULL AND source_state IS NOT 'closed' AND (workflow IS NULL OR workflow NOT IN ('done','cancelled'))`
+            ? sql`AND i.source_kind='issue' AND i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND (i.workflow IS NULL OR i.workflow NOT IN ('done','cancelled'))`
             : sql``;
           return db
             .all<{ partition: string; item: string }>(
-              sql`SELECT p AS partition, item FROM source_item
-                  WHERE repo IN (SELECT value FROM json_each(${repos}))
-                    ${openFilter}
-                    AND (p, item) IN (
+              sql`SELECT i.p AS partition, i.item FROM source_item AS i
+                  WHERE ${within(repositoryIds)} ${openFilter}
+                    AND (i.p, i.item) IN (
                       SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]')
                       FROM json_each(${JSON.stringify(pairs)})
                     )`,
@@ -523,27 +789,41 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(workIdOf)
             .filter((id): id is string => id !== undefined);
         };
+        // A pull needs readiness, review, a repair attempt or a settlement
+        // before it makes a card. Pending approvals and explicit holds are
+        // collected separately below.
+        const pullId = sql`'pull:' || json_extract(substr(i.p,6),'$[0]') ||
+          ':' || json_extract(substr(i.p,6),'$[1]') || ':' || json_extract(i.item,'$[1]')`;
         const openPulls = db
           .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p>='repo:' AND p<'repo;' AND source_kind='pull'
-                  AND closed_ms IS NULL AND source_state IS NOT 'closed' AND source_state IS NOT 'merged'
-                  AND repo IN (SELECT value FROM json_each(${repos}))`,
+            sql`SELECT i.p AS partition,i.item FROM source_item AS i
+                WHERE i.p>='repo:' AND i.p<'repo;' AND i.source_kind='pull'
+                  AND i.closed_ms IS NULL AND i.source_state IS NOT 'closed' AND i.source_state IS NOT 'merged'
+                  AND ${within(repositoryIds)}
+                  AND (i.readiness_expires IS NOT NULL OR i.forge_decision='changes-requested'
+                    OR EXISTS (SELECT 1 FROM event_record e WHERE e.p=i.p AND e.entity=i.item
+                      AND e.family IN ('pull-readiness','pull-settlement','readiness-attempt'))
+                    OR EXISTS (SELECT 1 FROM attempt a WHERE a.p='work' AND a.work_id=${pullId})
+                    OR EXISTS (SELECT 1 FROM partition_head h CROSS JOIN event_record e
+                      WHERE h.p>='repo:' AND h.p<'repo;' AND e.p=h.p
+                        AND e.family='pull-takeover' AND e.binding=${pullId}))`,
           )
           .map(workIdOf)
           .filter((id): id is string => id !== undefined);
         const waiting = inRepos(
           db
             .all<{ work_id: string }>(
-              sql`SELECT DISTINCT work_id FROM attempt
-                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL AND expires_ms>${nowMs}`,
+              sql`SELECT DISTINCT work_id FROM (${resultsOwedByHosts}) AS owed
+                  WHERE expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS}`,
             )
             .map(({ work_id }) => work_id),
         );
-        const failedFollowups = inRepos(
-          db
-            .all<{ work_id: string }>(
-              sql`SELECT a.work_id
+        const failedFollowups =
+          followupInbox ??
+          inRepos(
+            db
+              .all<{ work_id: string }>(
+                sql`SELECT a.work_id
                   FROM attempt AS a
                   JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
                   JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
@@ -552,9 +832,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                   GROUP BY a.work_id
                   HAVING SUM(CASE WHEN a.terminal='completed' OR a.terminal IS NULL THEN 1 ELSE 0 END)=0
                      AND SUM(CASE WHEN a.terminal IS NOT NULL AND a.terminal<>'released:tracker-rate-limited' THEN 1 ELSE 0 END)>=3`,
-            )
-            .map(({ work_id }) => work_id),
-        );
+              )
+              .map(({ work_id }) => work_id),
+          );
         const exhausted = inRepos(
           db
             .all<{ work_id: string }>(
@@ -564,21 +844,34 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             .map(({ work_id }) => work_id),
           true,
         );
-        const takenMerged = db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT DISTINCT e.p AS partition, e.entity AS item
+        const questions = db
+          .all<{ work_id: string }>(
+            sql`SELECT target AS work_id FROM control_request
+                WHERE p='work' AND actor='hub' AND request_id LIKE 'question:%' AND disposition IS NULL`,
+          )
+          .map(({ work_id }) => work_id);
+        // The follow-up of a merge asks about work that is closed.
+        const asked = [
+          ...inRepos(questions, true),
+          ...inRepos(questions.filter((id) => id.startsWith("pull:"))),
+        ];
+        const takenMerged = followupInbox
+          ? []
+          : db
+              .all<{ partition: string; item: string }>(
+                sql`SELECT DISTINCT e.p AS partition, e.entity AS item
                 FROM event_record AS e
                 JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE e.p>='repo:' AND e.p<'repo;' AND e.family='pull-takeover'
-                  AND i.repo IN (SELECT value FROM json_each(${repos}))
+                  AND ${within(repositoryIds)}
                   AND EXISTS (
                     SELECT 1 FROM event_record AS s
                     WHERE s.p=e.p AND s.family='pull-settlement' AND s.entity=e.entity
                       AND json_extract(s.body,'$.outcome')='merged'
                   )`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
+              )
+              .map(workIdOf)
+              .filter((id): id is string => id !== undefined);
         const completedTaken = takenMerged.length
           ? new Set(
               db
@@ -594,6 +887,15 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
                 .map(({ work_id }) => work_id),
             )
           : new Set<string>();
+        const refusedHolds = inRepos(
+          db
+            .all<{ target: string }>(
+              sql`SELECT DISTINCT target FROM control_request
+                  WHERE p='work' AND action='hold' AND actor='hub'
+                    AND request_id LIKE 'refused:%' AND disposition IS NULL`,
+            )
+            .map(({ target }) => target),
+        );
         const takenPending = takenMerged.filter(
           (id) => !completedTaken.has(id),
         );
@@ -603,24 +905,11 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
             ...waiting,
             ...failedFollowups,
             ...exhausted,
+            ...refusedHolds,
+            ...asked,
             ...takenPending,
           ]),
         ];
-      }),
-
-    /** Open pull request work IDs across `repositoryIds`, used only for
-     * startup/gap seeding of the Web Push ready-count index (never per send). */
-    openPullIds: (repositoryIds: readonly string[]): readonly string[] =>
-      readQuery(() => {
-        if (repositoryIds.length === 0) return [];
-        return db
-          .all<{ partition: string; item: string }>(
-            sql`SELECT p AS partition, item FROM source_item
-                WHERE p LIKE 'repo:%' AND source_kind='pull' AND closed_ms IS NULL
-                  AND repo IN (SELECT value FROM json_each(${list(repositoryIds)}))`,
-          )
-          .map(workIdOf)
-          .filter((id): id is string => id !== undefined);
       }),
 
     /** Incrementally changed work IDs from `stream_delta` after `afterSerial`
@@ -637,6 +926,9 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           readonly serial: number;
           readonly work: ReadonlyMap<string, number>;
           readonly truncated: boolean;
+          /** The part of `work` that changed because a time passed. No
+           * decision recorded what it shows. */
+          readonly lapsed: ReadonlySet<string>;
         }
       | undefined =>
       readQuery(() => {
@@ -656,26 +948,29 @@ export function feedOperations(db: Queries, keepDerived: KeepDerived) {
           const seq = storedInteger(row.stream_seq, "stream_delta.stream_seq");
           lastSerial = Math.max(lastSerial, seq);
           const change = parseStoredJson(row.delta) as unknown as FeedChange;
-          for (const workId of [...change.items, ...change.work])
+          for (const workId of [
+            ...change.items,
+            ...(change.waiting ?? []),
+            ...change.work,
+          ])
             work.set(workId, seq);
           for (const target of change.targets) {
             work.set(target, seq);
             targets.set(target, seq);
           }
         }
-        collectLapsedWork(
-          db,
-          work,
-          targets,
-          Math.max(lastSerial, current),
-          sinceAtMs,
-          nowMs,
-        );
+        const ended = new Map<string, number>();
+        const endedTargets = new Map<string, number>();
+        const now = Math.max(lastSerial, current);
+        collectLapsedWork(db, ended, endedTargets, now, sinceAtMs, nowMs);
+        expandTargetOrders(db, ended, endedTargets, now);
         expandTargetOrders(db, work, targets, lastSerial);
+        for (const [workId, seq] of ended) work.set(workId, seq);
         return {
           serial: truncated ? lastSerial : current,
           work,
           truncated,
+          lapsed: new Set(ended.keys()),
         };
       }),
   };

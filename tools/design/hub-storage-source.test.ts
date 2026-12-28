@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   openHubStorage,
   repoPartition,
@@ -190,7 +191,7 @@ test("records forge and CI observations in the canonical repository partition", 
     baseSha: "b".repeat(40),
     decisionChangedAtMs: 110,
     requirementsDigest: `sha256:${"c".repeat(64)}`,
-    events: [],
+    reviewDigest: `sha256:${createHash("sha256").update("[]").digest("hex")}`,
   });
   expect(
     f.db.query("SELECT coverage FROM observation WHERE source='forge'").get(),

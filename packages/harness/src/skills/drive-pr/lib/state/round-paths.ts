@@ -210,6 +210,7 @@ export interface EscalationState {
   roundPaths?: RoundPaths[];
   lastEscalatedRound?: number;
   lastEscalatedInvariant?: string;
+  cutEscalationRound?: number;
 }
 
 /**
@@ -240,18 +241,40 @@ export interface EscalationState {
  * that the acknowledgment did not settle the class.
  */
 export function structuralEscalationArmed(s: EscalationState): boolean {
-  const entries = [...(s.roundPaths ?? [])].sort((a, b) => a.round - b.round);
   const since = s.lastEscalatedRound ?? 0;
-  for (let i = 1; i < entries.length; i++) {
+  if ((s.cutEscalationRound ?? 0) > since) return true;
+  const entries = [...(s.roundPaths ?? [])].sort((a, b) => a.round - b.round);
+  return latestStructuralRecurrence(entries) > since;
+}
+
+/** The later round of the newest recurring pair in sorted anchors, or zero. */
+export function latestStructuralRecurrence(
+  entries: readonly RoundPaths[],
+): number {
+  for (let i = entries.length - 1; i >= 1; i--) {
     const prev = entries[i - 1];
     const cur = entries[i];
-    if (prev === undefined || cur === undefined) continue;
-    if (cur.round !== prev.round + 1) continue;
-    if (cur.round <= since) continue;
+    if (prev === undefined || cur === undefined || cur.round !== prev.round + 1)
+      continue;
     const prevSet = new Set(prev.paths);
-    if (cur.paths.some((p) => prevSet.has(p))) return true;
+    if (cur.paths.some((p) => prevSet.has(p))) return cur.round;
   }
-  return false;
+  return 0;
+}
+
+/** A cut recurrence ends in round 2 or later, within the recorded rounds. */
+export function isOptionalCutEscalationRound(
+  value: unknown,
+  rounds: unknown,
+): boolean {
+  return (
+    value === undefined ||
+    (typeof value === "number" &&
+      Number.isSafeInteger(value) &&
+      value >= 2 &&
+      typeof rounds === "number" &&
+      value <= rounds)
+  );
 }
 
 /**

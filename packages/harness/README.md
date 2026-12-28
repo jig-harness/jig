@@ -14,7 +14,7 @@ jig hub snapshot --views inbox,health --json
 jig hub thread get w7 t4 --json
 jig hub receipt get w7 r3 --json
 jig hub fleet hosts --json
-jig hub work retry w7 --expected-revision 42 --key retry-w7-r42 --json
+jig hub work retry w7 --attempt 3 --expected-revision 42 --key retry-w7-r42 --json
 jig hub request show r9 --json
 jig hub watch --repo sample/widgets --cursor-file ./work.cursor --jsonl
 ```
@@ -28,7 +28,10 @@ versioned result on one line for a single call, or a stream of records for
 Use `work hold`, `work release`, `work stop` and `work retry` for
 the managed controls formerly sent to a drive. A hold or stop blocks new
 work. A stop also ends an agent that is already running, within about a minute.
-A hold lets it finish, and nothing is published until the hold is released. Use the Hub's Work, Inbox
+A hold lets it finish, and nothing is published until the hold is released.
+A release names the one hold or stop it lifts with `--hold`. A retry, and a
+stop with `--scope attempt`, name the attempt with `--attempt`. Without the
+name the command changes nothing and says what there is to name. Use the Hub's Work, Inbox
 and thread reads to check its current state. Answer a parked question at
 its forge or tracker using the decision the source records. See the
 [workflow mapping](../../design/hub-protocol/catalog.md#complete-surviving-dispatcher-action-parity-mapping).
@@ -46,7 +49,7 @@ to the artifact list in `jig-result.json`. These copies can contain private
 repository material. Each directory holds at most 16 MiB of listed files, and
 the host keeps the newest 20 directories. Delete one after inspection when its
 files are no longer needed. For a failed follow-up, use **Retry follow-up**
-on the dashboard work record, or read its revision and use `work retry`.
+on the dashboard work record, or read its revision and its attempt and use `work retry`.
 
 ## Receipts and watches
 

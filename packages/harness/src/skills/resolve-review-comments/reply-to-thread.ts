@@ -19,6 +19,12 @@ import {
  *
  * Usage: bun reply-to-thread.ts <THREAD_NODE_ID> [--no-outcome] --body-file reply.md
  * Programmatic callers may supply the body on standard input instead.
+ * --fix-commit <sha> --failing-test <path>, given together with an accepted
+ * outcome, answer a finding an agent opened: the commit must be on the pull
+ * request, descend from the one the finding was written on, and change the
+ * test, which failed before it. The reply shows both. Every reply leaves a
+ * receipt (`agent-receipts.ts`), by which resolve-thread.ts tells it from a
+ * person's comment under the same login.
  * File and standard-input bodies are read verbatim; the text never becomes
  * shell source. Outcome validation and the mutation fences apply equally.
  *
@@ -29,9 +35,11 @@ import {
 import { readFileSync } from "node:fs";
 import {
   fail,
+  printCliErr,
   readStdinAll,
   runMain,
 } from "../../../../../plugin/shared/cli.ts";
+import { decodeJson, isRecord } from "../../../../../plugin/shared/guards.ts";
 import {
   ghCallTimeoutSeconds,
   heldRun,
@@ -42,6 +50,16 @@ import {
 import { runSibling } from "../self.ts";
 import { traceGhRunner } from "../../../../../plugin/shared/trace.ts";
 import { realGhForAuthorizedCall } from "../../shared/review-threads/gh.ts";
+import {
+  type AgentComment,
+  type FixProof,
+  recordAgentComment,
+} from "../../shared/review-threads/agent-receipts.ts";
+import {
+  proofRefusal,
+  type ThreadPull,
+} from "../../shared/review-threads/agent-thread.ts";
+import { readThreadPull } from "../../shared/review-threads/resolution-reply.ts";
 import { assertThreadPrOpen } from "../../shared/review-threads/thread-liveness.ts";
 
 /**
@@ -163,11 +181,13 @@ export function validateOutcomeBody(body: string): boolean {
  * liveness check, the `clear-lease` recovery — arrives verbatim rather than
  * summarised.
  */
-async function assertPostAllowed(): Promise<void> {
+export async function assertPostAllowed(
+  what = "reply-to-thread.ts (drive lease)",
+): Promise<void> {
   const r = await runSibling(
     "drive-pr",
     "assert-post-allowed",
-    ["--what", "reply-to-thread.ts (drive lease)"],
+    ["--what", what],
     // Comfortably ABOVE the fence's own inner deadlines — it makes up to two
     // `git` calls, each bounded by `$GIT_CALL_TIMEOUT` (30s default), so a
     // tighter bound here would fire first and replace the fence's specific
@@ -192,10 +212,12 @@ async function assertPostAllowed(): Promise<void> {
 interface ReplyOptions {
   requireOutcome: boolean;
   bodyFile?: string;
+  commit?: string;
+  test?: string;
 }
 
 const REPLY_USAGE =
-  "usage: reply-to-thread.ts <thread-node-id> [--no-outcome] [--body-file <path>] (body must come from stdin or a file)";
+  "usage: reply-to-thread.ts <thread-node-id> [--no-outcome] [--fix-commit <sha> --failing-test <path>] [--body-file <path>] (body must come from stdin or a file)";
 
 function replyTarget(argv: string[]): string {
   const threadId = argv[0] ?? "";
@@ -219,6 +241,18 @@ function bodyFileOption(options: ReplyOptions, path: string | undefined): void {
   options.bodyFile = bodyFilePath(path);
 }
 
+function proofOption(
+  options: ReplyOptions,
+  name: "commit" | "test",
+  value: string | undefined,
+): void {
+  if (options[name] !== undefined || !value || value.startsWith("--"))
+    fail(2, REPLY_USAGE);
+  if (name === "commit" && !/^[0-9a-f]{40}$/.test(value))
+    fail(2, "--fix-commit requires the commit's full 40-character SHA");
+  options[name] = value;
+}
+
 function readReplyOption(
   argv: string[],
   index: number,
@@ -230,6 +264,12 @@ function readReplyOption(
       return index;
     case "--body-file":
       bodyFileOption(options, argv[index + 1]);
+      return index + 1;
+    case "--fix-commit":
+      proofOption(options, "commit", argv[index + 1]);
+      return index + 1;
+    case "--failing-test":
+      proofOption(options, "test", argv[index + 1]);
       return index + 1;
     default:
       fail(2, REPLY_USAGE);
@@ -310,7 +350,36 @@ function validateReplyMarkers(body: string): void {
   }
 }
 
-async function postReply(threadId: string, postBody: string): Promise<number> {
+/** The answer a reply proves, or undefined for a reply that proves nothing. */
+function replyProof(options: ReplyOptions, body: string): FixProof | undefined {
+  const { commit, test } = options;
+  if (commit === undefined && test === undefined) return undefined;
+  if (commit === undefined || test === undefined)
+    fail(2, "--fix-commit and --failing-test go together");
+  if (!options.requireOutcome || !body.startsWith("**accepted**"))
+    fail(2, "--fix-commit and --failing-test need an **accepted** outcome");
+  return { commit, test };
+}
+
+/** The pull request of a proven answer, once GitHub confirms the proof. */
+async function provenPull(
+  threadId: string,
+  proof: FixProof,
+): Promise<ThreadPull> {
+  const pull = await readThreadPull("reply-to-thread", threadId);
+  const why = await proofRefusal("reply-to-thread", pull, proof);
+  if (why !== null) fail(6, `reply-to-thread: refusing to post — ${why}`);
+  return pull;
+}
+
+const proofLine = (address: string, { commit, test }: FixProof): string =>
+  `Fixed in [${commit.slice(0, 10)}](${address}/commit/${commit}). This test failed before it: \`${test}\``;
+
+async function postReply(
+  threadId: string,
+  postBody: string,
+  comment: AgentComment,
+): Promise<number> {
   // The request document is built as JSON and delivered on stdin
   // (`--input -`), never through `gh api -f`/`-F`: `-f body=@-` sends the
   // LITERAL string "@-" (the `@file`/`@-` magic is `-F`-only), and `-F`
@@ -323,7 +392,7 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
   // constant's own header, above).
   const request = JSON.stringify({
     query:
-      "mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{ pullRequestReviewThreadId:$threadId, body:$body }){ comment{ url } } }",
+      "mutation($threadId:ID!, $body:String!){ addPullRequestReviewThreadReply(input:{ pullRequestReviewThreadId:$threadId, body:$body }){ comment{ url id body } } }",
     variables: { threadId, body: postBody },
   });
 
@@ -342,9 +411,13 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
       "--input",
       "-",
       "-q",
-      ".data.addPullRequestReviewThreadReply.comment.url",
+      ".data.addPullRequestReviewThreadReply.comment | .url, ({id, body} | tojson)",
     ],
-    { stdin: request, stderr: "inherit", beforeStart: assertPostAllowed },
+    {
+      stdin: request,
+      stderr: "inherit",
+      beforeStart: () => assertPostAllowed(),
+    },
   );
   if (r.timedOut) {
     fail(
@@ -353,8 +426,41 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
     );
   }
   if (r.code !== 0) return r.code;
-  process.stdout.write(r.stdout);
+  const [url = "", stored = ""] = r.stdout.split("\n");
+  process.stdout.write(`${url}\n`);
+  recordPosted("reply-to-thread", url, stored, comment);
   return 0;
+}
+
+/** Leave the receipt GitHub's answer allows, or say why there is none. */
+function leaveReceipt(stored: string, comment: AgentComment): string | null {
+  try {
+    const { id, body } = decodeJson(stored, isRecord, "the posted comment");
+    if (typeof id !== "string" || typeof body !== "string")
+      return "GitHub's answer names no comment ID and text";
+    recordAgentComment(id, body, comment);
+    return null;
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+/**
+ * Record a comment that is already on the pull request. A missing receipt only
+ * leaves the thread to a person, so it is said and never fails the post: a
+ * caller that saw a failure would post a second time.
+ */
+export function recordPosted(
+  label: string,
+  url: string,
+  stored: string,
+  comment: AgentComment,
+): void {
+  const why = leaveReceipt(stored, comment);
+  if (why !== null)
+    printCliErr(
+      `${label}: posted ${url}, but left no receipt for it (${why}). Do not post it again; if only this login writes in the thread, a person resolves it.`,
+    );
 }
 
 export async function main(): Promise<number> {
@@ -364,9 +470,19 @@ export async function main(): Promise<number> {
   const body = await readReplyBody(options);
   validateReplyBody(body, options.requireOutcome);
   validateReplyMarkers(body);
+  const proof = replyProof(options, body);
+  if (proof !== undefined) {
+    const { address } = await provenPull(threadId, proof);
+    return postReply(
+      threadId,
+      `${body.trimEnd()}\n\n${proofLine(address, proof)}`,
+      { kind: "answer", ...proof },
+    );
+  }
   return postReply(
     threadId,
     options.requireOutcome ? body : `${body}\n\n${NO_OUTCOME_MARKER}`,
+    { kind: "reply" },
   );
 }
 

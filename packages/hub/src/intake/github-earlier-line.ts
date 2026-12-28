@@ -2,10 +2,12 @@
 // opened, read whole. That line keeps its records in them, wherever they are.
 import {
   type EarlierComment,
-  type EarlierLine,
   earlierLineOf,
   isVouched,
 } from "@jig/protocol/earlier-line";
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
+import { digestBytes } from "../recovery-log/integrity.ts";
+import type { PullFollowupRecords } from "../core/pull-readiness.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { answerErrors, members, nextCursor, wholeList } from "./graphql.ts";
@@ -20,7 +22,7 @@ const COMMENTS_QUERY = `query JigPullComments($owner: String!, $name: String!, $
     databaseId
     pullRequest(number: $number) {
       number
-      comments(first: 100, after: $cursor) { nodes { body authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
+      comments(first: 100, after: $cursor) { nodes { body createdAt authorAssociation author { __typename } } pageInfo { hasNextPage endCursor } }
     }
   }
 }`;
@@ -29,16 +31,42 @@ const commentsOf = (connection: unknown) =>
   wholeList(
     members(
       { ...object(connection), pageInfo: { hasNextPage: false } },
-      ({ body, authorAssociation, author }) =>
-        typeof body === "string"
+      ({ body, createdAt, authorAssociation, author }) =>
+        typeof body === "string" && typeof createdAt === "string"
           ? {
               body,
+              createdAt,
               vouched: isVouched(authorAssociation, object(author)?.__typename),
             }
           : undefined,
       100,
     ),
   );
+
+/** A Hub publisher writes this mark on the issue, which can be the pull
+ * request itself. A bare mention of a mark in a comment carries no authority. */
+const HUB_FOLLOWUP = /^<!-- jig:followup [0-9a-f]{32} -->$/;
+
+function recordsOf(comments: readonly EarlierComment[]): PullFollowupRecords {
+  const prior = earlierLineOf(comments);
+  const hub = comments.filter(({ body }) => {
+    const text = body.trimEnd();
+    return HUB_FOLLOWUP.test(text.slice(text.lastIndexOf("\n") + 1));
+  });
+  const publisherReports = hub.flatMap(({ body, vouched }) =>
+    vouched ? [digestBytes(new TextEncoder().encode(body))] : [],
+  );
+  return {
+    ...prior,
+    ...(publisherReports.length ? { publisherReports } : {}),
+    ...(hub.length > publisherReports.length
+      ? { publisherReportUnproven: true }
+      : {}),
+  };
+}
+
+const needsCommentPermissions = (records: PullFollowupRecords) =>
+  records.followupUnproven || records.publisherReportUnproven;
 
 /** What the earlier line recorded on this pull request, or null when it has too
  * many comments to know. `pull` holds the first page of them, without what the
@@ -48,12 +76,15 @@ export async function readEarlierLine(
   address: Readonly<Record<string, string>>,
   repositoryId: string,
   pull: Json,
-): Promise<ReadOutcome<EarlierLine | null>> {
+): Promise<ReadOutcome<PullFollowupRecords | null>> {
   const first = object(pull.witnessComments);
   const known = commentsOf(first);
   if (!known) return unread("incomplete-read");
-  const line = earlierLineOf(known);
-  if (object(first?.pageInfo)?.hasNextPage === false && !line.followupUnproven)
+  const line = recordsOf(known);
+  if (
+    object(first?.pageInfo)?.hasNextPage === false &&
+    !needsCommentPermissions(line)
+  )
     return ok(line);
   const number = Number(pull.number);
   const comments: EarlierComment[] = [];
@@ -65,22 +96,25 @@ export async function readEarlierLine(
       variables: { ...address, number, cursor },
     });
     if (!answer.ok) return answer;
-    const repository = object(object(answer.value.data)?.repository);
-    const found = object(repository?.pullRequest);
-    const next = nextCursor(found?.comments);
-    const more = commentsOf(found?.comments);
-    if (
-      answerErrors(answer.value).length ||
-      // The name may belong to another repository by now.
-      stableId(repository?.databaseId) !== repositoryId ||
-      found?.number !== number ||
-      !more ||
-      next === undefined
-    )
-      return unread("incomplete-read");
-    comments.push(...more);
-    if (next === null) return ok(earlierLineOf(comments));
-    cursor = next;
+    const step = measureLoopWork(() => {
+      const repository = object(object(answer.value.data)?.repository);
+      const found = object(repository?.pullRequest);
+      const next = nextCursor(found?.comments);
+      const more = commentsOf(found?.comments);
+      if (
+        answerErrors(answer.value).length ||
+        // The name may belong to another repository by now.
+        stableId(repository?.databaseId) !== repositoryId ||
+        found?.number !== number ||
+        !more ||
+        next === undefined
+      )
+        return unread("incomplete-read");
+      comments.push(...more);
+      return next === null ? ok(recordsOf(comments)) : next;
+    });
+    if (typeof step !== "string") return step;
+    cursor = step;
   }
   return ok(null);
 }

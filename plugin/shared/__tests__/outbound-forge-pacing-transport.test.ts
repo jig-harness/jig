@@ -67,3 +67,22 @@ for (const name of ["probe-cancel", "probe-deadline"]) {
     );
   });
 }
+
+for (const [mode, code] of [
+  ["cancel", "unreachable"],
+  ["deadline", "too-costly"],
+]) {
+  it(`refuses an ungoverned send after ${mode}`, async () => {
+    const result = await scenario(`ungoverned-${mode}`);
+    expect(result.sends).toEqual([]);
+    expect(result.admissions).toBe(0);
+    expect(result.result.held.code).toBe(code);
+  });
+}
+
+it("keeps the previous forge hold until a probe actually answers", async () => {
+  const result = await scenario("probe-aborted");
+  expect(result.sends).toHaveLength(2);
+  expect(result.holdAtNextSend).toBe("previous outage");
+  expect(result.result.code).toBe(0);
+});

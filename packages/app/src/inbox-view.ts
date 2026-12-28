@@ -2,53 +2,90 @@
 // (escalated writes, publications waiting for approval, handed-off rounds and
 // follow-ups, merge-ready pull requests, then remaining items), apart from
 // structured questions and answers sent from this page.
-import type {
-  ViewerDecision,
-  ViewerInboxItem,
-  ViewerRowUpdate,
-} from "@jig/protocol/contract";
-import { h, link, notice, paint, replaceWithFocus } from "./dom.ts";
-import { HubActions } from "./hub-actions.ts";
+import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
+import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
+import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
 import {
+  answerReceipt,
   cardHead,
   type Entry,
   entryRow,
   evidence,
-  guidanceOf,
   inboxRank,
   optionField,
   type Origin,
   originOf,
+  receipt,
+  reported,
   stageOf,
   stageText,
-  titleOf,
 } from "./inbox-card.ts";
+import { InboxSettlement, mayPress, pressOf } from "./inbox-settle.ts";
+import { InboxMessages } from "./inbox-messages.ts";
+import {
+  mergeWithheld,
+  nextOf,
+  titleOf,
+  whyOf,
+  withheldTitleOf,
+} from "./inbox-words.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { answerRepo, type PersonalWrites } from "./personal-write.ts";
-import { prose, proseLine } from "./prose.ts";
-import { PublicationReview } from "./publication-review.ts";
+import { prose, revealProse } from "./prose.ts";
+import { type HubPause, pauseText } from "./pause-words.ts";
+import { QuestionPanel } from "./question-panel.ts";
 import { relayHref } from "./routes.ts";
 import { SendPanel } from "./send-panel.ts";
+import { type SentAnswer, SentAnswers } from "./sent-answers.ts";
 import { stable } from "./stable.ts";
-import { answerable, orderedOptions } from "./structured-answer.ts";
+import { answerable, IN_WORDS, orderedOptions } from "./structured-answer.ts";
+import { behindBaseLine, decisionsLine } from "./unasked-lines.ts";
+import { unaskedWork } from "./unasked-work.ts";
+import { deviceNow } from "./wall-time.ts";
 import { hostText } from "./work-detail.ts";
 
+const NOTE_LABEL = "Note (optional, public)";
+const WORDS_LABEL = "Your answer (public)";
 const PENDING =
-  "Waiting for the station to report what it did. This shows only that GitHub has the answer.";
+  "Waiting for Jig to report what happened next. This shows only that GitHub has the answer.";
 const UNCOVERED_QUESTIONS =
-  "Not covered yet. This Hub does not collect agent questions yet, so open questions are not shown here.";
+  "Not covered yet. Jig has sent no agent’s question to this page. Whoever runs the hub has to turn on agent questions first.";
 const PARTIAL_EMPTY = "Unknown while source coverage is partial.";
 const INBOX_TRUNCATED = "inbox:truncated";
 const TRUNCATED_NOTICE =
   "Showing the first 200 waiting items by priority. Additional lower-priority items are not shown here.";
 const UNCONFIRMED_NOTICE =
-  "Saved on this device. Waiting for the Hub to confirm whether this item still waits for you.";
+  "Saved on this device. Waiting for Jig to confirm whether this item still waits for you.";
 
-type RetryRead = {
-  key: string;
-  controller: AbortController;
-  row?: ViewerRowUpdate;
+const NO_ACCESS =
+  "Your access does not allow this here. Someone who may act on this repository has to.";
+
+/** A press the Hub recorded from this page. It is a receipt once the item has
+ * left the list, for as long as the page is open. */
+type Pressed = {
+  readonly item: ViewerInboxItem;
+  /** What the button said. */
+  readonly press: string;
+  readonly atMs: number;
+  left?: boolean;
+};
+
+/** The Hub is paused and can store no item about it, so this stands for one. */
+const pauseCard = (pause: HubPause): HTMLElement =>
+  h(
+    "section",
+    "jig-pause",
+    h("h2", "eyebrow inbox-group", icon("warning", 15), "Jig is paused"),
+    notice(pauseText(pause)),
+  );
+
+/** What decides how the open card ends: its controls, or what became of it. */
+type Standing = {
+  readonly kept: boolean;
+  readonly may: boolean;
+  /** It no longer waits: it was settled from this page, or it ended. */
+  readonly over: boolean;
 };
 
 type Group = {
@@ -61,70 +98,6 @@ type Group = {
   /** Whether the Hub reports such items completely, so none means zero. */
   readonly known?: boolean;
 };
-
-/** Work that waits for a decision while the Hub sends no Inbox item covering
- * that wait (approvals and handed-off rounds are covered by their Inbox items). */
-export function unasked(view: LiveState["view"]): ViewerRowUpdate[] {
-  const known = new Set(
-    [...(view?.inbox.values() ?? [])]
-      .filter(
-        ({ category }) =>
-          category === "needs-decision" ||
-          category === "review-ready" ||
-          category === "budget-exhausted",
-      )
-      .map(({ workId }) => workId),
-  );
-  return [...(view?.rows.values() ?? [])].filter(
-    ({ workId, blockerKinds }) =>
-      blockerKinds?.includes("human-decision") && !known.has(workId),
-  );
-}
-
-function unaskedLine(waiting: readonly ViewerRowUpdate[]): HTMLElement[] {
-  const [first, ...more] = waiting;
-  if (!first) return [];
-  const open = ({ workId }: ViewerRowUpdate, words: string) => {
-    const node = link(words, relayHref("work", workId));
-    node.dataset.focus = `unasked ${workId}`;
-    return node;
-  };
-  if (!more.length)
-    return [
-      h(
-        "p",
-        "inbox-unasked",
-        `“${first.title ?? first.workId}” waits for a person, and the Hub sends no question for it. `,
-        open(first, "Open it in Work"),
-      ),
-    ];
-  return [
-    h(
-      "div",
-      "inbox-unasked",
-      h(
-        "p",
-        "",
-        `${waiting.length} items in Work wait for a person, and the Hub sends no question for them.`,
-      ),
-      h(
-        "ul",
-        "",
-        ...waiting.map((row) =>
-          h("li", "", open(row, row.title ?? row.workId)),
-        ),
-      ),
-    ),
-  ];
-}
-
-function retryable(item: ViewerInboxItem | undefined): item is ViewerInboxItem {
-  return (
-    item?.category === "budget-exhausted" &&
-    (item.inboxId.startsWith("exhausted:") ||
-      item.inboxId.startsWith("followup:"))
-  );
-}
 
 function byUrgency(a: ViewerInboxItem, b: ViewerInboxItem): number {
   return (
@@ -140,6 +113,27 @@ function byTime(a: ViewerInboxItem, b: ViewerInboxItem): number {
     (a.inboxId < b.inboxId ? -1 : a.inboxId > b.inboxId ? 1 : 0)
   );
 }
+
+/** What exactly an item stands for now. Its ID outlives a revised preview or
+ * newer evidence. */
+const occurrenceIn = ({ occurrenceId, inboxId }: ViewerInboxItem): string =>
+  occurrenceId ?? inboxId;
+
+/** What a card is drawn from. An action's age moves with each check of the same
+ * evidence, which must not close a confirmation that is open on the card. */
+const drawnFrom = (item: ViewerInboxItem): string =>
+  stable(
+    item.category === "needs-decision" ? item : { ...item, createdAtMs: 0 },
+  );
+
+/** An answer the Hub has, or may have, as its line under Recent outcomes. */
+function answerEntry({ item, fate }: SentAnswer): Entry {
+  if (fate.state !== "recorded") return { item, stage: "Outcome unknown" };
+  return { item, stage: fate.attempt === undefined ? "Answered" : "Acted" };
+}
+
+/** A line under Recent outcomes, and when this page sent what it tells of. */
+type Told = { readonly entry: Entry; readonly atMs: number };
 
 function buildGroups(
   questions: readonly Entry[],
@@ -175,7 +169,7 @@ function buildGroups(
     title: "Recent outcomes",
     sign: "clock",
     entries: outcomes,
-    empty: "Answers you send from this page appear here.",
+    empty: "What you answer or settle on this page appears here.",
   };
   return actions.length > 0 && questions.length === 0
     ? [actionsGroup, answersGroup, outcomesGroup]
@@ -186,12 +180,17 @@ export class InboxView {
   readonly root = h("section", "list-column inbox-list");
   readonly detail = h("aside", "work-detail");
   readonly #writes: PersonalWrites;
-  readonly #viewer: LiveViewer | undefined;
-  #retryRead: RetryRead | undefined;
   readonly #send: SendPanel;
-  readonly #publication: PublicationReview | undefined;
-  readonly #actions: HubActions | undefined;
+  readonly #settlement: InboxSettlement | undefined;
+  readonly #answers: SentAnswers | undefined;
+  readonly #question: QuestionPanel | undefined;
+  readonly #messages: InboxMessages | undefined;
+  readonly #unsubscribe: (() => void) | undefined;
+  readonly #pressed = new Map<string, Pressed>();
   #state: LiveState;
+  #route: { selected?: string | undefined; opensFirst: boolean } = {
+    opensFirst: false,
+  };
   #item: ViewerInboxItem | undefined;
   /** The item that stands open without a choice, kept while it is here so
    * that an answer's receipt is not replaced by the next item. */
@@ -204,18 +203,54 @@ export class InboxView {
   readonly #back = link("← Inbox", relayHref("inbox"), "detail-back");
   readonly #stage = h("span", "");
   readonly #origin = h("div", "inbox-origin");
+  readonly #receipt = h("div", "inbox-receipt");
+  readonly #ask = h("div", "inbox-ask");
+  readonly #guidance = h("p", "muted inbox-guidance");
   #optionId: string | undefined;
   #note = h("input");
+  #noteLabel = h("span");
   #cardKey = "";
 
-  constructor(state: LiveState, writes: PersonalWrites, viewer?: LiveViewer) {
+  /** `answers` outlive this page of the Inbox where the caller keeps them. */
+  constructor(
+    state: LiveState,
+    writes: PersonalWrites,
+    viewer?: LiveViewer,
+    answers = viewer && new SentAnswers(viewer),
+  ) {
     this.#state = state;
     this.#scopeEpoch = state.scopeEpoch;
     this.#writes = writes;
-    this.#viewer = viewer;
     this.#send = new SendPanel(writes);
-    this.#publication = viewer ? new PublicationReview(viewer) : undefined;
-    this.#actions = viewer ? new HubActions(viewer) : undefined;
+    this.#answers = answers;
+    this.#question = answers && new QuestionPanel(answers);
+    this.#messages = viewer && new InboxMessages(viewer);
+    this.#unsubscribe = answers?.subscribe(() => {
+      const { selected, opensFirst } = this.#route;
+      this.update(this.#state, selected, opensFirst);
+    });
+    this.#settlement =
+      viewer &&
+      new InboxSettlement(
+        viewer,
+        (workId, press, said = press) => {
+          const item = this.#item;
+          if (item?.workId !== workId || pressOf(item) !== press) return;
+          this.#pressed.set(item.inboxId, {
+            item,
+            press: said,
+            atMs: deviceNow(),
+          });
+          // The feed may have dropped the item before this reply, and may have
+          // nothing more to say. The control finishes its own step first.
+          queueMicrotask(() => {
+            const { selected, opensFirst } = this.#route;
+            if (this.#item === item)
+              this.update(this.#state, selected, opensFirst);
+          });
+        },
+        () => this.#guide(),
+      );
     this.root.tabIndex = -1;
     this.detail.tabIndex = -1;
     this.detail.setAttribute("aria-label", "Inbox item");
@@ -228,32 +263,28 @@ export class InboxView {
     opensFirst = false,
   ): void {
     this.#state = state;
-    if (state.scopeEpoch !== this.#scopeEpoch) {
+    this.#route = { selected, opensFirst };
+    this.#messages?.update(state);
+    const sameScope = state.scopeEpoch === this.#scopeEpoch;
+    if (!sameScope) {
       this.#scopeEpoch = state.scopeEpoch;
       this.#asks = false;
+      this.#pressed.clear();
     }
     const kept = Boolean(state.kept);
-    const all = [...(state.view?.inbox.values() ?? [])];
+    this.#answers?.sync(state);
+    const sending = sameScope && !kept ? this.#sending() : undefined;
+    const all = [
+      ...(state.view?.inbox.values() ?? []),
+      ...(sending ? [sending] : []),
+    ];
     this.#asks ||= all.some(({ category }) => category === "needs-decision");
-    const open = all
-      .filter((item) => !this.#writes.answered(item))
-      .map(
-        (item): Entry => ({
-          item,
-          stage: kept ? "Unconfirmed" : stageOf(item),
-        }),
-      );
+    const open = this.#open(all, kept);
     // A question asked again or reworded takes its card back from the old answer.
-    const asked = new Set(open.map(({ item }) => item.inboxId));
-    const outcomes = this.#writes
-      .answers()
-      .filter(({ item }) => !asked.has(item.inboxId))
-      .map(
-        ({ item, outcome }): Entry => ({
-          item,
-          stage: outcome.state === "sent" ? "Answered" : "Outcome unknown",
-        }),
-      );
+    const asked = new Map(
+      open.map(({ item }) => [item.inboxId, occurrenceIn(item)]),
+    );
+    const outcomes = this.#outcomes(asked);
     const isDecision = ({ item }: Entry) => item.category === "needs-decision";
     const questions = open
       .filter(isDecision)
@@ -270,11 +301,12 @@ export class InboxView {
       : [...outcomes, ...questions, ...actions];
     const find = (inboxId: string | undefined) =>
       entries.find(({ item }) => item.inboxId === inboxId);
-    const lead = actionsFirst
-      ? (actions[0] ?? questions[0])
-      : (questions[0] ?? actions[0]);
-    if (!find(this.#first)) this.#first = lead?.item.inboxId;
-    const shown = selected ?? (opensFirst ? this.#first : undefined);
+    const [lead] = actionsFirst ? actions : [...questions, ...actions];
+    const chosen = () => selected ?? (opensFirst ? this.#first : undefined);
+    const ended = sameScope ? this.#ended(all, chosen()) : undefined;
+    if (!find(this.#first) && ended === undefined)
+      this.#first = lead?.item.inboxId;
+    const shown = chosen();
     this.#renderList(
       buildGroups(
         questions,
@@ -287,14 +319,102 @@ export class InboxView {
       ),
       shown,
     );
-    this.#renderCard(find(shown), shown, selected !== undefined, kept);
+    this.#renderCard(find(shown) ?? ended, shown, selected !== undefined, kept);
+  }
+
+  /** The items that wait, without those answered from this page. */
+  #open(all: readonly ViewerInboxItem[], kept: boolean): Entry[] {
+    return all
+      .filter(
+        (item) => !this.#writes.answered(item) && !this.#answers?.settled(item),
+      )
+      .map((item) => ({ item, stage: kept ? "Unconfirmed" : stageOf(item) }));
+  }
+
+  /** What became of what this page sent: to the Hub the newest first, then the
+   * comments. `asked` names the occurrence of each open item. */
+  #outcomes(asked: ReadonlyMap<string, string>): Entry[] {
+    const comments = this.#writes
+      .answers()
+      .filter(({ item }) => !asked.has(item.inboxId))
+      .map(
+        ({ item, outcome }): Entry => ({
+          item,
+          stage: outcome.state === "sent" ? "Answered" : "Outcome unknown",
+        }),
+      );
+    const toHub = (this.#answers?.all() ?? [])
+      .filter(({ item }) => this.#answers?.settled(item))
+      .map((sent) => ({ entry: answerEntry(sent), atMs: sent.sentAtMs }));
+    return [
+      ...[...this.#receipts(asked), ...toHub]
+        .sort((a, b) => b.atMs - a.atMs)
+        .map(({ entry }) => entry),
+      ...comments,
+    ];
+  }
+
+  /** The open question once the feed has dropped it unanswered. Its card says
+   * so rather than give way to another item under the person's hand. */
+  #ended(
+    listed: readonly ViewerInboxItem[],
+    shown: string | undefined,
+  ): Entry | undefined {
+    const item = this.#item;
+    return item &&
+      item.inboxId === shown &&
+      asksHub(item) &&
+      !this.#answers?.settled(item) &&
+      !listed.some(({ inboxId }) => inboxId === shown)
+      ? { item, stage: "Ended" }
+      : undefined;
+  }
+
+  /** An open question that the feed left out although it waits: its answer is
+   * under way, or the Hub's list is cut short while its hold is in force. */
+  #unlisted(item: ViewerInboxItem): boolean {
+    const { view } = this.#state;
+    if (!view || view.inbox.has(item.inboxId)) return false;
+    return (
+      this.#answers?.of(item)?.fate.state === "sending" ||
+      (view.health.degradedSources.includes(INBOX_TRUNCATED) &&
+        stillHeld(item, view.rows.get(item.workId)))
+    );
+  }
+
+  /** The open item, if the feed dropped it while its press waits for the
+   * Hub's reply. Closing its card now would abandon the press. */
+  #sending(): ViewerInboxItem | undefined {
+    const item = this.#item;
+    if (item && asksHub(item)) return this.#unlisted(item) ? item : undefined;
+    return item &&
+      this.#settlement?.busy &&
+      !this.#pressed.has(item.inboxId) &&
+      !this.#state.view?.inbox.has(item.inboxId)
+      ? item
+      : undefined;
   }
 
   dispose(): void {
+    this.#unsubscribe?.();
     this.#send.cancel();
-    this.#publication?.dispose();
-    this.#actions?.dispose();
-    this.#retryRead?.controller.abort();
+    this.#settlement?.dispose();
+    this.#messages?.dispose();
+  }
+
+  /** Presses whose item has left the list. An item that came
+   * back waits again, so its press settled nothing. Neither did it settle what
+   * has taken the item's place under the same ID. */
+  #receipts(listed: ReadonlyMap<string, string>): Told[] {
+    for (const [inboxId, pressed] of this.#pressed) {
+      const now = listed.get(inboxId);
+      if (now === undefined) pressed.left = true;
+      else if (pressed.left || now !== occurrenceIn(pressed.item))
+        this.#pressed.delete(inboxId);
+    }
+    return [...this.#pressed.values()]
+      .filter(({ left }) => left)
+      .map(({ item, atMs }) => ({ entry: { item, stage: "Recorded" }, atMs }));
   }
 
   #originOf({ workId }: ViewerInboxItem): Origin {
@@ -307,11 +427,13 @@ export class InboxView {
   }
 
   #renderList(groups: readonly Group[], shown: string | undefined): void {
-    const { view, now } = this.#state;
+    const { view, now, pause } = this.#state;
+    const paused = pause ? [pauseCard(pause)] : [];
     if (!view) {
-      paint(this.root, [notice("Waiting for the Hub feed.")]);
+      paint(this.root, [...paused, notice("Waiting for Jig.")]);
       return;
     }
+    const unasked = unaskedWork(view);
     const degraded = view.health.degradedSources;
     const truncated = degraded.includes(INBOX_TRUNCATED);
     const sources = degraded.filter((source) => source !== INBOX_TRUNCATED);
@@ -326,7 +448,9 @@ export class InboxView {
         : []),
     ];
     paint(this.root, [
+      ...paused,
       ...warnings,
+      ...(this.#messages ? [this.#messages.root] : []),
       ...groups
         .filter(({ entries, empty }) => entries.length || empty)
         .map(({ id, title, sign, entries, empty, known = true }) =>
@@ -347,11 +471,13 @@ export class InboxView {
                     entryRow(entry, this.#originOf(entry.item), {
                       opened: entry.item.inboxId === shown,
                       now,
+                      title: this.#titleOf(entry.item),
                     }),
                   ),
                 )
               : h("p", "muted", empty),
-            ...(id === "answers" ? unaskedLine(unasked(view)) : []),
+            ...(id === "answers" ? decisionsLine(unasked) : []),
+            ...(id === "actions" ? behindBaseLine(unasked) : []),
           ),
         ),
     ]);
@@ -364,130 +490,191 @@ export class InboxView {
     kept: boolean,
   ): void {
     const item = entry?.item;
-    const key = JSON.stringify([shown, kept, item && stable(item)]);
+    const standing = this.#standing(entry, kept);
+    const key = JSON.stringify([shown, standing, item && drawnFrom(item)]);
     if (key !== this.#cardKey) {
       const reframed =
         item !== undefined && item.inboxId === this.#item?.inboxId;
       this.#cardKey = key;
-      this.#item = item;
       this.#optionId = undefined;
       this.detail.hidden = shown === undefined;
-      replaceWithFocus(this.detail, ...this.#card(item, reframed, kept));
+      replaceWithFocus(this.detail, ...this.#card(item, reframed, standing));
     }
+    this.#item = item;
     paint(this.#top, chosen ? [this.#back] : []);
-    if (item) {
+    if (entry) {
       paint(this.#stage, [stageText(entry.stage)]);
-      paint(this.#origin, originOf(item, this.#originOf(item), kept));
+      this.#paintOrigin(entry, kept);
+      if (standing.over) paint(this.#receipt, this.#told(entry));
     }
-    this.#syncSettlement(item, kept);
+    const waits = kept || standing.over ? undefined : item;
+    this.#question?.update(this.#state, waits);
+    // An item held for its reply may have lost its row with its place.
+    if (!item || item !== this.#sending())
+      this.#settlement?.update(this.#state, waits);
+    this.#guide();
     this.#offer();
   }
 
-  #syncSettlement(item: ViewerInboxItem | undefined, kept: boolean): void {
-    const isPublication =
-      !kept &&
-      item?.category === "review-ready" &&
-      item.inboxId.startsWith("publication:");
-    const isExhausted = !kept && retryable(item);
-    this.#publication?.update(
-      this.#state,
-      { section: "inbox", ...(isPublication ? { workId: item.workId } : {}) },
-      isPublication ? item.workId : undefined,
-    );
-    this.#actions?.update(
-      this.#state,
-      this.#retryRow(isExhausted ? item : undefined),
-      isExhausted ? item.inboxId : undefined,
+  /** What the open card ends with, for the person who looks at it. */
+  #standing(entry: Entry | undefined, kept: boolean): Standing {
+    const item = entry?.item;
+    const forHub = item !== undefined && asksHub(item);
+    return {
+      kept,
+      may: forHub
+        ? mayAnswer(this.#state, item.repoId)
+        : item !== undefined && this.#mayPress(item),
+      over:
+        entry?.stage === "Recorded" ||
+        entry?.stage === "Ended" ||
+        (forHub && (entry?.stage === "Answered" || entry?.stage === "Acted")),
+    };
+  }
+
+  /** What became of an item that no longer waits here. */
+  #told({ item, stage }: Entry): HTMLElement[] {
+    const row = this.#state.view?.rows.get(item.workId);
+    if (stage === "Ended") return [notice(endedText(item, row))];
+    const sent = this.#answers?.of(item);
+    if (sent) return answerReceipt(sent, row);
+    const pressed = this.#pressed.get(item.inboxId);
+    return pressed ? receipt(pressed.press, pressed.atMs, row) : [];
+  }
+
+  #paintOrigin({ item, stage }: Entry, kept: boolean): void {
+    const origin = this.#originOf(item);
+    const about = originOf(item, origin, kept);
+    paint(
+      this.#origin,
+      item.category === "needs-decision" || stage === "Recorded"
+        ? about
+        : [...about, ...reported(item, origin), evidence(item)],
     );
   }
 
-  /** A closed follow-up can have an Inbox card without an open Work row. */
-  #retryRow(item: ViewerInboxItem | undefined): ViewerRowUpdate | undefined {
-    const { view, phase, authority, scopeEpoch } = this.#state;
-    const row = item && view?.rows.get(item.workId);
-    const viewer = this.#viewer;
-    const key =
-      item &&
-      !row &&
-      viewer &&
-      phase === "live" &&
-      authority?.capabilities.includes("work.operate")
-        ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
+  /** The card's question and next step, in the words of the Hub's answer once
+   * it is here. */
+  #guide(): void {
+    const item = this.#item;
+    if (!item || item.category === "needs-decision") return;
+    const may = this.#mayPress(item);
+    const press = this.#settlement && pressOf(item);
+    const withheld = may
+      ? this.#settlement?.withheld(press)
+      : this.#mayNotMerge(item)
+        ? "stated"
         : undefined;
-    if (this.#retryRead?.key === key) return row ?? this.#retryRead?.row;
-    this.#retryRead?.controller.abort();
-    this.#retryRead = undefined;
-    if (key && item && viewer) {
-      const read: RetryRead = { key, controller: new AbortController() };
-      this.#retryRead = read;
-      const { signal } = read.controller;
-      void viewer
-        .show(item.workId, signal)
-        .then(({ row: current }) => {
-          if (signal.aborted) return;
-          read.row = current;
-          this.#actions?.update(this.#state, current, item.inboxId);
-        })
-        .catch(() => undefined);
-    }
-    return row;
+    const title = withheld ? withheldTitleOf(item, withheld) : titleOf(item);
+    paint(this.#ask, [
+      h("h2", "", revealProse(title)),
+      ...(withheld ? [] : [h("p", "muted inbox-why", whyOf(item))]),
+      ...(withheld === "facts"
+        ? [
+            h(
+              "p",
+              "muted inbox-why",
+              "Jig last read it in full ",
+              timestamp(item.createdAtMs),
+            ),
+          ]
+        : []),
+    ]);
+    const allowed = withheld ? mergeWithheld[withheld] : nextOf(item);
+    const said = press && !may ? NO_ACCESS : allowed;
+    if (this.#guidance.textContent !== said) this.#guidance.textContent = said;
   }
 
-  #cardBody(item: ViewerInboxItem, kept: boolean): HTMLElement[] {
+  #mayPress(item: ViewerInboxItem): boolean {
+    const press = pressOf(item);
+    return press !== undefined && mayPress(this.#state, press, item.repoId);
+  }
+
+  /** A ready pull request whose Merge button can't come for this person. */
+  #mayNotMerge(item: ViewerInboxItem): boolean {
+    return (
+      pressOf(item) === "Merge" &&
+      this.#state.authority !== undefined &&
+      !mayPress(this.#state, "Merge", item.repoId)
+    );
+  }
+
+  /** An item's line in the list, asking nothing a person may not do. */
+  #titleOf(item: ViewerInboxItem): string {
+    return this.#mayNotMerge(item)
+      ? withheldTitleOf(item, "stated")
+      : titleOf(item);
+  }
+
+  /** What settles an action: the press on this card, or where to go. */
+  #actionBody(item: ViewerInboxItem, may: boolean): HTMLElement[] {
+    const press = this.#settlement && pressOf(item);
+    return [
+      h("h3", "inbox-next", press ? "What happens next" : "What to do"),
+      this.#guidance,
+      ...(press && may ? (this.#settlement?.controls(press) ?? []) : []),
+    ];
+  }
+
+  #cardBody(item: ViewerInboxItem, kept: boolean, may: boolean): HTMLElement[] {
     if (kept) return [notice(UNCONFIRMED_NOTICE)];
-    const isDecision = item.category === "needs-decision";
-    if (!isDecision) {
-      const controls: HTMLElement[] = [];
-      if (
-        this.#publication &&
-        item.category === "review-ready" &&
-        item.inboxId.startsWith("publication:")
-      )
-        controls.push(this.#publication.root);
-      if (this.#actions && retryable(item)) controls.push(this.#actions.root);
-      return [h("p", "muted inbox-guidance", guidanceOf(item)), ...controls];
-    }
+    if (item.category !== "needs-decision") return this.#actionBody(item, may);
+    const note = h(
+      "p",
+      "muted inbox-note",
+      icon("checked", 16),
+      "You answer as yourself. Nothing is sent until you confirm it.",
+    );
+    if (asksHub(item))
+      return [
+        ...(this.#question ? [this.#question.root] : []),
+        ...(may && item.decision ? [note] : []),
+      ];
     const read = answerable(item);
     if ("fault" in read) return [notice(read.fault)];
-    return [
-      this.#form(read.decision),
-      this.#send.root,
-      h(
-        "p",
-        "muted inbox-note",
-        icon("checked", 16),
-        "You answer as yourself. Nothing is sent until you confirm it.",
-      ),
-    ];
+    return [this.#form(read.decision), this.#send.root, note];
   }
 
   #card(
     item: ViewerInboxItem | undefined,
     reframed: boolean,
-    kept: boolean,
+    { kept, may, over }: Standing,
   ): HTMLElement[] {
     const top = this.#top;
-    if (!item) return [top, notice("This item is no longer in your Inbox.")];
+    if (!item)
+      return [
+        top,
+        notice(
+          "This item is no longer in your Inbox. It was settled, or newer evidence replaced it.",
+        ),
+      ];
     const title = titleOf(item);
-    const why = item.decision?.framing.call.why;
     const isDecision = item.category === "needs-decision";
+    const heading = h("h2", "", revealProse(title));
+    const why = whyOf(item);
+    const texts = isDecision && !asksHub(item) ? [why, item.summary] : [why];
     return [
       top,
       h("div", "inbox-line", cardHead(item), this.#stage),
-      h(
-        "blockquote",
-        "inbox-question",
-        h("h2", "", ...proseLine(title)),
-        ...[why, item.summary].flatMap((text) =>
-          text && text !== title ? [prose(text, "muted")] : [],
-        ),
-      ),
-      ...(reframed && isDecision && !kept
+      // Only an agent's own words stand as a quotation.
+      isDecision
+        ? h(
+            "blockquote",
+            "inbox-question",
+            heading,
+            ...texts.flatMap((text) =>
+              text && text !== title
+                ? [h("p", "muted inbox-why", revealProse(text))]
+                : [],
+            ),
+          )
+        : this.#ask,
+      ...(reframed && isDecision && !asksHub(item) && !kept
         ? [notice("The question changed. Choose again.")]
         : []),
       this.#origin,
-      evidence(item),
-      ...this.#cardBody(item, kept),
+      ...(isDecision ? [evidence(item)] : []),
+      ...(over ? [this.#receipt] : this.#cardBody(item, kept, may)),
     ];
   }
 
@@ -503,6 +690,7 @@ export class InboxView {
     this.#note.type = "text";
     this.#note.maxLength = 500;
     this.#note.addEventListener("input", () => this.#offer());
+    this.#noteLabel = h("span", "", NOTE_LABEL);
     const { steps } = decision.framing;
     return h(
       "div",
@@ -515,16 +703,52 @@ export class InboxView {
         "",
         h("legend", "", "Your answer"),
         ...choices,
-        h("label", "facet-field", "Note (optional, public)", this.#note),
+        this.#wordsField(),
+        h("label", "facet-field", this.#noteLabel, this.#note),
       ),
     );
+  }
+
+  /** The choice to answer in one's own words, which the text field then holds. */
+  #wordsField(): HTMLElement {
+    const input = h("input");
+    input.type = "radio";
+    input.name = "relay-answer";
+    input.value = IN_WORDS;
+    input.addEventListener("change", () => {
+      this.#optionId = IN_WORDS;
+      this.#offer();
+    });
+    return h(
+      "label",
+      "answer-option",
+      input,
+      h(
+        "span",
+        "",
+        h("span", "", h("strong", "", "In your own words")),
+        h(
+          "small",
+          "",
+          "The agent reads what you write. It answers this version of the question only.",
+        ),
+      ),
+    );
+  }
+
+  /** Why the panel cannot prepare the answer yet. */
+  #pickFault(): string | undefined {
+    if (!this.#optionId) return "Choose an option to continue.";
+    return this.#optionId === IN_WORDS && !this.#note.value.trim()
+      ? "Write your answer to continue."
+      : undefined;
   }
 
   /** Any edit, reframing, lock or lost connection reaches the panel as a new key. */
   #offer(): void {
     const item = this.#state.kept ? undefined : this.#item;
-    const read = item && answerable(item);
-    if (!read || "fault" in read) {
+    const read = item && !asksHub(item) ? answerable(item) : undefined;
+    if (!item || !read || "fault" in read) {
       this.#send.update(undefined);
       return;
     }
@@ -535,17 +759,19 @@ export class InboxView {
     if (form) form.disabled = settled;
     const { view, scopeEpoch } = this.#state;
     const listed = view?.inbox.has(item.inboxId);
+    this.#noteLabel.textContent =
+      this.#optionId === IN_WORDS ? WORDS_LABEL : NOTE_LABEL;
     const pick = { optionId: this.#optionId ?? "", note: this.#note.value };
     this.#send.update({
       subject,
       key: JSON.stringify([this.#cardKey, pick, scopeEpoch]),
       repo: answerRepo(read.decision) ?? item.repoId,
-      fault: this.#optionId ? undefined : "Choose an option to continue.",
+      fault: this.#pickFault(),
       action: "Preview answer",
       prepare: (signal) => this.#writes.prepareAnswer(item, pick, signal),
       pending: listed
         ? PENDING
-        : `The Hub no longer lists this question. ${PENDING}`,
+        : `Jig no longer lists this question. ${PENDING}`,
     });
   }
 }

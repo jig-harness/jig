@@ -1,15 +1,20 @@
+import type { RunHandle } from "./run-handle.ts";
 import { bunChildEnv, probeStart } from "../bun-child.ts";
 import { inspectGitOperation } from "./git-operation.ts";
 export { gitOperationAdvice } from "./git-operation.ts";
 export { pidAlive } from "./pid-alive.ts";
-import { armProcessDeadline } from "../process-deadline.ts";
+import {
+  armProcessDeadline,
+  isDeadlined,
+  onAbort,
+  stopOnCancel,
+} from "../process-deadline.ts";
 import { shutdownRequested } from "../cleanup.ts";
 import {
   captureRun,
   clearProcessTimers,
   observedStdio,
 } from "../process-output.ts";
-import { windowsProcessLifecycle } from "../windows-process.ts";
 import { processTable } from "../process-table.ts";
 /**
  * Process spawning with deadlines — the TypeScript successor to
@@ -40,8 +45,7 @@ import { processTable } from "../process-table.ts";
  * quietly floored.
  */
 
-import type { SpawnOptions } from "node:child_process";
-import { traceRunner, traceEnv, traceGhRunner } from "../trace.ts";
+import { traceRunner, traceGhRunner } from "../trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import {
@@ -140,7 +144,7 @@ export function helperTimeoutSeconds(): number {
  * ready`, each individually entitled to its own full budget:
  *
  *   1. `ready-marked` (helper) — the durable-claim read, with one retry
- *   2. the initial `readSnapshot` (gh)
+ *   2. the initial `readSnapshot`, plus the guard’s repo view and closing-reference read (gh)
  *   3. `claim-ready-mark` (helper)
  *   4. `renew-ready-mark` (helper)
  *   5. `gh pr ready` itself (gh)
@@ -155,7 +159,7 @@ export function helperTimeoutSeconds(): number {
  *
  * The COMPLETE derived bound, not a flat multiplier that happens to clear
  * today's defaults (a `4 * helperTimeoutSeconds()` version of this undercounted
- * the real chain: five helper-bound calls AND three `gh`-bound ones, not four
+ * the real chain: five helper-bound calls AND five `gh`-bound ones, not four
  * of either alone). Summed in each call's own unit rather than approximated in
  * helper-only units, so a caller that configures `GH_CALL_TIMEOUT` far from
  * `DRIVE_PR_HELPER_TIMEOUT`'s default ratio still gets a bound that actually
@@ -165,7 +169,7 @@ export function helperTimeoutSeconds(): number {
  *
  * `helperTimeoutSeconds()` and `ghCallTimeoutSeconds()` each individually
  * refuse a value whose OWN `* 1000` would overflow `setTimeout`'s 32-bit signed
- * millisecond delay — but this function sums up to eight of them, so two
+ * millisecond delay — but this function sums up to ten of them, so two
  * individually-valid inputs (e.g. `DRIVE_PR_HELPER_TIMEOUT` near its own
  * ~2147483s ceiling) can still produce a total that overflows here even though
  * neither accessor it called from ever saw an invalid value itself. The
@@ -179,7 +183,9 @@ export function helperTimeoutSeconds(): number {
  */
 export function markReadyTimeoutSeconds(): number {
   const HELPER_BOUND_CALLS = 5; // ready-marked (+ retry), claim, renew, commit
-  const GH_BOUND_CALLS = 3; // initial + follow-up readSnapshot, gh pr ready
+  // Initial + follow-up readSnapshot, gh pr ready, and the closing-reference
+  // guard’s repo view and closing-reference read.
+  const GH_BOUND_CALLS = 5;
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS;
   const totalSeconds =
     HELPER_BOUND_CALLS * helperTimeoutSeconds() +
@@ -376,46 +382,13 @@ export interface RunResult {
  */
 export const MAX_BUFFER_BYTES = 64 * 1024 * 1024;
 
-/**
- * A live child, handed to `RunOptions.onSpawn` the moment it exists, so a
- * caller can END it on an event of its own rather than only on a deadline.
- *
- * `drive.ts` is the caller this exists for. Its pass command is undeadlined by
- * design — a review round takes as long as it takes — but two events must still
- * terminate it: losing the single-instance lock mid-pass (the pass would go on
- * editing and pushing on behalf of a claim another driver now holds), and a
- * SIGINT/SIGTERM that reaches only the driver pid (releasing the locks while
- * the pass lives is the same concurrency by a different route).
- */
-export interface RunHandle {
-  /**
-   * SIGTERM the child — its whole process group where the platform has one —
-   * escalating to SIGKILL after a grace period, then WAIT for the group to
-   * actually be gone. Idempotent; concurrent calls share one outcome.
-   *
-   * Resolves `true` only when the tree's termination has been WITNESSED, and
-   * that distinction is the whole point. Delivering a signal is not the same
-   * event as a process ending: a descendant can outlive the SIGKILL briefly, or
-   * indefinitely in uninterruptible sleep, and a caller that treats the kill as
-   * proof releases whatever the tree was holding while it is still running (two
-   * narrower fixes to the same path each missed this).
-   *
-   * `false` means termination could NOT be established: the wait elapsed with
-   * the group still present, or the platform offers no way to witness a tree
-   * (see `stop`'s implementation). Callers must treat it as "still running".
-   */
-  stop(): Promise<boolean>;
-  /** Resolves once the child has exited and `run()` has settled. */
-  readonly exited: Promise<void>;
-  /**
-   * The child's pid — which, for a detached child, is also its process GROUP
-   * id. Exposed so a caller (and the suite) can ask about the group directly
-   * rather than inferring its state from this handle's own answers.
-   */
-  readonly pid: number | undefined;
-}
+export type { RunHandle } from "./run-handle.ts";
 
 export interface RunOptions {
+  /** Ends the wait to start, and the running child unless `onSpawn` hands its stop to the caller. */
+  signal?: AbortSignal;
+  /** Absolute deadline in epoch milliseconds, including time spent waiting to start. */
+  deadlineAt?: number;
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
   /** A last check right before the start, after any proof of what the run publishes; it throws to stop the run. */
@@ -497,6 +470,31 @@ export const KILL_ESCALATE_MS = killEscalateMs();
  */
 const STOP_WITNESS_MS = 30_000;
 const STOP_WITNESS_POLL_MS = 100;
+
+const LIVE_CHECK_THROTTLE_MS = 1000;
+
+async function waitForPosixStop(
+  pgid: number,
+  deadline: number,
+  descendantsGone: (pgid: number, timeoutSec: number) => Promise<boolean>,
+): Promise<boolean> {
+  let lastLiveCheckAt = 0;
+  let rootGone = false;
+  for (;;) {
+    if (!rootGone && groupGone(pgid)) rootGone = true;
+    const now = currentMs();
+    if (!rootGone && now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
+      lastLiveCheckAt = now;
+      // `hasLiveGroupMember` closes the zombie case while `null` fails
+      // toward "still alive", matching `groupGone`'s EPERM branch.
+      if ((await hasLiveGroupMember(pgid)) === false) rootGone = true;
+    }
+    const leftSec = Math.max(0.1, Math.min(5, (deadline - now) / 1000));
+    if (rootGone && (await descendantsGone(pgid, leftSec))) return true;
+    if (currentMs() >= deadline) return false;
+    await sleep(STOP_WITNESS_POLL_MS);
+  }
+}
 
 /**
  * Is process group `pgid` gone?
@@ -720,35 +718,31 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // test suites under it, `gh`'s helpers — survives, holding resources and
     // running side effects after this script reports the operation killed.
     //
-    // ONLY when a deadline is set, or when the caller asked for it explicitly,
-    // and that condition is load-bearing rather than incidental. Detaching
-    // costs terminal signal delivery: a Ctrl-C at the tty goes to the
-    // foreground process group, so a detached child stops receiving it. An
-    // undeadlined child therefore stays in our group and keeps the interrupt —
+    // ONLY when a deadline or a cancellation this run acts on is set, or when
+    // the caller asked for it explicitly, and that condition is load-bearing
+    // rather than incidental. Detaching costs terminal signal delivery: a
+    // Ctrl-C at the tty goes to the foreground process group, so a detached
+    // child stops receiving it. An unbounded child stays in our group and
+    // keeps the interrupt —
     // unless its caller has taken over signal delivery itself, which is what
     // `opts.detached` asserts (see the option's own comment, and `drive.ts`'s
-    // SIGINT/SIGTERM handlers). Deadlined ones trade the interrupt for a kill
-    // that actually reaches the tree, and their deadline is the thing that ends
-    // them anyway.
+    // SIGINT/SIGTERM handlers). A bounded one trades it for a kill that reaches
+    // the tree.
+    const cancel = opts.onSpawn === undefined ? opts.signal : undefined;
     const detached =
       opts.detached === true ||
-      (process.platform !== "win32" && opts.timeoutSec !== undefined);
-    const windows = windowsProcessLifecycle(opts.env);
-    const spawnOpts: SpawnOptions = {
-      cwd: opts.cwd,
-      env: traceEnv(windows.env) as NodeJS.ProcessEnv,
+      (process.platform !== "win32" &&
+        (isDeadlined(opts) || cancel !== undefined));
+    const spawned = spawnOrFailure(argv, opts, {
       detached,
       windowsHide: true,
       stdio: observedStdio(opts),
-    };
-    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    });
     if ("failure" in spawned) {
       resolve(spawned.failure);
       return;
     }
-    const child = spawned.child;
-
-    windows.bind(child);
+    const { child, windows } = spawned;
 
     // Tracked for the whole time it is live, so a signal to this process is
     // forwarded into the group `detached` just put it beyond reach of. Only a
@@ -769,6 +763,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // handler below has to read it — a stop's escalation cannot be allowed to
     // die with the leader any more than the deadline's can.
     let stopped = false;
+    let unsubscribe: (() => void) | undefined;
     const { timers, output } = captureRun(child, opts, {
       timedOut: () => timedOut,
       signalTree: (sig) => signalTree(sig),
@@ -785,6 +780,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     const settle = (code: number, extraErr?: string) =>
       windows.finish(() => {
         clearProcessTimers(timers);
+        unsubscribe?.();
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -893,49 +889,21 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
           await exited;
           return false;
         }
-        // Wait out the grace by watching for the group to go on its own — a
-        // pass that exits promptly on SIGTERM should not be made to wait for
-        // an escalation it never needed.
         const deadline = currentMs() + graceMs + STOP_WITNESS_MS;
-        // Throttled to roughly once a second, independent of the 100ms
-        // `groupGone()` poll: the zombie case does not change from one tick
-        // to the next, and running `hasLiveGroupMember`'s heavier check
-        // (a `readdirSync` over every pid, or a spawned `ps` on
-        // macOS/BSD) every 100ms would cost up to ~300 subprocess spawns
-        // over the FULL window for the ordinary "still genuinely running"
-        // case — which is most of them, since the zombie case is the
-        // exception this exists to shortcut, not the common shape of the
-        // wait. `0` guarantees the FIRST iteration still checks immediately
-        // rather than waiting out the first throttle interval.
-        const LIVE_CHECK_THROTTLE_MS = 1000;
-        let lastLiveCheckAt = 0;
-        for (;;) {
-          if (groupGone(pgid)) {
-            clearStopEscalateTimer();
-            return true;
-          }
-          const now = currentMs();
-          if (now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
-            lastLiveCheckAt = now;
-            // A process-table slot still exists for the group, but that
-            // alone does not mean anything capable of editing or pushing
-            // remains — see `hasLiveGroupMember`'s own doc comment for the
-            // zombie case this closes. `null` (the probe itself
-            // could not run) fails toward "still alive", the same posture
-            // `groupGone`'s own EPERM branch already takes for an
-            // unanswerable question.
-            if ((await hasLiveGroupMember(pgid)) === false) {
-              clearStopEscalateTimer();
-              return true;
-            }
-          }
-          if (currentMs() >= deadline) return false;
-          await sleep(STOP_WITNESS_POLL_MS);
-        }
+        const gone = await waitForPosixStop(pgid, deadline, (id, leftSec) =>
+          windows.posixDescendantsGone(id, leftSec),
+        );
+        if (gone) clearStopEscalateTimer();
+        return gone;
       };
+      let leaderExitedMs: number | null = null;
+      child.once("exit", () => {
+        leaderExitedMs = currentMs();
+      });
       opts.onSpawn({
         exited,
         pid: child.pid,
+        leaderExitedMs: () => leaderExitedMs,
         stop: () => {
           stopping ??= doStop();
           return stopping;
@@ -943,10 +911,15 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       });
     }
 
+    unsubscribe = onAbort(cancel, () => {
+      stopped = true;
+      stopOnCancel(child, timers, signalTree, () => settle(timedOut ? 124 : 1));
+    });
+
     armProcessDeadline(
       child,
       timers,
-      opts.timeoutSec,
+      spawned.timeoutSec,
       () => KILL_ESCALATE_MS,
       () => {
         timedOut = true;
@@ -982,22 +955,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       // resolves, the caller runs and typically ends the process (`fail` exits),
       // which would take a pending timer with it — a grace period that only
       // sometimes elapses is not a grace period, and losing the kill is the
-      // failure being fixed. The group already took SIGTERM at the deadline; the
-      // grace it got is however long the leader took to die.
+      // failure prevented. The grace is however long the leader took to die.
       //
-      // A `stop()` needs exactly the same treatment, and for exactly the same
-      // reason — it was missed when `stop()` was added and reported one round
-      // later. The leader can exit
-      // on the stop's SIGTERM while a descendant that IGNORES SIGTERM keeps
-      // running; 'close' then fires, `settle` clears `timers.stop`, the
-      // scheduled group SIGKILL never happens, and `exited` resolves — telling
-      // `drive.ts` the pass is gone so it releases both locks with that
-      // descendant still editing and pushing. Killing the group here instead of
-      // relying on the timer is what makes it unraceable.
-      //
-      // `output.bufferExceeded` gets the same treatment for the same reason: its own
-      // escalation timer is exactly as raceable against a leader that exits
-      // promptly on the SIGTERM it sent.
+      // A `stop()`, an abort and `output.bufferExceeded` need the same: the
+      // leader can exit on SIGTERM while a descendant that IGNORES it keeps
+      // running, and `exited` would tell `drive.ts` to release both locks
+      // beside that descendant.
       if (timedOut || stopped || output.bufferExceeded) signalTree("SIGKILL");
       settle(timedOut ? 124 : output.bufferExceeded ? 1 : (code ?? 1));
     });

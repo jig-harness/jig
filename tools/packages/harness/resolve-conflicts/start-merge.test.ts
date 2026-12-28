@@ -677,14 +677,15 @@ describe("the exempt entry point inside a guarded drive pass", () => {
     expect(s.git("status", "--porcelain")).toBe("");
   });
 
-  it("verifies against the recorded base commit when the forge names no live base head", () => {
+  it("refuses a forge that names no live base ref rather than trust the recorded commit", () => {
+    // A deleted base branch makes the forge answer `baseRef: null`, and the
+    // recorded base commit is most likely stale then. Even when it matches
+    // the fetched ref, falling back to it would merge green.
     guardedFixture();
-    const feature = rev("HEAD");
-    const r = guardedRun(0, {}, { oid: rev("main"), tip: null });
-    expect(r.outcome).toBe("merged");
-    expect(s.git("log", "-1", "--format=%P").trim()).toBe(
-      `${feature} ${rev("main")}`,
-    );
+    const r = guardedRun(3, {}, { oid: rev("main"), tip: null });
+    expect(r.outcome).toBe("refused");
+    expect(r.reason).toContain("names no base commit");
+    expect(s.git("status", "--porcelain")).toBe("");
   });
 
   it("refuses a base ref the forge names without a head commit", () => {

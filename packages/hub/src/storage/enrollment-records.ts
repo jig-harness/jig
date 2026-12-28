@@ -94,10 +94,13 @@ type EventFamily =
   | "revocation"
   | "audit"
   | "viewer"
+  | "viewer-profile"
+  | "group-grants"
   | "source-binding"
-  | "source-owner";
+  | "source-owner"
+  | "source-give-back";
 
-function storedBody<T>(body: string, family: EventFamily): T {
+export function storedBody<T>(body: string, family: EventFamily): T {
   const value = parseStoredJson(body);
   if (
     typeof value !== "object" ||

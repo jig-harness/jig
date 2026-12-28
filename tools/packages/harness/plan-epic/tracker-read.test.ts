@@ -229,7 +229,8 @@ describe("listOpenEpics", () => {
       epic("ENG-5", { state: memoryState("done") }),
       memoryIssue("ENG-7", { labels: ["bug"] }),
     ]);
-    expect(await listOpenEpics(t, SETTINGS)).toEqual(["ENG-2", "ENG-9"]);
+    const epics = await listOpenEpics(t, SETTINGS);
+    expect(epics.map((e) => e.identifier)).toEqual(["ENG-2", "ENG-9"]);
     expect(t.reads[0]).toBe("reach ");
   });
 
@@ -287,8 +288,16 @@ describe("the in-memory tracker the planner's tests stand on", () => {
     const name: string = t.stateName("done");
     expect(name).toBe(memoryState("done").name);
     await t.postComment("ENG-2", "a reason");
-    expect(await t.listComments("ENG-2")).toEqual([
-      { body: "a reason", self: true },
-    ]);
+    expect(await t.issueComments("ENG-2")).toEqual({
+      uuid: "ENG-2",
+      comments: [
+        {
+          body: "a reason",
+          trusted: true,
+          self: true,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        },
+      ],
+    });
   });
 });

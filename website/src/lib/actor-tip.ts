@@ -2,6 +2,7 @@
  * What hovering or focusing an actor opens (scripts/site.ts reads it from
  * the element's `data-tip-*` attributes), and where the actor links to.
  */
+import { REFERENCE } from "./factory-anchors.ts";
 import type { Actor } from "./data/factory.ts";
 import {
   factory,
@@ -27,6 +28,69 @@ export interface ActorTip {
   said: string;
 }
 
+type ToolActor = Extract<Actor, { kind: "tool" }>;
+type PersonActor = Extract<Actor, { kind: "person" }>;
+type TodoActor = Extract<Actor, { kind: "todo" }>;
+
+function hubTip(a: ToolActor): ActorTip {
+  const page = {
+    href: "/factory/unattended/",
+    head: "hub",
+    more: "With a hub →",
+  };
+  if (a.mode === "opt-in")
+    return {
+      ...page,
+      kind: "Tool · opt-in, server a team runs",
+      body: a.note,
+      said: "Opt-in tool: ",
+    };
+  return {
+    ...page,
+    kind: "Tool · server a team runs",
+    body: clip(plain(factory().unattended.lead[1] ?? a.note), 220),
+    said: "Started by a tool: ",
+  };
+}
+
+function toolTip(a: ToolActor): ActorTip {
+  if (a.name === "hub") return hubTip(a);
+  return {
+    href: a.href ?? `${REPO_URL}/blob/main/tools/${a.name}/README.md`,
+    head: a.name,
+    kind: "Tool · runs outside the agent",
+    body: a.href ? a.note : toolSummary(a.name),
+    more: a.href ? "Read how it runs →" : "Open its README →",
+    said: a.mode === "opt-in" ? "Opt-in tool: " : "Run by a tool: ",
+  };
+}
+
+function personTip(a: PersonActor): ActorTip {
+  return {
+    href: `${REFERENCE}#what-stays-with-a-person`,
+    head: "A person",
+    kind: "Kept with people",
+    body:
+      (a.note ? `Here, a person ${a.note}. ` : "") +
+      plain(factory().personLead),
+    more: "What stays with a person →",
+    said:
+      a.mode === "default" ? "Run by a person by default" : "Run by a person",
+  };
+}
+
+function todoTip(a: TodoActor): ActorTip {
+  const item = roadmapItem(a.item);
+  return {
+    href: roadmapHref(a.item),
+    head: `On the roadmap · ${roadmapLabel(a.item)}`,
+    kind: "Roadmap",
+    body: item ? clip(`${item.title}. ${plain(item.body)}`, 220) : a.text,
+    more: "Open the roadmap item →",
+    said: "On the roadmap: ",
+  };
+}
+
 export function actorTip(a: Actor): ActorTip {
   switch (a.kind) {
     case "skill":
@@ -48,45 +112,11 @@ export function actorTip(a: Actor): ActorTip {
         said: "Run by an agent: ",
       };
     case "tool":
-      if (a.name === "dispatcher")
-        return {
-          href: "/factory/unattended/",
-          head: "dispatcher",
-          kind: "Tool · runs on a timer, outside the agent",
-          body: clip(plain(factory().unattended.lead.join(" ")), 220),
-          more: "With nobody at the keyboard →",
-          said: "Started by a tool: ",
-        };
-      return {
-        href: a.href ?? `${REPO_URL}/blob/main/tools/${a.name}/README.md`,
-        head: a.name,
-        kind: "Tool · runs outside the agent",
-        body: a.href ? a.note : toolSummary(a.name),
-        more: a.href ? "Read how it runs →" : "Open its README →",
-        said: "Run by a tool: ",
-      };
+      return toolTip(a);
     case "person":
-      return {
-        href: "/factory/#person",
-        head: "A person",
-        kind: "Kept with people",
-        body:
-          (a.note ? `Here, a person ${a.note}. ` : "") +
-          plain(factory().personLead),
-        more: "What stays with a person →",
-        said: "Run by a person",
-      };
-    case "todo": {
-      const item = roadmapItem(a.item);
-      return {
-        href: roadmapHref(a.item),
-        head: `On the roadmap · ${roadmapLabel(a.item)}`,
-        kind: "Roadmap",
-        body: item ? clip(`${item.title}. ${plain(item.body)}`, 220) : a.text,
-        more: "Open the roadmap item →",
-        said: "On the roadmap: ",
-      };
-    }
+      return personTip(a);
+    case "todo":
+      return todoTip(a);
   }
 }
 

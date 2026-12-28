@@ -19,14 +19,18 @@ export interface TargetRepository {
 
 /** The target repository and namespace identity bound to a managed tracker record. */
 export interface TrackerBinding {
+  /** The repository a person confirmed first. */
   targetRepository: TargetRepository;
+  /** Every other repository a person confirmed for the namespace, in that order. */
+  moreRepositories?: readonly TargetRepository[];
   namespaceKey: string;
   namespaceName: string;
 }
 
 /** One version of a subject's record (`repos/<repoId>.json`, `trackers/<hash>.json`). */
 export interface ModeRecord {
-  schemaVersion: 1;
+  /** 2 exactly when the tracker binding names more than one repository. */
+  schemaVersion: 1 | 2;
   mode: "managed" | "unmanaged";
   /** Non-null exactly when the mode is managed. */
   pinnedInstanceId: string | null;
@@ -77,6 +81,8 @@ const TARGET_REPO_FIELDS: Record<string, Check> = {
 };
 
 const MAX_LABEL_LENGTH = 256;
+/** The most repositories that one namespace's issues are worked in. */
+export const MAX_CONFIRMED_REPOSITORIES = 100;
 
 function isNamespaceLabel(value: unknown): boolean {
   if (
@@ -92,13 +98,13 @@ function isNamespaceLabel(value: unknown): boolean {
   return true;
 }
 
+const isTargetRepository: Check = (value) => {
+  const fields = objectFields(value);
+  return fields !== null && fieldsProblem(fields, TARGET_REPO_FIELDS) === null;
+};
+
 const TRACKER_BINDING_FIELDS: Record<string, Check> = {
-  targetRepository: (value) => {
-    const fields = objectFields(value);
-    return (
-      fields !== null && fieldsProblem(fields, TARGET_REPO_FIELDS) === null
-    );
-  },
+  targetRepository: isTargetRepository,
   namespaceKey: isNamespaceLabel,
   namespaceName: isNamespaceLabel,
 };
@@ -107,8 +113,47 @@ const TRACKER_BINDING_FIELDS: Record<string, Check> = {
 export function trackerBindingProblem(value: unknown): string | null {
   const fields = objectFields(value);
   if (fields === null) return "is not a JSON object";
-  return fieldsProblem(fields, TRACKER_BINDING_FIELDS);
+  const problem = fieldsProblem(fields, TRACKER_BINDING_FIELDS, {
+    moreRepositories: (more) =>
+      Array.isArray(more) && more.length > 0 && more.every(isTargetRepository),
+  });
+  if (problem !== null) return problem;
+  const confirmed = confirmedRepositories(value as TrackerBinding);
+  if (confirmed.length > MAX_CONFIRMED_REPOSITORIES)
+    return `names more than ${MAX_CONFIRMED_REPOSITORIES} repositories`;
+  const isRepeated = confirmed.some((repository, at) =>
+    confirmed
+      .slice(at + 1)
+      .some((other) => sameTargetRepository(repository, other)),
+  );
+  return isRepeated ? "names a repository twice" : null;
 }
+
+/** Every repository a person confirmed for the namespace, the first one first. */
+export const confirmedRepositories = (
+  binding: TrackerBinding | undefined,
+): readonly TargetRepository[] =>
+  binding === undefined
+    ? []
+    : [binding.targetRepository, ...(binding.moreRepositories ?? [])];
+
+/** Whether a person confirmed `repository` for the binding's namespace. */
+export const confirmsRepository = (
+  binding: TrackerBinding | undefined,
+  repository: TargetRepository,
+): boolean =>
+  confirmedRepositories(binding).some((confirmed) =>
+    sameTargetRepository(confirmed, repository),
+  );
+
+/** `binding` with one more confirmed repository. */
+export const withRepository = (
+  binding: TrackerBinding,
+  repository: TargetRepository,
+): TrackerBinding => ({
+  ...binding,
+  moreRepositories: [...(binding.moreRepositories ?? []), repository],
+});
 
 /** Whether two optional target repositories name the same stable IDs. */
 export function sameTargetRepository(
@@ -127,15 +172,18 @@ export function sameTrackerBinding(
   b: TrackerBinding | undefined,
 ): boolean {
   if (a === undefined || b === undefined) return a === b;
+  const others = confirmedRepositories(b);
+  const confirmed = confirmedRepositories(a);
   return (
-    sameTargetRepository(a.targetRepository, b.targetRepository) &&
+    confirmed.length === others.length &&
+    confirmed.every((one, at) => sameTargetRepository(one, others[at])) &&
     a.namespaceKey === b.namespaceKey &&
     a.namespaceName === b.namespaceName
   );
 }
 
 const RECORD_FIELDS: Record<string, Check> = {
-  schemaVersion: (value) => value === 1,
+  schemaVersion: (value) => value === 1 || value === 2,
   mode: (value) => value === "managed" || value === "unmanaged",
   pinnedInstanceId: (value) => value === null || idProblem(value) === null,
   authorityGeneration: isCount,
@@ -208,6 +256,22 @@ function modeProblem(fields: Fields): string | null {
     : null;
 }
 
+/** The schema version of a record with this tracker binding. A record of one
+ * repository keeps the first version, which every release reads. */
+export const schemaVersionOf = (
+  binding: TrackerBinding | undefined,
+): ModeRecord["schemaVersion"] =>
+  binding?.moreRepositories === undefined ? 1 : 2;
+
+const versionProblem = ({
+  schemaVersion,
+  trackerBinding,
+}: Fields): string | null =>
+  schemaVersion ===
+  schemaVersionOf(trackerBinding as TrackerBinding | undefined)
+    ? null
+    : "has a schemaVersion that does not fit its tracker binding";
+
 /** `text` as `T` when it is one JSON object that holds `problemOf`'s rules and is written canonically. */
 function parseCanonical<T>(
   text: string,
@@ -240,7 +304,9 @@ export function modeRecordObjectProblem(value: unknown): string | null {
     fieldsProblem(fields, RECORD_FIELDS, {
       drainedRemoval: isDrainedRemoval,
       trackerBinding: isTrackerBinding,
-    }) ?? modeProblem(fields)
+    }) ??
+    modeProblem(fields) ??
+    versionProblem(fields)
   );
 }
 
@@ -250,6 +316,12 @@ export function orgDefaultObjectProblem(value: unknown): string | null {
   if (fields === null) return "is not a JSON object";
   return fieldsProblem(fields, ORG_DEFAULT_FIELDS);
 }
+
+const canonicalRepository = ({
+  forgeId,
+  ownerId,
+  repoId,
+}: TargetRepository): TargetRepository => ({ forgeId, ownerId, repoId });
 
 /** `record` as an object with canonical key order (for serialization and embedding in checkpoints). */
 export function canonicalModeRecord(record: ModeRecord): ModeRecord {
@@ -274,11 +346,13 @@ export function canonicalModeRecord(record: ModeRecord): ModeRecord {
       ? {}
       : {
           trackerBinding: {
-            targetRepository: {
-              forgeId: tracker.targetRepository.forgeId,
-              ownerId: tracker.targetRepository.ownerId,
-              repoId: tracker.targetRepository.repoId,
-            },
+            targetRepository: canonicalRepository(tracker.targetRepository),
+            ...(tracker.moreRepositories === undefined
+              ? {}
+              : {
+                  moreRepositories:
+                    tracker.moreRepositories.map(canonicalRepository),
+                }),
             namespaceKey: tracker.namespaceKey,
             namespaceName: tracker.namespaceName,
           },

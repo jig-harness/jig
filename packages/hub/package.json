@@ -20,6 +20,9 @@
     "@logtape/logtape": "2.4.2",
     "drizzle-orm": "0.45.4"
   },
+  "bundledSources": [
+    "plugin/shared"
+  ],
   "scripts": {
     "typecheck": "bun ../../tools/packages/task.ts typecheck",
     "build": "bun ../../tools/packages/task.ts build",

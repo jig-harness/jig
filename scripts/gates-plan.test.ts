@@ -6,7 +6,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { availableParallelism, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
@@ -22,7 +22,7 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run --cwd packages/protocol generate",
     "bun scripts/check-context-budget.ts",
     "bun run format:check",
-    "bun run lint",
+    "bun scripts/gates-lint.ts --changed",
     "bun run typecheck",
     "bun run pins",
     ...CHECKS.map((stage) => stage.name),
@@ -38,7 +38,12 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun run build",
     "bun run packages",
   ]);
-  expect(full).toEqual([...fast, ...heavy]);
+  expect(full).toEqual([
+    ...fast.map((name) =>
+      name.replace("gates-lint.ts --changed", "gates-lint.ts"),
+    ),
+    ...heavy,
+  ]);
   // The repository checks, stated here rather than read back from CHECKS:
   // the lockstep gate first, judging install scripts before anything else.
   expect(CHECKS.map((stage) => stage.name)).toEqual([
@@ -75,6 +80,18 @@ test("the gate set prepares the protocol before the cheap stages", async () => {
     "bun scripts/check-skill-shell-neutrality.ts",
     "bun scripts/check-voice.ts",
   ]);
+});
+
+test("the changelog stage runs the changelog check on the repository", async () => {
+  // gates.test.ts checks the rules on a fixture; this stage is where Jig's own
+  // changelog and notes are checked, in the CI checks leg.
+  const { CHECKS } = await import("./gates.ts");
+  const { checkChangelog } = await import("./check-changelog.ts");
+  const stage = CHECKS.find(
+    ({ name }) => name === "bun scripts/check-changelog.ts",
+  );
+  const runs: unknown = stage && "check" in stage ? stage.check : null;
+  expect(runs).toBe(checkChangelog);
 });
 
 test("the website sync stage rejects malformed records without Git history", async () => {
@@ -563,52 +580,64 @@ test("a command stage runs with exactly the environment it names", async () => {
   expectSpawnExit(exit(unnamed?.status), 1, "unnamed");
 });
 
-test("runStages preserves stage order and fail-closed verdicts across concurrent stages", async () => {
-  const { runStages, verdict } = await import("./gates.ts");
-  const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
-  roots.push(dir);
-  const started = join(dir, "slow-started");
-  const ended = join(dir, "slow-ended");
-  const observed = join(dir, "observed");
-  const outcomes = await runStages(
-    [
-      {
-        name: "slow-pass",
-        command: [
-          "-e",
-          `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); await Bun.sleep(100); fs.writeFileSync(${JSON.stringify(ended)}, "");`,
-        ],
-      },
-      {
-        // Witness real overlap: this stage only starts once the slow stage
-        // has started, and records whether the slow stage had already ended.
-        name: "overlap-witness",
-        command: [
-          "-e",
-          `const fs = require("node:fs"); const deadline = Date.now() + 2_000; while (!fs.existsSync(${JSON.stringify(started)}) && Date.now() < deadline) await Bun.sleep(5); fs.writeFileSync(${JSON.stringify(observed)}, fs.existsSync(${JSON.stringify(ended)}) ? "after" : "overlap");`,
-        ],
-      },
-      { name: "fast-fail", command: ["-e", "process.exit(1);"] },
-      {
-        name: "throws",
-        check: () => {
-          throw new Error("boom");
+test.skipIf(availableParallelism() < 2)(
+  "runStages preserves stage order and fail-closed verdicts across concurrent stages",
+  async () => {
+    const { runStages, verdict } = await import("./gates.ts");
+    const dir = mkdtempSync(join(tmpdir(), "jig-gates-runner-"));
+    roots.push(dir);
+    const started = join(dir, "slow-started");
+    const observed = join(dir, "observed");
+    const waitFor = (path: string) => `
+      const deadline = Date.now() + 5000;
+      while (!fs.existsSync(${JSON.stringify(path)})) {
+        if (Date.now() >= deadline) {
+          console.error("missing handshake marker", ${JSON.stringify(path)});
+          process.exit(1);
+        }
+        await Bun.sleep(10);
+      }
+    `;
+    const outcomes = await runStages(
+      [
+        {
+          name: "slow-pass",
+          command: [
+            "-e",
+            `const fs = require("node:fs"); fs.writeFileSync(${JSON.stringify(started)}, ""); ${waitFor(observed)}`,
+          ],
         },
-      },
-      { name: "check-pass", check: () => 0 },
-    ],
-    dir,
-  );
-  expect(readFileSync(observed, "utf8")).toBe("overlap");
-  expect(outcomes).toEqual([
-    { name: "slow-pass", status: 0 },
-    { name: "overlap-witness", status: 0 },
-    { name: "fast-fail", status: 1 },
-    { name: "throws", status: 2 },
-    { name: "check-pass", status: 0 },
-  ]);
-  expect(verdict(outcomes)).toBe(1);
-});
+        {
+          // The slow stage cannot pass until this stage sees its start marker.
+          name: "overlap-witness",
+          command: [
+            "-e",
+            `const fs = require("node:fs"); ${waitFor(started)} fs.writeFileSync(${JSON.stringify(observed)}, "overlap");`,
+          ],
+        },
+        { name: "fast-fail", command: ["-e", "process.exit(1);"] },
+        {
+          name: "throws",
+          check: () => {
+            throw new Error("boom");
+          },
+        },
+        { name: "check-pass", check: () => 0 },
+      ],
+      dir,
+    );
+    expect(readFileSync(observed, "utf8")).toBe("overlap");
+    expect(outcomes).toEqual([
+      { name: "slow-pass", status: 0 },
+      { name: "overlap-witness", status: 0 },
+      { name: "fast-fail", status: 1 },
+      { name: "throws", status: 2 },
+      { name: "check-pass", status: 0 },
+    ]);
+    expect(verdict(outcomes)).toBe(1);
+  },
+  20_000,
+);
 
 test("the protocol generate stage runs alone before the stages that read its output", async () => {
   const { runStages } = await import("./gates.ts");

@@ -954,4 +954,22 @@ describe("a resumed run", () => {
       "T: unsafe-output, unsafe-output, settled",
     ]);
   });
+
+  test("keeps a frozen copy of checkouts and passes them to judge credential resolution", async () => {
+    const missing = join(host.dir, "missing-checkout");
+    const checkouts = [missing];
+    const one = prepared({ cases: [caseSnapshot()], checkouts });
+    checkouts.length = 0;
+    expect(one.input.checkouts).toEqual([missing]);
+    expect(Object.isFrozen(one.input.checkouts)).toBe(true);
+    const report = await run(one);
+    expect(report.cases[0]?.judge).toMatchObject({
+      ok: false,
+      failure: {
+        code: "provider-failure",
+        reason: expect.stringContaining("could not verify a checkout boundary"),
+      },
+    });
+    expect(server.requests).toEqual([]);
+  });
 });

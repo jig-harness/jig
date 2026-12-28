@@ -17,7 +17,7 @@
 import {
   answersKey,
   type CommentLike,
-  prComments,
+  prCommentsRead,
   threadComments,
 } from "./driver/rearm.ts";
 import { withoutAnswerRecord } from "./answer-comment.ts";
@@ -29,6 +29,13 @@ import {
 import { readParkedSetsSnapshot, runDriveState } from "./state/client.ts";
 import type { UnattendedDecision } from "./state/decisions.ts";
 import { CHURN_CLASS } from "./state/churn.ts";
+import { isSizeBudgetKey } from "./state/budget-decision.ts";
+import { failedBy } from "../../../../../../plugin/shared/outbound/failure.ts";
+import {
+  failed,
+  ok,
+  type Outcome,
+} from "../../../../../../plugin/shared/outcome.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
 
 /** A comment as `list-unresolved-threads.ts` emits it, as far as this reads it. */
@@ -170,6 +177,8 @@ type ParkedSets = {
   reversals: Set<string>;
   /** The drive's own structural-churn parks, which hold even live work. */
   selfParked: Set<string>;
+  /** Size-budget crossing parks (`size-budget-r<N>`), which hold even live work. */
+  budgetParked?: Set<string>;
 };
 
 /**
@@ -195,6 +204,7 @@ export async function readParkedSets(ctx: {
       keys: snap.parked,
       reversals: snap.reversals,
       selfParked: snap.byClass,
+      budgetParked: new Set([...snap.parked].filter(isSizeBudgetKey)),
     };
   }
   const read = (cmd: string, ...args: string[]) =>
@@ -209,10 +219,12 @@ export async function readParkedSets(ctx: {
   if (reversals.code !== 0) return null;
   const self = await read("class-parked-keys", "--class", CHURN_CLASS);
   if (self.code !== 0) return null;
+  const keys = new Set(lines(all.stdout));
   return {
-    keys: new Set(lines(all.stdout)),
+    keys,
     reversals: new Set(lines(reversals.stdout)),
     selfParked: new Set(lines(self.stdout)),
+    budgetParked: new Set([...keys].filter(isSizeBudgetKey)),
   };
 }
 
@@ -313,8 +325,14 @@ export function certainReversal(
   return read(possible) === null ? null : undefined;
 }
 
-/** A provisional decision's reversal on the forge; `null` for none, `undefined` when unreadable. */
-export type ReversalRead = CommentLike | null | undefined;
+/** A provisional decision's reversal on the forge, `null` for none; or why that is unknown. */
+export type ReversalRead = Outcome<CommentLike | null, "unreadable">;
+
+function reversalRead(found: CommentLike | null | undefined): ReversalRead {
+  return found === undefined
+    ? failed("unreadable", "a comment's author could not be verified")
+    : ok(found);
+}
 
 /**
  * Read each standing provisional decision's reversal, if any. The pull
@@ -329,24 +347,34 @@ export async function readReversals(
   const needsConversation = decisions.some(
     (d) => d.class === "decide-provisional",
   );
-  const conversation = needsConversation ? await prComments(pr) : [];
+  const conversation = needsConversation
+    ? await prCommentsRead(pr)
+    : ok<CommentLike[]>([]);
   for (const d of decisions) {
     const key = d.key ?? "";
     if (d.class === "provisional-reply") {
       const thread = await threadComments(key);
       out.set(
         d,
-        thread === null
-          ? undefined
-          : certainReversal(thread.comments, reversalInThread),
+        thread.ok
+          ? reversalRead(
+              certainReversal(thread.value.comments, reversalInThread),
+            )
+          : failedBy("unreadable", thread.failure),
       );
     } else
       out.set(
         d,
-        conversation === null
-          ? undefined
-          : certainReversal(conversation, (listed) =>
-              reversalInConversation(listed, key, d.at),
+        conversation.ok
+          ? reversalRead(
+              certainReversal(conversation.value, (listed) =>
+                reversalInConversation(listed, key, d.at),
+              ),
+            )
+          : failedBy(
+              "unreadable",
+              conversation.failure,
+              `the pull request's conversation did not read: ${conversation.failure.reason}`,
             ),
       );
   }

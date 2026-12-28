@@ -1,31 +1,49 @@
 // Scope: what a person can do to the selected record: dispatch an issue with
 // their own tracker account, or ask the Hub for a change.
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import { mayStartAgain } from "./direct-dispatch.ts";
 import { h } from "./dom.ts";
-import { HubActions } from "./hub-actions.ts";
+import { HubActions, mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import {
   dispatchFault,
   hubDispatchIssue,
+  type Outcome,
   type PersonalWrites,
 } from "./personal-write.ts";
 import { SendPanel } from "./send-panel.ts";
 
-/** Whether dispatch belongs on this row at all: an issue nobody has started. */
-function isDispatchable(row: ViewerRowUpdate, state: LiveState): boolean {
+/** Whether dispatch (or its held/stopped recovery guidance) belongs on this row. */
+function isDispatchable(row: ViewerRowUpdate, hosted: boolean): boolean {
   if (row.issueKey === undefined || row.prNumber !== undefined) return false;
-  if (!hubDispatchIssue(row))
+  if (!hosted)
     return row.workflowState === "queued" || row.workflowState === "backlogged";
-  const { authority } = state;
   return (
-    authority?.principalKind === "human" &&
-    authority.capabilities.includes("work.operate") &&
-    row.state === "waiting" &&
-    row.driveState === undefined &&
+    (row.state === "waiting" || row.state === "stopped") &&
+    (row.driveState === undefined ||
+      row.driveState === "held" ||
+      row.driveState === "stopped") &&
     !row.linkedPulls?.some(({ state: pull }) => pull === "open") &&
-    (!row.hostId || !row.linkedPulls?.length) &&
+    mayStartAgain(row) &&
     !row.blockerKinds?.includes("human-decision")
   );
+}
+
+function dispatchRights(
+  state: LiveState,
+  repoId: string,
+  hosted: boolean,
+  saved: Outcome["attempt"] | undefined,
+) {
+  const canOperate = (repo: string) =>
+    state.authority?.principalKind === "human" && mayOperate(state, repo);
+  const allowed = !hosted || canOperate(repoId);
+  const recoveryAllowed =
+    allowed &&
+    (saved?.kind !== "dispatch" ||
+      !saved.hosted ||
+      canOperate(saved.place.repo));
+  return { allowed, recoveryAllowed };
 }
 
 export class WorkActions {
@@ -41,19 +59,27 @@ export class WorkActions {
     this.root.append(this.#dispatch.root, this.#hub.root);
   }
 
-  /** `row` comes from the committed feed, the only evidence an action may use. */
+  /** The row comes from the live feed or the current scoped item read. */
   update(state: LiveState, row: ViewerRowUpdate | undefined): void {
     this.root.hidden = !row;
     this.#hub.update(state, row);
     this.#writes.lapse();
-    const subject = row && this.#writes.dispatchSubject(row);
-    const hosted = row !== undefined && hubDispatchIssue(row);
+    if (!row) {
+      this.#dispatch.update(undefined);
+      return;
+    }
+    const subject = this.#writes.dispatchSubject(row);
+    const outcome = this.#writes.outcome(subject);
+    const hosted = hubDispatchIssue(row);
+    const { allowed, recoveryAllowed } = dispatchRights(
+      state,
+      row.repoId,
+      hosted,
+      outcome?.attempt,
+    );
     const offered =
-      row !== undefined &&
-      subject !== undefined &&
       state.view?.listed === undefined &&
-      (isDispatchable(row, state) ||
-        this.#writes.outcome(subject) !== undefined);
+      ((allowed && isDispatchable(row, hosted)) || outcome !== undefined);
     this.#dispatch.update(
       offered
         ? {
@@ -65,14 +91,17 @@ export class WorkActions {
               state.view?.health.quarantineActive,
             ]),
             repo: hosted ? row.repoId : (row.issueRef?.namespace ?? row.repoId),
-            fault: dispatchFault(row, state),
+            fault: allowed
+              ? dispatchFault(row, state)
+              : "Your Jig access does not allow dispatch.",
+            recoveryAllowed,
             action: "Dispatch",
             hideWhenBlocked: true,
             needsToken: !hosted,
             prepare: (signal) => this.#writes.prepareDispatch(row, signal),
             pending: hosted
-              ? "The Hub offered this issue to its host."
-              : "The tracker has the assignment. No host has reported starting it.",
+              ? "Jig offered this issue to its machine."
+              : "The tracker has the assignment. No machine has reported starting it.",
           }
         : undefined,
     );

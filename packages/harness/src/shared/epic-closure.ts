@@ -168,7 +168,8 @@ function carriesVerdictEvidence(body: string): boolean {
 }
 
 /** An edited verdict whose last-line marker was removed or displaced. */
-function displacedVerdict(comment: DatedComment): EvaluatedVerdict {
+function displacedVerdict(comment: DatedComment): EvaluatedVerdict | null {
+  if (comment.editedAt === undefined || comment.editedAt === null) return null;
   const time = parseVerdictTime(comment);
   if (!time.ok) return time.invalid;
   return invalidVerdict(
@@ -241,21 +242,23 @@ function normalizeTrackerKey(key: string): string {
   return trimmed;
 }
 
-function countMarkerOpenings(body: string, opening: string): number {
+function countMarkerOpenings(body: string, opening: RegExp): number {
   const text = body.replaceAll("\r", "");
-  let count = 0;
-  let index = 0;
-  for (;;) {
-    const at = text.indexOf(opening, index);
-    if (at === -1) return count;
-    count += 1;
-    index = at + opening.length;
-  }
+  return text.match(opening)?.length ?? 0;
 }
 
-const META_OPENING = `<!-- ${EPIC_ACCEPTANCE_META_MARKER}\n`;
-const CLAIM_OPENING = `<!-- ${EPIC_ACCEPT_CLAIM_MARKER}\n`;
-const REQUEST_OPENING = `<!-- ${EPIC_ACCEPT_REQUEST_MARKER}\n`;
+const META_OPENING = new RegExp(
+  `<!--\\s*${EPIC_ACCEPTANCE_META_MARKER}(?:(?=-->)|(?![A-Za-z0-9_-]))`,
+  "g",
+);
+const CLAIM_OPENING = new RegExp(
+  `<!--\\s*${EPIC_ACCEPT_CLAIM_MARKER}(?:(?=-->)|(?![A-Za-z0-9_-]))`,
+  "g",
+);
+const REQUEST_OPENING = new RegExp(
+  `<!--\\s*${EPIC_ACCEPT_REQUEST_MARKER}(?:(?=-->)|(?![A-Za-z0-9_-]))`,
+  "g",
+);
 
 export interface RecordHeaderInput {
   key: string;
@@ -306,7 +309,7 @@ export type EpicRecordReadCode =
 function decodeTrackerRecord<T>(
   body: string,
   marker: string,
-  opening: string,
+  opening: RegExp,
   kind: string,
   shape: { schema: unknown; _type?: T },
   expectedKey?: string,

@@ -1,41 +1,18 @@
 ---
 import ModuleMap from "../../components/ModuleMap.astro";
-import Base from "../../layouts/Base.astro";
-import { modules } from "../../lib/data/index.ts";
-
-const count = modules().length;
+import Reading from "../../layouts/Reading.astro";
 ---
 
-<Base title="The module map" description={`${count} modules, three levels each, and how much of them each profile needs.`}>
-  <section class="page wrap">
-    <div class="intro">
-      <span class="eyebrow">The module map</span>
-      <h1 class="display">{count} modules, three levels each. Pick a profile to see how much of it applies.</h1>
-      <p>
-        Each module adopts on its own. "Adopted" means a module reached Lite; you climb from there. Which to adopt
-        first is the <a href="/adopt/existing/">adoption guide</a>'s question; your audit's ranking answers it for your repository.
-        What every module holds to, whatever its level, is in Jig's <a href="/principles/">principles</a>.
-      </p>
-    </div>
-    <ModuleMap variant="full" />
-    <div class="after muted">
-      <p>
-        Left off this view: each module's criteria, mappings and dependencies. They are one click away on the module's
-        page; the cells link straight to that level.
-      </p>
-    </div>
-  </section>
-</Base>
-
-<style>
-  .after {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
-    gap: 24px;
-    margin-top: 28px;
-    font-size: 14.5px;
-  }
-  .after p {
-    margin: 0;
-  }
-</style>
+<Reading
+  title="Modules"
+  description="Every practice module, what each of its levels asks, and how much of them each profile needs."
+  lead={`<p>A module states a practice and what it looks like at three levels: Lite, Standard and Strict. A team adopts a module by itself, and starts at Lite.</p>`}
+  source="modules/README.md"
+  wide
+>
+  <p class="note">
+    A profile says which modules a project needs, and at which level. Choose one to see its targets. To find out which
+    module to adopt first, run the <a href="/adopt/">audit</a> on your repository. What holds for every module is in the <a href="/principles/">principles</a>.
+  </p>
+  <ModuleMap />
+</Reading>

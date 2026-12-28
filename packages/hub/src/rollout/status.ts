@@ -14,12 +14,12 @@ type Row = RolloutStatus["installations"][number];
 const NEXT: Readonly<Record<Row["state"], string>> = {
   current: "Reserve it for its next step",
   target: "Nothing",
-  switching: "Wait for the host to report its packages",
-  held: "Its permission ran out unreported. Start the host, or release it",
+  switching: "Wait for the machine to report its packages",
+  held: "Its permission ran out unreported. Start Jig on the machine, or release it",
   unlisted: "Install the packages of a listed step. It gets no work until then",
   revoked: "Install a release that is not revoked. It gets no work until then",
-  unreachable: "Start its dispatcher, or leave it behind when you finish",
-  unreported: "Restart its dispatcher with rollouts switched on",
+  unreachable: "Start Jig on the machine, or leave it behind when you finish",
+  unreported: "Restart Jig on the machine with rollouts switched on",
 };
 
 function stateOf(
@@ -78,7 +78,7 @@ function nextOf({
 }: RolloutSnapshot): string {
   // Until then no host gets new work, whatever else the rollout waits for.
   if (transition && transition.expiresAtMs <= nowMs)
-    return "The transition has expired. Finish the rollout, with --leave for each host that stays behind";
+    return "The transition has expired. Finish the rollout, with --leave for each machine that stays behind";
   if (transition && (state.revocationsDueMs ?? 0) <= nowMs)
     return "The last check of the revocations is too old. Add a newer freshness statement";
   switch (state.state) {
@@ -90,8 +90,8 @@ function nextOf({
       return "Find out why it halted. Then resume it, or go back along a reverse step";
     case "active":
       return handover
-        ? `Replace the Hub with the package of ${handover.toStep}, or abort the handover`
-        : `Move the next host or the Hub, up to ${transition?.steps.at(-1)?.step}`;
+        ? `Replace the hub with the package of ${handover.toStep}, or abort the handover`
+        : `Move the next machine or the hub, up to ${transition?.steps.at(-1)?.step}`;
   }
 }
 

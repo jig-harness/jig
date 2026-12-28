@@ -7,7 +7,7 @@ from dispatch. An operator should be able to set the limit once, let either
 machine use spare capacity and see why a launch waits.
 
 This is a post-cutover extension proposal extending
-[plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+[the hub](control-plane.md) (retired plan item 49)
 after [the hub's second wave](control-plane.md#second-wave-claims-owner-leases-and-silent-host-notice).
 It needs the [draft amendment below](#draft-amendment-to-adr-0016).
 No setting here is enabled today.
@@ -60,10 +60,11 @@ limit requests, tokens, spend or agents inside a session.
 Use a separate pool for each independent ceiling. Deduct the **maximum**
 outside use before choosing capacity, including manual sessions, hosts
 without enrollment, old clients and independent tools. For example, reserve
-two of 16 for those callers and configure 14. An outside consumer with
-unbounded use defeats an account-wide guarantee. Jig cannot discover that
-two names on different machines bill the same subscription without sharing
-identity. The operator verifies the mapping and prevents bypass.
+two of 16 for those callers and configure 14. An
+[outside consumer](../GLOSSARY.md#outside-consumer) with unbounded use
+defeats an account-wide guarantee. Jig cannot discover that two names on
+different machines bill the same subscription without sharing identity. The
+operator verifies the mapping and prevents bypass.
 
 **Admission test for a profile.** From an admitted session try to open
 another client, copy the login for later use and leave a child running
@@ -126,8 +127,10 @@ accounts:
 Require an explicit non-negative safe integer `max_per_account` for bound
 accounts. Require one binding per pool per host across all roles and state
 roots. Reject local `reserve_for_workers` on a bound account, including an
-overlay. The existing usage-window `reserve` and `outside_consumers` retain
-their separate meanings. An absent `shared_pool` keeps today's behavior.
+overlay. The existing usage-window
+[`reserve`](../GLOSSARY.md#shared-account-reserve) and
+[`outside_consumers`](../GLOSSARY.md#outside-consumer) retain their
+separate meanings. An absent `shared_pool` keeps today's behavior.
 Extend [the common fields](../packages/harness/src/shared/machine-file/account-fields.ts) and
 both account key lists. No repository may supply these fields.
 

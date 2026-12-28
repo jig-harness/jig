@@ -7,7 +7,7 @@ twice. A new teammate can see a private project through a count or spend
 someone else's subscription. This proposal sets out what each expansion
 must demonstrate before an installation relies on it.
 
-This extends [plan items 33, 42, 49, 59, 60 and 63](plan.md). The baseline
+This extends [the hub](control-plane.md) (retired plan item 49), the retired standalone dispatcher (retired plan item 33) and [plan items 42, 59, 60 and 63](plan.md). The baseline
 on 2026-12-19 was the SQLite process adapter in
 [main](https://github.com/jig-harness/jig/blob/b3a8d39b8/plugin/hub/process/sqlite.ts).
 The [integration branch's PostgreSQL recovery log](https://github.com/jig-harness/jig/blob/746fbe1eb/packages/hub/src/recovery-log/postgres.ts)

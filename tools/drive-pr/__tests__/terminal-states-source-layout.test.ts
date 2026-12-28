@@ -2,7 +2,10 @@ import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { driverSourceFiles } from "./terminal-state-source-files.ts";
+import {
+  driverSourceFiles,
+  leaseSourceFiles,
+} from "./terminal-state-source-files.ts";
 import {
   closeTypeScriptService,
   findBareLiteralExits,
@@ -47,6 +50,45 @@ test("the terminal-state scan discovers a newly extracted phase and its nested h
       );
       expect(mismatches.map((mismatch) => mismatch.value)).toEqual([code]);
     }
+  } finally {
+    rmSync(scripts, { recursive: true, force: true });
+  }
+});
+
+test("the lease scan discovers lease.ts, every lease-*.ts module, and lease helpers in subdirectories of lib/state without unrelated files", () => {
+  const scripts = mkdtempSync(join(tmpdir(), "drive-lease-source-layout-"));
+  try {
+    const state = join(scripts, "lib", "state");
+    mkdirSync(state, { recursive: true });
+    const lease = join(state, "lease.ts");
+    const admission = join(state, "lease-admission.ts");
+    const extra = join(state, "lease-extra.ts");
+    const unrelated = join(state, "lock.ts");
+    const nonTs = join(state, "lease-notes.md");
+    mkdirSync(join(state, "lease", "deep"), { recursive: true });
+    mkdirSync(join(state, "ledger"), { recursive: true });
+    const nested = join(state, "lease", "deep", "helper.ts");
+    const nestedLease = join(state, "ledger", "lease-records.ts");
+    const nestedUnrelated = join(state, "ledger", "rows.ts");
+    for (const file of [
+      lease,
+      admission,
+      extra,
+      unrelated,
+      nonTs,
+      nested,
+      nestedLease,
+      nestedUnrelated,
+    ]) {
+      writeFileSync(file, "export {};\n");
+    }
+    expect(leaseSourceFiles(scripts)).toEqual([
+      admission,
+      extra,
+      lease,
+      nested,
+      nestedLease,
+    ]);
   } finally {
     rmSync(scripts, { recursive: true, force: true });
   }

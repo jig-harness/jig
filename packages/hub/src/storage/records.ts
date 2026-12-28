@@ -22,6 +22,11 @@ export function canonicalJson(value: unknown): string {
   }
 }
 
+/** Whether a key starts with `prefix`, as the range that the key's index can
+ * search. A function of the key would read every row. */
+export const startsWith = (column: string, prefix: string) =>
+  sql`(${sql.raw(column)}>=${prefix} AND ${sql.raw(column)}<${`${prefix}\u{10ffff}`})`;
+
 export function parseStoredJson(body: string | undefined): unknown {
   if (body === undefined) return undefined;
   try {
@@ -122,10 +127,11 @@ export const revokedEvidence = (evidence: string) =>
   });
 
 /** A consumed effect that nobody has settled or escalated, or whose host was
- * revoked and whose outcome the owner has not decided. */
+ * revoked and whose outcome the owner has not decided. The status constraint
+ * lets SQLite seek by partition and status in `expiry_due`. */
 export const outstandingEffect = sql.raw(
-  `p='work' AND consumed_ms IS NOT NULL AND (status IN ('possibly-started','possibly-sent','running')
-    OR (status='escalated' AND json_extract(evidence,'$.reason')='${HOST_REVOKED}'))`,
+  `p='work' AND consumed_ms IS NOT NULL AND status IN ('possibly-started','possibly-sent','running','escalated')
+    AND (status<>'escalated' OR json_extract(evidence,'$.reason')='${HOST_REVOKED}')`,
 );
 
 export interface QuarantineState {

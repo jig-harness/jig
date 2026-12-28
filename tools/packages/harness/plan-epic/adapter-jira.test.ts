@@ -370,10 +370,8 @@ describe("sweeping through the Jira adapter", () => {
       .add("ENG-21", { parent: "ENG-20" })
       .add("ENG-22", { parent: "ENG-20" })
       .add("ENG-30", { type: "Epic", labels: ["epic"], status: "Done" });
-    expect(await listOpenEpics(tracker, ctx.settings)).toEqual([
-      "ENG-1",
-      "ENG-20",
-    ]);
+    const epics = await listOpenEpics(tracker, ctx.settings);
+    expect(epics.map((epic) => epic.identifier)).toEqual(["ENG-1", "ENG-20"]);
     const lines: string[] = [];
     const code = await sweepMain(
       ["--format", "json"],

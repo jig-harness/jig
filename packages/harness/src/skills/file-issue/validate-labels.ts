@@ -25,12 +25,16 @@
  *
  * The taxonomy is `--taxonomy`, else the repository's `issue_tracker.taxonomy`
  * (relative to the repository root), else `label-taxonomy.yaml` at the root.
- * `--check-tracker` also requires every label to name exactly one tracker
- * label, exactly and case included, as the tracker adapter does when it writes.
+ * `--check-tracker` also requires, once local taxonomy validation (and any
+ * filing placement check) passes, that every label names exactly one tracker
+ * label, exactly and case included, as the tracker adapter does when it writes,
+ * and that every `field_only` category (used or not) has one non-facet
+ * tracker field of a supported type behind its prefix.
  * `--json` prints `{ valid, labels, fieldOnly, errors, warnings, parsed, missing }`:
  * `labels` is the set to write, without the labels of a `field_only`
  * category, which `fieldOnly` lists: their values are set on the tracker
- * field after filing, and `--check-tracker` looks none of them up.
+ * field after filing, and `--check-tracker` looks none of them up as tracker
+ * labels.
  *
  * Exit codes: 0 the labels are valid (warnings may be printed), 3 they are
  * not, 1 the taxonomy is missing, unreadable or fails its lint, the tracker
@@ -40,6 +44,7 @@
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { openTracker, type Tracker } from "../../shared/tracker/index.ts";
+import { TrackerConfigError } from "../../../../../plugin/shared/tracker/config-error.ts";
 import {
   FACETS,
   type NewIssue,
@@ -48,7 +53,6 @@ import {
 } from "../../../../../plugin/shared/tracker/port.ts";
 import { readConfig } from "../../../../../plugin/shared/consumer.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
-import { trackerConfig } from "../../../../../plugin/shared/tracker/config.ts";
 import { taxonomyPath } from "../../../../../plugin/shared/taxonomy/config.ts";
 import { lintTaxonomyFile } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
 import {
@@ -67,19 +71,40 @@ const USAGE =
 
 type LabelTracker = Pick<
   Tracker,
-  "listLabels" | "filedAs" | "unavailableFacets"
+  "listLabels" | "filedAs" | "unavailableFacets" | "fieldLabelProblems"
 >;
 
 export interface Deps {
   /** The consumer's tracker, opened only for `--check-tracker`. */
   openTracker: () => LabelTracker;
-  /**
-   * The prefixes of the fields the tracker reads as labels and never writes
-   * (Jira's `issue_tracker.jira.field_labels`), read only for `--check-tracker`.
-   */
-  fieldLabelPrefixes?: () => string[];
   /** Standard input, read only when no label is given as an argument. */
   readStdin: () => Promise<string>;
+  /** End-to-end deadline (ms) for reading field-only backing metadata. */
+  fieldCheckTimeoutMs?: number;
+}
+
+/** End-to-end bound for reading field-only backing metadata (auth + discovery). */
+const FIELD_CHECK_TIMEOUT_MS = 35_000;
+
+/** `ask`'s answer, or a refusal once it has given none within `ms`, aborting its signal. */
+async function within<T>(
+  ask: (signal: AbortSignal) => Promise<T>,
+  ms: number,
+): Promise<T> {
+  const deadline = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const expired = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const reason = new Error(`no answer within ${ms / 1000} seconds`);
+      reject(reason);
+      deadline.abort(reason);
+    }, ms);
+  });
+  try {
+    return await Promise.race([ask(deadline.signal), expired]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function readStdin(): Promise<string> {
@@ -90,16 +115,8 @@ async function readStdin(): Promise<string> {
   return text;
 }
 
-function configuredFieldLabelPrefixes(): string[] {
-  const config = trackerConfig();
-  return config.adapter === "jira"
-    ? Object.values(config.jira.fieldLabels)
-    : [];
-}
-
 const defaultDeps: Deps = {
   openTracker: () => openTracker(),
-  fieldLabelPrefixes: configuredFieldLabelPrefixes,
   readStdin,
 };
 
@@ -477,42 +494,80 @@ function openLabelTracker(deps: Deps): LabelTracker {
 }
 
 /**
- * An error for each field-only category in use whose prefix the configured
- * tracker has no field behind: its values would be dropped from the filing
- * with nowhere to be set.
+ * An error for every field-only category (used or not) whose prefix does not
+ * map to one non-facet tracker field of a supported type: its values would be
+ * dropped from a filing with no read-only tracker field behind them.
  */
-function unbackedFieldOnly(
-  deps: Deps,
+async function unbackedFieldOnly(
+  tracker: LabelTracker,
   taxonomy: Taxonomy,
-  result: Validation,
-): string[] {
-  const used = taxonomy.categories.filter(
-    (c) => c.fieldOnly && (result.parsed.categories[c.id]?.length ?? 0) > 0,
-  );
-  if (used.length === 0) return [];
-  let prefixes: string[];
+  timeoutMs = FIELD_CHECK_TIMEOUT_MS,
+): Promise<string[]> {
+  const categories = taxonomy.categories.filter((c) => c.fieldOnly);
+  if (categories.length === 0) return [];
+  if (tracker.fieldLabelProblems === undefined)
+    return categories.map(
+      (c) =>
+        `category '${c.id}' is 'field_only: true', but the configured tracker has no field read as labels with the prefix '${c.prefix}': drop 'field_only', or fix the mapping or the prefix`,
+    );
+  const check = tracker.fieldLabelProblems.bind(tracker);
+  let problems: ReadonlyMap<string, string>;
   try {
-    prefixes = (deps.fieldLabelPrefixes ?? configuredFieldLabelPrefixes)();
+    problems = await within(
+      (signal) =>
+        check(
+          categories.map((c) => c.prefix),
+          signal,
+        ),
+      timeoutMs,
+    );
   } catch (e) {
     throw new Stop(
       1,
-      `ERROR: the tracker's field-label mapping (issue_tracker.jira.field_labels) could not be read: ${reason(e)}`,
+      e instanceof TrackerConfigError
+        ? `ERROR: ${reason(e)}`
+        : `ERROR: the tracker's fields could not be read: ${reason(e)}`,
       { cause: e },
     );
   }
-  return used
-    .filter((c) => !prefixes.includes(c.prefix))
-    .map(
-      (c) =>
-        `category '${c.id}' is 'field_only: true', but the configured tracker has no field read as labels with the prefix '${c.prefix}' (issue_tracker.jira.field_labels): drop 'field_only', or fix the mapping or the prefix`,
+  return categories.flatMap((c) => {
+    const problem = problems.get(c.prefix);
+    return problem === undefined
+      ? []
+      : [
+          `category '${c.id}' is 'field_only: true', but ${problem}: drop 'field_only', or fix the mapping or the prefix`,
+        ];
+  });
+}
+
+/** Whether asking the tracker for placement could turn an invalid draft valid. */
+function canPlacementResolve(
+  initial: Validation,
+  taxonomy: Taxonomy,
+  issue: IssueRead,
+): boolean {
+  if (issue.filing === undefined || issue.nativeType != null) return false;
+  const onlyMissingFacets =
+    initial.errors.length === initial.missing.length &&
+    initial.missing.every((m) => (FACETS as readonly string[]).includes(m));
+  if (onlyMissingFacets) return true;
+  try {
+    return placementCouldChangeInvalidity(initial, taxonomy, issue);
+  } catch (e) {
+    throw new Stop(
+      1,
+      `ERROR: the label roles (issue_tracker.labels) could not be read: ${reason(e)}`,
+      { cause: e },
     );
+  }
 }
 
 /**
  * The verdict with the tracker's view added: the draft's screen first, then
- * every label against the tracker's labels. An invalid set is already the
- * verdict, so the labels are not read for it: that read could only hide it
- * behind a failure of its own.
+ * every field-only category's backing field, then every label against the
+ * tracker's labels. An invalid set that placement cannot resolve is already
+ * the verdict, so the tracker is not read for it: that read could only hide
+ * it behind a failure of its own.
  */
 async function checkTracker(
   deps: Deps,
@@ -520,35 +575,21 @@ async function checkTracker(
   taxonomy: Taxonomy,
   initial: Validation,
 ): Promise<Validation> {
-  const unbacked = unbackedFieldOnly(deps, taxonomy, initial);
-  if (unbacked.length) {
-    initial.errors.push(...unbacked);
-    initial.valid = false;
+  if (!initial.valid && !canPlacementResolve(initial, taxonomy, issue))
     return initial;
-  }
-  // A draft's native epic type may satisfy a label rule, and its create
-  // screen may exempt missing facets. Check whether that combination could
-  // resolve all errors before asking the tracker for the actual placement.
-  if (!initial.valid && initial.errors.length > initial.missing.length) {
-    let placementCanChange: boolean;
-    try {
-      placementCanChange = placementCouldChangeInvalidity(
-        initial,
-        taxonomy,
-        issue,
-      );
-    } catch (e) {
-      throw new Stop(
-        1,
-        `ERROR: the label roles (issue_tracker.labels) could not be read: ${reason(e)}`,
-        { cause: e },
-      );
-    }
-    if (!placementCanChange) return initial;
-  }
   const tracker = openLabelTracker(deps);
   const result = await validateFiling(tracker, issue, taxonomy, initial);
   if (!result.valid) return result;
+  const unbacked = await unbackedFieldOnly(
+    tracker,
+    taxonomy,
+    deps.fieldCheckTimeoutMs,
+  );
+  if (unbacked.length) {
+    result.errors.push(...unbacked);
+    result.valid = false;
+    return result;
+  }
   const { missing, ambiguous } = await unresolvedInTracker(
     result.labels,
     tracker,

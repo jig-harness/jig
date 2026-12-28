@@ -28,15 +28,18 @@ import {
   workflowForCheck,
 } from "./missing-required-run.ts";
 import {
-  git,
-  gitCallTimeoutSeconds,
-} from "../../../../../../plugin/shared/drive/proc.ts";
+  changesWorkflows,
+  gitText,
+  readHeadEvidence,
+  WORKFLOWS_DIR,
+} from "./required-run-reads.ts";
 import { clearParkedFinding, parkFinding } from "./state/park-finding.ts";
 import { readCommitStatuses } from "./status/evidence.ts";
 import { readWorkflowRuns } from "./status/workflow-runs.ts";
-
-/** Where a repository keeps its GitHub Actions workflows. */
-const WORKFLOWS_DIR = ".github/workflows";
+import {
+  type ParkGuard,
+  parkSkippedAfterRelease,
+} from "./skipped-required-run-live.ts";
 
 /** The most workflow files read to identify a check's workflow. */
 const MAX_WORKFLOW_FILES = 100;
@@ -50,32 +53,6 @@ const NAMED_CHECKS = 3;
  * pushed change the workflows, so the push itself may bring the run.
  */
 export type MissingRunAnswer = "none" | "wait" | "parked" | "workflow-change";
-
-/** A git command's output, `null` after saying why it failed. */
-async function gitText(args: string[]): Promise<string | null> {
-  const r = await git(args, {
-    stderr: "pipe",
-    timeoutSec: gitCallTimeoutSeconds(),
-  });
-  if (r.code === 0) return r.stdout;
-  console.error(
-    `ci-hold: git ${args[0]} exited ${r.code}: ${r.stderrTail.trim()}`,
-  );
-  return null;
-}
-
-/** Whether the commits from `head` to the local HEAD change a workflow file; `null` when the diff cannot be read. */
-async function changesWorkflows(head: string): Promise<boolean | null> {
-  const out = await gitText([
-    "diff",
-    "--name-only",
-    head,
-    "HEAD",
-    "--",
-    WORKFLOWS_DIR,
-  ]);
-  return out === null ? null : out.trim() !== "";
-}
 
 /**
  * The workflow files `head` holds, as many as are read, and whether that is
@@ -103,20 +80,39 @@ async function workflowFiles(
   return { files, complete };
 }
 
-/** Park after review when no workflow was created for the exact head. */
+/**
+ * Park after review when no workflow was created for the exact head, or
+ * (`skipped-required-run`) when a required check's runs since the hold's
+ * release on it are all skips. `guard.signal` ends the read of the base
+ * branch's labels setting, and an ended check parks nothing; `guard.fence`
+ * runs in the transaction that writes either park, and throws
+ * to stop it.
+ */
 export async function parkZeroWorkflowRuns(
   pr: string,
   head: string,
   policy: CiPolicy,
   observedAt: number,
+  guard: ParkGuard = {},
 ): Promise<"parked" | "grace" | "none"> {
+  const { signal } = guard;
+  // A release's own run that skipped a required job leaves nothing to wait
+  // for either: no event starts a real run on this head.
+  if ((await parkSkippedAfterRelease(pr, head, policy, guard)) === "parked")
+    return "parked";
+  if (signal?.aborted) return "none";
   const { requiredChecks: required, holdLabel } = policy;
   const missing = await readZeroRunChecks(head, required, observedAt);
   if (typeof missing === "string") return missing;
+  if (signal?.aborted) return "none";
   // The hold label is the `dispatch.labels` of the branch this pull request
   // merges into, whatever its own configuration says.
-  const labels = await baseBranchLabels(process.cwd(), { pr: Number(pr) });
+  const labels = await baseBranchLabels(process.cwd(), {
+    pr: Number(pr),
+    ...(signal === undefined ? {} : { signal }),
+  });
   if (!labels.ok) return zeroRunUnread(labels.failure.reason);
+  if (signal?.aborted) return "none";
   const live = await readPrSnapshot(
     pr,
     holdLabel,
@@ -124,6 +120,7 @@ export async function parkZeroWorkflowRuns(
   );
   if (!live.ok) return zeroRunUnread(live.failure.reason);
   if (
+    signal?.aborted ||
     live.value.state !== "OPEN" ||
     live.value.head !== head ||
     live.value.held
@@ -131,7 +128,7 @@ export async function parkZeroWorkflowRuns(
     return "none";
 
   const decision = zeroRunDecision(head, missing);
-  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision);
+  await parkFinding(pr, MISSING_RUN_PARK_KEY, decision, guard);
   console.error(decision.call.question);
   return "parked";
 }
@@ -279,25 +276,6 @@ export function missingRunDecision(
   };
 }
 
-type ReadOutcome =
-  | { ok: true }
-  | { ok: false; failure: { code: string; reason: string } };
-
-/** Which of the head's reads failed, for the line that says the drive waits; `null` when all read. */
-function unreadReason(
-  statuses: ReadOutcome,
-  workflowRuns: ReadOutcome,
-  checkRuns: ReadOutcome,
-): string | null {
-  if (!statuses.ok)
-    return `its commit statuses cannot be read (${statuses.failure.code}: ${statuses.failure.reason})`;
-  if (!workflowRuns.ok)
-    return `its workflow runs cannot be read (${workflowRuns.failure.code}: ${workflowRuns.failure.reason})`;
-  if (!checkRuns.ok)
-    return `its check runs cannot be read again (${checkRuns.failure.code}: ${checkRuns.failure.reason})`;
-  return null;
-}
-
 /** What to answer while the missing checks are not yet a park: wait, or push unheld to let a workflow change start them; `null` to park. */
 async function answerBeforeParking(
   verdict: Exclude<MissingRunVerdict, { kind: "none" }>,
@@ -339,28 +317,22 @@ export async function stopOnMissingRequiredRun(
     await clearParkedFinding(pr, MISSING_RUN_PARK_KEY);
     return "none";
   }
-  const [statuses, workflowRuns] = await Promise.all([
-    readCommitStatuses("{owner}", "{repo}", head),
-    readWorkflowRuns("{owner}", "{repo}", head),
-  ]);
-  const checkRuns = await readCheckRuns(head);
-  const unread = unreadReason(statuses, workflowRuns, checkRuns);
-  if (unread !== null) {
+  const evidence = await readHeadEvidence(head);
+  if (!evidence.ok) {
     console.error(
-      `ci-hold: a required check has no run on this head, and ${unread}; waiting`,
+      `ci-hold: a required check has no run on this head, and ${evidence.reason}; waiting`,
     );
     return "wait";
   }
-  if (!statuses.ok || !workflowRuns.ok || !checkRuns.ok) return "wait";
   const graceMs = testPacing(
     "DRIVE_PR_MISSING_RUN_GRACE_MS",
     MISSING_RUN_GRACE_MS,
     0,
   );
   const verdict = missingRequiredRuns({
-    runs: checkRuns.value,
-    statuses: statuses.value,
-    workflowRuns: workflowRuns.value,
+    runs: evidence.runs,
+    statuses: evidence.statuses,
+    workflowRuns: evidence.workflowRuns,
     required,
     head,
     nowMs: currentMs(),

@@ -6,11 +6,13 @@ import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { exitClass } from "../../../packages/harness/src/skills/drive-pr/lib/status/exit-classes.ts";
 import { DRIVE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 import { lastStopEvent } from "../../../packages/harness/src/skills/drive-pr/lib/state/events.ts";
+import { MAILBOX_STOPPED_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/driver/settings.ts";
 import { FAILING_RUN, state } from "./drive-loop-harness.ts";
 import { runDriveIn } from "./scratch-policy.ts";
 import {
   DORMANT_ARM,
   makeScratchRepo,
+  PREV,
   REVIEWER_RUN,
   SCRIPTS,
   tmpRoot,
@@ -21,6 +23,11 @@ import {
 import { parkArgs, parkRecord } from "./park-record-fixture.ts";
 
 useDrivePrSuite();
+
+const MAILBOX_PATH = join(
+  import.meta.dir,
+  "../../../packages/harness/src/skills/drive-pr/lib/state/mailbox.ts",
+);
 
 const PERMISSION_EVENT = JSON.stringify({
   type: "error",
@@ -355,3 +362,73 @@ it("names a manual drive's resolved account in a permission stop", async () => {
   expectSpawnExit({ ...result, stdout: null }, 26);
   expect(result.stderr).toContain(account);
 }, 120_000);
+
+it.each([
+  ["alone", null, 26],
+  ["with a stop sent during the pass", "stop", MAILBOX_STOPPED_EXIT],
+] as const)(
+  "gives back a permission-stopped backlog verification %s, so a re-arm verifies the head",
+  async (_label, directive, expectedExit) => {
+    const tree = makeScratchRepo(`permission-backlog-verify-${expectedExit}`);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        head: tree.head,
+        reviewedSha: tree.head,
+        backlogEntries: [
+          {
+            fingerprint: "carried-permission-stop",
+            path: "AGENTS.md",
+            line: null,
+            severity: "low",
+            dimension: "maintainability",
+            category: "drift",
+            comment: "Verify that the current tree handles this finding.",
+            redetection: "carried-forward",
+            lastConfirmedSha: PREV,
+            blocking: true,
+          },
+        ],
+      },
+      tree.dir,
+    );
+    const marker = join(dir, "first-verification");
+    const pass = writeFakeProgram(
+      join(dir, "opencode"),
+      [
+        "#!/usr/bin/env bun",
+        `import { appendDirective } from ${JSON.stringify(MAILBOX_PATH)};`,
+        'console.error("fixture task:", process.env.DRIVE_PR_ROUND_TASK);',
+        `const marker = Bun.file(${JSON.stringify(marker)});`,
+        "const first = !(await marker.exists());",
+        'await Bun.write(marker, "begun");',
+        `if (first) console.log(${JSON.stringify(PERMISSION_EVENT)});`,
+        directive === null
+          ? ""
+          : `if (first) await appendDirective(process.env.DRIVE_PR_MAILBOX_DIR, "999", "test", ${JSON.stringify(directive)});`,
+        "process.exit(1);",
+      ].join("\n"),
+    );
+    const args = [
+      "--keep-draft",
+      "--no-head-sync",
+      "--max-rounds",
+      "1",
+      "--",
+      pass,
+      "--pr-999",
+    ];
+    const opts = {
+      env: { JIG_LAUNCH: "", DRIVE_PR_MAILBOX_DIR: join(dir, "mailbox") },
+    };
+    const first = await runDriveIn(dir, stateDir, args, tree.dir, opts);
+    expectSpawnExit({ ...first, stdout: null }, expectedExit);
+    expect(first.stderr).toContain("fixture task: backlog-verify");
+    const second = await runDriveIn(dir, stateDir, args, tree.dir, {
+      env: { JIG_LAUNCH: "" },
+    });
+    expect(second.stderr).not.toContain("already had its verification pass");
+    expect(second.stderr).toContain("fixture task: backlog-verify");
+  },
+  120_000,
+);

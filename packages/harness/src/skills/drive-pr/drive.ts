@@ -210,6 +210,9 @@
  *      The in-flight pass, if any, already finished; normal exit releases locks.
  *  19  MAILBOX_PAUSE_TIMEOUT: a pause stayed active beyond the bounded wait.
  *      Resume the pause directive and re-arm the drive.
+ *  27  PUSH_HOLD_TIMEOUT: a `hold-push` directive stayed active beyond the
+ *      bounded wait after a pass's push was refused. Resume the hold-push
+ *      directive and re-arm the drive.
  *  20  TAKEN_OVER: another clone's takeover claim, newer than this driver's
  *      own, is on the pull request (found at a ledger beat or a round boundary), or a rival's
  *      claim on the same ledger generation came first. That clone drives now.
@@ -219,6 +222,7 @@ import { span } from "../../../../../plugin/shared/trace.ts";
 import { main } from "./lib/driver/main.ts";
 import { driverRuntime } from "./lib/driver/runtime.ts";
 import { endOwnTab } from "../../shared/orca-tabs.ts";
+import { boundOwnOutput } from "./lib/detached-output.ts";
 import { driveExitClosesTab } from "./lib/status/terminal-states.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import { ExitError } from "../../../../../plugin/shared/cli.ts";
@@ -238,6 +242,7 @@ export {
   STALLED_EXIT,
   MAILBOX_STOPPED_EXIT,
   MAILBOX_PAUSE_TIMEOUT_EXIT,
+  PUSH_HOLD_TIMEOUT_EXIT,
   TAKEN_OVER_EXIT,
   CI_REPAIR_SPENT_EXIT,
   CI_INFRA_PERSISTED_EXIT,
@@ -267,6 +272,7 @@ async function closeTabIfDone(code: number): Promise<void> {
 /** The whole command: the driver, and its tab closed when its exit leaves nothing for a person. */
 export async function driveMain(): Promise<number> {
   reuseForgeIdentity();
+  boundOwnOutput();
   try {
     let code: number;
     try {

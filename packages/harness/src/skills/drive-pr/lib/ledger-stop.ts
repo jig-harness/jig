@@ -1,6 +1,8 @@
 import { scriptArgv } from "./scripts.ts";
 import { reserveDeadDriver } from "./driver-recovery.ts";
 import { retainDriverWitness } from "./ledger-stop-retention.ts";
+import { recoveredStopCiHold } from "./ledger-stop-ci-hold.ts";
+import type { StopCiHold } from "./state/stop-ci-hold-record.ts";
 import {
   recoverObservedDriver,
   removeDriverObservation,
@@ -610,11 +612,16 @@ function recoveryEnvironment(
 async function publishStoppedLedger(
   pr: string,
   exit: number | null,
+  ciHold: StopCiHold | null,
   env: NodeJS.ProcessEnv,
   driver: LedgerDriverEnv,
 ): Promise<number> {
   const event = await run(scriptArgv(driveState, ["record-event", pr]), {
-    stdin: JSON.stringify({ kind: "stop", cause: String(exit ?? "unknown") }),
+    stdin: JSON.stringify({
+      kind: "stop",
+      cause: String(exit ?? "unknown"),
+      ...(ciHold === null ? {} : { ciHold }),
+    }),
     stdout: "ignore",
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),
@@ -780,7 +787,8 @@ async function markGuarded(
   // and the ledger built from that state carries it. A retry appends it
   // again, which changes nothing a report reads.
   try {
-    const result = await publishStoppedLedger(pr, exit, env, driver);
+    const ciHold = recoveredStopCiHold(stateDir, pr, diag.started, byPerson);
+    const result = await publishStoppedLedger(pr, exit, ciHold, env, driver);
     if (result !== 0 && result !== LEDGER_REFUSED_EXIT) {
       console.error(
         `ledger: PR #${pr}'s ledger was not marked stopped (drive-state.ts handoff exited ${result}).`,

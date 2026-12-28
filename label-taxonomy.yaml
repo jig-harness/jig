@@ -125,12 +125,16 @@ categories:
     prefix: "program:"
     recommended: false
     max: 1
-    notes: the delivery program the issue belongs to
+    notes: >-
+      the delivery program the issue belongs to: the program whose branch
+      the issue's change lands on instead of the integration branch
     labels:
       - id: hub-1.0
         color: C5DEF5
         notes: >-
-          Hosted-hub program item: pull requests branch from and target hub-1.0
+          Hosted-hub program item: the issue's change landed on the program
+          branch `hub-1.0` (now merged into `main`), not on the integration
+          branch
 
   # Why a clean-up closed the issue, so that everything it closed can be found.
   - id: closed
@@ -142,6 +146,24 @@ categories:
       - id: hub-cutover
         color: BFDADC
         notes: closed after a check against the hosted Hub, December 2026
+
+  # Opt-in routing labels for the hosted Hub, applied by hand only.
+  - id: hub
+    prefix: "hub:"
+    recommended: false
+    max: 1
+    notes: >-
+      hosted-Hub opt-in routing labels; applied by hand only, never derived
+      automatically
+    labels:
+      - id: hardening
+        color: C5DEF5
+        notes: >-
+          Routine hosted-Hub hardening item cleared for unattended Hub pickup.
+          Given by hand only to routine hardening issues. Never apply to an
+          epic (sub-issues inherit it in Hub priority matching), nor to an
+          issue about security, sign-in, rights, storage, workflows, releases,
+          or one that needs a person.
 
   # The issue asking for a recurring reflection class's structural fix:
   # `pattern:<class>`, the slug being the class's name. `/jig:reflect` and

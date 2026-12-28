@@ -48,10 +48,16 @@ function writeCases(root: string, file: string, names: readonly string[]) {
     path,
     `
     import {expect, test} from "bun:test";
-    import {appendFileSync} from "node:fs";
+    import {appendFileSync, writeFileSync} from "node:fs";
     if (!process.env.JIG_HUB_POSTGRES_TEST_URL) throw new Error("fixture expected PostgreSQL marker");
     for (const name of ${JSON.stringify(names)}) test(name, async () => {
       appendFileSync("cases.ndjson", JSON.stringify([${JSON.stringify(file)}, name]) + "\\n");
+      if (name === process.env.PROBE_FAILED_UNIT) {
+        if (process.platform === "linux") {
+          appendFileSync(process.env.JIG_PACKAGE_TEST_UNITS, ${JSON.stringify(FIXTURE_UNIT)} + "\\n");
+          writeFileSync("service-failed", "");
+        }
+      }
       if (name === process.env.PROBE_HANG) {
         if (process.platform === "linux") {
           for (const [file, detached] of [["child.pid", false], ["service.pid", true]]) {
@@ -96,14 +102,22 @@ function writeServiceManager(root: string) {
   writeFileSync(
     command,
     `#!${process.execPath}
-    import { readFileSync, readlinkSync, writeFileSync } from "node:fs";
+    import { existsSync, readFileSync, readlinkSync, unlinkSync, writeFileSync } from "node:fs";
     const unit = ${JSON.stringify(FIXTURE_UNIT)};
     if (!process.argv.includes(unit)) process.exit(2);
-    const pid = Number(readFileSync("service.pid", "utf8"));
-    if (readlinkSync(\`/proc/\${pid}/cwd\`) !== process.cwd()) process.exit(3);
-    if (process.argv.includes("list-units")) console.log(unit + " loaded active running");
-    else if (process.argv.includes("stop")) {
-      process.kill(pid, "SIGKILL");
+    if (process.argv.includes("list-units")) {
+      if (existsSync("service-failed")) console.log(unit + " loaded failed failed");
+      else {
+        const pid = Number(readFileSync("service.pid", "utf8"));
+        if (readlinkSync(\`/proc/\${pid}/cwd\`) !== process.cwd()) process.exit(3);
+        console.log(unit + " loaded active running");
+      }
+    } else if (process.argv.includes("reset-failed")) {
+      if (!existsSync("service-failed")) process.exit(4);
+      unlinkSync("service-failed");
+      writeFileSync("service-cleared", unit);
+    } else if (process.argv.includes("stop")) {
+      if (!existsSync("service-failed")) process.kill(Number(readFileSync("service.pid", "utf8")), "SIGKILL");
       writeFileSync("service-stopped", unit);
     } else process.exit(4);
   `,
@@ -201,14 +215,66 @@ test("the runtime gives program its new file without re-running other legs", asy
   });
 });
 
-test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
-  await withFixture(async (root) => {
+test("a file that cannot be read stops only the shard that would run it", async () => {
+  await withFixture((root) => {
+    writeFileSync(join(root, NEW_FILE), "const broken = ;");
+    for (const name of ["first-run", "hub-postgres"])
+      expectSpawnExit(runFixture(root, name), 0);
+    const program = runFixture(root, "program");
+    expectSpawnExit(program, 1);
+    expect(program.stderr).toContain(NEW_FILE);
+    writeCases(root, NEW_FILE, [NEW_CASE]);
+    // Both match a rule for unnamed files, but other shards name them.
+    for (const file of ["first-run.test.ts", "hub-postgres-store.test.ts"])
+      writeFileSync(join(root, "tools/packages", file), "const broken = ;");
+    for (const name of ["program", "hub-postgres"])
+      expectSpawnExit(runFixture(root, name), 0);
+  });
+}, 30_000);
+
+test("a failed fixture run asks no container for its log", async () => {
+  await withFixture((root) => {
+    const docker = join(root, "docker");
+    writeFileSync(docker, "#!/bin/sh\ntouch docker-called\n");
+    chmodSync(docker, 0o755);
+    const failed = runFixture(root, "first-run", {
+      GITHUB_ACTIONS: "true",
+      PATH: `${root}:${process.env.PATH ?? ""}`,
+      PROBE_FAIL: NEW_CASE,
+    });
+    expectSpawnExit(failed, 1);
+    expect(existsSync(join(root, "docker-called"))).toBe(false);
+  });
+}, 15_000);
+
+test("the package runner clears a failed unit its suite left behind", async () => {
+  await withFixture((root) => {
     const shard = PACKAGE_SHARDS.find(
       (candidate) => candidate.name === "first-run",
     );
     const named =
       planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
-    const passed = runFixture(root, "first-run");
+    const failed = runFixture(root, "first-run", {
+      PROBE_FAIL: named,
+      PROBE_FAILED_UNIT: named,
+    });
+    expectSpawnExit(failed, 1);
+    if (process.platform === "linux")
+      expect(readFileSync(join(root, "service-cleared"), "utf8")).toBe(
+        FIXTURE_UNIT,
+      );
+  });
+}, 15_000);
+
+test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
+  // A shard of one file, so each half runs only its own cases of it.
+  await withFixture(async (root) => {
+    const shard = PACKAGE_SHARDS.find(
+      (candidate) => candidate.name === "repair-rounds",
+    );
+    const named =
+      planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
+    const passed = runFixture(root, "repair-rounds");
     expectSpawnExit(passed, 0);
     const cases = readFileSync(join(root, "cases.ndjson"), "utf8")
       .trim()
@@ -219,21 +285,21 @@ test("the package runner awaits both halves and rejects failure, omission and ti
       [1, named],
       [2, NEW_CASE],
     ] as const) {
-      const failed = runFixture(root, "first-run", { PROBE_FAIL: name });
+      const failed = runFixture(root, "repair-rounds", { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain(`first-run half ${half}`);
+      expect(failed.stderr).toContain(`repair-rounds half ${half}`);
       expect(failed.stderr).toContain(`case '${name}' failed`);
       expect(readFileSync(join(root, "cases.ndjson"), "utf8")).toContain(
         half === 1 ? NEW_CASE : named,
       );
     }
-    const omitted = runFixture(root, "first-run", { PROBE_OMIT: "1" });
+    const omitted = runFixture(root, "repair-rounds", { PROBE_OMIT: "1" });
     expectSpawnExit(omitted, 1);
     expect(omitted.stderr).toContain("different test case inventories");
-    const hung = runFixture(root, "first-run", { PROBE_HANG: NEW_CASE });
+    const hung = runFixture(root, "repair-rounds", { PROBE_HANG: NEW_CASE });
     expectSpawnExit(hung, 1);
     expect(hung.stderr).toMatch(
-      /first-run half 2 .*exceeded its deadline and was terminated/,
+      /repair-rounds half 2 .*exceeded its deadline and was terminated/,
     );
     if (process.platform === "linux") {
       await checkStopped(root, "child.pid");

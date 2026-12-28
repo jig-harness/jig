@@ -1,0 +1,40 @@
+{
+  "kind": "pickup.asked",
+  "v": 1,
+  "id": "asked-1",
+  "replyTo": "ord-asks-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "question": {
+      "schema": "parked-decision/v1",
+      "class": "scope",
+      "call": {
+        "id": "Q1",
+        "question": "Which export format should the report use?",
+        "options": [
+          {
+            "id": "A",
+            "name": "CSV",
+            "summary": "Plain rows.",
+            "pay": [
+              "No types."
+            ]
+          },
+          {
+            "id": "B",
+            "name": "JSON",
+            "summary": "Typed rows.",
+            "pay": [
+              "Larger files."
+            ]
+          }
+        ],
+        "recommended": "A",
+        "why": "Every reader of the report opens it."
+      },
+      "steps": [],
+      "alreadyDone": "Read the exporter and its callers."
+    }
+  }
+}

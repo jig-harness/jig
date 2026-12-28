@@ -7,15 +7,23 @@ export const CLAIM_OUTCOMES = ["claimed", "released", "unresolved"] as const;
  * the identity the claim acted as, the override's attempt id, and each open
  * blocker's key and state as the claim read them (`null` for one it could
  * not read or whose shared visibility is unverified); `preflight` is the
- * repository's preflight refusal for blockers it cleared.
+ * category of the preflight refusal it cleared, when present.
  */
-export const CLAIM_OVERRIDE_SHAPE = s.object({
+const CLAIM_OVERRIDE_FIELDS = {
   attempt: s.optional(s.string()),
   reason: s.string(),
   person: s.string(),
   blockers: s.array(
     s.object({ key: s.string(), state: s.nullable(s.string()) }),
   ),
+};
+export const CLAIM_OVERRIDE_SHAPE = s.object({
+  ...CLAIM_OVERRIDE_FIELDS,
+  preflight: s.optional(s.literal("blockers")),
+});
+// Historical extra metadata remains readable and carries no claim authority.
+export const CLAIM_OVERRIDE_READ_SHAPE = s.object({
+  ...CLAIM_OVERRIDE_FIELDS,
   preflight: s.optional(s.string()),
 });
 export const CLAIM_MARKER_PAYLOAD_SHAPE = s.object({
@@ -24,13 +32,71 @@ export const CLAIM_MARKER_PAYLOAD_SHAPE = s.object({
   session: s.string(),
   branch: s.string(),
   claimant: s.string(),
-  // A record for people, shaped as CLAIM_OVERRIDE_SHAPE: like a malformed attempt, it never governs acceptance.
-  override: s.optional(s.unknown()),
+  // Stable markers permitted extra fields. The reader decodes holder evidence separately.
+  holder: s.optional(s.unknown()),
+  override: s.optional(CLAIM_OVERRIDE_SHAPE),
 });
 export const CLAIM_OUTCOME_PAYLOAD_SHAPE = s.object({
   attempt: s.string(),
   outcome: s.enum(CLAIM_OUTCOMES),
 });
+
+/** The destination of a move out of an epic, as the move record writes it. */
+const PLAN_EPIC_MOVE_TARGET_SHAPE = s.union([
+  s.object(
+    { epic: s.string({ minLength: 1 }) },
+    { additionalProperties: false },
+  ),
+  s.object(
+    {
+      newEpic: s.object(
+        {
+          title: s.string({ minLength: 1 }),
+          type: s.optional(s.string({ minLength: 1 })),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  s.object({ backlog: s.literal(true) }, { additionalProperties: false }),
+]);
+
+/** The standing record marker of an approved move out of an epic. */
+const PLAN_EPIC_MOVE_STANDING_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    issue: s.string({ minLength: 1 }),
+    digest: s.string({ minLength: 1 }),
+    to: PLAN_EPIC_MOVE_TARGET_SHAPE,
+  },
+  { additionalProperties: false },
+);
+
+/** The marker recording the follow-up epic filed for a move. */
+const PLAN_EPIC_MOVE_DESTINATION_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    destination: s.string({ minLength: 1 }),
+  },
+  { additionalProperties: false },
+);
+
+/** The marker withdrawing a move record after the move was refused before reparenting. */
+const PLAN_EPIC_MOVE_RETRACTED_SHAPE = s.object(
+  {
+    token: s.string({ minLength: 1 }),
+    retracted: s.literal(true),
+  },
+  { additionalProperties: false },
+);
+
+/** The record, destination and retraction markers of a move out of an epic. */
+export const PLAN_EPIC_MOVE_RECORD_SHAPE = s.union([
+  PLAN_EPIC_MOVE_STANDING_SHAPE,
+  PLAN_EPIC_MOVE_DESTINATION_SHAPE,
+  PLAN_EPIC_MOVE_RETRACTED_SHAPE,
+]);
 
 /** The attachment header fields its reader uses; other metadata is checked when the file is read. */
 export const ATTACHMENT_MARKER_SHAPE = s.object({

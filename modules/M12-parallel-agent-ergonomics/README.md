@@ -70,10 +70,10 @@ per-ecosystem wiring lives in [mappings.md](mappings.md).
    thrashing it or idling it behind one run. The lock has slots, each an
    atomic process-id lock at a shared path (a symlink, or a hard link on
    Windows) with a wait timeout and dead-holder reclaim. A waiter takes a
-   free first slot at once; any other slot only while the predicted load
+   free first slot whatever the load; any other slot only while the predicted load
    (the one-minute load average plus the cost of each run started in the last
    minute, which the average does not show yet) leaves room for one more run
-   under a share of the cores, and the available memory stays above a floor.
+   within a share of the cores, and the available memory is at least a floor.
    The first run is always admitted, so the queue always moves, and a check
    that cannot read the host admits, so a broken reading falls back to a
    ceiling on slots rather than stalling every run. A ceiling of one slot is

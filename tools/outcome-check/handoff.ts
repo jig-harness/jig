@@ -34,7 +34,7 @@ export interface Goal {
   scope: string;
   baseline: Baseline;
   direction: Direction;
-  /** Share of the baseline magnitude a move the wrong way may make. */
+  /** Share of the baseline magnitude a move must exceed to read as improved or regressed. */
   regressionTolerance: number;
   comparisonWindow: Window;
   /** Who answers for the goal and reads the result. */
@@ -58,6 +58,8 @@ export type Recommendation = "retain" | "revisit" | "revert";
 
 export interface ReviewRecord {
   reviewer: string;
+  /** Teams or groups the reviewer belongs to, checked against the goal's owner. */
+  teams?: string[];
   evidence: string[];
   /** What the reviewer recommends, in their own judgement. */
   recommendation?: Recommendation;

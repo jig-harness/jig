@@ -5,6 +5,7 @@ import { h, sourceLink, svg } from "./dom.ts";
 import { icon } from "./icons.ts";
 import { othersReady } from "./merge-order.ts";
 import { recordLinks } from "./record-presentation.ts";
+import { clock } from "./work-time.ts";
 
 /** The pull request, its issue, and the commit and branch it is about. */
 export function mergeIdentity(row: ViewerRowUpdate): HTMLElement {
@@ -27,6 +28,25 @@ export function mergeIdentity(row: ViewerRowUpdate): HTMLElement {
   );
 }
 
+/** Whose work it is, where the Hub had no part in it, and how long it has been
+ * ready to merge. */
+export function mergeStanding(
+  row: ViewerRowUpdate,
+  ready: boolean,
+  now: number,
+): HTMLElement | undefined {
+  const { openedOutside, readySinceMs } = row;
+  const wait = ready && readySinceMs !== undefined;
+  if (!openedOutside && !wait) return undefined;
+  return h(
+    "p",
+    "merge-origin",
+    openedOutside && "This work was done outside Jig.",
+    openedOutside && wait && " ",
+    wait && h("span", "", "Ready to merge for ", clock(readySinceMs, now), "."),
+  );
+}
+
 /** The evidence that lets a ready pull request merge, as far as it is known. */
 export function mergeProof(
   row: ViewerRowUpdate,
@@ -36,7 +56,7 @@ export function mergeProof(
     row.ciStatus === "passed" && "Checks passed",
     approved && "Approved",
     row.unresolvedThreadCount === 0 && "No open threads",
-    row.mergeableState === "clean" && "Clear",
+    row.mergeableState === "clean" && !row.checking && "Clear",
   ].filter((fact) => fact !== false);
   if (!facts.length) return undefined;
   return h(
@@ -132,7 +152,7 @@ export function mergeImpact(
       h(
         "p",
         "",
-        "Unknown. The Hub does not report which pickups wait for a merge yet.",
+        "Unknown. Jig does not report which pickups wait for a merge yet.",
       ),
       h("h3", "", "Possible overlap"),
       others.length
@@ -148,7 +168,7 @@ export function mergeImpact(
         ? h(
             "p",
             "",
-            `${gap ? `${gap}, so there may be more. ` : ""}Recheck ${branch} of ${row.repoId} after the merge. The Hub does not report which files a change touches yet.`,
+            `${gap ? `${gap}, so there may be more. ` : ""}Recheck ${branch} of ${row.repoId} after the merge. Jig does not report which files a change touches yet.`,
           )
         : undefined,
     ),

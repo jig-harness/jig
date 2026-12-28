@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, posix } from "node:path";
 import { resolveBaseRef } from "../lib/base-ref.ts";
+import { withoutPassEnv } from "../lib/test-env.ts";
 import { loadLayeredConfig, valueAt } from "../plugin/shared/config-layers.ts";
 import { withoutLeakyGitEnv } from "../plugin/shared/guarded-git-spawn.ts";
 import {
@@ -17,9 +18,6 @@ import {
 } from "./test-reach.ts";
 
 const { basename, dirname, extname } = posix;
-/** What a session of the line carries and a test must not read as its own. */
-const lineVariable =
-  /^(?:JIG_LAUNCH$|JIG_DISPATCHED_FROM$|JIG_TARGETED_CHECKS$|DRIVE_PR_)/;
 const PACKAGE_TOOLCHAIN = new Set([CATALOG_PATH, ...ROOT_TOOLCHAIN]);
 
 /**
@@ -44,18 +42,23 @@ export interface DispatchSelection extends DispatchTests {
   packages: boolean;
 }
 
+/** Whether `CI` marks a CI run for the targeted form; GitHub Actions alone does not. */
+function ciSignal(env: Record<string, string | undefined>): boolean {
+  return env.CI === "true" || env.CI === "1";
+}
+
 /**
- * Whether the environment marks a CI run: the signal manual selection also
- * reads (`isManual` in `gates.ts`). A CI run never takes the targeted form.
+ * Whether the environment marks a CI run for manual selection (`isManual` in
+ * `gates.ts` and `gates-lint.ts`), including under GitHub Actions.
  */
 export function ciRun(env: Record<string, string | undefined>): boolean {
-  return env.CI === "true" || env.CI === "1" || Boolean(env.GITHUB_ACTIONS);
+  return ciSignal(env) || Boolean(env.GITHUB_ACTIONS);
 }
 
 /**
  * Whether a session takes the targeted run: `gates.dispatch_fast` is true,
- * this is not CI, and the session is the dispatcher's (a launch record id) or
- * a drive that opted in to the targeted checks.
+ * `CI` is neither `1` nor `true`, and the session is the dispatcher's (a
+ * launch record id) or a drive that opted in to the targeted checks.
  */
 export function dispatchFastEnabled(
   setting: unknown,
@@ -63,7 +66,7 @@ export function dispatchFastEnabled(
 ): boolean {
   return (
     setting === true &&
-    !ciRun(env) &&
+    !ciSignal(env) &&
     (dispatchedFrom(env) !== null || targetedChecksOptedIn(env))
   );
 }
@@ -115,9 +118,7 @@ export function dispatchTestEnv(
   workers = 1,
 ): Record<string, string | undefined> {
   return {
-    ...Object.fromEntries(
-      Object.entries(env).filter(([name]) => !lineVariable.test(name)),
-    ),
+    ...withoutPassEnv(env),
     LOCK_RUN_COST: String(workers),
   };
 }

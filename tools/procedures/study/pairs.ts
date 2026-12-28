@@ -64,6 +64,27 @@ export function unfinishedCases(
     .map((one) => one.case);
 }
 
+/** The cases of a run that `reasons` alone ends: their check reported, and their judge is never asked. */
+export function refusedCases(
+  { cases }: SealedRun,
+  attempts: readonly AttemptRow[],
+  reasons: readonly { case: string; code: string }[],
+): string[] {
+  const first = (name: string, arm: AttemptRow["arm"]) =>
+    attempts.find(
+      (one) => one.case === name && one.arm === arm && one.number === 1,
+    );
+  return cases
+    .filter(
+      ({ case: name, incomplete }) =>
+        incomplete === null &&
+        first(name, "check")?.status === "complete" &&
+        first(name, "judge") === undefined &&
+        reasons.some((one) => one.case === name && NEVER_ASKED.has(one.code)),
+    )
+    .map((one) => one.case);
+}
+
 /** The attempts of one procedure of the study. */
 export const attemptsIn = (
   facts: Facts,

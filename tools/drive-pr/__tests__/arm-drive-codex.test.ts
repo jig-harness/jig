@@ -105,6 +105,22 @@ describe("the way a drive is armed from a Codex session", () => {
   });
 });
 
+it("uses the Orca tab for the local arm and does not start twice after it opens", async () => {
+  const request = { ...REQUEST, local: true };
+  const commands: string[][] = [];
+  const runner: OrcaRunner = async (command, args) => {
+    commands.push([...args]);
+    return orca({ ok: true })(command, args);
+  };
+  const result = await arm(
+    { ...inputs("auto", CODEX_IN_ORCA), request },
+    deps(runner),
+  );
+  expect(result.report).toMatchObject({ status: "unconfirmed", way: "tab" });
+  expect(commands.filter((args) => args[1] === "create")).toHaveLength(1);
+  expect(commands[0]?.join(" ")).toContain("drive-local.ts 42 --harness codex");
+});
+
 describe("the Codex pass an arm from a Codex session builds", () => {
   it("runs Codex's documented pass command, on routing.models.codex's model after exec", () => {
     const argv = driveArgv(REQUEST, "gpt-example", [], "codex", true);

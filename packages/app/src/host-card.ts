@@ -44,10 +44,9 @@ export function facts(...entries: Fact[]): HTMLElement {
   );
 }
 
-const ownerships: Record<HostCapacityEntry["ownership"], string> = {
+const ownerships: Partial<Record<HostCapacityEntry["ownership"], string>> = {
   mine: "Yours",
   team: "Team",
-  fleet: "Fleet",
   peer: "Another member's",
 };
 
@@ -81,6 +80,7 @@ const limitReasons = new Map([
   ["paused", "Paused"],
   ["draining", "Draining"],
   ["accounts", "Accounts"],
+  ["coding-tools", "Coding tools"],
   ["load", "Load"],
 ]);
 
@@ -151,6 +151,16 @@ function accountWalls(host: HostCapacityEntry, now: number): HTMLElement {
     : h("p", "muted", "Account limits not reported");
 }
 
+function holdDependency(dependency: string): string {
+  const installation = "installation-tool:";
+  if (dependency.startsWith(installation))
+    return `Installed coding tool ${dependency.slice(installation.length)} unavailable`;
+  const prefix = "selected-tool:";
+  return dependency.startsWith(prefix)
+    ? `${dependency.slice(prefix.length)} coding tool unavailable`
+    : dependency;
+}
+
 function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
   const list = h("ul", "health-list");
   for (const breaker of host.circuitBreakerStates) {
@@ -164,15 +174,16 @@ function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
           : opens > now
             ? `Held. Next check in ${wait(opens, now)}`
             : "Held. Check was due";
-    list.append(h("li", "checking-text", `${breaker.dependency}: ${timing}`));
+    const dependency = holdDependency(breaker.dependency);
+    list.append(h("li", "checking-text", `${dependency}: ${timing}`));
   }
   if (list.childElementCount) return list;
   return h(
     "p",
     "muted",
     host.circuitBreakerStates.length
-      ? "No host holds reported"
-      : "Host hold state not reported",
+      ? "No machine holds reported"
+      : "Machine hold state not reported",
   );
 }
 
@@ -191,9 +202,18 @@ function rollingResults(host: HostCapacityEntry): (HTMLElement | false)[] {
       ["Aborted attempts", reported(metrics.abortedAttempts)],
       [
         "Median attempt",
-        attempts ? duration(metrics.medianAttemptDurationMs) : "No attempts",
+        attempts
+          ? metrics.medianAttemptDurationMs === null
+            ? "Not reported"
+            : duration(metrics.medianAttemptDurationMs)
+          : "No attempts",
       ],
-      ["Slot use", `${Math.round(metrics.slotUtilizationPct)}%`],
+      [
+        "Slot use",
+        metrics.slotUtilizationPct === null
+          ? "Not reported"
+          : `${Math.round(metrics.slotUtilizationPct)}%`,
+      ],
     ),
     tokens
       ? facts(
@@ -217,7 +237,7 @@ function silence(
         "li",
         "",
         link(row.title ?? row.workId, relayHref("work", row.workId)),
-        " can't be published until the host is back",
+        " can't be published until the machine is back",
       ),
     );
   return h(
@@ -248,6 +268,7 @@ export function hostCard(
   if (filterable) name.dataset.focus = `host-${host.hostId}`;
   if (context.selected) name.setAttribute("aria-current", "true");
   const lastReport = age(host.lastSeenAtMs, now);
+  const ownership = ownerships[host.ownership];
   return h(
     "li",
     "host-card",
@@ -260,7 +281,7 @@ export function hostCard(
         "badges",
         statusTag(host, live),
         h("span", "tag", words(host.hostKind)),
-        h("span", "tag", ownerships[host.ownership]),
+        ownership && h("span", "tag", ownership),
         host.packageSetStatus === "mismatch" &&
           h("span", "tag blocked", "Package mismatch"),
       ),
@@ -289,7 +310,7 @@ export function hostCard(
     h(
       "section",
       "host-section",
-      h("h4", "", "Host holds"),
+      h("h4", "", "Machine holds"),
       hostHolds(host, now),
     ),
     h(

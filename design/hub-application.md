@@ -76,8 +76,8 @@ from its tested app build, including the installable
    [ADR-0016 v1.15](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
    allows: shown at a start as of its time, never evidence for an act,
    resumed from its cursor after hello confirms the same scope.
-2. Hold one 30-second poll with a longer request deadline. On a split
-   revision retain the last committed cursor and request consecutive
+2. Hold one poll for up to ten seconds with an eighteen-second request deadline.
+   On a split revision retain the last committed cursor and request consecutive
    parts by batch identifier and index. Check scope, grant, sequence and
    part totals throughout. Bound staging memory and lifetime. Publish
    rows, removals, Inbox, Health and final cursor in one immutable cache
@@ -126,6 +126,11 @@ held. Losing the required standby stalls new decisions. Any other append
 service must prove the same atomic comparison, fencing, durable
 acknowledgement and recovery guarantees. Standalone harness use stays
 independent of the log.
+
+A Hub whose own database is PostgreSQL needs that database on the same
+machine or in the same data centre: the Hub waits for each statement
+([ADR-0016](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
+No released Hub can use one yet.
 
 ## Production prerequisites
 

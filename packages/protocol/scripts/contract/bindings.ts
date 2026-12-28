@@ -64,6 +64,10 @@ interface Candidate extends Omit<PlannedRoute, "endpoints" | "opIds"> {
 /** Listeners a client reaches; a message-bearing route on one must be in some binding. */
 const CLIENT_LISTENERS = new Set(["feed", "auth", "host", "local"]);
 
+/** A call's method and path, with no trailing space on a local channel. */
+const endpointAt = (endpoint: { method: string; path: string }): string =>
+  [endpoint.method, endpoint.path].filter(Boolean).join(" ");
+
 /** `POST /v1/epoch` → method and path; `stdio` and `admin-cli` are local channels. */
 function endpointOf(
   route: string,
@@ -225,7 +229,7 @@ function checkBodilessRoutes(
       }
       if (known.name !== route.name)
         problems.push(
-          `binding ${decl.name}: ${known.opIds.join(", ")} and ${route.opIds.join(", ")} both serve body-less calls at ${endpoint.method} ${endpoint.path} on ${endpoint.listener}`,
+          `binding ${decl.name}: ${known.opIds.join(", ")} and ${route.opIds.join(", ")} both serve body-less calls at ${endpointAt(endpoint)} on ${endpoint.listener}`,
         );
     }
   }
@@ -384,7 +388,7 @@ export function bindingPlan(
   for (const c of candidates)
     if (!covered.has(c) && CLIENT_LISTENERS.has(c.endpoint.listener))
       problems.push(
-        `${c.opId} ${c.name} (${c.endpoint.method} ${c.endpoint.path} on ${c.endpoint.listener}, ${c.direction}) carries messages but no binding admits it`,
+        `${c.opId} ${c.name} (${endpointAt(c.endpoint)} on ${c.endpoint.listener}, ${c.direction}) carries messages but no binding admits it`,
       );
   return { bindings, problems };
 }

@@ -38,8 +38,10 @@
  *   the tree from short-lived shells, as an agent does: between commands no
  *   process is in the tree. Its leases, and the clean and pushed checks,
  *   still apply.
- * - Another user's processes, and processes in another mount namespace (a
- *   container), whose working directories it cannot read or compare.
+ * - Another user's processes, whose working directories it cannot read. A
+ *   container's process running as this user makes the tree busy when its
+ *   working directory is hidden and its mounts show the tree
+ *   (`process-cwd.ts` states the boundary).
  * - Anything on a host whose git is older than 2.31, which cannot print
  *   absolute paths as the check asks; there the tree reads as busy.
  * - A change the base branch holds only in another form: patch-id matching

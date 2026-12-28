@@ -4,13 +4,12 @@
 // replies to its review, or for the follow-up of a merge what it writes to the
 // tracker. The agent has none of this: not the token, not the repository copy
 // and no say in where the work goes.
+import { sentTextIn } from "./sent-text.ts";
 import type {
   WorkPublicationApprovedEvent,
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import { DECIDED, type EffectTry } from "../effects/journal.ts";
-import { hubMark } from "@jig/protocol/hub-mark";
-import { publicationRefusals } from "@jig/protocol/publication-preview";
 import type {
   AppliedProof,
   AttemptLease,
@@ -20,19 +19,21 @@ import type {
 } from "./effects.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import { prepareGuarded } from "./dashboard-preview.ts";
+import { guardPickupBody } from "./pickup-close.ts";
+import { prepareFollowup, shownWrite, writeOf } from "./followup.ts";
 import {
-  carryFollowup,
-  prepareFollowup,
-  shownWrite,
-  takenBy,
-  writeOf,
-} from "./followup.ts";
+  type AskOpsCheck,
+  followupPlaces,
+  carryPreparedFollowup,
+  carryFollowupOnBranch,
+} from "./followup-places.ts";
 import { githubForge, type ShownPull } from "./forge.ts";
 import { gitRepository, MOVED as BRANCH_MOVED } from "./git.ts";
 import { pullMark } from "./marks.ts";
 import {
   checkConflictOffer,
   prepareRound,
+  reprepareRound,
   requireRoundComparison,
   RoundProtectionChanged,
 } from "./prepare-round.ts";
@@ -49,7 +50,6 @@ import {
   type EndedAt,
   openPublications,
   type Prepared,
-  type PreparedFollowup,
   type PreparedReply,
   type PreparedRound,
   type Publication,
@@ -60,11 +60,15 @@ import {
 import { proposalResult, type Reported, terminalResult } from "./results.ts";
 import { type PublisherSettings, tokenUse } from "./settings.ts";
 import { githubThreads, type ThreadPlace, type Written } from "./threads.ts";
-import { keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import { goesOn, keptResult, neverPushed, savedApproval } from "./recovery.ts";
+import { askedQuestions, type CloseRequest } from "./questions.ts";
 import {
   checkRoundBase,
   observePush,
+  openPreparedPull,
   pushPrepared,
+  pushWithRecheck,
+  reprepareProtected,
   requireApprovedHead,
   requireRoundHead,
   unaskedRecheck,
@@ -83,11 +87,8 @@ import {
   unobstructed,
   type Work,
 } from "./work.ts";
-import {
-  followupTrackerFor,
-  linearAllowed,
-  linearPickupTitle,
-} from "./linear-tracker.ts";
+import { followupTrackerFor, linearAllowed } from "./linear-tracker.ts";
+import { pickupText } from "./description-notice.ts";
 import { takeTurns } from "../turns.ts";
 
 export type WorkResult = WorkResultRequest["payload"];
@@ -108,6 +109,8 @@ export interface PublisherOptions {
     prepared: Prepared,
     previousDecision: string | undefined,
   ) => (Disposable & { readonly signal: AbortSignal }) | undefined;
+  /** Runs a repository's ops check. Without it no such check is complete. */
+  readonly askOpsCheck?: AskOpsCheck;
   readonly now: () => number;
   /** Returns at once when `signal` ends. */
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<unknown>;
@@ -134,12 +137,11 @@ export interface ResumeRequest extends Reported {
 export interface PublishRequest extends ResumeRequest {
   readonly executionMeta?: NonNullable<WorkResult["executionMeta"]>;
   readonly proposal: Proposal;
+  /** What the issue of a pickup said at the claim. */
+  readonly description?: string;
   /** Where the harness left the files the proposal names. */
   readonly files: string;
 }
-
-type CloseRequest = Pick<ResumeRequest, "claim" | "signal" | "measured"> &
-  Pick<PublishRequest, "executionMeta">;
 
 export function createPublisher(options: PublisherOptions) {
   const { instanceId, directory, settings, effects, now, sleep } = options;
@@ -183,6 +185,8 @@ export function createPublisher(options: PublisherOptions) {
     publication: Publication,
   ) => createPauses(request, publication, options);
 
+  const guardedBody = guardPickupBody(settings, onBase);
+
   async function prepare(
     request: PublishRequest,
     publication: Publication,
@@ -190,7 +194,10 @@ export function createPublisher(options: PublisherOptions) {
     const { claim, proposal, files } = request;
     const { repo, baseSha, round } = claim;
     if (!settings.repositories.includes(repo))
-      throw person(`This host's publisher settings do not name ${repo}`);
+      throw person(
+        "repo-unconfigured",
+        `This host's publisher settings do not name ${repo}`,
+      );
     const placesInRepo = places(repo);
     if (round)
       return await prepareRound(request, round, publication, {
@@ -205,22 +212,14 @@ export function createPublisher(options: PublisherOptions) {
     const { workId, attempt, followup } = claim;
     const common = { workId, attempt, repo, forge: settings.forge, baseBranch };
     if (followup) {
-      const dest = followupTrackerFor(settings, repo, followup, tokenOf(repo));
-      const { prNumber } = followup;
-      const place = {
-        ...dest,
-        directory,
-        origin: settings.forge.git,
-        managedBase: baseBranch,
-        isTaken: takenBy(forge, followup),
-        isReverted: (mergedInto: string) =>
-          onBase(repo, mergedInto, baseSha, (copy) =>
-            copy.isReverted(baseSha, prNumber),
-          ),
-      };
+      const place = followupPlaces(request, followup, baseBranch, options, {
+        forge,
+        token: tokenOf(repo),
+        onBranch: (branch, read) => onBase(repo, branch, baseSha, read),
+      });
       const prepared = await prepareFollowup(
         claim,
-        prNumber,
+        followup.prNumber,
         proposal,
         files,
         place,
@@ -235,14 +234,20 @@ export function createPublisher(options: PublisherOptions) {
       });
     }
     const draft = readProposal(claim, proposal, files);
-    const { patch, patchDigest, body } = draft;
-    const title = await linearPickupTitle(settings, workId, repo, draft.title);
+    const { patch, patchDigest } = draft;
+    const { title, body: text } = await pickupText(settings, request, draft);
     const branch = attemptBranch(workId, attempt);
     if (branch === baseBranch || branch === defaultBranch)
-      throw person("The attempt's branch is a base branch");
+      throw person("branch-is-base");
     const policy = await onBase(repo, baseBranch, baseSha, (copy) =>
       copy.publicationPolicy(),
     );
+    const body = await guardedBody(request, {
+      body: text,
+      branch,
+      baseBranch,
+      baseSha,
+    });
     const preparedAtMs = now();
     const made = await git.commit({
       baseSha,
@@ -357,61 +362,17 @@ export function createPublisher(options: PublisherOptions) {
       settings,
     });
 
-  async function openPull(work: Work, prepared: Prepared, recovering = false) {
-    const { request } = work;
-    const { repo, branch, baseBranch, title, body } = prepared;
-    const { forge } = places(repo);
-    const mark = `${pullMark(directory, prepared.id)}\n${hubMark(instanceId)}`;
-    const draft = { ...prepared, body: `${body}\n\n${mark}` };
-    let existing: ShownPull | undefined;
-    const check = async () => {
-      existing = await forge.find(prepared);
-      if (existing) {
-        const marked = await opened(prepared);
-        if (
-          marked?.kind !== "forge-write-applied" ||
-          marked.forgeRecordId !== String(existing.number)
-        )
-          throw person(publicationRefusals["another-pull"]);
-      }
-      await requireApprovedHead(request.claim, prepared, places(prepared.repo));
-    };
-    const proof = await carryOut(
-      work,
-      {
-        effectKind: "forge.write",
-        target: {
-          action: "pr-open",
-          repo,
-          baseBranch,
-          headBranch: branch,
-          titleDigest: digestOf(title),
-          bodyDigest: digestOf(body),
-          bindingAuthorityGeneration: request.claim.authorityGeneration,
-        },
-      },
-      `Opening the pull request of ${branch}`,
-      recovering ? check : () => opened(prepared),
-      async () => {
-        if (recovering && existing) return { applied: openedAs(existing) };
-        const result = recovering
-          ? await forge.create(draft)
-          : await forge.open(draft);
-        return result.kind === "open"
-          ? { applied: openedAs(result.shown) }
-          : {
-              refused: {
-                kind: "forge-http-rejected",
-                httpStatus: result.status,
-                refusedAtMs: now(),
-                reason: `GitHub answered ${result.status}`,
-              },
-            };
-      },
-      recovering ? check : undefined,
-    );
-    return Number((proof as { forgeRecordId?: string }).forgeRecordId);
-  }
+  const openPull = (work: Work, prepared: Prepared, recovering = false) =>
+    openPreparedPull(work, prepared, {
+      ...places(prepared.repo),
+      directory,
+      instanceId,
+      now,
+      opened,
+      openedAs,
+      recovering,
+      guardedBody,
+    });
 
   /** One answer to a thread, or false when GitHub or the hub refuses it. The
    * thread stays as it is then, and the next round finds it again. */
@@ -497,7 +458,7 @@ export function createPublisher(options: PublisherOptions) {
     let started = !!prepared.patchDigest;
     function stillApproved(error: unknown): never {
       if (started && error instanceof ApprovalEnded)
-        throw person("Dashboard approval became unavailable during the round");
+        throw person("approval-unavailable");
       throw error;
     }
     for (const reply of replies) {
@@ -554,31 +515,6 @@ export function createPublisher(options: PublisherOptions) {
     return { state: "published", pullRequest: round.prNumber };
   }
 
-  function publishFollowup(
-    work: Work,
-    prepared: Prepared,
-    followup: PreparedFollowup,
-  ): Promise<Ended> {
-    const dest = followupTrackerFor(
-      settings,
-      prepared.repo,
-      followup,
-      tokenOf(prepared.repo),
-    );
-    const { repo, baseBranch, baseSha: mergeSha } = prepared;
-    return carryFollowup(work, followup, {
-      isReverted: () =>
-        onBase(repo, baseBranch, mergeSha, (git) =>
-          git.isReverted(mergeSha, followup.prNumber),
-        ),
-      tracker: dest.tracker,
-      token: dest.token,
-      label: dest.label,
-      now,
-      isTaken: takenBy(places(repo).forge, work.request.claim.followup),
-    });
-  }
-
   async function propose(
     request: PublishRequest,
     pause: Work["pause"],
@@ -598,7 +534,7 @@ export function createPublisher(options: PublisherOptions) {
     );
     await pause.answered(() => options.report(result));
     request.proposed?.();
-    if (blocked) throw person(blocked);
+    if (blocked) throw person("workflow-push-right", blocked);
   }
 
   async function approved(
@@ -675,20 +611,16 @@ export function createPublisher(options: PublisherOptions) {
         );
       } catch (error) {
         if (!(error instanceof RoundProtectionChanged)) throw error;
-        // The check runs before handover. The same commit can be approved
-        // locally under a new ID, even if the Hub already admitted the old push.
-        const {
-          id: _id,
-          version: _version,
-          preview: _preview,
-          ...content
-        } = prepared;
-        round = { ...round, protectionChanged: true };
-        prepared = work.publication.prepare({
-          ...content,
-          round,
-          protectedFiles: error.paths,
-        });
+        prepared = await work.pause.answered(() =>
+          reprepareRound(
+            work.publication,
+            prepared,
+            round,
+            error.paths,
+            places(prepared.repo).git,
+            settings.dashboardApproval,
+          ),
+        );
       }
     }
   }
@@ -706,28 +638,52 @@ export function createPublisher(options: PublisherOptions) {
       const prepared =
         publication.prepared() ??
         (await pause.answered(() => prepare(request, publication)));
-      if (!allowed(prepared))
-        throw person("The publication's destination is no longer configured");
+      if (!allowed(prepared)) throw person("destination-unconfigured");
       if (prepared.patchDigest !== patchDigestOf(request.proposal))
-        throw person("The attempt already proposed another patch");
+        throw person("patch-changed");
       const { round, followup, patchDigest } = prepared;
       if (round && resumed)
         await pause.answered(() =>
           requireRoundHead(places(prepared.repo).git, prepared, now),
         );
       if (round) return await carryRound(work, request, prepared, round);
-      await propose(request, pause, prepared);
-      publication.propose(prepared.id);
-      if (followup) {
-        await approved(work, prepared);
-        return await publishFollowup(work, prepared, followup);
-      }
-      if (!patchDigest) throw person("The proposal has no patch");
-      await afterApproval(work, prepared, (decision) =>
-        push(work, prepared, patchDigest, decision),
+      if (!followup && asks(prepared) && settings.dashboardApproval)
+        publication.keep(request);
+      await ask(request, work, prepared);
+      if (followup)
+        return await carryPreparedFollowup(prepared, {
+          approve: (current) => approved(work, current),
+          carry: (current, settlement) =>
+            carryFollowupOnBranch(work, current, settlement, options, {
+              ...places(current.repo),
+              token: tokenOf(current.repo),
+              onBranch: (branch, read) =>
+                onBase(current.repo, branch, current.baseSha, read),
+            }),
+          reprepare: async () => {
+            const next = await pause.answered(() =>
+              prepare(request, publication),
+            );
+            return await ask(request, work, next);
+          },
+        });
+      if (!patchDigest) throw person("missing-patch");
+      const pushed = await pushWithRecheck(
+        prepared,
+        (current) =>
+          afterApproval(work, current, (decision) =>
+            push(work, current, patchDigest, decision),
+          ),
+        async (current, preview) => {
+          const next = reprepareProtected(publication, current, preview);
+          if (asks(next) && settings.dashboardApproval)
+            publication.keep(request);
+          await propose(request, pause, next);
+          publication.propose(next.id);
+          return next;
+        },
       );
-      const pullRequest = await openPull(work, prepared);
-      return { state: "published", pullRequest };
+      return { state: "published", pullRequest: await openPull(work, pushed) };
     });
   }
 
@@ -793,12 +749,58 @@ export function createPublisher(options: PublisherOptions) {
       ),
     );
 
+  const questions = askedQuestions(
+    (claim) => publications.of(instanceId, claim),
+    now,
+    finish,
+  );
+
+  /** Tell the Hub what the person is asked now. */
+  async function ask(
+    request: PublishRequest,
+    { publication, pause }: Work,
+    prepared: Prepared,
+  ): Promise<Prepared> {
+    await propose(request, pause, prepared);
+    publication.propose(prepared.id);
+    return prepared;
+  }
+
+  /** Go on with a pickup that an earlier process never pushed. */
+  async function publishUnsent(
+    work: Work,
+    {
+      prepared,
+      patchDigest,
+      untold,
+    }: NonNullable<ReturnType<typeof neverPushed>>,
+  ): Promise<Ended> {
+    const { request, publication } = work;
+    if (untold) await ask({ ...request, ...untold }, work, prepared);
+    const pushed = await pushWithRecheck(
+      prepared,
+      (current) =>
+        afterApproval(work, current, (decision) =>
+          push(work, current, patchDigest, decision),
+        ),
+      async (current, preview) => {
+        const saved = publication.kept();
+        if (!saved) throw person("protected-files-changed");
+        const next = reprepareProtected(publication, current, preview);
+        return await ask({ ...request, ...saved }, work, next);
+      },
+    );
+    return { state: "published", pullRequest: await openPull(work, pushed) };
+  }
+
   async function resume(
     request: ResumeRequest,
     history: () => readonly EffectTry[],
     recover: () => Promise<void>,
   ) {
     const { claim } = request;
+    const asked = questions.of(claim);
+    if (asked) return questions.tell(request, asked.question);
     const kept = keptResult(claim, publications.of(instanceId, claim));
     if (kept) return publish({ ...request, ...kept }, true);
     request.proposed?.();
@@ -819,18 +821,10 @@ export function createPublisher(options: PublisherOptions) {
             prepared.attempt !== claim.attempt ||
             prepared.branch !== attemptBranch(claim.workId, claim.attempt)
           )
-            throw person(publicationRefusals["destination-changed"]);
+            throw person("destination-changed");
           const token = tokenOf(claim.repo);
           const work = { request, publication, pause, effects, token };
-          if (unsent) {
-            await afterApproval(work, prepared, (decision) =>
-              push(work, prepared, unsent.patchDigest, decision),
-            );
-            return {
-              state: "published",
-              pullRequest: await openPull(work, prepared),
-            };
-          }
+          if (unsent) return await publishUnsent(work, unsent);
           await pause.answered(() =>
             requireApprovedHead(claim, prepared, places(prepared.repo)),
           );
@@ -842,7 +836,7 @@ export function createPublisher(options: PublisherOptions) {
               push.code === DECIDED ||
               !["handed-over", "uncertain", "applied"].includes(push.step)
             )
-              throw person(publicationRefusals["push-unproven"]);
+              throw person("push-unproven");
             await pause.wait(
               {
                 for: "hub",
@@ -875,22 +869,10 @@ export function createPublisher(options: PublisherOptions) {
      */
     publish: (request: PublishRequest) => publish(request),
 
-    canResume(
-      request: Pick<ResumeRequest, "claim">,
+    canResume: (
+      { claim }: Pick<ResumeRequest, "claim">,
       history: readonly EffectTry[],
-    ) {
-      const publication = publications.of(instanceId, request.claim);
-      try {
-        return !!(
-          keptResult(request.claim, publication) ??
-          neverPushed(request.claim, publication, history) ??
-          savedApproval(request.claim, publication, history)
-        );
-      } catch (error) {
-        if (error instanceof PublicationProblem) return false;
-        throw error;
-      }
-    },
+    ) => goesOn(claim, publications.of(instanceId, claim), history),
     resume,
 
     /** A conflict worker may only start from the exact tip it will merge. */
@@ -900,10 +882,12 @@ export function createPublisher(options: PublisherOptions) {
     ) {
       const { claim, signal } = request;
       const check = () =>
-        checkConflictOffer(
-          claim,
-          places(claim.repo),
-          AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+        inTurn(claim.repo, () =>
+          checkConflictOffer(
+            claim,
+            places(claim.repo),
+            AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+          ),
         );
       try {
         if (afterAdmission) await check();
@@ -924,8 +908,20 @@ export function createPublisher(options: PublisherOptions) {
     },
 
     /** Close an attempt at the hub that has nothing to publish. */
-    fail: (request: CloseRequest, reason: string) =>
-      finish(request, () => ({ state: "failed", reason })),
+    fail: (request: CloseRequest, end: Ended) => finish(request, () => end),
+
+    questions,
+
+    /** What the attempt has written to the tracker so far. */
+    written(attempt: AttemptRef) {
+      try {
+        return publications.of(instanceId, attempt).followupReceipts();
+      } catch (error) {
+        // What the attempt used counts without a damaged record.
+        if (error instanceof PublicationProblem) return [];
+        throw error;
+      }
+    },
 
     /** The attempt is over for this host. What it still proposed waits for
      * nobody any more, because an approval could not publish it. */
@@ -943,6 +939,8 @@ export function createPublisher(options: PublisherOptions) {
         now(),
       );
     },
+
+    sentText: sentTextIn(publications, instanceId, allowed),
 
     /** What the destination shows of an effect the ledger handed over before
      * this program last ended. Nothing, when it proves nothing. */

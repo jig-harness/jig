@@ -2,9 +2,11 @@
 // which part of the named procedure is its own, and what a proposal needs
 // before another program may publish it. It names no repository's files but
 // the instruction files agents commonly read, and no repository's commands.
-import { formatPrGuidance } from "./pr-guidance.ts";
+import { formatPrGuidance, NEVER_CLOSED_BY_MERGE } from "./pr-guidance.ts";
 import type { PromptPlaces } from "./prompt.ts";
 import type { Order, OrderName } from "./protocol.ts";
+import { durationWords } from "./shared/session-deadline.ts";
+import { now } from "./time.ts";
 
 const numbered = (lines: readonly string[]): string =>
   lines.map((line, index) => `${index + 1}. ${line}`).join("\n");
@@ -109,12 +111,7 @@ function pickupIssueSentence(issueLink?: string): string {
 }
 
 /** What has to be true of the work, for the orders that change code. */
-function workSteps(
-  order: Order,
-  isReadOnly: boolean,
-  issueLink?: string,
-): readonly string[] {
-  if (isReadOnly) return [];
+function workSteps(order: Order, issueLink?: string): readonly string[] {
   switch (order.kind) {
     case "pickup.execute":
       return [
@@ -123,10 +120,19 @@ function workSteps(
         "Add a change note where the repository's instructions ask for one for this kind of change, in the form they describe.",
         CHECKS,
         REVIEW,
-        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.`,
+        `${HONEST} This goes into the pull request's text, which follows the repository's conventions for a title and description, ${pickupIssueSentence(issueLink)} and tells a reviewer what changed and why, what was run, and what is left to do outside this change.${issueLink === "none" || issueLink === "refs" ? "" : ` ${NEVER_CLOSED_BY_MERGE}`}`,
+      ];
+    case "ci.repair":
+      return [
+        "A failing check outside the pull request's change is to be answered, not repaired: name it in unrelatedChecks in your result and change no file the pull request did not already change for that purpose. Hand over a patch unless you name every failed check there; then hand over no patch, and give your evidence in a log-summary artifact.",
+        "Find the cause before you change anything, and change only what this order asks for.",
+        TESTS,
+        "Keep the pull request's change note true where the repository asks for one.",
+        CHECKS,
+        REVIEW,
+        `${HONEST} Put this in the summary, with a log-summary artifact if it needs more room.`,
       ];
     case "review.respond":
-    case "ci.repair":
     case "conflict.resolve":
       return [
         "Find the cause before you change anything, and change only what this order asks for.",
@@ -142,10 +148,19 @@ function workSteps(
   }
 }
 
-/** An agent sees no clock of its own accord, and one that only hears of a limit leaves checks out for it. */
+/**
+ * An agent sees no clock of its own accord, and one that only hears of a limit
+ * leaves checks out for it. No clock time is named: a tool may tell its agent
+ * the host's local date, which must not be compared with an end in UTC. The
+ * check needs only a POSIX shell, since a managed worker runs no skill script.
+ * `date` drops the part of a second gone by, so the end is rounded up: the
+ * check may print 1 for under a second after the end, never zero before it.
+ */
 function timeRule({ execution }: Order["payload"]): string {
-  const end = Temporal.Instant.fromEpochMilliseconds(execution.deadlineAtMs);
-  return `You are stopped at ${end.toString({ smallestUnit: "second" })} (UTC), and then nothing you did is used. \`date -u\` tells you the time: look at it before you leave a check out for lack of time, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
+  const { deadlineAtMs } = execution;
+  const left = Math.max(1, Math.floor((deadlineAtMs - now()) / 1_000));
+  const check = `echo $(( ${Math.ceil(deadlineAtMs / 1_000)} - $(date -u +%s) ))`;
+  return `You are stopped ${durationWords(left)} after your start, and then nothing you did is used. \`${check}\` prints the seconds you have left, zero or less only once the time is up: run it before you leave a check out for lack of time, go by its answer and not by a date or time you were given, and write the files of your proposal well before the end. Give a long command a time limit of its own, and leave nothing running in the background.`;
 }
 
 function pickupIssueKey(order: Order, explicit?: string): string | undefined {
@@ -158,11 +173,11 @@ function pickupIssueKey(order: Order, explicit?: string): string | undefined {
 
 export function workingRules(
   order: Order,
-  { pluginRoot, readOnly = false, prGuidance, issueKey }: PromptPlaces,
+  { pluginRoot, prGuidance, issueKey }: PromptPlaces,
 ): string {
-  const steps = workSteps(order, readOnly, prGuidance?.policy?.issueLink);
+  const steps = workSteps(order, prGuidance?.policy?.issueLink);
   const guidance =
-    !readOnly && order.kind === "pickup.execute"
+    order.kind === "pickup.execute"
       ? formatPrGuidance(prGuidance, pickupIssueKey(order, issueKey))
       : undefined;
   return `${instructionsRule(order)}

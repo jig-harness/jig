@@ -44,6 +44,18 @@ export async function mergeOpen(): Promise<boolean | null> {
 }
 
 /**
+ * What settling the tree after a conflict-resolve pass observed: `report` is
+ * the line kept with the pass's closing report, and `settled` whether the
+ * tree was verified back in order (`false` when a merge could not be aborted,
+ * its state could not be read, or the tree could not be verified clean).
+ */
+export type MergeSettlement = { report: string; settled: boolean };
+
+function unsettled(report: string): MergeSettlement {
+  return { report, settled: false };
+}
+
+/**
  * Read, before a conflict-resolve pass starts, whether the tree holds a merge;
  * the step to run once the pass has ended aborts one it left open. `held` is the
  * driver's locks: a pass that hit its deadline unwitnessed gave them up and may
@@ -52,7 +64,7 @@ export async function mergeOpen(): Promise<boolean | null> {
 export async function beforeConflictPass(
   pr: string,
   held: readonly DriveLock[],
-): Promise<() => Promise<string | null>> {
+): Promise<() => Promise<MergeSettlement | null>> {
   const options = cleanupOptions();
   const initial = await unconcludedGitOpMarker(options.timeoutSec, options);
   // Leave operations the pass inherited available for it to finish or restart.
@@ -87,7 +99,7 @@ async function reportBlockedCleanup(
   pr: string,
   options: GitOptions,
   why: string,
-) {
+): Promise<MergeSettlement | null> {
   const final = await unconcludedGitOpMarker(options.timeoutSec, options);
   if (final.ok && final.marker !== "MERGE_HEAD") return null;
   const result = final.ok
@@ -95,7 +107,7 @@ async function reportBlockedCleanup(
     : `The final merge state could not be verified, and cleanup was skipped because ${why}.`;
   console.error(`PR #${pr}: ${result}`);
   if (!final.ok) console.error(final.reason);
-  return result;
+  return { report: result, settled: false };
 }
 
 function cleanupOptions() {
@@ -221,26 +233,33 @@ async function restoreConflictTree(
   opts: GitOptions,
   open: boolean,
   before: ReadonlySet<string> | null,
-): Promise<string | null> {
+): Promise<MergeSettlement | null> {
   if (open && !(await abortUnfinishedMerge(pr, opts)))
-    return "Git could not verify that aborting the unfinished merge closed MERGE_HEAD.";
+    return unsettled(
+      "Git could not verify that aborting the unfinished merge closed MERGE_HEAD.",
+    );
   const after = await listedFiles(pr, opts, "after");
   if (before === null || after === null) {
     const reason =
       "New untracked files could not be identified after conflict resolution.";
     console.error(`PR #${pr}: ${reason}`);
-    return reason;
+    return unsettled(reason);
   }
   const removed = await removeNewUntracked(pr, opts, before, after);
   if (!(await verifyRestoredTree(pr, opts)))
-    return "The conflict-resolution worktree could not be verified clean.";
+    return unsettled(
+      "The conflict-resolution worktree could not be verified clean.",
+    );
   if (!open && !removed) return null;
   console.error(
     `PR #${pr}: verified the worktree is clean after discarding unfinished conflict-resolution work`,
   );
-  return open
-    ? "The pass ended with its merge open. The driver aborted it and verified that the worktree is clean."
-    : "The driver removed new untracked files and verified that the worktree is clean.";
+  return {
+    report: open
+      ? "The pass ended with its merge open. The driver aborted it and verified that the worktree is clean."
+      : "The driver removed new untracked files and verified that the worktree is clean.",
+    settled: true,
+  };
 }
 
 async function compareHead(
@@ -266,21 +285,23 @@ async function settleConflictTree(
   pr: string,
   before: ReadonlySet<string> | null,
   originalHead: string | null,
-): Promise<string | null> {
+): Promise<MergeSettlement | null> {
   const opts = cleanupOptions();
   const operation = await unconcludedGitOpMarker(opts.timeoutSec, opts);
   if (!operation.ok) {
     console.error(
       `PR #${pr}: could not read the merge state after the conflict-resolution pass: ${operation.reason}`,
     );
-    return "The merge state could not be read after the conflict-resolution pass.";
+    return unsettled(
+      "The merge state could not be read after the conflict-resolution pass.",
+    );
   }
   if (operation.marker !== null && operation.marker !== "MERGE_HEAD")
     return null;
   const open = operation.marker === "MERGE_HEAD";
   const head = open ? "same" : await compareHead(pr, opts, originalHead);
   if (head === "changed") return null;
-  if (head !== "same") return head.reason;
+  if (head !== "same") return unsettled(head.reason);
 
   let fence: Awaited<ReturnType<typeof treeFence>>;
   try {
@@ -292,7 +313,7 @@ async function settleConflictTree(
     console.error(
       `PR #${pr}: ${reason} ${err instanceof Error ? err.message : String(err)}`,
     );
-    return reason;
+    return unsettled(reason);
   }
   try {
     return await restoreConflictTree(pr, opts, open, before);

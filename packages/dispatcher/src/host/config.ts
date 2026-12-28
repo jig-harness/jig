@@ -7,9 +7,15 @@ import { isAbsolute, join, resolve } from "node:path";
 import {
   isAccountBudgetName,
   isAccountBudgetProvider,
+  isTestPostgresMajors,
   type AccountBudget,
 } from "@jig/protocol/contract";
 import { EnrollmentFailure } from "@jig/protocol/enrollment-failure";
+import {
+  CLAUDE_CODE_RUNTIME,
+  CODEX_RUNTIME,
+} from "../../../../plugin/shared/agent-harness/port.ts";
+import { familiesOf } from "../../../../plugin/shared/model-families.ts";
 import { defaultStateDirectory } from "../enrollment/state.ts";
 import type { HarnessRelease } from "./harness.ts";
 import type { MemorySettings } from "./memory.ts";
@@ -30,21 +36,26 @@ const KINDS = {
 /** A provider's own model name for a `claude` runner with a custom `baseUrl`. */
 const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;
 const ANTIGRAVITY_FORBIDDEN_PROCEDURES = new Set([
-  "resolve-conflicts",
-  "conflict.resolve",
-  "fix-ci",
-  "ci.repair",
   "followup",
   "followup.execute",
   "owner.duty",
 ]);
 /** The harness takes no other order for it, so no other work may reach it. */
-const ANTIGRAVITY_STAGES = ["pickup", "review"] as const;
+const ANTIGRAVITY_STAGES = ["pickup", "review", "repair"] as const;
+const ANTIGRAVITY_DEFAULT_STAGES = ["pickup", "review"] as const;
 const UNSAFE_DIR = /[()*\p{Cc}]/u;
 type Kind = keyof typeof KINDS;
 const isKind = (value: unknown): value is Kind =>
   typeof value === "string" && Object.hasOwn(KINDS, value);
 const MOST_SLOTS = 200;
+/** Git has five minutes for a checkout (workspace.ts), and these let all of a
+ * host's preparations together write about 3 GiB in them. So two checkouts of
+ * 2 GiB at once both run out of time. At 60 it is about 17 GiB. */
+const LEAST_MIB_PER_SECOND = 10;
+/** More than any disk takes. */
+const MOST_MIB_PER_SECOND = 100_000;
+export const DEFAULT_INPUT_DAYS = 90;
+const MOST_INPUT_DAYS = 3_650;
 const STAGES = ["pickup", "repair", "followup", "review"] as const;
 const TIERS = ["simple", "standard", "complex"] as const;
 export type RunnerStage = (typeof STAGES)[number];
@@ -66,6 +77,10 @@ export interface Runner extends RunnerQuota {
   readonly tiers?: readonly RunnerTier[];
   readonly weight?: number;
   readonly stageCaps?: Readonly<Partial<Record<RunnerStage, number>>>;
+  /** The repositories it serves, each one of the host's. Without it, all. */
+  readonly repositories?: readonly string[];
+  /** The stages it serves in a repository, in place of `stages` there. */
+  readonly repositoryStages?: Readonly<Record<string, readonly RunnerStage[]>>;
   /** Where its sign-in is: a private file for Claude Code or OpenCode, and a
    * directory for Codex and Antigravity. Without one, which only Claude Code
    * and Codex may be, or with `execution` alone, it gets the sign-in that the
@@ -74,6 +89,15 @@ export interface Runner extends RunnerQuota {
   /** The provider's HTTPS base address for an OpenCode runner or a Claude Code
    * runner targeting an Anthropic-compatible endpoint. */
   readonly baseUrl?: string;
+}
+
+export interface GuidanceConfig {
+  /** Model family alias to the path of its brief profile. */
+  readonly families: Readonly<Record<string, string>>;
+  /** Stage to a path, or to the path of each model family's profile. */
+  readonly stages: Readonly<
+    Record<string, string | Readonly<Record<string, string>>>
+  >;
 }
 
 export interface HostConfig {
@@ -88,11 +112,26 @@ export interface HostConfig {
   /** Package registries that a repository's setup may reach beside the public
    * ones of its package managers, as `host:port`. */
   readonly registries: Readonly<Record<string, readonly string[]>>;
+  /** PostgreSQL versions the operator enables for isolated pickup tests. */
+  readonly testPostgresMajors?: readonly number[];
+  /** Extra guidance a Hub worker gets, by its model family and stage. */
+  readonly guidance?: GuidanceConfig;
   /** In the order in which a new attempt takes the first free slot. */
   readonly runners: readonly Runner[];
   /** The most attempts this host holds at once, with those whose agent has
    * ended and whose result is not published yet. */
   readonly limit: number;
+  /** The most workspaces this host prepares at once: a preparation checks the
+   * commit out and installs its dependencies, which writes much in a short
+   * time. The next attempt waits for its turn, a repair round before other
+   * work. One when the file says none. */
+  readonly preparations?: number;
+  /** How fast all preparations of this host together may write, in MiB each
+   * second (write-pace.ts). As fast as the disk takes it when the file says
+   * none. */
+  readonly preparationMiBPerSecond?: number;
+  /** For how many days the input of a failed run is kept beside its cause. */
+  readonly failureInputDays?: number;
   /** Without it the host's memory limits nothing. */
   readonly memory?: MemorySettings;
   /** Without it nothing limits one agent but the unit. */
@@ -136,6 +175,55 @@ function path(from: Fields, name: string): string {
   if (typeof value !== "string" || !isAbsolute(value))
     throw invalid(`"${name}" is an absolute path`);
   return value;
+}
+
+/** The family aliases a runner's model can resolve to (`model-families.ts`). */
+const KNOWN_FAMILIES: readonly string[] = [CLAUDE_CODE_RUNTIME, CODEX_RUNTIME]
+  .flatMap((runtime) => familiesOf(runtime)?.families ?? [])
+  .map(({ alias }) => alias);
+const GUIDANCE_STAGES = ["pickup", "repair", "followup", "review"] as const;
+
+function readGuidanceProfiles(
+  value: unknown,
+  where: string,
+): Record<string, string> {
+  if (value === undefined || value === null) return {};
+  const entries = fields(value, where);
+  return Object.fromEntries(
+    Object.entries(entries).map(([family, raw]) => {
+      if (!KNOWN_FAMILIES.includes(family))
+        throw invalid(
+          `"${where}.${family}" is not a model family (${KNOWN_FAMILIES.join(", ")})`,
+        );
+      if (typeof raw !== "string" || !isAbsolute(raw))
+        throw invalid(`"${where}.${family}" is an absolute path`);
+      return [family, raw];
+    }),
+  );
+}
+
+function readGuidance(value: unknown): GuidanceConfig {
+  const guidance = fields(value, "guidance", ["families", "stages"]);
+  const families = readGuidanceProfiles(guidance.families, "guidance.families");
+  const rawStages =
+    guidance.stages === undefined || guidance.stages === null
+      ? {}
+      : fields(guidance.stages, "guidance.stages");
+  const stages: Record<string, string | Readonly<Record<string, string>>> = {};
+  for (const [stage, entry] of Object.entries(rawStages)) {
+    if (!(GUIDANCE_STAGES as readonly string[]).includes(stage))
+      throw invalid(
+        `"guidance.stages.${stage}" is not a stage (${GUIDANCE_STAGES.join(", ")})`,
+      );
+    if (typeof entry === "string") {
+      if (!isAbsolute(entry))
+        throw invalid(`"guidance.stages.${stage}" is an absolute path`);
+      stages[stage] = entry;
+    } else {
+      stages[stage] = readGuidanceProfiles(entry, `guidance.stages.${stage}`);
+    }
+  }
+  return { families, stages };
 }
 
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -194,11 +282,11 @@ function readRegistries(
   );
 }
 
-/** A whole number from 1 to `most`. */
-function count(from: Fields, name: string, most: number): number {
+/** A whole number from `least` to `most`. */
+function count(from: Fields, name: string, most: number, least = 1): number {
   const value = from[name];
-  if (!Number.isInteger(value) || Number(value) < 1 || Number(value) > most)
-    throw invalid(`"${name}" is a whole number from 1 to ${most}`);
+  if (!Number.isInteger(value) || Number(value) < least || Number(value) > most)
+    throw invalid(`"${name}" is a whole number from ${least} to ${most}`);
   return Number(value);
 }
 
@@ -238,14 +326,79 @@ function selection<T extends string>(
   return value;
 }
 
+/** The repositories a runner names, each one of those the host has. */
+function scoped(
+  name: string,
+  listed: readonly string[],
+  scope: readonly string[],
+): void {
+  const outside = listed.find((repo) => !scope.includes(repo));
+  if (outside !== undefined)
+    throw invalid(
+      `"${name}" names ${outside}, which is not one of the host's "repositories"`,
+    );
+}
+
+function repositoryRouting(
+  runner: Fields,
+  served: readonly RunnerStage[],
+  scope: readonly string[],
+): Pick<Runner, "repositories" | "repositoryStages"> {
+  const { repositories, repositoryStages } = runner;
+  if (Array.isArray(repositories))
+    scoped("repositories", repositories.map(String), scope);
+  const listed =
+    repositories === undefined
+      ? undefined
+      : selection(repositories, "repositories", scope);
+  const staged =
+    repositoryStages === undefined
+      ? undefined
+      : fields(repositoryStages, "repositoryStages");
+  if (staged) {
+    scoped("repositoryStages", Object.keys(staged), scope);
+    const unserved = Object.keys(staged).find(
+      (repo) => listed && !listed.includes(repo),
+    );
+    if (unserved !== undefined)
+      throw invalid(
+        `"repositoryStages" names ${unserved}, which the runner's "repositories" leaves out`,
+      );
+    if (Object.keys(staged).length === 0)
+      throw invalid('"repositoryStages" names at least one repository');
+  }
+  return {
+    ...(listed === undefined ? {} : { repositories: listed }),
+    ...(staged === undefined
+      ? {}
+      : {
+          repositoryStages: Object.fromEntries(
+            Object.entries(staged).map(([repo, stages]) => [
+              repo,
+              selection(stages, "repositoryStages", served),
+            ]),
+          ),
+        }),
+  };
+}
+
 function routingOf(
   runner: Fields,
   kind: Kind,
   slots: number,
-): Pick<Runner, "stages" | "tiers" | "weight" | "stageCaps"> {
+  scope: readonly string[],
+): Pick<
+  Runner,
+  | "stages"
+  | "tiers"
+  | "weight"
+  | "stageCaps"
+  | "repositories"
+  | "repositoryStages"
+> {
   const served = kind === "antigravity" ? ANTIGRAVITY_STAGES : STAGES;
   const {
-    stages = kind === "antigravity" ? served : undefined,
+    stages = kind === "antigravity" ? ANTIGRAVITY_DEFAULT_STAGES : undefined,
     tiers,
     weight,
     stageCaps,
@@ -275,13 +428,14 @@ function routingOf(
             ]),
           ),
         }),
+    ...repositoryRouting(runner, served, scope),
   };
 }
 
 function checkAntigravity(procedure: string, signIn?: string) {
   if (ANTIGRAVITY_FORBIDDEN_PROCEDURES.has(procedure))
     throw invalid(
-      `"procedure" (${procedure}) is not supported by antigravity; use pickup or review`,
+      `"procedure" (${procedure}) is not supported by antigravity; use pickup, review or repair`,
     );
   if (signIn === undefined) return;
   if (
@@ -363,10 +517,10 @@ function readBaseUrl(from: Fields): string {
   if (url.search !== "" || url.hash !== "" || /[?#]/.test(raw))
     throw invalid('"baseUrl" must not carry a query or fragment');
   checkBaseUrlPath(raw);
-  return raw;
+  return from.kind === "opencode" ? url.href.replace(/\/+$/, "") : raw;
 }
 
-function readRunner(value: unknown): Runner {
+function readRunner(value: unknown, scope: readonly string[]): Runner {
   const allowed = [
     "name",
     "kind",
@@ -377,6 +531,8 @@ function readRunner(value: unknown): Runner {
     "tiers",
     "weight",
     "stageCaps",
+    "repositories",
+    "repositoryStages",
     ...EXECUTION,
   ];
   const runner = fields(value, "A runner", allowed);
@@ -414,7 +570,7 @@ function readRunner(value: unknown): Runner {
     ),
     kind,
     slots,
-    ...routingOf(runner, kind, slots),
+    ...routingOf(runner, kind, slots, scope),
     ...execution,
     ...(signIn === undefined ? {} : { signIn }),
     ...(baseUrl === undefined ? {} : { baseUrl }),
@@ -425,7 +581,10 @@ const EXECUTION_KINDS = ["codex", "antigravity", "opencode"] as const;
 
 /** The runners and the limit. `execution` alone is one slot, choosing the kind
  * from its model. */
-function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
+function readRunners(
+  config: Fields,
+  scope: readonly string[],
+): Pick<HostConfig, "runners" | "limit"> {
   const { execution, runners: listed, limit } = config;
   if (listed === undefined) {
     if (limit !== undefined) throw invalid('"limit" belongs to "runners"');
@@ -436,7 +595,13 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     if (kind === "antigravity") checkAntigravity(only.procedure);
     return {
       runners: [
-        { name: kind, kind, slots: 1, ...routingOf({}, kind, 1), ...only },
+        {
+          name: kind,
+          kind,
+          slots: 1,
+          ...routingOf({}, kind, 1, scope),
+          ...only,
+        },
       ],
       limit: 1,
     };
@@ -445,7 +610,7 @@ function readRunners(config: Fields): Pick<HostConfig, "runners" | "limit"> {
     throw invalid('Name "execution" or "runners", and not both');
   if (!Array.isArray(listed) || listed.length === 0)
     throw invalid('"runners" is a list of at least one runner');
-  const runners = listed.map(readRunnerWithQuota);
+  const runners = listed.map((runner) => readRunnerWithQuota(runner, scope));
   if (new Set(runners.map(({ name }) => name)).size !== runners.length)
     throw invalid("Two runners have the same name");
   if (runners.every(({ weight }) => weight === 0))
@@ -478,11 +643,26 @@ function readMemorySettings(value: unknown): MemorySettings {
 }
 
 function readAgentLimits(value: unknown): AgentLimits {
-  const limits = fields(value, "agentLimits", ["memoryMiB", "tasks"]);
-  const { memoryMiB, tasks } = limits;
-  if (memoryMiB === undefined && tasks === undefined)
-    throw invalid('"agentLimits" names "memoryMiB", "tasks" or both');
+  const limits = fields(value, "agentLimits", [
+    "memoryMiB",
+    "tasks",
+    "cpuCores",
+  ]);
+  const { memoryMiB, tasks, cpuCores } = limits;
+  if (memoryMiB === undefined && tasks === undefined && cpuCores === undefined)
+    throw invalid(
+      '"agentLimits" needs at least one of "memoryMiB", "tasks", "cpuCores"',
+    );
+  if (
+    cpuCores !== undefined &&
+    (typeof cpuCores !== "number" ||
+      !Number.isFinite(cpuCores) ||
+      cpuCores < 0.01 ||
+      cpuCores > 1024)
+  )
+    throw invalid('"cpuCores" is a number from 0.01 to 1024');
   return {
+    ...(cpuCores === undefined ? {} : { cpuCores }),
     ...(memoryMiB === undefined
       ? {}
       : { memoryMiB: count(limits, "memoryMiB", MOST_MIB) }),
@@ -498,9 +678,14 @@ export function parseHostConfig(value: unknown): HostConfig {
     "installation",
     "repositories",
     "registries",
+    "testPostgresMajors",
+    "guidance",
     "execution",
     "runners",
     "limit",
+    "preparations",
+    "preparationMiBPerSecond",
+    "failureInputDays",
     "memory",
     "agentLimits",
     "git",
@@ -518,6 +703,14 @@ export function parseHostConfig(value: unknown): HostConfig {
       : path(config, "state");
   const repositories = readRepositories(config.repositories);
   const pauseFile = join(state, `${instance}.paused`);
+  const { testPostgresMajors } = config;
+  if (
+    testPostgresMajors !== undefined &&
+    !isTestPostgresMajors(testPostgresMajors)
+  )
+    throw invalid(
+      '"testPostgresMajors" must list distinct PostgreSQL major versions from 10 to 99',
+    );
   return {
     instance,
     state,
@@ -527,7 +720,29 @@ export function parseHostConfig(value: unknown): HostConfig {
       : { installation: path(config, "installation") }),
     repositories,
     registries: readRegistries(config.registries ?? {}, repositories),
-    ...readRunners(config),
+    ...(testPostgresMajors === undefined ? {} : { testPostgresMajors }),
+    ...(config.guidance === undefined
+      ? {}
+      : { guidance: readGuidance(config.guidance) }),
+    ...readRunners(config, Object.keys(repositories)),
+    preparations:
+      config.preparations === undefined
+        ? 1
+        : count(config, "preparations", MOST_SLOTS),
+    ...(config.preparationMiBPerSecond === undefined
+      ? {}
+      : {
+          preparationMiBPerSecond: count(
+            config,
+            "preparationMiBPerSecond",
+            MOST_MIB_PER_SECOND,
+            LEAST_MIB_PER_SECOND,
+          ),
+        }),
+    failureInputDays:
+      config.failureInputDays === undefined
+        ? DEFAULT_INPUT_DAYS
+        : count(config, "failureInputDays", MOST_INPUT_DAYS),
     ...(config.memory === undefined
       ? {}
       : { memory: readMemorySettings(config.memory) }),
@@ -555,12 +770,14 @@ export function readHostConfig(file: string): HostConfig {
 }
 
 const QUOTA_WINDOWS = ["short", "weekly"] as const;
-export type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
+type QuotaWindow = (typeof QUOTA_WINDOWS)[number];
 
 interface RunnerQuota {
   /** A full Claude login for quota reads, kept outside every agent mount. */
   readonly quotaSource?: string;
   readonly account?: Pick<AccountBudget, "name" | "provider" | "shared">;
+  /** The account is paid by use. The Hub must have a spend cap for it. */
+  readonly metered?: true;
   readonly reserve?: Readonly<Partial<Record<QuotaWindow, number>>>;
 }
 
@@ -610,12 +827,14 @@ function publicAccount(value: unknown): NonNullable<Runner["account"]> {
   return { name, provider, shared };
 }
 
-function readRunnerWithQuota(value: unknown): Runner {
-  const { account, quotaSource, reserve, supplier, ...execution } = fields(
-    value,
-    "A runner",
-  );
-  const runner = readRunner(execution);
+function readRunnerWithQuota(value: unknown, scope: readonly string[]): Runner {
+  const { account, metered, quotaSource, reserve, supplier, ...execution } =
+    fields(value, "A runner");
+  if (metered !== undefined && typeof metered !== "boolean")
+    throw invalid('"metered" is true or false');
+  if (metered && account === undefined)
+    throw invalid('A "metered" runner needs the public "account" it bills');
+  const runner = readRunner(execution, scope);
   return {
     ...runner,
     ...quotaOf({ ...execution, quotaSource, reserve }, runner.kind),
@@ -630,5 +849,6 @@ function readRunnerWithQuota(value: unknown): Runner {
           ),
         }),
     ...(account === undefined ? {} : { account: publicAccount(account) }),
+    ...(metered ? { metered } : {}),
   };
 }

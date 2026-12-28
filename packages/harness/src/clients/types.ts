@@ -30,7 +30,12 @@ export const MS_PER_DAY = 86_400_000;
 /** Strict version identifier accepted for directory names and records. */
 export const CLIENT_VERSION_RE = /^[0-9A-Za-z][0-9A-Za-z._+-]{0,63}$/;
 
-const CHECK_NAMES = ["sign-in", "settings", "isolation", "smoke"] as const;
+export const CHECK_NAMES = [
+  "sign-in",
+  "settings",
+  "isolation",
+  "smoke",
+] as const;
 export type ClientCheckName = (typeof CHECK_NAMES)[number];
 
 const absPath = that(
@@ -170,6 +175,9 @@ export const lockPath = (home: string): string =>
 
 export const attemptsLogPath = (home: string): string =>
   join(clientsDir(home), "attempts.jsonl");
+
+export const checkResultsPath = (home: string): string =>
+  join(clientsDir(home), "check-results.jsonl");
 
 const toolClientsDir = (home: string, tool: ToolId): string =>
   join(clientsDir(home), tool);

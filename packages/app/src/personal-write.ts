@@ -1,8 +1,7 @@
 // Scope: the two personal writes Relay makes from the browser (OP-VIEW-14):
 // an answer to a parked question and the tracker change that dispatches an issue.
-// Each is prepared, confirmed by the person and checked again in full just
-// before its one write. Nothing is retried, and a write with no answer is
-// read back before another attempt.
+// The person confirms each write, and Relay checks it again before sending.
+// A write with no answer is read back before another attempt.
 import type {
   ViewerDecision,
   ViewerInboxItem,
@@ -17,8 +16,9 @@ import { transportFault } from "./device.ts";
 import {
   activeWork,
   buildHostedPrepared,
+  dispatchEvidence,
+  dispatchPlaceFor,
   dispatchFault,
-  dispatchPlace,
   executeHostedLabel,
   hostedConfirmationChanged,
   type HostedDispatchRecovery,
@@ -34,13 +34,14 @@ import {
   restoredDispatchFields,
   restoredHostedFields,
   runHubDispatch,
-  sameIssue,
   savedHostedDispatchRecovery,
   type Sender,
   writeReason,
 } from "./direct-dispatch.ts";
 import {
   CONFIRM_RESERVE,
+  carriedLabel,
+  carriesAnyLabel,
   GitHubError,
   type GitHubTarget,
   sameLogin,
@@ -58,10 +59,9 @@ import {
 import {
   answerable,
   answerComment,
-  answerLines,
+  answerFault,
   type Earlier,
   earlierAnswer,
-  lineFault,
   type Pick,
 } from "./structured-answer.ts";
 import { type PageConditions, thisPage } from "./page-conditions.ts";
@@ -121,6 +121,7 @@ export type PreparedWrite = PreparedAnswer | PreparedDispatch;
 
 const RECORD_OPEN = "<!-- jig-send-answer\n";
 const RECORD_CHOICE = ',"choice":';
+const RECORD_CLOSE = "}\n-->";
 const RECORD_MAX = 8_192;
 const STORE: ScopeStore<Recovery> = { version: 2, readItem: readRecovery };
 
@@ -178,11 +179,12 @@ function identityParts(identity: string): [string, string] | undefined {
   }
 }
 
+/** The record up to its choice, or whole for an answer in words: no words. */
 function answerRecord(write: string): string | undefined {
   const start = write.indexOf(RECORD_OPEN);
-  if (start < 0) return undefined;
-  const end = write.indexOf(RECORD_CHOICE, start);
-  return end < 0 ? undefined : write.slice(start, end);
+  const choice = write.indexOf(RECORD_CHOICE, start);
+  const end = choice < 0 ? write.indexOf(RECORD_CLOSE, start) + 1 : choice;
+  return start < 0 || end < 1 ? undefined : write.slice(start, end);
 }
 
 function attemptPlace(attempt: PreparedWrite): Place | undefined {
@@ -536,7 +538,7 @@ export class PersonalWrites {
     const transport = transportFault(this.#page.address(), this.#page.phone());
     if (transport) return transport;
     if (state.phase !== "live" || !this.#page.present())
-      return "Wait for a live connection to the Hub.";
+      return "Wait for a live connection to Jig.";
     return state.authority?.principalKind === "human"
       ? undefined
       : "Only a person can send from here.";
@@ -616,9 +618,7 @@ export class PersonalWrites {
     const read = answerable(item);
     if ("fault" in read) return refuse(read.fault);
     const { decision } = read;
-    const lines = answerLines(decision, pick);
-    if (lines.length === 0) refuse("Choose an option first.");
-    const fault = lines.map(lineFault).find(Boolean);
+    const fault = answerFault(decision, pick);
     if (fault) refuse(fault);
     const place =
       placeOf(decision) ??
@@ -670,7 +670,7 @@ export class PersonalWrites {
       live.number !== place.number ||
       live.repo.toLowerCase() !== place.repo.toLowerCase()
     )
-      refuse("GitHub's item does not match the one the Hub verified.");
+      refuse("GitHub's item does not match the one Jig verified.");
     return live;
   }
 
@@ -722,10 +722,15 @@ export class PersonalWrites {
   ): Promise<PreparedDispatch> {
     const fault = this.sessionFault();
     if (fault) refuse(fault);
-    const place = this.#eligible(row, row);
+    dispatchPlaceFor(row, row, this.#viewer.state, refuse);
     const { row: fresh } = await this.#viewer.show(row.workId, signal);
-    this.#eligible(fresh, row);
-    this.#eligible(this.#viewer.state.view?.rows.get(row.workId), row);
+    const place = dispatchPlaceFor(fresh, row, this.#viewer.state, refuse);
+    dispatchPlaceFor(
+      await dispatchEvidence(this.#viewer, row.workId, signal),
+      row,
+      this.#viewer.state,
+      refuse,
+    );
     return buildHostedPrepared(
       row,
       place,
@@ -742,7 +747,7 @@ export class PersonalWrites {
   ): Promise<PreparedDispatch> {
     if (hubDispatchIssue(row)) return this.#checkHostedDispatch(row, signal);
     const subject = this.dispatchSubject(row);
-    const place = this.#eligible(row, row);
+    const place = dispatchPlaceFor(row, row, this.#viewer.state, refuse);
     const account = this.#account(place.repo);
     const { pickup } = place;
     const to = pickup
@@ -751,14 +756,11 @@ export class PersonalWrites {
         refuse("Add who receives dispatched work to this token first.");
     account.door.takeCount();
     const { row: fresh } = await this.#viewer.show(row.workId, signal);
-    this.#eligible(fresh, row);
+    dispatchPlaceFor(fresh, row, this.#viewer.state, refuse);
     await this.#actor(account, confirm);
     const live = await this.#target(place, account);
     if (!live.open) refuse("This issue is closed.");
-    if (
-      pickup &&
-      (live.labels?.includes(pickup.label) || live.labels?.includes("jig:hold"))
-    )
+    if (pickup && carriesAnyLabel(live.labels, [pickup.label, "jig:hold"]))
       refuse("GitHub already shows the pickup label or a hold.");
     if (!pickup && live.assignees.length)
       refuse(`Already assigned to ${live.assignees.join(", ")}.`);
@@ -770,7 +772,12 @@ export class PersonalWrites {
       )) > 0
     )
       refuse("GitHub lists an open dependency for this issue.");
-    this.#eligible(this.#viewer.state.view?.rows.get(row.workId), row);
+    dispatchPlaceFor(
+      await dispatchEvidence(this.#viewer, row.workId, signal),
+      row,
+      this.#viewer.state,
+      refuse,
+    );
     return {
       kind: "dispatch",
       subject,
@@ -782,25 +789,6 @@ export class PersonalWrites {
       warning: undefined,
       requests: account.door.takeCount(),
     };
-  }
-
-  #eligible(now: ViewerRowUpdate | undefined, pinned: ViewerRowUpdate): Place {
-    if (
-      !now?.issueRef ||
-      !pinned.issueRef ||
-      now.repoId !== pinned.repoId ||
-      !sameIssue(now.issueRef, pinned.issueRef) ||
-      now.evidenceRevision !== pinned.evidenceRevision
-    )
-      return refuse("The issue changed. Review it before dispatching.");
-    const fault = dispatchFault(now, this.#viewer.state);
-    if (fault) refuse(fault);
-    return (
-      dispatchPlace(now, this.#viewer.state.authority?.githubPickupLabel) ??
-      refuse(
-        "Dispatch from the browser supports GitHub and bound Linear issues.",
-      )
-    );
   }
 
   /** Checks everything again, then makes the one confirmed write. */
@@ -1057,7 +1045,7 @@ export class PersonalWrites {
     if (attempt.kind === "dispatch") {
       const { assignees, labels } = await this.#target(place, account);
       const found = place.pickup
-        ? labels?.includes(place.pickup.label)
+        ? carriedLabel(labels, place.pickup.label) !== undefined
         : assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo));
       return found ? {} : undefined;
     }
@@ -1103,9 +1091,9 @@ export class PersonalWrites {
     if (state === "unknown")
       refuse("Check whether the earlier attempt was received first.");
     if (state === "hub-unknown")
-      refuse("Repeat or check the earlier Hub dispatch first.");
+      refuse("Repeat or check the earlier Jig dispatch first.");
     if (state === "unlabelled")
-      refuse("Already dispatched by the Hub. Check the pickup label status.");
+      refuse("Already dispatched by Jig. Check the pickup label status.");
     if (state === "sending" || state === "writing") refuse("Already sending.");
     if (state === "refused") this.#record(subject, undefined);
   }

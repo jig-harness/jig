@@ -92,7 +92,13 @@ async function handOff(
       names[0],
       {},
       undefined,
-      { totalSlots: 2, liveRepo: ISSUE.repo },
+      {
+        totalSlots: 2,
+        liveRepo: ISSUE.repo,
+        repositories: [
+          { repositoryId: REPOSITORY.repositoryId, repoId: ISSUE.repo },
+        ],
+      },
     );
     await using second = await first.peer(names[1], 1);
     first.configure(

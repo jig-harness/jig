@@ -17,9 +17,16 @@ import { forge } from "./forge.ts";
 type LoginRead = Outcome<string, "unreadable" | "malformed">;
 type DirectLoginRead = LoginRead & { unsent?: true };
 
-let directLogin: Promise<DirectLoginRead> | undefined;
+interface SharedDirectLogin {
+  promise: Promise<DirectLoginRead>;
+  control: AbortController;
+  waiters: number;
+  done: boolean;
+}
 
-/** Let one collector stop waiting without cancelling the shared identity lookup. */
+let directLogin: SharedDirectLogin | undefined;
+
+/** Let one collector stop waiting while the identity lookup settles. */
 async function whileActive<T>(
   pending: Promise<T>,
   signal: AbortSignal | undefined,
@@ -48,7 +55,12 @@ export async function readLogin(
   // visit repositories routed to different accounts in the same process.
   if (!forgeIdentityReused()) return readDirectLogin(timeoutSec, signal);
   const login = await whileActive(
-    forgeLogin(timeoutSec === undefined ? undefined : timeoutSec * 1000),
+    forgeLogin(
+      timeoutSec === undefined ? undefined : timeoutSec * 1000,
+      undefined,
+      undefined,
+      signal,
+    ),
     signal,
     () => undefined,
   );
@@ -61,11 +73,93 @@ export async function readLogin(
           login.failure.code === "invalid" ? "malformed" : "unreadable",
           login.failure.reason,
         );
-  directLogin ??= readDirectLogin(timeoutSec, signal);
-  const attempt = directLogin;
-  const read = await attempt;
-  if (!read.ok && directLogin === attempt) directLogin = undefined;
-  return read;
+  // The shared read runs under its own stop controller: each caller bounds its
+  // own wait, and the underlying `gh` read stops once no active caller remains.
+  if (directLogin?.done) return directLogin.promise;
+  if (timeoutSec !== undefined && !(timeoutSec > 0))
+    return failed(
+      "unreadable",
+      "the GitHub login lookup exceeded its deadline",
+    );
+  directLogin ??= startDirectLogin();
+  return waitForDirectLogin(directLogin, timeoutSec, signal);
+}
+
+/** Start the shared direct login read under its own stop controller. */
+function startDirectLogin(): SharedDirectLogin {
+  const control = new AbortController();
+  const started: SharedDirectLogin = {
+    promise: readDirectLogin(undefined, control.signal),
+    control,
+    waiters: 0,
+    done: false,
+  };
+  void started.promise.then(
+    (result) => {
+      started.done = true;
+      if (!result.ok && directLogin === started) directLogin = undefined;
+    },
+    () => {
+      started.done = true;
+      if (directLogin === started) directLogin = undefined;
+    },
+  );
+  return started;
+}
+
+/**
+ * Wait on the shared direct login read under one caller's deadline and signal,
+ * stopping the underlying `gh` read once no active caller remains.
+ */
+function waitForDirectLogin(
+  attempt: SharedDirectLogin,
+  timeoutSec: number | undefined,
+  signal: AbortSignal | undefined,
+): Promise<DirectLoginRead> {
+  attempt.waiters += 1;
+  let active = true;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let onAbort: (() => void) | undefined;
+
+  const leave = (cancelled: boolean) => {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    if (onAbort !== undefined) signal?.removeEventListener("abort", onAbort);
+    attempt.waiters -= 1;
+    if (cancelled && attempt.waiters === 0 && !attempt.done) {
+      if (directLogin === attempt) directLogin = undefined;
+      attempt.control.abort();
+    }
+  };
+
+  return new Promise<DirectLoginRead>((resolve, reject) => {
+    const giveUp = (reason: string) => {
+      leave(true);
+      resolve(failed("unreadable", reason));
+    };
+    if (timeoutSec !== undefined) {
+      timer = setTimeout(
+        () => giveUp("the GitHub login lookup exceeded its deadline"),
+        Math.min(2_147_483_647, timeoutSec * 1000),
+      );
+    }
+    if (signal !== undefined) {
+      onAbort = () => giveUp("the collector deadline passed");
+      signal.addEventListener("abort", onAbort, { once: true });
+    }
+    attempt.promise.then(
+      (result) => {
+        leave(false);
+        resolve(result);
+      },
+      (error) => {
+        leave(false);
+        reject(error);
+      },
+    );
+    if (signal?.aborted) onAbort?.();
+  });
 }
 
 /** Quota discovery is inactive for some credentials and when the budget is off. */

@@ -10,7 +10,9 @@
  * (except once while the file `FAKE_GH_LAG` names exists),
  * and `repo view` from `FAKE_GH_REPOS` (a map of directory to `owner/name`,
  * the longest prefix of its working directory winning), else `FAKE_GH_REPO`.
- * `api graphql` answers the earlier-base queries from `FAKE_GH_GRAPHQL`.
+ * `api graphql` answers the earlier-base queries from `FAKE_GH_GRAPHQL`, and
+ * when `FAKE_GH_ROUND=1`, `api` also answers the empty REST and review-thread
+ * reads that `drive-status.ts` and `finish-round.ts` make on a round.
  */
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
@@ -70,6 +72,22 @@ if (args[0] === "pr" && args[1] === "view") {
   process.exit(0);
 }
 if (args[0] === "api" && args[1] === "graphql") {
+  const query = args.find((a) => a.startsWith("query=")) ?? "";
+  if (process.env.FAKE_GH_ROUND === "1" && query.includes("reviewThreads")) {
+    console.log(JSON.stringify([{
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: {
+              pageInfo: { hasNextPage: false, endCursor: null },
+              nodes: [],
+            },
+          },
+        },
+      },
+    }]));
+    process.exit(0);
+  }
   // The earlier-base queries: a pull request's retargets and the merged pull
   // requests that landed a branch on the base, from FAKE_GH_GRAPHQL.
   const graph = JSON.parse(process.env.FAKE_GH_GRAPHQL ?? "null");
@@ -77,7 +95,6 @@ if (args[0] === "api" && args[1] === "graphql") {
     console.error("fake gh: no graphql fixture");
     process.exit(1);
   }
-  const query = args.find((a) => a.startsWith("query=")) ?? "";
   const rateLimit = {
     cost: 1,
     remaining: 4999,
@@ -95,6 +112,56 @@ if (args[0] === "api" && args[1] === "graphql") {
   console.log(JSON.stringify({ data: { rateLimit, repository } }));
   process.exit(0);
 }
+if (args[0] === "api" && process.env.FAKE_GH_ROUND === "1") {
+  const pr = JSON.parse(process.env.FAKE_GH_PR ?? "null");
+  const path = [...args].reverse().find((a) => a.startsWith("repos/")) ?? "";
+  const tipOf = (ref) => {
+    if (!process.env.FAKE_GH_REMOTE || !ref) return "";
+    const tip = Bun.spawnSync(
+      ["git", "--git-dir", process.env.FAKE_GH_REMOTE, "rev-parse", "refs/heads/" + ref],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    return tip.exitCode === 0 ? tip.stdout.toString().trim() : "";
+  };
+  const pullMatch = /^repos\\/[^/]+\\/[^/]+\\/pulls\\/(\\d+)$/.exec(path);
+  if (pullMatch && pr !== null && String(pr.number) === pullMatch[1]) {
+    const headSha = tipOf(pr.headRefName) || pr.headRefOid;
+    const baseRef = pr.baseRefName ?? "main";
+    const baseSha = tipOf(baseRef);
+    const body = JSON.stringify({
+      state: pr.state === "OPEN" ? "open" : "closed",
+      merged: pr.state === "MERGED",
+      draft: pr.isDraft === true,
+      head: { sha: headSha, ref: pr.headRefName },
+      base: { sha: baseSha, ref: baseRef },
+      mergeable: true,
+      mergeable_state: "clean",
+    });
+    process.stdout.write(
+      args.includes("-i")
+        ? "HTTP/1.1 200 OK\\r\\nContent-Type: application/json\\r\\n\\r\\n" + body
+        : body + "\\n",
+    );
+    process.exit(0);
+  }
+  const bare = path.split("?")[0];
+  if (bare.endsWith("/check-runs")) {
+    console.log(JSON.stringify([{ total_count: 0, check_runs: [] }]));
+    process.exit(0);
+  }
+  if (bare.endsWith("/status")) {
+    console.log(JSON.stringify([{ state: "success", statuses: [] }]));
+    process.exit(0);
+  }
+  if (bare.endsWith("/actions/runs")) {
+    console.log(JSON.stringify([{ total_count: 0, workflow_runs: [] }]));
+    process.exit(0);
+  }
+  if (bare.endsWith("/statuses") || bare.endsWith("/comments") || bare.endsWith("/reviews")) {
+    console.log(JSON.stringify([[]]));
+    process.exit(0);
+  }
+}
 if (args[0] === "repo" && args[1] === "view") {
   const cwd = realpathSync(process.cwd());
   const repos = Object.entries(JSON.parse(process.env.FAKE_GH_REPOS ?? "{}"))
@@ -103,7 +170,17 @@ if (args[0] === "repo" && args[1] === "view") {
   const slug = repos[0]?.[1] ?? process.env.FAKE_GH_REPO;
   if (slug) {
     const [login, name] = slug.split("/");
-    console.log(project({ nameWithOwner: slug, owner: { login }, name, url: "https://github.com/" + slug }));
+    const url = "https://github.com/" + slug;
+    const q = args.includes("-q") ? field("-q") : args.includes("--jq") ? field("--jq") : null;
+    if (q === '.owner.login + " " + .name + " " + .url') {
+      console.log(login + " " + name + " " + url);
+      process.exit(0);
+    }
+    if (q === ".defaultBranchRef.name") {
+      console.log("main");
+      process.exit(0);
+    }
+    console.log(project({ nameWithOwner: slug, owner: { login }, name, url, defaultBranchRef: { name: "main" } }));
     process.exit(0);
   }
 }

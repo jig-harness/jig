@@ -16,10 +16,9 @@ the repository, and a contributor can skip them.
 ## Commits and pull requests
 
 - Conventional Commits (`feat:`, `docs:`, `chore:`, …), on feature branches
-  with pull requests against `main`. Hosted hub program work targets the
-  `hub-1.0` [program branch](GLOSSARY.md#program-branch) instead, and `main`
-  stays frozen meanwhile.
-  There, code with no place in the target architecture is
+  with pull requests against `main`. The hosted hub's
+  [program branch](GLOSSARY.md#program-branch), `hub-1.0`, is merged and takes
+  no more work. As it was there, code with no place in the target architecture is
   deleted once kept code no longer imports it, and the delivery tooling keeps
   working at every step
   ([ADR-0033](docs/adr/ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md)).
@@ -65,15 +64,20 @@ so moves that are harmless alone collide here.
   every installed file from Bun's global cache (each worktree's file is the
   same file on disk as the cache's, not a copy), so one in-place edit under
   `node_modules` changes that dependency in every worktree on the machine.
-  The install's `postinstall` step (a script the package manager runs after
-  each install; `scripts/protect-installed-dependencies.ts`) therefore makes
-  each shared file read-only. It covers the root install; `website/` has its
-  own install, which it does not cover.
+  Both install roots (the repository's and the website's) run
+  `scripts/protect-installed-dependencies.ts` as their `postinstall` step (a
+  script the package manager runs after each install, when the install's
+  lifecycle scripts are enabled), which therefore makes each shared file
+  read-only in either install. The script skips Windows, where a
+  read-only file cannot be deleted and the next install would fail.
   `scripts/vendored-sources.ts` holds the vendored copies to the published
-  bytes (`.config/vendored-sources.yaml`). Change a dependency's behaviour by
-  bumping it in `package.json` and `bun.lock`, or with a patch committed to
-  the repository: `bun patch <package>` makes a private copy, which may keep
-  a read-only mode; only after `bun patch` (never before it: until then the
+  bytes (`.config/vendored-sources.yaml`). Run every step in this bullet
+  from the affected install root: the repository's, or `website/` for the
+  website's own `package.json`, `bun.lock` and `node_modules`. Change a
+  dependency's behaviour by bumping it in `package.json` and `bun.lock`, or
+  with a patch committed to the repository: `bun patch <package>` makes a
+  private copy, which may keep a read-only mode; only after `bun patch`
+  (never before it: until then the
   files are still shared with the cache), `chmod -R u+w node_modules/<package>`
   lets you edit that copy, and `bun patch --commit <package>` records the patch. A
   check that reports a modified installed dependency (one that does not match
@@ -83,9 +87,10 @@ so moves that are harmless alone collide here.
   refreshing a vendored copy from it; other worktrees holding the same
   modified file report it the same way and reinstall too. A vendored copy
   that is stale against an installed dependency that verifies, or that was
-  just reinstalled, is refreshed with its regenerate command as usual. A CI
-  install with scripts off skips the read-only step; those checkouts are not
-  shared.
+  just reinstalled, is refreshed with its regenerate command as usual. CI
+  installs pass `--ignore-scripts`, which skips the read-only step. A local
+  install with that flag also skips the step but can still inherit read-only
+  files from an earlier install that shares its cache.
 - **Suite runs admitted by the machine's load**: `bun run test`, including
   suites selected by manual gates, runs under the machine-wide resource lock
   ([M12](modules/M12-parallel-agent-ergonomics/README.md)'s
@@ -131,7 +136,7 @@ for collection setup and the checks before removal.
 Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECYCLE.md):
 
 1. Before opening, read your whole diff against the pull request's base
-   (`main`, or `hub-1.0` for program work) as a reviewer would and run
+   (`main`) as a reviewer would and run
    `bun run gates`.
 2. Open the pull request as a draft. Jig's AI reviewer reviews drafts
    (`drive.reviews_drafts: true`), so the reviewers that skip drafts spend
@@ -153,8 +158,18 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges,
-   or the dispatcher on `main`'s release admits the head under
+   left unanswered, and the required checks are green. Read
+   [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) from `main` to
+   determine who merges. It requires an independent check of the current
+   head and allows the checker to merge after repairs limited to tests or
+   wording. A change that is or may be reserved waits for the maintainer's
+   own approval at that head before an agent may merge it. A maintainer
+   merges a pull request from outside the maintainers.
+   `/jig:drive-pr`, a pickup and the other passes
+   Jig starts never merge. `jig:hold` keeps the dispatcher off a pull
+   request and does not say who may merge it; one the maintainer wants left
+   open says so in words, and no agent merges it. The dispatcher on `main`'s
+   release merges only a head admitted under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
    ([followup](plugin/skills/followup/README.md)), or let a scheduler
@@ -467,14 +482,17 @@ what it skips and why: the Markdown gates leave vendored material (`seeds/`),
 everything, vendored material and templates included, except test `fixtures/`
 and its own pattern file.
 
-`main`'s ruleset requires a pull request with the `gates` check green and
+`main`'s ruleset requires a pull request with the `gates` check green, the AI
+review finished and
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on
-every open pull request at each merge. Only the `jig-release` GitHub App,
-which pushes the release commit after a merge
-([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)),
-and repository administrators may bypass it.
+every open pull request at each merge. Only the `jig-release` GitHub App may
+bypass it, to push the release commit after a merge
+([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
+Repository administrators may not: every required check has to be green for
+them too. The ruleset itself says who may bypass it; the policy below does not
+name administrators.
 The intended policy lives in `.config/external-preconditions.yaml`.
 `.github/workflows/external-preconditions.yml` checks it daily under the
 release App identity with a token limited to Contents read and Administration
@@ -521,6 +539,17 @@ prints the selected areas and test paths or the reason for a full run.
 Use `bun run gates --fast` during iteration and `bun run gates --full` to
 bypass automatic selection. Explicit CI parts, test paths and shards keep
 their existing scope.
+
+The fast checks (`--fast`, a docs-only run and a dispatched run) lint only
+the changed paths, chosen as above, and name each one Biome did not lint
+(removed, not a regular file, or excluded by `biome.json`); the rest of the
+tree is left to CI, whose checks leg lints the whole tree on every pull
+request and every push. A changed Biome setting, `.grit` plugin, ignore file,
+`tsconfig*.json`, `package.json`, lockfile or `mise.toml`, or a base that
+cannot be read, lints the whole tree instead (`scripts/gates-lint.ts`). Biome
+lints on at most two threads, and a local whole-tree lint holds a share of the
+shared `heavy` lock: on a busy machine it waits up to `LOCK_TIMEOUT` (60
+seconds by default), then exits 3 and the lint stage fails.
 
 Locally, `JIG_GATES_SKIP_SEPARATE_SUITES=1 bun run gates` leaves out the long
 drive-pr suite and the website's tests, which CI runs in the drive-pr job and
@@ -580,6 +609,21 @@ status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
+A slow hosted runner can turn a whole test shard red. When a red `gates` run
+on `main` or a pull request ends its first attempt,
+[`scripts/slow-runner/`](scripts/slow-runner/classify.ts) puts a red test job
+down to its runner only when tests ran into time limits in three or more files
+(or five or more tests did in two files), nothing else failed in it, and it
+took at least 1.8 times the median of the green runs on `main` just before. The run's page then carries a "Slow runner" note, and the
+verdict stays 90 days as the artifact `slow-runner-verdict`, also when nothing
+is re-run; compare their number with that of the `gates` runs of the same days
+to see a rate. When that explains every red job,
+`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once. These
+stay red for a person to settle: a release commit's run, a pull request's run
+that a newer one replaced, a fork's run (GitHub links it to no pull request), a
+mirror run, and the test shards of a narrowed pull request, which have no
+counterpart on `main` and so no median.
+
 ### Local validation in dispatched passes
 
 Jig's `gates.dispatch_fast` setting selects the
@@ -607,10 +651,11 @@ reported. The website's tests join only where `website/` has its dependencies
 installed. These tests run through the suite's runner with bounded parallelism
 (up to four workers on POSIX, one on Windows, never more than the selected
 files), holding a share of the shared `heavy` lock sized to those workers
-(`LOCK_RUN_COST`), and without the session's `JIG_LAUNCH`,
-`JIG_DISPATCHED_FROM`, `JIG_TARGETED_CHECKS` and `DRIVE_PR_*` variables. When
-full suites hold the lock, the targeted run waits for a share, naming the holder; a wait that
-outlasts `LOCK_TIMEOUT` (an hour by default) exits 3, and the gates report
+(`LOCK_RUN_COST`), and without the variables a drive or pass carries
+(`withoutPassEnv` in `lib/test-env.ts`). The pass's command shims stay on
+`PATH`. When full suites hold the lock, the targeted run waits for a share
+and names the holder. A wait that outlasts `LOCK_TIMEOUT` (an hour by
+default) exits 3, and the gates report
 the stage as not passed (exit 2) rather than a failure of the change. The
 gates runner also bounds every command stage at `JIG_COMMAND_TIMEOUT_SEC`
 (30 minutes by default), so with default settings that shorter deadline stops
@@ -666,15 +711,20 @@ has to: it removes `drive.max_total_rounds` and
 from the `push` list of `gates.yml` and from `PR_TRIGGERS` in
 `scripts/gates-workflow-contract.ts` (the contract tests follow that
 constant). Retiring the branch also removes the `pull_requests.base_rules`
-route that sends the programme's items to it.
+route that sends the programme's items to it. The hosted hub's merge kept
+`gates.single_file_test_cap: warn` on main, because ten of its test files take
+longer than the cap; it goes with their split
+([#4427](https://github.com/jig-harness/jig/issues/4427)).
 
 ### Known failures on the nightly run
 
 The nightly run holds its tests against a *known-failure baseline*
 ([GLOSSARY.md](GLOSSARY.md)), `.config/nightly-baseline.yaml`: the tests that
 fail on macOS or Windows today, grouped by platform, each group with the
-reason and the issue that owns the fix. Each test step of the nightly names
-the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
+reason and the issue that owns the fix. The nightly's gate-set, drive-pr
+suite, procedures suite and website test steps name the file in
+`JIG_NIGHTLY_BASELINE` (the PowerShell smoke step and the report job's own
+reporter tests run without it), and `bun run test`
 ([`scripts/test.ts`](scripts/test.ts), with
 [`scripts/nightly/`](scripts/nightly/)) then:
 
@@ -682,14 +732,15 @@ the file in `JIG_NIGHTLY_BASELINE`, and `bun run test`
   fails one with any failure the baseline does not record, naming it;
 - keeps a step red when its failures cannot all be tied to named tests in
   the test report, such as a test file that failed to load;
-- reports a recorded test that passed as stale, in a warning and in the job
-  summary, without failing the step.
+- reports stale baseline entries for the step's platform, and unconfirmed
+  ones to verify, in a warning and in the job summary, without failing the
+  step.
 
 The run's last job reads how every job ended and keeps one tracking issue:
 a failing run on `main` opens it, or comments on it, with the run link, each
-job that failed and how, the new failures and the stale entries; the next
-passing run comments with its link and closes it. A run dispatched on
-another branch leaves the issue alone.
+job that failed and how, the new failures, and the stale and unconfirmed
+entries; the next passing run comments with its link and closes it. A run
+dispatched on another branch leaves the issue alone.
 
 The baseline only shrinks. Remove an entry once its test passes, or when the
 nightly reports it stale; add one only for a test that already fails on
@@ -705,9 +756,29 @@ excuses hook failures in that scope whose message contains the recorded text.
 (`scripts/check-nightly-baseline.ts`): the name must be a test's chain of
 `describe`, `test` or `it` titles as the test file or a file it imports
 declares them. The gate reads the source without running it, so a computed
-title or a shared helper nothing calls can keep an entry; the nightly reports
-such an entry as stale once the report is complete, includes results for that
-file, has no failed hook in that file, and no longer names the entry.
+title or a shared helper nothing calls can keep an entry.
+
+With a readable report, a named test entry is stale if the test passed and
+no result for it failed. A test absent from the report is stale if the report
+is complete and includes results for the entry's file with no failed hook in
+that file. A report is treated as complete if the step exited successfully,
+or if it exited with Bun's test-failure status and the closing summary
+agrees with the report on a nonzero failure count and shows no errors
+outside tests.
+
+A hook entry is judged only if the report is complete, a named test that
+was not skipped ran in the entry's scope (in its block, read from the
+report's suites rather than from the joined name, or in a block nested in
+it; for a top-level hook, anywhere in its file), every failed hook in that
+file is one the baseline records, and no failed hook in that exact scope
+has a message containing the entry's recorded failure text. An entry whose
+scope more than one chain of blocks in the report could spell, such as a
+block titled `outer > inner` beside `inner` nested in `outer`, is not
+judged. The entry is then stale if no hook in its exact scope failed. If
+another hook there failed, it is unconfirmed: bun skips the later `afterAll`
+hooks of a block once one throws, and its report does not name a skipped
+hook, so the recorded hook may not have run. Do not remove an unconfirmed
+entry until you have verified that its hook ran without failing.
 
 ### Where Jig's gates fall short
 
@@ -780,8 +851,8 @@ the source-size counter active at zero so that any excess line fails.
 formats its staged files and re-stages them, regenerates the
 [Jig Protocol](GLOSSARY.md)'s chapters and stages them when a staged file is
 among their sources, and a push runs
-`bun scripts/gates.ts --fast` (format, lint, types and the repository checks,
-in seconds). Install them once per clone with
+`bun scripts/gates.ts --fast` (format, lint of the changed files, types and
+the repository checks, in seconds). Install them once per clone with
 `mise install && lefthook install`; every worktree of the clone shares them.
 `--no-verify` skips them, for a work-in-progress commit or push or a broken
 hook, never to get past a check you have not read: CI runs every gate again,

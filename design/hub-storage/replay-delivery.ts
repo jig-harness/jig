@@ -46,6 +46,14 @@ export interface Arrival {
   caller: string;
   message: Message;
 }
+
+/** A check the hub requires of a merge, bound to the source that runs it. */
+export interface RequiredCheck {
+  sourceInstanceId: string;
+  provider: string;
+  checkName: string;
+}
+
 export interface Ledger {
   work: { workId: string; kind: string }[];
   attempts: {
@@ -66,8 +74,8 @@ export interface Ledger {
     atMs: number;
   }[];
   verifiedCharges: (ChargeKey & { workId: string })[];
-  /** Checks the hub itself requires of a merge. */
-  requiredChecks: string[];
+  /** Checks the hub itself requires of a merge, each bound to its source. */
+  requiredChecks: RequiredCheck[];
   /** Verdicts the hub published and settled for an acceptance duty. */
   verdicts: {
     workId: string;
@@ -84,6 +92,8 @@ export interface Hub {
   disputed: Set<string>;
   /** Observation identities (source, event, revision) whose content differs. */
   disputedKeys: Set<string>;
+  /** Every arrival label that wrote each observation identity. */
+  labels: Map<string, Set<string>>;
   apply(arrival: Arrival): void;
 }
 
@@ -150,6 +160,7 @@ export function openHub(
     refused: new Set(),
     disputed: new Set(),
     disputedKeys: new Set(),
+    labels: new Map(),
     apply: (arrival) => apply(hub, attributed, arrival),
   };
   return hub;
@@ -323,6 +334,10 @@ function observer(hub: Hub, label: string): Observe {
   );
   return (row) => {
     const details = canonical(row.details);
+    const key = disputeKey(row.p, row.source, row.event, row.revision);
+    const labels = hub.labels.get(key) ?? new Set<string>();
+    labels.add(label);
+    hub.labels.set(key, labels);
     const values = { ...UNSET, ...row, details };
     insert.run(
       Object.fromEntries(
@@ -335,12 +350,11 @@ function observer(hub: Hub, label: string): Observe {
     const stored = kept.get(row.p, row.source, row.event, row.revision) as {
       details: string;
     };
-    if (stored.details !== details) {
-      hub.disputed.add(`${label} ${row.event}`);
-      hub.disputedKeys.add(
-        disputeKey(row.p, row.source, row.event, row.revision),
-      );
-    }
+    // A disputed identity names every arrival that wrote it, so the
+    // dispute is the same whatever order the arrivals came in.
+    if (stored.details !== details) hub.disputedKeys.add(key);
+    if (hub.disputedKeys.has(key))
+      for (const one of labels) hub.disputed.add(`${one} ${row.event}`);
   };
 }
 

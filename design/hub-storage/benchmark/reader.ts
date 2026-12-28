@@ -13,7 +13,7 @@ import {
 } from "./layouts.ts";
 import type { JournalEvent, PageEvent } from "./oracle.ts";
 import { checkReply } from "./reply.ts";
-import { currentGrant, publish } from "./snapshot.ts";
+import { currentGrant, publish, snapshotTime } from "./snapshot.ts";
 import type { Store } from "./store.ts";
 import {
   clock,
@@ -174,7 +174,9 @@ class Reader {
     const st = this.state(viewer);
     const view = viewOf(viewer, tick);
     const t0 = clock();
-    const published = publish(this.store, viewer, view, tick);
+    const published = publish(this.store, viewer, view, tick, () =>
+      snapshotTime(this.config.start + tick * 1000),
+    );
     if (!published) return;
     const waited = this.store.beginMs;
     const { snapshot, position } = published;

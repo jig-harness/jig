@@ -67,14 +67,19 @@ function ask(
   key: string = verb,
 ) {
   const [row] = hub.rows(
-    `SELECT evidence_rev AS rev FROM work_order WHERE work_id='${workId}'`,
+    `SELECT evidence_rev AS rev, (SELECT max(attempt_no) FROM attempt
+       WHERE work_id='${workId}') AS attempt
+     FROM work_order WHERE work_id='${workId}'`,
   );
   return hub.viewer.ask(token, `/feed/requests/${verb}`, `work.${verb}`, {
     workId,
     idempotencyKey: key,
     ...(verb === "stop"
       ? { scope: "drive", reason: "A person stopped it" }
-      : { expectedEvidenceRevision: Number(row?.rev) }),
+      : {
+          attempt: Number(row?.attempt),
+          expectedEvidenceRevision: Number(row?.rev),
+        }),
   });
 }
 

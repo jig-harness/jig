@@ -37,52 +37,57 @@ Ask these of every `content` commit. One yes is enough to look closer.
 
 ## Where hand-written facts live
 
-- **Home page** (`website/src/pages/index.astro`): the limits list (what Jig
-  never does, each with its source), the line on modules under the hero,
-  the ladder paragraph, the day-one paragraph, the profile-graduation line,
-  and the dispatch dashboard's band (what the page answers, and what it never
-  does). The dashboard's shots (`website/public/shots/`) are taken from its
-  fixtures: a commit that changes the dashboard's page or its `loud` fixture
-  owes `bun run dashboard-shots` in `website/`.
-  The recorded run (`website/src/data/walkthrough.yaml`) is copied by hand
-  from one pull request and the dispatcher's records, and its parser checks
-  station names, actors, required fields, valid dates and times,
-  pull-request links and event ordering.
-- **Factory** (`website/src/components/CrossSection.astro`,
-  `website/src/components/factory/*.astro`): the figure captions, the "at
-  every stage" band, which stations are for user-interface work only, where
-  follow-ups enter, stage and station counts, the tracker adapters available
-  today, the configuration layer count, links to roadmap items.
+- **Home page** (`website/src/pages/index.astro`,
+  `website/src/components/StepScene.astro`): the texts of the opening scene's
+  steps, where each way to run Jig links to, the dashboard's section and the
+  audit's paragraph. The headline, what Jig is and the ways to run it follow
+  README.md.
+- **The hub's status** (`website/src/components/HubStatus.astro`): the
+  sentence on how far the hub is, typed by hand; its version is read from the
+  repository. When the hub has a public release, this sentence and the same
+  one in README.md, FACTORY.md and FEATURES.md change together.
+- **Addresses** (`website/scripts/addresses.txt`): every address the site
+  answers, checked on each build. A new page adds its line. A page that moves
+  keeps its old address answering.
+- **How it works** (`website/src/pages/factory/*.astro`,
+  `website/src/components/factory/*.astro`,
+  `website/src/components/architecture/*.astro`, `website/src/lib/changes.ts`,
+  `website/src/lib/steps.ts`, `website/src/lib/architecture.ts`): the texts of
+  the figures: what a mark on a lane means, the steps of a hub's day, what
+  each part may do and the evidence each statement rests on. FACTORY.md in
+  full is at `/docs/how-it-works/`.
 - **Factory data** (`website/src/lib/data/factory.ts`): the scaffolding job
   ids, which design stage each design skill runs, the stations not built yet
   with the roadmap item each waits on, the actors a station's "run by" cell
   is read as.
 - **Views** (`website/src/lib/view.ts`, `skills-view.ts`, `map.ts`): notes
   per scaffolding job and per module, which skills run at every stage, the
-  number words (they stop at twelve), the review-arbiter special case.
-- **What you get** (`website/src/pages/features.astro`): nothing typed by
+  review-arbiter special case.
+- **What Jig includes** (`website/src/pages/features.astro`): nothing typed by
   hand; the page is FEATURES.md, and its tests fail when a feature names a
   skill, module or roadmap item that no longer exists, or when a skill the
   plugin ships is named by no feature. The document itself goes stale when a
   skill, a store or an adapter is added, or when a roadmap item it names as
   not built is finished: then the feature's text and its "On the roadmap"
   field are what to edit (SKILL.md § Phase 3).
-- **Principles** (`website/src/pages/principles/index.astro`): where each
-  principle is said to be visible on the site, by number, with the link.
-- **Adoption** (`website/src/pages/adopt/*.astro`): the kickoff phase count,
-  the step count, which step carries the audit command.
-- **Skills and plugin** (`website/src/pages/skills/**`,
-  `website/src/pages/adopt/index.astro`, `website/src/pages/adopt/plugin.astro`):
-  the agent count, the station notes for skills outside the line, and
-  getting started's sections, read from the plugin README's headings named in
-  `website/src/lib/plugin-guide.ts` (Set up from an agent session,
-  Requirements, Install the plugin, Use a skill, Configure a repository) plus
-  a hand-written last station; the plugin page renders the README's other
-  sections.
+- **Adopt** (`website/src/pages/adopt/index.astro`,
+  `website/src/components/adopt/*.astro`): what an audit does at each step,
+  the modules, scores and recommendations of the sample report, and what to do
+  next, typed by hand. The install commands and the agent's prompt are read
+  from the plugin README (`website/src/lib/install.ts`).
+- **Adoption guides** (`website/src/pages/adopt/existing.astro`,
+  `greenfield.astro`): the section headings and the note under the audit step.
+- **Docs** (`website/src/pages/docs.astro`, `website/src/lib/docs-nav.ts`):
+  the line on each guide and reference page, and the documentation's tree. A
+  new page needs its entry in both.
+- **Skills** (`website/src/pages/skills/**`): the station notes for skills
+  outside the line.
 - **Modules** (`website/src/pages/modules/index.astro`,
   `website/src/components/module/*.astro`): the map's explanatory
-  paragraphs, the level taglines, the CI providers the mappings switch shows.
-- **Frame** (`website/src/layouts/Base.astro`, `website/src/lib/site.ts`,
+  paragraphs and the headings of a module's page.
+- **What's new** (`website/src/lib/releases.ts`): how many releases the page
+  shows before the rest move to `/whats-new/earlier/`.
+- **Frame** (`website/src/layouts/Relay.astro`, `website/src/lib/site.ts`,
   `website/src/lib/routes.ts`, `website/src/pages/search.json.ts`): the
   navigation, the footer's claims and licences, the repository address and
   branch, the fixed document-to-route table, anchor renames, the search
@@ -113,16 +118,15 @@ The parsers and what they read:
 
 | Parser | Reads | Relies on |
 |--------|-------|-----------|
-| `modules.ts` | `modules/README.md`, each module README and `mappings.md` | the module table's columns; `**What problem this solves.**`, `## Invariant` with a quote, `## Maturity levels` with Lite, Standard and Strict items, `## Adoption steps`, `## Status`; mapping sections titled by CI provider |
+| `modules.ts` | `modules/README.md`, each module README | the module table's columns; `**What problem this solves.**`, `## Invariant` with a quote, `## Maturity levels` with Lite, Standard and Strict items, `## Adoption steps`, `## Status` |
 | `criteria.ts` | `plugin/skills/audit/criteria/M*.yaml` | the criteria keys, levels and `requires` values |
 | `profiles.ts` | `plugin/skills/audit/profiles.yaml`, `profiles/README.md` | `version: 1`; `## Choosing` table; a section per profile; a line starting "Graduate" |
 | `principles.ts` | `principles/` | `# N — Title`, `**Why.**`, `**Consequences**`, the index table's third column; the index page also shows the README's first paragraph |
 | `skills.ts` | `plugin/README.md` | the `Skill` and `Agent` tables; the paragraph on how skills reach the tracker |
 | `factory.ts` | `FACTORY.md` | its section titles, the jobs, stations and levels tables and their column counts, the paragraphs it finds by their opening words |
-| `readme.ts` | `README.md` | the paragraph under the title, what Jig is, followed by the bold tagline; "Jig as a software factory" with its paragraphs before a list of jobs; "Ways to use" |
-| `walkthrough.ts` | `website/src/data/walkthrough.yaml`, `FACTORY.md`, `plugin/README.md` | station names from the factory line; plugin skill names excluding agents; required text, matching Jig pull-request URLs and numbers, valid UTC dates and minutes, the first event's day, and chronological events and intervals |
+| `readme.ts` | `README.md` | the opening: the bold headline, then directly the paragraph starting "Jig is"; "How a team runs it" with "In your session" and "With a hub", in that order |
 | `features.ts` | `FEATURES.md` | one `##` section per feature, opening with its problem line, a paragraph in double quotes; a list of `**Skills:**`, `**Practice:**` and `**On the roadmap:**` fields after the prose, skills by their link paths, modules by id, roadmap items as "item N"; an unknown field, or a feature without a problem line, prose or a practice, fails the build |
-| `adoption.ts` | `adoption/*.md` | the brownfield sections; the greenfield heading that names the phase count |
+| `adoption.ts` | `adoption/*.md` | the brownfield sections; the greenfield headings that name the phase count, "How to go" and "Why" |
 | `flywheel.ts` | M8's README | "The flywheel", "The two companion cycles", the "Both cycles" paragraph |
 | `config.ts` | `plugin/CONFIGURATION.md` | the "Configuration layers" table |
 | `whats-new.ts` | `CHANGELOG.md`, `ROADMAP.md` | `## [version] - date` headings; roadmap `### N. title` items under `##` groups |

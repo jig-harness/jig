@@ -4,6 +4,7 @@ import type {
   ForgeObservation,
   TrackerObservation,
 } from "@jig/protocol/contract";
+import { type SQL, sql } from "drizzle-orm/sql";
 import { canonicalJson, trackerPartition } from "./records.ts";
 import type {
   FieldPresence,
@@ -27,6 +28,7 @@ export const FACT_COLUMNS = [
   "epic_id",
   "parent_id",
   "assignee",
+  "assignee_id",
   "author",
   "draft",
   "comments",
@@ -49,7 +51,25 @@ export const FACT_COLUMNS = [
 export type FactColumn = (typeof FACT_COLUMNS)[number];
 export type FactColumns = Record<FactColumn, Cell>;
 
-export type ItemFacet = "issue-label" | "pull-label" | "requested-reviewer";
+export const EPIC_SUMMARY_FACET = "epic-work-summary";
+export const EPIC_COMPLETE_FACET = "epic-work-complete";
+export const EPIC_CHILD_FACET = "epic-work-child";
+export const EPIC_RETRY_FACET = "epic-work-retry";
+export const ISSUE_TYPE_FACET = "issue-type";
+export const ISSUE_TYPE_UNREAD_FACET = "issue-type-unread";
+
+export type ItemFacet =
+  | "issue-label"
+  | "issue-parent"
+  | typeof EPIC_CHILD_FACET
+  | typeof EPIC_SUMMARY_FACET
+  | typeof EPIC_COMPLETE_FACET
+  | typeof EPIC_RETRY_FACET
+  | typeof ISSUE_TYPE_FACET
+  | typeof ISSUE_TYPE_UNREAD_FACET
+  | "pull-label"
+  | "requested-reviewer"
+  | "assignee";
 
 interface FactField {
   /** The observation's own field name, which presence is recorded under. */
@@ -142,6 +162,29 @@ function field(
   };
 }
 
+/** A qualified parent displaces the local number. Keep both representations
+ * under one deciding revision, including when a later read clears the parent. */
+function parentFacts(
+  o: TrackerObservation,
+  coverage: SourceCoverage,
+): FactFamily {
+  const { parentIssueId, parentIssueRef, sourceRevision } = o;
+  return {
+    ...field(
+      coverage,
+      "parentIssueId",
+      parentIssueRef === undefined ? parentIssueId : null,
+      "parent_id",
+    ),
+    facet: {
+      name: "issue-parent",
+      values: parentIssueRef
+        ? [`${sourceRevision}:${canonicalJson(parentIssueRef)}`]
+        : [],
+    },
+  };
+}
+
 /** A family is reported when the source supplied any of its fields. */
 function reported(families: readonly FactFamily[]): readonly FactFamily[] {
   return families.filter(({ fields }) =>
@@ -149,7 +192,20 @@ function reported(families: readonly FactFamily[]): readonly FactFamily[] {
   );
 }
 
-export function trackerFacts(
+/** Whether `labels` holds `name`, compared without regard to case. */
+export function holds(labels: readonly unknown[], name: string): boolean {
+  const wanted = name.toLowerCase();
+  return labels.some((label) => String(label).toLowerCase() === wanted);
+}
+
+/** Whether the stored tracker read in `details` states the issue closed: by
+ * its state, its close time or a finished workflow. */
+export const readsClosed = (details: SQL) =>
+  sql`(json_extract(${details},'$.observation.state')='closed'
+    OR json_extract(${details},'$.observation.closedAtMs') IS NOT NULL
+    OR json_extract(${details},'$.observation.workflowState') IN ('done','cancelled'))`;
+
+export function trackerFactFamilies(
   o: TrackerObservation,
   source: FactSource,
 ): readonly FactFamily[] {
@@ -169,8 +225,22 @@ export function trackerFacts(
     field(coverage, "title", o.title, "title"),
     field(coverage, "priority", o.priority, "priority"),
     field(coverage, "epicId", o.epicId, "epic_id"),
-    field(coverage, "parentIssueId", o.parentIssueId, "parent_id"),
+    parentFacts(o, coverage),
     field(coverage, "assignee", o.assignee, "assignee"),
+    field(
+      coverage,
+      "assigneeId",
+      o.assigneeId !== undefined
+        ? o.assigneeId
+        : o.assignee === undefined
+          ? undefined
+          : null,
+      "assignee_id",
+    ),
+    {
+      ...field(coverage, "assignees", o.assignees),
+      facet: { name: "assignee", values: o.assignees ?? [] },
+    },
     {
       ...field(coverage, "issueLabels", o.issueLabels),
       facet: { name: "issue-label", values: o.issueLabels ?? [] },
@@ -267,6 +337,10 @@ export function forgeFacts(
     ),
     field(coverage, "title", o.title, "title"),
     field(coverage, "author", o.author, "author"),
+    {
+      ...field(coverage, "assignees", o.assignees),
+      facet: { name: "assignee", values: o.assignees ?? [] },
+    },
     field(coverage, "isDraft", o.isDraft, "draft"),
     field(coverage, "commentCount", o.commentCount, "comments"),
     {
@@ -301,7 +375,7 @@ export function forgeFacts(
 export function reportedFamilies(input: SourceObservation): readonly string[] {
   switch (input.kind) {
     case "tracker":
-      return trackerFacts(input.observation, input).map((f) => f.family);
+      return trackerFactFamilies(input.observation, input).map((f) => f.family);
     case "forge":
       return forgeFacts(input.observation, input).map((f) => f.family);
     case "ci":

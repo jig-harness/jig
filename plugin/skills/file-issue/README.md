@@ -79,14 +79,22 @@ issue keys already created and the outstanding links.
    whose header documents the schema, and keep only the labels the tracker
    uses. Commit it as `label-taxonomy.yaml` at the root, or anywhere with
    `issue_tracker.taxonomy` pointing at it.
-2. Make sure every label in it exists in the tracker, once and under exactly
-   that name: compare the taxonomy with what the `available-labels` operation of `do-item tracker`
-   (in the `do-item` skill) lists. the `--check-tracker` mode of `validate-labels.ts`
-   checks only the labels of the set it is given, so it finds a missing
-   label when an issue first uses it, not before. A value of an open
-   category cannot be listed in advance: each is created in the tracker at
-   its first use, by a person, when the check first names it, and filing
-   waits for that label to exist.
+2. Make sure every label outside `field_only: true` categories exists in the
+   tracker, once and under exactly that name: compare the taxonomy with what
+   the `available-labels` operation of `do-item tracker` (in the `do-item`
+   skill) lists. Values of a `field_only: true` category live in a tracker
+   field rather than in tracker labels; `available-labels` lists the site's
+   actual tracker labels and does not project field values into the listing,
+   so an existing tracker label with the same spelling (for instance, on
+   another project on the site) is not evidence that the category has a valid
+   mapping. Once local validation passes, `--check-tracker` verifies instead
+   that each field-only category maps to one non-facet tracker field of a
+   supported type. For ordinary labels, the `--check-tracker` mode of
+   `validate-labels.ts` checks only the labels of the set it is given, so it
+   finds a missing label when an issue first uses it, not before. A value of
+   an open non-field-only category cannot be listed in advance: each ordinary
+   tracker label is created in the tracker at its first use, by a person,
+   when the check first names it, and filing waits for that label to exist.
 3. Optionally set `issue_tracker.file_command: /jig:file-issue`, so the
    other skills that file issues (`do-item`, `decide`, `reflect`, …) tell
    the agent to file through this one.
@@ -122,7 +130,7 @@ A taxonomy is a closed vocabulary in families:
   (`area:billing`, `area:search`). A category can be open (any slug
   matching a pattern, for a vocabulary that grows, such as the class of a
   recurring bug; the pattern must match the whole slug, so `[a-z]+`
-  accepts `flaky` and refuses `Foo bar`), can warn above a number of labels or when none is
+  accepts `flaky` and refuses `Foo bar`), can reject above a number of labels or warn when none is
   present, and can require an umbrella label beside its own: a facet never
   appears without the label it refines. Categories and flags can also set
   `requires_one_of: [bug, chore]` to allow either prerequisite. If both keys
@@ -135,11 +143,13 @@ A taxonomy is a closed vocabulary in families:
   category required only once every machine that files has a version that
   reads it.
   A category marked `field_only: true` holds values the tracker keeps in a
-  field it reads as labels but never writes, such as a Jira field behind
-  `issue_tracker.jira.field_labels` that keeps no issue facet (Fix versions
-  read as `fixversion:2.4`): its values are set on that field after
-  filing, never filed as labels, so a field-only category is never
-  recommended or required and no `requires` names it or its labels.
+  field it reads as labels and does not write through labels, such as a Jira
+  field behind `issue_tracker.jira.field_labels` that keeps no issue facet
+  (Fix versions read as `fixversion:2.4`): `field_only` keeps its values out
+  of label writes and does not itself set that field, so values not written
+  through another filing field are set on that field after filing, and a
+  field-only category is never recommended or required and no `requires`
+  names it or its labels.
 
 ### The lint
 
@@ -185,14 +195,17 @@ it requires. Given the issue's own tracker type (`--native-type`, or the
 `nativeType` of the issue JSON it reads), an issue of a type
 `issue_tracker.labels.epic_types` lists is checked as if it carried the epic
 label, which can satisfy either prerequisite rule; a prerequisite naming
-the issue's type or size is met by that facet. It warns, without
-failing, above a category's `max` and when
+the issue's type or size is met by that facet. It rejects above a
+category's `max` and warns, without failing, when
 a recommended category is absent. A label of a field-only category is
 known, not rejected: it warns that the value is set on the tracker field
-after filing, and is left out of the labels to write. `--check-tracker` also rejects a label
-the tracker does not have and a name the tracker has more than one label
-of, matching names exactly, case included, as the tracker scripts do when
-they write. Exit `1` means the taxonomy is missing or fails
+after filing, and is left out of the labels to write. Once local validation
+passes (including any filing placement check), `--check-tracker` also rejects a label the tracker does not have, a name the
+tracker has more than one label of (matching names exactly, case included, as
+the tracker scripts do when they write), and any `field_only: true` category
+(used or not) whose prefix maps to no field, to a field keeping an issue
+facet, or to a field the tracker cannot resolve to one field of a supported
+type. Exit `1` means the taxonomy is missing or fails
 the lint, the tracker could not be read, or, given a type, the label roles
 in `issue_tracker.labels` could not be read; `2` is a usage error. `--json`
 prints `{ valid, labels, fieldOnly, errors, warnings, parsed, missing }`:
@@ -220,13 +233,19 @@ against each flag's written conditions and each category's and label's
 `notes` in the taxonomy.
 
 In both cases, a label of a category the taxonomy does not mark
-`recommended` is added when the issue is the work its notes name and left
-off unrelated issues: `recommended: false` only stops `validate-labels.ts`
-warning when it is absent, and a label such as a delivery program's may
-choose the pull request's base branch. A `field_only: true` category,
-which is never recommended, is selected the same way when its notes name
-the work: its value is never filed as a label, is left out of the labels
-to write, and is a step a person owes on the tracker field after filing
+`recommended` is added when evidence identifies that particular label—from
+its own `notes`, or from the slug matching an open category's `notes`—and
+left off unrelated issues. A category's `notes` alone establish only that
+the family applies, never which member to pick; when the particular label
+is ambiguous (such as which delivery program receives the change), ask the
+user or leave it off. `recommended: false` only stops `validate-labels.ts`
+warning when the category is absent, and a label such as a delivery
+program's may choose the pull request's base branch.
+A `field_only: true` category, which is never recommended, is selected
+the same way when evidence identifies that particular value from its
+label's `notes` (or an open category's slug): its value is never filed as
+a label, is left out of the labels to write, and is a step a person owes
+on the tracker field after filing
 ([the label validator](#the-label-validator)).
 
 An issue filed from a diff, or from paths the person filing named, also

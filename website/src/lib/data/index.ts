@@ -10,15 +10,12 @@ import { firstParagraph } from "../source.ts";
 import { parseBrownfield, parseGreenfield } from "./adoption.ts";
 import { reportOf, runCodeStats } from "./code-stats.ts";
 import { type Criterion, parseCriteria } from "./criteria.ts";
-import { parseLayers, parseTrackerInterface } from "./config.ts";
 import { type Actor, parseFactory } from "./factory.ts";
 import { parseFeatures } from "./features.ts";
-import { parseFlywheel } from "./flywheel.ts";
 import {
   clip,
   type ModuleDoc,
   type ModuleMeta,
-  parseMappings,
   parseModule,
   parseModuleIndex,
   plain,
@@ -31,7 +28,6 @@ import {
 import { parseProfiles } from "./profiles.ts";
 import { parseReadme } from "./readme.ts";
 import { parseSkills } from "./skills.ts";
-import { parseWalkthrough } from "./walkthrough.ts";
 import {
   parseChangelog,
   parseRoadmap,
@@ -79,10 +75,6 @@ export function moduleMeta(id: string): ModuleMeta {
   const meta = modules().find((m) => m.id === id);
   if (!meta) throw new Error(`no module ${id}`);
   return meta;
-}
-
-export function mappingsOf(id: string) {
-  return parseMappings(read(`${moduleMeta(id).dir}/mappings.md`));
 }
 
 const CRITERIA_DIR = "plugin/skills/audit/criteria";
@@ -184,30 +176,7 @@ export function roadmapHref(ref: string): string {
   return `/whats-new/#${anchor}`;
 }
 
-export const flywheel = once(() =>
-  parseFlywheel(read("modules/M8-learning-loop/README.md")),
-);
-
-export const layers = once(() => parseLayers(read("plugin/CONFIGURATION.md")));
-
-export const trackerInterface = once(() =>
-  parseTrackerInterface(read("plugin/README.md")),
-);
-
 export const readme = once(() => parseReadme(read("README.md")));
-
-/** The recorded run the home page walks through, checked against the line's stations. */
-export const walkthrough = once(() =>
-  parseWalkthrough(
-    read("website/src/data/walkthrough.yaml"),
-    factory().line.map((s) => s.name),
-    new Set(
-      skills()
-        .filter((s) => !s.agent)
-        .map((s) => s.name),
-    ),
-  ),
-);
 
 /**
  * Jig's own code statistics, counted by the code-stats skill from the

@@ -138,14 +138,17 @@ export async function sweepProvisional(pr: string): Promise<number | null> {
   const standing = standingProvisional(state.decisions ?? []);
   if (standing.length === 0) return null;
   let failed = 0;
-  for (const [d, by] of await readReversals(pr, standing)) {
-    if (by === null) continue;
-    if (by === undefined) {
+  for (const [d, read] of await readReversals(pr, standing)) {
+    if (!read.ok) {
       console.error(
-        `provisional: could not read the comments on ${d.key}, so whether a person reversed its provisional decision is unknown.`,
+        `provisional: could not read the comments on ${d.key} (${read.failure.reason}), so whether a person reversed its provisional decision is unknown.`,
       );
       failed += 1;
-    } else if (await reverse(pr, d, by)) {
+      continue;
+    }
+    const by = read.value;
+    if (by === null) continue;
+    if (await reverse(pr, d, by)) {
       console.error(
         `provisional: ${by.author} reversed the provisional decision on ${d.key} (${by.url}); parked under ${REVERSAL_CLASS} for them.`,
       );

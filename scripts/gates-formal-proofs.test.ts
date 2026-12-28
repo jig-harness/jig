@@ -266,10 +266,11 @@ function proofEntries(
   );
 }
 
-test("the formal-proofs area holds every file the job's checks import, and nothing implies it", async () => {
+test("the formal-proofs area holds every file the job's checks import, and only proof obligations imply it", async () => {
   const { resolveAreas, readCatalog } = await import("./change-areas.ts");
   const areas = await catalogAreas();
-  expect(areas["formal-proofs"]?.impliedBy).toEqual([]);
+  // A change that may retire a test runs the compiled check with Lean.
+  expect(areas["formal-proofs"]?.impliedBy).toEqual(["proof-obligations"]);
   for (const [id, area] of Object.entries(areas))
     expect(area.impliedBy, id).not.toContain("formal-proofs");
   const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
@@ -323,4 +324,18 @@ test("a change only the formal area's own tests read leaves the formal proof job
   expect(
     planChange(["formal/JigFormal.lean"], doc, tree.files(), tree.read).areas,
   ).toContain("formal-proofs");
+});
+
+test("a test-only change that may retire a test selects the formal proof job", () => {
+  const doc = validDocument(root);
+  const tree = workingTree(root);
+  for (const file of [
+    "scripts/validation-plan.test.ts",
+    "design/example_spec.mjs",
+    "formal/lakefile.toml",
+  ]) {
+    const plan = planChange([file], doc, tree.files(), tree.read);
+    expect(plan.areas, file).toContain("proof-obligations");
+    expect(plan.areas, file).toContain("formal-proofs");
+  }
 });

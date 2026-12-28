@@ -26,6 +26,7 @@ export interface Report {
     | "REFUSED_COMMIT_PREFIX"
     | "TRIAGE_CHECK_FAILED"
     | "PR_NOT_OPEN"
+    | "PUSH_HELD"
     | "PUSH_FAILED"
     | "CI_HOLD_WAIT"
     | "CI_HOLD_FAILED"
@@ -40,6 +41,13 @@ export interface Report {
   pushed: boolean;
   /** Outcome of ensuring the CI hold before the push. */
   ciHoldOutcome?: string;
+  /**
+   * Whether a landed unheld CI repair push (`required-check-failed`) was
+   * durably recorded in the drive state's `ciActions`. Present only when an
+   * unheld repair push landed: `true` once recorded (immediately or atomically
+   * with `stamp-held`), `false` if the round exited with the record still missing.
+   */
+  ciRepairRecorded?: boolean;
   stamped: boolean;
   headSynced: boolean;
   items: ItemResult[];
@@ -53,6 +61,11 @@ export function emit(report: Report, asJson: boolean): void {
     return;
   }
   process.stdout.write(`${report.state}: ${report.reason}\n`);
+  if (report.ciRepairRecorded === false) {
+    process.stdout.write(
+      "  ciRepairRecorded: false (unheld CI repair event was not recorded in the drive state)\n",
+    );
+  }
   for (const i of report.items) {
     process.stdout.write(
       `  ${i.action === "refused" ? `refused(${i.code})` : i.action} ${i.kind} ${i.key}\n`,

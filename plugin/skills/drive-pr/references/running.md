@@ -66,17 +66,23 @@ deadline (`DRIVE_PR_PASS_TIMEOUT`, `--pass-timeout`, 90 minutes by default)
 is what ends one that runs on, so do not switch the deadline off (`0`) for a
 Codex drive.
 
-**The pass model.** A Claude Code pass (`claude …`) runs on the model the
-driver decides: `--pass-model <model>` for this run, else the pass command's
-own `--model`, else `drive.pass_model`, else `sonnet` (Claude Code's alias
-for the latest Sonnet), added after `claude`. A model id, an alias or a
-complexity tier (`simple`, `standard`, `complex`, with `execution` and
-`strategic` read as `standard` and `complex`, resolved through
-`routing.models.claude-code`). The driver log's `pass model:` line names it
-and where it came from (an own `--model` the configuration resolves to is
-named as that setting's; one that names no model is reported as none), the
-`drives.ts` row names it, and every re-arm or takeover command the driver
-prints carries it. A Codex pass (`codex …`) runs on its own `-m`, else the
+**The pass model.** For Claude Code, `--pass-model <model>` overrides the
+choice for one drive. Otherwise the pass command's own `--model` wins
+and keeps its spelling. If the command leaves the choice open, the driver
+adds `drive.pass_model`, the rearm stage's standard cell where configured,
+or the `sonnet` alias, in that order. A tier (`simple`, `standard`,
+`complex`, with `execution` and `strategic` read as `standard` and
+`complex`) resolves through `routing.models.claude-code`. A compatible subscription Claude Code client receives the catalog model
+ID for Jig's own defaults, while an alias-only launcher keeps the alias.
+A model ID pinned in the command passes as written, and a provider
+account's pin or custom endpoint keeps its spelling. The driver log's `pass model:` line names the
+argument and its source. If the command spells the model the same way as
+the configuration, the log credits that setting. The `drives.ts` row names
+the argument. A re-arm or takeover command the driver prints for its own
+pass carries the model the drive was given (the pass command's own,
+`--pass-model`, or both) and none the driver added. It carries
+`--routing-stage` so the drive uses the same routing row even in a shell with
+another stage set. A Codex pass (`codex …`) runs on its own `-m`, else the
 standard tier of `routing.models.codex` (by default `terra`), added after
 `exec` as the model the family names (`gpt-6.1-terra`); `drive.pass_model`
 is Claude Code's and is not read for it. An OpenCode pass uses its own
@@ -259,9 +265,11 @@ is idempotent in the only way that matters.
 shows its passes there while it runs. The tab closes once the drive ends
 with nothing for a person (the successful or retryable stops in the
 [drive exits chapter](../../../protocol/drive-exits.md)), and arming the pull request again
-closes an earlier tab that is idle, so a finished drive is read from what
-follows, as one armed in the background is. One armed in the background
-outlives the session that spawned it, so its console is not where you look:
+closes an earlier tab that is idle. A pickup's detached drive outlives the
+pickup session and writes its console output to `drive-arm-<PR>.out` in the
+clone's state directory. The running drive cuts that file in place past 10
+megabytes, keeping its start and its latest 4 megabytes. These handles work
+for either launch:
 
 - **Driver log** — every line the driver prints is also appended to
   `<state dir>/drive-pr-<PR>.log`, in the clone's directory, each line
@@ -272,10 +280,9 @@ outlives the session that spawned it, so its console is not where you look:
   holding the drive's locks moves it, and a single write larger than the
   bound keeps only its last 10 megabytes. The driver's
   narrative only: round decisions, refusals, mark-Ready outcomes, the terminal
-  state. The pass streams to whatever spawned the drive and is deliberately
-  not captured — routing it through a pipe would change `run()`'s close
-  semantics, and a detached descendant of the pass holding the pipe open
-  would wedge the round.
+  state. Pass output streams to the tab or the launch output file where
+  either exists. Routing pass output through a pipe would change
+  `run()`'s close semantics if a descendant held the pipe open.
 - **Fleet listing** — `bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drives` lists
   every drive lock in this clone's state universe with repository, owner, liveness (by
   exactly the rule recovery uses — `lib/claim.ts`), worktree, start time,
@@ -464,9 +471,9 @@ outlives the session that spawned it, so its console is not where you look:
   (`lib/status/exit-classes.ts`, which the dispatcher's classifier reads
   too): `converged` on `CONVERGED` only while the head is the verified
   head, `parked` for a park, a person's stop, a stop only a person settles
-  and a stop the dispatcher re-drives (where it would read `stale`),
-  `driving` for one it re-arms or a second driver refused, nothing for
-  `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
+  and a stop the dispatcher re-drives or re-arms (where it would read
+  `stale`), `driving` only for a running drive or a second driver refused,
+  nothing for `PR_NOT_OPEN` or `TAKEN_OVER` (the full list:
   [terminal states](terminal-states.md#exit-codes)). A
   `converged` write can start CI on the verified head where workflows run
   on label events, so the drive, still holding the pull request, then
@@ -493,9 +500,10 @@ outlives the session that spawned it, so its console is not where you look:
   only when the labels disagree; a refusal is one `labels:` line on stderr
   and never changes the exit. A pass never writes a state label. Where
   `issue_tracker.states.blocked` is set, the same write moves each item the
-  pull request links (`Closes`/`Refs <KEY>`) to `blocked` on a `parked`
-  stop, with each park's class and reason, and back to the state it left
-  on `driving` (`shared/pickup/blocked-move.ts`), under the same
+  pull request links (`Closes`/`Refs <KEY>`) to `blocked` when the canonical
+  ledger class projects to `parked` (not for the `stale` or `re-armable`
+  label override), with each park's class and reason, and back to the state
+  it left on `driving`, `converged` or `stale` (`shared/pickup/blocked-move.ts`), under the same
   rules; a pass never moves one.
 - **Relocating the state dir** — `$DRIVE_PR_STATE_DIR` relocates the state
   root: the database and one `<clone-key>/` directory per clone (the hash of

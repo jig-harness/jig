@@ -57,10 +57,10 @@ import type { SkipNotice } from "./skip-notice.ts";
  * stranded-check-run bypass and the reviewed-SHA gate both ask, so both call
  * this one helper.
  *
- * `--verify` refuses an ambiguous prefix and `^{commit}` refuses a non-commit,
- * so a non-empty return is always a unique commit in this clone. `''` covers
- * both "no marker" and "an abbreviation this clone cannot resolve" (a shallow
- * clone, an object never fetched, no git at all) — the two are the same thing
+ * Only commits compete for an abbreviated object ID. Ref names and tag
+ * peeling are excluded, so the abbreviation must identify a commit directly.
+ * `''` covers both "no marker" and "an abbreviation this clone cannot resolve"
+ * (a shallow clone, an object never fetched, no git at all) — the two are the same thing
  * to every caller, which must treat `''` as fail-closed rather than as a
  * licence to fall back to a prefix comparison.
  */
@@ -79,19 +79,24 @@ export async function resolveMarkerSha(
     gitCallTimeoutSeconds(),
     cwd,
   );
-  if (listed.code !== 0) return "";
-  const ids = listed.stdout
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const id = ids[0];
-  if (ids.length !== 1 || id === undefined) return "";
-  const kind = await localGit(
-    ["cat-file", "-t", id],
+  if (listed.code !== 0 || listed.bufferExceeded || !listed.stdout.trim())
+    return "";
+  const ids = listed.stdout.trim().split(/\r?\n/);
+  const typed = await localGit(
+    ["--no-replace-objects", "cat-file", "--batch-check=%(objecttype)"],
     gitCallTimeoutSeconds(),
     cwd,
+    `${ids.join("\n")}\n`,
   );
-  return kind.code === 0 && kind.stdout.trim() === "commit" ? id : "";
+  if (typed.code !== 0 || typed.bufferExceeded) return "";
+  const types = typed.stdout.trim().split(/\r?\n/);
+  if (
+    types.length !== ids.length ||
+    types.some((type) => !/^(blob|tree|tag|commit)$/.test(type))
+  )
+    return "";
+  const commits = ids.filter((_, index) => types[index] === "commit");
+  return commits.length === 1 ? (commits[0] ?? "") : "";
 }
 
 /**
@@ -103,12 +108,14 @@ function localGit(
   args: string[],
   timeoutSec: number = gitCallTimeoutSeconds(),
   cwd?: string,
+  stdin?: string,
 ): Promise<RunResult> {
   const anchor = cwd ?? process.env.DRIVE_PR_WORKTREE;
   return git(args, {
     env: gitIdentityEnv(),
     timeoutSec,
     ...(anchor ? { cwd: anchor } : {}),
+    ...(stdin === undefined ? {} : { stdin }),
   });
 }
 

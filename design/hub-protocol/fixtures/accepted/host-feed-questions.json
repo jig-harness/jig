@@ -1,0 +1,10 @@
+{
+  "kind": "host.feed",
+  "v": 1,
+  "id": "hf-questions-01",
+  "payload": {
+    "cursor": null,
+    "questions": true,
+    "waitMs": 30000
+  }
+}

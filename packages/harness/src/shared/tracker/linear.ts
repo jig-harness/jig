@@ -23,6 +23,7 @@ import {
   labelNames,
   labelPage,
   priorityOf,
+  priorityToLinear,
   stateOf,
   assertMutationOk,
 } from "./linear-shapes.ts";
@@ -144,7 +145,7 @@ function parseIssue(v: unknown): lf.WithEstimate<lf.CoreIssue> {
     id: str(n.id, `${where}.id`),
     identifier: str(n.identifier, `${where}.identifier`),
     title: str(n.title, `${where}.title`),
-    description: optStr(n.description, `${where}.description`) ?? "",
+    ...issueRead.issueDescription(n.description, `${where}.description`),
     url: optStr(n.url, `${where}.url`),
     ...(typeof n.updatedAt === "string" ? { updatedAt: n.updatedAt } : {}),
     archivedAt: optTimestamp(n.archivedAt, `${where}.archivedAt`),
@@ -350,8 +351,6 @@ function parseLedgerNode(raw: unknown): LedgerIssue {
   for (const key of ["completedAt", "canceledAt", "parent", "project"])
     if (!(key in n))
       throw new ShapeError(`${where}.${key}: missing from response`);
-  if (typeof n.priority !== "number")
-    throw new ShapeError(`${where}.priority: expected a number`);
   const parent =
     n.parent === null
       ? null
@@ -375,7 +374,7 @@ function parseLedgerNode(raw: unknown): LedgerIssue {
       record(n.state, `${where}.state`).type,
       `${where}.state.type`,
     ),
-    priority: n.priority,
+    priority: priorityOf(n.priority, where),
     parent,
     project,
     labels: labels.names,
@@ -561,7 +560,8 @@ function onlyMatch(
 function plainFields(patch: IssuePatch): Record<string, unknown> {
   const input: Record<string, unknown> = {};
   for (const f of ["title", "description", "priority"] as const)
-    if (patch[f] !== undefined) input[f] = patch[f];
+    if (patch[f] !== undefined)
+      input[f] = f === "priority" ? priorityToLinear(patch[f]) : patch[f];
   return input;
 }
 
@@ -699,12 +699,9 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       async (key, signal) => (await issueIdAndTeam(key, signal)).id,
     ),
 
-    async getIssue(key) {
-      const issue = await issueRead.issueOrNull(
-        transport,
-        issueQuery(estimates.fields),
-        key,
-      );
+    async getIssue(key, signal) {
+      const query = issueQuery(estimates.fields);
+      const issue = await issueRead.issueOrNull(transport, query, key, signal);
       if (issue === null) return null;
       const children = record(issue.children, `issue ${key}.children`);
       if (!complete(children)) {
@@ -716,6 +713,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
           { id: key },
           (d) => record(d.issue, `issue ${key}`).children,
           `children of ${key}`,
+          signal,
         );
         return parseIssue({
           ...issue,
@@ -728,18 +726,8 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       return parseIssue(issue);
     },
 
-    async archiveStatus(key, signal) {
-      const issue = await issueRead.issueOrNull(
-        transport,
-        issueRead.ARCHIVE_STATUS_QUERY,
-        key,
-        signal,
-      );
-      if (issue === null) return null;
-      return {
-        archivedAt: optTimestamp(issue.archivedAt, `issue ${key}.archivedAt`),
-      };
-    },
+    archiveStatus: (key, signal) =>
+      issueRead.archiveStatus(transport, key, signal),
 
     async listComments(key, signal) {
       const nodes = await pageAll(
@@ -1070,9 +1058,9 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       poolIssue: (key, signal) => tracker.poolIssue(key, signal),
     }),
 
-    async createIssue(issue) {
+    async createIssue({ priority, ...issue }) {
       requireTitle(issue.title);
-      checkPriority(issue.priority);
+      checkPriority(priority);
       const input: Record<string, unknown> = {
         teamId: await teamId(),
         title: issue.title,
@@ -1080,7 +1068,7 @@ export function linearTracker(opts: LinearTrackerOptions): Tracker {
       };
       const ids = await labelIds(issue.labels);
       if (ids.size > 0) input.labelIds = [...new Set(ids.values())];
-      if (issue.priority !== undefined) input.priority = issue.priority;
+      if (priority !== undefined) input.priority = priorityToLinear(priority);
       Object.assign(input, await estimates.input(issue.size));
       if (issue.parent !== undefined)
         input.parentId = (await issueIdAndTeam(issue.parent)).id;

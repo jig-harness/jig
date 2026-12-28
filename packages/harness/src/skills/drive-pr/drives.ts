@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 import { DRIVER_COMMAND, driveScript } from "./lib/scripts.ts";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { settleIdleStop } from "./lib/idle-stop.ts";
+import { retainedStopMessage, settleIdleStop } from "./lib/idle-stop.ts";
+import { stopLocalLoop } from "./lib/local/stop.ts";
 import { gatherDoctorInput } from "./lib/doctor-input.ts";
 import {
   prepareOperatorStop,
@@ -81,6 +82,10 @@ import {
  *                            unreadable tables and unbindable locks are refused. With
  *                            --expect-started ISO, only the claim acquired
  *                            then is stopped; another holder exits 3.
+ *                            A level-1 loop (`drive-local.ts`) holds a lease
+ *                            and no lock: it gets the same addressed stop,
+ *                            finishes its round and is never forced
+ *                            (`lib/local/stop.ts`).
  *
  * Exit codes:
  *   0  listed / banner printed / positively nothing to report / --doctor's
@@ -161,22 +166,10 @@ import {
 const PR_LOCK = /^pr-drive-(\d+)$/;
 const WORKTREE_LOCK = /^pr-drive-worktree-([0-9a-f]+)$/;
 /**
- * What a real driver's command line looks like in the process table —
- * `drive.ts` as its own path token. Deliberately does NOT match `drives.ts`,
- * so this listing can never mistake itself (or a sibling listing) for a
- * driver.
- *
- * Defence in depth only: argv can prove "a drive.ts process", never "the
- * process that wrote THIS claim" — a pid recycled onto a different live driver
- * passes it. The authoritative identity check is the claim binding in `stop()`:
- * the pid's start time must not postdate the claim's acquisition timestamp.
- */
-
-/**
  * Slack for the claim binding's start-time comparison. POSIX creation times
  * have whole-second precision, so the sampled time can differ slightly — without slack
  * a legitimate owner could be refused. A genuinely recycled pid inside
- * this window would additionally have to pass DRIVER_CMD, and the old
+ * this window would additionally have to pass DRIVER_COMMAND, and the old
  * driver would have to have died within seconds of acquiring.
  */
 const START_SLACK_MS = 5_000;
@@ -623,22 +616,26 @@ async function here(stateDir: string): Promise<number> {
   return 0;
 }
 
-/** A stopped scan is rechecked by the next drive, rather than signalled. */
-async function retainedStopMessage(row: LockRow): Promise<string | null> {
-  if (row.state !== "stale" || row.pendingPass === undefined) return null;
-  const pending = await recheckPendingPass(row);
-  return pending?.fault === null
-    ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
-    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
-}
-
-async function stop(
+async function stopDrive(
   stateDir: string,
   pr: string,
   expectStarted: string,
   reason: string,
 ): Promise<number> {
   const row = readLock(stateDir, "pr", pr);
+  const local =
+    row.state === "live"
+      ? null
+      : await stopLocalLoop(stateDir, pr, expectStarted, reason);
+  return local ?? stop(row, expectStarted, reason);
+}
+
+async function stop(
+  row: LockRow,
+  expectStarted: string,
+  reason: string,
+): Promise<number> {
+  const { key: pr, stateDir } = row;
   const retained = await retainedStopMessage(row);
   if (retained !== null) {
     console.log(retained);
@@ -950,7 +947,7 @@ export async function forceStopDriver(
   return 0;
 }
 
-export async function main(argv: string[]): Promise<number> {
+async function main(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
   let stopPr = "";
@@ -1016,7 +1013,7 @@ export async function main(argv: string[]): Promise<number> {
     return stateDir === null ? 0 : here(stateDir);
   }
   if (stopPr !== "")
-    return stop(await resolveStateDir(), stopPr, expectStarted, reason);
+    return stopDrive(await resolveStateDir(), stopPr, expectStarted, reason);
 
   // Read-only listing, same reasoning as --here above: this must not mint a
   // clone identity merely to enumerate it.
@@ -1077,6 +1074,8 @@ async function doctorRows(
   }
   return [...lockRows, ...listStateOnlyRows(stateDir, lockRows)];
 }
+
+export const runDrives = main;
 
 // Gated, so a helper such as `gatherWorktreeLeftovers` can be imported
 // without running this CLI against the importer's `process.argv`.

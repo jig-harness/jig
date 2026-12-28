@@ -1,44 +1,50 @@
 /**
- * The adoption guides' profile choice: the cards, the plan rail and the
- * reasoning all follow it, and the address keeps it (`?profile=`) so the
- * hand-off link opens on the same plan. A guide opened from such a link
- * says so.
+ * The adoption guides' profile choice. A press shows that profile's plan in
+ * the place of the last one; nothing around it moves and the address stays.
+ * A guide opened from a plan's hand-over link (`?profile=`) opens on that
+ * plan and says so.
  */
-const pills = [...document.querySelectorAll<HTMLElement>("[data-profile-id]")];
-const ids = [...new Set(pills.map((p) => p.dataset.profileId ?? ""))];
+const figure = document.querySelector<HTMLElement>("[data-profiles]");
+const options = [
+  ...(figure?.querySelectorAll<HTMLButtonElement>("[data-profile-id]") ?? []),
+];
+const plans = [
+  ...(figure?.querySelectorAll<HTMLElement>("[data-for-profile]") ?? []),
+];
+figure?.classList.add("live");
+for (const option of options) option.disabled = false;
 
-function choose(index: number, remember: boolean): void {
-  for (const el of document.querySelectorAll<HTMLElement>("[data-profile]"))
-    el.setAttribute(
-      "aria-checked",
-      String(Number(el.dataset.profile) === index),
-    );
-  for (const el of document.querySelectorAll<HTMLElement>("[data-for-profile]"))
-    el.hidden = Number(el.dataset.forProfile) !== index;
-  if (remember) {
-    const url = new URL(location.href);
-    url.searchParams.set("profile", ids[index] ?? "");
-    history.replaceState(null, "", url);
-  }
+function choose(index: number): void {
+  options.forEach((o, i) => {
+    o.setAttribute("aria-checked", String(i === index));
+    o.tabIndex = i === index ? 0 : -1;
+  });
+  for (const [i, plan] of plans.entries())
+    plan.classList.toggle("now", i === index);
 }
 
 const asked = new URLSearchParams(location.search).get("profile");
-const start = asked ? ids.indexOf(asked) : -1;
-if (start >= 0) {
-  choose(start, false);
-  const banner = document.querySelector<HTMLElement>("[data-handed-over]");
-  const name =
-    pills.find((p) => p.dataset.profileId === asked)?.textContent ?? "";
-  if (banner) {
-    const slot = banner.querySelector("[data-profile-name]");
-    if (slot) slot.textContent = name;
-    banner.hidden = false;
-  }
+const start = options.findIndex((o) => o.dataset.profileId === asked);
+choose(Math.max(start, 0));
+const banner = document.querySelector<HTMLElement>("[data-handed-over]");
+if (banner && start >= 0) {
+  const slot = banner.querySelector("[data-profile-name]");
+  if (slot)
+    slot.textContent =
+      options[start]?.querySelector("[data-name]")?.textContent ?? "";
+  banner.hidden = false;
 }
 
-document.addEventListener("click", (event) => {
-  const el = (event.target as Element).closest<HTMLElement>("[data-profile]");
-  if (!el) return;
-  const index = Number(el.dataset.profile);
-  if (!Number.isNaN(index)) choose(index, true);
+options.forEach((option, i) => {
+  option.addEventListener("click", () => choose(i));
+  option.addEventListener("keydown", (event) => {
+    const by = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[
+      event.key
+    ];
+    if (!by) return;
+    event.preventDefault();
+    const next = (i + by + options.length) % options.length;
+    options[next]?.focus({ preventScroll: true });
+    choose(next);
+  });
 });

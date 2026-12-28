@@ -60,6 +60,7 @@ import {
   openE2eWorld,
   runChildHost,
 } from "./hub-linear-e2e-world.ts";
+import { stubRunners } from "./hub-linear-e2e-harness.ts";
 
 function makeTempFiles() {
   const dir = mkdtempSync(join(tmpdir(), "jig-linear-e2e-"));
@@ -111,11 +112,10 @@ describe("Linear publisher settings and credential scoping", () => {
           },
         }),
       );
-      expect(valid.linear?.[ORG_A]?.tokenFile).toBe(files.linearTokenA);
-      expect(valid.linear?.[ORG_A]?.teams[TEAM_A]?.repository).toBe(REPO);
-      expect(valid.linear?.[ORG_B]?.endpoint).toBe(
-        "https://api.linear.app/graphql",
-      );
+      const { linear } = valid;
+      expect(linear?.[ORG_A]?.tokenFile).toBe(files.linearTokenA);
+      expect(linear?.[ORG_A]?.teams[TEAM_A]?.repositories).toEqual([REPO]);
+      expect(linear?.[ORG_B]?.endpoint).toBe("https://api.linear.app/graphql");
 
       // Reusing one token file across two organizations is refused.
       expect(() =>
@@ -662,11 +662,7 @@ describe("Linear end-to-end host lifecycle", () => {
         () => true,
         () => undefined,
       ),
-      {
-        isUsable: () => true,
-        ready: async () => ({}),
-        learn: () => undefined,
-      } as never,
+      stubRunners(),
       new AbortController().signal,
     );
     try {
@@ -825,7 +821,7 @@ describe("Linear end-to-end host lifecycle", () => {
   }, 60_000);
 
   // The settlement reads the issue this often between its comment and its move.
-  test.each([1, 2, 3])(
+  test.each([1, 2, 3, 4])(
     "a person who closes the issue in another state before read %i of the settlement's move keeps that state",
     async (last) => {
       await using world = await openE2eWorld(false);
@@ -858,14 +854,14 @@ describe("Linear end-to-end host lifecycle", () => {
       expectSpawnExit(followup, 0, "followup child");
       expect(world.linear.mutations.commentCreates).toBe(1);
       expect(world.linear.mutations.settleStateUpdates).toBe(0);
-      expect(reads).toBe(3);
+      expect(reads).toBe(4);
       expect(issue.state.name).toBe("Canceled");
     },
     60_000,
   );
 
   test("a SIGKILL at each write (claim state, claim assign, push, PR open, settle comment, settle state) executes every write once", async () => {
-    await using world = await openE2eWorld(true);
+    await using world = await openE2eWorld(true, [60_000, 110_000]);
     const issue = makeLinearIssue("lin-42", {
       identifier: "ENG-42",
       title: "Crash-safe Linear work",
@@ -878,6 +874,7 @@ describe("Linear end-to-end host lifecycle", () => {
     const killed = new Set<string>();
     let activePid: number | undefined;
     const killOnce = async (tag: string) => {
+      world.trace.note(`written: ${tag}`);
       if (killed.has(tag) || activePid === undefined) return;
       killed.add(tag);
       process.kill(activePid, "SIGKILL");
@@ -893,24 +890,23 @@ describe("Linear end-to-end host lifecycle", () => {
     const spawnAndTrack = (input: Record<string, unknown>) =>
       runChildHost(input, {
         approveIn: world.stateDir,
+        trace: world.trace,
         onSpawn: (child) => {
           activePid = child.pid;
         },
       });
 
-    const pickupInput = {
-      mode: "pickup",
+    const common = {
       configFile: world.hostConfigFile,
       hostPackage: HOST_PACKAGE,
+    };
+    const recoverInput = { ...common, mode: "recover" };
+    const pickupInput = {
+      ...common,
+      mode: "pickup",
       patchFile: world.patchFile,
       draftTitle: "Crash-safe Linear work",
       draftBody: "Body.",
-    };
-
-    const recoverInput = {
-      mode: "recover",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
     };
 
     // Kill 1: right after Linear claim state move.
@@ -959,9 +955,8 @@ describe("Linear end-to-end host lifecycle", () => {
     await world.recordMergedPr(pull.number);
     await world.offerFollowup(pull.number);
     const followupInput = {
+      ...common,
       mode: "followup",
-      configFile: world.hostConfigFile,
-      hostPackage: HOST_PACKAGE,
       followupComment: "Settled after crash.",
     };
     const f1 = await spawnAndTrack(followupInput);

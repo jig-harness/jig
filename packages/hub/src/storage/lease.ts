@@ -1,4 +1,6 @@
+import type { GatheredMutation } from "./gathered-decisions.ts";
 import { sql } from "drizzle-orm/sql";
+import { recordAttemptContact } from "./attempt-contact.ts";
 import {
   changed,
   first,
@@ -12,12 +14,10 @@ import {
 } from "./connection.ts";
 import { roundHeld, roundOfAttempt, roundRuns } from "./drive-rounds.ts";
 import { grantContinues } from "./enrollment-records.ts";
-import { followupOfAttempt, issueControls } from "./followup.ts";
-import {
-  pullRepositoryId,
-  recordSourceIneligible,
-  repoHoldLabels,
-} from "./repo-hold-labels.ts";
+import { followupControls, followupOfAttempt } from "./followup.ts";
+import { recordFollowupWait } from "./followup-waits.ts";
+import { giveBackInterruptedTry, LAPSED, writeUnderWay } from "./lapse.ts";
+import { recordSourceIneligible } from "./repo-hold-labels.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type CheckedHost, decidedNow, quarantined } from "./records.ts";
 import {
@@ -67,11 +67,15 @@ type LeaseOutcome =
     }
   | {
       readonly leaseId: string;
+      readonly status: "incarnation-fenced";
+      readonly leaseExpiresAtMs: number;
+    }
+  | {
+      readonly leaseId: string;
       readonly status:
         | "lease-lost"
         | "lease-expired"
         | "grant-stale"
-        | "incarnation-fenced"
         | "attempt-closed"
         | "quarantine-active";
     };
@@ -80,6 +84,8 @@ export interface LeaseRelease extends HeldLease, KeyedRequest {
   readonly hostId: string;
   readonly authorityGeneration: number;
   readonly reason: string;
+  /** When the request limit that ended the attempt lets work go on. */
+  readonly retryAtMs?: number;
   readonly nowMs: number;
 }
 
@@ -138,23 +144,14 @@ function leaseControls(
   const followup = followupOfAttempt(tx, workId, attempt);
   return [
     ...blockingControls(tx, workId, lease.target, nowMs),
-    ...(followup
-      ? issueControls(
-          tx,
-          followup,
-          nowMs,
-          repoHoldLabels(tx, pullRepositoryId(workId)),
-        )
-      : []),
+    ...(followup ? followupControls(tx, workId, followup, nowMs) : []),
   ];
 }
 
 function markLeaseReleased(
   tx: Queries,
-  workId: string,
-  attempt: number,
-  leaseId: string,
-  reason: string,
+  { workId, attempt, leaseId, reason }: LeaseRelease,
+  lease: StoredLease,
   nowMs: number,
 ): void {
   tx.run(
@@ -162,8 +159,70 @@ function markLeaseReleased(
   );
   if (reason === "tracker-rate-limited" || reason === "source-ineligible")
     returnPickupBudget(tx, workId, attempt, reason);
+  if (
+    reason === "runner-budget-exhausted" ||
+    reason === "runner-tool-unavailable"
+  )
+    returnRunnerBudget(tx, workId, attempt, nowMs);
+  // A launch the account had no budget for never ran.
+  if (reason === "runner-budget-exhausted")
+    returnPickupBudget(tx, workId, attempt, reason);
   if (reason === "source-ineligible" && !hasLaunchEffect(tx, workId, attempt))
     recordSourceIneligible(tx, workId, attempt, leaseId, nowMs);
+  if (
+    reason === "host-shutdown" &&
+    workId.startsWith("issue:") &&
+    lease.proposal === null &&
+    !writeUnderWay(tx, workId, attempt)
+  )
+    giveBackInterruptedTry(tx, workId, attempt, nowMs);
+}
+
+/** Renew a lease that an earlier process held, or say why it may not. A lapsed
+ * lease of an earlier process lets other work take the attempt, so it says it
+ * lapsed even though the earlier incarnation is fenced. */
+function predecessorRenewal(
+  leaseId: string,
+  lease: StoredLease,
+  workId: string,
+  expiresAtMs: number,
+  recovering: boolean,
+  nowMs: number,
+): LeaseOutcome | undefined {
+  if (!recovering || (keepsResult(workId) && lease.proposal !== null))
+    return undefined;
+  return expiresAtMs > nowMs
+    ? { leaseId, status: "incarnation-fenced", leaseExpiresAtMs: expiresAtMs }
+    : { leaseId, status: "lease-expired" };
+}
+
+/** Why a lease stops instead of renewing, if it does. */
+function stoppedRenewal(
+  tx: Queries,
+  held: HeldLease,
+  controls: readonly string[],
+  round: ReturnType<typeof roundOfAttempt>,
+): "stop" | "round-over" | undefined {
+  if (controls.includes("stop")) return "stop";
+  return round &&
+    !roundRuns(tx, { workId: held.workId, attempt: held.attempt, round })
+    ? "round-over"
+    : undefined;
+}
+
+/** What a lease that was renewed says about the work. */
+function renewedOutcome(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+  leaseId: string,
+  controls: readonly string[],
+  round: ReturnType<typeof roundOfAttempt>,
+  leaseExpiresAtMs: number,
+): LeaseOutcome {
+  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
+    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
+    : { leaseId, status: "renewed", leaseExpiresAtMs };
 }
 
 /** Extend a lease, or say why it must end. A stop is named before anything that
@@ -182,24 +241,26 @@ function renewed(
   if (lease?.host_id !== input.hostId) return { leaseId, status: "lease-lost" };
   if (lease.terminal !== null) return { leaseId, status: "attempt-closed" };
   const recovering = lease.boot !== input.boot;
-  if (recovering && !(keepsResult(workId) && lease.proposal !== null))
-    return { leaseId, status: "incarnation-fenced" };
+  const expiresAtMs = storedInteger(lease.expires_ms, "lease expiry");
+  const predecessor = predecessorRenewal(
+    leaseId,
+    lease,
+    workId,
+    expiresAtMs,
+    recovering,
+    nowMs,
+  );
+  if (predecessor) return predecessor;
   const controls = leaseControls(tx, held, lease, nowMs);
-  if (controls.includes("stop"))
-    return { leaseId, status: "work-stopped", stopReason: "stop" };
-  const { attempt } = held;
-  const round = roundOfAttempt(tx, workId, attempt);
-  if (round && !roundRuns(tx, { workId, attempt, round }))
-    return { leaseId, status: "work-stopped", stopReason: "round-over" };
+  const round = roundOfAttempt(tx, workId, held.attempt);
+  const stopped = stoppedRenewal(tx, held, controls, round);
+  if (stopped) return { leaseId, status: "work-stopped", stopReason: stopped };
   if (!renewalMatches(tx, input, lease, recovering))
     return { leaseId, status: "grant-stale" };
   if (quarantined(tx, nowMs)) return { leaseId, status: "quarantine-active" };
   // A worker whose lease ran out may still run. A proposal has none any more,
   // and waits for its owner however long this Hub was away.
-  if (
-    storedInteger(lease.expires_ms, "lease expiry") <= nowMs &&
-    (lease.proposal === null || recovering)
-  )
+  if (expiresAtMs <= nowMs && (lease.proposal === null || recovering))
     return { leaseId, status: "lease-expired" };
   const leaseExpiresAtMs = safeInteger(
     nowMs + WORK_LEASE_MS,
@@ -210,9 +271,16 @@ function renewed(
   tx.run(
     sql`UPDATE attempt SET expires_ms=${leaseExpiresAtMs} WHERE p='work' AND lease_id=${leaseId}`,
   );
-  return controls.includes("hold") || (round && roundHeld(tx, workId, nowMs))
-    ? { leaseId, status: "work-stopped", stopReason: "hold", leaseExpiresAtMs }
-    : { leaseId, status: "renewed", leaseExpiresAtMs };
+  recordAttemptContact(tx, workId, held.attempt, nowMs);
+  return renewedOutcome(
+    tx,
+    workId,
+    nowMs,
+    leaseId,
+    controls,
+    round,
+    leaseExpiresAtMs,
+  );
 }
 
 /** Free the attempt's targets, unless an effect of it may still act on one.
@@ -244,6 +312,24 @@ function hasLaunchEffect(
   );
 }
 
+/** A host reporting an account or startup refusal can return the try of its own pickup
+ * once. An unsettled launch still holds its targets until it is reconciled. */
+function returnRunnerBudget(
+  tx: Queries,
+  workId: string,
+  attempt: number,
+  nowMs: number,
+) {
+  tx.run(sql`UPDATE work_order SET remaining=remaining+1,next_due=${nowMs}
+    WHERE p='work' AND work_id=${workId}
+    AND EXISTS (SELECT 1 FROM attempt
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND proposal IS NULL)
+    AND EXISTS (SELECT 1 FROM effect
+      WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
+        AND effect_kind='launch' AND status IN ('running','settled')
+        AND json_extract(target_body,'$.workflow')='pickup')`);
+}
+
 /** How often in a row a pickup may end as `source-ineligible` without costing
  * an attempt. A reason that stays would else offer the issue without end. */
 const FREE_ENDS = 3;
@@ -268,8 +354,6 @@ function returnPickupBudget(
 ) {
   if (
     !workId.startsWith("issue:") ||
-    (reason === "tracker-rate-limited" &&
-      workId.startsWith("issue:github.com:")) ||
     hasLaunchEffect(tx, workId, attempt) ||
     (reason === "source-ineligible" && endsTooOften(tx, workId))
   )
@@ -305,15 +389,25 @@ function checkLease({ leaseId, workId, attempt }: HeldLease) {
   safeInteger(attempt, "leased attempt", 1);
 }
 
-export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
+export function leaseOperations(
+  mutate: RecoveryMutation,
+  now: () => number,
+  /** Renewals that wait for the writer together are one decision. */
+  gathered: GatheredMutation,
+) {
   return {
     /** Extend each lease that may go on. One that may not never affects another. */
     renewLeases(request: LeaseRenewal) {
       request.leases.forEach(checkLease);
-      return mutate("work", ["directory"], (tx) => {
+      return gathered("work", ["directory"], (tx) => {
         const input = decidedNow(request, now);
         const value = input.leases.map((held) => renewed(tx, input, held));
-        const extended = value.some((outcome) => "leaseExpiresAtMs" in outcome);
+        const extended = value.some(
+          (outcome) =>
+            outcome.status === "renewed" ||
+            (outcome.status === "work-stopped" &&
+              outcome.stopReason === "hold"),
+        );
         return { ...(extended ? changed : unchanged), value };
       });
     },
@@ -322,12 +416,18 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
      * held, so a host that lost its process can give the work back. */
     releaseLease(request: LeaseRelease) {
       checkLease(request);
-      const { hostId, leaseId, workId, attempt, reason } = request;
+      const { hostId, leaseId, workId, attempt, reason, retryAtMs } = request;
       const identity = replayIdentity(
         hostId,
         "OP-HOST-06",
         request,
-        { leaseId, workId, attempt, reason },
+        {
+          leaseId,
+          workId,
+          attempt,
+          reason,
+          ...(retryAtMs === undefined ? {} : { retryAtMs }),
+        },
         safeInteger(request.nowMs, "release time"),
       );
       return mutate(
@@ -344,7 +444,25 @@ export function leaseOperations(mutate: RecoveryMutation, now: () => number) {
           const lease = storedLease(tx, request);
           if (lease?.host_id !== hostId) return refuse("not-found");
           if (lease.terminal === null)
-            markLeaseReleased(tx, workId, attempt, leaseId, reason, nowMs);
+            markLeaseReleased(tx, request, lease, nowMs);
+          // Another host waits as well when the lease lapsed before this came.
+          // An attempt that ended otherwise keeps its end and its try.
+          const hasLapsed = lease.terminal === LAPSED;
+          if (
+            (lease.terminal === null || hasLapsed) &&
+            reason === "tracker-rate-limited" &&
+            retryAtMs !== undefined &&
+            followupOfAttempt(tx, workId, attempt)
+          )
+            recordFollowupWait(
+              tx,
+              workId,
+              attempt,
+              retryAtMs,
+              nowMs,
+              hasLapsed,
+            );
+          recordAttemptContact(tx, workId, attempt, nowMs);
           const value: LeaseReleaseReceipt = {
             leaseId,
             releasedAtMs: nowMs,

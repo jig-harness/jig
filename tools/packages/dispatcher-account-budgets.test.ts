@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,22 +21,19 @@ import {
   runHost,
 } from "../../packages/dispatcher/src/host/loop.ts";
 import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
-import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
+import { statusReport } from "../../packages/dispatcher/src/host/status.ts";
+import {
+  makeLoopConfig as makeConfig,
+  makeLoopHarness,
+  type StatusPayload,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "jig-account-budgets-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-type StatusPayload = Parameters<LoopPorts["hub"]["status"]>[0];
-
-function writeHarness(name: string, body: string): HostConfig["harness"] {
-  const program = join(scratch, `${name}.sh`);
-  writeFileSync(program, `#!/bin/sh\n${body}\n`, { mode: 0o700 });
-  return {
-    program,
-    manifestDigest: `sha256:${"a".repeat(64)}`,
-    packageDigest: `sha256:${"b".repeat(64)}`,
-  };
-}
+const writeHarness = (name: string, body: string) =>
+  writeLimitsHarness(scratch, name, body);
 
 function baseRunner(overrides: Partial<Runner>): Runner {
   return {
@@ -49,31 +47,6 @@ function baseRunner(overrides: Partial<Runner>): Runner {
   };
 }
 
-function makeConfig(
-  dir: string,
-  instance: string,
-  harness: HostConfig["harness"],
-  runners: readonly Runner[],
-): HostConfig {
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return {
-    instance,
-    state: dir,
-    harness,
-    repositories: {},
-    registries: {},
-    runners,
-    limit: 2,
-    git: "/usr/bin/git",
-    gh: "/usr/bin/gh",
-    attempts: join(dir, "attempts"),
-    unpublished: join(dir, "unpublished"),
-    publisherFile: join(dir, "publisher.json"),
-    pauseFile: join(dir, "paused"),
-    isPaused: () => false,
-  };
-}
-
 async function waitFor(label: string, check: () => boolean): Promise<void> {
   const deadline = performance.now() + 5_000;
   while (performance.now() < deadline) {
@@ -83,53 +56,80 @@ async function waitFor(label: string, check: () => boolean): Promise<void> {
   throw new Error(`timed out waiting for: ${label}`);
 }
 
-function makeLoopHarness(
-  config: HostConfig,
-  clock: {
-    now(): number;
-    sleep(ms: number, signal?: AbortSignal): Promise<void>;
-  },
-) {
-  const statuses: StatusPayload[] = [];
-  let wakeFeed: (() => void) | undefined;
-  const ports: LoopPorts = {
-    config,
-    clock,
-    log: () => undefined,
-    slots: openSlots(
-      join(config.state, `${config.instance}.slots`),
-      join(config.state, `${config.instance}.slot.json`),
-    ),
-    finish: async () => undefined,
-    takeOver: async () => undefined,
-    hub: {
-      feed: async (_cursor: string | null, signal: AbortSignal) => {
-        await new Promise<void>((resolve) => {
-          if (signal.aborted) {
-            resolve();
-            return;
-          }
-          const done = () => {
-            wakeFeed = undefined;
-            resolve();
-          };
-          wakeFeed = done;
-          signal.addEventListener("abort", done, { once: true });
-        });
-        return { cursor: "c1", events: [] };
-      },
-      status: async (payload: StatusPayload) => {
-        statuses.push(payload);
-      },
-      decline: async () => true,
-    } as unknown as LoopPorts["hub"],
-  };
-  return {
-    ports,
-    statuses,
-    tickFeed: () => wakeFeed?.(),
-  };
-}
+test("remembers a learned limit across restart and sign-in renewal until its reset", () => {
+  const dir = join(scratch, "learned-through-renewal");
+  mkdirSync(dir);
+  const signIn = join(dir, "opencode.key");
+  writeFileSync(signIn, "first");
+  const runner = baseRunner({ kind: "opencode", signIn });
+  const harness = writeHarness("learned-limit", "exit 2");
+  const config = makeConfig(dir, "host", harness, [runner]);
+  let nowMs = 1_766_340_000_000;
+  const untilMs = nowMs + 13 * 86_400_000;
+  const start = () =>
+    openRunners({
+      config,
+      unitSignIn: {},
+      clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+      elapsed: () => nowMs,
+      log: () => undefined,
+      changed: () => undefined,
+    });
+
+  start().learn(runner, {
+    kind: "refused",
+    code: "budget-exhausted",
+    reason: "Window spent",
+    retryAtMs: untilMs,
+  });
+  nowMs = untilMs - 1;
+  const next = start();
+  next.lookAgain();
+  expect(next.skippedRunners()).toEqual([
+    { runner: runner.name, why: "limit", untilMs },
+  ]);
+
+  utimesSync(signIn, 1, 1);
+  expect(next.isUsable(runner)).toBe(false);
+  nowMs = untilMs;
+  next.lookAgain();
+  expect(next.isUsable(runner)).toBe(true);
+  expect(next.skippedRunners()).toEqual([]);
+});
+
+test("a reset time far in the future keeps a runner out for a month at most", () => {
+  const dir = join(scratch, "far-reset");
+  mkdirSync(dir);
+  const signIn = join(dir, "opencode.key");
+  writeFileSync(signIn, "first");
+  const runner = baseRunner({ kind: "opencode", signIn });
+  const nowMs = 1_766_340_000_000;
+  const start = () =>
+    openRunners({
+      config: makeConfig(dir, "host", writeHarness("far-reset", "exit 2"), [
+        runner,
+      ]),
+      unitSignIn: {},
+      clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const skipped = [
+    { runner: runner.name, why: "limit", untilMs: nowMs + 31 * 86_400_000 },
+  ];
+
+  const first = start();
+  first.learn(runner, {
+    kind: "refused",
+    code: "budget-exhausted",
+    reason: "Window spent",
+    retryAtMs: nowMs + 5 * 365 * 86_400_000,
+  });
+  expect(first.skippedRunners()).toMatchObject(skipped);
+  const next = start();
+  next.lookAgain();
+  expect(next.skippedRunners()).toMatchObject(skipped);
+});
 
 test("restarted host reports earlier account reading with its read time and keeps no secrets on disk", async () => {
   const dir = join(scratch, "restart-case");
@@ -162,9 +162,9 @@ test("restarted host reports earlier account reading with its read time and keep
     "restart-read",
     `echo "$2" >> '${callsFile}'
 if [ "$2" = "codex" ]; then
-  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":37,"resetsAtMs":%s},{"name":"weekly","usedPercent":19,"resetsAtMs":%s}]}\\n' '${shortReset}' '${weeklyReset}'
+  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":37,"resetsAtMs":%s,"durationMs":18000000},{"name":"weekly","usedPercent":19,"resetsAtMs":%s}]}\\n' '${shortReset}' '${weeklyReset}'
 else
-  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s}]}\\n' '${weeklyReset}'
+  printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s,"unexpected":"fixture-private-identifier"}]}\\n' '${weeklyReset}'
 fi`,
   );
   const runners: Runner[] = [
@@ -208,6 +208,7 @@ fi`,
     "sk-ant-secret-token-value",
     "person@example.invalid",
     "org_secret_12345",
+    "fixture-private-identifier",
     "secret-codex-profile",
     "secret-claude-profile",
     "Team Claude",
@@ -246,6 +247,7 @@ fi`,
   expect(second.statuses[0]?.accountBudgets).toEqual([
     {
       name: "Codex Main",
+      models: ["gpt-6.2-sol"],
       provider: "openai",
       shared: false,
       readAtMs: originalReadAtMs,
@@ -256,6 +258,7 @@ fi`,
           usedPercent: 37,
           resetsAtMs: shortReset,
           reservePercent: 15,
+          durationMs: 18_000_000,
         },
         {
           name: "weekly",
@@ -267,6 +270,7 @@ fi`,
     },
     {
       name: "Team Claude",
+      models: ["claude-sonnet-4-5"],
       provider: "anthropic",
       shared: true,
       readAtMs: originalReadAtMs,
@@ -375,13 +379,14 @@ printf '%s\\n' "$content"`,
     readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean).length;
   // Shared account read only once; gateway not read.
   expect(count()).toBe(1);
-  expect(loop.statuses.at(-1)?.accountBudgets?.[1]?.windows[0]).toEqual({
+  expect(loop.statuses.at(-1)?.accountBudgets).toHaveLength(2);
+  expect(loop.statuses.at(-1)?.accountBudgets?.[0]?.windows[0]).toEqual({
     name: "short",
     usedPercent: 22,
     resetsAtMs: reset,
     reservePercent: 25,
   });
-  expect(loop.statuses.at(-1)?.accountBudgets?.[2]).toMatchObject({
+  expect(loop.statuses.at(-1)?.accountBudgets?.[1]).toMatchObject({
     name: "Gateway",
     readAtMs: null,
     windows: [],
@@ -690,4 +695,211 @@ test("a budget file that cannot be saved never stops a launch", async () => {
   ).toBeDefined();
   expect(logs).toContain("account-budgets-not-saved");
   expect(runners.accountBudgets()[0]?.windows[0]?.usedPercent).toBe(12);
+});
+
+test("Claude models sharing a full sign-in keep one last reading when usage access expires", async () => {
+  const profile = join(scratch, "full-sign-in");
+  mkdirSync(profile);
+  const credentials = join(profile, ".credentials.json");
+  const start = 1_766_340_000_000;
+  let nowMs = start;
+  const reset = start + 3_600_000;
+  const writeSignIn = (expiresAt: number, refreshToken?: string) =>
+    writeFileSync(
+      credentials,
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: "fixture-access",
+          expiresAt,
+          refreshToken,
+        },
+      }),
+      { mode: 0o600 },
+    );
+  writeSignIn(start + 60_000, "fixture-renewal");
+  const first = baseRunner({
+    name: "Claude A",
+    kind: "claude",
+    model: "claude-sonnet-4-5",
+    quotaSource: profile,
+  });
+  const second = {
+    ...first,
+    name: "Claude B",
+    model: "claude-opus-4-6",
+    account: {
+      name: "Team Claude",
+      provider: "anthropic" as const,
+      shared: false,
+    },
+  };
+  const harness = writeHarness(
+    "full-sign-in",
+    `printf '%s\\n' '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"short","usedPercent":73,"resetsAtMs":${reset}}]}'`,
+  );
+  const config = makeConfig(profile, "usage", harness, [first, second]);
+  const open = () =>
+    openRunners({
+      config,
+      unitSignIn: {},
+      clock: {
+        now: () => nowMs,
+        sleep: () => Promise.resolve(),
+      },
+      log: () => undefined,
+      changed: () => undefined,
+    });
+  const signal = new AbortController().signal;
+  expect(await open().refreshBudgets(signal)).toBe(true);
+  nowMs = reset + 60_000;
+  const expired = open();
+  expect(await expired.ready(second, signal)).toEqual({});
+  expect(expired.accountBudgets()).toMatchObject([
+    {
+      name: "Team Claude",
+      readAtMs: start,
+      noReading: "access-expired",
+      models: ["claude-opus-4-6", "claude-sonnet-4-5"],
+      windows: [{ name: "short", usedPercent: 73, resetsAtMs: reset }],
+    },
+  ]);
+  writeSignIn(start + 60_000);
+  expect(expired.accountBudgets()[0]?.noReading).toBe("sign-in-ended");
+});
+
+test("Antigravity models sharing a sign-in use their own quota groups", async () => {
+  const profile = join(scratch, "agy-profile");
+  mkdirSync(profile);
+  const nowMs = 1_766_340_000_000;
+  const reset = nowMs + 3_600_000;
+  const gemini = baseRunner({
+    name: "Gemini",
+    kind: "antigravity",
+    signIn: profile,
+    model: "gemini-flash",
+  });
+  const claude = {
+    ...gemini,
+    name: "Third party",
+    model: "claude-opus-5-5-high",
+  };
+  const harness = writeHarness(
+    "agy-groups",
+    `printf '%s\\n' '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","group":"gemini","usedPercent":100,"resetsAtMs":${reset}},{"name":"weekly","group":"claude-gpt","usedPercent":20,"resetsAtMs":${reset}}]}'`,
+  );
+  const config = makeConfig(profile, "usage", harness, [gemini, claude]);
+  const runners = openRunners({
+    config,
+    unitSignIn: {},
+    clock: {
+      now: () => nowMs,
+      sleep: () => Promise.resolve(),
+    },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const signal = new AbortController().signal;
+  const reserved = { ...claude, name: "Team Claude", reserve: { weekly: 85 } };
+  const sharedGroup = openRunners({
+    config: { ...config, runners: [reserved, claude] },
+    unitSignIn: {},
+    clock: { now: () => nowMs, sleep: () => Promise.resolve() },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  expect(await sharedGroup.ready(reserved, signal)).toBeUndefined();
+  expect(await sharedGroup.ready(claude, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(sharedGroup.accountBudgets()[0]?.limitUntilMs).toBeNull();
+
+  expect(await runners.ready(gemini, signal)).toBeUndefined();
+  expect(await runners.ready(claude, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(runners.accountBudgets()).toMatchObject([
+    {
+      windows: [
+        { group: "gemini", applies: true, usedPercent: 100 },
+        { group: "claude-gpt", applies: true, usedPercent: 20 },
+      ],
+    },
+  ]);
+});
+
+test("status drops quotaWaits as soon as an eligible account recovers", async () => {
+  const dir = join(scratch, "waits-clear");
+  const config = makeConfig(
+    dir,
+    "waits",
+    writeHarness("waits-noop", "exit 1"),
+    [],
+  );
+  const statuses: StatusPayload[] = [];
+  const clock = {
+    now: () => 1_766_340_000_000,
+    sleep: () => Promise.resolve(),
+  };
+  const stop = new AbortController();
+  const report = statusReport(
+    {
+      hub: {
+        status: async (payload: StatusPayload) => {
+          statuses.push(payload);
+        },
+      } as unknown as LoopPorts["hub"],
+      clock,
+      log: () => undefined,
+      config,
+    },
+    {
+      counts: () => ({ totalSlots: 1, availableSlots: 1, activeAttempts: 0 }),
+      capacity: () => ({ usableSlots: 1 }),
+    },
+    stop.signal,
+  );
+  const untilMs = clock.now() + 3_600_000;
+  report.say([{ runner: "Spent", why: "limit", untilMs }]);
+  report.place("issue:github.com:1001:12", "Limit reached", untilMs, ["Spent"]);
+  await report.ended();
+  expect(statuses.at(-1)?.quotaWaits).toEqual([
+    { workId: "issue:github.com:1001:12", untilMs },
+  ]);
+  report.say([]);
+  await report.ended();
+  expect(statuses.at(-1)?.quotaWaits).toBeUndefined();
+});
+
+test("Antigravity limits cache unexpected probe output when configured as an account and never stop a claim", async () => {
+  const dir = join(scratch, "agy-cache");
+  const profile = join(dir, "agy-home");
+  mkdirSync(profile, { recursive: true, mode: 0o700 });
+  const callsFile = join(dir, "calls");
+  writeFileSync(callsFile, "");
+  const harness = writeHarness(
+    "agy-weird",
+    `echo read >> '${callsFile}'; printf 'unexpected non-json output\\n'`,
+  );
+  const runner = baseRunner({
+    name: "Gemini",
+    kind: "antigravity",
+    model: "gemini-flash",
+    signIn: profile,
+    account: { name: "Antigravity", provider: "google", shared: false },
+  });
+  const runners = openRunners({
+    config: makeConfig(dir, "agy-cache", harness, [runner]),
+    unitSignIn: {},
+    clock: { now: () => 1_766_340_000_000, sleep: () => Promise.resolve() },
+    log: () => undefined,
+    changed: () => undefined,
+  });
+  const signal = new AbortController().signal;
+  expect(await runners.refreshBudgets(signal)).toBe(false);
+  expect(await runners.ready(runner, signal)).toEqual({
+    JIG_ANTIGRAVITY_HOME: profile,
+  });
+  expect(
+    readFileSync(callsFile, "utf8").trim().split("\n").filter(Boolean),
+  ).toHaveLength(1);
 });

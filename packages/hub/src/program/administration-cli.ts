@@ -1,8 +1,9 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source (OP-ID-11), offer an
-// issue, take over a pull request, decide an unsettled effect (OP-EFF-04), and
-// show or remove a control request's reason text. The running Hub makes each decision.
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source, give one back or take
+// it again (OP-ID-11), offer an issue, take over a pull request, set the owner's priorities, decide an
+// unsettled effect (OP-EFF-04), and show or remove a control request's reason
+// text. The running Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -10,6 +11,7 @@ import { administrationSocket } from "./administration-channel.ts";
 import { type Answer, carryOver } from "./carry-over.ts";
 import { type ProvisionConfig, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
+import { type GiveBack, waitingLine } from "./give-back.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
@@ -25,10 +27,15 @@ const COMMANDS = [
   "token",
   "dispatch",
   "take-over",
+  "priorities",
   "resolve-effect",
   "bind-source",
+  "give-back",
+  "take-back",
   "rollout",
   "model-performance",
+  "reviewer-health",
+  "releases",
   "reason",
 ] as const;
 type Command = (typeof COMMANDS)[number];
@@ -55,6 +62,9 @@ function readArguments(args: string[]) {
       days: { type: "string", default: "90" },
       class: { type: "string" },
       issue: { type: "string" },
+      file: { type: "string" },
+      weights: { type: "string" },
+      remove: { type: "boolean" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
       applied: { type: "string" },
@@ -65,6 +75,8 @@ function readArguments(args: string[]) {
       destination: { type: "string" },
       "registry-token": { type: "string" },
       "without-outside-check": { type: "boolean" },
+      stop: { type: "boolean" },
+      "other-stopped": { type: "boolean" },
       // The answer is JSON in any case.
       json: { type: "boolean" },
       ...ROLLOUT_OPTIONS,
@@ -90,9 +102,17 @@ const messages: Record<
 > = {
   joins: { takes: 0, message: () => ({ command: "joins" }) },
   hosts: { takes: 0, message: () => ({ command: "hosts" }) },
+  "reviewer-health": {
+    takes: 0,
+    message: () => ({ command: "reviewer-health" }),
+  },
   "model-performance": {
     takes: 0,
     message: () => ({ command: "model-performance" }),
+  },
+  releases: {
+    takes: 1,
+    message: (_values, [repository]) => ({ command: "releases", repository }),
   },
   approve: {
     takes: 1,
@@ -156,9 +176,18 @@ const messages: Record<
     takes: 1,
     message: ({ issue }, [pull]) => ({ command: "take-over", pull, issue }),
   },
+  priorities: {
+    takes: 0,
+    message: ({ file, weights, remove }) => ({
+      command: "priorities",
+      ...(file ? { record: readFileSync(file, "utf8") } : {}),
+      ...(weights ? { weights: readFileSync(weights, "utf8") } : {}),
+      remove,
+    }),
+  },
   "bind-source": {
-    takes: [1, 2],
-    message(values, [verb = "", target]) {
+    takes: [1, 3],
+    message(values, [verb = "", target, repository]) {
       if ((verb === "list") !== (target === undefined))
         throw new Refusal(
           "invalid-configuration",
@@ -171,12 +200,31 @@ const messages: Record<
           undefined,
           "to-registry, and no other command, needs --registry-token with a token that may write to the registry",
         );
+      if (repository !== undefined && verb !== "bind")
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "bind, and no other command, takes a repository after the team",
+        );
       return {
         command: `bind-source-${verb}`,
         target,
+        ...(repository === undefined ? {} : { repository }),
         withoutOutsideCheck: values["without-outside-check"],
       };
     },
+  },
+  "give-back": {
+    takes: 1,
+    message: ({ stop }, [target]) => ({ command: "give-back", target, stop }),
+  },
+  "take-back": {
+    takes: 1,
+    message: (values, [target]) => ({
+      command: "take-back",
+      target,
+      otherStopped: values["other-stopped"],
+    }),
   },
   "resolve-effect": {
     takes: [0, 1],
@@ -243,7 +291,7 @@ export const askHub = (
 
 /** Text for a terminal. Another machine chose some of the names in it, so every
  * character that could steer or disguise what the terminal shows is escaped. */
-const printable = (value: string) =>
+export const printable = (value: string) =>
   value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (character) =>
     Array.from(
       { length: character.length },
@@ -251,6 +299,34 @@ const printable = (value: string) =>
         `\\u${character.charCodeAt(index).toString(16).padStart(4, "0")}`,
     ).join(""),
   );
+
+/** How often a give-back that waits is asked for again. */
+const GIVE_BACK_LOOK_MS = 2_000;
+
+/** Ask until the repository is given back, and say what it waits for whenever
+ * that changes. Only the first question may begin a give-back: the others name
+ * it, so one that was called off meanwhile stays so. Whoever interrupts this runs
+ * the command again to go on. */
+async function untilGivenBack(
+  send: (watched: Pick<GiveBack, "handoff">) => Promise<Answer>,
+): Promise<Answer> {
+  let handoff: number | undefined;
+  let said = "";
+  let hasChanged = false;
+  for (;;) {
+    const answer = await send(handoff === undefined ? {} : { handoff });
+    if (!answer.ok) return answer;
+    const value = answer.value as GiveBack;
+    handoff = value.handoff;
+    hasChanged ||= value.changed;
+    if (value.state !== "giving-back")
+      return { ...answer, value: { ...value, changed: hasChanged } };
+    const line = waitingLine(value);
+    if (line !== said) console.error(printable(line));
+    said = line;
+    await Bun.sleep(GIVE_BACK_LOOK_MS);
+  }
+}
 
 /** What the Hub of this configuration answers one command. */
 async function answerTo(command: Command, args: string[]): Promise<Answer> {
@@ -263,6 +339,10 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
     commandMessage(command, rest),
   );
   const send = () => askHub({ storage }, message);
+  if (command === "give-back")
+    return await untilGivenBack((watched) =>
+      askHub({ storage }, { ...message, ...watched }),
+    );
   if (!tokenFile || !sources) return await send();
   return await carryOver(sources, tokenFile, async () => {
     const said = await send();

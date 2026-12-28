@@ -9,7 +9,7 @@
 // - Lock-screen privacy (no repo name, title, comment, code, or secret)
 // - O(1) incremental inspection (no scan over all items per send)
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -300,7 +300,12 @@ describe("Hub Web Push end-to-end", () => {
       )
       .all()
       .map((r) => r.name);
-    expect(tables.some((name) => name.includes("push"))).toBe(false);
+    // Only the Hub's own seed boundary stays; device subscriptions and
+    // delivery receipts remain in the companion store outside the backup.
+    expect(tables.filter((name) => name.includes("push")).sort()).toEqual([
+      "push_seed_boundary",
+      "push_seed_capture",
+    ]);
   });
 
   test("delivers once per transition across repeated webhooks and Hub restarts, suppresses old backlog, and keeps lock screen private", async () => {
@@ -381,7 +386,8 @@ describe("Hub Web Push end-to-end", () => {
     expect(sent).toHaveLength(1);
 
     await hub.restart();
-    // Startup seeding finds existing open ready pulls under `repo:*` partitions.
+    // The first drain rebuilds the badge from existing open pulls.
+    await pushOf(hub).flush();
     expect(
       pushOf(hub).store.countReadyPulls([WIDGETS.repoId], scratch.clock.now()),
     ).toBe(2);
@@ -612,103 +618,106 @@ describe("Hub Web Push end-to-end", () => {
     );
   });
 
-  test("200 parked decisions collapse into 1 summary notification, and no scan over all items happens per send", async () => {
-    using scratch = enrollmentScratch();
-    const vapid = makeVapid(scratch.directory);
-    const sent: PushNotificationPayload[] = [];
-    const device = makeDevice();
+  const BURST_DECISIONS = 200;
+  // 200 issues + 200 five-write escalated effects + Hub restarts.
+  const BURST_TIMEOUT_MS = 30_000 + BURST_DECISIONS * 450;
 
-    await using hub = await openWork(scratch, {
-      push: {
-        vapid,
-        lookup: PUBLIC_DNS,
-        coalesceMs: 60_000,
-        sendRaw: async (req) => {
-          sent.push(decryptPush(req.body, device));
-          return { status: 201, retryAfterHeader: null };
+  test(
+    "200 parked decisions collapse into 1 summary notification, and no scan over all items happens per send",
+    async () => {
+      using scratch = enrollmentScratch();
+      const vapid = makeVapid(scratch.directory);
+      const sent: PushNotificationPayload[] = [];
+      const device = makeDevice();
+
+      await using hub = await openWork(scratch, {
+        push: {
+          vapid,
+          lookup: PUBLIC_DNS,
+          sendRaw: async (req) => {
+            sent.push(decryptPush(req.body, device));
+            return { status: 201, retryAfterHeader: null };
+          },
         },
-      },
-    });
-    const host = await enrollSharedHost(scratch, hub);
-    const sourceInput = await prepareSourceInput(hub);
-    await hub.admin.allowViewer({ ...terms, fleetScope: "all" });
+      });
+      const host = await enrollSharedHost(scratch, hub);
+      const sourceInput = await prepareSourceInput(hub);
+      await hub.admin.allowViewer({ ...terms, fleetScope: "all" });
 
-    for (let i = 1; i <= 200; i += 1) {
-      await keepIssue(hub, `issue:${FORGE}:1001:${i}`, scratch.clock.now());
-    }
-    const alice = await browser(hub, asAlice);
-    await ask(
-      hub,
-      "feed",
-      "/feed/push/subscribe",
-      alice,
-      frame("push.subscribe", {
-        endpoint: "https://fcm.googleapis.com/alice/burst",
-        keys: device.keys,
-        eventKinds: ["need-parked", "pr-ready"],
-      }),
-    );
-
-    const { hostId, incarnation } = host.state.current();
-    const journalState = {
-      seq: 0,
-      tipDigest: journalGenesis({
-        instanceId: hub.pin.instanceId,
-        hostId,
-        incarnation,
-      }),
-    };
-    for (let i = 1; i <= 200; i += 1) {
-      await createEscalatedEffect(
+      for (let i = 1; i <= 200; i += 1) {
+        await keepIssue(hub, `issue:${FORGE}:1001:${i}`, scratch.clock.now());
+      }
+      const alice = await browser(hub, asAlice);
+      await ask(
         hub,
-        host,
-        `issue:${FORGE}:1001:${i}`,
-        i,
-        scratch.clock.now(),
-        sourceInput,
-        journalState,
+        "feed",
+        "/feed/push/subscribe",
+        alice,
+        frame("push.subscribe", {
+          endpoint: "https://fcm.googleapis.com/alice/burst",
+          keys: device.keys,
+          eventKinds: ["need-parked", "pr-ready"],
+        }),
       );
-    }
 
-    await pushOf(hub).flush();
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.kind).toBe("need-parked");
-    expect(sent[0]?.title).toBe("200 decisions wait for you");
-    expect(sent[0]?.path).toBe("/#inbox");
+      // Seed the delivery cursor, then stop the worker while writing the burst.
+      // Its periodic retry sweep could otherwise drain a partially written batch.
+      await pushOf(hub).flush();
+      await pushOf(hub).stop();
 
-    await pushOf(hub).flush();
-    expect(sent).toHaveLength(1);
-    await hub.restart();
-    await pushOf(hub).flush();
-    expect(sent).toHaveLength(1);
+      const { hostId, incarnation } = host.state.current();
+      const journalState = {
+        seq: 0,
+        tipDigest: journalGenesis({
+          instanceId: hub.pin.instanceId,
+          hostId,
+          incarnation,
+        }),
+      };
+      for (let i = 1; i <= 200; i += 1) {
+        await createEscalatedEffect(
+          hub,
+          host,
+          `issue:${FORGE}:1001:${i}`,
+          i,
+          scratch.clock.now(),
+          sourceInput,
+          journalState,
+        );
+      }
 
-    let openScans = 0;
-    const lookedUp: string[] = [];
-    const origOpen = hub.hub.openWorkItems;
-    const origItem = hub.hub.workItem;
-    (hub.hub as { openWorkItems: typeof origOpen }).openWorkItems = (
-      ...args
-    ) => {
-      openScans += 1;
-      return origOpen(...args);
-    };
-    (hub.hub as { workItem: typeof origItem }).workItem = (workId, ...rest) => {
-      lookedUp.push(workId);
-      return origItem(workId, ...rest);
-    };
+      expect(sent).toHaveLength(0);
+      await hub.restart();
+      await pushOf(hub).flush();
+      expect(sent).toHaveLength(1);
+      expect(sent[0]?.kind).toBe("need-parked");
+      expect(sent[0]?.title).toBe("200 decisions wait for you");
+      expect(sent[0]?.path).toBe("/#inbox");
 
-    scratch.advance(2_000);
-    await keepReadyPull(hub, scratch.clock.now(), {
-      prNumber: 77,
-      headSha: "f".repeat(40),
-    });
-    await pushOf(hub).flush();
-    expect(openScans).toBe(0);
-    // Only the single changed PR is ever looked up (ingest + revalidate + pre-write check).
-    expect([...new Set(lookedUp)]).toEqual([`pull:${FORGE}:1001:77`]);
-    expect(sent).toHaveLength(2);
-    expect(sent[1]?.kind).toBe("pr-ready");
-  });
+      await pushOf(hub).flush();
+      expect(sent).toHaveLength(1);
+      await hub.restart();
+      await pushOf(hub).flush();
+      expect(sent).toHaveLength(1);
+
+      using openWorkItems = spyOn(hub.hub, "openWorkItems");
+      using workItem = spyOn(hub.hub, "workItem");
+
+      scratch.advance(2_000);
+      await keepReadyPull(hub, scratch.clock.now(), {
+        prNumber: 77,
+        headSha: "f".repeat(40),
+      });
+      await pushOf(hub).flush();
+      expect(openWorkItems).not.toHaveBeenCalled();
+      const lookedUp = workItem.mock.calls.map(([workId]) => workId);
+      // Only the single changed PR is ever looked up (ingest + revalidate + pre-write check).
+      expect([...new Set(lookedUp)]).toEqual([`pull:${FORGE}:1001:77`]);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]?.kind).toBe("pr-ready");
+    },
+    BURST_TIMEOUT_MS,
+  );
 
   test("slow, 404, 410, 429, and 500 push services never delay Hub work and clean up terminal subscriptions", async () => {
     using scratch = enrollmentScratch();

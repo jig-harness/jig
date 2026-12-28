@@ -46,6 +46,12 @@ const bunCommand = (source: string) => [process.execPath, "-e", source];
 const childTree = (source: string) =>
   `Bun.spawn([process.execPath, '-e', ${JSON.stringify(source)}], {stdout:'ignore',stderr:'ignore'}); ${busy}`;
 
+test("an observed fixture boundary is not sampled again", async () => {
+  let samples = 0;
+  await awaitObserved("one successful observation", () => ++samples === 1);
+  expect(samples).toBe(1);
+});
+
 describe("foreground-wait snapshot recovery", () => {
   let cwd: string;
   beforeEach(() => {

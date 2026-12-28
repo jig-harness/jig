@@ -7,6 +7,7 @@ export const waits = {
   checks: "checks to finish",
   "check-failed": "a failed check to be fixed",
   threads: "review",
+  findings: "the reviewer’s severe findings to be answered",
   approval: "approval",
   review: "Jig’s reviewer to review this commit",
   conflict: "a conflict to be fixed",
@@ -22,9 +23,154 @@ export const waits = {
   "changes-requested": "requested changes",
 } satisfies Record<MergeControl["waitsFor"][number], string>;
 
+/** What the Hub's last read could not see, as the object of "could not read". */
+const unreadWords = {
+  comparison: "a complete, trusted comparison with the base branch",
+  pull: "the pull request’s state",
+  checks: "the checks",
+  policy: "the merge settings on the base branch",
+  threads: "the review threads",
+  findings: "the findings in the reviewer’s summary",
+  reviews: "the reviews of this commit",
+  mergeability: "whether GitHub can merge it",
+  "branch-rules": "which branch rule on GitHub holds it back",
+} satisfies Record<NonNullable<MergeControl["unread"]>[number], string>;
+
+function list(parts: readonly string[]): string {
+  return parts.length > 1
+    ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`
+    : (parts[0] ?? "");
+}
+
+/** The sentences that name what a wait is about, where the Hub says. */
+export function waitDetails({
+  waitsFor,
+  failedChecks,
+  openFindings,
+  unread,
+}: Pick<
+  MergeControl,
+  "waitsFor" | "failedChecks" | "openFindings" | "unread"
+>): string[] {
+  const known = (unread ?? []).filter((fact) =>
+    Object.hasOwn(unreadWords, fact),
+  );
+  return [
+    ...(waitsFor.includes("check-failed") && failedChecks?.length
+      ? [`Failed checks: ${failedChecks.join(", ")}.`]
+      : []),
+    ...(waitsFor.includes("findings") && openFindings?.length
+      ? [`Open findings: ${openFindings.join(", ")}.`]
+      : []),
+    ...(waitsFor.includes("evidence") && known.length
+      ? [`Jig could not read ${list(known.map((fact) => unreadWords[fact]))}.`]
+      : []),
+  ];
+}
+
+/** The act that settles a wait only a person can settle. */
+const personActs = {
+  draft: "mark it ready",
+  hold: "lift the hold",
+  stop: "lift the stop",
+  approval: "approve it",
+  "human-gate": "make the decision",
+  "behind-base": "update the branch",
+  "changes-requested": "answer the requested changes",
+  threads: "answer the review threads",
+  findings: "answer the reviewer’s findings on GitHub",
+  "check-failed": "re-run the failed check or re-arm the drive",
+  conflict: "fix the conflict",
+} satisfies Partial<Record<MergeControl["waitsFor"][number], string>>;
+
+/** Waits the agent settles itself while it works on the pull request. */
+const agentFixes: ReadonlySet<string> = new Set([
+  "changes-requested",
+  "threads",
+  "findings",
+  "check-failed",
+  "conflict",
+]);
+
+/** Waits that settle without anybody: Jig, its agents, GitHub or a host. */
+const settlesAlone: ReadonlySet<string> = new Set([
+  "evidence",
+  "checks",
+  "review",
+  "jig-working",
+  "earlier-merge",
+  "host",
+  "host-silent",
+]);
+
+type Facts = {
+  readonly waitsFor: MergeControl["waitsFor"];
+  readonly unread: MergeControl["unread"] | undefined;
+  readonly asked: boolean;
+};
+
+/** Who settles one wait: a person's act, `null` where it settles by itself,
+ * or `undefined` where the page cannot say (another pull request). A branch
+ * rule the read cannot list is opened on GitHub. An agent's check settles
+ * by itself once a request is in line; before that the pane offers no
+ * control that starts it, so it names nobody. */
+function actOf(
+  reason: MergeControl["waitsFor"][number],
+  { waitsFor, unread, asked }: Facts,
+): string | null | undefined {
+  if (waitsFor.includes("jig-working") && agentFixes.has(reason)) return null;
+  if (reason === "evidence")
+    return unread?.includes("branch-rules")
+      ? "open the pull request on GitHub"
+      : null;
+  if (reason === "merge-check") return asked ? null : undefined;
+  if (Object.hasOwn(personActs, reason))
+    return personActs[reason as keyof typeof personActs];
+  return settlesAlone.has(reason) ? null : undefined;
+}
+
+/** Who acts next on a waiting pull request: a person, with each act that
+ * settles it once, in the order of the waits, or nobody, because every wait
+ * settles by itself. A wait on another pull request with no person's act,
+ * or any wait this page does not know, names nobody. */
+export function nextActor({
+  wish,
+  button,
+  unavailable: cannot,
+  waitsFor,
+  unread,
+}: Pick<
+  MergeControl,
+  "wish" | "button" | "unavailable" | "waitsFor" | "unread"
+>): string | undefined {
+  if (button === "merge" || cannot || !waitsFor.length) return undefined;
+  if (wish && wish.stage !== "waiting") return undefined;
+  if (!waitsFor.every((reason) => Object.hasOwn(waits, reason)))
+    return undefined;
+  const facts = { waitsFor, unread, asked: !!wish };
+  const settled = waitsFor.map((reason) => actOf(reason, facts));
+  const acts = [...new Set(settled.filter((act) => typeof act === "string"))];
+  if (acts.length) return `A person acts next: ${list(acts)}.`;
+  return settled.every((act) => act === null)
+    ? "Nobody needs to act: this settles by itself."
+    : undefined;
+}
+
+/** The failed checks of the current read, beside a merge that a failed check
+ * ended earlier: they may differ from those that ended it. */
+export function failingNow({
+  waitsFor,
+  failedChecks,
+}: Pick<MergeControl, "waitsFor" | "failedChecks">): string[] {
+  return waitsFor.includes("check-failed") && failedChecks?.length
+    ? [`Failing now: ${failedChecks.join(", ")}.`]
+    : [];
+}
+
 export const unavailable = {
   "not-permitted": "Merging needs permission. Ask the owner for access.",
-  "no-merge-identity": "This Hub is not set up to merge. Merge on GitHub.",
+  "no-merge-identity":
+    "Merging through Jig is off for this repository. Merge this pull request on GitHub.",
   held: "A person must lift the hold before this can merge.",
   "failed-check": "Fix these problems, then check the next commit.",
   "needs-computer": "Use a computer to merge.",
@@ -65,13 +211,13 @@ export const ends = {
   "forge-refused":
     "GitHub refused the merge. Open the pull request to see what is in the way.",
   "hub-restored":
-    "The Hub was restored from a backup. Review it again if you still want to merge.",
+    "Jig was restored from a backup. Review it again if you still want to merge.",
 } satisfies Record<NonNullable<MergeWish["endReason"]>, string>;
 
 export const stages = {
-  waiting: "In line",
+  waiting: "Queued",
   checking: "Checking",
-  sending: "In line",
+  sending: "Queued",
   verifying: "Checking GitHub",
   "needs-person": "Needs a person",
   merged: "Merged",
@@ -81,10 +227,10 @@ export const stages = {
 export const changedConfirmation =
   "This request changed. Close this window and review it again.";
 
-const tryAgain = "The Hub could not take this. Nothing merged. Try again.";
+const tryAgain = "Jig could not take this. Nothing merged. Try again.";
 const noAccess =
   "You can no longer merge here. Nothing merged. Ask the owner for access.";
-const busy = "The Hub is busy. Nothing merged. Try again soon.";
+const busy = "Jig is busy. Nothing merged. Try again soon.";
 
 const refusals: Readonly<Record<string, string>> = {
   "stale-revision": changedConfirmation,
@@ -105,11 +251,11 @@ const refusals: Readonly<Record<string, string>> = {
   "rate-limited": busy,
   "hub-busy": busy,
   "recovery-paused":
-    "The Hub is recovering. Wait for it to reconnect before checking this request.",
+    "Jig is recovering. Wait for it to reconnect before checking this request.",
   "internal-defect":
-    "The Hub could not confirm what happened. Check the request here before trying again.",
+    "Jig could not confirm what happened. Check the request here before trying again.",
   "deadline-passed":
-    "The Hub could not confirm what happened. Check the request here before trying again.",
+    "Jig could not confirm what happened. Check the request here before trying again.",
   "invalid-request": tryAgain,
   "key-reused": tryAgain,
 };
@@ -124,30 +270,34 @@ export function refusalText(code: string): string {
  * can do. The publisher names each with a wait code. */
 const hostWaits: Readonly<Record<string, string>> = {
   "github-unread":
-    "The host could not read this pull request on GitHub. It tries again.",
+    "The machine could not read this pull request on GitHub. It tries again.",
   "permission-unread":
     "GitHub did not confirm that the requester may merge here. Check their access on GitHub.",
   "rules-unread":
-    "The host could not read the branch rules on GitHub. Check what its merge sign-in may read.",
+    "The machine could not read the branch rules on GitHub. Check what its merge sign-in may read.",
   "not-open": "GitHub shows this pull request as closed. Open it on GitHub.",
   draft: "GitHub shows this as a draft. Mark it ready on GitHub.",
   conflict: "GitHub reports a merge conflict. Fix it on the branch.",
   "github-computing":
-    "GitHub is still working out whether this can merge. The host tries again.",
+    "GitHub is still working out whether this can merge. The machine tries again.",
   "rules-blocked":
     "A branch rule on GitHub is not met yet: a review, a check or an update from the base. Open the pull request on GitHub to see which.",
   moved:
-    "GitHub shows a newer commit or base than the Hub. Waiting for fresh facts from GitHub.",
+    "GitHub shows a newer commit or base than Jig. Waiting for fresh facts from GitHub.",
   "threads-open": "A review thread is still open on GitHub. Resolve it there.",
   "hold-label": "A hold label is on the pull request. Remove it to merge.",
   "method-unreadable":
     "The merge method in .config/jig.yaml on the base branch can’t be read. Fix `pull_requests.merge.method`.",
   "methods-unknown":
-    "GitHub did not say which merge methods this repository allows. The host tries again.",
+    "GitHub did not say which merge methods this repository allows. The machine tries again.",
   "method-not-allowed":
     "The repository or a branch rule doesn’t allow the merge method in .config/jig.yaml. Change one of them.",
   "no-method":
     "Neither a merge commit nor a squash is allowed here, by the repository’s settings or by a branch rule on GitHub. Allow one of them.",
+  "issue-unread":
+    "The machine could not read the issues that this merge would close. Check that its publisher sign-in may read issues.",
+  "operator-steps":
+    "Merging would close an issue that may still owe a step outside the code. Say `Refs` in place of `Closes` for it in the pull request and its commits, or finish the step.",
 };
 
 export function hostWaitText({
@@ -156,5 +306,5 @@ export function hostWaitText({
 }: NonNullable<MergeWish["waitReason"]>): string {
   return Object.hasOwn(hostWaits, reason)
     ? (hostWaits[reason] ?? "")
-    : `The host ${host} holds this back for a reason this page doesn’t know (${reason}). Ask the host’s owner.`;
+    : `The machine ${host} holds this back for a reason this page doesn’t know (${reason}). Ask the machine’s owner.`;
 }

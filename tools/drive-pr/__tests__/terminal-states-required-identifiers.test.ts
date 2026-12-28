@@ -371,6 +371,7 @@ describe("driverOnlyExitBindings — requires a real module for live export valu
     expect(byName.QUOTA_PARKED_EXIT).toBe(16);
     expect(byName.MAILBOX_STOPPED_EXIT).toBe(18);
     expect(byName.MAILBOX_PAUSE_TIMEOUT_EXIT).toBe(19);
+    expect(byName.PUSH_HOLD_TIMEOUT_EXIT).toBe(27);
     expect(byName.TAKEN_OVER_EXIT).toBe(20);
     expect(byName.CI_REPAIR_SPENT_EXIT).toBe(21);
     expect(byName.CI_INFRA_PERSISTED_EXIT).toBe(23);

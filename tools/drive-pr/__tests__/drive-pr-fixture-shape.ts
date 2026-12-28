@@ -24,7 +24,16 @@ export function checkRunOutput(c: { title?: string; summary?: string }): {
 
 export interface Fixture {
   prState?: string;
+  /** The pull request's description; empty when unset. */
+  body?: string;
+  /** The pull request's head branch name. */
+  headRefName?: string;
+  /** The forge's closing references, as `{number, repository}`. */
+  closingIssuesReferences?: Array<{ number: number; repository?: string }>;
+  /** Model a closing-references connection with another page behind it. */
+  closingReferencesIncomplete?: boolean;
   head?: string;
+  createdAt?: string;
   ciHeld?: boolean;
   /** Create an untracked file during set-verified's first exact PR snapshot. */
   dirtyOnFinalVerify?: boolean;

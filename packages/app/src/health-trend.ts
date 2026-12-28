@@ -15,6 +15,8 @@ export interface Trend {
   readonly title: string;
   readonly note: string;
   readonly figure: string;
+  /** What the line shows, where that is not what the figure is. */
+  readonly lineTitle?: string;
   readonly points: readonly TrendPoint[];
 }
 
@@ -76,7 +78,7 @@ function line(points: readonly TrendPoint[], title: string): SVGSVGElement {
 }
 
 export function trendCard(trend: Trend): HTMLElement {
-  const { tone, title, note, figure, points } = trend;
+  const { tone, title, note, figure, lineTitle = title, points } = trend;
   return h(
     "section",
     `health-card health-trend trend-${tone}`,
@@ -87,6 +89,6 @@ export function trendCard(trend: Trend): HTMLElement {
       h("p", "muted", note),
     ),
     h("strong", "", figure),
-    line(points, title),
+    line(points, lineTitle),
   );
 }

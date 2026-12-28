@@ -1,11 +1,13 @@
 // Scope: deterministic priority-lane and objective ranking ported from v0.442.5
 // (`plugin/shared/priorities/ranker.ts`, `lanes.ts`, `week.ts`, `priorities-order.ts`).
 // Pure: no I/O, no wall clock, identical inputs produce identical ordering.
+import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import {
   type LaneEpochs,
   type ObjectiveSpec,
   type PriorityLane,
   type RankingPolicy,
+  type UnallocatedFilter,
   type UnallocatedPolicy,
   WEIGHTED_LANES,
   type WeightedLane,
@@ -70,6 +72,7 @@ export interface RankCandidate {
   readonly objectiveId?: string | undefined;
   readonly objectiveIndex?: number | undefined;
   readonly epicPosition?: number | undefined;
+  readonly dispatched?: boolean | undefined;
 }
 
 export interface RankedItem {
@@ -182,7 +185,8 @@ function chooseLane(
     : { lane: best, reason: detail };
 }
 
-function computeObjectiveShares(
+/** The share of each objective of one lane. Those without one split the rest. */
+export function objectiveShares(
   laneObjectives: readonly ObjectiveSpec[],
 ): Map<string, number> {
   let explicitSum = 0;
@@ -200,15 +204,18 @@ function computeObjectiveShares(
   return map;
 }
 
+/** What the choice within a lane needs to know of an entry. */
+type Placed = Pick<RankCandidate, "objectiveId">;
+
 function selectObjective(
   lane: WeightedLane,
-  pool: readonly RankCandidate[],
+  pool: readonly Placed[],
   state: Counters,
   objectives: readonly ObjectiveSpec[],
 ): { readonly chosen: string | null; readonly why: string } {
   const laneSpecs = objectives.filter((spec) => spec.lane === lane);
   if (laneSpecs.length === 0) return { chosen: null, why: "" };
-  const shareMap = computeObjectiveShares(laneSpecs);
+  const shareMap = objectiveShares(laneSpecs);
   const availableIds = new Set(
     pool
       .map((c) => c.objectiveId)
@@ -236,14 +243,23 @@ function selectObjective(
   };
 }
 
-/** Strict total order for item keys: pure-numeric IDs first (by value, then lex), then non-numeric IDs lexicographically. */
+/** A number, a key that ends in one (`KEY-12`), or anything else. */
+function idParts(
+  id: string,
+): readonly [kind: number, prefix: string, value: number] {
+  const [, prefix = "", digits] = /^(.*-)?(\d+)$/.exec(id) ?? [];
+  return digits === undefined
+    ? [2, id, 0]
+    : [prefix === "" ? 0 : 1, prefix, Number(digits)];
+}
+
+/** Strict total order for item keys: numbers by value, then keys that end in a number by prefix and value, then all others by their text. */
 export function compareIds(a: string, b: string): number {
-  const numA = /^\d+$/.test(a) ? Number(a) : null;
-  const numB = /^\d+$/.test(b) ? Number(b) : null;
-  if (numA !== null && numB === null) return -1;
-  if (numA === null && numB !== null) return 1;
-  if (numA !== null && numB !== null && numA !== numB) return numA - numB;
-  return a < b ? -1 : a > b ? 1 : 0;
+  const [kindA, prefixA, valueA] = idParts(a);
+  const [kindB, prefixB, valueB] = idParts(b);
+  if (kindA !== kindB) return kindA - kindB;
+  if (prefixA !== prefixB) return prefixA < prefixB ? -1 : 1;
+  return valueA - valueB || (a < b ? -1 : a > b ? 1 : 0);
 }
 
 function compareCandidatesByKey(a: RankCandidate, b: RankCandidate): number {
@@ -297,13 +313,33 @@ function orderLanePool(
   );
 }
 
+const LEVELS = ["Urgent", "High", "Medium", "Low"];
+const DISPATCH = "; a dispatch of the issue still starts it";
+
+/** What a filter asks of work in no objective, in words. */
+export const filterText = ({ labels, priority }: UnallocatedFilter) =>
+  [
+    ...(labels ? [`a label of ${labels.join(", ")}`] : []),
+    ...(priority ? [`priority ${LEVELS[priority - 1]} or higher`] : []),
+  ].join(" and ");
+
 function unallocatedHoldReason(
   policy: UnallocatedPolicy,
   candidate: RankCandidate,
 ): string | null {
-  if (policy === "start") return null;
+  if (policy === "start" || candidate.dispatched === true) return null;
   if (policy === "hold-unless-urgent" && candidate.priority === 1) return null;
-  return `unallocated work is held by policy (${policy})`;
+  if (typeof policy === "string")
+    return `unallocated work is held by policy (${policy})${DISPATCH}`;
+  const { labels, priority } = policy;
+  const labelled =
+    labels === undefined ||
+    labels.some((label) => carriedLabel(candidate.labels, label) !== undefined);
+  const urgent =
+    priority === undefined ||
+    (candidate.priority !== undefined && candidate.priority <= priority);
+  if (labelled && urgent) return null;
+  return `unallocated work starts here only with ${filterText(policy)}${DISPATCH}`;
 }
 
 function rankUnenforced(candidates: readonly RankCandidate[]): RankingResult {
@@ -352,7 +388,7 @@ function partitionCandidates(
         workId: candidate.workId,
         code: "lane-paused",
         lane,
-        detail: `lane ${lane} is out of rotation (weight 0 or unreadable)`,
+        detail: `lane ${lane} is out of rotation (weight 0 or unreadable)${DISPATCH}`,
       });
       continue;
     }
@@ -377,12 +413,12 @@ function partitionCandidates(
   return { pools, withheld };
 }
 
-function takeFromPool(
+function takeFromPool<T extends Placed>(
   lane: WeightedLane,
-  pool: RankCandidate[],
+  pool: T[],
   state: Counters,
   objectives: readonly ObjectiveSpec[],
-): { readonly item: RankCandidate | undefined; readonly why: string } {
+): { readonly item: T | undefined; readonly why: string } {
   if (lane === "bug-other") return { item: pool.shift(), why: "" };
   const picked = selectObjective(lane, pool, state, objectives);
   const index =
@@ -485,11 +521,12 @@ function chargeEntry(
   state: Counters,
   lane: WeightedLane,
   charged: number | readonly WeightedLane[],
+  objective: string | null,
   peripheralShare: number,
 ): void {
   if (typeof charged === "number") {
     for (let k = Math.max(1, charged); k > 0; k--) {
-      advanceCounters(state, lane, null, peripheralShare);
+      advanceCounters(state, lane, objective, peripheralShare);
     }
     return;
   }
@@ -499,11 +536,12 @@ function chargeEntry(
 
 /**
  * Interleave already-ordered per-lane queues across repositories by deficit and
- * peripheral floor, charging multi-member batches once per member.
+ * peripheral floor, and within a lane by the deficit of the policy's objectives,
+ * charging multi-member batches once per member.
  */
-export function weightedWalk<T>(
+export function weightedWalk<T extends Placed>(
   queues: ReadonlyMap<WeightedLane, readonly T[]>,
-  policy: Pick<RankingPolicy, "weights" | "week" | "epochs">,
+  policy: Pick<RankingPolicy, "weights" | "week" | "epochs" | "objectives">,
   starts: (entry: T) => number | readonly WeightedLane[] = () => 1,
 ): T[] {
   const shares = laneShares(policy.weights);
@@ -519,10 +557,21 @@ export function weightedWalk<T>(
     if (readyLanes.length === 0) break;
     const owed = state.d0 + state.e + shares.peripheral - state.p;
     const { lane } = chooseLane(readyLanes, shares, state, owed);
-    const entry = left.get(lane)?.shift();
+    const { item: entry } = takeFromPool(
+      lane,
+      left.get(lane) ?? [],
+      state,
+      policy.objectives ?? [],
+    );
     if (entry === undefined) break;
     out.push(entry);
-    chargeEntry(state, lane, starts(entry), shares.peripheral);
+    chargeEntry(
+      state,
+      lane,
+      starts(entry),
+      entry.objectiveId ?? null,
+      shares.peripheral,
+    );
   }
   return out;
 }

@@ -36,6 +36,7 @@
 import { scriptCommand } from "../scripts.ts";
 import type { ProbeStop } from "../status/probe-stop.ts";
 import type { StallReasons, StopFinish } from "../state/events.ts";
+import type { StopCiHold } from "../state/stop-ci-hold-record.ts";
 import {
   fail,
   shellQuote,
@@ -75,6 +76,8 @@ import { laggingAnswerPublication } from "./answer-publication.ts";
 
 import { pinsEmptyPassArgs } from "../pass-args.ts";
 import { passPrompt } from "../pass-command.ts";
+import type { DriveRoundContext } from "./round-context.ts";
+import type { Stage } from "../../../../../../../plugin/shared/pickup/routing.ts";
 import { defaultHarness } from "../../../../../../../plugin/shared/agent-harness/index.ts";
 
 import { driveTs } from "./paths.ts";
@@ -88,9 +91,41 @@ import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 export { humanVerdictNotice, NOTICE_MAX } from "./human-answer-notice.ts";
 
 /**
+ * The choices that decide a pass's model beside its command, printed with it:
+ * without them a re-arm resolves another model than the drive it continues.
+ */
+export interface RearmRouting {
+  /** Explicit `--pass-model` value, as given: a tier keeps its name. */
+  passModel?: string | undefined;
+  /** The launch stage whose routing row the drive's models resolve through. */
+  stage?: Stage | undefined;
+}
+
+/** The pass a printed re-arm runs: its command, and what decides its model. */
+export interface RearmPass extends RearmRouting {
+  agent: string[];
+}
+
+/** The pass a re-arm of `context`'s drive runs. */
+export function rearmPass(
+  context: Pick<
+    DriveRoundContext,
+    "agent" | "rearmAgent" | "passModel" | "routingStage"
+  >,
+): RearmPass {
+  return {
+    agent: context.rearmAgent ?? context.agent,
+    passModel: context.passModel,
+    stage: context.routingStage,
+  };
+}
+
+/**
  * The arm command, in the drive's own mode, for a person to copy: with the
  * drive's own pass command when `agent` holds it (the driver passes the
- * command it runs, whose `--model` names the pass model), else the documented
+ * command with decided pass arguments and only a model the caller named,
+ * never a synthesized default, plus `routing`: its model as `--pass-model`
+ * and its stage as `--routing-stage`), else the documented
  * Claude Code one with its pass role, to which `drive.ts` adds the configured
  * model.
  */
@@ -100,14 +135,24 @@ export function armCommand(
   botsOnly: boolean,
   extra = "",
   agent: readonly string[] = [],
+  routing?: RearmRouting,
 ): string {
+  const passModel = routing?.passModel;
   const mode = botsOnly ? " --bots-only" : "";
+  const modelFlag =
+    agent.length > 0 && passModel !== undefined
+      ? ` --pass-model ${shellQuote(passModel)}`
+      : "";
+  const stageFlag =
+    agent.length > 0 && routing !== undefined
+      ? ` --routing-stage ${routing.stage ?? "all"}`
+      : "";
   const pinned = pinsEmptyPassArgs(agent) ? " --pass-args ''" : "";
   const pass =
     agent.length > 0
       ? agent.map(shellQuote).join(" ")
       : defaultPass(pr, botsOnly);
-  return `${scriptCommand(driveTs)} ${pr}${extra}${pinned}${mode} -- ${pass}`;
+  return `${scriptCommand(driveTs)} ${pr}${extra}${modelFlag}${stageFlag}${pinned}${mode} -- ${pass}`;
 }
 
 /** The default harness's documented pass command, as a printed command line (`claude -p "<prompt>"`). */
@@ -128,11 +173,17 @@ export function quotaRefusal(
   state: DriveState | null,
   agent: string[],
   windowReopened: boolean,
+  routing?: RearmRouting,
 ): number | undefined {
   if (state === null) return undefined;
   return (
-    admitQuotaRearm(state, agent, windowReopened, Temporal.Now.instant()) ??
-    undefined
+    admitQuotaRearm(
+      state,
+      agent,
+      windowReopened,
+      Temporal.Now.instant(),
+      routing,
+    ) ?? undefined
   );
 }
 
@@ -181,6 +232,7 @@ function admitQuotaRearm(
   agent: string[],
   windowReopened: boolean,
   now: Temporal.Instant,
+  routing?: RearmRouting,
 ): number | null {
   const park = state.quotaPark;
   if (park === null) return null;
@@ -203,7 +255,7 @@ function admitQuotaRearm(
     );
     return null;
   }
-  return rearmByAccount(state, park, agent);
+  return rearmByAccount(state, park, agent, routing);
 }
 
 /**
@@ -215,6 +267,7 @@ function rearmByAccount(
   state: DriveState,
   park: NonNullable<DriveState["quotaPark"]>,
   agent: string[],
+  routing?: RearmRouting,
 ): number | null {
   const pr = String(state.pr);
   const identity = resolveAccountIdentity(agent);
@@ -238,7 +291,7 @@ function rearmByAccount(
     "whose pass bills another account, or after the reset. --window-reopened only if a person",
     "knows the window has reopened: an agent never passes it.",
     `The wall belongs to account ${wall ?? "unrecorded"}. From a session whose pass bills another account:`,
-    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent)}`,
+    `  ${armCommand(driveTs, pr, passBotsOnly(agent), "", agent, routing)}`,
   ])
     console.error(line);
   return QUOTA_PARKED_EXIT;
@@ -252,6 +305,7 @@ export {
 export {
   parkAnswers,
   prComments,
+  prCommentsRead,
   threadComments,
 } from "./park-answers.ts";
 
@@ -265,7 +319,7 @@ async function answeredParks(
   const found = await parkAnswers(state.pr, state.parked);
   if ("unreadable" in found) {
     console.error(
-      `re-arm: could not read the comments that would answer parked ${found.unreadable}; leaving every item parked.`,
+      `re-arm: could not read the comments that would answer parked ${found.unreadable} (${found.failure.reason}), nor the pull request's conversation (${found.conversationFailure.reason}); leaving every item parked.`,
     );
     return null;
   }
@@ -295,8 +349,12 @@ async function answeredParks(
   // only once every place a person's answer could be was read, since an
   // answer in an unread one must never be decided over.
   if (unread.length > 0) {
+    const named = unread.map((p) => {
+      const why = found.unreadReasons.get(p.key);
+      return `${p.kind} ${p.key}${why === undefined ? "" : ` (${why})`}`;
+    });
     console.error(
-      `re-arm: could not read every place an answer to ${unread.map((p) => `${p.kind} ${p.key}`).join(", ")} could be; nothing is unparked, and nothing is decided provisionally.`,
+      `re-arm: could not read every place an answer to ${named.join(", ")} could be; nothing is unparked, and nothing is decided provisionally.`,
     );
     return null;
   }
@@ -512,6 +570,7 @@ export async function recordDriveEvent(
   probe: ProbeStop | null = null,
   finish: StopFinish | null = null,
   reasons: StallReasons | null = null,
+  ciHold: StopCiHold | null = null,
 ): Promise<boolean> {
   const res = await runDriveState(["record-event", pr], {
     stdin: JSON.stringify({
@@ -523,6 +582,7 @@ export async function recordDriveEvent(
       ...(probe === null ? {} : { probe }),
       ...(finish === null ? {} : { finish }),
       ...(reasons === null ? {} : { reasons }),
+      ...(ciHold === null ? {} : { ciHold }),
     }),
     stderr: "inherit",
     timeoutSec: helperTimeoutSeconds(),

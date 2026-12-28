@@ -73,6 +73,10 @@ export const workerPart1 = {
           ),
           protocolVersion: Type.Ref("common.schema.json#/$defs/posSeq"),
           managedMode: Type.Boolean(),
+          questions: Type.Optional(Type.Literal(true)),
+          followupQuestions: Type.Optional(Type.Literal(true)),
+          authorTrust: Type.Optional(Type.Literal(true)),
+          testPostgres: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -105,6 +109,10 @@ export const workerPart1 = {
             { minItems: 1, maxItems: 16 },
           ),
           ready: Type.Boolean(),
+          questions: Type.Optional(Type.Literal(true)),
+          followupQuestions: Type.Optional(Type.Literal(true)),
+          authorTrust: Type.Optional(Type.Literal(true)),
+          testPostgres: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),
@@ -132,6 +140,9 @@ export const workerPart1 = {
           baseSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
           snapshot: Type.Ref("#/$defs/snapshotDelivery"),
           execution: Type.Ref("#/$defs/executionSpec"),
+          testPostgres: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/testPostgres"),
+          ),
           publicationMode: Type.Literal("proposal-only"),
           contextBundles: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/contextBundleRef"), {
@@ -149,6 +160,13 @@ export const workerPart1 = {
           ),
           approvedConnectors: Type.Optional(
             Type.Array(Type.Ref("#/$defs/approvedConnector"), { maxItems: 32 }),
+          ),
+          mayAsk: Type.Optional(Type.Literal(true)),
+          answers: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/answeredQuestion"), {
+              minItems: 1,
+              maxItems: 2,
+            }),
           ),
         },
         { additionalProperties: false },
@@ -181,6 +199,24 @@ export const workerPart1 = {
             }),
           ),
           summary: Type.String({ minLength: 1, maxLength: 1024 }),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  pickupAskedReply: Type.Object(
+    {
+      kind: Type.Literal("pickup.asked"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+      payload: Type.Object(
+        {
+          workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+          question: Type.Ref("common.schema.json#/$defs/parkedDecision"),
         },
         { additionalProperties: false },
       ),
@@ -438,12 +474,19 @@ export const workerPart1 = {
           attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
           evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
           expectedHeadSha: Type.Ref("common.schema.json#/$defs/gitSha40"),
-          patchDigest: Type.Ref("common.schema.json#/$defs/sha256Digest"),
+          patchDigest: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/sha256Digest"),
+          ),
           artifacts: Type.Array(Type.Ref("#/$defs/artifactRef"), {
             minItems: 1,
             maxItems: 32,
           }),
           localChecksPassed: Type.Boolean(),
+          unrelatedChecks: Type.Optional(
+            Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+              maxItems: 64,
+            }),
+          ),
           usage: Type.Ref("#/$defs/workerUsage"),
           learningSignals: Type.Optional(
             Type.Array(Type.Ref("common.schema.json#/$defs/learningSignal"), {
@@ -494,6 +537,13 @@ export const workerPart1 = {
           approvedConnectors: Type.Optional(
             Type.Array(Type.Ref("#/$defs/approvedConnector"), { maxItems: 32 }),
           ),
+          mayAsk: Type.Optional(Type.Literal(true)),
+          answers: Type.Optional(
+            Type.Array(Type.Ref("common.schema.json#/$defs/answeredQuestion"), {
+              minItems: 1,
+              maxItems: 2,
+            }),
+          ),
         },
         { additionalProperties: false },
       ),
@@ -530,6 +580,24 @@ export const workerPart1 = {
             }),
           ),
           summary: Type.String({ minLength: 1, maxLength: 1024 }),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  followupAskedReply: Type.Object(
+    {
+      kind: Type.Literal("followup.asked"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+      payload: Type.Object(
+        {
+          workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+          question: Type.Ref("common.schema.json#/$defs/parkedDecision"),
         },
         { additionalProperties: false },
       ),
@@ -617,6 +685,13 @@ export const workerPart1 = {
           attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
           code: Type.Ref("common.schema.json#/$defs/errorCode"),
           reason: Type.String({ minLength: 1, maxLength: 512 }),
+          resetsAtMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/epochMs"),
+          ),
+          toolUnavailable: Type.Optional(Type.Literal(true)),
+          installationTool: Type.Optional(
+            Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+          ),
         },
         { additionalProperties: false },
       ),

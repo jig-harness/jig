@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { Window } from "happy-dom";
 
 const root = join(import.meta.dir, "builder");
 const read = (file: string) => readFileSync(join(root, file), "utf8");
@@ -72,4 +73,34 @@ test("site journeys lead to catalog fields and leave a path back to the guide", 
       expect(destinations.has(target ?? "")).toBe(true);
     }
   }
+});
+
+test("an incomplete setting link stops after its error instead of opening the field", () => {
+  const page = read("index.html");
+  const parser = page.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+  if (!parser) throw new Error("Expected the inline browser parser");
+  const html = page.replace(/<script(?: [^>]*)?>[\s\S]*?<\/script>/g, "");
+  const window = new Window({
+    url: "https://relay.example/builder/index.html#repo/drive.max_rounds/%XX",
+  });
+  Object.assign(window, { structuredClone });
+  window.document.write(html);
+  window.document.close();
+  window.eval(parser);
+  for (const script of [
+    "theme.js",
+    "generated/catalog.js",
+    "engine.js",
+    "builder.js",
+  ]) {
+    window.eval(read(script));
+  }
+  expect(window.document.querySelector("#toast")?.textContent).toBe(
+    "This setting link is incomplete.",
+  );
+  expect(
+    window.document
+      .querySelector("#nav .navitem.active")
+      ?.getAttribute("data-nav"),
+  ).toBe("goal-limits");
 });

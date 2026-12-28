@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import type { CredentialChange } from "../../packages/hub/src/program/credential-refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import { generateCheckpointKeyPair } from "../../packages/hub/src/core/source-bindings/signing.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
@@ -97,6 +98,7 @@ async function open(
     wallMs: Temporal.Now.instant().epochMilliseconds,
   });
   const defects: IntakeDefect[] = [];
+  const credentials: CredentialChange[] = [];
   const added: string[] = [];
   const sent: { url: string; method: string; credential: string | null }[] = [];
   // The recovered storage adds what the SQLite one leaves to its coordinator.
@@ -168,6 +170,7 @@ async function open(
         });
     },
     onDefect: (defect) => defects.push(defect),
+    onCredential: (change) => credentials.push(change),
   });
   /** Wait with a deadline for every in-flight loopback request to finish. */
   async function settle(deadlineMs = 5_000) {
@@ -202,6 +205,7 @@ async function open(
     clock,
     storage,
     defects,
+    credentials,
     added,
     sent,
     intake,
@@ -212,10 +216,10 @@ async function open(
       const scope = intake.issues?.scope;
       if (!scope) throw new Error("Missing GitHub source for scope checks");
       const check = scope.check.bind(scope);
-      scope.check = async (subject) => {
+      scope.check = async (...asked) => {
         trackStart();
         try {
-          return await check(subject);
+          return await check(...asked);
         } finally {
           trackDone();
         }
@@ -312,6 +316,49 @@ test("the conventional registry is looked for again after a while", async () => 
   }
 });
 
+test("the start asks nothing about a pull request that merged before the update", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  const mergedAt = Temporal.Now.instant().subtract({ hours: 48 }).toString();
+  hub.state.pull = {
+    state: "MERGED",
+    mergedAt,
+    closedAt: mergedAt,
+    mergeCommit: {
+      oid: "c".repeat(40),
+      parents: { nodes: [{ oid: "d".repeat(40) }] },
+    },
+  };
+  // No listing names it any more.
+  hub.openPulls([]);
+  hub.showPulls(
+    () => undefined,
+    () => [],
+  );
+  const item = () =>
+    hub.db.query("SELECT * FROM source_item WHERE item=?").get(PULL);
+  hub.trackScopeChecks();
+  await using _running = hub.intake.start();
+  await until("the source binding", () => hub.added.length >= 2);
+  await hub.deliver();
+  await hub.pass(() => item() !== null, 60_000);
+  // As an earlier release left it: the pull request without its review.
+  hub.db.run("DELETE FROM observation WHERE source='forge-review-page'");
+  const left = item();
+  // The hourly scan reads it, as it reads every pull request.
+  const endsAtMs = hub.clock.wallMs() + 1_800_000;
+  await hub.pass(() => hub.clock.wallMs() >= endsAtMs, 1_900_000);
+  expect(item()).toEqual(left);
+  expect(
+    hub.db
+      .query("SELECT 1 FROM observation WHERE source='forge-review-page'")
+      .all(),
+  ).toEqual([]);
+  expect(hub.defects).toEqual([]);
+});
+
 /** GitHub's answer when the owner has no registry by the convention. */
 const absentRegistry = ({ url }: Request) =>
   url.endsWith("/repos/example-owner/.jig-hub-authority")
@@ -383,7 +430,13 @@ describe("a registry with a signed checkpoint", () => {
           ],
           repositories: [
             repository,
-            { ...repository, ownerId: "9999", repositoryId: "1003" },
+            {
+              ...repository,
+              owner: "other-owner",
+              name: "other-repo",
+              ownerId: "9999",
+              repositoryId: "1003",
+            },
           ],
         },
         ...(ownerId === undefined
@@ -695,6 +748,135 @@ test("a token that ended sends nothing, and the Hub reads again soon after its r
   expect(gap(hub.db).status).toBe("closed");
 });
 
+test("a token GitHub refuses shows on Health with what to do until GitHub answers it again", async () => {
+  // One owner and its only repository: the notice cannot go through it.
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  const { github } = hub.sources;
+  const renewals = () =>
+    hub.intake.sourceHealth([String(REPO_ID)]).tokenRenewals;
+  // A static token has nothing to renew, so Health says nothing of it.
+  expect(renewals()).toBeUndefined();
+  await hub.deliver();
+  writeFileSync(github.tokenFile, "revoked-token\n");
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  expect(gap(hub.db).reason).toBe("access-missing");
+  expect(renewals()).toEqual([
+    expect.objectContaining({
+      ownerId: LOCATION.ownerId,
+      state: "failed",
+      reason: expect.stringMatching(/GitHub refuses.*replace or renew/i),
+    }),
+  ]);
+  expect(JSON.stringify(renewals())).not.toContain(github.tokenFile);
+  expect(hub.credentials).toEqual([
+    expect.objectContaining({
+      source: "github",
+      ownerId: LOCATION.ownerId,
+      refused: true,
+    }),
+  ]);
+
+  // The next delivery is read with the replaced token, and Health clears.
+  writeFileSync(github.tokenFile, `${TOKENS.github}\n`);
+  await hub.deliver({ action: "labeled" });
+  await hub.pass(() => renewals() === undefined, 120_000);
+  expect(hub.credentials.map(({ refused }) => refused)).toEqual([true, false]);
+});
+
+test("a registry token GitHub refuses at the start shows on Health though no read runs", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { registryToken: "revoked-token\n" },
+  );
+  const renewals = () =>
+    hub.intake.sourceHealth([String(REPO_ID)]).tokenRenewals;
+  await using _running = hub.intake.start();
+  await hub.pass(() => renewals() !== undefined, 60_000);
+  expect(renewals()).toEqual([
+    expect.objectContaining({
+      ownerId: LOCATION.ownerId,
+      state: "failed",
+      reason: expect.stringContaining("shared registry token file"),
+    }),
+  ]);
+  expect(hub.credentials).toEqual([
+    expect.objectContaining({
+      source: "registry",
+      ownerId: null,
+      refused: true,
+    }),
+  ]);
+});
+
+const readsOf = (hub: OpenHub) =>
+  hub.intake.sourceHealth([String(REPO_ID)]).sourceReads ?? [];
+const readOf = (hub: OpenHub, kind: string) =>
+  readsOf(hub).find(({ source }) => source === kind);
+
+test("a key Linear refuses shows on Health with what to do until Linear answers it again", async () => {
+  await using hub = await open();
+  const { tokenFile } = hub.sources.linear;
+  const { JigLinearOpenIssues: openIssues } = hub.answers;
+  if (!openIssues) throw new Error("the fixture lists a team's issues");
+  hub.answers.JigLinearChangedIssues = openIssues;
+  writeFileSync(tokenFile, "revoked-key\n");
+  expect(readOf(hub, "linear")).toMatchObject({ state: "waiting" });
+  await using _running = hub.intake.start();
+  await hub.pass(() => readOf(hub, "linear")?.state === "refused", 120_000);
+  expect(readOf(hub, "linear")?.reason).toMatch(
+    /Linear refuses.*Replace the Linear token file/,
+  );
+  // GitHub's reads go on, and Health says so.
+  await hub.pass(() => readOf(hub, "github")?.state === "ok", 120_000);
+  expect(JSON.stringify(readsOf(hub))).not.toContain("revoked-key");
+  expect(JSON.stringify(readsOf(hub))).not.toContain(tokenFile);
+
+  writeFileSync(tokenFile, `${TOKENS.linear}\n`);
+  await hub.pass(() => readOf(hub, "linear")?.state === "ok", 1_200_000);
+  expect(readOf(hub, "linear")?.readAtMs).toBeGreaterThan(0);
+});
+
+test("the time to an effect counts from the delivery's receipt, not from the start that read it", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  // Received while nothing reads: the Hub was stopping.
+  await hub.deliver();
+  await hub.clock.advance(180_000);
+  await using _running = hub.intake.start();
+  await hub.pass(
+    () => readOf(hub, "github")?.deliveries !== undefined,
+    180_000,
+  );
+  const took = readOf(hub, "github")?.deliveries;
+  expect(took?.count).toBe(1);
+  expect(took?.slowestMs).toBeGreaterThanOrEqual(180_000);
+  expect(took?.averageMs).toBe(took?.slowestMs);
+});
+
+test("a stop waits for no delivery that has had no effect yet", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { silent: true },
+  );
+  const receipt = '{"kind":"delivery","entity":"waiting","version":1}';
+  hub.db
+    .query("INSERT OR IGNORE INTO partition_head VALUES (?,'repo',0,NULL,NULL)")
+    .run(REPO_PARTITION);
+  hub.db
+    .query("INSERT INTO event_record VALUES (?,'delivery','waiting',1,?,1,?)")
+    .run(REPO_PARTITION, PULL, receipt);
+  const running = hub.intake.start();
+  // The scripted clock stands still, so only the stop itself can end this.
+  await running[Symbol.asyncDispose]();
+  expect(readOf(hub, "github")?.deliveries).toBeUndefined();
+});
+
 const shortOf = (hub: OpenHub, repositoryId = REPO_ID) =>
   hub.intake.sourceHealth([String(repositoryId)]).degradedSources;
 
@@ -723,20 +905,58 @@ test("Health names a source whose sign-in is missing at the start, though an ear
   expect(shortOf(hub, 9)).toEqual([]);
 });
 
+test("holding the clock for a scope check changes nothing the check is asked", async () => {
+  await using hub = await open();
+  const scope = hub.intake.issues?.scope;
+  if (!scope) throw new Error("Missing GitHub source for scope checks");
+  const seen: Parameters<typeof scope.check>[] = [];
+  scope.check = async (...asked) => {
+    seen.push(asked);
+    return { kind: "outside" };
+  };
+  hub.trackScopeChecks();
+  const { signal } = new AbortController();
+  const subject = {
+    kind: "repository",
+    forgeId: LOCATION.forgeId,
+    ownerId: LOCATION.ownerId,
+    repoId: String(REPO_ID),
+  } as const;
+  expect(await scope.check(subject, true, signal)).toEqual({ kind: "outside" });
+  expect(seen).toEqual([[subject, true, signal]]);
+  expect(seen[0]?.[2]).toBe(signal);
+});
+
 test("Health names a source whose listing is refused, until it is listed again", async () => {
   await using hub = await open((sources) => ({
     ...sources,
     linear: undefined,
   }));
   const { tokenFile } = hub.sources.github;
+  const listings = () =>
+    hub.asked.filter((name) => name === "JigOpenIssues").length;
+  // Hold the clock while the healthy registry check runs, so none of its
+  // requests starts past the deadline of the check.
+  hub.trackScopeChecks();
   await using _running = hub.intake.start();
-  await hub.pass(() => shortOf(hub).length === 0, 120_000);
-  writeFileSync(tokenFile, "");
+  // The first listing and the first scans run side by side, and Health needs
+  // them all.
+  await hub.pass(() => listings() > 0 && shortOf(hub).length === 0, 120_000);
+  expect(hub.refused).toEqual([]);
+  writeFileSync(tokenFile, "not-the-token");
   // The next whole scan is an hour away. The next listing is not.
-  await hub.pass(() => shortOf(hub).length > 0, 600_000);
+  await hub.pass(
+    () => hub.refused.includes("JigOpenIssues") && shortOf(hub).length > 0,
+    600_000,
+  );
   expect(shortOf(hub)).toEqual(["example-owner/sample"]);
+  const before = listings();
   writeFileSync(tokenFile, TOKENS.github);
-  await hub.pass(() => shortOf(hub).length === 0, 1_800_000);
+  await hub.pass(
+    () => shortOf(hub).length === 0 && listings() > before,
+    1_800_000,
+  );
+  expect(shortOf(hub)).toEqual([]);
 });
 
 test("a stop does not wait for a registry that never answers", async () => {

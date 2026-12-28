@@ -119,7 +119,7 @@ of it is published yet.
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
-| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig doctor [--offline] [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, what a drive's pass can reach (warnings only; opens one connection to `1.1.1.1:443` and sends nothing, `--offline` leaves it out), the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
 | `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -245,17 +245,24 @@ One session carries one order:
    `CLAUDE.md`) first and name the sections of the procedure that are its part.
    For an order that changes code they also ask for tests, the repository's own
    quick checks, a fix for every regression the change causes and a report of
-   what ran; a read-only order, a follow-up and an owner duty get none of these
+   what ran. Follow-ups and owner duties get none of these
    steps. They say which wins when these disagree: the order's rules, then the
    repository's instructions, then the procedure; the issue never says how to
    work ([`working-rules.ts`](harness/src/working-rules.ts)). It runs without
    the settings, rules and MCP (Model Context Protocol) servers of the person
    and of the checkout. Its output never reaches the session.
    Managed Claude Code, Codex, Antigravity and OpenCode run on Linux in [an isolation
-   the harness builds and checks](#the-agents-isolation). Antigravity takes
-   pickups and reviews; a review only reads, and one that changed the
-   workspace or proposes a patch is refused. An owner duty is refused too: no
-   duty has a complete typed output contract yet.
+   the harness builds and checks](#the-agents-isolation). Pickups, review
+   responses, CI repairs and conflict resolutions can edit the disposable
+   checkout and run local commands with each tool. Every worker proposes
+   artifacts for the host to publish. The harness refuses owner duties until
+   they have a complete typed output contract.
+   When the Hub's offer says `mayAsk`, the instructions of a pickup also say how
+   the agent can end with one question for a person, for every one of these
+   tools. The answers of people to earlier questions come from the offer alone.
+   They are one section of the instructions, marked as data, and change neither
+   the isolation nor anything else of the order
+   ([ADR-0036](../docs/adr/ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
 4. The agent lists its files in `jig-result.json`. The harness measures each
    file itself, reads the structured ones against their schemas, and takes
    every identity from the order, so an agent cannot claim a digest, a commit
@@ -394,7 +401,10 @@ The first program inside is the harness again. It reads from the running system
 whether the isolation holds: separate processes without privileges, exactly the
 expected mounts and each of them showing the file or directory it should, none
 of the private places, no variable that is not on the list or has another
-value, and a way out that refuses every installed forge. It says the result on
+value, and a way out that refuses every installed forge and one address that is
+neither a forge nor a model. That address ends in `.invalid`, which is reserved
+and names no host, and is too long to look up, so asking for it sends nothing off
+the machine. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
@@ -404,10 +414,10 @@ agent's git directory, is removed with it.
 
 Codex and Antigravity have a sandbox of their own for the commands they run.
 It cannot be built inside this isolation, so the harness turns it off: the
-isolation is the boundary. A read-only Antigravity review is told by its
-settings to run no command and write nothing but its output; the harness then
-compares the workspace and the git directory it was given with how they were.
-Other worktrees of the repository may change meanwhile. Codex also needs the helper programs that its release puts beside
+isolation is the boundary. Antigravity's managed settings permit local
+commands and edits to the checkout and proposal output. Its client
+compatibility probe uses separate read-only settings. Codex also needs the
+helper programs that its release puts beside
 `codex` (`codex-code-mode-host` and `codex-exec-server`). The isolation shows
 them read-only, and the order is refused when one is missing.
 
@@ -520,14 +530,20 @@ sign-in itself, and the harness never opens the file:
   keeps nothing of it, and refuses every other request.
 - **A network that is away for a moment.** A client that could not reach its
   sign-in, before the account was looked up, has done no work. The harness asks
-  it again for up to three minutes within the same attempt, so the item does not
-  lose its attempt. A sign-in that Google refused ends the run at once.
+  it again for up to three minutes within the same attempt. A sign-in that
+  Google refused ends the run at once.
+  Once the host claims an item from the hub, the attempt still counts if
+  isolation refuses startup or the run ends because isolation blocked a
+  required address.
 
 The agent can read its sign-in, as with Claude Code. A result or file of its
 that holds a Google access or renewal token is refused, and the tokens are
-blanked in what the harness passes on from standard error. Antigravity names no limit
-before an agent starts: `jig limits antigravity` says `credential-revoked` when
-the sign-in is missing and `unknown` otherwise. Its result names no reset time.
+blanked in what the harness passes on from standard error.
+`jig limits antigravity` reads usage windows in isolation when available.
+If a valid profile is missing its sign-in file or the file fails the privacy checks,
+the command reports `credential-revoked` and names the expected file,
+`.gemini/antigravity-cli/antigravity-oauth-token` under `JIG_ANTIGRAVITY_HOME`.
+A profile with only `antigravity-oauth-token-unified` needs the expected file.
 
 **The sign-in of OpenCode (and its border with the dispatcher).** A managed
 OpenCode runner serves a provider account through OpenCode 2.x inside the same
@@ -703,6 +719,15 @@ records.
   the check does not allow. Its updates are therefore refused for now, and it
   stays on the pinned version.
 
+**The record of each check.** Every check, passed or failed, adds one line to
+`<jig home>/harness/clients/check-results.jsonl`: the tool, its version, the
+digest of its program, the machine's platform, the revision of the contract
+Jig checks clients against, where the client came from, the time and, for a
+failure, the check that failed. A client is switched to only through a passing
+line for exactly that program, platform and contract revision. When that line
+cannot be written or read, the client in use stays and the next run tries
+again.
+
 **The switch and the way back.** A client that passed is used from the next
 work order on; a running attempt keeps its own. A client that failed is not
 tried again until there is a newer version or `--force` is given, also when the
@@ -817,8 +842,12 @@ refused. What is proven:
   repository), `owner/repo#N` or `https://github.com/owner/repo/pull/N`, and
   their own options (`drive-pr`: `--bots-only`, `--keep-draft`,
   `--targeted-checks`). Anything else refuses before the start and lists the
-  forms. The target is parsed once, its base and head are read and proven, and
-  the tool is given the canonical address, not the person's text. A pull
+  forms. The target is parsed once, its base and head are read and proven
+  (together with the `.config/jig.yaml` at the pull request's head commit, in
+  the person's layers, with and without the `JIG__` environment overrides, and on
+  its own, refusing a symlink, submodule, unreadable configuration or relative
+  `JIG_HOME` or `JIG_OVERLAY`), and the tool is given the canonical
+  address, not the person's text. A pull
   request GitHub does not show refuses, because GitHub answers 404 for what a
   token cannot read;
 - for `do-item` and the skills that start from an item or from words
@@ -864,12 +893,26 @@ repository. Every place that can name it is asked at every start:
    machine's operator names the registries kept elsewhere, in
    [the form the hub reads](hub/src/core/source-bindings/README.md#the-github-registry).
    Nothing but the operator can know of those, so a missing file refuses every
-   run. Where there are none, the operator says so:
+   run, and so does a file that says nothing of the owner of a repository the
+   run is about. The refusal says what to add; the harness searches for no
+   other registry. An owner's conventional registry is named here too, because
+   a hub may use another name or branch all the same.
+
+   **A first setup, with no registry anywhere,** needs one explicit step: the
+   operator asks whoever runs a hub for that owner, and then says of the owner,
+   by the ID the refusal prints, that there is none:
 
    ```json
-   {"registries":[]}
+   {
+     "registries": [],
+     "ownersWithoutRegistry": [
+       {"forgeId": "github.com", "owner": "acme", "ownerId": "9001"}
+     ]
+   }
    ```
 
+   Such an entry is refused once a registry of that owner is found, and an
+   owner cannot be in both lists. The hub's own configuration has no such list.
    Like the installation record, the file must belong to the user and be
    writable by nobody else.
 2. The organization's `jig_authority_registry` repository property, which names
@@ -878,10 +921,15 @@ repository. Every place that can name it is asked at every start:
    (`values_editable_by: org_actors`), and when it is declared once.
 3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
 
-Two that name different registries prove nothing. A conventional repository
-that GitHub does not show counts as not there only to a credential shown to
-see every repository of the owner, whichever other registry was found. An entry of the operator's file for another forge, or with
-another `ownerId` than the owner has, refuses the run.
+Two that name different registries prove nothing. So a conventional registry
+kept on another branch than its repository's default is refused even when the
+operator names it, until its owner makes that branch the default. A
+conventional repository that GitHub does not show counts as not there only to a
+credential shown to see every repository of the owner, whichever other registry
+was found. An entry of the operator's file for another forge refuses the run,
+and so does one under `registries` with another `ownerId` than the owner has.
+An entry of `ownersWithoutRegistry` counts by its `ownerId` alone; the name in
+it is for the reader.
 
 **What counts as proof.** The registry is verified as the hub verifies it: the
 rules that protect its branch, its whole history from the first commit, and
@@ -891,10 +939,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, the token is
-  that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do), and none of the 100 newest open pull requests carries a
-  hub's mark. An organization's missing registry proves nothing,
+- no registry was found, the operator's file says that the owner has none, the
+  owner is a person's own account, the token is that account's own with the
+  whole `repo` scope (a fine-grained or unreadable scope does not do), and none
+  of the 100 newest open pull requests carries a hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.
@@ -923,8 +971,8 @@ checks cannot be turned off. GitHub Enterprise is not supported.
 
 **Proven again at launch.** Immediately before the tool starts, the whole proof
 is made again on fresh reads. The run refuses if anything differs: a
-repository's ID, owner or default branch, or the repository a fork was made
-from. What a moved script publishes later is proven
+repository's ID, owner or default branch, the repository a fork was made
+from, or the commit a named pull request's head is at. What a moved script publishes later is proven
 [once more, before each write](#the-skills-scripts). The scripts still in the
 plugin make
 no such check, and neither does a command the agent runs by itself.
@@ -933,6 +981,20 @@ The run hands what it proved to the scripts it leads to (`JIG_LOCAL_RUN_PROOF`),
 so a repository whose owner, name, registry, default branch or parent changed
 since then refuses even if it is unmanaged again, and so does one whose pull
 request now comes from another repository.
+
+**The drive begins at the proven commit.** The same proof carries the head
+commit each named pull request was admitted at. Until the drive has begun,
+`drive-pr`'s placement, its attach and `drive.ts` refuse with
+`authority-unverified` (exit `2`) when the pull request's head is another
+commit, or when the worktree is: with commits of its own on top, or with a
+`.config/jig.yaml` that is not the commit's, read from the disk whatever
+`git status` says of it. Placement then creates no
+tree, no pass starts and nothing is pushed. `DRIVE_PR_ATTACH=off` attaches nothing and
+is held to the same check; `--dry-run`, which starts no pass, is not. A drive
+armed in an Orca tab is handed the proof with its command. Once the drive has
+begun, its own pushes move the head, so its passes and a later arm in the same
+run go on; a new run proves the head it finds. A pull request the run opened
+itself was not there to admit and is not held to a commit.
 
 **Stopping.** A stop signal sent to the harness (`SIGINT`, `SIGTERM`, `SIGHUP`),
 or the deadline, ends the tool and everything that still carries the run's
@@ -957,9 +1019,11 @@ Some things are **not** proven:
   (`acme/app` inside a longer sentence included), or that the agent finds by
   itself while it works. The agent has the person's own credentials and can
   reach whatever they can.
-- **What a later working tree says.** `drive-pr` can work in a tree at the pull
-  request's head, whose own configuration may name another issue repository or
-  store. Only the configuration that is there at the start is read.
+- **What a later working tree adds.** The configuration at the pull request's
+  head commit is proven before a run starts, and moved scripts check it again
+  before each publication; a commit pushed to that head afterwards can still
+  change what an unmoved script or the agent's own commands read, and a newly
+  created worktree's own tool settings file is not read beforehand.
 - **What is no repository.** A reflection store that is a database or a command
   is not proven, and neither is what a hook or a connector of the agent tool
   does, nor the settings an administrator gives the tool for the whole machine,

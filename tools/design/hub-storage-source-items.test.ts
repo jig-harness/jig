@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { openHubStorage } from "../../packages/hub/src/storage/index.ts";
-import { accepted, fixture } from "./hub-storage-fixture.ts";
+import { accepted, fixture, onPostgres } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
   checkRead,
@@ -706,7 +706,8 @@ test("refuses a damaged projection instead of guessing", () => {
     "family_revision='{'",
     `family_revision='{"state":{"revision":0}}'`,
     "presence='[]'",
-    "source_state=x'00'",
+    // A column of PostgreSQL holds its own type and no other.
+    ...(onPostgres ? [] : ["source_state=x'00'"]),
   ]) {
     f.db.exec(`UPDATE source_item SET ${damage}`);
     expect(() => store.sourceItem(issue.partition, issue.target)).toThrow(

@@ -1,23 +1,143 @@
-// Scope: the viewer read for one pull request's review rounds (`work.rounds`).
+// Scope: the viewer read for one pull request's review rounds (`work.rounds`),
+// and the short series of them that each row of a page carries.
 // Reads directly from the Hub's measurement store under the viewer's current
 // grant, preserving measured (including zero), absent, withheld, and withdrawn
 // states so unread rounds stay gaps and narrowed grants withhold at once.
+import { measurementReader } from "../adapters/viewer/measurement-reader.ts";
+import { repositoriesWith } from "../core/viewer/access.ts";
+import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WorkRoundsRequest } from "@jig/protocol/work-rounds";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
+import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
-import { viewerSubject } from "../storage/viewers.ts";
+import type {
+  MeasurementReader,
+  RecoveredHubStorage,
+} from "../storage/index.ts";
+import { repoPartition } from "../storage/records.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+
+export type SnapshotRoundRow = ViewerRowUpdate & {
+  readonly roundsVisibility?: string;
+};
 
 export interface WorkRoundsOptions {
   readonly hub: Pick<RecoveredHubStorage, "ready" | "workRounds">;
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
   readonly repositories: readonly BoundRepository[];
   readonly now: () => number;
+}
+
+/** The bound repositories that the grant names, for a measurement read. */
+function readerOf(
+  access: ViewerAccess,
+  repositories: readonly BoundRepository[],
+): MeasurementReader {
+  return measurementReader(access, readable(access, repositories));
+}
+
+/** The bound repositories whose work the viewer may read. */
+function readable(
+  access: ViewerAccess,
+  repositories: readonly BoundRepository[],
+) {
+  const allowed = new Set(
+    repositoriesWith(access, "work.read").map((name) => name.toLowerCase()),
+  );
+  return repositories.filter(({ repoId }) => allowed.has(repoId.toLowerCase()));
+}
+
+/** The same rows with the review rounds of their pull requests, read once for
+ * all of them. An issue tells of a pull request only where its row names it:
+ * who may not see the host that opened one does not learn of it here. */
+export function withReviewRounds(
+  hub: Pick<RecoveredHubStorage, "rowRounds">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly ViewerRowUpdate[],
+  forSnapshot = false,
+): SnapshotRoundRow[] {
+  const names = new Map(
+    repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
+  );
+  const roundRepos = readable(access, repositories);
+  const isRoundPull = (workId: string, repoId: string) => {
+    const [, forge = "", id = ""] = workId.split(":");
+    return roundRepos.some(
+      (repo) =>
+        repo.repositoryId === id &&
+        repo.repoId === repoId &&
+        (!repo.workPartition ||
+          repo.workPartition === repoPartition(forge, id)),
+    );
+  };
+  const found = hub.rowRounds(
+    readerOf(access, repositories),
+    rows
+      .filter(({ workId, repoId, linkedPulls }) =>
+        workId.startsWith("pull:")
+          ? isRoundPull(workId, repoId)
+          : Boolean(linkedPulls?.length),
+      )
+      .map(({ workId }) => workId),
+  );
+  return rows.map((row) => {
+    const rounds = found.get(row.workId);
+    if (!rounds) return row;
+    const {
+      repositoryId,
+      prNumber,
+      visibility,
+      newComments,
+      openComments,
+      isPartial,
+      ...facts
+    } = rounds;
+    const isNamed =
+      row.workId.startsWith("pull:") ||
+      row.linkedPulls?.some(
+        (pull) =>
+          pull.prNumber === prNumber && pull.repoId === names.get(repositoryId),
+      );
+    return isNamed
+      ? {
+          ...row,
+          ...(forSnapshot ? { roundsVisibility: visibility } : {}),
+          reviewRounds: {
+            ...facts,
+            newComments: [...newComments],
+            openComments: [...openComments],
+            ...(isPartial ? { partial: true } : {}),
+          },
+        }
+      : row;
+  });
+}
+
+/** Match the authorization of each copied series under the renewed grant. */
+export function snapshotRoundsStillVisible(
+  hub: Pick<RecoveredHubStorage, "rowRoundsVisibility">,
+  repositories: readonly BoundRepository[],
+  access: ViewerAccess,
+  rows: readonly SnapshotRoundRow[],
+): boolean {
+  const measured = rows.filter(
+    ({ reviewRounds }) => reviewRounds !== undefined,
+  );
+  if (measured.length === 0) return true;
+  const visibility = hub.rowRoundsVisibility(
+    readerOf(access, repositories),
+    measured.map(({ workId }) => workId),
+  );
+  return measured.every(
+    ({ workId, roundsVisibility }) =>
+      roundsVisibility !== undefined &&
+      visibility.get(workId) === roundsVisibility,
+  );
 }
 
 export function workRoundsHandler({
@@ -32,16 +152,10 @@ export function workRoundsHandler({
       const message = request.message as WorkRoundsRequest;
       await checkAuthority(hub, request.signal);
       viewerValue(viewers.verifyAccess(access));
-      const allowed = new Set(access.repositories.map((r) => r.toLowerCase()));
-      const scoped = repositories.filter((repo) =>
-        allowed.has(repo.repoId.toLowerCase()),
+      const answer = hub.workRounds(
+        readerOf(access, repositories),
+        message.payload.workId,
       );
-      const reader = {
-        subject: viewerSubject(access.principalId),
-        grantRevision: access.grantRevision,
-        repositories: scoped,
-      };
-      const answer = hub.workRounds(reader, message.payload.workId);
       if (!answer.ok) {
         if (answer.code === "not-found")
           throw new RequestRefusal("not-found", 404);
@@ -67,7 +181,15 @@ export function workRoundsHandler({
             totalRounds: answer.totalRounds,
             truncated: answer.truncated,
             keptFromMs: answer.keptFromMs,
-            rounds: [...answer.rounds],
+            rounds: answer.rounds.map(
+              ({ readLater, openComments, ...round }) => ({
+                ...round,
+                ...(readLater && request.roundReads ? { readLater } : {}),
+                ...(openComments && request.reviewOpenComments
+                  ? { openComments }
+                  : {}),
+              }),
+            ),
           },
         },
       };

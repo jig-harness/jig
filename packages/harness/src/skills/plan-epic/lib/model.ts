@@ -13,6 +13,7 @@
  */
 
 import { isRecord } from "../../../../../../plugin/shared/guards.ts";
+import type { OpsCheck } from "../../../../../../plugin/shared/ops-check.ts";
 import { CLOSED_STATE_TYPES } from "../../../../../../plugin/shared/tracker/port.ts";
 import { ANY_KEY_SOURCE } from "../../../../../../plugin/shared/tracker/keys.ts";
 
@@ -55,11 +56,7 @@ export interface Child {
   childCount: number;
 }
 
-/** What a repository's `plan_epic.ops_check_command` answered for one child. */
-export type OpsCheck =
-  | { status: "complete"; evidence: string }
-  | { status: "incomplete"; evidence: string | null }
-  | { status: "unchecked"; reason: string };
+export type { OpsCheck };
 
 /** Everything the offline commands need that the tracker's configuration supplies. */
 export interface SnapshotSettings {

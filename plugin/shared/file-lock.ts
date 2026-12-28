@@ -253,6 +253,10 @@ function holdFileLockSync(lock: string): (() => void) | null {
   return () => release(lock, content);
 }
 
+function lockWaitCancelled(options: FileLockOptions): boolean {
+  return options.signal?.aborted === true;
+}
+
 /** Takes the lock for `key`, runs `body` and releases it; `null` when the lock was not taken in time. */
 export async function withFileLock<T>(
   key: string,
@@ -263,17 +267,20 @@ export async function withFileLock<T>(
   const lock = fileLockPath(key, options.root, options.name);
   const content = ownContent();
   const deadline = performance.now() + (options.waitMs ?? LOCK_WAIT_MS);
-  while (!tryTake(lock, content)) {
+  while (!lockWaitCancelled(options)) {
+    if (tryTake(lock, content)) {
+      try {
+        return { value: await body() };
+      } finally {
+        release(lock, content);
+      }
+    }
     reclaim(lock, deadline);
-    if (performance.now() >= deadline || options.signal?.aborted === true)
+    if (performance.now() >= deadline || lockWaitCancelled(options))
       return null;
     await new Promise((done) => setTimeout(done, POLL_MS));
   }
-  try {
-    return { value: await body() };
-  } finally {
-    release(lock, content);
-  }
+  return null;
 }
 
 /**

@@ -644,6 +644,17 @@ describe("drive.ts — the claim-refresh timer never opens the state store (stru
   const NOTE_TAKEOVER_GOLDEN = `{
   if (driverRuntime.compromised !== "") return;
   driverRuntime.compromised = lock.what;
+  // Test-only handshake, unset by default: signal that the takeover has been
+  // observed here, so a test holding another write can release it knowing the
+  // post-write takeover check will see it.
+  const signal = process.env.DRIVE_PR_TAKEOVER_TEST_SIGNAL;
+  if (signal) {
+    try {
+      writeFileSync(signal, "");
+    } catch {
+      // Best-effort test signal; the takeover handling does not depend on it.
+    }
+  }
   void stopActivePass(\`the \${lock.what} lock was recovered by another driver\`);
   driverRuntime.quotaSleepAbort?.abort();
 }`;

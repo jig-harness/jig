@@ -1,0 +1,13 @@
+{
+  "kind": "work.answer",
+  "v": 1,
+  "id": "a1",
+  "payload": {
+    "workId": "issue:github.com:1001:12",
+    "expectedOccurrenceId": "question:0123456789abcdef",
+    "questionDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+    "option": "B",
+    "note": "Typed rows, please.",
+    "idempotencyKey": "answer-issue-12"
+  }
+}

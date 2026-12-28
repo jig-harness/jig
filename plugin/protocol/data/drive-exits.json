@@ -118,7 +118,7 @@
       "driveStatusExit": 1,
       "driveExit": 1,
       "endsDrive": true,
-      "meaning": "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An unanswered pass process scan or takeover doctor read also reports `read failed` and waits for a person to re-check it. A takeover claim whose author's repository permission could not be read before a pass stops the drive here too, as a `read failed` stop the dispatcher may re-drive. A failed gate or CI check remains `gates failed`. When a recorded answer to a circuit park keeps the drive stopped, the stop is no failure: the driver's closing report names the park and the answer with cause `needs-person`, and Dispatch reports `stopped by person`.",
+      "meaning": "The state could not be read, or a step failed: `drive.ts` also ends with it when a pass fails. A CI-repair pass that fails, or is killed at its deadline, after moving the pull request's head does not end the drive when its termination and cleanup were confirmed: the driver gates the new head. When they could not be confirmed, the drive ends here, wherever the head is. With repair budget left on the head, the drive also ends here when the head of the open pull request did not move or could not be read. A probe stop marked as a read failure keeps the read diagnostic, and the dispatcher re-drives it once per pull-request head. A second such stop on the same head needs a person. A final CI read or tool failure names the failed step in the drive log and the stop record. Dispatch reports it as `read failed` or `tool failed`. An unanswered pass process scan or takeover doctor read also reports `read failed` and waits for a person to re-check it. A takeover claim whose author's repository permission could not be read before a pass stops the drive here too, as a `read failed` stop the dispatcher may re-drive. A failed gate or CI check remains `gates failed`. When a recorded answer to a circuit park keeps the drive stopped, the stop is no failure: the driver's closing report names the park and the answer with cause `needs-person`, and Dispatch reports `stopped by person`.",
       "stop": "stopped on a failure; the drive's log says what failed",
       "cause": "tool-failed",
       "nextOwner": "person",
@@ -391,7 +391,7 @@
       "driveStatusExit": null,
       "driveExit": null,
       "endsDrive": false,
-      "meaning": "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way. Not an end state: clear the hold, then push again."
+      "meaning": "A `hold-push` directive in the drive's mailbox is in force, so nothing was pushed; the pre-push hook's recheck exits with it to stop a push already under way, and `finish-round.ts` reports it as `PUSH_HELD` rather than a push failure. Not an end state: the driver waits for the hold to clear (bounded by `DRIVE_PR_PAUSE_MAX_SEC`) and re-runs the round."
     },
     {
       "name": "MAILBOX_STOPPED",
@@ -510,6 +510,20 @@
       "cause": "tool-failed",
       "nextOwner": "line",
       "nextStep": "Re-arm the drive in its existing worktree."
+    },
+    {
+      "name": "PUSH_HOLD_TIMEOUT",
+      "kind": "driver-only",
+      "exit": 27,
+      "driveStatusExit": null,
+      "driveExit": 27,
+      "endsDrive": true,
+      "meaning": "A `hold-push` directive in the drive's mailbox outlasted the wait the driver gives it after a refused push (`DRIVE_PR_PAUSE_MAX_SEC`). Resume it, then re-arm.",
+      "stop": "stopped: a mailbox push hold outlasted its wait",
+      "cause": "deadline",
+      "nextOwner": "person",
+      "nextAct": "Do",
+      "nextStep": "Resume it, then re-arm."
     }
   ]
 }

@@ -27,6 +27,10 @@ export interface Refusal {
   readonly ok: false;
   readonly code: RefusalCode;
   readonly reason: string;
+  /** The installed tool was unavailable and no agent ran for this order. */
+  readonly toolUnavailable?: true;
+  /** A tool whose failure blocks the tested installation as a whole. */
+  readonly installationTool?: string;
   readonly malformedHandIn?: true;
   /** True when the refusal was specifically a patch that did not apply to the starting commit. */
   readonly patchInvalid?: true;
@@ -53,6 +57,15 @@ export const refuse = (code: RefusalCode, reason: string): Refusal => ({
   reason: reason.slice(0, REASON_LENGTH),
 });
 
+export const unavailableTool = (
+  refusal: Refusal,
+  installationTool?: string,
+): Refusal => ({
+  ...refusal,
+  toolUnavailable: true,
+  ...(installationTool ? { installationTool } : {}),
+});
+
 /** Marks an invalid hand-in that can be sent back for one format correction. */
 export const malformedHandIn = (
   reason: string,
@@ -68,7 +81,13 @@ export const limitReached = (
   code: "rate-limited" | "budget-exhausted",
   reason: string,
   resetsAtMs: number | undefined,
-): Refusal => ({ ...refuse(code, reason), limit: { resetsAtMs } });
+): Refusal => {
+  const named = Math.ceil(resetsAtMs ?? Number.NaN);
+  return {
+    ...refuse(code, reason),
+    limit: { resetsAtMs: named >= 0 && named <= 8.64e15 ? named : undefined },
+  };
+};
 
 /** The harness, its manifest, its record or a plugin is not the tested set. */
 export const incompatible = (reason: string): Refusal =>

@@ -1,23 +1,28 @@
 ---
-import Plate from "../components/Plate.astro";
-import Base from "../layouts/Base.astro";
+import DocLinks from "../components/DocLinks.astro";
+import Relay from "../layouts/Relay.astro";
 ---
 
-<Base title="Not found">
-  <section class="page wrap lost">
-    <Plate name="engine" width="360px" tone={0.7} />
-    <div class="intro">
-      <h1 class="display">No page here</h1>
-      <p>Try the <a href="/modules/">modules</a>, the <a href="/adopt/existing/">adoption guide</a> or the <a href="/glossary/">glossary</a>.</p>
-    </div>
+<Relay title="Not found">
+  <section class="band wrap lost">
+    <h1 class="display">This page does not exist</h1>
+    <p class="lede">The address may have a typing mistake, or the page has moved. Search with the button at the top, or start from one of these.</p>
+    <DocLinks
+      items={[
+        { icon: "terminal", href: "/adopt/", title: "Install Jig", note: "Add it to your coding agent and audit your repository." },
+        { icon: "route", href: "/factory/", title: "How it works", note: "Follow a change from its issue to the merge." },
+        { icon: "book", href: "/docs/", title: "Docs", note: "Every guide and reference page." },
+      ]}
+    />
   </section>
-</Base>
+</Relay>
 
 <style>
   .lost {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 32px;
-    align-items: center;
+    max-width: 860px;
+    margin-inline: auto;
+  }
+  .lede {
+    margin: 0 0 34px;
   }
 </style>

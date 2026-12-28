@@ -21,6 +21,7 @@ import { tmpdir } from "node:os";
 
 import { join } from "node:path";
 
+import { FAIL_MODULE_PATH } from "./terminal-state-bare-literals.ts";
 import { closeTypeScriptService } from "./terminal-states-consistency.ts";
 import { runChapterCheck as runCheck } from "./protocol-test.ts";
 
@@ -55,6 +56,7 @@ describe("runCheck — the lease.ts + drive-status.ts out-of-band checks reach t
     "export const QUOTA_PARKED_EXIT = 16;",
     "export const MAILBOX_STOPPED_EXIT = 18;",
     "export const MAILBOX_PAUSE_TIMEOUT_EXIT = 19;",
+    "export const PUSH_HOLD_TIMEOUT_EXIT = 27;",
     "export const TAKEN_OVER_EXIT = 20;",
     "export const CI_REPAIR_SPENT_EXIT = 21;",
     "export const CI_INFRA_PERSISTED_EXIT = 23;",
@@ -68,6 +70,7 @@ describe("runCheck — the lease.ts + drive-status.ts out-of-band checks reach t
     "export const QUOTA_PARKED_EXIT = driverOnlyExitCode('QUOTA_PARKED');",
     "export const MAILBOX_STOPPED_EXIT = driverOnlyExitCode('MAILBOX_STOPPED');",
     "export const MAILBOX_PAUSE_TIMEOUT_EXIT = driverOnlyExitCode('MAILBOX_PAUSE_TIMEOUT');",
+    "export const PUSH_HOLD_TIMEOUT_EXIT = driverOnlyExitCode('PUSH_HOLD_TIMEOUT');",
     "export const TAKEN_OVER_EXIT = driverOnlyExitCode('TAKEN_OVER');",
     "export const CI_REPAIR_SPENT_EXIT = driverOnlyExitCode('CI_REPAIR_SPENT');",
     "export const CI_INFRA_PERSISTED_EXIT = driverOnlyExitCode('CI_INFRA_PERSISTED');",
@@ -240,6 +243,31 @@ describe("runCheck — the lease.ts + drive-status.ts out-of-band checks reach t
     await withSeams(paths, async () => expect(await runCheck()).toBe(1));
   });
 
+  test("a lease module fail(11, ...) literal fails runCheck(), while fail(SESSION_LEASE_HELD_EXIT, ...) passes", async () => {
+    // A fixture lives outside lib/state, so it names the fail module by path.
+    const cliImport = `import { fail } from "${FAIL_MODULE_PATH}";`;
+    const clean = healthyPaths();
+    clean.leaseTsSource = fixture(
+      "clean-fail-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(SESSION_LEASE_HELD_EXIT, "held"); }\n`,
+    );
+    await withSeams(clean, async () => expect(await runCheck()).toBe(0));
+
+    const broken11 = healthyPaths();
+    broken11.leaseTsSource = fixture(
+      "bare-11-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(11, "held"); }\n`,
+    );
+    await withSeams(broken11, async () => expect(await runCheck()).toBe(1));
+
+    const broken13 = healthyPaths();
+    broken13.leaseTsSource = fixture(
+      "bare-13-lease-source.ts",
+      `${cliImport}\n${healthyLeaseSource}export function refuse(): never { return fail(13, "elsewhere"); }\n`,
+    );
+    await withSeams(broken13, async () => expect(await runCheck()).toBe(1));
+  });
+
   test("a missing lease.ts source file fails closed", async () => {
     const paths = healthyPaths();
     const missingDir = mkdtempSync(
@@ -284,6 +312,7 @@ describe("runCheck — the outOfBand name-pairing check reaches the real entry p
     "export const QUOTA_PARKED_EXIT = 16;",
     "export const MAILBOX_STOPPED_EXIT = 18;",
     "export const MAILBOX_PAUSE_TIMEOUT_EXIT = 19;",
+    "export const PUSH_HOLD_TIMEOUT_EXIT = 27;",
     "export const TAKEN_OVER_EXIT = 20;",
     "export const CI_REPAIR_SPENT_EXIT = 21;",
     "export const CI_INFRA_PERSISTED_EXIT = 23;",
@@ -297,6 +326,7 @@ describe("runCheck — the outOfBand name-pairing check reaches the real entry p
     "export const QUOTA_PARKED_EXIT = driverOnlyExitCode('QUOTA_PARKED');",
     "export const MAILBOX_STOPPED_EXIT = driverOnlyExitCode('MAILBOX_STOPPED');",
     "export const MAILBOX_PAUSE_TIMEOUT_EXIT = driverOnlyExitCode('MAILBOX_PAUSE_TIMEOUT');",
+    "export const PUSH_HOLD_TIMEOUT_EXIT = driverOnlyExitCode('PUSH_HOLD_TIMEOUT');",
     "export const TAKEN_OVER_EXIT = driverOnlyExitCode('TAKEN_OVER');",
     "export const CI_REPAIR_SPENT_EXIT = driverOnlyExitCode('CI_REPAIR_SPENT');",
     "export const CI_INFRA_PERSISTED_EXIT = driverOnlyExitCode('CI_INFRA_PERSISTED');",

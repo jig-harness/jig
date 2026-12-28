@@ -93,7 +93,7 @@ import {
   connectTracker,
   deliveryFactOf,
   type EpicComments,
-  fetchAcceptedEpics,
+  fetchAcceptedEpics as acceptedEpics,
   fetchEpicActivity,
   fetchEpicComments,
   fetchIssuesByIds,
@@ -103,6 +103,7 @@ import {
   fetchWindowIssues,
   graphqlBudget,
   listCandidatePrs,
+  listingGaps,
   makeClassifier,
   type PrFileStat,
   type PrListing,
@@ -190,7 +191,7 @@ export interface RunDeps extends BudgetSource {
   fetchIssues(ids: ReadonlyArray<string>): Promise<Map<string, IssueFact>>;
   fetchWindowIssues(win: WindowSpec): Promise<WindowIssues>;
   fetchEpicActivity(signal?: AbortSignal): Promise<EpicActivityFact[]>;
-  fetchAcceptedEpics(win: WindowSpec): Promise<Set<string>>;
+  fetchAcceptedEpics(win: WindowSpec, gaps: string[]): Promise<Set<string>>;
   fetchEpicComments(epic: string): Promise<EpicComments>;
   note(msg: string): void;
   /**
@@ -266,16 +267,7 @@ export async function runFleetHealth(
   const candidates: Candidates = aborted
     ? { prs: [], capped: false, floorStopped: false }
     : await deps.listCandidates(win, opts.limit, restReserve);
-  if (candidates.capped) {
-    gaps.push(
-      `a PR listing holds more than --limit ${opts.limit}; the oldest were not read, so every figure is a lower bound`,
-    );
-  }
-  if (candidates.floorStopped) {
-    gaps.push(
-      "the shared REST budget reached the floor reserved for the other agents during the PR listing, so pull requests deeper in the update-ordered list were not read and every figure is a lower bound",
-    );
-  }
+  gaps.push(...listingGaps(candidates, opts.limit));
   const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
   if (!aborted) caveats.push(...budgetCaveats(budgets));
   const failed: number[] = [];
@@ -572,7 +564,7 @@ export async function runFleetHealth(
       await stop();
       windowIssues = await deps.fetchWindowIssues(win);
       await stop();
-      acceptedEpics = await deps.fetchAcceptedEpics(win);
+      acceptedEpics = await deps.fetchAcceptedEpics(win, gaps);
       await stop();
       epicActivity = await deps.fetchEpicActivity(deps.signal);
     } catch (err) {
@@ -919,7 +911,7 @@ async function realDeps(
     fetchWindowIssues: (w) => fetchWindowIssues(need(), w, cfg.labels),
     fetchEpicActivity: (signal) =>
       fetchEpicActivity(need(), cfg.labels.epic, signal),
-    fetchAcceptedEpics: (w) => fetchAcceptedEpics(need(), w, cfg.labels.epic),
+    fetchAcceptedEpics: (w, g) => acceptedEpics(need(), w, cfg.labels.epic, g),
     fetchEpicComments: (e) => fetchEpicComments(need(), e),
     note,
   };

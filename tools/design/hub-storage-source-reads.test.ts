@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import {
   type HubStorage,
+  inventoryTarget,
   openHubStorage,
+  trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   accepted,
   branch,
@@ -72,6 +75,73 @@ test("a delivery landing between capture and write refuses the read", () => {
   });
 });
 
+test("only a trusted refresh completes the receipts covered by its capture", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const receipts = () =>
+    f.db
+      .query(`SELECT entity, json_extract(body,'$.capturedWatermark') FROM event_record
+      WHERE family='delivery-refresh' ORDER BY entity`)
+      .values();
+  const first = delivery(pull, "first");
+  expect(store.recordWebhookDelivery(first)).toEqual(accepted);
+  const captured = store.captureSourceTarget(pull);
+  expect(store.recordWebhookDelivery(delivery(pull, "second"))).toEqual(
+    accepted,
+  );
+  applyAll(store);
+  expect(receipts()).toEqual([]);
+  expect(store.recordTrustedRead(readCommit(captured, [pullRead()]))).toEqual(
+    stale,
+  );
+  readNow(store, pull, [pullRead()]);
+  expect(receipts()).toEqual([
+    ["first", 2],
+    ["second", 2],
+  ]);
+  expect(store.recordWebhookDelivery(first)).toEqual(unchanged);
+});
+
+test("a read names the receipt time of each delivery it made good, once", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const received = (name: string, receivedAtMs: number) =>
+    store.recordWebhookDelivery({ ...delivery(pull, name), receivedAtMs });
+  expect(received("first", 10)).toEqual(accepted);
+  expect(received("second", 20)).toEqual(accepted);
+  const captured = store.captureSourceTarget(pull);
+  expect(store.coveredDeliveries(captured, 0)).toEqual([]);
+  readNow(store, pull, [pullRead()]);
+  expect([...store.coveredDeliveries(captured, 0)].sort()).toEqual([10, 20]);
+  // Only reads observed since then count.
+  expect(store.coveredDeliveries(captured, Number.MAX_SAFE_INTEGER)).toEqual(
+    [],
+  );
+
+  expect(received("third", 30)).toEqual(accepted);
+  const later = store.captureSourceTarget(pull);
+  readNow(store, pull, [pullRead()]);
+  expect(store.coveredDeliveries(later, 0)).toEqual([30]);
+});
+
+test("the last whole scan of a scope is told, and none when it never ended", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const scope = { kind: "pulls" } as const;
+  expect(store.lastScannedAtMs(pull.partition, scope)).toBeUndefined();
+  for (const [entity, body] of [
+    ["one", '{"completedAtMs":700}'],
+    ["two", '{"completedAtMs":900}'],
+    ["open", '{"startedAtMs":950}'],
+  ] as const)
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES (?,'inventory-scan',?,1,'{\"kind\":\"pulls\"}',1,?)",
+      )
+      .run(pull.partition, entity, body);
+  expect(store.lastScannedAtMs(pull.partition, scope)).toBe(900);
+});
+
 test("a trusted read leaves one obligation that makes the target eligible", () => {
   using f = fixture();
   using store = openHubStorage(f.config);
@@ -129,8 +199,18 @@ test("the Hub allocates rising revisions, so reviews sharing a timestamp survive
     )
     .all();
   expect(recorded.map(({ revision }) => revision)).toEqual([900, 901]);
+  expect(JSON.parse(recorded[1]?.body ?? "null").reviewDigest).not.toEqual(
+    JSON.parse(recorded[0]?.body ?? "null").reviewDigest,
+  );
+  const latest = f.db
+    .query<{ details: string }, []>(
+      "SELECT details FROM observation WHERE source='forge' AND event_id LIKE 'trusted:%' ORDER BY revision DESC LIMIT 1",
+    )
+    .get();
   expect(
-    JSON.parse(recorded[1]?.body ?? "null").events.map(
+    JSON.parse(
+      latest?.details ?? "null",
+    ).observation.approvalEvidence.events.map(
       ({ reviewId }: { reviewId: string }) => reviewId,
     ),
   ).toEqual(["one", "two"]);
@@ -633,4 +713,181 @@ test("an answer older than the newest confirmation of an item is refused", () =>
     sourceUpdatedAtMs: 1_100,
   });
   expect(store.sourceItem(pull.partition, pull.target)?.state).toBe("open");
+});
+
+test("unreadIssues counts only open issue gaps per partition and namespace, and accessRestoredAtMs clears older access holds", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const second = { ...issue, target: canonicalJson(["team", "item-2"]) };
+  const inv = {
+    partition: issue.partition,
+    target: inventoryTarget({ kind: "issues", namespace: "team" }),
+  };
+  expect(
+    store.recordCoverageGap({
+      ...issue,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...second,
+      reason: "access-missing",
+      holdUntilAtMs: 3_601_000,
+      observedAtMs: 1_500,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  // Inventory gaps and pull gaps do not count as unread issues.
+  expect(
+    store.recordCoverageGap({
+      ...inv,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(
+    store.recordCoverageGap({
+      ...pull,
+      reason: "server-fault",
+      holdUntilAtMs: 301_000,
+      observedAtMs: 1_000,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  const key = canonicalJson([issue.partition, "team"]);
+  expect(store.unreadIssues().get(key)).toBe(2);
+
+  // Without accessRestoredAtMs both gaps are held; with accessRestoredAtMs after
+  // observedAtMs only the access-missing gap is due again.
+  const listed = [
+    { itemId: "item", updatedAtMs: 1_000, labels: null },
+    { itemId: "item-2", updatedAtMs: 1_000, labels: null },
+  ];
+  expect(
+    store.issuesToRead({
+      partition: issue.partition,
+      namespace: "team",
+      issues: listed,
+      complete: false,
+      since: 0,
+      nowMs: 2_000,
+    }),
+  ).toEqual([]);
+  expect(
+    store
+      .issuesToRead({
+        partition: issue.partition,
+        namespace: "team",
+        issues: listed,
+        complete: false,
+        since: 0,
+        nowMs: 2_000,
+        accessRestoredAtMs: 1_500,
+      })
+      .map(({ target }) => target),
+  ).toEqual([second.target]);
+
+  // Closing one issue gap drops the count to 1.
+  readNow(store, issue, [issueRead({ title: "Healed" })]);
+  expect(store.unreadIssues().get(key)).toBe(1);
+});
+
+test("gappedSources keeps open gaps of Jira and Linear apart on the same repository", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const linear = {
+    partition: trackerPartition("linear-org"),
+    target: '["team-1","lin-1"]',
+  };
+  const jira = {
+    partition: trackerPartition("jira.site-1"),
+    target: '["10001","20001"]',
+  };
+  for (const partition of [linear.partition, jira.partition])
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+  readNow(store, linear, [
+    issueRead(
+      { sourceInstanceId: "linear-org", namespace: "team-1", itemId: "lin-1" },
+      "repository",
+    ),
+  ]);
+  readNow(store, jira, [
+    issueRead(
+      { sourceInstanceId: "jira.site-1", namespace: "10001", itemId: "20001" },
+      "repository",
+    ),
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...linear,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  expect(store.gappedSources("github.com")).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...jira,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  const both = store
+    .gappedSources("github.com")
+    .toSorted((a, b) =>
+      (a.trackerInstanceId ?? "").localeCompare(b.trackerInstanceId ?? ""),
+    );
+  expect(both).toEqual([
+    {
+      source: "tracker",
+      trackerInstanceId: "jira.site-1",
+      repositoryId: "repository",
+      namespace: "10001",
+    },
+    {
+      source: "tracker",
+      trackerInstanceId: "linear-org",
+      repositoryId: "repository",
+      namespace: "team-1",
+    },
+  ]);
+});
+
+test("gappedSources skips rows whose partition is neither repo: nor tracker:<instance>", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  const entity = '["team-1","item-1"]';
+  const body = JSON.stringify({
+    status: "open",
+    reason: "budget-exhausted",
+    holdUntilAtMs: 2_000,
+  });
+  for (const partition of ["other:1", "tracker:"]) {
+    f.db
+      .query("INSERT INTO partition_head VALUES (?, 'tracker', 0, NULL, NULL)")
+      .run(partition);
+    f.db
+      .query(
+        "INSERT INTO event_record VALUES (?, 'coverage-gap', ?, 1, ?, 1500, ?)",
+      )
+      .run(partition, entity, entity, body);
+  }
+  expect(store.gappedSources("github.com")).toEqual([]);
 });

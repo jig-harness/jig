@@ -183,6 +183,46 @@ export class FakeLinear {
     };
   }
 
+  /** A node of `TrackerQueueByKey`: the pool's fields, the relations both ways and the parent. */
+  private queueNode(issue: FakeIssue) {
+    const key = issue.identifier;
+    const other = (k: string) => ({
+      identifier: k,
+      state: { type: this.stateOf(this.issue(k)).type },
+    });
+    return {
+      ...this.poolNode(issue),
+      relations: page(
+        this.relations
+          .filter((r) => r.from === key)
+          .map((r) => ({ type: r.type, relatedIssue: other(r.to) })),
+      ),
+      inverseRelations: page(
+        this.relations
+          .filter((r) => r.to === key)
+          .map((r) => ({ type: r.type, issue: other(r.from) })),
+      ),
+      parent:
+        issue.parent === null
+          ? null
+          : {
+              ...this.poolNode(this.issue(issue.parent)),
+              description: this.issue(issue.parent).description,
+              parent: null,
+            },
+    };
+  }
+
+  /** The issues a read by key names: `{ or: [{ and: [{ team }, { number: { in } }] }] }`. */
+  private named(variables: Record<string, unknown>): FakeIssue[] {
+    const filter = variables.filter as {
+      or: Array<{ and: Array<{ number?: { in: number[] } }> }>;
+    };
+    return filter.or
+      .flatMap((group) => group.and.flatMap((c) => c.number?.in ?? []))
+      .flatMap((n) => this.found(`ENG-${n}`) ?? []);
+  }
+
   private found(key: unknown): FakeIssue | null {
     return this.issues.get(String(key)) ?? null;
   }
@@ -221,22 +261,28 @@ export class FakeLinear {
         const issue = this.found(variables.id);
         return { issue: issue === null ? null : this.poolNode(issue) };
       }
-      case "TrackerPoolIssues": {
-        // Several keys at once: `{ or: [{ and: [{ team }, { number: { in } }] }] }`.
-        const numbers = (
-          variables.filter as {
-            or: Array<{ and: Array<{ number?: { in: number[] } }> }>;
-          }
-        ).or.flatMap((group) => group.and.flatMap((c) => c.number?.in ?? []));
+      case "TrackerPoolIssues":
+        return {
+          issues: page(this.named(variables).map((i) => this.poolNode(i))),
+        };
+      case "TrackerQueueByKey":
+        return {
+          issues: page(this.named(variables).map((i) => this.queueNode(i))),
+        };
+      case "TrackerEpicOutlines":
         return {
           issues: page(
-            numbers.flatMap((n) => {
-              const issue = this.found(`ENG-${n}`);
-              return issue === null ? [] : [this.poolNode(issue)];
-            }),
+            this.named(variables).map((i) => ({
+              identifier: i.identifier,
+              description: i.description,
+              children: page(
+                this.children(i.identifier).map(({ identifier }) => ({
+                  identifier,
+                })),
+              ),
+            })),
           ),
         };
-      }
       case "TrackerPool": {
         const filter = JSON.stringify(variables.filter);
         const wanted = [

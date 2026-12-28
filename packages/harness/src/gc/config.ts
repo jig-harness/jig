@@ -46,6 +46,12 @@ export interface MachineConfig {
   /** The machine's trusted installation roots; a verifier must resolve beneath one. */
   verifier_roots: string[];
   /**
+   * The days a kept worktree must be idle before its rebuildable content is
+   * pruned, 7 to 365; 0 turns pruning off. Absent, the `worktrees` idle
+   * guard applies.
+   */
+  prune_idle_days?: number;
+  /**
    * Orca's command, for a run no Orca terminal started (the scheduler's),
    * and the hours a run tab must be idle before the `orca-terminals` kind
    * closes it.
@@ -203,13 +209,28 @@ function collectionPolicy(
     | "min_free_bytes"
     | "archive_max_bytes"
     | "verifier_roots"
+    | "prune_idle_days"
   >
 > {
   const times = schedule(gc);
   if (!times.ok) return times;
   const roots = verifierRoots(gc.verifier_roots);
   if (!roots.ok) return roots;
-  return ok({ ...times.value, verifier_roots: roots.value });
+  const prune = pruneIdleDays(gc.prune_idle_days);
+  if (!prune.ok) return prune;
+  return ok({
+    ...times.value,
+    verifier_roots: roots.value,
+    ...(prune.value === undefined ? {} : { prune_idle_days: prune.value }),
+  });
+}
+/** 0 turns pruning off; otherwise, like `idle_days`, the guard can only tighten the default. */
+function pruneIdleDays(value: unknown): Configured<number | undefined> {
+  if (value === undefined || value === 0) return ok(value);
+  const days = integer(value, "gc.prune_idle_days", 7, 365);
+  return days.ok
+    ? days
+    : refused("gc.prune_idle_days must be 0 or an integer from 7 to 365");
 }
 export function parseMachine(value: unknown): Configured<MachineConfig> {
   const read = value === undefined ? ok(empty()) : mapping(value, "machine gc");
@@ -228,6 +249,7 @@ export function parseMachine(value: unknown): Configured<MachineConfig> {
       "min_free_bytes",
       "archive_max_bytes",
       "verifier_roots",
+      "prune_idle_days",
       "orca",
     ],
     "machine gc",
@@ -331,6 +353,12 @@ export function boundDeclaration(
   const worktree_roots = current.worktree_roots.filter((path) =>
     bounds.worktree_roots.includes(path),
   );
+  const inactiveRoots = current.inactive_worktree_roots ?? [];
+  const inactive_worktree_roots = inactiveRoots.filter(
+    (path) =>
+      worktree_roots.includes(path) &&
+      bounds.inactive_worktree_roots?.includes(path),
+  );
   const scratch_prefixes = current.scratch_prefixes.filter((path) =>
     bounds.scratch_prefixes.includes(path),
   );
@@ -340,11 +368,20 @@ export function boundDeclaration(
     boundPaths.some((bound) => path === bound || path.startsWith(`${bound}/`)),
   );
   return {
-    declaration: { kinds, worktree_roots, scratch_prefixes, regenerable_paths },
+    declaration: {
+      kinds,
+      worktree_roots,
+      scratch_prefixes,
+      regenerable_paths,
+      ...(inactive_worktree_roots.length === 0
+        ? {}
+        : { inactive_worktree_roots }),
+    },
     widened:
       regenerable_paths.length !== currentPaths.length ||
       kinds.length !== current.kinds.length ||
       worktree_roots.length !== current.worktree_roots.length ||
+      inactive_worktree_roots.length !== inactiveRoots.length ||
       scratch_prefixes.length !== current.scratch_prefixes.length,
   };
 }

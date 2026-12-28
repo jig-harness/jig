@@ -147,11 +147,12 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
     using db = new Database(hub.config.databasePath, { readwrite: true });
     db.run(
       `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
-      VALUES ('work','launch-1',?,?,?,'launch','{}','digest',?,'running',?,?)`,
+      VALUES ('work','launch-1',?,?,?,'launch',?,'digest',?,'running',?,?)`,
       [
         lease.workId,
         lease.attempt,
         "7".repeat(32),
+        JSON.stringify({ model: "selected-model" }),
         nowMs + HOUR,
         JSON.stringify({ startedAtMs: nowMs - HOUR / 2 }),
         nowMs - HOUR / 2,
@@ -191,8 +192,34 @@ test("health.use reads the Hub's launches for whole-fleet viewers only", async (
     busyNow: null,
     day: { busyMs: 0, slotMs: 0, launches: 1, unmeasured: 1 },
     week: { slotMs: 0 },
-    models: [{ model: null, results: { finished: 1 }, kinds: { unknown: 1 } }],
+    models: [
+      {
+        model: "selected-model",
+        results: { finished: 1 },
+        kinds: { unknown: 1 },
+      },
+    ],
   });
+  {
+    using db = new Database(hub.config.databasePath, { readwrite: true });
+    db.run(
+      `INSERT INTO observation(p,source,event_id,revision,binding,occurred_ms,observed_ms,coverage,work_id,attempt_no,host_id,details)
+      VALUES ('work','work-result','execution-model',1,'fixture',?,?,'complete',?,?,?,?)`,
+      [
+        nowMs,
+        nowMs,
+        lease.workId,
+        lease.attempt,
+        enrollment.hostId,
+        JSON.stringify({
+          execution: { model: "reported-model" },
+        }),
+      ],
+    );
+  }
+  expect(hub.hub.accountUse(nowMs).hosts[0]?.models[0]?.model).toBe(
+    "reported-model",
+  );
   expect((await report(2)).status).toBe(200);
   expect(hub.hub.accountUse(nowMs).hosts[0]?.busyNow).toBe(1);
   {

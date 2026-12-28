@@ -219,6 +219,12 @@ groups:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/ci-policy.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
+      tools/drive-pr/__tests__/drive-pr-announce-merge-ready.test.ts:
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
+      tools/drive-pr/__tests__/drive-pr-announce-merge-ready-post.test.ts:
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
+      tools/drive-pr/__tests__/drive-pr-announce-merge-ready-withdraw.test.ts:
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-drive-converged.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-drive-entry.test.ts:
@@ -249,13 +255,13 @@ groups:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-findings.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
+      tools/drive-pr/__tests__/drive-pr-guarded-push.test.ts:
+        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-missing-tree.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-quota-wall-account.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-rearm-answers.test.ts:
-        - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
-      tools/drive-pr/__tests__/drive-pr-round.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
       tools/drive-pr/__tests__/drive-pr-state-remote-mutation-lock.test.ts:
         - { name: "(unnamed)", failure: "EBUSY: resource busy or locked" }
@@ -348,7 +354,7 @@ groups:
       tools/packages/harness/audit/config-fit-link-paths.test.ts:
         - "a command spelled with final sigma reaches the sigma entry"
         - "a hard link does not hide the sigma entry a final sigma reaches"
-      tools/packages/harness/audit/config-fit.test.ts:
+      tools/packages/harness/audit/config-fit-gate-suggestion.test.ts:
         - "the configuration file > a gate script CI only mentions, or runs with arguments that cannot be kept, is suggested as such"
         - "the configuration file > a gate script CI runs is the suggested gate command, ahead of a package script"
         - "the configuration file > an environment the workflow, job or step sets leaves a CI-run gate script unsettled"

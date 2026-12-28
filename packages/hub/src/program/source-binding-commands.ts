@@ -2,7 +2,10 @@
 // repository or tracker team in this Hub's own store, end a binding, list who
 // serves what, and confirm an owner after a restore. An owner with a registry
 // keeps its bindings there, and no command here changes one.
-import type { TrackerBinding } from "../core/source-bindings/mode-record.ts";
+import {
+  confirmsRepository,
+  type TrackerBinding,
+} from "../core/source-bindings/mode-record.ts";
 import { isRefusal, type Refusal } from "../core/source-bindings/refusals.ts";
 import { CONVENTION_REPOSITORY } from "../core/source-bindings/registry-location.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -16,15 +19,17 @@ import {
 } from "../intake/index.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
+import { createGiveBack, takeBackHint } from "./give-back.ts";
 import { createRegistryMoves, type RegistryOf } from "./registry-moves.ts";
 import {
   configuredSubjects,
   inNamedRegistry,
   type SourcesConfig,
-  targetRepositoryOf,
+  targetOf,
+  teamTargets,
 } from "./sources-config.ts";
 
-interface NamedSource {
+export interface NamedSource {
   readonly subject: SourceSubject;
   /** `owner/name` in lower case, or the ID of a team. */
   readonly source: string;
@@ -44,7 +49,13 @@ export interface SourceBindingOptions {
     | "storedHistories"
     | "moveToRegistry"
     | "moveFromRegistry"
+    | "markGiveBack"
+    | "openSourceWork"
+    | "leftOpen"
+    | "releaseGiveBackStops"
+    | "recordWorkControl"
   >;
+  readonly nowMs: () => number;
   readonly instanceId: string;
   readonly scope: SourceScope;
   /** Whether GitHub shows a registry of the owner by the naming convention. */
@@ -220,12 +231,29 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     throw new RefusedCommand(code, reason);
   }
 
+  /** Each repository that the team's labels name, and whether a person
+   * confirmed it. */
+  const repositoriesOf = (
+    { subject }: NamedSource,
+    binding: TrackerBinding | undefined,
+  ) =>
+    subject.kind === "tracker"
+      ? teamTargets(config, subject.trackerNamespace).map((repository) => ({
+          repository: `${repository.owner}/${repository.name}`.toLowerCase(),
+          confirmed: confirmsRepository(binding, targetOf(repository)),
+        }))
+      : [];
+
   const now = (named: NamedSource) => {
-    const record = stored(named)?.record;
+    const { record, giveBack } = stored(named) ?? {};
+    const bound = record?.mode === "managed" ? "served" : "not-bound";
     return {
       source: named.source,
-      state: record?.mode === "managed" ? "served" : "not-bound",
+      state: giveBack ?? bound,
       authorityGeneration: record?.authorityGeneration,
+      ...(isLabelled(named.subject)
+        ? { repositories: repositoriesOf(named, record?.trackerBinding) }
+        : {}),
     };
   };
 
@@ -236,9 +264,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     return answer.kind === "unavailable" && !stored(named) ? "registry" : "hub";
   }
 
-  const stateOf = (answer: ScopeAnswer) => {
-    if (answer.kind === "outside") return "not-bound";
-    return answer.kind === "served" ? answer.kind : answer.cause;
+  const stateOf = (named: NamedSource, answer: ScopeAnswer) => {
+    if (answer.kind === "unavailable") return answer.cause;
+    // A registry decides alone, whatever the store still knows.
+    const giveBack =
+      placeOf(named, answer) === "hub" ? stored(named)?.giveBack : undefined;
+    return giveBack ?? (answer.kind === "served" ? "served" : "not-bound");
   };
 
   /** One line of `list`. */
@@ -247,35 +278,113 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
     return {
       source: named.source,
-      state: stateOf(answer),
+      state: stateOf(named, answer),
       bindings: placeOf(named, answer),
       ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
+      ...(isLabelled(named.subject)
+        ? {
+            repositories: repositoriesOf(
+              named,
+              "trackerBinding" in answer ? answer.trackerBinding : undefined,
+            ),
+          }
+        : {}),
     };
   }
 
+  const isLabelled = (subject: SourceSubject) =>
+    subject.kind === "tracker" &&
+    typeof config.linear?.teamRepositories?.[subject.trackerNamespace] ===
+      "object";
+
+  /** The repository that this command confirms for a team. A team whose issues
+   * go to several takes one command for each, so that none is confirmed
+   * without being named. */
+  function confirmedNow(
+    { subject, source }: NamedSource,
+    repository: string | undefined,
+  ) {
+    const targets =
+      subject.kind === "tracker"
+        ? teamTargets(config, subject.trackerNamespace)
+        : [];
+    const nameOf = ({ owner, name }: (typeof targets)[number]) =>
+      `${owner}/${name}`.toLowerCase();
+    if (repository !== undefined) {
+      const wanted = repository.toLowerCase();
+      const found = targets.find((target) => nameOf(target) === wanted);
+      if (found) return found;
+      throw new RefusedCommand(
+        "repository-not-mapped",
+        subject.kind === "tracker"
+          ? `teamRepositories does not map ${source} to ${repository}. Nothing was changed`
+          : "name a second repository only after a team",
+      );
+    }
+    if (targets.length > 1)
+      throw new RefusedCommand(
+        "repository-required",
+        `the issues of ${source} go to several repositories. Confirm each with a command of its own: ${targets
+          .map((target) => `${bindHint(source)} ${nameOf(target)}`)
+          .join(" ; ")}`,
+      );
+    return targets[0];
+  }
+
+  /** Bind the source, whoever had it before. */
+  async function bindSource(
+    named: NamedSource,
+    actor: string,
+    repository?: string,
+  ) {
+    const { subject } = named;
+    const confirmed = confirmedNow(named, repository);
+    const targetRepository = confirmed && targetOf(confirmed);
+    // This Hub does not look the team up, so its ID stands for its name.
+    const trackerBinding = targetRepository && {
+      targetRepository,
+      namespaceKey: named.source,
+      namespaceName: named.source,
+    };
+    await decided(
+      named,
+      storage.bindSource({
+        subject,
+        instanceId,
+        actor,
+        trackerBinding,
+        addsRepository: isLabelled(subject),
+      }),
+    );
+  }
+
   return {
+    ...createGiveBack({
+      ...options,
+      sourceOf,
+      stored,
+      now,
+      decided,
+      bind: bindSource,
+    }),
     ...createRegistryMoves({
       ...options,
       sources,
       decided: (named, decision) => decided(named, decision, DISAGREES),
     }),
-    async bind(name: string, actor: string) {
+    async bind(name: string, actor: string, repository?: string) {
       const named = sourceOf(name);
+      confirmedNow(named, repository);
       const isFirst = !stored(named);
       if (isFirst) await requireNoRegistry(named);
-      const { subject } = named;
-      const targetRepository = targetRepositoryOf(config, subject);
-      // This Hub does not look the team up, so its ID stands for its name.
-      const trackerBinding = targetRepository && {
-        targetRepository,
-        namespaceKey: named.source,
-        namespaceName: named.source,
-      };
-      await decided(
-        named,
-        storage.bindSource({ subject, instanceId, actor, trackerBinding }),
-      );
-      return isFirst && subject.kind === "repository"
+      const giveBack = stored(named)?.giveBack;
+      if (giveBack)
+        throw new RefusedCommand(
+          giveBack,
+          takeBackHint(named.source, giveBack),
+        );
+      await bindSource(named, actor, repository);
+      return isFirst && named.subject.kind === "repository"
         ? { ...now(named), note: unseenRegistry(named) }
         : now(named);
     },

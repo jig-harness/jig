@@ -1,10 +1,18 @@
 // Scope: the outcome and remaining lease an execution hands to its publisher.
+import { existsSync, mkdirSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import type { WorkResultRequest } from "@jig/protocol/contract";
-import type { Answer, Order } from "./harness.ts";
-import type { Grant, HostHub } from "./hub.ts";
+import type { HostPorts, LaunchLedger } from "./attempt.ts";
+import type { HostConfig, Runner } from "./config.ts";
+import type { Answer, HarnessSession, Order } from "./harness.ts";
+import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
-import type { Offer } from "./slot.ts";
-import type { Measured } from "./usage.ts";
+import type { ClaimRecord, ClaimUndoLease } from "./linear-claim.ts";
+import type { AttemptRunners } from "./runners.ts";
+import type { Seat } from "./seats.ts";
+import type { Offer, Refused, Slot } from "./slot.ts";
+import { type Measured, measuredIn } from "./usage.ts";
+import { OUTPUT, WORKSPACE } from "./workspace.ts";
 
 /** A finished attempt whose lease is still held. */
 export interface Finished {
@@ -16,6 +24,8 @@ export interface Finished {
   >;
   /** What the attempt used, when the harness says. */
   readonly measured?: Measured | undefined;
+  /** What the issue's description said when the attempt read it first. */
+  readonly description?: string;
   /** What the agent left, if it proposed. It outlives the attempt. */
   readonly files: string;
   /** Ends when the attempt may do nothing more. */
@@ -27,6 +37,59 @@ export interface Finished {
   /** Aborts when a lease state change may unblock publication. */
   readonly leaseWake?: KeptLease["wakeSignal"];
 }
+
+/** What the host does with an attempt whose agent has ended. */
+export interface FinishPorts {
+  /** Publish what an attempt proposed and tell the hub its result. Returns
+   * early when the attempt's signal ends. */
+  readonly finish: (finished: Finished) => Promise<void>;
+  /** Keep the question that an attempt ended with, before anything else is
+   * done, so that no end of this process loses it. The Hub is told by `finish`,
+   * or by the next process of this host. */
+  readonly asked?: (
+    held: Pick<Finished, "offer" | "grant">,
+    answer: Extract<Answer, { kind: "asked" }>,
+  ) => void;
+  /** Keep the result that a repair round or a follow-up ended with, before its
+   * session ends, so that the next process of this host can publish it. Called
+   * again with what is known of the run once the session ended. */
+  readonly proposed?: (
+    held: Pick<Finished, "offer" | "grant">,
+    answer: Extract<Answer, { kind: "proposed" }>,
+    executionMeta?: Finished["executionMeta"],
+  ) => void;
+  /** Tell the Hub of a refusal that an earlier process left in its slot. False
+   * when the Hub does not take it. */
+  readonly refused?: (
+    held: Pick<Finished, "offer" | "grant">,
+    refused: Refused,
+    signal: AbortSignal,
+  ) => Promise<boolean>;
+  /** Whether the next process of this host can publish a result that this one
+   * leaves behind. */
+  readonly outlives?: (held: Pick<Finished, "offer" | "grant">) => boolean;
+}
+
+/** What an order says of questions: the words of the Hub's offer, and none of
+ * the host's own. */
+export const questionsOf = ({ mayAsk, answers }: Offer) => ({
+  ...(mayAsk ? { mayAsk } : {}),
+  ...(answers ? { answers } : {}),
+});
+
+/** The execution fields of an order for one runner. */
+export const orderExecution = (
+  clock: { readonly now: () => number },
+  { model, effort, minutes }: Runner,
+  procedure: string,
+): Order["payload"]["execution"] => ({
+  workspaceRef: WORKSPACE,
+  outputDir: OUTPUT,
+  procedure,
+  model,
+  ...(effort ? { effort } : {}),
+  deadlineAtMs: clock.now() + minutes * 60_000,
+});
 
 export function executionDetails(
   hub: HostHub,
@@ -45,4 +108,230 @@ export function executionDetails(
       ...(hub.acceptsExecutionPlace() ? { place: "process" as const } : {}),
     },
   };
+}
+
+/** Take back the attempt's Linear claim while it still has the lease.
+ * A shutdown without exit proof leaves recovery to try again. */
+export type UndoClaim = (
+  ended: AbortSignal,
+  lease?: ClaimUndoLease,
+) => Promise<"worker-exit-pending" | undefined>;
+
+/** Keep a question, the result of a round or a follow-up, a pickup's runner
+ * refusal, or a claimed issue's refusal on disk before anything else is done. The slot still names the process, which
+ * may still run. */
+function keepAnswer(
+  ports: Pick<FinishPorts, "asked" | "proposed">,
+  slot: Slot,
+  { offer, grant }: Pick<Finished, "offer" | "grant">,
+  answer: Answer,
+  claim: ClaimRecord | undefined,
+  refused: Refused | undefined,
+) {
+  if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
+  if (answer.kind === "proposed") ports.proposed?.({ offer, grant }, answer);
+  if (
+    !refused ||
+    (!claim && !refused.account && !pickupRefusalRelease(refused))
+  )
+    return;
+  const held = slot.read();
+  if (held?.phase !== "launched") return;
+  slot.write({
+    ...held,
+    ...(claim && { claim }),
+    refused,
+  });
+}
+
+/** Give recovery the same refusal as admission before ending the session. */
+export function workerEnd(
+  ports: Pick<FinishPorts, "asked" | "proposed">,
+  runners: AttemptRunners,
+) {
+  return async (
+    {
+      offer,
+      grant,
+      slot,
+      seat,
+    }: Pick<Finished, "offer" | "grant"> & {
+      slot: Slot;
+      seat: { runner(): Runner };
+    },
+    session: HarnessSession,
+    answer: Answer,
+    claim: ClaimRecord | undefined,
+  ) => {
+    const runner = seat.runner();
+    const saved =
+      answer.kind === "refused"
+        ? runners.savedRefusal(runner)(answer)
+        : undefined;
+    keepAnswer(ports, slot, { offer, grant }, answer, claim, saved);
+    runners.learn(runner, answer, saved);
+    const exitCode = await session.end();
+    runners.ended(
+      runner,
+      grant.leaseId,
+      answer.kind === "asked" || answer.kind === "proposed",
+    );
+    return exitCode;
+  };
+}
+
+/** A pickup the runner could not start has no result for the publisher. */
+export function pickupRefusalRelease({ code, toolUnavailable }: Refused) {
+  if (toolUnavailable) return "runner-tool-unavailable";
+  if (code === "budget-exhausted") return "runner-budget-exhausted";
+  return undefined;
+}
+
+export const reportWorkerExit = (
+  ledger: Pick<LaunchLedger, "exited">,
+  { workId, attempt }: Grant,
+  workerRunId: string,
+  exitCode: number,
+  exitedAtMs: number,
+) =>
+  ledger.exited(workId, attempt, {
+    kind: "launch-exited",
+    workerRunId,
+    exitCode,
+    zeroLiveProcesses: true,
+    exitedAtMs,
+  });
+
+/** Settle an admitted launch that an account wait learned since its admission
+ * stopped before its first order. The refusal stays in the slot for recovery,
+ * the launch effect is reported exited and the lease gives the pickup back. */
+export async function interruptedLaunch(
+  ports: Pick<HostPorts, "asked" | "clock" | "log">,
+  runners: AttemptRunners,
+  claimed: Pick<Finished, "offer" | "grant"> & {
+    readonly slot: Slot;
+    readonly seat: Pick<Seat, "runner" | "agentEnded">;
+    /** What a pickup's claim wrote, so recovery can take it back after a
+     * refusal that this process did not finish. */
+    readonly claim?: ClaimRecord | undefined;
+  },
+  session: HarnessSession,
+  runId: string,
+  ledger: Pick<LaunchLedger, "exited">,
+  lease: KeptLease,
+  undoClaim: UndoClaim | undefined,
+  signal: AbortSignal,
+): Promise<"runner-budget-exhausted"> {
+  const { offer, grant, slot, seat, claim } = claimed;
+  const { workId, attempt } = grant;
+  const held = slot.read();
+  if (held?.phase === "launched")
+    slot.write({
+      ...held,
+      ...(claim ? { claim } : {}),
+      refused: {
+        code: "budget-exhausted",
+        reason: "The account is waiting for its next trial",
+        runner: seat.runner().name,
+      },
+    });
+  const exitCode = await workerEnd(ports, runners)(
+    { offer, grant, slot, seat },
+    session,
+    { kind: "ended" },
+    undefined,
+  );
+  seat.agentEnded();
+  ports.log("ended", { workId, attempt, answer: "ended", exitCode });
+  lease.workerEnded();
+  await reportWorkerExit(ledger, grant, runId, exitCode, ports.clock.now());
+  await undoClaim?.(signal, {
+    holds: lease.live,
+    live: lease.live,
+    afterLaunch: "refusal",
+  });
+  return "runner-budget-exhausted";
+}
+
+type Places = Pick<HostConfig, "attempts" | "unpublished">;
+
+/** Where what an agent left outlives its attempt. */
+export const unpublishedFiles = ({ unpublished }: Places, leaseId: string) =>
+  join(unpublished, leaseId);
+
+/** Move what the agent left out of the attempt's directory. */
+function moveOutput(places: Places, leaseId: string) {
+  mkdirSync(places.unpublished, { recursive: true, mode: 0o700 });
+  renameSync(
+    join(places.attempts, leaseId, OUTPUT),
+    unpublishedFiles(places, leaseId),
+  );
+}
+
+/** Do it for a process that ended before it could. Only once nothing of the
+ * attempt still runs. */
+export function moveLeftOutput(places: Places, leaseId: string) {
+  if (
+    !existsSync(unpublishedFiles(places, leaseId)) &&
+    existsSync(join(places.attempts, leaseId, OUTPUT))
+  )
+    moveOutput(places, leaseId);
+}
+
+/** Save the proposal before reporting the worker exit, then hand it to
+ * publication. Return the pickup if the runner could not start. */
+export async function finishExecution(
+  ports: Pick<HostPorts, "config" | "finish" | "outlives" | "proposed">,
+  result: Pick<
+    Finished,
+    "offer" | "grant" | "answer" | "signal" | "executionMeta" | "description"
+  >,
+  lease: KeptLease,
+  undoClaim: UndoClaim | undefined,
+  reportExit?: () => Promise<void>,
+): Promise<ReleaseReason | undefined> {
+  const { offer, grant, answer, signal } = result;
+  const { config } = ports;
+  const root = join(config.attempts, grant.leaseId);
+  const files = unpublishedFiles(config, grant.leaseId);
+  try {
+    if (answer.kind === "proposed") {
+      ports.proposed?.({ offer, grant }, answer, result.executionMeta);
+      moveOutput(config, grant.leaseId);
+    }
+  } finally {
+    await reportExit?.();
+  }
+  if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
+    // Without a worker the lease can run out here while the signal stays open.
+    await undoClaim?.(signal, {
+      holds: lease.live,
+      live: lease.live,
+      afterLaunch: "refusal",
+    });
+    const reason = pickupRefusalRelease(answer);
+    if (reason) return reason;
+  }
+  const measured = measuredIn(root, grant);
+  if (!signal.aborted)
+    await ports.finish({
+      ...result,
+      measured,
+      files,
+      obstacle: lease.obstacle,
+      recheck: lease.renewNow,
+      leaseWake: lease.wakeSignal,
+    });
+  if (!signal.aborted) return "completed";
+  if (signal.reason !== "host-shutdown") return "stopped";
+  // The next process of this host finds the refusal of a claimed issue in the
+  // slot.
+  const isKept = answer.kind === "refused" && undoClaim !== undefined;
+  if (isKept || ports.outlives?.({ offer, grant })) return undefined;
+  const undone = await undoClaim?.(signal, {
+    holds: lease.live,
+    live: lease.live,
+    afterLaunch: "shutdown",
+  });
+  return undone === "worker-exit-pending" ? undefined : "host-shutdown";
 }

@@ -20,6 +20,11 @@ sized. `do-item pr-plan` applies the repository's policy (`pull_requests`
 and the facts derived from the repository) and prints what to do:
 
 The opening plan warns on foreign merges, listing the commits they bring in.
+For bug-type work, it also warns when the branch's commits carry no
+`Repair-Origin` statement, naming a change (`#<PR>` or `<commit>` with how
+it was established), `none` and `unknown`, and accepts `unknown`; add the
+trailer to the repair's commit message before pushing and repeat the warning
+in the status message ([review-and-arm.md § Repair origin](review-and-arm.md#repair-origin)).
 With a change-area catalog, it adds the directly touched areas' tracker labels
 and flags to the fixed labels; implied areas add none. Unreadable history or
 catalog data stops planning. With `--issue-json` (the `issue.json` Step 1
@@ -76,11 +81,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
   base-commit pull-request instructions (`pull_requests.instructions`) the
   plan prints, put the issue-link line in it, and repeat every warning in the
   status message.
-  When the item's claim overrode its blockers (its claim JSON carried
-  `"override"`), add a `## Blocker override` section: the person's reason,
-  and one advisory line, `Merge after: <blocker keys>`, naming the blockers
-  it was started ahead of. It is advice for the reviewer and the person who
-  merges, not a merge gate. Then run each `afterCreate` command.
+  When the item's claim overrode its blockers, add a `## Blocker override`
+  section with the person's reason and the advisory line
+  `Merge after: <blocker keys>` when there are blocker keys. Use the claim
+  JSON or the evidence recovered when
+  [resuming a claim](claim-and-delegation.md#blocker-override).
+  Display the reason and keys as literal text using the same inline code
+  spans as the tracker comment. The merge order is advice to the reviewer
+  and the person who merges. Then run each `afterCreate` command.
 
 ## Exit codes and policy refusals
 

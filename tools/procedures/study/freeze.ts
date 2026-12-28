@@ -87,7 +87,10 @@ async function snapshotOf(
   >
 > {
   try {
-    return await buildSnapshot(about, source, readers, policy, signal);
+    const built = await buildSnapshot(about, source, readers, policy, signal);
+    if (!built.ok && signal?.aborted)
+      return failed("stopped", "the evidence collection was stopped");
+    return built;
   } catch (error) {
     if (signal?.aborted)
       return failed("stopped", "the evidence collection was stopped");

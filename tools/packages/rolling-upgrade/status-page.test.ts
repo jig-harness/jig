@@ -94,7 +94,7 @@ async function openPage({ hub, scratch }: World) {
   viewer.setActive(true);
   await live.promise;
   return {
-    read: () => viewer.rollout(new AbortController().signal),
+    read: () => viewer.status("rollout.status", new AbortController().signal),
     async [Symbol.asyncDispose]() {
       viewer.dispose();
       front.closeAllConnections();

@@ -29,9 +29,7 @@ import {
   FACETS,
   type Facet,
   type FacetReadOptions,
-  type FacetStores,
   type FacetValues,
-  type FacetStoreReport,
   type IncompleteIssue,
   type IncompletePage,
   type IncompleteQuery,
@@ -45,6 +43,7 @@ import {
   type Tracker,
   TrackerRequestError,
 } from "../../../../../../plugin/shared/tracker/port.ts";
+import type { RelatedIssue } from "../../../../../../plugin/shared/tracker/epic-port.ts";
 import { TrackerConfigError } from "../../../../../../plugin/shared/tracker/config-error.ts";
 import {
   readSignal,
@@ -66,9 +65,13 @@ import {
 import {
   canonical,
   fold,
-  PRIORITY_NAMES,
+  priorityNumber,
+  type PriorityName,
 } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { isEpic } from "../../../../../../plugin/shared/tracker-labels.ts";
+import type { CoreFacetReport } from "./report.ts";
+
+export type { CoreFacetReport } from "./report.ts";
 
 /**
  * An issue as an adapter's core reads it: the facets it keeps, at most, and
@@ -95,6 +98,9 @@ export type CoreQueueIssue = CorePoolIssue &
     } | null;
   };
 
+/** An issue with every relation as an adapter's core reads it. */
+export type CoreRelatedIssue = CorePoolIssue & Pick<RelatedIssue, "relations">;
+
 /** Take a page in the code-unit order used for the sweep's kept cursor. */
 function incompletePage(
   listed: IncompleteIssue[],
@@ -114,14 +120,6 @@ function incompletePage(
   };
 }
 
-/** The adapter's own part of `facetStores`. */
-export interface CoreFacetReport {
-  facets: Partial<
-    Record<Facet, Pick<FacetStoreReport, "health" | "detection" | "moveTo">>
-  >;
-  discovery: FacetStores["discovery"];
-}
-
 /** What an adapter implements; `withFacets` makes it a `Tracker`. */
 export interface CoreTracker
   extends Omit<
@@ -135,6 +133,7 @@ export interface CoreTracker
     | "poolIssues"
     | "queueIssues"
     | "queueIssuesByKey"
+    | "relatedIssues"
     | "assignedIssues"
     | "unassignedIssues"
     | "unassignedCount"
@@ -148,7 +147,7 @@ export interface CoreTracker
       options?: FacetReadOptions,
     ): Promise<CorePoolIssue>;
   };
-  getIssue(key: string): Promise<CoreIssue | null>;
+  getIssue(key: string, signal?: AbortSignal): Promise<CoreIssue | null>;
   openIssues(query: PoolQuery): Promise<CorePoolIssue[]>;
   openChildren(key: string): Promise<CorePoolIssue[]>;
   poolIssue(
@@ -169,6 +168,11 @@ export interface CoreTracker
     keys: ReadonlyArray<string>,
     signal?: AbortSignal,
   ): Promise<Map<string, CoreQueueIssue>>;
+  /** Absent where `queueIssuesByKey` already reads every relation. */
+  relatedIssues?(
+    keys: ReadonlyArray<string>,
+    options?: FacetReadOptions,
+  ): Promise<Map<string, CoreRelatedIssue>>;
   assignedIssues(
     identity: string,
     states: ReadonlyArray<CanonicalState>,
@@ -238,6 +242,7 @@ export function withFacets(
     poolIssues: _batch,
     queueIssues: _queue,
     queueIssuesByKey: _queueByKey,
+    relatedIssues: _related,
     unassignedIssues,
     unassignedCount,
     ...rest
@@ -325,7 +330,7 @@ export function withFacets(
       const value = codec.read([owned]) as string;
       const given =
         codec.facet === "priority"
-          ? `priority: ${PRIORITY_NAMES.indexOf(value as (typeof PRIORITY_NAMES)[number]) + 1} (${value})`
+          ? `priority: ${priorityNumber(value as PriorityName)} (${value})`
           : `${codec.facet}: ${value}`;
       throw new TrackerRequestError(
         "refused",
@@ -724,8 +729,8 @@ export function withFacets(
       core.configKey === undefined
         ? JSON.stringify(facets)
         : JSON.stringify([core.configKey, facets]),
-    async getIssue(key) {
-      const issue = await rest.getIssue(key);
+    async getIssue(key, signal) {
+      const issue = await rest.getIssue(key, signal);
       return issue === null ? null : withValues(issue);
     },
     async openIssues(query) {
@@ -838,14 +843,35 @@ export function withFacets(
   };
 }
 
+/** `relatedIssues` from the queue's read by key; an issue whose relations it could not take whole is left out. */
+function relatedFromQueue(core: CoreTracker): CoreTracker["relatedIssues"] {
+  const { queueIssuesByKey } = core;
+  if (queueIssuesByKey === undefined) return undefined;
+  return async (keys, options) => {
+    const signal = readSignal(options);
+    refuseStopped(signal);
+    const out = new Map<string, CoreRelatedIssue>();
+    for (const [
+      key,
+      { parent: _, relations, ...issue },
+    ] of await queueIssuesByKey(keys, signal))
+      if (relations !== null) out.set(key, { ...issue, relations });
+    return out;
+  };
+}
+
 /** The batched reads of a core that has them, each issue given its facet values. */
 function batchedReads(
   core: CoreTracker,
   withValues: <T extends CorePoolIssue>(
     issue: T,
   ) => T & FacetValues & { isEpic: boolean },
-): Pick<Tracker, "poolIssues" | "queueIssues" | "queueIssuesByKey"> {
+): Pick<
+  Tracker,
+  "poolIssues" | "queueIssues" | "queueIssuesByKey" | "relatedIssues"
+> {
   const { poolIssues, queueIssues, queueIssuesByKey } = core;
+  const relatedIssues = core.relatedIssues ?? relatedFromQueue(core);
   const queued = (q: CoreQueueIssue) => ({
     ...withValues(q),
     parent:
@@ -881,6 +907,14 @@ function batchedReads(
             refuseStopped(signal);
             const read = await queueIssuesByKey(keys, signal);
             return new Map([...read].map(([k, q]) => [k, queued(q)]));
+          },
+        }),
+    ...(relatedIssues === undefined
+      ? {}
+      : {
+          async relatedIssues(keys, options) {
+            const read = await relatedIssues(keys, options);
+            return new Map([...read].map(([k, v]) => [k, withValues(v)]));
           },
         }),
   };

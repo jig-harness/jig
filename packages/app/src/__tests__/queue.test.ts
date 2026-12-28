@@ -5,7 +5,7 @@ import { queueItems, queueList } from "../queue.ts";
 import { QueueView } from "../queue-view.ts";
 import { useDocument } from "./dom.ts";
 import { hello, NOW, ready, snapshot } from "./fixtures.ts";
-import { minute } from "./health-case.ts";
+import { minute, shared } from "./health-case.ts";
 
 useDocument();
 
@@ -96,6 +96,8 @@ test("the pickup label queues a GitHub issue until its work has begun", () => {
   expect(queued(issue(1))).toBe(true);
   expect(queued(issue(1, { state: "queued" }))).toBe(true);
   expect(queued(issue(1, { blockerKinds: ["hold"] }))).toBe(true);
+  // The Hub never offers an issue whose pickup label differs in case.
+  expect(queued(issue(1, { issueLabels: [LABEL.toUpperCase()] }))).toBe(false);
   expect(queued(issue(1, { issueLabels: [] }))).toBe(false);
   const { issueLabels, ...unlabelled } = issue(1);
   expect(issueLabels).toEqual([LABEL]);
@@ -240,6 +242,37 @@ test("a line tells what an issue waits for and who has it", () => {
   expect(keys(view)).toEqual([2]);
 });
 
+test("a paused priority lane holds its pickups apart from work that can start", () => {
+  const view = new QueueView(
+    stateOf([issue(1, { pausedLane: "tactical" }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual([
+    "HeldTactical priority lane paused",
+    "Waiting",
+  ]);
+  const previous = stateOf([
+    issue(1, { pausedLane: "tactical", hostId: shared.hostId }),
+  ]);
+  if (!previous.view) throw new Error("expected Queue data");
+  expect(
+    said(
+      new QueueView({
+        ...previous,
+        view: {
+          ...previous.view,
+          health: { ...snapshot.health, hosts: [shared] },
+        },
+      }),
+      ".rq-host",
+    ),
+  ).toEqual(["HeldTactical priority lane pausedShared runner"]);
+  // Once the lane resumes, the pickup is offered like any other.
+  view.update(
+    stateOf([issue(1, { state: "queued", evidenceRevision: 2 }), issue(2)]),
+  );
+  expect(said(view, ".rq-host")).toEqual(["Offered", "Waiting"]);
+});
+
 test("search, repository and their counts follow one query", () => {
   const view = new QueueView(
     stateOf([issue(1), issue(2), issue(12, { repoId: "example/site" })]),
@@ -333,7 +366,7 @@ test("an empty queue is told apart from one nobody reports", () => {
   const waiting = new QueueView(
     stateOf([], LABEL, { view: undefined } as Partial<LiveState>),
   );
-  expect(said(waiting, ".rq-empty h3")).toEqual(["Waiting for the Hub feed."]);
+  expect(said(waiting, ".rq-empty h3")).toEqual(["Waiting for Jig."]);
 });
 
 test("a long queue says how much of it is shown", () => {

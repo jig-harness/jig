@@ -9,8 +9,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
@@ -664,12 +663,16 @@ describe("drive-status.ts over a head the reviewer skipped", () => {
   it("fails closed when an unresolvable abbreviated notice is a prefix of the stamped head", async () => {
     const repo = pullRequestRepo("skipped-prefix-unresolvable");
     const fixture = { ...at(repo, repo.merged), reviewedSha: repo.merged };
+    // The parked set needs a clone identity, but the clone must lack the
+    // reviewed commit so the abbreviated notice cannot resolve.
+    const worktree = join(repo.dir, "without-reviewed-objects");
+    git(repo.dir, "init", "-q", worktree);
     const r = await gate(
       repo.dir,
       fixture,
       skipNotice(repo.merged.slice(0, 12)),
       {
-        DRIVE_PR_WORKTREE: mkdtempSync(join(tmpdir(), "jig-no-git-")),
+        DRIVE_PR_WORKTREE: worktree,
       },
     );
     expectSpawnExit(r, 4);

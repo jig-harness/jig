@@ -58,7 +58,7 @@
 @media (max-width: 980px) {
   .epic-pick { flex: 1 0 100%; }
   .epic-open { min-height: 44px; }
-  .epic-open :is(.epic-part, kbd), .epic-list .epic-part { display: none; }
+  .epic-open kbd, .epic-open .epic-bar, .epic-list .epic-bar { display: none; }
   .epic-find input, .act .epic-list li { min-height: 44px; }
   .epic-find .icon { inset-block-start: 14px; }
   .epic-menu { inset-inline: 0; width: auto; }

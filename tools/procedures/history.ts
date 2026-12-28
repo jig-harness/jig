@@ -16,16 +16,6 @@
  * a later fix in the same object store is out of its reach.
  */
 import {
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  statSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
-import { registerCleanup } from "../../plugin/shared/cleanup.ts";
-import {
   attempt,
   Defect,
   type Failure,
@@ -33,7 +23,27 @@ import {
   ok,
   type Outcome,
 } from "../../plugin/shared/outcome.ts";
-import { type Bounded, runBounded } from "./bounded-child.ts";
+import { combineSignals } from "./bounded-child.ts";
+import {
+  type BorrowedGit,
+  borrowGit,
+  type Git,
+  gitEnvironment,
+  MOST_BYTES,
+  objectsDirectory,
+  type Says,
+  saying,
+  usableVersion,
+} from "./history-git.ts";
+
+export {
+  type BorrowedGit,
+  borrowGit,
+  type Git,
+  gitEnvironment,
+  objectsDirectory,
+  usableVersion,
+};
 
 /** One path a change touched. A rename keeps both names. */
 export interface ChangedPath {
@@ -69,7 +79,9 @@ export interface History {
   /** The version of the git that answers, such as `2.53.0`. */
   readonly gitVersion: string;
   /** Every path that differs between the two commits, in the order of their names' bytes. */
-  changedPaths(): Promise<Outcome<ChangedPath[], "unreadable">>;
+  changedPaths(
+    signal?: AbortSignal,
+  ): Promise<Outcome<ChangedPath[], "unreadable">>;
   /**
    * Every name the commit's tree holds, in the order of their bytes. With one
    * that is not valid UTF-8, or more than are kept, there is no list: one
@@ -77,6 +89,7 @@ export interface History {
    */
   listFiles(
     revision: "base" | "head",
+    signal?: AbortSignal,
   ): Promise<Outcome<ListedFile[], "unreadable">>;
   /**
    * The first `maxBytes` of the regular file at `path`, a repository-relative
@@ -88,6 +101,7 @@ export interface History {
     revision: "base" | "head",
     path: string,
     maxBytes: number,
+    signal?: AbortSignal,
   ): Promise<
     Outcome<
       { bytes: Uint8Array; truncated: boolean },
@@ -104,6 +118,7 @@ export interface History {
     revision: "base" | "head",
     paths: readonly string[],
     most: MostBytes,
+    signal?: AbortSignal,
   ): Promise<Outcome<ReadonlyMap<string, FileContent>, "unreadable">>;
   /**
    * The first time git itself failed an answer (past its deadline, with an
@@ -115,13 +130,6 @@ export interface History {
   /** Remove the temporary repository. Nothing can be read afterwards. */
   close(): void;
 }
-
-/** The deadline of one git command. */
-const DEADLINE_MS = 60_000;
-/** The most bytes kept of one git command's output, a file's content included. */
-const MOST_BYTES = 16 * 1024 * 1024;
-/** The first git with `GIT_NO_LAZY_FETCH`, without which a partial clone would fetch a missing object. */
-const OLDEST_GIT = [2, 45] as const;
 
 /**
  * Rename detection as every comparison uses it: names pair at half their
@@ -141,65 +149,10 @@ const COMPARE = [
 /** A commit's whole identifier, as git writes it. */
 export const COMMIT_ID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** A git command's output, or why there is none. */
-export type Git = (
-  args: string[],
-  options?: { input?: string; mostBytes?: number },
-) => Promise<Outcome<Bounded, "child-failed">>;
-
 /** A commit as its raw object states it. */
 interface Commit {
   tree: string;
   firstParent: string | null;
-}
-
-/** The git directory `path` is, or the one a `.git` file there points to. */
-function gitDirectory(path: string): string {
-  if (!statSync(path).isFile()) return path;
-  const pointer = /^gitdir: (.+)$/m.exec(readFileSync(path, "utf8"))?.[1];
-  return pointer === undefined ? path : resolve(dirname(path), pointer);
-}
-
-/** Where the repository of `gitDir` keeps its objects. A linked worktree names the repository it shares them with in `commondir`. */
-export function objectsDirectory(
-  gitDir: string,
-): Outcome<string, "no-objects"> {
-  return attempt("no-objects", "its object store", () => {
-    const own = gitDirectory(resolve(gitDir));
-    const shared = join(own, "commondir");
-    const common = statSync(shared, { throwIfNoEntry: false })?.isFile()
-      ? resolve(own, readFileSync(shared, "utf8").trim())
-      : own;
-    const objects = join(common, "objects");
-    readdirSync(objects);
-    return objects;
-  });
-}
-
-/** The whole environment of a git command that borrows `objects`. */
-export function gitEnvironment(objects: string): Record<string, string> {
-  return {
-    PATH: process.env.PATH ?? "",
-    LC_ALL: "C",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_ATTR_NOSYSTEM: "1",
-    GIT_NO_LAZY_FETCH: "1",
-    GIT_NO_REPLACE_OBJECTS: "1",
-    GIT_TERMINAL_PROMPT: "0",
-    // Quoted, since a bare entry ends at a colon and a leading `#` comments it out.
-    GIT_ALTERNATE_OBJECT_DIRECTORIES: `"${objects.replace(/["\\]/g, "\\$&")}"`,
-  };
-}
-
-/** The version git states, or null when it is too old or is not stated. */
-export function usableVersion(stated: string): string | null {
-  const found = /^git version ((\d+)\.(\d+)\S*)/.exec(stated);
-  if (found === null) return null;
-  const [major, minor] = [Number(found[2]), Number(found[3])];
-  const [oldMajor, oldMinor] = OLDEST_GIT;
-  const recent = major > oldMajor || (major === oldMajor && minor >= oldMinor);
-  return recent ? (found[1] ?? null) : null;
 }
 
 /** Bytes as text, or null when they are not valid UTF-8. */
@@ -307,15 +260,6 @@ async function readCommit(
       ? null
       : { tree, firstParent: firstParent ?? null },
   );
-}
-
-/** Failures that name the repository and what could not be read, the cause kept for a log. A path on this host is never in a reason. */
-interface Says {
-  unreadable: (
-    what: string,
-    failure?: Failure,
-  ) => { ok: false; failure: Failure<"unreadable"> };
-  invalid: (what: string) => { ok: false; failure: Failure<"invalid"> };
 }
 
 /** What the reads of one comparison share. */
@@ -806,62 +750,6 @@ function wrongIds(base: string, head: string): string | null {
   return null;
 }
 
-/** The temporary repository of one comparison. */
-interface Temporary {
-  dir: string;
-  git: Git;
-  close: () => void;
-}
-
-/** A new temporary directory, and the git that will run in it with only `objects` to read. */
-function temporaryRepository(objects: string): Temporary {
-  const dir = mkdtempSync(join(tmpdir(), "jig-history-"));
-  const cleanup = registerCleanup(() =>
-    rmSync(dir, { recursive: true, force: true }),
-  );
-  const env = gitEnvironment(objects);
-  return {
-    dir,
-    git: (args, options = {}) =>
-      runBounded(["git", `--git-dir=${dir}`, ...args], {
-        cwd: dir,
-        env,
-        mostBytes: MOST_BYTES,
-        deadlineMs: DEADLINE_MS,
-        ...options,
-      }),
-    close: () => cleanup[Symbol.dispose](),
-  };
-}
-
-/** Make the temporary repository, for identifiers of `base`'s kind, and answer the version of the git that did. */
-async function prepare(
-  { dir, git }: Temporary,
-  { unreadable }: Says,
-  base: string,
-): Promise<Outcome<string, "unreadable">> {
-  const stated = await git(["version"]);
-  if (!stated.ok) return unreadable("git could not be run", stated.failure);
-  const version = usableVersion(Buffer.from(stated.value.bytes).toString());
-  if (version === null)
-    return unreadable(
-      `git ${OLDEST_GIT.join(".")} or newer is needed, which can be told to fetch no missing object`,
-    );
-  const made = await git([
-    "init",
-    "--quiet",
-    "--bare",
-    // A host's own template could bring attributes.
-    "--template=",
-    `--object-format=${base.length === 40 ? "sha1" : "sha256"}`,
-    "--initial-branch=none",
-    dir,
-  ]);
-  return made.ok
-    ? ok(version)
-    : unreadable("no temporary repository could be made", made.failure);
-}
-
 /** The trees of the two commits, once `base` is known to be the first parent of `head`. */
 async function readTrees(
   git: Git,
@@ -882,59 +770,32 @@ async function readTrees(
   return ok({ base: before.value.tree, head: after.value.tree });
 }
 
-/** Failures that name `repository` and never this host's path to it. */
-const saying = (repository: string): Says => ({
-  unreadable: (what, failure) =>
-    failed("unreadable", `${repository}: ${what}`, failure),
-  invalid: (what) => failed("invalid", `${repository}: ${what}`),
-});
-
-/** Git over the objects of a repository and nothing else of it, until it is closed. */
-export interface BorrowedGit {
-  git: Git;
-  gitVersion: string;
-  close: () => void;
-}
-
-/** Borrow the objects of the repository at `gitDir`, for identifiers of `id`'s kind. The caller closes what it gets. */
-export async function borrowGit(input: {
-  gitDir: string;
-  repository: string;
-  id: string;
-}): Promise<Outcome<BorrowedGit, "unreadable">> {
-  const says = saying(input.repository);
-  const objects = objectsDirectory(input.gitDir);
-  if (!objects.ok)
-    return says.unreadable("its object store was not found", objects.failure);
-  const made = attempt("no-room", "a temporary repository", () =>
-    temporaryRepository(objects.value),
-  );
-  if (!made.ok)
-    return says.unreadable(
-      "no temporary repository could be made",
-      made.failure,
-    );
-  const { git, close } = made.value;
-  const version = await prepare(made.value, says, input.id);
-  if (version.ok) return ok({ git, gitVersion: version.value, close });
-  close();
-  return version;
-}
-
 /** Open the change from `base` to `head`, which must be a commit and its first parent. `repository` names it in a failure, where this host's path to it has no place. */
 export async function openHistory(input: {
   gitDir: string;
   repository: string;
   base: string;
   head: string;
+  signal?: AbortSignal;
 }): Promise<Outcome<History, "unreadable" | "invalid">> {
-  const { gitDir, repository, base, head } = input;
+  const { gitDir, repository, base, head, signal } = input;
   const says = saying(repository);
   const wrong = wrongIds(base, head);
   if (wrong !== null) return says.invalid(wrong);
-  const borrowed = await borrowGit({ gitDir, repository, id: base });
+  const closed = new AbortController();
+  const life = combineSignals(signal, closed.signal) ?? closed.signal;
+  const borrowed = await borrowGit({
+    gitDir,
+    repository,
+    id: base,
+    signal: life,
+  });
   if (!borrowed.ok) return borrowed;
-  const { git, gitVersion, close } = borrowed.value;
+  const { git, gitVersion, close: remove } = borrowed.value;
+  const close = () => {
+    closed.abort();
+    remove();
+  };
   const read = await readTrees(git, says, base, head);
   if (!read.ok) {
     close();
@@ -952,17 +813,37 @@ export async function openHistory(input: {
     },
     trees,
   };
+  const run = <T, E extends string>(
+    s: AbortSignal | undefined,
+    op: (src: Source) => Promise<Outcome<T, E | "unreadable">>,
+  ) =>
+    life.aborted || s?.aborted
+      ? Promise.resolve(source.gitFailed("cancelled"))
+      : op(
+          s === undefined
+            ? source
+            : {
+                ...source,
+                git: (a, o) => {
+                  const sig = combineSignals(s, o?.signal);
+                  return git(a, {
+                    ...o,
+                    ...(sig === undefined ? {} : { signal: sig }),
+                  });
+                },
+              },
+        );
   return ok({
     base,
     head,
     trees: Object.freeze({ ...trees }),
     gitVersion,
-    changedPaths: () => changedPaths(source),
-    listFiles: (revision) => listFiles(source, revision),
-    readFile: (revision, path, maxBytes) =>
-      readFile(source, revision, path, maxBytes),
-    readFiles: (revision, paths, most) =>
-      readFiles(source, revision, paths, most),
+    changedPaths: (s) => run(s, changedPaths),
+    listFiles: (rev, s) => run(s, (src) => listFiles(src, rev)),
+    readFile: (rev, path, maxBytes, s) =>
+      run(s, (src) => readFile(src, rev, path, maxBytes)),
+    readFiles: (rev, paths, most, s) =>
+      run(s, (src) => readFiles(src, rev, paths, most)),
     gitFailure: () => broken,
     close,
   });

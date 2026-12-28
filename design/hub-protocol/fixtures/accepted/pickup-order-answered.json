@@ -1,0 +1,68 @@
+{
+  "kind": "pickup.execute",
+  "v": 1,
+  "id": "ord-asks-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 3,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "itemId": "12",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 81,
+      "snapshotRef": "snapshots/first.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a3",
+      "outputDir": "artifacts/w7-a3",
+      "procedure": "do-item",
+      "model": "claude-sonnet-5-5",
+      "deadlineAtMs": 1765900600000
+    },
+    "publicationMode": "proposal-only",
+    "mayAsk": true,
+    "answers": [
+      {
+        "question": {
+          "schema": "parked-decision/v1",
+          "class": "scope",
+          "call": {
+            "id": "Q1",
+            "question": "Which export format should the report use?",
+            "options": [
+              {
+                "id": "A",
+                "name": "CSV",
+                "summary": "Plain rows.",
+                "pay": [
+                  "No types."
+                ]
+              },
+              {
+                "id": "B",
+                "name": "JSON",
+                "summary": "Typed rows.",
+                "pay": [
+                  "Larger files."
+                ]
+              }
+            ],
+            "recommended": "A",
+            "why": "Every reader of the report opens it."
+          },
+          "steps": [],
+          "alreadyDone": "Read the exporter and its callers."
+        },
+        "questionDigest": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "decidedBy": "person",
+        "withinOrder": true,
+        "option": "B",
+        "note": "Typed rows, please.",
+        "answeredAtMs": 1765900000000
+      }
+    ]
+  }
+}

@@ -17,6 +17,7 @@ import {
   type Outcome,
 } from "../../../plugin/shared/outcome.ts";
 import { beyondJson } from "../canonical.ts";
+import { studyCheckouts } from "../checkouts.ts";
 import type { CheckRunner } from "../contract.ts";
 import {
   resolveStudyProcedures,
@@ -184,6 +185,7 @@ async function readyRun(
       runner: runner.identity,
       policy,
       runMs: study.run_minutes * MINUTE_MS,
+      checkouts: studyCheckouts(study),
     },
     frozen.value.map(({ incomplete }) => incomplete),
   );

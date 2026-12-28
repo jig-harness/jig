@@ -381,8 +381,8 @@ describe("apply over the Linear adapter", () => {
 describe("sweep over the Linear adapter", () => {
   it("lists the open epics of the team by the epic label and ranks their plan health", async () => {
     const { linear, tracker, ctx } = team();
-    const keys = await listOpenEpics(tracker, ctx.settings);
-    expect(keys).toEqual(["ENG-1"]);
+    const epics = await listOpenEpics(tracker, ctx.settings);
+    expect(epics.map((epic) => epic.identifier)).toEqual(["ENG-1"]);
     const reads = linear.seen.map((s) => s.op);
     expect(reads).toContain("TrackerTeam");
     expect(reads).toContain("TrackerPool");

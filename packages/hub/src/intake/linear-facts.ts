@@ -62,7 +62,7 @@ function only(connection: unknown, keep: (node: Json) => boolean) {
   return { ...list, nodes };
 }
 
-function blockers(issue: Json, organizationId: string) {
+export function linearBlockers(issue: Json, organizationId: string) {
   return members(
     only(issue.inverseRelations, ({ type }) => type === "blocks"),
     (relation) => {
@@ -187,6 +187,9 @@ function attribution(creator: unknown) {
 export const linearLabels = (issue: Json) =>
   wholeList(members(issue.labels, ({ name }) => text(name, 64), MAX_MEMBERS));
 
+export const linearParent = (issue: Json) =>
+  nullable(issue.parent, ({ id }) => stableId(id));
+
 export function linearFacts(
   issue: Json,
   context: LinearContext,
@@ -197,7 +200,7 @@ export function linearFacts(
     ({ name }) => text(name, 64),
     MAX_MEMBERS,
   );
-  const blockedBy = blockers(issue, organizationId);
+  const blockedBy = linearBlockers(issue, organizationId);
   const pulls = pullLinks(issue, context);
   const sourceUpdatedAtMs = instantMs(issue.updatedAt);
   const observation = {
@@ -218,10 +221,7 @@ export function linearFacts(
       "assigneeId",
       nullable(issue.assignee, ({ id }) => stableId(id)),
     ),
-    ...stated(
-      "parentIssueId",
-      nullable(issue.parent, ({ id }) => stableId(id)),
-    ),
+    ...stated("parentIssueId", linearParent(issue)),
     ...stated("issueLabels", wholeList(labels)),
     ...stated("blockedBy", wholeList(blockedBy)),
     ...stated("actorAttribution", attribution(issue.creator)),

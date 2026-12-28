@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { GitHubDoor } from "../github.ts";
+import { carriesAnyLabel, GitHubDoor } from "../github.ts";
 import {
   dispatchFault,
   PersonalWrites,
   WriteRefusal,
 } from "../personal-write.ts";
+import { IN_WORDS } from "../structured-answer.ts";
 import { hello, NOW } from "./fixtures.ts";
 import {
   FakeGitHub,
@@ -22,6 +23,7 @@ import {
 const { signal } = new AbortController();
 const wait = { optionId: "no", note: "" };
 const include = { optionId: "yes", note: "After the release" };
+const words = { optionId: IN_WORDS, note: "Only the first half" };
 
 async function refusal(work: Promise<unknown>): Promise<string> {
   try {
@@ -60,6 +62,66 @@ test("an answer is one comment with exactly the confirmed text", async () => {
     "Already sent",
   );
   expect(github.writes).toHaveLength(1);
+});
+
+test("an answer in words is one comment bound to the framing it answers", async () => {
+  const { writes, github } = await writesFixture();
+  const prepared = await writes.prepareAnswer(question, words, signal);
+  expect(prepared.write).toStartWith(
+    "answer scope: Only the first half [16b74bb8ddf6]\n\n<!-- jig-send-answer",
+  );
+  expect(prepared.write).not.toContain('"choice"');
+  await writes.send(prepared, signal);
+  expect(github.comments.map(({ body }) => body)).toEqual([prepared.write]);
+  expect(
+    await refusal(writes.prepareAnswer(question, words, signal)),
+  ).toContain("Already sent");
+});
+
+test("an answer in words to a question asked again or reframed posts nothing", async () => {
+  const { decision } = question;
+  if (!decision) throw new Error("Missing test decision");
+  const changes = [
+    {
+      ...question,
+      occurrenceId: "park9",
+      decision: { ...decision, occurrenceId: "park9" },
+    },
+    { ...question, decision: { ...decision, framingDigest: "aaaaaaaaaaaa" } },
+  ];
+  for (const item of changes) {
+    const fixture = await writesFixture();
+    const { writes, github, hub } = fixture;
+    const prepared = await writes.prepareAnswer(question, words, signal);
+    hub.item = item;
+    expect(await refusal(writes.send(prepared, signal))).toContain(
+      "The question changed",
+    );
+    expect(github.writes).toHaveLength(0);
+  }
+});
+
+test("an uncertain answer in words is read back without saving the words", async () => {
+  const fixture = await writesFixture();
+  const { writes, github } = fixture;
+  const prepared = await writes.prepareAnswer(question, words, signal);
+  github.onWrite = () => Promise.reject(new TypeError("connection lost"));
+  await refusal(writes.send(prepared, signal));
+  expect(writes.outcome(prepared.subject)?.state).toBe("unknown");
+  const saved = fixture.storage.entries.get("jig-relay-outcomes") ?? "";
+  expect(saved).toContain("jig-send-answer");
+  expect(saved).not.toContain(words.note);
+  const next = new PersonalWrites(fixture.viewer, fixture.vault, {
+    address: () => ({ protocol: "https:", hostname: "relay.example" }),
+    phone: () => true,
+    present: () => true,
+    locks: locks(),
+    storage: fixture.storage,
+  });
+  next.bind(hello);
+  expect(next.outcome(prepared.subject)?.state).toBe("unknown");
+  await next.reconcile(prepared.subject);
+  expect(next.outcome(prepared.subject)?.state).toBe("sent");
 });
 
 test("a duplicate answer is refused and a different one names what it replaces", async () => {
@@ -586,7 +648,7 @@ test("hosted Dispatch sends work.dispatch to the Hub and labels a numeric GitHub
 
   const prepared = await writes.prepareDispatch(row, signal);
   expect(prepared.write).toBe(
-    "Dispatch through the Hub, then add label jig:pickup as Person",
+    "Dispatch through Jig, then add label jig:pickup as Person",
   );
   expect(github.writes).toEqual([]);
   await writes.send(prepared, signal);
@@ -639,9 +701,58 @@ test("hosted Dispatch takes a retried issue and refuses a published one", async 
   expect(
     dispatchFault({ ...retried, linkedPulls: [pull] }, fixture.state),
   ).toContain("not waiting");
+  // One that a person merged says nothing against the retry.
+  expect(
+    dispatchFault(
+      {
+        ...retried,
+        linkedPulls: [{ ...pull, state: "merged", linkSource: "pr-body" }],
+      },
+      fixture.state,
+    ),
+  ).toBeUndefined();
+  // A person resumed what the merged one left of the issue.
+  const resumed = { ...retried, reason: "Another attempt is available." };
+  for (const state of ["merged", "closed"] as const)
+    expect(
+      dispatchFault(
+        { ...resumed, linkedPulls: [{ ...pull, state }] },
+        fixture.state,
+      ),
+    ).toBeUndefined();
+  for (const state of ["open", "draft"] as const)
+    expect(
+      dispatchFault(
+        {
+          ...resumed,
+          linkedPulls: [
+            { ...pull, state: "merged" },
+            { ...pull, pullId: "9", prNumber: 9, state },
+          ],
+        },
+        fixture.state,
+      ),
+    ).toBeDefined();
   expect(
     dispatchFault({ ...retried, state: "blocked" }, fixture.state),
   ).toContain("not waiting");
+});
+
+test("a pickup label GitHub returns in another case is accepted", async () => {
+  const github = new FakeGitHub();
+  github.onWrite = () =>
+    Response.json([{ name: "JIG:PICKUP" }], { status: 201 });
+  const door = new GitHubDoor(TOKEN, signal, github.fetch);
+  await door.markForPickup("1001", 5, "jig:pickup");
+  expect(github.labels).toEqual(["jig:pickup"]);
+});
+
+test("carriesAnyLabel compares GitHub labels without regard to case", () => {
+  expect(carriesAnyLabel(["JIG:Pickup"], ["jig:pickup", "jig:hold"])).toBe(
+    true,
+  );
+  expect(carriesAnyLabel(["JIG:HOLD"], ["jig:pickup", "jig:hold"])).toBe(true);
+  expect(carriesAnyLabel(undefined, ["jig:hold"])).toBe(false);
 });
 
 test("an unconfirmed pickup label write has an uncertain outcome", async () => {
@@ -655,6 +766,26 @@ test("an unconfirmed pickup label write has an uncertain outcome", async () => {
     uncertain: true,
   });
   expect(github.labels).toEqual(["jig:pickup"]);
+});
+
+test("a hold label in any case holds a hosted dispatch", async () => {
+  const fixture = await writesFixture();
+  fixture.set({ authority: { ...hello, githubPickupLabel: "jig:pickup" } });
+  const { workflowState: _, ...rest } = issue;
+  const row: ViewerRowUpdate = {
+    ...rest,
+    workId: "issue:github.com:1001:5",
+    issueRef: {
+      trackerInstanceId: "github.com",
+      namespace: "1001",
+      issueId: "5",
+      issueKey: "5",
+    },
+    state: "waiting",
+    issueLabels: ["JIG:HOLD"],
+    blockedBy: [],
+  };
+  expect(dispatchFault(row, fixture.state)).toContain("jig:hold");
 });
 
 test("dispatch is refused when the tracker disagrees with the Hub", async () => {

@@ -1,3 +1,4 @@
+import { holdsOn } from "../core/viewer/access.ts";
 import type {
   MergeControl,
   MergeStatusReply,
@@ -32,6 +33,7 @@ import type { WorkItem } from "./work-items.ts";
 import { decidedNow, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
+import { mergeReadyOccurrence } from "./work-id.ts";
 import { repositoryPaused } from "./source-bindings.ts";
 
 export type MergeCommand = MergeWishRequest | MergeWithdrawRequest;
@@ -94,6 +96,27 @@ function standingTerms(pull: WorkItem, mode: StoredMergeWish["wish"]["mode"]) {
   };
 }
 
+/** Whether the pull request is not any more what the request was made on. */
+function movedOn(
+  { item, workId }: WorkItem,
+  payload: MergeWishRequest["payload"],
+) {
+  const { expectedOccurrenceId } = payload;
+  return (
+    item.headSha !== payload.expectedHeadSha ||
+    item.approval?.baseRef !== payload.expectedBaseRef ||
+    item.evidenceRevision !== payload.expectedEvidenceRevision ||
+    (expectedOccurrenceId !== undefined &&
+      expectedOccurrenceId !== mergeReadyOccurrence(workId, item))
+  );
+}
+
+/** The GitHub login under which the person may merge in this repository. */
+const mergesAs = (access: WishCaller["access"], repoId: string) =>
+  holdsOn(access, "work.merge", repoId)
+    ? forgeLoginFor(access, repoId)
+    : undefined;
+
 function recordWish(
   db: Queries,
   payload: MergeWishRequest["payload"],
@@ -110,14 +133,9 @@ function recordWish(
   const { item, workId: pullId } = target.pull;
   const { baseSha, headSha, approval, evidenceRevision } = item;
   const baseRef = approval?.baseRef;
-  if (
-    !baseSha ||
-    headSha !== payload.expectedHeadSha ||
-    baseRef !== payload.expectedBaseRef ||
-    evidenceRevision !== payload.expectedEvidenceRevision
-  )
+  if (!baseSha || !headSha || !baseRef || movedOn(target.pull, payload))
     return refuse("stale-revision");
-  const askedBy = forgeLoginFor(caller.access, target.repoId);
+  const askedBy = mergesAs(caller.access, target.repoId);
   if (!askedBy) return refuse("outside-scope");
   const { nowMs, epoch } = scope;
   if (
@@ -168,6 +186,11 @@ function recordWish(
   return { ...changed, repoId: wish.repoId, requestId: wish.wish.requestId };
 }
 
+/** Whoever may merge or operate a repository's work may take back a wish. */
+const withdraws = (access: MergeDecisionScope["access"], repoId: string) =>
+  holdsOn(access, "work.merge", repoId) ||
+  holdsOn(access, "work.operate", repoId);
+
 function withdrawWish(
   db: Queries,
   payload: MergeWithdrawRequest["payload"],
@@ -177,7 +200,7 @@ function withdrawWish(
   if (
     !stored ||
     (stored.workId !== payload.workId && stored.pullId !== payload.workId) ||
-    !scope.access.repositories.includes(stored.repoId)
+    !withdraws(scope.access, stored.repoId)
   )
     return refuse("not-found");
   const target = mergePulls(db, stored.pullId, scope).next().value;
@@ -221,6 +244,16 @@ function readReceipt(value: unknown): Replay {
     throw new HubStorageError("invalid-database", "invalid merge wish receipt");
   return replay;
 }
+
+/** Whether the person may still ask for this in the repository. */
+const decidesOn = (
+  access: WishCaller["access"],
+  kind: MergeCommand["kind"],
+  repoId: string,
+) =>
+  kind === "merge.wish"
+    ? holdsOn(access, "work.merge", repoId)
+    : withdraws(access, repoId);
 
 export function mergeWishOperations(
   mutate: RecoveryMutation,
@@ -272,7 +305,7 @@ export function mergeWishOperations(
           if (prior.kind === "conflict") return refuse("key-reused");
           if (prior.kind === "prior") {
             const { repoId, receipt } = readReceipt(prior.outcome);
-            return caller.access.repositories.includes(repoId)
+            return decidesOn(caller.access, message.kind, repoId)
               ? { ...unchanged, receipt }
               : refuse("not-found");
           }

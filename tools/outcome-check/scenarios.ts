@@ -94,6 +94,7 @@ const delivery = (): DeliveryRecord => ({
 const review = (recommendation: Recommendation): ReviewRecord => ({
   recommendation,
   reviewer: "product-reviewer",
+  teams: ["example/product-review"],
   evidence: ["outcome record", "comparison window"],
 });
 

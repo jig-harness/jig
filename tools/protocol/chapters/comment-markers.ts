@@ -38,8 +38,10 @@ import {
   EPIC_ACCEPTANCE_META_PAYLOAD_SHAPE,
   EPIC_ACCEPT_CLAIM_PAYLOAD_SHAPE,
   EPIC_ACCEPT_REQUEST_PAYLOAD_SHAPE,
+  PLAN_EPIC_MOVE_RECORD_SHAPE,
 } from "../../../plugin/shared/records/marker-shapes.ts";
 import { REFLECTION_EVENT_SHAPE } from "../../../plugin/shared/reflection/event-shapes.ts";
+import { PICKUP_HOLDER_PAYLOAD_SHAPE } from "../../../plugin/shared/records/pickup-holder-shape.ts";
 import { FOOTPRINT_SHAPE } from "../../../plugin/shared/footprint.ts";
 import { LEDGER_PAYLOADS } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger-shapes.ts";
 
@@ -59,6 +61,12 @@ export const MARKER_SCHEMAS = {
     {
       name: "tracker-footprint",
       shape: enveloped("tracker-footprint", FOOTPRINT_SHAPE),
+    },
+  ],
+  "tracker-pickup-holder": [
+    {
+      name: "tracker-pickup-holder",
+      shape: enveloped("tracker-pickup-holder", PICKUP_HOLDER_PAYLOAD_SHAPE),
     },
   ],
   "drive-ledger": [
@@ -129,12 +137,19 @@ export const MARKER_SCHEMAS = {
       ),
     },
   ],
+  "plan-epic-move-record": [
+    {
+      name: "plan-epic-move-record",
+      shape: PLAN_EPIC_MOVE_RECORD_SHAPE,
+    },
+  ],
 } as const;
 
 /** These markers carry text or delimit prose, never a parsed JSON document. */
 export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "summary-answer": "A fingerprint in a marker line.",
   "thread-reply": "A marker at the end of a prose reply.",
+  "agent-review-comment": "A station and a run in a marker line.",
   "deferred-section": "A prose section with space-separated entry attributes.",
   "ai-review-summary": "Reviewer prose and commit marker text.",
   "ai-review-round": "Reviewer round and backlog marker text.",
@@ -144,7 +159,8 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "deferred-batch": "A batch key on a marker line.",
   "tracker-related": "Relation keys on marker lines.",
   "tracker-blocked": "A prose state-transition marker.",
-  "tracker-blocker-override": "An attempt id on a marker line.",
+  "tracker-blocker-override":
+    "An attempt id in a final standalone marker line.",
   "followup-reference-comment":
     "A marker line naming the merged pull request and its merge commit, with no JSON body.",
   "issue-fields-sweep": "A prose facet-sweep marker.",
@@ -152,8 +168,6 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "epic-acceptance-verdict": "A verdict word on a marker line.",
   "epic-sweep": "A digest on an epic closure proposal marker.",
   "epic-waiver": "A marker on a person's epic closure decision.",
-  "plan-epic-move-record":
-    "A move marker whose fields the planner reads from the comment line.",
 };
 
 /** The media whose kinds the chapter covers. */
@@ -429,7 +443,7 @@ export const COMMENT_MARKERS: Chapter = {
   title: "Hidden comment markers on the forge and the tracker",
   summary:
     "The hidden markers Jig writes and reads in comments and bodies on the forge and the tracker: what record each marks, who writes it, its version and what it means.",
-  version: 6,
+  version: 7,
   status: "stable",
   planItems: [],
   module: "tools/protocol/chapters/comment-markers.ts",

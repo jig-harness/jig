@@ -386,7 +386,14 @@ export class Desk {
       ["update-ref", "refs/remotes/origin/main", "HEAD"],
       ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"],
       ["checkout", "-q", "-b", "5-refuse-an-empty-name"],
-      [...identity, "commit", "-q", "--allow-empty", "-m", "fix: refuse it"],
+      [
+        ...identity,
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "fix: refuse it\n\nRepair-Origin: unknown",
+      ],
     ])
       git(dir, args);
     const upstream = `${dir}.git`;
@@ -402,6 +409,7 @@ export class Desk {
     return {
       HOME: home,
       USERPROFILE: home,
+      TMPDIR: this.scratch,
       PATH: [
         this.#bin,
         dirname(process.execPath),

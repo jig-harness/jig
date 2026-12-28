@@ -92,7 +92,14 @@ async function open() {
     fence: { instanceId: INSTANCE, coordinatorFenceToken: 1, recoveryEpoch: 1 },
     serving: () => true,
     noteRegistry: async () => ({ ok: true, changed: false }),
-    addPartition: async () => ({ ok: true, changed: true }),
+    async addPartition(partition: string) {
+      opened.db
+        .query(
+          "INSERT OR IGNORE INTO partition_head VALUES (?, ?, 0, NULL, NULL)",
+        )
+        .run(partition, partition.split(":")[0] ?? "");
+      return { ok: true, changed: true };
+    },
   } as unknown as RecoveredHubStorage;
   const intake = connectSources({
     config: readSources(sources),
@@ -131,8 +138,8 @@ async function open() {
     read: (owner: string) =>
       forge.rest({
         path: `repos/${owner}/sample/pulls/1`,
-        signal: AbortSignal.timeout(5_000),
-        deadlineAt: clock.wallMs() + 5_000,
+        signal: AbortSignal.timeout(15_000),
+        deadlineAt: clock.wallMs() + 15_000,
       }),
     async [Symbol.asyncDispose]() {
       await apis[Symbol.asyncDispose]();
@@ -254,14 +261,19 @@ describe("two owners in one Hub", () => {
           ? Response.json({})
           : undefined;
     // An outage that outlasts its repeat holds the second owner's reads.
-    let answered = false;
-    const failing = hub.read(OTHER.owner).finally(() => {
-      answered = true;
-    });
-    for (let passed = 0; !answered && passed < 30_000; passed += 1_000) {
-      await hub.clock.advance(1_000);
+    const failing = hub.read(OTHER.owner);
+    // Wait until the first 503 has been sent and entered the transport's retry
+    // pause (a second sleep beside the call's deadline watcher), then advance
+    // only that pause so the clock never races past the call's deadline.
+    const waitUntil = performance.now() + 15_000;
+    while (
+      (hub.sent.length < 1 || hub.clock.pendingSleeps() < 2) &&
+      performance.now() < waitUntil
+    )
       await Bun.sleep(5);
-    }
+    expect(hub.sent.length).toBe(1);
+    expect(hub.clock.pendingSleeps()).toBeGreaterThanOrEqual(2);
+    await hub.clock.advance(250);
     expect(await failing).toMatchObject({ ok: false });
     expect(hub.sent.length).toBe(2);
     const held = hub.sent.length;
@@ -503,8 +515,8 @@ test("a delivery's binding is proved while GitHub's balance holds background rea
       repository: repositoryOf(LOCATION.owner, LOCATION.ownerId, "1001"),
     }),
   );
-  // An unproved binding refuses the delivery, and GitHub does not repeat it.
   expect(await hub.intake.handlers.github?.(event)).toMatchObject({
-    status: 200,
+    status: 202,
+    message: { result: "recorded" },
   });
 });

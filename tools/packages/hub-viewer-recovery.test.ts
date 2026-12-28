@@ -22,12 +22,14 @@ import {
   reserveLaunch,
 } from "../design/hub-storage-recovery-fixture.ts";
 import { openFixture, send } from "./hub-viewer-fixture.ts";
+import { holdNamed } from "./hub-viewer-requests.ts";
 
 type Fixture = Awaited<ReturnType<typeof openFixture>>;
 
 const retry = {
   workId: "work-7",
   expectedEvidenceRevision: 42,
+  attempt: 1,
   idempotencyKey: "retry-1",
 };
 const stop = {
@@ -136,7 +138,13 @@ test("records retry, hold, release and stop on a coordinator-opened database and
     ] as const;
     const receipts = [];
     for (const [route, payload, verb] of requests) {
-      const recorded = await send(fetch, route, payload);
+      const recorded = await send(
+        fetch,
+        route,
+        route === "release"
+          ? { ...payload, holdId: holdNamed(receipts[1]?.requestId ?? "") }
+          : payload,
+      );
       expect(recorded.status).toBe(200);
       expect(recorded.body.payload).toMatchObject({
         state: "recorded",
@@ -201,6 +209,7 @@ test("a hold or stop refuses the earlier offer and a release lets the work be of
       workId: "work-order",
       expectedEvidenceRevision: 1,
       idempotencyKey: "release-1",
+      holdId: holdNamed(held.body.payload.requestId),
     });
     expect(released.status).toBe(200);
     const second = await reoffer(fx, "offer-2");
@@ -242,6 +251,7 @@ test("only a person releases a stop and a release clears no wider control", asyn
         workId: "work-order",
         expectedEvidenceRevision: 1,
         idempotencyKey: "release-service",
+        holdId: holdNamed(stopped.body.payload.requestId),
       },
     } as const;
     // Through the feed-facing request logic.
@@ -524,19 +534,25 @@ test("a restore brings back a release of a person's and an administrator's contr
     await fx
       .hub()
       .recordWorkControl({ ...adminHold("admin"), target: "work-7" });
-    expect((await send(fetch, "stop", stop)).status).toBe(200);
-    const released = await send(fetch, "release", {
-      workId: "work-7",
-      expectedEvidenceRevision: 42,
-      idempotencyKey: "release-1",
-    });
-    expect(released.status).toBe(200);
+    const stopped = await send(fetch, "stop", stop);
+    expect(stopped.status).toBe(200);
+    for (const holdId of ["admin", stopped.body.payload.requestId].map(
+      holdNamed,
+    )) {
+      const released = await send(fetch, "release", {
+        workId: "work-7",
+        expectedEvidenceRevision: 42,
+        idempotencyKey: `release-${holdId}`,
+        holdId,
+      });
+      expect(released.status).toBe(200);
+    }
     const rows = (db: Database) =>
       ["control_request", "work_order", "replay"].map((table) =>
         db.query(`SELECT * FROM ${table} ORDER BY 1,2,3`).all(),
       );
     const live = rows(fx.db);
-    expect(live[0]).toHaveLength(3);
+    expect(live[0]).toHaveLength(4);
     await fx.reopen("restore", backup);
     using restored = new Database(backup, { readonly: true });
     expect(rows(restored)).toEqual(live);
@@ -721,13 +737,14 @@ test("a hold with a deadline blocks until it and a refused request appends nothi
       state: "expired",
       updatedAtMs: 300,
     });
-    // A later release leaves the request that had already expired as it was.
+    // A later release finds nothing in force and leaves the expired request.
     const released = await send(fetch, "release", {
       workId: "work-order",
       expectedEvidenceRevision: 1,
       idempotencyKey: "release-1",
+      holdId: holdNamed(held.body.payload.requestId),
     });
-    expect(released.status).toBe(200);
+    expect(released.body.payload.code).toBe("stale-revision");
     expect(
       (await send(fetch, "show", { requestId: held.body.payload.requestId }))
         .body.payload,
@@ -880,6 +897,7 @@ test("an administrator's control is no viewer request, also after a release", as
       workId: "work-7",
       expectedEvidenceRevision: 42,
       idempotencyKey: "release-1",
+      holdId: holdNamed("admin"),
     });
     expect(released.status).toBe(200);
     expect(control(fx)).toContainEqual({
@@ -929,6 +947,53 @@ test("a signature that finds a newer fence reports it once and stops requests", 
     const refused = await send(fx.handler(), "retry", retry);
     expect(refused.body.payload.code).toBe("recovery-paused");
     expect(failures).toEqual(["stale-fence"]);
+  } finally {
+    fx.close();
+  }
+});
+
+test("a stale Work row cannot hold work or spend a retry", async () => {
+  const fx = await openFixture();
+  try {
+    const fetch = fx.handler();
+    fx.db.run("UPDATE work_order SET evidence_rev=43 WHERE work_id='work-7'");
+    const { workId, expectedEvidenceRevision } = retry;
+    const before = fx.entries.length;
+    const held = await send(fetch, "hold", {
+      workId,
+      expectedEvidenceRevision,
+      reason: "Delay this attempt",
+      idempotencyKey: "stale-hold",
+    });
+    const retried = await send(fetch, "retry", retry);
+    for (const result of [held, retried]) {
+      expect(result.status).toBe(409);
+      expect(result.body.payload.code).toBe("stale-revision");
+    }
+    expect(fx.entries).toHaveLength(before);
+    expect(control(fx)).toEqual([]);
+  } finally {
+    fx.close();
+  }
+});
+
+test("Hold applies to the drive even when the displayed attempt ended on the same revision", async () => {
+  const fx = await openFixture();
+  try {
+    const fetch = fx.handler();
+    const { workId, expectedEvidenceRevision } = retry;
+    const held = await send(fetch, "hold", {
+      workId,
+      expectedEvidenceRevision,
+      reason: "Hold the drive",
+      idempotencyKey: "hold-after-attempt",
+    });
+    expect(held.status).toBe(200);
+    expect(control(fx)).toContainEqual({
+      action: "hold",
+      target: workId,
+      disposition: null,
+    });
   } finally {
     fx.close();
   }

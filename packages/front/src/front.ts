@@ -1,6 +1,13 @@
 // Scope: the trusted front for one person's private network. Tailscale names
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
+import {
+  FOLLOWUP_WRITES_HEADER,
+  PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
+  WORK_PARENT_REF_HEADER,
+} from "@jig/protocol/contract";
 import {
   createServer,
   type IncomingMessage,
@@ -8,7 +15,17 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import {
+  COMPANY_OFFER_PATH,
+  COOKIE,
+  type CompanySignInOptions,
+  companyOffer,
+  type Destination,
+  signInLimit,
+  toAuthListener,
+} from "./company-sign-in.ts";
 import { encoder, encodingFor } from "./compress.ts";
+import { verifyHubSocket } from "./files.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -17,9 +34,11 @@ import {
   signInStep,
 } from "./github-sign-in.ts";
 
-export interface FrontOptions extends SignInOptions {
+export interface FrontOptions extends SignInOptions, CompanySignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
+  /** The Hub's private Unix `feed` socket, when it has one. */
+  readonly hubSocketPath?: string;
   /** The address people open, which is also the Hub's `dashboardOrigin`. */
   readonly dashboardOrigin: string;
   readonly secret: string;
@@ -53,7 +72,8 @@ const SERVE: WayIn = {
 };
 
 /** What a browser may tell the Hub. Both of the front's own headers, any
- * credential and every forwarding header stay behind. */
+ * credential and every forwarding header stay behind. A session's cookie goes
+ * to the Hub's `auth` listener only, as `company-sign-in.ts` says. */
 const PASSED = [
   "accept",
   "content-length",
@@ -61,17 +81,47 @@ const PASSED = [
   "origin",
   "traceparent",
   "x-jig-account-reasons",
+  "x-jig-account-details",
+  "x-jig-account-window-duration",
+  "x-jig-active-work",
   "x-jig-csrf",
   "x-jig-host-capacity-reason",
+  "x-jig-hub-questions",
+  "x-jig-inbox-replaced",
   "x-jig-instance-id",
+  "x-jig-operate-repositories",
   "x-jig-token-renewals",
+  "x-jig-webhook-refusals",
+  "x-jig-reviewer-health",
+  "x-jig-source-reads",
   "x-jig-merge-wait-reason",
+  "x-jig-merge-blockers",
+  "x-jig-merge-ask-again",
+  "x-jig-shown-occurrence",
+  "x-jig-round-reads",
+  "x-jig-cycle-median",
+  "x-jig-relay-shell",
+  "x-jig-work-attempt-contact",
+  "x-jig-attempt-decline",
+  FOLLOWUP_WRITES_HEADER,
+  PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   "x-jig-work-ran-on",
+  "x-jig-work-change-areas",
+  "x-jig-work-rounds",
+  "x-jig-work-identity",
+  WORK_PARENT_REF_HEADER,
+  "x-jig-work-outside",
+  "x-jig-review-open-comments",
+  "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
+  WRITE_TEXT_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */
 const ACCEPT_ENCODING = "accept-encoding";
+const FETCH_MODE = "sec-fetch-mode";
+const PAGE_NAVIGATION = new Set(["/", "/relay.html"]);
 const DEVICE_PATHS = ["/feed/work/publication/", "/feed/merge/"];
 const PAGE = new Set([
   "/",
@@ -135,22 +185,65 @@ function answer(reply: ServerResponse, status: number, text: string): void {
   reply.end(`${text}\n`);
 }
 
+function tooOften(reply: ServerResponse, seconds: number): void {
+  const minutes = Math.ceil(seconds / 60);
+  reply.setHeader("Retry-After", String(seconds));
+  answer(
+    reply,
+    429,
+    `You asked to sign in too often. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+  );
+}
+
+function watchPage(
+  reply: ServerResponse,
+  path: string,
+  mode: string | undefined,
+): (status: number) => number {
+  const started = performance.now();
+  const page = PAGE_NAVIGATION.has(path);
+  const failed = (status: number) => status === 502 || status === 504;
+  if (page) {
+    reply.once("finish", () => {
+      if (!failed(reply.statusCode)) return;
+      const ms = Math.round(performance.now() - started);
+      console.info(
+        `${Temporal.Now.instant()} dashboard ${reply.statusCode} ${path} ${ms}ms`,
+      );
+    });
+  }
+  return (status) => {
+    if (page && mode === "navigate" && failed(status) && !reply.headersSent)
+      reply.setHeader("Refresh", "3");
+    return status;
+  };
+}
+
 function passOn(
   options: FrontOptions,
   incoming: IncomingMessage,
   reply: ServerResponse,
-  path: string,
   headers: Headers,
-  person: string,
+  { path, query = "", socketPath, identity, unknown }: Destination,
 ): void {
+  const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
+  if (socketPath !== undefined) {
+    try {
+      verifyHubSocket(socketPath, true);
+    } catch {
+      answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
+      return;
+    }
+  }
   const passed = DEVICE_PATHS.some((prefix) => path.startsWith(prefix))
     ? [...PASSED, ...DEVICE_HEADERS]
     : PASSED;
   const outgoing = request(
     options.hubUrl,
     {
-      path,
+      path: `${path}${query}`,
       method: incoming.method ?? "GET",
+      ...(socketPath === undefined ? {} : { socketPath }),
       headers: {
         ...Object.fromEntries(
           passed.flatMap((name) =>
@@ -158,8 +251,7 @@ function passOn(
           ),
         ),
         host: new URL(options.dashboardOrigin).host,
-        "x-jig-front-secret": options.secret,
-        "x-jig-viewer": person,
+        ...identity,
       },
     },
     (answered) => {
@@ -173,10 +265,13 @@ function passOn(
         ([name]) =>
           !CONNECTION.has(name) && !(encoding && name === "content-length"),
       );
-      reply.writeHead(answered.statusCode ?? 502, {
+      reply.writeHead(pageStatus(answered.statusCode ?? 502), {
         ...Object.fromEntries(kept),
         ...(encoding
           ? { "content-encoding": encoding, vary: ACCEPT_ENCODING }
+          : {}),
+        ...(unknown && answered.statusCode === 401
+          ? { "set-cookie": unknown }
           : {}),
       });
       answered.on("error", () => reply.destroy());
@@ -190,11 +285,16 @@ function passOn(
   // even when an upstream connection accepts the request and stops responding.
   const timeoutMs = PAGE.has(path) ? 5_000 : 45_000;
   const timer = setTimeout(() => {
-    answer(reply, 504, "The Hub took too long to answer.");
+    answer(
+      reply,
+      pageStatus(504),
+      "Jig took too long to answer. Try again in a moment.",
+    );
     outgoing.destroy();
   }, timeoutMs);
   outgoing.on("error", () => {
-    if (!reply.writableEnded) answer(reply, 502, "The Hub does not answer.");
+    if (!reply.writableEnded)
+      answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
   });
   // A page that went away must not leave its long poll waiting in the Hub.
   reply.on("close", () => {
@@ -215,13 +315,16 @@ export function serveThrough(
     ...DEVICE_HEADERS,
     ...way.trusted,
     ACCEPT_ENCODING,
+    FETCH_MODE,
+    ...(options.hubAuthSocketPath === undefined ? [] : [COOKIE]),
   ]);
+  const limit = signInLimit(options.signInNow);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");
     // Another name that resolves to this machine would be another site.
     if (headers[way.opened]?.toLowerCase() !== host)
-      return answer(reply, 421, "This front serves another address.");
+      return answer(reply, 421, "This address is not configured for Jig.");
     const person = await way.person(incoming, headers);
     // The page may have gone away while Tailscale was asked.
     if (reply.destroyed) return;
@@ -231,9 +334,25 @@ export function serveThrough(
       return signInStep(options, incoming, reply, asked, headers.origin);
     if (incoming.method === "GET" && asked === OFFER_PATH)
       return signInOffer(options, reply);
+    if (incoming.method === "GET" && asked === COMPANY_OFFER_PATH)
+      return companyOffer(options, reply, headers[COOKIE]);
     const path = served(incoming.method, incoming.url);
+    const auth = toAuthListener(options, incoming, headers, path);
+    if (auth) {
+      const seconds = limit(auth.path, person);
+      return seconds
+        ? tooOften(reply, seconds)
+        : passOn(options, incoming, reply, headers, auth);
+    }
     if (!path) return answer(reply, 404, "Not found.");
-    return passOn(options, incoming, reply, path, headers, person);
+    return passOn(options, incoming, reply, headers, {
+      path,
+      socketPath: options.hubSocketPath,
+      identity: {
+        "x-jig-front-secret": options.secret,
+        "x-jig-viewer": person,
+      },
+    });
   };
 }
 

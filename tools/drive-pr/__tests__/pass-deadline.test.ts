@@ -1,8 +1,8 @@
 /**
  * drive-pr suite: every pass the driver spawns, review and repair alike,
  * states in its prompt the deadline the driver enforces on that spawn, after
- * the wall-clock cap's cut, as a duration and an end time in UTC, and says it
- * is a backstop, not a budget. The line follows the skill's invocation and
+ * the wall-clock cap's cut, as a duration, names the command that prints the
+ * time left and no clock time, and says it is a backstop, not a budget. The line follows the skill's invocation and
  * the pass role, which stay as they were; a person's own command and a spawn
  * without a deadline are left alone.
  */
@@ -13,11 +13,13 @@ import {
   expect,
   it,
   setSystemTime,
+  spyOn,
 } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { currentMs, isoFromMs, parseMs } from "../../../plugin/shared/time.ts";
 import { skipsOnWindows } from "../../../lib/test-helpers/windows-skip.ts";
 import { PASS_GUARD_ENV } from "../../../plugin/shared/drive-pass-guard.ts";
 import {
@@ -28,6 +30,7 @@ import {
   prepareRoundPass,
   runRoundPass,
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-round.ts";
+import { main as timeLeft } from "../../../packages/harness/src/skills/drive-pr/time-left.ts";
 import { runRepairPass } from "../../../packages/harness/src/skills/drive-pr/lib/driver/repair.ts";
 import { driverRuntime } from "../../../packages/harness/src/skills/drive-pr/lib/driver/runtime.ts";
 import {
@@ -73,9 +76,31 @@ function deadlineOf(prompt: string): string {
   return lines[1] as string;
 }
 
+/** A date or a time of day, in any zone. */
+const CLOCK_TIME = /\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|UTC|GMT/;
+
+/** The time-left command `line` names, and the deadline it ends in. */
+function checkOf(line: string): { command: string; deadlineMs: number } {
+  const found = /run `([^`]*\btime-left\b[^`]* (\d+))`/.exec(line);
+  expect(found, line).not.toBeNull();
+  return { command: found?.[1] ?? "", deadlineMs: Number(found?.[2]) };
+}
+
+/** What the time-left check prints for `deadlineMs` when the clock reads `atMs`. */
+async function leftAt(deadlineMs: number, atMs: number): Promise<number> {
+  setSystemTime(atMs);
+  const log = spyOn(console, "log").mockImplementation(() => undefined);
+  try {
+    expect(await timeLeft([String(deadlineMs)])).toBe(0);
+    return log.mock.calls[0]?.[0] as number;
+  } finally {
+    log.mockRestore();
+  }
+}
+
 describe("the documented pass prompt's deadline line", () => {
   for (const vendor of PASS_VENDORS) {
-    it(`${vendor}: states the deadline, its end time and that it is a backstop, after the unchanged invocation`, () => {
+    it(`${vendor}: states the deadline, the time-left check and that it is a backstop, after the unchanged invocation`, () => {
       const command = passCommand(vendor, 7);
       const argv = withPassDeadline(command, DEADLINE_SEC, NOW_MS);
       expect(argv.slice(0, -1)).toEqual(command.slice(0, -1));
@@ -84,7 +109,8 @@ describe("the documented pass prompt's deadline line", () => {
       const line = deadlineOf(prompt);
       expect(line).toContain("1 hour 12 minutes 1 second");
       expect(line).toContain(`(${DEADLINE_SEC} seconds)`);
-      expect(line).toContain("until 2026-12-12T19:12:01.000Z (UTC)");
+      expect(checkOf(line).deadlineMs).toBe(NOW_MS + DEADLINE_SEC * 1000);
+      expect(line).not.toMatch(CLOCK_TIME);
       expect(line).toContain(BACKSTOP);
     });
   }
@@ -96,6 +122,72 @@ describe("the documented pass prompt's deadline line", () => {
     const own = ["my-agent", "--run", "review pull request 7"];
     expect(withPassDeadline(own, DEADLINE_SEC, NOW_MS)).toEqual(own);
   });
+});
+
+describe("the time left to a deadline", () => {
+  it("is stated the same an hour before local midnight, east of UTC", () => {
+    // 23:30 local time: the end of the deadline is on the next local date.
+    const module = join(
+      import.meta.dir,
+      "../../../packages/harness/src/skills/drive-pr/lib/pass-command.ts",
+    );
+    const at = parseMs("2026-12-12T22:30:00.000Z");
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `const { passCommand, withPassDeadline } = await import(${JSON.stringify(module)});
+         console.error(Temporal.Instant.fromEpochMilliseconds(${at}).toZonedDateTimeISO(Temporal.Now.timeZoneId()).toPlainTime().toString());
+         console.log(withPassDeadline(passCommand("codex", 7), 5400, ${at}).at(-1));`,
+      ],
+      {
+        env: { ...process.env, TZ: "Europe/Amsterdam" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(child, 0);
+    expect(child.stderr.toString().trim()).toBe("23:30:00");
+    const line = deadlineOf(child.stdout.toString().trim());
+    expect(line).toContain("a deadline of 1 hour 30 minutes (5400 seconds)");
+    expect(checkOf(line).deadlineMs).toBe(at + 5_400_000);
+    expect(line).not.toMatch(CLOCK_TIME);
+  });
+
+  it("is printed in seconds by the check, and is not positive once the deadline has passed", async () => {
+    const prompt = withPassDeadline(passCommand("codex", 7), 1800, NOW_MS);
+    const { deadlineMs } = checkOf(deadlineOf(prompt.at(-1) as string));
+    expect(await leftAt(deadlineMs, NOW_MS)).toBe(1800);
+    expect(await leftAt(deadlineMs, NOW_MS + 60_000)).toBe(1740);
+    // Rounded up: still positive a millisecond before the deadline.
+    expect(await leftAt(deadlineMs, NOW_MS + 1_799_999)).toBe(1);
+    expect(await leftAt(deadlineMs, NOW_MS + 1_800_000)).toBe(0);
+    expect(await leftAt(deadlineMs, NOW_MS + 1_800_001)).toBe(0);
+    expect(await leftAt(deadlineMs, NOW_MS + 1_801_000)).toBe(-1);
+  });
+
+  it.skipIf(skipsOnWindows("git-bash", "the line's command is run by sh"))(
+    "is printed by the command as the line gives it, from any directory",
+    () => {
+      // An hour's deadline that started two hours ago by the real clock.
+      setSystemTime();
+      const prompt = withPassDeadline(
+        passCommand("codex", 7),
+        3600,
+        currentMs() - 7_200_000,
+      );
+      const { command } = checkOf(deadlineOf(prompt.at(-1) as string));
+      const child = Bun.spawnSync(["sh", "-c", command], {
+        cwd: tmpdir(),
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(child, 0);
+      const left = Number(child.stdout.toString());
+      expect(left).toBeLessThanOrEqual(-3600);
+      expect(left).toBeGreaterThan(-3600 - 600);
+    },
+  );
 });
 
 /** A fake pass that writes the arguments it was started with to a file; returns the command and that file. */
@@ -136,7 +228,7 @@ describe("a pass the driver spawns", () => {
     expect(result.code).toBe(0);
     const line = deadlineOf(receivedPrompt(pass.out));
     expect(line).toContain("30 minutes (1800 seconds)");
-    expect(line).toContain("until 2026-12-12T18:30:00.000Z (UTC)");
+    expect(checkOf(line).deadlineMs).toBe(NOW_MS + 1_800_000);
     expect(line).not.toContain("5400");
     expect(line).toContain(BACKSTOP);
   });
@@ -161,7 +253,7 @@ describe("a pass the driver spawns", () => {
     }
     const line = deadlineOf(receivedPrompt(pass.out));
     expect(line).toContain(`(${DEADLINE_SEC} seconds)`);
-    expect(line).toContain("until 2026-12-12T19:12:01.000Z (UTC)");
+    expect(checkOf(line).deadlineMs).toBe(NOW_MS + DEADLINE_SEC * 1000);
     expect(line).toContain(BACKSTOP);
   });
 

@@ -77,7 +77,7 @@ export const planRepair = (
   plan(
     suite,
     { patch: forge.patchOf(text, BRANCH) },
-    { checksPassed: true },
+    { checksPassed: true, unrelatedChecks: [] },
     stays,
   );
 
@@ -149,7 +149,7 @@ export async function withPull(
     world: Rounds,
     serve: (
       walk: (listeners: { auth: string; feed: string }) => Promise<void>,
-      options?: { crash?: boolean; overrides?: object },
+      options?: { crash?: boolean; overrides?: object; preload?: string },
     ) => Promise<unknown>,
   ) => Promise<void>,
   publisher: {
@@ -168,7 +168,8 @@ export async function withPull(
         ? forge.baseSha
         : forge.fork(baseBranch, "The integration branch.\n");
     if (baseBranch !== "main") {
-      apis.state.branches = { [baseBranch]: base };
+      // Each round reads the managed base, and a test may set it back to main.
+      apis.state.branches = { main: forge.baseSha, [baseBranch]: base };
       for (const repo of sources.github.repositories)
         Object.assign(repo, { baseBranch });
     }

@@ -11,14 +11,18 @@ import {
   antigravityUsage,
   isAntigravityOrchestrator,
 } from "./antigravity.ts";
+import {
+  type ClaudeAccountRefusal,
+  claudeAccountRefusal,
+} from "./claude-refusal.ts";
 import { MODEL_PORT } from "./model-gateway.ts";
+import { codexExecEffort } from "../../../plugin/shared/agent-harness/codex-effort.ts";
 import {
   OPENCODE_CONFIG_DIR,
   OPENCODE_MODEL_RE,
   opencodeModelArg,
   opencodeUsage,
 } from "./opencode.ts";
-import type { OrderName } from "./protocol.ts";
 import { type Parsed, parseJson, whole, type Fields, fields } from "./shape.ts";
 
 /** What one model used, as the tool reported it. */
@@ -40,8 +44,11 @@ interface OrderLaunch {
   readonly outputDir: string;
   readonly pluginRoot: string;
   readonly prompt?: string | undefined;
+  readonly guidance?: string | undefined;
   readonly settingsFile?: string | undefined;
   readonly timeoutSeconds?: number | undefined;
+  /** The managed client's version, for a tool whose command line depends on it; none keeps the spelling every supported version takes. */
+  readonly clientVersion?: string | undefined;
 }
 
 /** A skill's launch, with the person at the terminal or without. */
@@ -79,8 +86,8 @@ interface Tool {
   readonly managed: Managed;
   /** Whether the prompt is passed on standard input (default true) or as a CLI flag. */
   readonly promptOnStdin?: boolean | undefined;
-  /** The kinds of managed work the tool only reads for: no patch, no edit of the workspace. */
-  readonly readOnly?: readonly OrderName[] | undefined;
+  /** How the tool takes extra system guidance, or false when it cannot. */
+  readonly guidance: "append-system-prompt" | "developer-instructions" | false;
   readonly order: (launch: OrderLaunch) => readonly string[];
   /** A person's own run of a skill from the plugin at `pluginRoot`; absent when the tool cannot be held to that plugin. */
   readonly skill?: (launch: SkillLaunch) => readonly string[];
@@ -89,8 +96,11 @@ interface Tool {
     dirs: readonly string[],
     env: Readonly<Record<string, string | undefined>>,
   ) => readonly string[];
-  /** The status the model's service refused the run with, where the tool's output says one. */
-  readonly refusedWith?: (stdout: string) => number | undefined;
+  /** What the model's account did to a run that left no result, where the tool's output says it. */
+  readonly refusedWith?: (
+    stdout: string,
+    nowMs: number,
+  ) => ClaudeAccountRefusal | undefined;
   /** The tokens used, read from the tool's output; undefined when it says none. */
   readonly usage: (
     stdout: string,
@@ -156,6 +166,14 @@ function perModel(table: unknown): readonly ModelUsage[] | undefined {
 /** The most turns one managed Claude Code order takes; its deadline ends it too. */
 const MOST_TURNS = 200;
 
+/**
+ * What a managed Claude Code order may use, and so all it is offered: each
+ * tool's description is part of every request, and one that would be refused
+ * is only read.
+ */
+const CLAUDE_TOOLS =
+  "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write";
+
 /** The person's own files Claude Code takes variables from, the older name of its state file included. */
 function claudeFiles(
   env: Readonly<Record<string, string | undefined>>,
@@ -194,10 +212,18 @@ const TABLE = {
       settings: {
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         DISABLE_AUTOUPDATER: "1",
+        // An order follows the Jig plugin's procedure, and not a skill that
+        // Claude Code brings along.
+        CLAUDE_CODE_DISABLE_BUNDLED_SKILLS: "1",
+        // For a subscription Claude Code asks for an hour, which costs more
+        // to write and pays only in a session with long waits. An order
+        // takes minutes.
+        CLAUDE_CODE_PROMPT_CACHE_TTL: "5m",
         // The gateway answers for the model's host itself (held-hosts.ts).
         NODE_EXTRA_CA_CERTS: GATEWAY_CERTIFICATE,
       },
     },
+    guidance: "append-system-prompt",
     // No settings file and no MCP server of the host or the checkout applies:
     // either could bring a hook or a connector that writes.
     order: (launch) => [
@@ -218,8 +244,13 @@ const TABLE = {
       "",
       "--permission-mode",
       "dontAsk",
+      ...(launch.guidance === undefined
+        ? []
+        : ["--append-system-prompt", launch.guidance]),
+      "--tools",
+      CLAUDE_TOOLS,
       "--allowed-tools",
-      "Bash,Edit,Glob,Grep,NotebookEdit,Read,Skill,Task,TodoWrite,Write",
+      CLAUDE_TOOLS,
       "--plugin-dir",
       launch.pluginRoot,
       "--add-dir",
@@ -238,12 +269,7 @@ const TABLE = {
         join(dir, ".claude", "settings.local.json"),
       ]),
     ],
-    refusedWith: (stdout) =>
-      lastLine(stdout, (line) =>
-        line.type === "result"
-          ? held(tokens(line.api_error_status, "status"))
-          : undefined,
-      ),
+    refusedWith: claudeAccountRefusal,
     usage: (stdout, model) =>
       lastLine(stdout, (line) => {
         if (line.type !== "result") return undefined;
@@ -273,6 +299,7 @@ const TABLE = {
       helpers: ["codex-code-mode-host", "codex-exec-server"],
       settings: {},
     },
+    guidance: "developer-instructions",
     // No `skill`: Codex takes no plugin folder for one run, so it could
     // follow another installed copy of the skill, or none.
     // No configuration and no rule of the host applies. Codex reads a
@@ -298,6 +325,9 @@ const TABLE = {
       ...["-c", "skills.include_instructions=false"],
       ...["-c", 'web_search="disabled"'],
       ...["-c", 'model_provider="jig"', "-c", CODEX_PROVIDER],
+      ...(launch.guidance === undefined
+        ? []
+        : ["-c", `developer_instructions=${JSON.stringify(launch.guidance)}`]),
       "--cd",
       launch.workspace,
       "--add-dir",
@@ -306,10 +336,10 @@ const TABLE = {
       launch.model,
       ...(launch.effort === undefined
         ? []
-        : [
-            "-c",
-            `model_reasoning_effort="${launch.effort === "max" ? "xhigh" : launch.effort}"`,
-          ]),
+        : codexExecEffort(
+            launch.effort === "max" ? "xhigh" : launch.effort,
+            launch.clientVersion,
+          )),
       "-",
     ],
     usage: (stdout, model) =>
@@ -320,7 +350,10 @@ const TABLE = {
           output: "output_tokens",
           cacheRead: "cached_input_tokens",
         });
-        return one === undefined ? undefined : [one];
+        if (one === undefined) return undefined;
+        // Codex counts what it read from the cache as input too.
+        const input = Math.max(0, one.input - (one.cacheRead ?? 0));
+        return [{ ...one, input }];
       }),
   },
   antigravity: {
@@ -335,7 +368,7 @@ const TABLE = {
       settings: { AGY_CA_CERT: GATEWAY_CERTIFICATE },
     },
     promptOnStdin: false,
-    readOnly: ["review.respond"],
+    guidance: false,
     // Its own terminal sandbox needs a namespace inside the isolation, which
     // allows none, so the isolation is the boundary, as for Codex.
     order: (launch) => [
@@ -363,6 +396,7 @@ const TABLE = {
     usage: antigravityUsage,
   },
   opencode: {
+    guidance: false,
     provider: "opencode",
     models: OPENCODE_MODEL_RE,
     // Nothing: the harness reads the key file outside and adds the key in
@@ -401,15 +435,26 @@ export type ToolId = keyof typeof TABLE;
 export const TOOLS: Readonly<Record<ToolId, Tool>> = TABLE;
 export const TOOL_IDS = Object.keys(TABLE) as readonly ToolId[];
 
+/** A tool's arguments for an order. A tool that takes guidance gets the text
+ * the dispatcher handed the harness in `JIG_BRIEF_GUIDANCE`, unless blank. */
+export function orderArgs(
+  id: ToolId,
+  launch: Omit<OrderLaunch, "guidance">,
+  env: Readonly<Record<string, string | undefined>>,
+): readonly string[] {
+  const spec = TOOLS[id];
+  const guidance = spec.guidance ? env.JIG_BRIEF_GUIDANCE : undefined;
+  return spec.order({
+    ...launch,
+    ...(guidance === undefined || guidance.trim() === "" ? {} : { guidance }),
+  });
+}
+
 /** What a tool that runs isolated is given there, or undefined for a tool that does not. */
 export function isolatedTool(id: ToolId) {
   const { managed } = TOOLS[id];
   return managed.on === "isolation" ? managed : undefined;
 }
-
-/** Whether `tool` only reads for work of `kind`. */
-export const readsOnly = (tool: ToolId, kind: OrderName): boolean =>
-  TOOLS[tool].readOnly?.includes(kind) === true;
 
 /** A provider's model name when `claude-code` targets a custom `ANTHROPIC_BASE_URL`. */
 const CUSTOM_CLAUDE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,127}$/;

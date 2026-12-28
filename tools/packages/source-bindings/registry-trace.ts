@@ -24,7 +24,7 @@ import {
   messageOf,
 } from "../../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../../packages/hub/src/core/source-bindings/service.ts";
-import type { RepositorySubject } from "../../../packages/hub/src/core/source-bindings/subjects.ts";
+import type { TrackerSubject } from "../../../packages/hub/src/core/source-bindings/subjects.ts";
 import type { githubFetchTransport } from "../../../plugin/shared/outbound/github-fetch.ts";
 import { type Fetch, type TracedRequest, tracing } from "./trace-requests.ts";
 
@@ -107,14 +107,13 @@ const storeOf = (run: Run) =>
 const serviceOf = (run: Run, store = storeOf(run)) =>
   createSourceBindings({
     store,
-    location: run.registry.location,
+    location: { ...run.registry.location, trackerInstanceIds: [run.id] },
     nowMs: run.connection.nowMs,
   });
-const subjectOf = ({ registry, id }: Run, name: string): RepositorySubject => ({
-  kind: "repository",
-  forgeId: registry.location.forgeId,
-  ownerId: registry.location.ownerId,
-  repoId: `${id}-${name}`,
+const subjectOf = ({ id }: Run, name: string): TrackerSubject => ({
+  kind: "tracker",
+  trackerInstanceId: id,
+  trackerNamespace: name,
 });
 
 /** The JSON GitHub answers a route of the repository with. */
@@ -182,22 +181,18 @@ async function protect(run: Run): Promise<Shown> {
 
 async function activateFirst(run: Run): Promise<Shown> {
   const subject = subjectOf(run, "first");
-  const before = await serviceOf(run).verify(subject);
+  const before = await serviceOf(run).inspectTrackerEnrollment(subject);
   const activated = await serviceOf(run).activate(subject, {
     instanceId: "trace-a",
     unresolvedSends: 0,
   });
   const after = await serviceOf(run).verify(subject);
-  const absent =
-    !isRefusal(before) &&
-    before.mode === "unmanaged" &&
-    before.proof === "verified-absence";
   const managed =
     !isRefusal(after) &&
     after.mode === "managed" &&
     after.pinnedInstanceId === "trace-a";
   return {
-    held: absent && !isRefusal(activated) && managed,
+    held: before === null && !isRefusal(activated) && managed,
     found: { before, activated, after },
   };
 }
@@ -383,11 +378,11 @@ export const STEPS: readonly Step[] = [
   {
     name: "Activate a subject for the first time",
     expected:
-      "the subject is verified absent, then managed by the instance that activated it",
+      "the tracker has no record, then is managed by the instance that activated it",
     run: activateFirst,
   },
   {
-    name: "Activate one subject from two contenders that both verified it absent",
+    name: "Activate one tracker from two contenders for its first record",
     expected: "one wins, and the other is refused and shown the winner",
     run: contend,
   },

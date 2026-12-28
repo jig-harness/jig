@@ -30,6 +30,8 @@
 .account-card .sign-out { margin-block-start: 16px; }
 .sign-out > p { color: var(--muted); font-size: 13px; }
 .sign-out > p:not(:empty) { margin-block-start: 10px; }
+.company-sign-in:not([hidden]) { display: grid; gap: 12px; margin-block-end: 18px; }
+.company-sign-in p { margin-block-end: 8px; }
 .push-term { margin-block-start: 8px; }
 .theme-control { position: relative; display: flex; align-items: center; }
 .theme-control > span { position: absolute; inset-inline-start: 13px; display: flex; color: var(--accent); pointer-events: none; }

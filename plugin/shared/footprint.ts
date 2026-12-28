@@ -1,4 +1,8 @@
 /** Predicted repository paths, carried in a trusted tracker comment. */
+import {
+  PICKUP_HOLDER_SHAPE,
+  type PickupHolder,
+} from "./records/pickup-holder-shape.ts";
 import { decodeMarker, encodeMarker } from "./records/envelope.ts";
 import type { Writer } from "./records/writer-shape.ts";
 import { matches, s } from "./shapes.ts";
@@ -27,6 +31,8 @@ export const FOOTPRINT_SHAPE = s.object({
     { maxItems: 100 },
   ),
   pickup: s.optional(s.string({ minLength: 1, maxLength: 200 })),
+  // Stable footprints permitted extra fields. Decode holder evidence separately.
+  holder: s.optional(s.unknown()),
 });
 export interface FootprintRecord {
   key: string;
@@ -38,6 +44,7 @@ export interface FootprintRecord {
   areas: string[];
   /** The claiming session; the caller supplies it only while that claim has a running session. */
   pickup?: string | undefined;
+  holder?: PickupHolder | undefined;
 }
 
 function payloadOf(record: FootprintRecord) {
@@ -47,13 +54,18 @@ function payloadOf(record: FootprintRecord) {
     paths: record.paths,
     areas: record.areas,
     ...(record.pickup === undefined ? {} : { pickup: record.pickup }),
+    ...(record.holder === undefined ? {} : { holder: record.holder }),
   };
 }
 
 /** Render through the envelope codec, which escapes marker delimiters in data. */
 export function footprintBody(record: FootprintRecord): string {
   const payload = payloadOf(record);
-  if (!matches(FOOTPRINT_SHAPE, payload))
+  if (
+    !matches(FOOTPRINT_SHAPE, payload) ||
+    (record.holder !== undefined &&
+      !matches(PICKUP_HOLDER_SHAPE, record.holder))
+  )
     throw new OutboundError("invalid", "invalid tracker footprint payload");
   return `${encodeMarker(FOOTPRINT_MARKER, { kind: "tracker-footprint", v: 1, key: record.key, writer: record.writer, at: record.at }, payload)}\nPredicted footprint (${record.source}, at ${record.base}): ${record.paths.length} paths; areas: ${record.areas.join(", ") || "none"}.\n`;
 }
@@ -78,6 +90,7 @@ export function readFootprint(
     paths: p.paths,
     areas: p.areas,
     ...(p.pickup === undefined ? {} : { pickup: p.pickup }),
+    ...(matches(PICKUP_HOLDER_SHAPE, p.holder) ? { holder: p.holder } : {}),
   };
 }
 

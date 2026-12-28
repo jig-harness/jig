@@ -81,6 +81,11 @@ import {
 } from "../../../plugin/shared/decisions/station.ts";
 import { advisoryDecision } from "../../../packages/harness/src/skills/drive-pr/lib/ci-special-checks.ts";
 import { cancelledCiDecision } from "../../../packages/harness/src/skills/drive-pr/lib/cancelled-recovery-live.ts";
+import {
+  destinationBody,
+  recordBody,
+  retractionBody,
+} from "../../../packages/harness/src/skills/plan-epic/lib/move.ts";
 import { CHAPTERS } from "../chapters.ts";
 import { schemaFile, schemaOf } from "../chapter.ts";
 import {
@@ -320,6 +325,85 @@ describe("stable JSON writers", () => {
       title: "Example",
     });
   });
+  test("the plan-epic move record writers fit their marker schema", () => {
+    const token = "plan-epic-move-0123456789ab";
+    const snap = {
+      epic: { identifier: "ENG-1", title: "Parent epic" },
+    } as Parameters<typeof recordBody>[0];
+    const run = { digest: "sha256:abc", startEvidence: undefined };
+    const extract = (body: string) =>
+      JSON.parse(
+        /<!-- plan-epic:move ([\s\S]+?) -->/.exec(body)?.[1] ?? "null",
+      );
+    const bodies = [
+      recordBody(
+        snap,
+        {
+          op: "move",
+          issue: "ENG-3",
+          sign: "outside-work",
+          reason: "waits on outside work",
+          to: { epic: "ENG-90" },
+        },
+        run,
+      ),
+      recordBody(
+        snap,
+        {
+          op: "move",
+          issue: "ENG-3",
+          sign: "outside-work",
+          reason: "waits on outside work",
+          to: { newEpic: { title: "Follow-up: outside work" } },
+        },
+        run,
+      ),
+      recordBody(
+        snap,
+        {
+          op: "move",
+          issue: "ENG-3",
+          sign: "outside-work",
+          reason: "waits on outside work",
+          to: { newEpic: { title: "Follow-up: outside work", type: "Chore" } },
+        },
+        run,
+      ),
+      recordBody(
+        snap,
+        {
+          op: "move",
+          issue: "ENG-3",
+          sign: "outside-work",
+          reason: "waits on outside work",
+          to: { backlog: true },
+        },
+        run,
+      ),
+      destinationBody("ENG-1", token, "ENG-90"),
+      retractionBody(
+        snap,
+        {
+          op: "move",
+          issue: "ENG-3",
+          sign: "outside-work",
+          reason: "waits on outside work",
+          to: { backlog: true },
+        },
+        "refused",
+      ),
+    ];
+    for (const body of bodies)
+      expectSchemaAccepts(published("plan-epic-move-record"), extract(body));
+    for (const invalid of [
+      { token: 12 },
+      { token },
+      { token, issue: "ENG-3", digest: "sha256:abc" },
+      { token, destination: "ENG-90", retracted: true },
+      { token, destination: 12 },
+    ])
+      expectSchemaRejects(published("plan-epic-move-record"), invalid);
+  });
   test("the reflection store writer's fenced records fit both publications", () => {
     const event = sampleFinding(newId("2026-01-01T00:00:00Z"), "A finding");
     const comments = commentsFor(
@@ -393,6 +477,36 @@ describe("stable JSON writers", () => {
       expectSchemaRejects(published(name as string), { ...json, v: 999 });
     }
   });
+  test("the claim marker schema describes the override written by a claim", () => {
+    const override = {
+      attempt: "override-attempt",
+      person: "example",
+      reason: "Approved by the owner",
+      blockers: [{ key: "#3", state: null }],
+      preflight: "blockers",
+    } as const;
+    const json = markerJson(
+      claimMarkerBody({
+        at,
+        session: "session",
+        branch: "branch",
+        claimant: "example",
+        override: { ...override, blockers: [...override.blockers] },
+      }),
+      "jig-claim-data",
+    );
+    const schema = published("tracker-claim-marker");
+    expectSchemaAccepts(schema, json);
+    expectSchemaRejects(schema, {
+      ...json,
+      override: { preflight: "blockers" },
+    });
+    expectSchemaRejects(schema, {
+      ...json,
+      override: { ...override, preflight: "waits on #3" },
+    });
+  });
+
   test("tick, manual and completed follow-up claims fit their published forms", () => {
     for (const draft of [
       tickClaim("20260101T000000Z-01234567", { pr: 12, writer, at }),

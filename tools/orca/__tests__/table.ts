@@ -8,6 +8,7 @@
 import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { ORCA_LIST_LIMIT } from "../../../plugin/shared/orca.ts";
 import { DEFAULT_JOURNAL_IN_GIT_DIR } from "../../../packages/harness/src/shared/reflection/context.ts";
 import {
   type Answer,
@@ -117,7 +118,7 @@ export const options: OpenOptions = {
 };
 
 export const show = "orca repo show --repo name:app --json";
-export const list = `orca worktree list --repo id:${RID} --json`;
+export const list = `orca worktree list --repo id:${RID} --limit ${ORCA_LIST_LIMIT} --json`;
 export const gitList = `git -C ${R} worktree list --porcelain -z`;
 export const lsRemote = `git -C ${R} ls-remote --exit-code --heads origin ${B}`;
 export const fetchBranch = `git -C ${R} fetch --prune origin +refs/heads/${B}:refs/remotes/origin/${B}`;
@@ -188,7 +189,7 @@ export const held: Record<string, Answer> = {
     [R, "main"],
     [WT, B],
   ]),
-  [list]: answer({ worktrees: [row(B)] }),
+  [list]: answer({ worktrees: [row(B)], truncated: false }),
   [inspect(TOKEN)]: isFile,
   [readToken]: ok(`${TOK}\n`),
   [launch]: answer({}),

@@ -9,13 +9,20 @@ import type {
   IssueDependencyRef,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
+import {
+  issueSourceKind,
+  type SourceKind,
+  sourceKindOf,
+} from "@jig/protocol/source-kind";
 import type { Account } from "./credential-vault.ts";
 import {
+  carriedLabel,
   GitHubError,
   gitHubReason,
   type GitHubTarget,
   isGitHubRepositoryId,
 } from "./github.ts";
+import { mayOperate } from "./hub-actions.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
 import { diagnostic, ViewerError, ViewerRefusal } from "./protocol.ts";
 import { issueNumber } from "./structured-answer.ts";
@@ -29,6 +36,46 @@ export type Place = {
   pickup?: Pickup;
   linear?: true;
 };
+
+/** Dispatch uses the current feed row or a fresh scoped read for an item
+ * that the active roster leaves outside. */
+export async function dispatchEvidence(
+  viewer: LiveViewer,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const view = viewer.state.view;
+  const row = view?.rows.get(workId);
+  if (row || !view?.activeWork) return row;
+  const fresh = await viewer.show(workId, signal);
+  return (
+    viewer.state.view?.rows.get(workId) ??
+    (viewer.state.view?.activeWork ? fresh.row : undefined)
+  );
+}
+
+export function dispatchPlaceFor(
+  now: ViewerRowUpdate | undefined,
+  pinned: ViewerRowUpdate,
+  state: LiveState,
+  refuse: (reason: string) => never,
+): Place {
+  if (
+    !now?.issueRef ||
+    !pinned.issueRef ||
+    now.repoId !== pinned.repoId ||
+    !sameIssue(now.issueRef, pinned.issueRef) ||
+    now.evidenceRevision !== pinned.evidenceRevision ||
+    now.attempt !== pinned.attempt
+  )
+    return refuse("The issue changed. Review it before dispatching.");
+  const fault = dispatchFault(now, state);
+  if (fault) refuse(fault);
+  return (
+    dispatchPlace(now, state.authority?.githubPickupLabel) ??
+    refuse("Dispatch from the browser supports GitHub and bound Linear issues.")
+  );
+}
 
 export function isPlace(value: unknown): value is Place {
   if (typeof value !== "object" || value === null) return false;
@@ -62,65 +109,88 @@ export function hostedIssue(row: {
   const ref = row.issueRef;
   return (
     !!ref &&
-    ref.trackerInstanceId === "github.com" &&
+    sourceKindOf(ref.trackerInstanceId) === "github" &&
     isGitHubRepositoryId(ref.namespace) &&
     ref.issueId === ref.issueKey &&
-    row.workId === `issue:github.com:${ref.namespace}:${ref.issueId}`
+    row.workId === workIdOf(ref)
   );
 }
 
-function linearIssue({
+const workIdOf = ({
+  trackerInstanceId,
+  namespace,
+  issueId,
+}: IssueDependencyRef) => `issue:${trackerInstanceId}:${namespace}:${issueId}`;
+
+const LINEAR_ISSUE_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
+/** What the Hub takes as one part of a work ID. */
+const ISSUE_ID = /^[A-Za-z0-9._-]+$/;
+
+/** The kind of a tracker beside GitHub whose issue the Hub can dispatch.
+ * Linear names an issue by a UUID; another kind may use any ID of the Hub. */
+function trackerKind({
   workId,
   issueRef,
-}: Pick<ViewerRowUpdate, "workId" | "issueRef">): boolean {
-  if (!issueRef || issueRef.trackerInstanceId === "github.com") return false;
-  const { trackerInstanceId, namespace, issueId } = issueRef;
-  return (
-    /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(issueId) &&
-    workId === `issue:${trackerInstanceId}:${namespace}:${issueId}`
-  );
+}: Pick<ViewerRowUpdate, "workId" | "issueRef">): SourceKind | undefined {
+  if (!issueRef || workId !== workIdOf(issueRef)) return undefined;
+  const kind = sourceKindOf(issueRef.trackerInstanceId);
+  if (kind === "github" || kind === "unknown") return undefined;
+  const id = kind === "linear" ? LINEAR_ISSUE_ID : ISSUE_ID;
+  return id.test(issueRef.issueId) ? kind : undefined;
 }
 
 export const hubDispatchIssue = (
   row: Pick<ViewerRowUpdate, "workId" | "issueRef">,
-) => hostedIssue(row) || linearIssue(row);
+) => hostedIssue(row) || trackerKind(row) !== undefined;
 
 export function issuePlace(ref: IssueDependencyRef): Place | undefined {
   const number = issueNumber(ref);
+  // The number of another kind of tracker's issue names none on GitHub.
   return number === undefined ||
+    !["github", "linear"].includes(sourceKindOf(ref.trackerInstanceId)) ||
     !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(ref.namespace)
     ? undefined
     : { repo: ref.namespace, number, id: ref.issueId, pull: false };
 }
 
-export function dispatchPlace(
+function trackerPlace(
+  repo: string,
+  { issueId: id, issueKey }: IssueDependencyRef,
+  kind: SourceKind,
+): Place | undefined {
+  const number = Number(/-(\d{1,15})$/.exec(issueKey)?.[1] ?? 0);
+  const place = { repo, number, id, pull: false };
+  // Another kind's key need not end in a number, and the Hub alone acts on it.
+  if (kind !== "linear") return place;
+  return number > 0 ? { ...place, linear: true } : undefined;
+}
+
+/** Labels move without a new evidence revision, so what is sent must come from
+ * the row the Hub has just shown. */
+function dispatchPlace(
   row: ViewerRowUpdate,
   label?: string,
 ): Place | undefined {
   const ref = row.issueRef;
   if (!ref) return undefined;
-  if (linearIssue(row)) {
-    const number = Number(/-(\d{1,15})$/.exec(ref.issueKey)?.[1]);
-    return Number.isSafeInteger(number) && number > 0
-      ? { repo: row.repoId, number, id: ref.issueId, pull: false, linear: true }
-      : undefined;
-  }
+  const kind = trackerKind(row);
+  if (kind) return trackerPlace(row.repoId, ref, kind);
   if (!hostedIssue(row)) return issuePlace(ref);
   const number = issueNumber(ref);
   if (number === undefined) return undefined;
+  // An issue can carry the label before the Hub acted on it. Then only the
+  // Hub's part is left, and nothing is written on GitHub.
+  const missing = label && carriedLabel(row.issueLabels, label) === undefined;
   return {
     repo: row.repoId,
     number,
     id: ref.issueId,
     pull: false,
-    ...(label ? { pickup: { repositoryId: ref.namespace, label } } : {}),
+    ...(missing ? { pickup: { repositoryId: ref.namespace, label } } : {}),
   };
 }
 
-export function sameIssue(
-  a: IssueDependencyRef,
-  b: IssueDependencyRef,
-): boolean {
+function sameIssue(a: IssueDependencyRef, b: IssueDependencyRef): boolean {
   return (
     a.trackerInstanceId === b.trackerInstanceId &&
     a.namespace === b.namespace &&
@@ -144,13 +214,29 @@ function openDependencies(row: ViewerRowUpdate, state: LiveState): string[] {
     .map(({ issueKey }) => issueKey);
 }
 
+/** Whether an issue that an attempt worked on may get another one. No pull
+ * request of it is open, and where an attempt opened one that ended, the Hub
+ * says that another attempt is available. */
+export function mayStartAgain(row: ViewerRowUpdate): boolean {
+  const pulls = row.linkedPulls ?? [];
+  return (
+    !row.hostId ||
+    (pulls.every(({ state }) => state === "merged" || state === "closed") &&
+      (!pulls.some(({ linkSource }) => linkSource === "dispatcher") ||
+        /\bAnother attempt is available\./.test(row.reason ?? "")))
+  );
+}
+
 function hostedWaiting(row: ViewerRowUpdate): boolean {
   return (
     row.state === "waiting" &&
-    (!row.hostId || !row.linkedPulls?.length) &&
+    mayStartAgain(row) &&
     !row.blockerKinds?.includes("human-decision")
   );
 }
+
+const dispatchHeld =
+  "A stop or hold is active on this issue. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs the hub). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Dispatch again.";
 
 export function activeWork(row: ViewerRowUpdate): string | undefined {
   if (
@@ -159,7 +245,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.driveState === "held" ||
     row.blockerKinds?.some((kind) => kind === "stopped" || kind === "hold")
   )
-    return "A stop or hold is active on this issue.";
+    return dispatchHeld;
   if (
     row.prNumber !== undefined ||
     row.driveState !== undefined ||
@@ -170,7 +256,7 @@ export function activeWork(row: ViewerRowUpdate): string | undefined {
     row.workflowState === "queued" || row.workflowState === "backlogged";
   const waiting = hostedIssue(row)
     ? hostedWaiting(row)
-    : queued && (!linearIssue(row) || hostedWaiting(row));
+    : queued && (!hubDispatchIssue(row) || hostedWaiting(row));
   return waiting ? undefined : "This issue is not waiting to start.";
 }
 
@@ -178,19 +264,14 @@ function hostedDispatchFault(
   row: ViewerRowUpdate,
   state: LiveState,
 ): string | undefined {
-  const { authority } = state;
-  if (!authority?.capabilities.includes("work.operate"))
-    return "Your Hub grant does not allow dispatch.";
+  if (!mayOperate(state, row.repoId))
+    return "Your Jig access does not allow dispatch.";
   if (state.view?.health.quarantineActive)
-    return "The Hub is in recovery quarantine.";
+    return "Jig is recovering and not starting new work yet. Try again in a few minutes.";
   if (!row.issueLabels) return "Issue labels are unknown.";
-  if (row.issueLabels.includes("jig:hold"))
-    return "A stop or hold is active on this issue.";
-  return hostedIssue(row) &&
-    authority.githubPickupLabel &&
-    row.issueLabels.includes(authority.githubPickupLabel)
-    ? "This issue already has the pickup label."
-    : undefined;
+  if (carriedLabel(row.issueLabels, "jig:hold") !== undefined)
+    return "This issue has the jig:hold label. Remove it in the tracker, then choose Dispatch.";
+  return undefined;
 }
 
 /** Why the Hub's evidence does not let this issue be dispatched. */
@@ -221,17 +302,20 @@ export function dispatchFault(
 }
 
 const HUB_DISPATCH_REASONS: Readonly<Record<string, string>> = {
-  "work-stopped": "A stop or hold is active on this issue.",
+  "work-stopped": dispatchHeld,
   "effect-forbidden": "An open dependency blocks this issue.",
-  "outside-scope": "Your Hub grant does not allow dispatch.",
-  "quarantine-active": "The Hub is in recovery quarantine.",
+  "outside-scope": "Your Jig access does not allow dispatch.",
+  "quarantine-active":
+    "Jig is recovering and not starting new work yet. Try again in a few minutes.",
   "exclusivity-held": "Work on this issue is already offered or started.",
   "attempt-closed": "This issue is closed or already completed.",
   "budget-exhausted": "This issue has no attempts remaining.",
-  "stale-revision": "The issue changed before dispatch. Review it again.",
+  "stale-revision":
+    "The issue changed, or an attempt started or ended, since this page showed it. Review it again.",
   "dependency-unavailable":
-    "The Hub cannot dispatch this issue right now: every host is paused, busy or offline, or the source could not be read.",
-  "not-found": "The Hub could not find this issue.",
+    "Jig cannot dispatch this issue right now: every machine is paused, busy or offline, or the source could not be read.",
+  "hub-busy": "Jig was busy and did not take this. Press again in a moment.",
+  "not-found": "Jig could not find this issue.",
   "csrf-failed": "The browser session check failed. Reload and try again.",
 };
 
@@ -239,11 +323,11 @@ const LINEAR_DISPATCH_REASONS: Readonly<Record<string, string>> = {
   "effect-forbidden":
     "This issue is still in Linear’s Triage, or an open dependency blocks it. Accept it in Linear first.",
   "exclusivity-held":
-    "Someone has started this issue or is assigned to it in Linear, or the Hub has already offered it.",
+    "Someone has started this issue or is assigned to it in Linear, or Jig has already offered it.",
 };
 
 const linearWork = ({ workId }: Pick<ViewerRowUpdate, "workId">) =>
-  !workId.startsWith("issue:github.com:");
+  issueSourceKind(workId) === "linear";
 
 function hubDispatchReason(error: unknown, linear: boolean): string {
   if (error instanceof ViewerError) {
@@ -252,7 +336,7 @@ function hubDispatchReason(error: unknown, linear: boolean): string {
       HUB_DISPATCH_REASONS[error.code];
     if (known) return known;
   }
-  return diagnostic(error, "The Hub refused dispatch.");
+  return diagnostic(error, "Jig refused dispatch.");
 }
 
 /** Confirmation text describing what direct dispatch will send. */
@@ -261,10 +345,10 @@ function hostedDispatchSummary(
   login: string | undefined,
 ): string {
   if (label && login)
-    return `Dispatch through the Hub, then add label ${label} as ${login}`;
+    return `Dispatch through Jig, then add label ${label} as ${login}`;
   if (label)
-    return `Dispatch through the Hub (label ${label} will not be added without an unlocked token)`;
-  return "Dispatch through the Hub";
+    return `Dispatch through Jig (label ${label} will not be added without an unlocked token)`;
+  return "Dispatch through Jig";
 }
 
 /** Refusal codes produced only after the Hub checked replay lookup and
@@ -293,28 +377,49 @@ type HubDispatchStep =
     }
   | { readonly ok: false; readonly refused: false; readonly reason: string };
 
+/** The row a dispatch is sent for. `attempt` is the newest attempt that the
+ * page showed, and its absence says it showed none. A dispatch kept by an
+ * older page named no attempt, so it is repeated without one
+ * (`attemptUnnamed`). */
+export type DispatchRow = Pick<
+  ViewerRowUpdate,
+  "workId" | "evidenceRevision" | "attempt"
+> & { readonly attemptUnnamed?: true };
+
+const shownAttempt = (row: DispatchRow) =>
+  row.attemptUnnamed ? {} : { attempt: row.attempt ?? null };
+
+/** A Hub that takes no attempt answers `invalid-request`. One that recorded
+ * this key without an attempt answers `key-reused`. Either gets the same
+ * request without it, and decides it as before. */
+const attemptRefused = (error: unknown) =>
+  error instanceof ViewerRefusal &&
+  (error.code === "invalid-request" || error.code === "key-reused");
+
 /** Step 1 of ADR-0023 v1.2: send `work.dispatch` directly to the Hub. */
 export async function runHubDispatch(
   viewer: LiveViewer,
-  row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">,
+  row: DispatchRow,
   idempotencyKey: string,
   signal: AbortSignal,
 ): Promise<HubDispatchStep> {
   try {
     let linearLabelConfirmed = false;
-    await viewer.change(
-      "work.dispatch",
-      {
-        workId: row.workId,
-        expectedEvidenceRevision: row.evidenceRevision,
-        idempotencyKey,
-      },
-      signal,
-      (headers) => {
+    const plain = {
+      workId: row.workId,
+      expectedEvidenceRevision: row.evidenceRevision,
+      idempotencyKey,
+    };
+    const send = (payload: typeof plain & { attempt?: number | null }) =>
+      viewer.change("work.dispatch", payload, signal, (headers) => {
         linearLabelConfirmed =
           headers.get("x-jig-linear-pickup-label") === "confirmed";
-      },
-    );
+      });
+    const named = { ...plain, ...shownAttempt(row) };
+    await send(named).catch(async (error: unknown) => {
+      if (!("attempt" in named) || !attemptRefused(error)) throw error;
+      return await send(plain);
+    });
     return linearLabelConfirmed
       ? { ok: true, linearLabelConfirmed: true }
       : { ok: true };
@@ -329,7 +434,7 @@ export async function runHubDispatch(
       : {
           ok: false,
           refused: false,
-          reason: diagnostic(error, "The Hub did not confirm dispatch."),
+          reason: diagnostic(error, "Jig did not confirm dispatch."),
         };
   }
 }
@@ -350,7 +455,7 @@ export async function executeHostedLabel<
     readonly sender: Sender;
     readonly target: string;
     readonly place: Place;
-    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly row: DispatchRow;
     readonly idempotencyKey?: string | undefined;
   },
 >(
@@ -444,7 +549,7 @@ async function runPickupLabel(
   try {
     await verifyActor(account);
     const live = await verifyTarget(account);
-    if (!live.labels?.includes(place.pickup.label)) {
+    if (carriedLabel(live.labels, place.pickup.label) === undefined) {
       await door.markForPickup(
         place.pickup.repositoryId,
         place.number,
@@ -473,7 +578,7 @@ export function writeReason(
       : `${reason} ${meaning}`;
   }
   if (error instanceof ViewerError)
-    return diagnostic(error, `The Hub could not confirm this. ${meaning}`);
+    return diagnostic(error, `Jig could not confirm this. ${meaning}`);
   if (error instanceof DOMException && error.name === "AbortError")
     return `Cancelled. ${meaning}`;
   reportError(error);
@@ -488,6 +593,8 @@ interface HostedRecovery {
   readonly evidenceRevision: number;
   readonly idempotencyKey: string;
   readonly reason?: string;
+  /** The attempt the dispatch named; absent where it named none. */
+  readonly attempt?: number | null;
 }
 
 const HOSTED_REASON_MAX = 512;
@@ -496,9 +603,19 @@ function bounded(value: unknown, max: number): value is string {
   return typeof value === "string" && value.length > 0 && value.length <= max;
 }
 
+/** An attempt a kept dispatch may have named: a number, null for none, or no
+ * name at all. */
+function isKeptAttempt(value: unknown): value is number | null | undefined {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === "number" && Number.isSafeInteger(value) && value >= 1)
+  );
+}
+
 function readHostedRecovery(value: unknown): HostedRecovery | undefined {
   if (typeof value !== "object" || value === null) return undefined;
-  const { phase, workId, evidenceRevision, idempotencyKey, reason } =
+  const { phase, workId, evidenceRevision, idempotencyKey, reason, attempt } =
     value as Record<string, unknown>;
   const validPhase =
     phase === "pending" || phase === "unlabelled" || phase === "labelling";
@@ -513,6 +630,7 @@ function readHostedRecovery(value: unknown): HostedRecovery | undefined {
     !validPhase ||
     !validRev ||
     !validReason ||
+    !isKeptAttempt(attempt) ||
     !bounded(workId, 256) ||
     !bounded(idempotencyKey, 128)
   )
@@ -523,11 +641,12 @@ function readHostedRecovery(value: unknown): HostedRecovery | undefined {
     evidenceRevision,
     idempotencyKey,
     ...(reason === undefined ? {} : { reason }),
+    ...(attempt === undefined ? {} : { attempt }),
   };
 }
 
 function hostedRecoveryFor(
-  row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">,
+  row: DispatchRow,
   phase: HostedRecoveryPhase,
   idempotencyKey: string,
   reason?: string,
@@ -537,6 +656,7 @@ function hostedRecoveryFor(
     workId: row.workId,
     evidenceRevision: row.evidenceRevision,
     idempotencyKey,
+    ...shownAttempt(row),
     ...(reason === undefined
       ? {}
       : {
@@ -618,7 +738,7 @@ export function hostedDispatchRecovery(
     readonly sender: Sender;
     readonly target: string;
     readonly place: Place;
-    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly row: DispatchRow;
   },
   phase: HostedRecoveryPhase,
   idempotencyKey: string,
@@ -641,7 +761,7 @@ export function savedHostedDispatchRecovery(
     readonly sender: Sender;
     readonly target: string;
     readonly place: Place;
-    readonly row: Pick<ViewerRowUpdate, "workId" | "evidenceRevision">;
+    readonly row: DispatchRow;
     readonly idempotencyKey?: string | undefined;
     readonly recovery?: HostedDispatchRecovery | undefined;
   },
@@ -678,6 +798,11 @@ export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
           row: {
             workId: hosted.workId,
             evidenceRevision: hosted.evidenceRevision,
+            ...(hosted.attempt === undefined
+              ? { attemptUnnamed: true }
+              : hosted.attempt === null
+                ? {}
+                : { attempt: hosted.attempt }),
           } as unknown as ViewerRowUpdate,
         }
       : { row: {} as unknown as ViewerRowUpdate }),
@@ -685,7 +810,7 @@ export function restoredDispatchFields(recovery: HostedDispatchRecovery) {
 }
 
 export const LINEAR_LABEL_UNCONFIRMED =
-  "The Hub could not confirm the Linear pickup label. Check the configured label and the Hub’s Linear key permissions.";
+  "Jig could not confirm the Linear pickup label. Check the configured label and the Linear key permissions on the hub.";
 
 export function restoredHostedFields(hosted: HostedRecovery, linear?: true) {
   if (hosted.phase === "pending")
@@ -694,7 +819,7 @@ export function restoredHostedFields(hosted: HostedRecovery, linear?: true) {
       idempotencyKey: hosted.idempotencyKey,
       reason:
         hosted.reason ??
-        "The Hub did not confirm dispatch before this page closed.",
+        "Jig did not confirm dispatch before this page closed.",
     };
   if (hosted.phase === "labelling")
     return {
@@ -723,29 +848,32 @@ export function buildHostedPrepared(
   account: Account | undefined,
 ) {
   const label = place.pickup?.label;
+  const hosted = hostedIssue(row);
+  // GitHub's account has no part in the issue of another tracker.
+  const sender = hosted ? account : undefined;
   return {
     kind: "dispatch" as const,
     hosted: true as const,
     idempotencyKey,
     subject,
-    sender: account
+    sender: sender
       ? {
-          login: account.login,
-          dispatchTo: account.dispatchTo,
-          revision: account.revision,
+          login: sender.login,
+          dispatchTo: sender.dispatchTo,
+          revision: sender.revision,
         }
       : { login: "", dispatchTo: "", revision: "" },
     row,
     place,
-    target: place.linear
-      ? `${row.issueKey} · ${place.repo}`
-      : `${place.repo} #${place.number}`,
+    target: hosted
+      ? `${place.repo} #${place.number}`
+      : `${row.issueKey} · ${place.repo}`,
     write: place.linear
-      ? "Dispatch through the Hub and add the configured Linear pickup label if permitted"
-      : hostedDispatchSummary(label, account?.login),
+      ? "Dispatch through Jig and add the configured Linear pickup label if permitted"
+      : hostedDispatchSummary(label, sender?.login),
     warning:
-      label && !account
-        ? `No unlocked token answers for ${place.repo.split("/")[0]}. The Hub will dispatch without adding ${label} on GitHub.`
+      label && !sender
+        ? `No unlocked token answers for ${place.repo.split("/")[0]}. Jig will dispatch without adding ${label} on GitHub.`
         : undefined,
     requests: 0,
   };

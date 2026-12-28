@@ -31,6 +31,7 @@ import {
 } from "../../../../packages/harness/src/shared/tracker/linear.ts";
 import {
   ATTACHMENT_MARKER,
+  carriedBody,
   GITHUB_COMMENT_LIMIT,
 } from "../../../../packages/harness/src/shared/tracker/github/attachments.ts";
 import { httpTransport as jiraHttp } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
@@ -40,6 +41,7 @@ import {
   gitHub,
   issueNode,
   oneIssue,
+  READ_FAILURES,
   writes,
 } from "../../../../plugin/shared/__tests__/tracker/github-fixtures.ts";
 import {
@@ -325,12 +327,26 @@ describe("Linear attachments", () => {
 // ── GitHub Issues ──────────────────────────────────────────────────────────
 
 /** A GitHub tracker whose issue #5 holds `comments`; new comments are added to them. */
-function gitHubIssue(comments: Array<Record<string, unknown>> = []) {
+function gitHubIssue(
+  comments: Array<Record<string, unknown>> = [],
+  permission?: "READ" | "WRITE" | "unavailable",
+) {
   let n = 0;
   return gitHub((call) => {
     if (call.op === "TrackerIssue") return oneIssue(issueNode({ number: 5 }));
     if (call.op === "TrackerAttachmentComments")
       return { repository: { issue: { comments: conn(comments) } } };
+    if (call.op === "TrackerCollaborator" && permission !== undefined) {
+      if (permission === "unavailable") return READ_FAILURES.refusal;
+      return {
+        repository: {
+          collaborators: {
+            edges: [{ node: { login: call.variables.login }, permission }],
+            pageInfo: { hasNextPage: false },
+          },
+        },
+      };
+    }
     if (call.op === "TrackerAttachComment") {
       n += 1;
       const node = {
@@ -356,6 +372,44 @@ function gitHubIssue(comments: Array<Record<string, unknown>> = []) {
 }
 
 describe("GitHub Issues attachments", () => {
+  it.each([
+    { permission: "READ", trusted: false },
+    { permission: "WRITE", trusted: true },
+    { permission: "unavailable", trusted: false },
+  ] as const)(
+    "requires verified write access for an associated author with permission $permission",
+    async ({ permission, trusted }) => {
+      const { t, calls } = gitHubIssue(
+        [
+          {
+            id: "IC_collaborator",
+            body: carriedBody(sheet(), HTML),
+            createdAt: "2026-11-02T00:00:00Z",
+            author: { login: "contributor", __typename: "User" },
+            authorAssociation: "COLLABORATOR",
+            viewerDidAuthor: false,
+          },
+        ],
+        permission,
+      );
+      const key = "other/project#5";
+      expect((await t.listAttachments(key)).map((a) => a.id)).toEqual(
+        trusted ? ["IC_collaborator"] : [],
+      );
+      expect(calls[0]?.query).toContain("author { __typename login }");
+      expect(calls.map((c) => [c.op, c.variables])).toEqual([
+        [
+          "TrackerAttachmentComments",
+          { owner: "other", name: "project", number: 5, after: null },
+        ],
+        [
+          "TrackerCollaborator",
+          { owner: "other", name: "project", login: "contributor" },
+        ],
+      ]);
+    },
+  );
+
   it("carries a text file that fits in a marked comment, and reads it back unchanged", async () => {
     const { t, calls } = gitHubIssue();
     const a = await t.attachFile("#5", sheet());
@@ -371,6 +425,7 @@ describe("GitHub Issues attachments", () => {
     });
     expect(await t.listAttachments("#5")).toEqual([a]);
     expect(textOf(await t.readAttachment("#5", a.id))).toBe(HTML);
+    expect(calls.map((c) => c.op)).not.toContain("TrackerCollaborator");
   });
 
   it("reads back a text file that starts with a byte-order mark byte for byte", async () => {

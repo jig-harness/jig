@@ -4,10 +4,15 @@
 import type {
   HostCapacityEntry,
   ViewerHealthSummary,
+  ViewerRowUpdate,
 } from "@jig/protocol/contract";
 import { h, words } from "./dom.ts";
+import { utcText } from "./wall-time.ts";
 import { sourceBudgetFacts } from "./health-source-budgets.ts";
+import { sourceReadFacts } from "./health-source-reads.ts";
+import { unreadPullFacts } from "./health-unread-pulls.ts";
 import { tokenRenewalFacts } from "./health-token-renewals.ts";
+import { webhookRefusalFacts } from "./health-webhook-refusals.ts";
 import {
   age,
   emptyHolds,
@@ -73,7 +78,7 @@ function holdsFact(
   const evidence = health.hubCircuitBreakers;
   if (!evidence?.holds.length)
     return fact(
-      "Hub holds",
+      "Jig holds",
       "paused",
       emptyHolds(evidence, live),
       figure(evidence?.complete ? 0 : undefined),
@@ -92,9 +97,9 @@ function holdsFact(
     );
   }
   return fact(
-    "Hub holds",
+    "Jig holds",
     "paused",
-    "Calls the Hub holds back",
+    "Calls Jig holds back",
     figure(evidence.holds.length),
     list,
     !evidence.complete && h("p", "checking-text", "More holds may be active."),
@@ -129,6 +134,55 @@ function sourcesFact(health: ViewerHealthSummary, live: boolean) {
   );
 }
 
+const reportTime = (at: number | null) =>
+  at === null ? "No report seen" : utcText(at);
+
+function reviewersFact(
+  health: ViewerHealthSummary,
+  live: boolean,
+): HTMLElement[] {
+  const reviewers = health.reviewers ?? [];
+  if (reviewers.length === 0) return [];
+  return [
+    fact(
+      "Reviewers",
+      "health",
+      "Reviews and checks reported by GitHub",
+      h(
+        "ul",
+        "health-list",
+        ...reviewers.map((row) =>
+          h(
+            "li",
+            row.silentSinceMs === null ? "" : "checking-text",
+            h("span", "mono", row.repo),
+            ` · ${row.reviewer} · ${row.waitingHeads} ${row.waitingHeads === 1 ? "commit" : "commits"} waiting`,
+            h("p", "muted", reportTime(row.lastReportAtMs)),
+            row.silentSinceMs !== null
+              ? h(
+                  "p",
+                  "",
+                  `Silent since ${reportTime(row.silentSinceMs)}. ${live ? "Starts and affected rounds are held." : "Starts and affected rounds were held at the last report."}`,
+                )
+              : row.recoveredAtMs !== null &&
+                  h(
+                    "p",
+                    "muted",
+                    `Reported again at ${reportTime(row.recoveredAtMs)}.`,
+                  ),
+          ),
+        ),
+      ),
+      !!health.reviewersOmitted &&
+        h(
+          "p",
+          "muted",
+          `${health.reviewersOmitted} more reviewer readings are available from your administrator.`,
+        ),
+    ),
+  ];
+}
+
 function effectsFact(health: ViewerHealthSummary, known: boolean) {
   const total = health.escalatedEffects;
   return fact(
@@ -141,8 +195,8 @@ function effectsFact(health: ViewerHealthSummary, known: boolean) {
 
 function coverageOf(hosts: number, complete: boolean): string {
   return complete
-    ? `Across ${reported(hosts)} ${hosts === 1 ? "host" : "hosts"}`
-    : "Covers only the hosts listed below";
+    ? `Across ${reported(hosts)} ${hosts === 1 ? "machine" : "machines"}`
+    : "Covers only the machines listed below";
 }
 
 function tokensFact(
@@ -170,14 +224,23 @@ export function healthFacts(
     live,
     known,
     now,
+    rows,
     ...scope
-  }: HealthScope & { readonly live: boolean; readonly known: boolean },
+  }: HealthScope & {
+    readonly live: boolean;
+    readonly known: boolean;
+    readonly rows: Iterable<ViewerRowUpdate>;
+  },
 ): HTMLElement[] {
   return [
     holdsFact(health, now, live),
     sourcesFact(health, live),
-    ...tokenRenewalFacts(health),
+    ...sourceReadFacts(health, now, live),
+    ...unreadPullFacts(rows, live),
+    ...reviewersFact(health, live),
+    ...tokenRenewalFacts(health, live),
     ...sourceBudgetFacts(health, now),
+    ...webhookRefusalFacts(health),
     effectsFact(health, known),
     ...(scope.wholeFleet && !scope.hostId && hosts.length
       ? [tokensFact(hosts, scope.complete)]
@@ -224,7 +287,7 @@ export function capacityNow(
   const counted = recent.length - excluded;
   const title = heading(
     "Capacity now",
-    hostId ? "One host" : wholeFleet ? "Whole fleet" : "",
+    hostId ? "One machine" : wholeFleet ? "All machines" : "",
   );
   const unknown = h("p", "health-figure", "Unknown load");
   if (!wholeFleet || !hosts.length) return [title, unknown];
@@ -303,7 +366,7 @@ function hostReport(
   row.dataset.focus = `report-${host.hostId}`;
   row.setAttribute(
     "aria-description",
-    hostId ? "Return to all hosts" : "Inspect this host",
+    hostId ? "Return to all machines" : "Inspect this machine",
   );
   return h("li", "", row);
 }
@@ -314,7 +377,7 @@ export function hostReports(
 ): HTMLElement[] {
   if (!hosts.length) return [];
   return [
-    h("h3", "eyebrow host-reports-title", icon("work", 15), "Host reports"),
+    h("h3", "eyebrow host-reports-title", icon("work", 15), "Machine reports"),
     h("ul", "host-reports", ...hosts.map((host) => hostReport(host, scope))),
     ...(hosts.some(scope.filterable)
       ? [
@@ -322,8 +385,8 @@ export function hostReports(
             "p",
             "muted",
             scope.hostId
-              ? "Choose the host to return to all reports."
-              : "Choose a host to inspect its report.",
+              ? "Choose the machine to return to all reports."
+              : "Choose a machine to inspect its report.",
           ),
         ]
       : []),
@@ -338,12 +401,12 @@ export function howToRead(): HTMLElement {
     h(
       "p",
       "",
-      "Missing reports never count as idle slots. A sum of slots leaves out hosts that are offline, quarantined or revoked, and says so.",
+      "Missing reports never count as idle slots. A sum of slots leaves out machines that are offline, quarantined or revoked, and says so.",
     ),
     h(
       "p",
       "",
-      "Days without evidence stay gaps rather than zero. Totals that also rest on work outside your grant are withheld, and purged days are withdrawn. The Hub does not record stalled work yet, so this page leaves it out.",
+      "Days without evidence stay gaps rather than zero. Totals that also rest on work outside your grant are withheld, and purged days are withdrawn. Jig does not record stalled work yet, so this page leaves it out.",
     ),
   );
   return how;

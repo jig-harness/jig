@@ -1,4 +1,3 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 import type {
@@ -14,6 +13,7 @@ import {
   observation,
   trusted,
   unchanged,
+  databaseAt,
 } from "./hub-storage-fixture.ts";
 import {
   burnProof,
@@ -224,7 +224,7 @@ test("a proposal with its usage survives recovery and lets its patch be pushed",
     { expectedFence: hub.fence, reason: "restore" },
   );
   expect(restored.serving()).toBe(true);
-  using replayed = new Database(databasePath, { readonly: true });
+  using replayed = databaseAt(databasePath, { readonly: true });
   expect(attemptRow({ ...f, db: replayed })).toMatchObject({
     patch_digest: patchDigest,
     terminal: null,

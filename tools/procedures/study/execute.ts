@@ -8,12 +8,18 @@
  * same facts. `verifyStudy` runs the completed checks again and compares,
  * and records nothing.
  */
-import { existsSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { jigHome } from "../../../plugin/shared/config-layers.ts";
-import { failed, ok, type Outcome } from "../../../plugin/shared/outcome.ts";
+import {
+  attempt,
+  failed,
+  ok,
+  type Outcome,
+} from "../../../plugin/shared/outcome.ts";
 import { closeDatabase } from "../../../plugin/shared/records/db.ts";
 import { isoFromMs } from "../../../plugin/shared/time.ts";
+import { digestOf } from "../canonical.ts";
 import {
   type CaseResult,
   authorityStill,
@@ -31,10 +37,11 @@ import {
   recover,
 } from "../spend.ts";
 import { digestOf as storedDigest } from "../store/identity.ts";
+import { PACKET_FILE } from "../store/location.ts";
 import type { StoreCode } from "../store/store.ts";
 import type { StudyHost } from "./host.ts";
-import { KEY_FILE, RUN_FILE } from "./files.ts";
-import { buildPacket, type PacketKey } from "./packet.ts";
+import { GRADES_FILE, KEY_FILE, RUN_FILE } from "./files.ts";
+import { buildPacket, type Packet, type PacketKey } from "./packet.ts";
 import {
   attemptsIn,
   completePairs,
@@ -50,6 +57,7 @@ import {
 } from "./prepare.ts";
 import { asTheErase, asTheRun, notGraded } from "./running.ts";
 import {
+  readOwn,
   type Sealed,
   type SealedRun,
   type SealedStudy,
@@ -89,23 +97,51 @@ export interface RunLog {
   unclosed: number | null;
 }
 
-/** Erase what the attempts store keeps of the study's frozen responses, once every one of them is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased, and whether the write-ahead log was emptied; `walTruncated` is false when another connection kept it from shrinking. */
+/** Whether the study's attempt responses may be erased without breaking a resumed run. */
+function canErase(
+  { sealed, store, directory }: SealedStudy,
+  nowMs: number,
+): Outcome<void, "damaged" | "unfinished"> {
+  const graded = readOwn(directory, GRADES_FILE);
+  if (!graded.ok) return graded;
+  if (graded.value !== null) return ok(undefined);
+  const facts = store.facts(nowMs);
+  if (hasExpiredWords(facts, sealed.id)) return ok(undefined);
+  const logs = readOwn<RunLog[]>(directory, RUN_FILE);
+  if (!logs.ok) return logs;
+  const open = sealed.runs.flatMap((run) => {
+    const attempts = attemptsIn(facts, sealed.id, run.instance);
+    const log = logs.value?.find((one) => one.instance === run.instance);
+    const left = unfinishedCases(run, attempts, log?.reasons ?? []);
+    return left.length === 0 ? [] : [`${run.instance} (${left.length})`];
+  });
+  return open.length === 0
+    ? ok(undefined)
+    : failed(
+        "unfinished",
+        `the study still has unfinished cases: ${open.join(", ")}. Finish running it, grade it, or expire the store before erasing its responses`,
+      );
+}
+
+/** Erase what the attempts store keeps of the study's frozen responses, once the study is finished, graded or expired and every ended response is settled in the findings store. The rows, their digests and their charges stay, so no request is made twice and the procedure's spend stays counted. How many responses were erased, and whether the write-ahead log was emptied; `walTruncated` is false when another connection kept it from shrinking. */
 export function eraseStudy(
   study: SealedStudy,
   host: StudyHost,
 ): Outcome<
   { erased: number; walTruncated: boolean },
-  StoreCode | "unrecorded" | "running" | "graded" | "damaged"
+  StoreCode | "unrecorded" | "running" | "graded" | "damaged" | "unfinished"
 > {
   return asTheErase(
     study,
     (): Outcome<
       { erased: number; walTruncated: boolean },
-      StoreCode | "unrecorded"
+      StoreCode | "unrecorded" | "damaged" | "unfinished"
     > => {
       // A response not yet settled in the store would be lost: copy every ended one first.
       const copied = copyEnded(study, host);
       if (!copied.ok) return copied;
+      const open = canErase(study, host.now());
+      if (!open.ok) return open;
       const path = attemptsPath(host);
       if (!existsSync(path)) return ok({ erased: 0, walTruncated: true });
       const attempts = openAttempts(path);
@@ -243,7 +279,80 @@ function logOf(
   };
 }
 
-/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key. */
+/** Recover the creation time of an unstamped key before its packet is rewritten, ignoring any packet on disk with another digest. */
+function legacyCreatedAt(
+  directory: string,
+  packet: string,
+): Outcome<string, "write-failed"> {
+  const keyPath = join(directory, KEY_FILE);
+  const keyAt = attempt("write-failed", `cannot read ${keyPath}`, () =>
+    Math.floor(statSync(keyPath).mtimeMs),
+  );
+  if (!keyAt.ok) return keyAt;
+  const packetPath = join(directory, PACKET_FILE);
+  if (!existsSync(packetPath)) return ok(isoFromMs(keyAt.value));
+  const onDisk = readOwn<Packet>(directory, PACKET_FILE);
+  if (!onDisk.ok) return failed("write-failed", onDisk.failure.reason);
+  if (onDisk.value?.digest !== packet) return ok(isoFromMs(keyAt.value));
+  const packetAt = attempt("write-failed", `cannot read ${packetPath}`, () =>
+    Math.floor(statSync(packetPath).mtimeMs),
+  );
+  if (!packetAt.ok) return packetAt;
+  return ok(isoFromMs(Math.min(keyAt.value, packetAt.value)));
+}
+
+/** Snapshot the attempts of `run` so a no-op re-run preserves the earlier completion or stop time. */
+function attemptMark({ input }: PreparedRun, attempts: Attempts): string {
+  const { study, instance, cases } = input;
+  const pick = digestOf(instance.selection ?? null);
+  return digestOf(
+    cases.flatMap(({ manifest }) =>
+      (["check", "judge"] as const).map((arm) => {
+        const found = findAttempt(
+          attempts,
+          { study, instance: instance.id, case: manifest.case },
+          arm,
+          pick,
+        );
+        return found === null
+          ? null
+          : [
+              manifest.case,
+              arm,
+              found.launch,
+              found.state,
+              found.endedMs,
+              found.reason,
+            ];
+      }),
+    ),
+  );
+}
+
+/** The key that stays beside the packet `made` describes: an unchanged stamped key as is, an unstamped legacy key stamped with its recovered creation time, and otherwise `made` stamped now; any key not kept as is is written first. */
+function keepKey(
+  directory: string,
+  made: PacketKey,
+  nowMs: number,
+): Outcome<PacketKey, "write-failed"> {
+  const existing = readOwn<PacketKey>(directory, KEY_FILE);
+  if (!existing.ok) return failed("write-failed", existing.failure.reason);
+  const same = existing.value?.packet === made.packet ? existing.value : null;
+  if (same?.created_at !== undefined) return ok(same);
+  let stamped: PacketKey;
+  if (same === null) {
+    stamped = { ...made, created_at: isoFromMs(nowMs) };
+  } else {
+    const createdAt = legacyCreatedAt(directory, made.packet);
+    if (!createdAt.ok) return createdAt;
+    stamped = { ...same, created_at: createdAt.value };
+  }
+  const kept = writeOwn(directory, KEY_FILE, stamped);
+  if (!kept.ok) return kept;
+  return ok(stamped);
+}
+
+/** Make the packet from the store again and write it, with the key that stays. The key is written first and under the same lock, so a packet never lies beside an older key; an unchanged stamped key is kept as is, and an unstamped legacy key is migrated before its packet can be rewritten. */
 export function writeStudyPacket(
   { store, sealed, record, directory }: SealedStudy,
   nowMs: number,
@@ -256,9 +365,9 @@ export function writeStudyPacket(
     const pairs = completePairs(facts, sealed.id, record);
     if (!pairs.ok) return pairs;
     const made = buildPacket(sealed.id, pairs.value);
-    const kept = writeOwn(directory, KEY_FILE, made.key);
+    const kept = keepKey(directory, made.key, nowMs);
     if (!kept.ok) return kept;
-    key = made.key;
+    key = kept.value;
     return ok(`${JSON.stringify(made.packet, null, 2)}\n`);
   });
   if (!path.ok) return path;
@@ -321,21 +430,38 @@ async function makeAttempts(
   host: StudyHost,
   signal?: AbortSignal,
 ): Promise<Outcome<Made[], StepCode>> {
+  const previous = readOwn<RunLog[]>(study.directory, RUN_FILE);
+  if (!previous.ok) return previous;
+  const logs = new Map(
+    (previous.value ?? []).map((log) => [log.instance, log]),
+  );
   const made: Made[] = [];
   for (const run of runs) {
+    const before = attemptMark(run, attempts);
     const started = host.now();
     const report = await runPrepared(run, {
       attempts,
       runner,
       ...(signal === undefined ? {} : { signal }),
     });
-    const log = logOf(run, attempts, started, host.now(), report);
+    const after = attemptMark(run, attempts);
+    const freshLog = logOf(run, attempts, started, host.now(), report);
+    const prior = logs.get(freshLog.instance);
+    const unchanged =
+      prior !== undefined &&
+      before === after &&
+      digestOf(prior.reasons) === digestOf(freshLog.reasons);
+    const log = unchanged
+      ? {
+          ...freshLog,
+          started_at: prior.started_at,
+          finished_at: prior.finished_at,
+        }
+      : freshLog;
     made.push({ log, report });
-    const written = writeOwn(
-      study.directory,
-      RUN_FILE,
-      made.map((one) => one.log),
-    );
+    // Keep the earlier logs for procedures this run has yet to reach.
+    logs.set(log.instance, log);
+    const written = writeOwn(study.directory, RUN_FILE, [...logs.values()]);
     if (!written.ok) return written;
     const copied = copyAttempts(study, attempts, true);
     if (!copied.ok) return copied;

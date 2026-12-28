@@ -49,27 +49,29 @@ export function isWorkLine(line: string): boolean {
 }
 
 /**
- * Whether a work line was written at or after `sinceFloorMs`, the floor of
+ * Whether a work line was written at or after `sinceMs`, the cutoff for
  * the pass's spawn. A deliberately resumed session appends to a transcript
  * that carries the EARLIER invocation's turns too, and one of those must not
  * read as this pass's work: without the timestamp check, a pass refused
  * before its own first turn counts the earlier invocation's turns and its
  * startup refusal is misread as an after-work refusal — charging the repair
  * and losing the park. A line whose timestamp cannot be read cannot be
- * attributed to an invocation either way and counts as work: the direction
+ * attributed to an invocation either way and counts as work, as does a
+ * timestamp rounded to an ambiguous spawn second (`spawnSecondMs`): the direction
  * that degrades to an ordinary pass failure rather than releasing a repair
  * pass uncharged on evidence it cannot attribute, the same fail-closed side
  * every other attribution check in this module takes.
  */
 export function workLineOfThisPass(
   line: string,
-  sinceFloorMs: number,
+  sinceMs: number,
+  spawnSecondMs?: number,
 ): boolean {
   const at = /"timestamp":"([^"]+)"/.exec(line);
   const raw = at?.[1];
   if (raw === undefined) return true;
   const ts = parseMs(raw);
-  return !Number.isFinite(ts) || ts >= sinceFloorMs;
+  return !Number.isFinite(ts) || ts >= sinceMs || ts === spawnSecondMs;
 }
 
 /**

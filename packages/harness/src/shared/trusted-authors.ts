@@ -51,6 +51,8 @@ interface TrustOptions extends PermissionRead {
     login: string,
     options: PermissionRead,
   ) => Promise<string | null>;
+  /** Failures that stop the caller's whole read, such as a rate-limit refusal. */
+  propagatePermissionError?: (error: unknown) => boolean;
   /**
    * Where permissions are kept between reads (`permission-cache.ts`); the
    * forge cache directory by default, `null` to keep none. Answers are kept
@@ -194,6 +196,7 @@ export function repositoryAuthorTrust(
     timeoutSec = 20,
     permissionStore = diskPermissionStore(),
     beforeRequest,
+    propagatePermissionError,
     ...credential
   } = options;
   const reuse = permissionReuse(
@@ -222,6 +225,7 @@ export function repositoryAuthorTrust(
       held.expiresAt = currentMs() + PERMISSION_TTL_MS;
       return WRITE_PERMISSIONS.has(permission);
     } catch (error) {
+      if (propagatePermissionError?.(error)) throw error;
       swallow(error, "GitHub repository permission could not be read");
       return null;
     } finally {
@@ -238,8 +242,7 @@ export function repositoryAuthorTrust(
     if (budgetSec <= 0) return null;
     const held: Held = { writer: Promise.resolve(null), expiresAt: Infinity };
     held.writer = inSlot(() => check(login, held));
-    // A lookup that stopped rather than answered — a spender's refusal
-    // before the request, from `beforeRequest` — is not held: the next
+    // A lookup that stopped rather than answered is not held: the next
     // caller reads again, so a refusal a later probe lifts does not turn
     // the author's permission unreadable for the rest of the read.
     held.writer.catch(() => {

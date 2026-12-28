@@ -186,6 +186,9 @@ one can use `jig`.
   Code's project- and local-scope installs of the plugin; the wrapper's Bun
   path, without executing it;
   the `jig` command and its launcher copy; the Codex hook's entry and files;
+  [what a drive's pass can reach](CONFIGURATION.md#what-a-pass-can-reach-from-this-host)
+  from here, which only ever warns and opens one connection to `1.1.1.1:443`,
+  sending nothing (`--offline` leaves it out);
   the collection job, the program it runs and its registry; and the audit's
   [configuration fit](skills/audit/README.md#what-it-does) of the repository,
   offline (skipped outside one). It exits 4 when the installed set is not the
@@ -346,7 +349,7 @@ page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-
 
 An agent can do the setup with you: check what is installed, tell you the
 one step it cannot take, and run the first audit. Installing is the step it
-leaves to you: the plugin changes every repository on the machine, and a
+leaves to you: the plugin reaches every repository your user opens with that tool's user configuration, and a
 session loads a plugin only when it starts, so the session that installs it
 could not use it anyway. Paste this into a session of Claude Code or Codex
 started in the repository you want to adopt Jig in:
@@ -406,7 +409,7 @@ open; the guide lists the evidence it needs.
 
 | Tool | Version | Needed for |
 |------|---------|------------|
-| **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), and 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit). Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
+| **Claude Code** and/or a **Codex CLI** with plugin support | Claude Code 2.1.292 or later for the one-step install below (older: the two-step install), 2.1.285 or later for a drive's [long background commands](skills/drive-pr/README.md#the-background-time-limit), and 2.1.295 or later for a drive pass to stop when [its guard](skills/drive-pr/README.md#how-to-start-it) stops answering. Codex: tested with 0.159 | Every skill. Either tool is enough; install for each one you use |
 | **[Bun](https://bun.sh)** on `PATH` | The version in [mise.toml](https://github.com/jig-harness/jig/blob/main/mise.toml), which Jig tests; an older Bun may lack an API a script uses | Every skill's scripts, which are TypeScript run by Bun. The repository being worked on needs no Bun of its own |
 | **The [standalone harness](#the-standalone-harness)** | The one the plugin was released with | `do-item`, `drive-pr`, `followup` and the review and delivery skills listed above |
 | **git** | 2.36 or later (`--path-format` for absolute paths and `git worktree list -z`; `resolve-conflicts` needs 2.41, to reconstruct automatic merge results and read attributes from the index with `--attr-source`, and its history report 2.43, or 2.45 in a partial clone) | Every skill that reads the repository |
@@ -440,7 +443,7 @@ decision after validation. The
 records the order and update ownership. The marketplace commands below
 remain the direct installation path.
 
-Run these once per machine, in a terminal (not inside an agent session).
+Run these once per machine user, in a terminal (not inside an agent session).
 They follow the `stable` [release channel](#release-channels), which
 receives a version once it has proven itself; put `latest` in place of
 `stable` to receive every version as soon as it is released.
@@ -664,7 +667,7 @@ committed: no copy of the skill, no install script, no generated files.
    ## Shared skills (Jig)
 
    `/jig:resolve-review-comments` comes from the `jig` plugin,
-   installed once per machine (see
+   installed once per machine user (see
    https://github.com/jig-harness/jig/blob/main/plugin/README.md#install-the-plugin).
    This repository's values are in `.config/jig.yaml`.
    If the skill is not listed, install the plugin and start a new session.
@@ -1013,8 +1016,8 @@ Paths inside the cache change with each release, so never store them.
   or `codex plugin marketplace add https://github.com/jig-harness/jig.git --ref v0.3.0`.
   A pinned machine receives nothing until you move the pin; a tag holds the
   source tree, tests included, where a channel holds the plugin as built.
-  Versions are chosen per machine, not per repository: every repository on a
-  machine uses the same release, so releases keep reading older configuration
+  Versions are chosen per machine user, not per repository: every repository
+  that user opens on the machine uses the same release, so releases keep reading older configuration
   files unless [CHANGELOG.md](https://github.com/jig-harness/jig/blob/main/CHANGELOG.md) says otherwise.
 - **What `main` means:** a marketplace added without a ref follows `main`,
   the source. It receives each version as soon as its release commit lands,
@@ -1203,12 +1206,12 @@ any other tool to do the same. Each script finds its repository by walking up
 from the directory the agent runs it in, then reads that repository's
 `.config/jig.yaml`.
 
-Why per machine rather than per repository: an agent tool lists the skills it
+Why per machine user rather than per repository: an agent tool lists the skills it
 can see when a session starts. A skill installed into each worktree therefore
 needs something to run in every new directory before the session starts, and
-every tool creates directories differently; a skill installed once per machine
-is already visible everywhere. The trade-off is that versions are chosen per
-machine, so skills stay compatible with older configuration files wherever
+every tool creates directories differently; a skill installed once per machine user
+is already visible in every workspace using that user's agent configuration. The trade-off is that
+versions are chosen per machine user, so skills stay compatible with older configuration files wherever
 they can; a change that needs a configuration edit is a breaking release (see
 [release](#releases)), and the skill's first step names the edit.
 
@@ -1228,7 +1231,11 @@ and the practice is [M1's rung](https://github.com/jig-harness/jig/blob/main/mod
 The same hook refuses direct push and merge commands (and non-object JSON
 hook payloads) that the harness receives during an unattended drive pass.
 That check uses the pass environment and runs independently of the turn
-budget. On POSIX hosts, the driver also wraps every spawned pass with a
+budget. Claude Code starts the guard in the plugin's folder, so Bun reads no
+`bunfig.toml` or `.env` of the repository for it, and through `runtime/drive-pass-start.ts`:
+inside a drive pass the guard runs in a child process, and when it does not
+load, crashes, is killed or gives no answer within 7 seconds, the call is
+refused, because nothing checked it. On POSIX hosts, the driver also wraps every spawned pass with a
 [pass-guard shim directory](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#pass-guard-shim-directory)
 on `PATH` for those of `git`, `gh`, `glab` and `hub` found at installation
 so OpenCode passes, custom pass commands, Codex passes without hook

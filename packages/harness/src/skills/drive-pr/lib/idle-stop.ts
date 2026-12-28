@@ -1,9 +1,21 @@
 /** A person's stop of a drive that holds no lock: recorded on the retained acquisition before the ledger settles. */
 import { readDriverRecord, recoverIdleStop } from "./ledger-stop.ts";
+import { type LockRow, recheckPendingPass } from "./lock-listing.ts";
 import {
   markIdlePersonStop,
   restoreIdlePersonStop,
 } from "./state/person-stop.ts";
+
+/** A stopped scan is rechecked by the next drive, rather than signalled. */
+export async function retainedStopMessage(
+  row: LockRow,
+): Promise<string | null> {
+  if (row.state !== "stale" || row.pendingPass === undefined) return null;
+  const pending = await recheckPendingPass(row);
+  return pending?.fault === null
+    ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
+    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
+}
 
 /**
  * Record the person's stop on the idle acquisition, so a stop whose first

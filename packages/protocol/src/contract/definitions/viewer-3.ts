@@ -3,6 +3,7 @@
 // declaration of design/hub-protocol/schemas/viewer.schema.json.
 import { Type } from "typebox";
 import { OneOf } from "../portable.ts";
+import { namedHolds } from "./viewer-holds.ts";
 
 const PrNumber = Type.Integer({ minimum: 1, maximum: 99999999 });
 
@@ -15,6 +16,7 @@ export const viewerPart3 = {
       "checks",
       "check-failed",
       "threads",
+      "findings",
       "approval",
       "review",
       "conflict",
@@ -123,6 +125,9 @@ export const viewerPart3 = {
       workId: Type.Ref("common.schema.json#/$defs/subjectId"),
       repoId: Type.Ref("common.schema.json#/$defs/repoSlug"),
       prNumber: PrNumber,
+      occurrenceId: Type.Optional(
+        Type.Ref("common.schema.json#/$defs/subjectId"),
+      ),
       evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
       title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
       headSha: Type.Optional(Type.Ref("common.schema.json#/$defs/gitSha40")),
@@ -173,6 +178,43 @@ export const viewerPart3 = {
             { additionalProperties: false },
           ),
         ]),
+      ),
+      // The failed checks the merge waits for, by name, beside `check-failed`.
+      failedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
+          minItems: 1,
+          maxItems: 20,
+          uniqueItems: true,
+        }),
+      ),
+      // The severe findings of the reviewer's summary that nobody answered, by
+      // severity and place, beside `findings`.
+      openFindings: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
+          minItems: 1,
+          maxItems: 20,
+          uniqueItems: true,
+        }),
+      ),
+      // What the Hub's last read could not see, beside `evidence`.
+      unread: Type.Optional(
+        Type.Array(
+          Type.Enum(
+            [
+              "comparison",
+              "pull",
+              "checks",
+              "policy",
+              "threads",
+              "findings",
+              "reviews",
+              "mergeability",
+              "branch-rules",
+            ],
+            { type: "string" },
+          ),
+          { minItems: 1, maxItems: 9, uniqueItems: true },
+        ),
       ),
       comparison: Type.Optional(
         Type.Object(
@@ -244,6 +286,7 @@ export const viewerPart3 = {
             {
               workId: Type.Ref("common.schema.json#/$defs/subjectId"),
               evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+              ...namedHolds,
             },
             { additionalProperties: false },
           ),
@@ -271,6 +314,9 @@ export const viewerPart3 = {
           expectedBaseRef: Type.Ref("common.schema.json#/$defs/branchName"),
           expectedEvidenceRevision: Type.Ref(
             "common.schema.json#/$defs/posSeq",
+          ),
+          expectedOccurrenceId: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/subjectId"),
           ),
           protectedPathsDigest: Type.Optional(
             Type.Ref("common.schema.json#/$defs/sha256Digest"),

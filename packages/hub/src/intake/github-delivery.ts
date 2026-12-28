@@ -2,7 +2,12 @@
 // is derived from the shape of the body, because its name travels only in an
 // unsigned header.
 import { object } from "../server/wire.ts";
-import { repoPartition, trackerPartition } from "../storage/records.ts";
+import {
+  canonicalJson,
+  repoPartition,
+  trackerPartition,
+} from "../storage/records.ts";
+import type { BaseMove } from "../storage/base-mergeability.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import {
   type DeliveryMapping,
@@ -12,7 +17,7 @@ import {
   UNSCOPED,
 } from "./delivery.ts";
 import { commitTarget, issueTarget, pullTarget } from "./targets.ts";
-import { commitSha, itemNumber, type Json, stableId } from "./values.ts";
+import { commitSha, itemNumber, type Json, stableId, text } from "./values.ts";
 
 export interface GithubDeliveryContext {
   /** The stable ID of the forge this webhook's secret belongs to. */
@@ -30,6 +35,8 @@ interface GithubEvent {
   /** Undefined when the item has no valid number or commit. */
   readonly target: SourceTarget | undefined;
   readonly occurrence: Occurrence;
+  readonly baseMove?: BaseMove;
+  readonly baseOnly?: boolean;
 }
 
 /** Parts of an event that can change while its item keeps its update time. */
@@ -98,9 +105,48 @@ function pullEvent(
   repository: Repository,
 ): GithubEvent | undefined {
   const pull = object(payload.pull_request);
-  return (
-    pull && itemEvent(payload, "pull", pull, pullAt(repository, pull.number))
+  if (!pull) return undefined;
+  const event = itemEvent(
+    payload,
+    "pull",
+    pull,
+    pullAt(repository, pull.number),
   );
+  const base = object(pull.base);
+  const ref = text(base?.ref, 255);
+  return payload.action === "closed" &&
+    pull.merged === true &&
+    ref &&
+    stableId(object(base?.repo)?.id) === repository.repoId
+    ? { ...event, baseMove: { ref } }
+    : event;
+}
+
+function pushEvent(
+  payload: Json,
+  repository: Repository,
+): GithubEvent | undefined {
+  const name = text(payload.ref, 266);
+  const sha = commitSha(payload.after);
+  const before = commitSha(payload.before);
+  if (
+    !name?.startsWith("refs/heads/") ||
+    !sha ||
+    !before ||
+    name.length === 11 ||
+    typeof payload.deleted !== "boolean"
+  )
+    return undefined;
+  const ref = name.slice(11);
+  return {
+    target: {
+      partition: repoPartition(repository.forgeId, repository.repoId),
+      target: canonicalJson(["base", ref]),
+    },
+    occurrence: { source: "github", shape: "push", action: null, commit: sha },
+    baseMove: { ref },
+    baseOnly: true,
+  };
 }
 
 /** The issue whose blockers or parent changed. An event sent for the other end
@@ -170,7 +216,7 @@ function statusEvent(
   };
 }
 
-const EVENTS = [pullEvent, issueEvent, checkEvent, statusEvent];
+const EVENTS = [pullEvent, issueEvent, checkEvent, statusEvent, pushEvent];
 
 export function mapGithubDelivery(
   payload: Json,
@@ -186,10 +232,21 @@ export function mapGithubDelivery(
   for (const read of EVENTS) {
     const event = read(payload, repository);
     if (!event) continue;
-    const { target, occurrence } = event;
+    const { target, occurrence, baseMove, baseOnly } = event;
     if (!target) return INVALID;
     const identity = deliveryIdentity(target, occurrence, context.bodyDigest);
-    return { kind: "tracked", items: [{ subject, target, identity }] };
+    return {
+      kind: "tracked",
+      items: [
+        {
+          subject,
+          target,
+          identity,
+          ...(baseMove ? { baseMove } : {}),
+          ...(baseOnly ? { baseOnly } : {}),
+        },
+      ],
+    };
   }
   return { kind: "untracked", subject };
 }

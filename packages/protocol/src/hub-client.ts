@@ -41,6 +41,13 @@ export interface RequestLimits {
   readonly signal?: AbortSignal;
 }
 
+/** A signed request's limits, and the refusal its caller expects. A reply
+ * the hub sends with HTTP 403 or 409 counts only as an error envelope or as
+ * a message that `refusal` accepts. */
+export interface SignedOptions extends RequestLimits {
+  readonly refusal?: Guard<unknown>;
+}
+
 export interface HostClock {
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<unknown>;
@@ -76,12 +83,31 @@ function parsed(body: string): unknown {
   }
 }
 
+/** What an unsigned reply says, for a person only: nobody proved who sent it.
+ * A paused hub cannot sign, because another one may have taken its place. */
+function unsignedProblem(status: number, bytes: Buffer): string {
+  try {
+    const message: unknown = JSON.parse(bytes.toString("utf8"));
+    if (
+      status === 503 &&
+      isErrorEnvelope(message) &&
+      message.payload.code === "recovery-paused"
+    )
+      return "it is not signed, and says that the hub is paused (recovery-paused)";
+  } catch {
+    // Whoever sent it, it is no message of a hub.
+  }
+  return "it is not signed";
+}
+
 /** The expected message of a reply that verified, or the hub's refusal. */
 function answer<T>(body: string, isReply: Guard<T>): T {
   const message = parsed(body);
   if (isErrorEnvelope(message)) {
     const { code, reason, retryMs } = message.payload;
-    throw new HubRefusal(code, reason, retryMs);
+    // The hub names the wait in the meta that every reply carries.
+    const waitMs = retryMs ?? message.meta?.retryMs ?? undefined;
+    throw new HubRefusal(code, reason, waitMs);
   }
   if (!isReply(message)) throw unverified("it is not the expected answer");
   return message;
@@ -129,12 +155,18 @@ export function createHubClient(
   }
 
   /** The body of a reply the pinned key signed for this very request. */
-  function verified(response: Response, bytes: Buffer, nonce: string): string {
+  function verified(
+    response: Response,
+    bytes: Buffer,
+    nonce: string,
+    refusal?: Guard<unknown>,
+  ): string {
     const field = (name: string) => response.headers.get(name) ?? "";
     const wireKey = field("x-jig-public-key");
     const key = readPublicKey("Ed25519", wireKey);
     const epoch = Number(field("x-jig-recovery-epoch"));
     const digest = createHash("sha256").update(bytes).digest("base64");
+    if (!wireKey) throw unverified(unsignedProblem(response.status, bytes));
     if (!key || keyFingerprint(wireKey) !== pin.hubKeyFingerprint)
       throw unverified("another key signed it");
     for (const [name, expected, problem] of [
@@ -164,9 +196,19 @@ export function createHubClient(
       throw unverified("its signature is invalid");
     if (epoch < recoveryEpoch)
       throw unverified("it comes from before the hub's last recovery");
+    const body = bytes.toString("utf8");
+    const { status } = response;
+    if (status !== 200) {
+      const message = parsed(body);
+      if (
+        !isErrorEnvelope(message) &&
+        !((status === 403 || status === 409) && refusal?.(message))
+      )
+        throw unverified(`HTTP ${status} cannot carry a success reply`);
+    }
     recoveryEpoch = epoch;
     hubKey = wireKey;
-    return bytes.toString("utf8");
+    return body;
   }
 
   /** A request the hub answers over a fresh challenge, without a credential. */
@@ -209,7 +251,7 @@ export function createHubClient(
     path: string,
     body: string,
     signer: HostSigner,
-    limits?: RequestLimits,
+    limits?: SignedOptions,
   ): Promise<string> {
     const nonce = randomToken();
     const createdSec = Math.floor(clock.now() / 1_000);
@@ -239,27 +281,41 @@ export function createHubClient(
       { ...identity, ...signature },
       limits,
     );
-    return verified(response, bytes, nonce);
+    return verified(response, bytes, nonce, limits?.refusal);
   }
 
   /** One signed request and its reply, refusals included. A hub that recovered
-   * since the last one first tells its new epoch, and the request is signed
-   * again under it. */
+   * since the last one first tells its new epoch, and a signature whose window
+   * passed in flight is signed again once with a fresh clock, all within one
+   * shared deadline. */
   async function exchange(
     path: string,
     body: string,
     signer: HostSigner,
-    limits?: RequestLimits,
+    limits?: SignedOptions,
   ): Promise<string> {
-    const reply = await signedOnce(path, body, signer, limits);
-    const message = parsed(reply);
-    if (
-      !isErrorEnvelope(message) ||
-      message.payload.code !== "stale-recovery-epoch"
-    )
+    const deadline = AbortSignal.timeout(limits?.deadlineMs ?? DEADLINE_MS);
+    const signal = limits?.signal
+      ? AbortSignal.any([deadline, limits.signal])
+      : deadline;
+    const shared: SignedOptions = { ...limits, signal };
+    let fetchedEpoch = false;
+    let resigned = false;
+    for (;;) {
+      const reply = await signedOnce(path, body, signer, shared);
+      const message = parsed(reply);
+      if (!isErrorEnvelope(message)) return reply;
+      if (message.payload.code === "stale-recovery-epoch" && !fetchedEpoch) {
+        fetchedEpoch = true;
+        await fetchEpoch(shared);
+        continue;
+      }
+      if (message.payload.code === "signature-expired" && !resigned) {
+        resigned = true;
+        continue;
+      }
       return reply;
-    await fetchEpoch(limits);
-    return await signedOnce(path, body, signer, limits);
+    }
   }
 
   return {
@@ -277,7 +333,7 @@ export function createHubClient(
       message: { readonly id: string },
       signer: HostSigner,
       isReply: Guard<T>,
-      limits?: RequestLimits,
+      limits?: SignedOptions,
     ): Promise<T> {
       return answer(
         await exchange(path, JSON.stringify(message), signer, limits),

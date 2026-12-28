@@ -1,3 +1,4 @@
+import type { Made } from "./answer-age.ts";
 import type {
   ViewerBatchReply,
   ViewerHealthSummary,
@@ -7,23 +8,51 @@ import type {
 } from "@jig/protocol/contract";
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { ViewerError } from "./protocol.ts";
+import type { ReadPosition } from "./view-position.ts";
 
 type SnapshotPage = ViewerSnapshotReply["payload"];
-export type BatchPart = ViewerBatchReply["payload"];
+export type BatchPart = ViewerBatchReply["payload"] & {
+  readPosition?: ReadPosition | undefined;
+};
+
+interface RowChanges {
+  readonly from: string;
+  readonly updated: ReadonlySet<string>;
+  readonly removed: ReadonlySet<string>;
+}
 
 export interface CommittedView {
   readonly cursor: string;
+  readonly activeWork?: boolean;
+  readonly currentActiveWork?: true;
   readonly streamSeq: number;
+  readonly readPosition?: ReadPosition | undefined;
   /** Hub clock timestamp (ms) from page 1 of a snapshot or part 1 of a batch. */
   readonly serverTimeMs?: number;
+  /** The earliest the Hub can have made that page or part, by this device's
+   * clock. Kept rows have none. */
+  readonly madeAtMs?: number;
   readonly rows: ReadonlyMap<string, ViewerRowUpdate>;
+  readonly rowChanges?: RowChanges;
   readonly inbox: ReadonlyMap<string, ViewerInboxItem>;
   readonly health: ViewerHealthSummary;
   /** Validated base64 `data:` icon URIs keyed by lowercased `owner/name`. */
   readonly repoIcons?: ReadonlyMap<string, string>;
+  /** When the Hub last named each of `repoIcons` it no longer names, by this
+   * device's clock; the others are the Hub's own. */
+  readonly repoIconsAt?: ReadonlyMap<string, number>;
   /** Set when the Hub serves no feed yet and these rows are its plain list of
    * the newest work: how much work that list counts in all. */
   readonly listed?: number;
+}
+
+/** Changes can be applied only to the view they followed. */
+export function rowChangesSince(
+  before: CommittedView | undefined,
+  after: CommittedView | undefined,
+): RowChanges | undefined {
+  const change = after?.rowChanges;
+  return change?.from === before?.cursor ? change : undefined;
 }
 
 function parseRepoIcons(
@@ -42,7 +71,8 @@ export class SnapshotAssembly {
   readonly #inbox = new Map<string, ViewerInboxItem>();
   readonly #seen = new Set<string>();
   #first: SnapshotPage | undefined;
-  #serverTimeMs: number | undefined;
+  #position: ReadPosition | undefined;
+  #made: Made | undefined;
 
   /** Rows read so far. */
   get received(): number {
@@ -58,9 +88,7 @@ export class SnapshotAssembly {
     return {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
-      ...(this.#serverTimeMs !== undefined
-        ? { serverTimeMs: this.#serverTimeMs }
-        : {}),
+      ...this.#made,
       rows: new Map(this.#rows),
       inbox: new Map(this.#inbox),
       health: first.health,
@@ -68,8 +96,15 @@ export class SnapshotAssembly {
     };
   }
 
-  add(part: SnapshotPage, serverTimeMs?: number): string | CommittedView {
-    if (this.#first === undefined) this.#serverTimeMs = serverTimeMs;
+  add(
+    part: SnapshotPage,
+    made?: Made,
+    position?: ReadPosition,
+  ): string | CommittedView {
+    if (this.#first === undefined) {
+      this.#made = made;
+      this.#position = position;
+    }
     const first = this.#first ?? part;
     this.#first = first;
     const { hasMore, nextCursor, watermarkRevision } = part.page;
@@ -97,9 +132,8 @@ export class SnapshotAssembly {
     return {
       cursor: first.cursor,
       streamSeq: first.streamSeq,
-      ...(this.#serverTimeMs !== undefined
-        ? { serverTimeMs: this.#serverTimeMs }
-        : {}),
+      ...this.#made,
+      ...(this.#position ? { readPosition: this.#position } : {}),
       rows: this.#rows,
       inbox: this.#inbox,
       health: first.health,
@@ -111,7 +145,7 @@ export class SnapshotAssembly {
 export class BatchAssembly {
   readonly #base: CommittedView;
   readonly #parts: BatchPart[] = [];
-  #serverTimeMs: number | undefined;
+  #made: Made | undefined;
 
   constructor(base: CommittedView) {
     this.#base = base;
@@ -119,16 +153,16 @@ export class BatchAssembly {
 
   add(
     part: BatchPart,
-    serverTimeMs?: number,
+    made?: Made,
   ): { batchId: string; partIndex: number } | CommittedView {
     if (!this.#valid(part)) throw new ViewerError("feed-sequence");
-    if (this.#parts.length === 0) this.#serverTimeMs = serverTimeMs;
+    if (this.#parts.length === 0) this.#made = made;
     this.#parts.push(part);
     if (part.cursor === null && part.batchId !== undefined) {
       return { batchId: part.batchId, partIndex: this.#parts.length + 1 };
     }
     if (part.cursor === null) throw new ViewerError("feed-sequence");
-    return this.#commit(part.cursor, part.streamSeq);
+    return this.#commit(part.cursor, part.streamSeq, part.readPosition);
   }
 
   #valid(part: BatchPart): boolean {
@@ -181,17 +215,16 @@ export class BatchAssembly {
     return part.streamSeq === first.streamSeq + batchPart - 1;
   }
 
-  #commit(cursor: string, streamSeq: number): CommittedView {
-    let rows: Map<string, ViewerRowUpdate> | undefined;
+  #commit(
+    cursor: string,
+    streamSeq: number,
+    position: ReadPosition | undefined,
+  ): CommittedView {
     let inbox: Map<string, ViewerInboxItem> | undefined;
     let health = this.#base.health;
     let repoIcons = this.#base.repoIcons;
     for (const part of this.#parts) {
-      if (part.updates.length || part.removals.length) {
-        rows ??= new Map(this.#base.rows);
-        applyRows(rows, part);
-      }
-      if (part.inboxUpdates?.length || part.inboxRemovals?.length) {
+      if (changesInbox(part)) {
         inbox ??= new Map(this.#base.inbox);
         applyInbox(inbox, part);
       }
@@ -199,12 +232,13 @@ export class BatchAssembly {
       if (part.repoIcons !== undefined)
         repoIcons = parseRepoIcons(part.repoIcons);
     }
-    const serverTimeMs = this.#serverTimeMs ?? this.#base.serverTimeMs;
     return {
       cursor,
       streamSeq,
-      ...(serverTimeMs !== undefined ? { serverTimeMs } : {}),
-      rows: rows ?? this.#base.rows,
+      ...(position ? { readPosition: position } : {}),
+      ...(this.#base.activeWork ? { activeWork: true } : {}),
+      ...this.#made,
+      ...mergeRows(this.#base, this.#parts),
       inbox: inbox ?? this.#base.inbox,
       health,
       ...(repoIcons !== undefined ? { repoIcons } : {}),
@@ -212,30 +246,58 @@ export class BatchAssembly {
   }
 }
 
+function changesInbox(part: BatchPart): boolean {
+  return Boolean(
+    part.inboxReplaced ||
+      part.inboxUpdates?.length ||
+      part.inboxRemovals?.length,
+  );
+}
+
 function hasChanges(part: BatchPart): boolean {
   return Boolean(
     part.updates.length ||
       part.removals.length ||
-      part.inboxUpdates?.length ||
-      part.inboxRemovals?.length ||
+      changesInbox(part) ||
       part.healthDelta ||
       part.repoIcons !== undefined,
   );
 }
 
-function applyRows(rows: Map<string, ViewerRowUpdate>, part: BatchPart): void {
-  for (const id of part.removals) rows.delete(id);
-  for (const row of part.updates) {
-    const prior = rows.get(row.workId);
-    if (!prior || row.evidenceRevision >= prior.evidenceRevision)
+function mergeRows(
+  base: CommittedView,
+  parts: readonly BatchPart[],
+): Pick<CommittedView, "rows" | "rowChanges"> {
+  const changes = parts.filter(
+    ({ updates, removals }) => updates.length || removals.length,
+  );
+  if (!changes.length) return { rows: base.rows };
+  const rows = new Map(base.rows);
+  const updated = new Set<string>();
+  const removed = new Set<string>();
+  for (const part of changes) {
+    for (const id of part.removals) {
+      rows.delete(id);
+      updated.delete(id);
+      removed.add(id);
+    }
+    for (const row of part.updates) {
+      const prior = rows.get(row.workId);
+      if (prior && row.evidenceRevision < prior.evidenceRevision) continue;
       rows.set(row.workId, row);
+      removed.delete(row.workId);
+      updated.add(row.workId);
+    }
   }
+  return { rows, rowChanges: { from: base.cursor, updated, removed } };
 }
 
 function applyInbox(
   inbox: Map<string, ViewerInboxItem>,
   part: BatchPart,
 ): void {
+  // The Hub no longer knew the Inbox that this view has: nothing of it stays.
+  if (part.inboxReplaced) inbox.clear();
   for (const id of part.inboxRemovals ?? []) inbox.delete(id);
   for (const item of part.inboxUpdates ?? []) inbox.set(item.inboxId, item);
 }

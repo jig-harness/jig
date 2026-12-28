@@ -16,7 +16,9 @@
 import { afterAll, describe, expect, test } from "bun:test";
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 
+import { FAIL_MODULE_PATH } from "./terminal-state-bare-literals.ts";
 import {
   closeTypeScriptService,
   driveStatusTsSourcePath,
@@ -609,5 +611,157 @@ describe("findOutOfBandNamePairingMismatches — outOfBand call sites picking th
           m.actualStateName === "SESSION_LEASE_HELD",
       ),
     ).toBe(true);
+  });
+});
+
+describe("findBareLiteralExits — fail(<literal>, ...) calls in lease modules", () => {
+  const FAIL_SPECIFIER = "../../../../../../../plugin/shared/drive/cli.ts";
+  const FAIL_IMPORT = `import { fail } from "${FAIL_SPECIFIER}";`;
+  const EXIT_CODES = new Set([11, 13]);
+  const LEASE_DIR = resolve(
+    import.meta.dir,
+    "../../../packages/harness/src/skills/drive-pr/lib/state",
+  );
+  const scanLease = (source: string, file: string) =>
+    findBareLiteralExits(
+      source,
+      resolve(LEASE_DIR, file),
+      EXIT_CODES,
+      FAIL_MODULE_PATH,
+    );
+
+  test('catches direct, wrapped, and aliased fail(11/13, ...) calls with kind "fail"', async () => {
+    const source = [
+      FAIL_IMPORT,
+      "function refuse(): never {",
+      '  fail(11, "held");',
+      '  fail((13 as number), "elsewhere");',
+      "  const code = 11;",
+      '  fail(code, "aliased code");',
+      '  return fail(11, "returned");',
+      "}",
+    ].join("\n");
+    expect(await scanLease(source, "lease-admission.ts")).toEqual([
+      { line: 3, value: 11, kind: "fail" },
+      { line: 4, value: 13, kind: "fail" },
+      { line: 6, value: 11, kind: "fail" },
+      { line: 7, value: 11, kind: "fail" },
+    ]);
+  });
+
+  test("catches renamed fail imports and const aliases of fail", async () => {
+    const source = [
+      `import { fail as stop } from "${FAIL_SPECIFIER}";`,
+      "const halt = stop;",
+      'stop(11, "renamed");',
+      'halt(13, "aliased");',
+    ].join("\n");
+    expect(await scanLease(source, "lease-fence.ts")).toEqual([
+      { line: 3, value: 11, kind: "fail" },
+      { line: 4, value: 13, kind: "fail" },
+    ]);
+  });
+
+  test("does not scan fail calls unless a fail module path is given", async () => {
+    const source = [FAIL_IMPORT, 'fail(11, "held");'].join("\n");
+    expect(
+      await findBareLiteralExits(source, "driver-file.ts", EXIT_CODES),
+    ).toEqual([]);
+  });
+
+  test("ignores named constants, other exit codes, non-first arguments, and decoy fail imports", async () => {
+    const source = [
+      FAIL_IMPORT,
+      'import { SESSION_LEASE_HELD_EXIT } from "./lease-model.ts";',
+      'fail(SESSION_LEASE_HELD_EXIT, "clean");',
+      'fail(2, "usage");',
+      "fail(SESSION_LEASE_HELD_EXIT, 11 as unknown as string);",
+    ].join("\n");
+    expect(await scanLease(source, "lease-tree.ts")).toEqual([]);
+
+    const decoy = [
+      'import { fail } from "./other-cli.ts";',
+      'fail(11, "decoy");',
+    ].join("\n");
+    expect(await scanLease(decoy, "lease-tree.ts")).toEqual([]);
+  });
+
+  test("real lease modules pass and reintroducing fail(11, ...) in each is caught", async () => {
+    for (const file of [
+      "lease-admission.ts",
+      "lease-fence.ts",
+      "lease-tree.ts",
+    ]) {
+      const path = resolve(LEASE_DIR, file);
+      const source = readFileSync(path, "utf8");
+      expect(
+        await findBareLiteralExits(source, path, EXIT_CODES, FAIL_MODULE_PATH),
+      ).toEqual([]);
+      expect(source).toContain("fail(\n");
+      const mutated = source.replace(
+        /fail\(\s*SESSION_LEASE_HELD_EXIT,/,
+        "fail(\n    11,",
+      );
+      expect(mutated).not.toBe(source);
+      const found = await findBareLiteralExits(
+        mutated,
+        path,
+        EXIT_CODES,
+        FAIL_MODULE_PATH,
+      );
+      expect(found.some((e) => e.kind === "fail" && e.value === 11)).toBe(true);
+    }
+  });
+
+  test("catches fail called through a namespace import of the fail module", async () => {
+    const source = [
+      `import * as cli from "${FAIL_SPECIFIER}";`,
+      'cli.fail(11, "held");',
+      'cli["fail"](13, "elsewhere");',
+      '(cli).fail(11, "wrapped");',
+      'cli.usage(11, "not fail");',
+    ].join("\n");
+    expect(await scanLease(source, "lease-fence.ts")).toEqual([
+      { line: 2, value: 11, kind: "fail" },
+      { line: 3, value: 13, kind: "fail" },
+      { line: 4, value: 11, kind: "fail" },
+    ]);
+    const decoy = [
+      'import * as cli from "./other-cli.ts";',
+      'cli.fail(11, "decoy");',
+    ].join("\n");
+    expect(await scanLease(decoy, "lease-fence.ts")).toEqual([]);
+  });
+
+  test("resolves the fail import against the scanned file, not its spelling", async () => {
+    const equivalent = [
+      'import { fail } from "../../../../../../../plugin/shared/./drive/cli.ts";',
+      'fail(11, "held");',
+    ].join("\n");
+    expect(await scanLease(equivalent, "lease-tree.ts")).toEqual([
+      { line: 2, value: 11, kind: "fail" },
+    ]);
+    const nested = [
+      'import { fail } from "../../../../../../../../plugin/shared/drive/cli.ts";',
+      'fail(13, "elsewhere");',
+    ].join("\n");
+    expect(await scanLease(nested, "lease/helper.ts")).toEqual([
+      { line: 2, value: 13, kind: "fail" },
+    ]);
+    // The canonical spelling from one directory deeper names another file.
+    expect(
+      await scanLease(`${FAIL_IMPORT}\nfail(11, "x");`, "lease/helper.ts"),
+    ).toEqual([]);
+  });
+
+  test("scans only fail calls, so a lease helper may return or compare 11 and 13", async () => {
+    const source = [
+      FAIL_IMPORT,
+      "function retryDelayMs(): number { return 11; }",
+      "function isEleven(r: { code: number }): boolean { return r.code === 13; }",
+      "function emit(code: number): void {}",
+      "emit(11);",
+    ].join("\n");
+    expect(await scanLease(source, "lease-tree.ts")).toEqual([]);
   });
 });

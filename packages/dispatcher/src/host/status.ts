@@ -9,8 +9,10 @@ import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostPorts } from "./attempt.ts";
 import { mayAnswerLater } from "./hub.ts";
 import { pause } from "./lease.ts";
+import { providerRoutes } from "./provider-routes.ts";
 import type { Runners, Skip } from "./runners.ts";
-import type { Seats } from "./seats.ts";
+import { noStageSlots, type Seats } from "./seats.ts";
+import { availableTestPostgres } from "./test-postgres.ts";
 
 const RETRY_MS = 5_000;
 const REPORT_MS = 30_000;
@@ -24,6 +26,18 @@ const mayPass = (error: unknown) =>
   mayAnswerLater(error) ||
   (error instanceof HubRefusal && error.code === "grant-stale");
 
+function toolStatus(
+  holds: ReturnType<Runners["toolHolds"]>,
+  limitedBy?: string,
+) {
+  if (!holds.length) return {};
+  return {
+    runnerToolHolds: holds.slice(0, 32),
+    degraded: true,
+    ...(limitedBy === "accounts" ? { limitedBy: "coding-tools" } : {}),
+  };
+}
+
 export function statusReport(
   {
     hub,
@@ -31,11 +45,15 @@ export function statusReport(
     log,
     config,
   }: Pick<HostPorts, "hub" | "clock" | "log" | "config">,
-  seats: Pick<Seats, "counts" | "capacity">,
+  seats: Pick<Seats, "counts"> & {
+    readonly capacity: () => Omit<ReturnType<Seats["capacity"]>, "stageSlots"> &
+      Partial<Pick<ReturnType<Seats["capacity"]>, "stageSlots">>;
+  } & Partial<Pick<Seats, "stageSlots">>,
   ending: AbortSignal,
   budgets?: {
     accounts: Runners["accountBudgets"];
     blockedUntil: () => number | undefined;
+    toolHolds?: Runners["toolHolds"];
   },
 ) {
   let paused = config.isPaused();
@@ -48,15 +66,35 @@ export function statusReport(
   const waits = new Map<string, number>();
   let hasNews = false;
   let seq = 0;
+  let settingsRevision = 0;
+  let harnessProvidesPostgres = false;
   /** What the Hub holds, or nothing while that is not known. */
   let reported: string | undefined;
   let sentAtMs = 0;
   let legacyReported = false;
   let sending: Promise<void> | undefined;
+  const toolHolds = budgets?.toolHolds ?? (() => []);
+
+  function activeWaits() {
+    const nowMs = clock.now();
+    const limited = new Set(
+      skipped
+        .filter(({ why, untilMs }) => why === "limit" && untilMs > nowMs)
+        .map(({ runner }) => runner),
+    );
+    return [...waits].flatMap(([workId, untilMs]) => {
+      const accounts = unplaced.get(workId)?.accounts;
+      return untilMs > nowMs &&
+        (!accounts?.length || accounts.every((name) => limited.has(name)))
+        ? [{ workId, untilMs }]
+        : [];
+    });
+  }
 
   function facts(): Omit<Sample, "hostSampleSeq" | "sampledAtMs"> {
     const counts = seats.counts();
     const quotaBlockedUntilMs = budgets?.blockedUntil();
+    const quotaWaits = activeWaits();
     const accountWalls = skipped
       .slice(0, 32)
       .map(({ runner, why, untilMs }) => ({
@@ -65,27 +103,39 @@ export function statusReport(
         // No time ends a failed sign-in. Its owner does.
         resetsAtMs: why === "limit" ? untilMs : null,
       }));
+    const hasStages = seats.stageSlots !== undefined;
+    const testPostgresMajors = harnessProvidesPostgres
+      ? availableTestPostgres(config)
+      : [];
+    const capacity = paused
+      ? {
+          availableSlots: 0,
+          usableSlots: 0,
+          limitedBy: counts.activeAttempts ? "draining" : "paused",
+          ...(hasStages ? { stageSlots: noStageSlots() } : {}),
+        }
+      : seats.capacity();
     return {
       ...counts,
-      ...(paused
-        ? {
-            availableSlots: 0,
-            usableSlots: 0,
-            limitedBy: counts.activeAttempts ? "draining" : "paused",
-          }
-        : seats.capacity()),
+      ...capacity,
       degraded: paused || skipped.length > 0,
-      ...(budgets ? { accountBudgets: budgets.accounts() } : {}),
-      ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
-      ...(waits.size
+      ...toolStatus(
+        toolHolds(),
+        skipped.length === 0 ? capacity.limitedBy : undefined,
+      ),
+      ...(budgets
         ? {
-            quotaWaits: [...waits].map(([workId, untilMs]) => ({
-              workId,
-              untilMs,
-            })),
+            accountBudgets: budgets.accounts(),
+            runnerProviderRoutes: providerRoutes(config),
           }
         : {}),
+      ...(settingsRevision > 0
+        ? { runnerSettingsRevision: settingsRevision }
+        : {}),
+      ...(quotaBlockedUntilMs === undefined ? {} : { quotaBlockedUntilMs }),
+      ...(quotaWaits.length ? { quotaWaits } : {}),
       accountWalls,
+      ...(testPostgresMajors.length ? { testPostgresMajors } : {}),
       ...(unplaced.size
         ? {
             unplacedWork: [...unplaced].map(
@@ -148,6 +198,19 @@ export function statusReport(
 
   return {
     say,
+    enableTestPostgres() {
+      harnessProvidesPostgres = true;
+      say(skipped);
+    },
+    /** Whether the pinned harness confirmed the optional feature this host
+     * advertises; an offer is admitted only on the same answer. */
+    providesTestPostgres: () => harnessProvidesPostgres,
+    settingsChanged(latest: readonly Skip[]) {
+      unplaced.clear();
+      waits.clear();
+      settingsRevision += 1;
+      say(latest);
+    },
     /** Repeat the last word now and then. The Hub believes a wait for an
      * account only while it is fresh, and another release of the Hub may have
      * started meanwhile that takes more fields, or fewer. */
@@ -192,9 +255,10 @@ export function statusReport(
       say(skipped);
       return true;
     },
-    /** An ending attempt may change draining to paused. */
+    /** An ending attempt can make room for a different stage. */
     freed() {
-      if (paused || skipped.length > 0) say(skipped);
+      if (seats.stageSlots !== undefined || paused || skipped.length > 0)
+        say(skipped);
     },
     hasCurrentReport: () => reported === JSON.stringify(facts()),
     ended: () => sending,

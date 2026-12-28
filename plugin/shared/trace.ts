@@ -2,11 +2,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { withRunScope } from "./cli.ts";
 import { errnoCode, swallow } from "./errors.ts";
+import { guardRealStatePath, jigStatePath } from "./jig-home.ts";
 import { GITHUB, type GhRun, ghRunFailure } from "./outbound/github.ts";
 import { guarded } from "./outbound/hold.ts";
 import {
@@ -26,7 +26,7 @@ import {
 import { setDiscoveryRunner } from "./outbound/github-owner.ts";
 import { drivePages, pagePlan } from "./outbound/gh-paginate.ts";
 import { withDirectGhFetch } from "./outbound/gh-direct-fetch.ts";
-import { ghRunScope } from "./outbound/github-scope.ts";
+import { ghRunScopeForCall } from "./outbound/github-scope.ts";
 import { type OutboundFailure, outboundFailure } from "./outbound/failure.ts";
 import { currentIso, currentMs, isoFromMs, parseMs } from "./time.ts";
 
@@ -65,7 +65,7 @@ function inherited(): Context {
 
 /** The default trace root is independent of the consumer repository. */
 function traceDirectory(): string {
-  return join(homedir(), ".local", "state", "jig", "traces");
+  return jigStatePath("traces");
 }
 
 /** Propagate the current span even when the caller supplies a filtered environment. */
@@ -116,6 +116,7 @@ export async function span<T>(
             start.slice(0, 10),
             `${current.traceId}.jsonl`,
           );
+      guardRealStatePath(file);
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       appendFileSync(
         file,
@@ -250,29 +251,19 @@ async function governedRun<T extends GhRun, O>(
   // One deadline covers the wait for a probe, the owner's discovery, pacing
   // and the run: discovery gets what is left, and no run starts once it is
   // spent.
-  const spentFailure = () =>
-    refuse(
-      outboundFailure(
-        "unreachable",
-        "the call's deadline was spent before it was sent; nothing was sent",
-      ),
-    );
-  if (currentMs() >= deadlineAt) return spentFailure();
+  const stopped = endedFailure(deadlineAt, o.signal, "before owner discovery");
+  if (stopped !== null) return refuse(stopped);
   // The working directory is the run's: a client that picks its account
   // per repository may pick it by the directory's remote.
-  const owner = await forgeOwner(
-    args,
-    env,
-    Math.max(0, deadlineAt - currentMs()),
-    o.cwd,
-  );
-  if (currentMs() >= deadlineAt) return spentFailure();
+  const owner = await forgeOwner(args, env, deadlineAt, o.cwd, o.signal);
   const governance = ghGovernance(args, {
     env,
     captured: captured(opts),
     ...(owner === undefined ? {} : { owner }),
     attribution,
   });
+  const ready = endedFailure(deadlineAt, o.signal, "after owner discovery");
+  if (ready !== null) return refuse(ready);
   if (governance === null) return send(args);
   const admitted = forgeGovernorPacingOn()
     ? await admitPaced(governance, deadlineAt, o.signal)
@@ -287,6 +278,12 @@ async function governedRun<T extends GhRun, O>(
   return governance.observe(result, admitted.sentAt, currentMs() - began);
 }
 
+interface GhBounds {
+  timeoutSec?: number;
+  deadlineAt?: number;
+  signal?: AbortSignal;
+}
+
 /**
  * One request to the forge: counted for a parent reader, recorded in the
  * ledger, kept to the quota owner's budget record (`governedRun`) and, when
@@ -296,10 +293,10 @@ async function governedRun<T extends GhRun, O>(
  * a cancel of the caller's signal ends the waits, while a run already started
  * ends at the deadline.
  */
-async function ghRequest<T extends GhRun, O extends { timeoutSec?: number }>(
+async function ghRequest<T extends GhRun, O extends GhBounds>(
   args: string[],
   opts: O,
-  timeoutSec: number,
+  deadlineAt: number,
   run: (argv: string[], options: O) => Promise<T>,
   refuse: (failure: OutboundFailure) => T,
   held: boolean,
@@ -317,30 +314,29 @@ async function ghRequest<T extends GhRun, O extends { timeoutSec?: number }>(
   }
   // What governance learns of the run for its ledger row.
   const attribution: GhAttribution = {};
-  const deadlineAt = currentMs() + timeoutSec * 1000;
-  const remaining = () =>
-    Math.max(1, Math.ceil((deadlineAt - currentMs()) / 1000));
   const controller = new AbortController();
-  const external = (opts as { signal?: AbortSignal }).signal;
+  const external = opts.signal;
   const cancelled = () => controller.abort(external?.reason);
   external?.addEventListener("abort", cancelled, { once: true });
   if (external?.aborted) cancelled();
-  const timer = setTimeout(() => controller.abort(), timeoutSec * 1000);
+  const timer = setTimeout(
+    () => controller.abort(),
+    Math.max(0, deadlineAt - currentMs()),
+  );
   const callOpts = { ...opts, signal: controller.signal };
+  const send = (argv: string[]) =>
+    run(argv, {
+      ...opts,
+      deadlineAt,
+      timeoutSec: Math.max(0, (deadlineAt - currentMs()) / 1000),
+    });
   try {
     if (!held)
       return await recordGhAttempt(
         args,
         opts,
         () =>
-          governedRun(
-            args,
-            callOpts,
-            refuse,
-            (argv) => run(argv, { ...opts, timeoutSec: remaining() }),
-            attribution,
-            deadlineAt,
-          ),
+          governedRun(args, callOpts, refuse, send, attribution, deadlineAt),
         attribution,
       );
     // The run's elapsed time tells a 502/504 the forge ran out of time on
@@ -372,7 +368,7 @@ async function ghRequest<T extends GhRun, O extends { timeoutSec?: number }>(
               async (argv) => {
                 const began = currentMs();
                 try {
-                  return await run(argv, { ...opts, timeoutSec: remaining() });
+                  return await send(argv);
                 } finally {
                   tookMs = currentMs() - began;
                 }
@@ -383,7 +379,10 @@ async function ghRequest<T extends GhRun, O extends { timeoutSec?: number }>(
           (r) => ghRunFailure(r, tookMs),
           refuse,
           controller.signal,
-          (r) => refusedHere.has(r),
+          (r) =>
+            external?.aborted === true ||
+            refusedHere.has(r) ||
+            (r.held !== undefined && r.held.sent !== true),
         ),
       attribution,
     );
@@ -412,7 +411,7 @@ async function ghRequest<T extends GhRun, O extends { timeoutSec?: number }>(
  */
 function traceGhCall<
   T extends GhRun,
-  O extends { timeoutSec?: number; pagedWholeSec?: number },
+  O extends GhBounds & { pagedWholeSec?: number },
 >(
   args: string[],
   opts: O,
@@ -426,26 +425,39 @@ function traceGhCall<
       ? envDeadline
       : Math.max(1, Math.min(envDeadline, opts.timeoutSec));
   const wholeSec = Math.max(deadline, opts.pagedWholeSec ?? deadline);
+  const deadlineAt = Math.min(
+    opts.deadlineAt ?? Infinity,
+    currentMs() + wholeSec * 1000,
+  );
   // The host a call names is the one it sends to: accounting, governance
   // and paging all read the call's environment with it applied.
   const given = (opts as { env?: Record<string, string | undefined> }).env;
   const env = ghHostIn(args, given ?? process.env);
   const effective = env === (given ?? process.env) ? opts : { ...opts, env };
-  const request = (argv: string[], timeoutSec: number) =>
-    ghRequest(argv, effective, timeoutSec, run, refuse, held);
   const plan = forgeBudgetOn(env) ? pagePlan(args, captured(opts), env) : null;
   // A later page is addressed by the `Link` URL, which names no repository,
   // so the pages after the first keep the first page's scope: they are
   // charged to the same owner and sent with it as `GH_REPO`.
   let pinned: string | null | undefined;
-  const paged = (argv: string[], timeoutSec: number) => {
-    if (pinned === undefined) {
-      pinned = ghRunScope(argv, env, (opts as { cwd?: string }).cwd);
-      return request(argv, timeoutSec);
-    }
-    if (pinned === null) return request(argv, timeoutSec);
-    const page = { ...effective, env: { ...env, GH_REPO: pinned } };
-    return ghRequest(argv, page, timeoutSec, run, refuse, held);
+  const paged = async (argv: string[], timeoutSec: number) => {
+    const pageDeadlineAt = Math.min(
+      deadlineAt,
+      currentMs() + timeoutSec * 1000,
+    );
+    let options = effective;
+    if (pinned === undefined)
+      pinned = await ghRunScopeForCall(
+        argv,
+        env,
+        (opts as { cwd?: string }).cwd,
+        {
+          ...(opts.signal === undefined ? {} : { signal: opts.signal }),
+          deadlineAt: pageDeadlineAt,
+        },
+      );
+    else if (pinned !== null)
+      options = { ...effective, env: { ...env, GH_REPO: pinned } };
+    return ghRequest(argv, options, pageDeadlineAt, run, refuse, held);
   };
   return traceCommand("ghCall", "gh", wholeSec, async () => {
     const limit = fencedForgeLimit();
@@ -456,7 +468,7 @@ function traceGhCall<
         }),
       );
     const result = await (plan === null
-      ? request(args, wholeSec)
+      ? ghRequest(args, effective, deadlineAt, run, refuse, held)
       : drivePages(plan, paged, deadline, refuse, wholeSec));
     // What a reader ending on this call's failure is told of a spent limit.
     // A runner that reports no stderr has nothing to classify.
@@ -501,7 +513,7 @@ export function unheldForm<R extends object>(runner: R): R | undefined {
  */
 export function traceGhRunner<
   T extends GhRun,
-  O extends { timeoutSec?: number; pagedWholeSec?: number },
+  O extends GhBounds & { pagedWholeSec?: number },
 >(
   run: (argv: string[], opts: O) => Promise<T>,
   timeout: () => number,
@@ -522,11 +534,12 @@ export function traceGhRunner<
   // the hold's probe: it must not wait on that hold, so it takes the form
   // that does not hold the forge.
   const unheld = through(false);
-  setDiscoveryRunner((args, env, timeoutSec, cwd) =>
+  setDiscoveryRunner((args, env, deadlineAt, cwd, signal) =>
     unheld(args, {
       ...defaults,
       env,
-      timeoutSec,
+      deadlineAt,
+      ...(signal === undefined ? {} : { signal }),
       ...(cwd === undefined ? {} : { cwd }),
     } as O),
   );

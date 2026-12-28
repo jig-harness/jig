@@ -1,4 +1,6 @@
--- Design scratch schema for a fresh instance, common to both engines.
+-- Design scratch schema for a fresh instance. Both engines run its tables
+-- and indexes; the consumed-time trigger below is SQLite's spelling, and
+-- PostgreSQL installs its own form in its place (trial/consumed-time.ts).
 -- Run independently from anchor.sql.
 CREATE TABLE instance_root (
   singleton INTEGER PRIMARY KEY CHECK (singleton=1), instance_id TEXT UNIQUE NOT NULL,
@@ -127,6 +129,8 @@ CREATE TABLE effect (
   CHECK(status IN ('reserved','abandoned','possibly-started','running','settled','possibly-sent',
     'confirmed-applied','confirmed-absent','definite-refusal','escalated','operator-resolved'))
 );
+-- SQLite's spelling; PostgreSQL installs a native trigger in its place
+-- (trial/consumed-time.ts).
 CREATE TRIGGER effect_consumed_ms_stable
 BEFORE UPDATE OF consumed_ms ON effect
 WHEN OLD.consumed_ms IS NOT NULL AND NEW.consumed_ms IS NOT OLD.consumed_ms

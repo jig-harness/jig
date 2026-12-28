@@ -1,9 +1,8 @@
 // Scope: how a trusted read re-establishes an approval decision: its bounded
 // expiry, the check at emission, and the dispute a connector history left.
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { copyFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type RecoveredHubStorage,
@@ -11,7 +10,7 @@ import {
   type SourceObservation,
 } from "../../packages/hub/src/storage/index.ts";
 import { submit } from "./hub-connector-fixture.ts";
-import { accepted } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
   issue,
@@ -90,6 +89,33 @@ const disputes = ({ db }: { readonly db: Database }) =>
 
 const HISTORY = JSON.stringify(["forge", pull.target]);
 const MERGE = JSON.stringify(["forge", pull.target, "merge"]);
+
+test("the approval receipt keeps the comparison and a digest of its reviews", async () => {
+  using f = recoveryFixture();
+  using store = await open(f);
+  await readNow(store, pull, [
+    pullRead({ approvalEvidence: approvedBy(["one"]) }),
+  ]);
+  const receipt = f.db
+    .query<{ body: string }, []>(
+      "SELECT body FROM event_record WHERE family='approval'",
+    )
+    .get();
+  assert(receipt);
+  expect(JSON.parse(receipt.body)).toEqual({
+    version: 1,
+    decision: "approved",
+    coverage: "complete",
+    baseRef: "main",
+    baseSha: pullFacts.baseSha,
+    headSha: pullFacts.headSha,
+    reviewDigest: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+  });
+  expect(emitted(store, 2_000)).toMatchObject({
+    ok: true,
+    value: { decision: "approved" },
+  });
+});
 
 test("a trusted read that omits the approval ends the earlier one", async () => {
   for (const coverage of ["partial", "complete"] as const) {
@@ -216,7 +242,8 @@ test("a disputed approval is unknown until a trusted read settles it, once", asy
   expect(
     f.db
       .query(
-        `SELECT occurred_ms,json_extract(body,'$.settledBy'),json_extract(body,'$.evidenceRevision')
+        `SELECT occurred_ms,json_extract(body,'$.settledBy') AS settled_by,
+            json_extract(body,'$.evidenceRevision') AS evidence
           FROM event_record WHERE family='connector-dispute' ORDER BY revision DESC LIMIT 1`,
       )
       .values(),
@@ -700,6 +727,8 @@ test("an issue's disputed history is settled the same way", async () => {
   ]);
 });
 
+const EVENT = "p,family,entity,revision,binding,occurred_ms,body";
+
 test("a dispute and its settlement survive a restore from the recovery log", async () => {
   using f = recoveryFixture();
   {
@@ -707,9 +736,13 @@ test("a dispute and its settlement survive a restore from the recovery log", asy
     using store = await open(reader);
     await reported(store, approvalHint(["one", "two"], 1));
     await reported(store, approvalHint(["one"], 2));
-    f.db.query("ATTACH ? AS reader").run(reader.config.databasePath);
-    f.db.run("INSERT INTO event_record SELECT * FROM reader.event_record");
-    f.db.run("DETACH reader");
+    const insert = f.db.query(
+      `INSERT INTO event_record (${EVENT}) VALUES (?,?,?,?,?,?,?)`,
+    );
+    for (const row of reader.db
+      .query<never, []>(`SELECT ${EVENT} FROM event_record`)
+      .values())
+      insert.run(...(row as string[]));
   }
   const databasePath = join(f.dir, "genesis.sqlite");
   f.db.query("VACUUM INTO ?").run(databasePath);
@@ -722,7 +755,10 @@ test("a dispute and its settlement survive a restore from the recovery log", asy
     );
   const restore = async (name: string) => {
     const copy = join(f.dir, name);
-    copyFileSync(databasePath, copy);
+    {
+      using genesis = databaseAt(databasePath);
+      genesis.query("VACUUM INTO ?").run(copy);
+    }
     const next = await recoverHubStorage(
       { ...f.config, databasePath: copy },
       {
@@ -735,11 +771,13 @@ test("a dispute and its settlement survive a restore from the recovery log", asy
     );
     if (!next.ok) assert.fail(next.code);
     using recovered = next.value;
-    using db = new Database(copy, { readonly: true });
+    using db = databaseAt(copy, { readonly: true });
     return {
       disputes: disputes({ db }),
       events: db
-        .query("SELECT * FROM event_record ORDER BY family,entity,revision")
+        .query(
+          `SELECT ${EVENT} FROM event_record ORDER BY family,entity,revision`,
+        )
         .values(),
       emitted: emitted(recovered, 2_000),
     };
@@ -752,7 +790,9 @@ test("a dispute and its settlement survive a restore from the recovery log", asy
   ]);
   expect(restored.events).toEqual(
     f.db
-      .query("SELECT * FROM event_record ORDER BY family,entity,revision")
+      .query(
+        `SELECT ${EVENT} FROM event_record ORDER BY family,entity,revision`,
+      )
       .values(),
   );
   expect(restored.emitted.ok).toBe(true);

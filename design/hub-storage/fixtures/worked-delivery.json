@@ -132,7 +132,11 @@
       }
     ],
     "requiredChecks": [
-      "test"
+      {
+        "sourceInstanceId": "ci",
+        "provider": "github-actions",
+        "checkName": "test"
+      }
     ],
     "verdicts": [
       {
@@ -1291,7 +1295,23 @@
       "expect": {
         "scope": {
           "current": null,
-          "revisions": []
+          "revisions": [
+            {
+              "event": "scope-1",
+              "effectiveMinute": 0,
+              "required": [
+                "forge:sample/app#1"
+              ]
+            },
+            {
+              "event": "scope-2",
+              "effectiveMinute": 20,
+              "required": [
+                "forge:sample/app#1",
+                "forge:sample/app#2"
+              ]
+            }
+          ]
         },
         "acceptance": null,
         "acceptedEpics": null,

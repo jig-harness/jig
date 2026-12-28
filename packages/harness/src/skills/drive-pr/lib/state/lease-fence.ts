@@ -18,6 +18,7 @@ import {
   type Lease,
   leaseStaleMin,
   prRemoteMutationLock,
+  SESSION_LEASE_HELD_EXIT,
   treeLeaseLock,
   treeLeaseRef,
 } from "./lease-model.ts";
@@ -83,7 +84,7 @@ async function takeRemoteLock(
     remoteLock.dispose();
     if (!(e instanceof LockAcquireTimeoutError)) throw e;
     fail(
-      11,
+      SESSION_LEASE_HELD_EXIT,
       `${label}: PR #${canonicalPr} has an irreversible remote mutation (a push or a posted reply) in flight from another worktree, and it has not cleared yet.`,
       "",
       "Refusing to post rather than proceed alongside it — the identical",
@@ -125,7 +126,7 @@ function refuseLiveHolder(
     ? "this working tree"
     : `a DIFFERENT working tree (${held.worktree === "" ? held.actor : held.worktree})`;
   return fail(
-    11,
+    SESSION_LEASE_HELD_EXIT,
     `${label}: PR #${pr} is being driven from ${where} by another live holder (${leaseHolderLabel(held)}).`,
     `It took the lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
     "",
@@ -176,7 +177,7 @@ export async function assertTreeMutationAllowed(
     ) {
       if (held.holder === "worktree") {
         fail(
-          11,
+          SESSION_LEASE_HELD_EXIT,
           `${label}: this working tree already has a sessionless resolver active on PR #${held.pr}.`,
           `It took the tree's presence record at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
           "",
@@ -191,7 +192,7 @@ export async function assertTreeMutationAllowed(
         );
       }
       fail(
-        11,
+        SESSION_LEASE_HELD_EXIT,
         `${label}: this working tree is being driven from a live session other than this one (pid ${held.pid} on ${held.host || "this host"}, currently PR #${held.pr}).`,
         `It took the tree lease at ${held.startedAt} and last mutated drive state ${ageLabel(held.lastSeen)} ('${held.command}').`,
         "",

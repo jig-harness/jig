@@ -7,16 +7,12 @@ import {
   resolve,
   sep,
 } from "node:path";
-import type { FixtureScope } from "../../shared/test-fixture-registry.ts";
+import {
+  type FixtureScope,
+  withinFixtureRoot,
+} from "../../shared/test-fixture-registry.ts";
 import type { Resource } from "../types.ts";
 
-export function withinFixtureRoot(root: string, scope: FixtureScope): boolean {
-  const path = relative(root, scope.root);
-  return (
-    path === "" ||
-    (path !== ".." && !path.startsWith(`..${sep}`) && !isAbsolute(path))
-  );
-}
 function declaredRoot(
   root: string,
   repository: string,

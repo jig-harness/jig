@@ -5,11 +5,13 @@
  * Jig repository). This is the one place a release updates when a vendor
  * ships a new model under a family.
  *
- * A runtime that takes the alias itself (Claude Code resolves `sonnet` to
- * the latest Sonnet) is given the alias; one that takes only a model id
- * (Codex's `-m`) is given the model the alias names here. A family's newer
- * models are classified with it before its alias names them, so a
- * configuration may pin one to compare it with the model in use.
+ * A compatible CLI is given the model the alias names here, never the alias:
+ * a client update cannot move a route to a model nobody measured. An
+ * alias-only launcher keeps the alias. Delegation through Claude's Agent
+ * tool, which takes family aliases for open model fields, keeps the alias
+ * too. A family's newer models are classified with it before its alias
+ * points at them, so a configuration may pin one to compare it with the
+ * model in use.
  */
 
 /** M0's model tiers, cheapest first. */
@@ -34,7 +36,7 @@ export interface ModelFamily {
 }
 
 export interface RuntimeFamilies {
-  /** Whether the runtime takes the alias as its model; else the family's model id. */
+  /** Whether delegation to this runtime passes the family alias rather than its model id. */
   takesAlias: boolean;
   families: readonly ModelFamily[];
 }
@@ -119,12 +121,40 @@ export function familyOfModel(
 }
 
 /**
- * The model `runtime` is given for `alias`: the alias itself where the
- * runtime takes aliases or has no list, else the model the alias names
- * today; a name outside the list passes as written.
+ * The model `runtime` is given for `family` or `model`: the model id the
+ * family names when `modelIds` says the client takes one, the family alias
+ * where delegation keeps it, and a name outside the list as written. Codex
+ * always receives its model id.
  */
-export function runtimeModel(runtime: string, alias: string): string {
+export function runtimeModel(
+  runtime: string,
+  alias: string,
+  modelIds = true,
+): string {
   const known = familiesOf(runtime);
-  if (known === undefined || known.takesAlias) return alias;
+  if (known === undefined) return alias;
+  if (known.takesAlias && !modelIds) return alias;
   return familyOf(runtime, alias)?.model ?? alias;
+}
+
+/** The model spelling an Agent-tool or subagent delegation is given: Claude's family alias, Codex's model id. */
+export function delegationModel(runtime: string, alias: string): string {
+  return runtimeModel(runtime, alias, false);
+}
+
+/** Resolve catalog aliases for comparison. An ID is opaque, including any snapshot date. */
+function modelIdentity(runtime: string, name: string): string {
+  const hasExtendedWindow = runtime === "claude-code" && name.endsWith("[1m]");
+  const base = hasExtendedWindow ? name.slice(0, -"[1m]".length) : name;
+  const family = familyOf(runtime, base);
+  if (family === undefined) return name;
+  return hasExtendedWindow ? `${family.model}[1m]` : family.model;
+}
+
+/**
+ * Whether two names denote the same model in Jig's family catalog.
+ * This is a catalog comparison. A client or provider may map its own aliases.
+ */
+export function sameModel(runtime: string, a: string, b: string): boolean {
+  return modelIdentity(runtime, a) === modelIdentity(runtime, b);
 }

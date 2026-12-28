@@ -26,6 +26,7 @@ import { failFinalCiRead } from "./driver/failure-kind.ts";
 import type { ListingCutShort } from "./paged-read.ts";
 import type { CiHoldState } from "./state/schema.ts";
 import { attributeStatuses, commitStatusesFor } from "./status/evidence.ts";
+import { skipPreservedOptions } from "./skip-evidence.ts";
 import {
   rerunAwaitsResult,
   withoutRerunning,
@@ -63,12 +64,13 @@ function proofStop(
 }
 
 async function incompleteRequiredChecks(
+  pr: string,
   head: string,
   completed: (requireSuccess: boolean) => boolean,
   classifyPending: boolean,
 ): Promise<Extract<ProofRead, { ok: false }>> {
   if (!classifyPending) return { ok: false };
-  const evidence = await requiredCiAggregateIsGreen(head);
+  const evidence = await requiredCiAggregateIsGreen(head, pr);
   return evidence.ok ? { ok: false, pending: !completed(false) } : evidence;
 }
 
@@ -98,6 +100,7 @@ async function incompleteRequiredChecks(
 /** Re-read all CI evidence for both the initial proof and final verification. */
 async function finalCiProofGreen(
   policy: CiPolicy,
+  pr: string,
   head: string,
   persisted: Extract<CiHoldState, { phase: "released" }> | null,
   { requireSuccess, classifyPending }: FinalProofOptions,
@@ -117,8 +120,12 @@ async function finalCiProofGreen(
     head,
     allRuns,
   );
+  const supersededOpts = await skipPreservedOptions(allRuns, workflowRuns, {
+    pr,
+    head,
+  });
   // A run being re-run has its failed jobs replaced: they witness nothing.
-  const settled = withoutSuperseded(allRuns, workflowRuns);
+  const settled = withoutSuperseded(allRuns, workflowRuns, supersededOpts);
   // A newer skip looked at nothing, so it cannot stand in for the rerun that
   // is still outstanding.
   if (rerunAwaitsResult(settled, workflowRuns))
@@ -173,8 +180,8 @@ async function finalCiProofGreen(
       { apps, statuses },
     );
   if (!complete(requireSuccess))
-    return incompleteRequiredChecks(head, complete, classifyPending);
-  const overall = await overallCiProof(policy, head, requireSuccess);
+    return incompleteRequiredChecks(pr, head, complete, classifyPending);
+  const overall = await overallCiProof(policy, pr, head, requireSuccess);
   if (!overall.ok) return overall;
   return {
     ok: true,
@@ -185,11 +192,12 @@ async function finalCiProofGreen(
 /** The overall verdict: strict success where asked, and CI registered where no check is named. */
 async function overallCiProof(
   policy: CiPolicy,
+  pr: string,
   head: string,
   requireSuccess: boolean,
 ): Promise<ProofRead> {
   if (requireSuccess) {
-    const aggregate = await requiredCiAggregateIsGreen(head);
+    const aggregate = await requiredCiAggregateIsGreen(head, pr);
     if (!aggregate.ok) return aggregate;
   }
   // Branch protection names no check: the overall verdict decides, and it
@@ -232,7 +240,7 @@ async function stillCurrentForFinalReady(
   { ok: true; startedAt: string | null } | Extract<ProofRead, { ok: false }>
 > {
   if (options.requireSuccess) {
-    const proof = await finalCiProofGreen(policy, head, persisted, options);
+    const proof = await finalCiProofGreen(policy, pr, head, persisted, options);
     if (!proof.ok) return proof;
     const finalLive = await finalReadySnapshot(policy, pr, head, expectation);
     return finalLive === null
@@ -289,7 +297,7 @@ async function verifyFinalHead(
   expectation: Parameters<typeof stillCurrentForFinalReady>[4],
   options: FinalProofOptions,
 ): Promise<number> {
-  const proof = await finalCiProofGreen(policy, head, persisted, options);
+  const proof = await finalCiProofGreen(policy, pr, head, persisted, options);
   if (!proof.ok) return proofStop(proof, options.classifyPending);
   const current = await stillCurrentForFinalReady(
     policy,

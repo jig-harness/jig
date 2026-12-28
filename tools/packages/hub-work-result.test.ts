@@ -10,6 +10,7 @@ import {
   bearer,
   browser,
   frame,
+  holdNamed,
   issue,
   refused,
   signIn,
@@ -89,11 +90,12 @@ test("a viewer who may operate the repository stops, holds and releases its work
     );
   const { payload } = await tokens(hub, alice, "issue", issue("reader"));
   expect(
-    await send("stop", { scope: "attempt" }, bearer(payload.token)),
+    await send("stop", { scope: "attempt", attempt: 1 }, bearer(payload.token)),
   ).toEqual(refused(403, "outside-scope"));
   expect(
     await send("stop", {
       scope: "attempt",
+      attempt: 1,
       workId: "issue:github.com:999:7",
     }),
   ).toEqual(refused(404, "not-found"));
@@ -114,13 +116,14 @@ test("a viewer who may operate the repository stops, holds and releases its work
     issue("operator", { capabilities: ["work.read", "work.operate"] }),
   );
   const cli = bearer(operator.payload.token);
-  const stopped = await send("stop", { scope: "attempt" }, cli);
+  const stopped = await send("stop", { scope: "attempt", attempt: 1 }, cli);
   expect(stopped).toMatchObject({
     status: 200,
     payload: { state: "recorded", grantRevision: 1 },
   });
   expect(
-    (await send("stop", { scope: "attempt" }, signedIn, "auth")).payload,
+    (await send("stop", { scope: "attempt", attempt: 1 }, signedIn, "auth"))
+      .payload,
   ).toMatchObject({
     requestId: (stopped.payload as unknown as { requestId: string }).requestId,
   });
@@ -129,9 +132,13 @@ test("a viewer who may operate the repository stops, holds and releases its work
   expect((await report({ outcome: "aborted" })).payload).toMatchObject({
     attemptClosed: true,
   });
-  expect(await send("release", { expectedEvidenceRevision: 1 })).toMatchObject({
-    status: 200,
-  });
+  const { requestId } = stopped.payload as unknown as { requestId: string };
+  expect(
+    await send("release", {
+      expectedEvidenceRevision: 1,
+      holdId: holdNamed(requestId),
+    }),
+  ).toMatchObject({ status: 200 });
   expect(inForce()).toEqual([{ action: "release" }]);
   expect(await send("hold", { expectedEvidenceRevision: 1 })).toMatchObject({
     status: 200,

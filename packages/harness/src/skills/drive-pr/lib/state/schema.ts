@@ -53,6 +53,7 @@ import type { CiAction } from "./ci-actions.ts";
 import type { ArbiterRuling } from "./rulings.ts";
 import type { RoundRecord } from "./round-records.ts";
 import type { RecordedLadderVerdict } from "./ladder-verdict-model.ts";
+import type { SummaryAnswerHistory } from "./summary-answer-model.ts";
 import { hasUsableOptionalFields } from "./optional-fields.ts";
 import { isoOf, parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { isUsableRoundPaths, type RoundPaths } from "./round-paths.ts";
@@ -403,6 +404,8 @@ export interface DriveState extends CircuitBreakerState {
   roundRecordsLost?: number;
   /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
   drivenBranch?: DrivenBranch | null;
+  /** The `jig run` whose drive began at the commit it was admitted at (`lib/admitted-head.ts`); absent for none. */
+  admittedLaunch?: string;
   /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */
   takeovers?: TakeoverRecord[];
   /** The drive ledger's generation this state was last written or seeded at (`ledger.ts`). */
@@ -424,8 +427,13 @@ export interface DriveState extends CircuitBreakerState {
   /** The review arbiter's ruling per thread (`rulings.ts`). */
   rulings?: ArbiterRuling[];
   ladderVerdicts?: RecordedLadderVerdict[];
+  /** Per-fingerprint history of fix-dependent summary-finding answers (`summary-answer-model.ts`); absent until recorded. */
+  summaryAnswers?: SummaryAnswerHistory;
+  summaryAnswersLost?: boolean; // summaryAnswers evicted or cut: absence proves nothing
   resolvedParks?: import("./resolution-receipt.ts").ResolutionReceipt[];
   resolvedParksLost?: boolean; // receipts evicted or cut: absence proves nothing
+  /** Latest recurrence whose anchors were dropped to fit the ledger. */
+  cutEscalationRound?: number;
   churnEvidenceLost?: boolean; // unacknowledged roundPaths cut: brake fails closed
   [extra: string]: unknown;
 }

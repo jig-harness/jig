@@ -374,6 +374,23 @@ function workDispatch(ctx: Context): Observation {
   });
 }
 
+function workAnswer(ctx: Context): Observation {
+  if (!publicationViewer(ctx)) return ctx.refuse(403, "outside-scope");
+  const work = ctx.row("work", ctx.p.workId);
+  if (!ctx.scoped(ctx.viewer.operate, work.repo))
+    return ctx.refuse(404, "not-found");
+  const current =
+    work.occurrenceId === ctx.p.expectedOccurrenceId &&
+    work.questionDigest === ctx.p.questionDigest;
+  if (!current && !ctx.faults.has("transaction"))
+    return ctx.refuse(409, "stale-revision");
+  return recorded(ctx, {
+    requestId: `answer-${String(ctx.p.idempotencyKey)}`,
+    requestRevision: 1,
+    recordedAtMs: ctx.now,
+  });
+}
+
 function workList(ctx: Context): Observation {
   const hostIds = record(ctx.p.filter).hostIds;
   const selected = (row: Row) =>
@@ -501,6 +518,7 @@ const routes: Record<string, Decision> = {
   "POST /feed/work/publication/decide": publicationDecide,
   "POST /feed/work/publication/show": publicationShow,
   "POST /feed/work/dispatch": workDispatch,
+  "POST /feed/work/answer": workAnswer,
 };
 
 export function cutoverHandlers(

@@ -4,7 +4,9 @@ The hosted Hub answers calls on four listeners (webhooks, host, feed and
 auth). This folder maps the protocol's signatures to their listeners and
 evidence. The test-only route skeleton exercises their placement using
 recorded messages. Its fixtures cannot answer in production, so a pass here
-is no evidence for the handlers the server runs.
+is no evidence for the handlers the server runs. The
+[installed Hub's own check](../../tools/packages/hub-shipped-routes.test.ts)
+compares the routes, tools and handlers that ship with the same registry.
 
 The branch serves host enrollment and identity, viewer sessions and tokens,
 signed source webhooks and private intake, the offer feed and work claims,
@@ -138,11 +140,17 @@ rest:
 - **Followed:** `import … from`, `export … from` and `import(…)` with a
   literal path that is relative, or a workspace package's entry whose
   `exports` names one plain file. Built-in and installed packages end the
-  walk. Generated files are followed when the build has written them; the gate
+  walk. `new Worker(new URL("./file.ts", import.meta.url))` with a literal
+  relative path is followed like an import; its options may be `workerData`
+  and `transferList` only, and `node:worker_threads` may be imported for it by
+  the few names the check lists. A file that starts a worker may name `URL`
+  only to construct it or as a type, and `import.meta` only as the
+  `import.meta.url` handed to a constructor, so neither can mean another file.
+  Generated files are followed when the build has written them; the gate
   prepares the protocol bindings first.
 - **Refused:** a computed path; `require` and `createRequire`, whatever they
-  are read from; `new Worker(…)`; importing `bun:test`, `node:module`,
-  `node:vm` or `node:worker_threads`; a `#name` subpath, path alias,
+  are read from; any other use of `Worker`; importing `bun:test`,
+  `node:module` or `node:vm`, or anything else from `node:worker_threads`; a `#name` subpath, path alias,
   conditional or wildcard export, URL, absolute path or HTML page; and a
   file that is missing, is a link or does not parse.
 - **Refused wherever it stands:** a string in shipped code, or text in a

@@ -30,7 +30,9 @@ added since, and it does not repeat a recommendation the team declined.
    pool issue-type scope (one estimate request each, which the transport may resend after a transient failure, given a few seconds before the
    counts are reported unchecked), declared values the repository contradicts (`stacking: none` with
    stacked pull requests open), tracker labels its label taxonomy does not
-   define, a comment-only scheduled sweep missing `--position <file>` (so
+   define (including the issue labels `do_item.agents.labels` routes to
+   agents), `agent:` labels of the taxonomy left unrouted where others are
+   routed, a comment-only scheduled sweep missing `--position <file>` (so
    issues past the read cap are never reached), and settings its shape suggests. It also reports what a run
    would trip over: a checkout behind its integration branch, a leftover
    `groundwork` configuration, `.context/` not ignored, a tracker command
@@ -111,9 +113,12 @@ before launching a session that sends repository text to a model provider.
 That gate belongs to [M1 — Gates & enforcement ladder](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
 Configuration fit checks the list's format through the dispatch configuration parser.
 No maturity criterion scores the list because its presence depends on the accounts
-the repository chooses to use. Omitting it or setting it to `null` admits only
-Claude and OpenAI subscription accounts. Provider accounts require the list to
-name their provider, and an empty list refuses every account.
+the repository chooses to use. Under the local dispatcher, omitting it or
+setting it to `null` admits only Claude and OpenAI subscription accounts, and
+provider accounts require the list to name their provider. Under a
+[hosted Hub](https://github.com/jig-harness/jig/blob/main/packages/hub/README.md#several-agents-at-once),
+omitting it or setting it to `null` restricts no provider. An empty list
+refuses every account under both.
 
 ## Run it
 

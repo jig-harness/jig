@@ -1,0 +1,40 @@
+---
+// The pages that were folded into others keep their addresses: each forwards
+// to where its subject is now, its anchors with it. Without scripts, and in
+// the Markdown copy, the page says where that is.
+import type { GetStaticPaths } from "astro";
+import { MOVED_PAGES, type MovedPage } from "../../lib/factory-anchors.ts";
+
+export const getStaticPaths = (() =>
+  Object.entries(MOVED_PAGES).map(([moved, page]) => ({ params: { moved }, props: { ...page } }))) satisfies GetStaticPaths;
+
+type Props = MovedPage;
+const { title, to, name, anchors } = Astro.props;
+const places = [...new Set(Object.values(anchors))].filter((a) => a !== to);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>{title} · Jig Harness</title>
+    <link rel="canonical" href={to} />
+    <script is:inline define:vars={{ to, anchors }}>
+      let id = "";
+      try {
+        id = decodeURIComponent(location.hash.slice(1));
+      } catch {}
+      location.replace(Object.hasOwn(anchors, id) ? anchors[id] : to);
+    </script>
+    <noscript><meta http-equiv="refresh" content={`0; url=${to}`} /></noscript>
+  </head>
+  <body>
+    <main>
+      <h1>{title}</h1>
+      <p>This page is now <a href={to}>{name}</a>.</p>
+      {places.length > 0 && <ul>{places.map((p) => <li><a href={p}>{p}</a></li>)}</ul>}
+    </main>
+  </body>
+</html>

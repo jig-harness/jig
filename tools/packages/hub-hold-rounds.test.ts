@@ -5,8 +5,8 @@ import { strict as assert } from "node:assert";
 import { readFileSync } from "node:fs";
 import { expect, test } from "bun:test";
 import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
-import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { list } from "./hub-read-fixture.ts";
+import { FORGE, REPO_ID, REPO_PARTITION } from "./hub-intake-fixture.ts";
+import { list, PULL } from "./hub-read-fixture.ts";
 import {
   type makeGh,
   type makeRepo,
@@ -237,7 +237,7 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
         repository_url: `https://api.github.com/repos/${REPO}`,
         labels: [],
       },
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },
@@ -252,7 +252,7 @@ test("a follow-up still runs when only the merged pull request carries jig:hold"
   expect(world.finished()).toBe(1);
 });
 
-test("a follow-up refuses a held issue when webhook was lost, spends no try, cools down, and resumes when hold ends", async () => {
+test("a follow-up refuses a held issue when webhook was lost, spends no try, cools down, reaches a person at the third, and resumes when hold ends", async () => {
   await using world = await openPullWorld();
   await world.readIssueOnHub([]);
   await world.readPull({
@@ -279,10 +279,11 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     labels,
   });
 
-  // Repeat 4 times (> FOLLOWUP_TRIES = 3): none spends a try.
-  for (let repeat = 0; repeat < 4; repeat += 1) {
-    if (repeat > 0)
+  for (let repeat = 0; repeat < 3; repeat += 1) {
+    if (repeat === 1)
       world.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS + 1_000);
+    // A newer Hub read of the issue without the hold lifts the cooldown early.
+    if (repeat === 2) await world.readIssueOnHub([]);
     expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([
       ROUND,
     ]);
@@ -319,7 +320,17 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
   }
 
-  // A newer Hub read of the issue without the hold lifts cooldown immediately.
+  // The Hub never saw the hold, so the third refusal in a row leaves it to a
+  // person: neither time nor another read without the hold offers it again.
+  world.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS + 1_000);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+  await world.readIssueOnHub([]);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+
+  // Once a Hub read shows the hold, its end offers the follow-up. The refusals
+  // spent no try.
+  await world.readIssueOnHub(["ops:hold"]);
+  expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([]);
   await world.readIssueOnHub([]);
   expect(world.store.followupsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
   expect(
@@ -329,7 +340,7 @@ test("a follow-up refuses a held issue when webhook was lost, spends no try, coo
     rest: {
       "pulls/7": pullRest,
       "issues/12": issueRest([]),
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },
@@ -390,7 +401,7 @@ test("a running follow-up agent can still refresh its issue if a hold label arri
           },
         ],
       },
-      "issues/12/comments?per_page=49&page=1": [],
+      "issues/12/comments?per_page=50&page=1": [],
       "issues?state=all&sort=created&direction=desc&per_page=100&since=2026-12-16T10:00:00Z":
         [],
     },
@@ -431,4 +442,189 @@ test("a pull request's own base branch policy never replaces the repository's ho
     },
   });
   expect(store.repoHoldLabels(String(REPO_ID))).toEqual(before);
+});
+
+const failingCheck = (headSha: string) => ({
+  headRef: {
+    target: {
+      oid: headSha,
+      statusCheckRollup: {
+        contexts: list([
+          {
+            __typename: "CheckRun",
+            databaseId: 12,
+            name: "gates",
+            isRequired: true,
+            startedAt: "2026-12-16T11:00:00Z",
+            status: "COMPLETED",
+            conclusion: "FAILURE",
+            checkSuite: { app: { slug: "github-actions" } },
+          },
+        ]),
+      },
+    },
+  },
+});
+
+const unheldCiGh = (gh: ReturnType<typeof makeGh>) =>
+  gh.set({
+    rest: {
+      "pulls/7": { state: "open", labels: [] },
+      "actions/jobs/12/logs": "failed test",
+    },
+  });
+
+async function retireVerdict(
+  world: Awaited<ReturnType<typeof openPullWorld>>,
+  seq: number,
+) {
+  world.scratch.advance(1_000);
+  expect(
+    await world.store.recordWebhookDelivery({
+      partition: REPO_PARTITION,
+      target: PULL.target,
+      authenticatedIdentity: `webhook-retire-${seq}`,
+      bodyDigest: `sha256:${"d".repeat(64)}`,
+      receivedAtMs: world.scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+async function runCiRound(world: Awaited<ReturnType<typeof openPullWorld>>) {
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+  expect(
+    await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+  ).toMatchObject({ ok: true });
+  unheldCiGh(world.gh);
+  const taken = await world.attempts.take(await world.nextOffer());
+  assert(
+    typeof taken === "object" && "ended" in taken,
+    `expected Taken, got ${JSON.stringify(taken)}`,
+  );
+  await taken.ended;
+  expect(world.launches()).toBe(1);
+  expect(world.finished()).toBe(1);
+  expect(world.store.workItem(ROUND, [String(REPO_ID)])?.attempt?.number).toBe(
+    1,
+  );
+}
+
+test("a hold label with a non-current recorded verdict gets no round offer, and taking it off lets the round run with no try lost", async () => {
+  await using world = await openPullWorld();
+  for (const [index, label] of ["jig:hold", "ops:hold"].entries()) {
+    await world.readPull({
+      ...failingCheck(world.repo.headSha),
+      labels: list([{ name: label }]),
+    });
+    expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+    await retireVerdict(world, index + 1);
+    expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+    expect(
+      await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+    ).toMatchObject({ ok: false, code: "stale-evidence" });
+  }
+
+  // Removing the hold label lets the round start at attempt 1 (no try lost).
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([]),
+  });
+  await runCiRound(world);
+});
+
+test("a hold label set after a round offer refuses the claim even when the recorded verdict is not current, and taking it off lets the round run", async () => {
+  await using world = await openPullWorld();
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([]),
+  });
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+  expect(
+    await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+  ).toMatchObject({ ok: true });
+  const offer = await world.nextOffer();
+
+  // Hold label lands after the offer was made, and a webhook retires the verdict.
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([{ name: "jig:hold" }]),
+  });
+  await retireVerdict(world, 1);
+
+  const host = world.hostTerm();
+  const nowMs = world.scratch.clock.now();
+  expect(
+    await world.store.claimWork({
+      hostId: host.hostId,
+      boot: host.boot,
+      grantRevision: host.grantRevision,
+      workId: ROUND,
+      offerId: offer.offerId,
+      expectedEvidenceRevision: offer.evidenceRevision,
+      evaluationGeneration: offer.evaluationGeneration,
+      authorityGeneration: 1,
+      id: "claim-held-after-offer",
+      leaseId: "1".repeat(32),
+      nowMs,
+      expiresAtMs: nowMs + 600_000,
+    }),
+  ).toMatchObject({ ok: false, code: "stale-evidence" });
+  expect(world.launches()).toBe(0);
+
+  // Hold removed after the earlier offer expired -> round comes and launches at attempt 1 (no try lost).
+  world.scratch.advance(60_000);
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([]),
+  });
+  await runCiRound(world);
+});
+
+test("a repository whose hold labels are unknown stays held for repair rounds until valid hold labels are read", async () => {
+  await using world = await openPullWorld();
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([]),
+  });
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    null,
+    world.scratch.clock.now(),
+  );
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+  expect(
+    await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+  ).toMatchObject({ ok: false, code: "stale-evidence" });
+
+  await world.store.recordRepoHoldLabels(
+    String(REPO_ID),
+    ["jig:hold", "ops:hold", "checks:held"],
+    world.scratch.clock.now() + 1_000,
+  );
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([ROUND]);
+
+  // Invalid base-branch policy on the pull request itself also offers no round.
+  await world.readPull({
+    ...failingCheck(world.repo.headSha),
+    labels: list([]),
+    baseRef: {
+      target: {
+        oid: world.repo.baseSha,
+        file: {
+          object: {
+            __typename: "Blob",
+            oid: "f".repeat(40),
+            text: "dispatch:\n  labels:\n    enabled: 'yes'\n",
+            isTruncated: false,
+          },
+        },
+      },
+    },
+  });
+  expect(world.store.roundsToOffer(FORGE, String(REPO_ID))).toEqual([]);
+  expect(
+    await world.store.offerRound({ workId: ROUND, ...world.hostTerm() }),
+  ).toMatchObject({ ok: false, code: "stale-evidence" });
 });

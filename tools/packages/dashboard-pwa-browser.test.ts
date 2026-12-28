@@ -1,19 +1,34 @@
 // Scope: real Chromium verification of Relay's installable PWA shell,
 // safe-area layout at 390 px portrait and landscape, cache-safe service
-// worker, offline fallback and server kill switch through Hub and front.
+// worker and offline fallback through Hub and front.
 import { expect, test } from "bun:test";
-import { strict as assert } from "node:assert";
-import { createServer, request as httpRequest } from "node:http";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserWindow, HTMLElement } from "happy-dom";
-import { chromium } from "playwright-core";
+import { chromium, type Page } from "playwright-core";
 import { skipsOnWindows } from "../../lib/test-helpers/windows-skip.ts";
-import { createFront } from "../../packages/front/src/front.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
 import { buildPackage } from "./build-package.ts";
-import { enrollmentScratch, FRONT_SECRET } from "./hub-enrollment-fixture.ts";
+import {
+  browserLaunchOptions,
+  type BrowserNavigator,
+  openRelayStack,
+  openServeProxy,
+} from "./dashboard-pwa-fixture.ts";
+import {
+  storedViewExists,
+  storedWorkChoices,
+  untilStored,
+} from "./dashboard-pwa-stored.ts";
+import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { openWork } from "./hub-work-fixture.ts";
+import { terms } from "./hub-viewer-requests.ts";
+import {
+  FORGE,
+  ISSUE,
+  keepIssue,
+  storeRunningAttempts,
+} from "./hub-work-fixture.ts";
 
 // Callbacks passed to `page.evaluate` run in Chromium, not Bun.
 declare const document: BrowserWindow["document"];
@@ -21,94 +36,28 @@ declare const window: BrowserWindow;
 declare const getComputedStyle: BrowserWindow["getComputedStyle"];
 declare const caches: {
   keys(): Promise<string[]>;
-  open(name: string): Promise<{ keys(): Promise<readonly { url: string }[]> }>;
+  open(name: string): Promise<{
+    keys(): Promise<readonly { url: string }[]>;
+    match(url: string): Promise<{ text(): Promise<string> } | undefined>;
+  }>;
 };
-interface BrowserNavigator {
-  readonly serviceWorker: {
-    readonly ready: Promise<{
-      readonly active: {
-        readonly scriptURL: string;
-        readonly state: string;
-      } | null;
-    }>;
-    getRegistrations(): Promise<readonly unknown[]>;
-  };
-}
 
 const ROOT = join(import.meta.dirname, "../..");
-
-async function openServeProxy(
-  assetsSocket: () => string,
-  feedSocket: () => string,
-) {
-  const server = createServer((incoming, reply) => {
-    const headers: Record<string, string> = {};
-    for (let i = 0; i < incoming.rawHeaders.length; i += 2) {
-      const k = incoming.rawHeaders[i]?.toLowerCase() ?? "";
-      const v = incoming.rawHeaders[i + 1] ?? "";
-      if (k && k !== "host" && k !== "connection") headers[k] = v;
-    }
-    headers["x-forwarded-host"] = incoming.headers.host ?? "";
-    headers["tailscale-user-login"] = "alice@example.com";
-    const path = incoming.url ?? "/";
-    const out = httpRequest(
-      {
-        socketPath: path.startsWith("/feed/") ? feedSocket() : assetsSocket(),
-        path,
-        method: incoming.method ?? "GET",
-        headers,
-      },
-      (res) => {
-        reply.writeHead(res.statusCode ?? 502, res.headers);
-        res.pipe(reply);
-      },
-    );
-    out.on("error", () => {
-      if (!reply.headersSent) {
-        reply.writeHead(502, { "content-type": "text/plain; charset=utf-8" });
-        reply.end("The Hub does not answer.\n");
-      }
-    });
-    incoming.pipe(out);
-  });
-  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const addr = server.address();
-  assert(addr && typeof addr !== "string");
-  return {
-    origin: `http://127.0.0.1:${addr.port}`,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
-}
-
-async function openFrontSocket(
-  socketPath: string,
-  hubUrl: string,
-  origin: string,
-) {
-  const server = createFront({
-    hubUrl,
-    dashboardOrigin: origin,
-    secret: FRONT_SECRET,
-  });
-  await new Promise<void>((resolve) => server.listen(socketPath, resolve));
-  return {
-    socketPath,
-    close() {
-      server.closeAllConnections();
-      server.close();
-    },
-  };
+async function phonePictures(page: Page) {
+  const dir = process.env.JIG_PWA_SCREENSHOTS;
+  if (!dir) return;
+  mkdirSync(dir, { recursive: true });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await page.screenshot({ path: join(dir, `saved-${colorScheme}.png`) });
+  }
 }
 
 test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
-  "Chromium installs Relay, respects safe areas at 390 px, serves offline fallback, and obeys server worker kill switch",
+  "Chromium installs Relay, respects safe areas at 390 px, and serves offline fallback",
   async () => {
     await prepareProtocol();
     using scratch = enrollmentScratch({ realTime: true });
-    using scratch2 = enrollmentScratch({ realTime: true });
     const relayDir = join(scratch.directory, "relay");
     const { digest } = await buildPackage(ROOT, "packages/app", relayDir);
     const relay = loadRelay(relayDir, digest);
@@ -118,31 +67,35 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
     const proxy = await openServeProxy(
       () => assetsSocket,
       () => feedSocket,
+      () => true,
     );
-    let hub = await openWork(scratch, {
-      relay,
-      dashboardOrigin: proxy.origin,
+    const stack = await openRelayStack(scratch, proxy.origin, relay);
+    assetsSocket = stack.assets.socketPath;
+    feedSocket = stack.feed.socketPath;
+    await stack.hub.admin.allowViewer({
+      ...terms,
+      workIdentities: [{ source: FORGE, id: "person-1" }],
     });
-    assert(hub.listeners.auth);
-    let assetsFront = await openFrontSocket(
-      join(scratch.directory, "assets-1.sock"),
-      hub.listeners.auth.origin,
-      proxy.origin,
-    );
-    let feedFront = await openFrontSocket(
-      join(scratch.directory, "feed-1.sock"),
-      hub.listeners.feed.origin,
-      proxy.origin,
-    );
-    assetsSocket = assetsFront.socketPath;
-    feedSocket = feedFront.socketPath;
+    const now = scratch.clock.now();
+    await keepIssue(stack.hub, ISSUE, now, {
+      title: "Fix the widget",
+      assignee: "person-1",
+      workflowState: "in-progress",
+    });
+    await keepIssue(stack.hub, `issue:${FORGE}:1001:99`, now + 1, {
+      title: "Teammate newest task",
+      assignee: "other",
+      workflowState: "in-progress",
+    });
+    storeRunningAttempts(stack.hub, [ISSUE, `issue:${FORGE}:1001:99`], now);
 
     const context = await chromium.launchPersistentContext(
       join(scratch.directory, "chrome-profile"),
       {
-        channel: "chrome",
+        ...browserLaunchOptions(),
         headless: true,
         viewport: { width: 390, height: 844 },
+        timezoneId: "UTC",
         isMobile: true,
         hasTouch: true,
       },
@@ -176,27 +129,64 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
       const sw = await page.evaluate(async () => {
         const reg = await (navigator as unknown as BrowserNavigator)
           .serviceWorker.ready;
+        const worker = reg.active;
+        // Per the Service Workers spec, `ready` resolves as soon as `active` is
+        // set in state "activating", before `activate`'s waitUntil() finishes.
+        // The wait ends after 10 s, and a worker still activating then fails
+        // the state check below.
+        if (worker && worker.state === "activating") {
+          await new Promise<void>((resolve) => {
+            const done = () => {
+              clearTimeout(end);
+              worker.removeEventListener("statechange", onChange);
+              resolve();
+            };
+            const onChange = () => {
+              if (worker.state !== "activating") done();
+            };
+            const end = setTimeout(done, 10_000);
+            worker.addEventListener("statechange", onChange);
+            onChange();
+          });
+        }
         const names = await caches.keys();
         const cached: string[] = [];
+        let personal = false;
         for (const name of names) {
           const bucket = await caches.open(name);
-          for (const req of await bucket.keys())
-            cached.push(new URL(req.url).pathname);
+          for (const req of await bucket.keys()) {
+            const body = await (await bucket.match(req.url))?.text();
+            personal ||= /Fix the widget|alice@example\.com/.test(body ?? "");
+            cached.push(
+              new URL(req.url).pathname.replace(
+                /^\/relay-build\/jig-relay-[a-f0-9]{24}/,
+                "",
+              ),
+            );
+          }
         }
         return {
-          script: reg.active?.scriptURL,
-          state: reg.active?.state,
+          script: worker?.scriptURL,
+          state: worker?.state,
           cached: cached.sort(),
+          personal,
         };
       });
       expect(sw.script).toBe(`${proxy.origin}/sw.js`);
       expect(sw.state).toBe("activated");
+      expect(sw.personal).toBe(false);
       expect(sw.cached).toEqual([
         "/apple-touch-icon.png",
         "/favicon.svg",
         "/icon-192.png",
         "/icon-512.png",
         "/icon-maskable-512.png",
+        "/license.third-party.txt",
+        "/manifest.webmanifest",
+        "/manrope.ttf",
+        "/relay.html",
+        "/relay.js",
+        "/styles.css",
       ]);
 
       const portrait = await page.evaluate(() => {
@@ -225,7 +215,7 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         ["Merge", "Ready to merge"],
         ["Inbox", "Inbox"],
         ["Queue", "Queue"],
-        ["Health", "Factory health"],
+        ["Health", "Health"],
       ] as const) {
         await page
           .locator(".relay-nav")
@@ -274,72 +264,106 @@ test.skipIf(skipsOnWindows("file-system", "front uses a Unix socket"))(
         expect(landscape.bottom).toBeLessThanOrEqual(390 - 20);
       }
 
-      // Offline fallback when Hub stops behind the front.
-      await hub[Symbol.asyncDispose]();
-      const offline = await page.goto(`${proxy.origin}/`, {
+      // Reopen the last confirmed view with no network at all.
+      await untilStored(page, storedViewExists);
+      await page.goto(`${proxy.origin}/#work`);
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
+      const whose = page.getByRole("combobox", { name: "Whose work" });
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: "Being worked on 1" }).waitFor();
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      await untilStored(page, storedWorkChoices);
+      await page.goto("about:blank");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await context.setOffline(true);
+      // Chromium may still call itself online here, as it does on an interface
+      // that is up with nothing behind it. The page has to find out by asking.
+      const connectionWakes = Bun.sleep(4_000);
+      const saved = await page.goto(`${proxy.origin}/`, {
         waitUntil: "domcontentloaded",
       });
-      expect(offline?.status()).toBe(503);
+      expect(saved?.status()).toBe(200);
       await page
-        .getByRole("heading", { name: "Can't reach Jig" })
+        .getByText("Fix the widget", { exact: true })
         .waitFor({ timeout: 5_000 });
+      expect(
+        await page.getByText("Teammate newest task", { exact: true }).count(),
+      ).toBe(0);
+      await page.getByText(/Work saved .+ ago/).waitFor();
+      await whose.selectOption("Everyone");
+      await page.getByText("Teammate newest task", { exact: true }).waitFor();
+      await whose.selectOption("Mine");
+      await page.getByRole("radio", { name: /^Queue/ }).focus();
+      await page.keyboard.press("Space");
+      await page
+        .getByText("This Work choice can’t be shown offline.")
+        .waitFor();
+      await page.getByRole("radio", { name: /^Being worked on/ }).focus();
+      await page.keyboard.press("Space");
+      await page.getByText("Fix the widget", { exact: true }).waitFor();
+      await page.getByText(/as of \d\d:\d\d/).waitFor();
+      await page.getByText(/Can’t reach Jig/).waitFor();
+      expect(
+        await page
+          .getByRole("button", { name: /^(merge|dispatch|approve)$/i })
+          .count(),
+      ).toBe(0);
+      await phonePictures(page);
+      expect(saved?.headers()["content-security-policy"]).toContain(
+        "frame-ancestors 'none'",
+      );
+      expect(
+        await page.evaluate(() => {
+          const script = document.createElement("script");
+          script.textContent = "document.body.dataset.inlineRan = 'yes'";
+          document.head.append(script);
+          document.body.setAttribute("data-offline-start", "yes");
+          return document.body.getAttribute("data-inline-ran");
+        }),
+      ).toBeNull();
+      await connectionWakes;
+      await context.setOffline(false);
+      await page.getByText("Live", { exact: true }).waitFor();
+      expect(
+        await page.locator("body").getAttribute("data-offline-start"),
+      ).toBe("yes");
 
-      // Server kill-switch: new Hub with serviceWorker: false unregisters and clears caches.
-      assetsFront.close();
-      feedFront.close();
-      hub = await openWork(scratch2, {
-        relay,
-        dashboardOrigin: proxy.origin,
-        serviceWorker: false,
+      const tokenPage = await context.newPage();
+      const tokenReply = await tokenPage.goto(
+        `${proxy.origin}/?token=browser-test`,
+      );
+      expect(tokenReply?.fromServiceWorker()).toBe(false);
+      await tokenPage.close();
+
+      await page.getByRole("button", { name: /Profile for alice/ }).click();
+      await page.getByRole("button", { name: "Sign out", exact: true }).click();
+      await page
+        .getByText(/sign out at your organization’s access gateway/)
+        .waitFor();
+      await page.goto("about:blank");
+      await context.setOffline(true);
+      const signedOut = await page.goto(`${proxy.origin}/`, {
+        waitUntil: "domcontentloaded",
       });
-      assert(hub.listeners.auth);
-      assetsFront = await openFrontSocket(
-        join(scratch2.directory, "assets-2.sock"),
-        hub.listeners.auth.origin,
-        proxy.origin,
-      );
-      feedFront = await openFrontSocket(
-        join(scratch2.directory, "feed-2.sock"),
-        hub.listeners.feed.origin,
-        proxy.origin,
-      );
-      assetsSocket = assetsFront.socketPath;
-      feedSocket = feedFront.socketPath;
-      await page.getByRole("link", { name: "Reload" }).click();
+      expect(signedOut?.fromServiceWorker()).toBe(true);
       await page
         .getByRole("heading", { name: "All work", exact: true })
-        .waitFor({ timeout: 10_000 });
-      await page
-        .getByText("Live", { exact: true })
-        .waitFor({ timeout: 10_000 });
-      let state = { regs: -1, caches: -1 };
-      for (let i = 0; i < 40; i++) {
-        state = await page.evaluate(async () => ({
-          regs: (
-            await (
-              navigator as unknown as BrowserNavigator
-            ).serviceWorker.getRegistrations()
-          ).length,
-          caches: (await caches.keys()).length,
-        }));
-        if (state.regs === 0 && state.caches === 0) break;
-        await Bun.sleep(100);
-      }
-      expect(state).toEqual({ regs: 0, caches: 0 });
-      // The old worker serves this page until it closes: an icon it fetches
-      // now must not bring the deleted cache back.
-      const after = await page.evaluate(async () => {
-        await (await fetch("/favicon.svg")).text();
-        return (await caches.keys()).length;
-      });
-      expect(after).toBe(0);
+        .waitFor();
+      expect(
+        await page.getByText("Fix the widget", { exact: true }).count(),
+      ).toBe(0);
+      expect(await page.evaluate(storedViewExists)).toBe(false);
+      await context.setOffline(false);
     } finally {
       await context.close();
-      assetsFront.close();
-      feedFront.close();
-      await hub[Symbol.asyncDispose]();
+      stack.close();
+      await stack.stopHub();
       proxy.close();
     }
   },
-  60_000,
+  90_000,
 );

@@ -10,7 +10,7 @@
  * head this clone lacks, a failed batch or a malformed answer is `failed:
  * true` instead: the round is recorded without facts, said on stderr with
  * git's exit and its last error line, and with the brake on the counting
- * gate ends `INDETERMINATE` (`recordRoundPaths`, `runChurnBrake`).
+ * gate ends `INDETERMINATE` (`persistRoundPaths`, `runChurnBrake`).
  */
 import { isObjectId } from "../state/churn-facts.ts";
 import { gitIdentityEnv } from "../../../../../../../plugin/shared/git-env.ts";

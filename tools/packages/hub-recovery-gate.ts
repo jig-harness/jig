@@ -65,6 +65,7 @@ const SCENARIOS: readonly Scenario[] = [
     children: [
       suite(`${HERE}/drill.test.ts`),
       suite(`${HERE}/log-damage.test.ts`),
+      suite(`${HERE}/old-backup.test.ts`),
     ],
   },
   { name: "probe-owner", children: [suite(`${HERE}/probe-owner.test.ts`)] },

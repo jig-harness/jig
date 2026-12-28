@@ -36,6 +36,7 @@ import type { TrackerScopeProbe } from "./scope-probe.ts";
 import type { TrackerAssignmentWindow } from "./assignment-window.ts";
 import type { TrackerAttachments } from "./attachment.ts";
 import type { TrackerBlockedFields } from "./blocked-port.ts";
+import type { TrackerEpicReads } from "./epic-port.ts";
 import type { TrackerFootprints } from "./footprint-port.ts";
 import type {
   FoundComment,
@@ -193,6 +194,10 @@ export interface Issue extends FacetValues {
   identifier: string;
   title: string;
   description: string;
+  /** The tracker's answer did not carry a complete, readable description. */
+  descriptionIncomplete?: true;
+  /** The tracker's answer did not carry a complete label list. */
+  labelsIncomplete?: true;
   url: string | null;
   updatedAt?: string;
   /** When the tracker archived this issue, or null when it is still writable. */
@@ -579,6 +584,7 @@ export interface Tracker
   extends TrackerAttachments,
     TrackerAssignmentWindow,
     TrackerBlockedFields,
+    TrackerEpicReads,
     TrackerFootprints,
     TrackerScopeProbe,
     TrackerVisibility {
@@ -634,13 +640,13 @@ export interface Tracker
   reach(signal?: AbortSignal): Promise<void>;
 
   // ── Issue pickup ──
-  /** One issue with its labels and children; `null` when it does not exist. */
-  getIssue(key: string): Promise<Issue | null>;
-  /** The read-only status needed before posting a follow-up reference comment. */
+  /** One issue with its labels and children; `null` when it does not exist. An aborted `signal` ends the request in flight. */
+  getIssue(key: string, signal?: AbortSignal): Promise<Issue | null>;
+  /** The read-only status needed before posting a follow-up reference comment, and when the issue was last completed. */
   archiveStatus?(
     key: string,
     signal?: AbortSignal,
-  ): Promise<{ archivedAt: string | null } | null>;
+  ): Promise<{ archivedAt: string | null; completedAt: string | null } | null>;
   /** Complete labels, workflow state and verified size for an item linked to a delegated merge. */
   mergeItemEvidence?(
     key: string,
@@ -895,6 +901,17 @@ export interface Tracker
   ): Promise<void>;
   /** Every label an issue of this team can carry. */
   listLabels(): Promise<TrackerLabel[]>;
+  /**
+   * Problems for each given label prefix not backed by a tracker field the
+   * adapter reads as labels and does not write through labels (absent, keeping
+   * an issue facet, missing or ambiguous on the site, or of an unsupported
+   * type), keyed by prefix. Optional: an adapter without fields read as labels
+   * omits it.
+   */
+  fieldLabelProblems?(
+    prefixes: ReadonlyArray<string>,
+    signal?: AbortSignal,
+  ): Promise<ReadonlyMap<string, string>>;
   /**
    * This team's issues whose title or description contains `text`, ignoring
    * case; open ones only unless `includeClosed` is set. A tracker whose

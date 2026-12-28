@@ -51,6 +51,30 @@ Hub of an older release refuses the field with `invalid-request`. The dispatcher
 then asks without it, and asks with it again after ten minutes or after any
 other failure.
 
+A dispatcher that reads the pickup label of a follow-up says so with
+`followupPickupLabel: true`, under the same rule for an older Hub. Only then
+does the `followup` target of a GitHub issue include `clearStateLabels: true`
+and name the Hub's pickup label as `pickupLabel` if one is configured. The
+publisher leaves that label alone and the Hub refuses a close that would
+remove it. Without `clearStateLabels`, a close removes no labels. The claim
+reply omits both fields. The publisher reads them from the feed's offer.
+
+A dispatcher that carries its agents' questions says so with `questions: true`,
+under the same rule for an older Hub. Only then can an offer of an issue say
+`mayAsk: true`, and only while the host passes the isolation check of
+`OP-VIEW-19` and the work has not asked twice in a row. `answers` holds the
+questions a person answered since the last other result, each with the chosen
+option and the note. `decidedBy` and `withinOrder` say that a person decided and
+that the order stays as wide as it was. Work with an answer is offered to no
+host that does not say `questions: true`.
+
+A dispatcher that also carries the questions of follow-ups says so with
+`followupQuestions: true`, under the same rule for an older Hub. Only then can
+the offer of a `followup` target say `mayAsk: true` or hold `answers`, and an
+answered follow-up is offered to no other host. A follow-up asks at most twice
+in all, and its answers stay in later offers when a try fails. Repair rounds
+ask nothing.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -72,11 +96,12 @@ other failure.
 - **Sender → Recipient / Audience:** Enrolled Dispatcher → Hub · `host`
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · `(hostId, incarnation)` resource telemetry at `hostSampleSeq`
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch`
-- **Preconditions:** `hostSampleSeq` strictly increasing per `(hostId, incarnation)`; reports `sampledAtMs`, `availableSlots` (`0..200`), optional `totalSlots` (`0..200`), optional `hostKind` (`personal | shared`), `activeAttempts` (`0..200`), `degraded` (`boolean`), optional `accountWalls[]` (`{ provider, state, resetsAtMs }`, sanitized—never credentials or personal profiles per `ADR-0028`), and optional hub-managed config feedback fields (`appliedConfigRevision` integer `>= 0`, `rejectedConfigRevision` integer `>= 1`, `configStatus` in `"none" | "applied" | "rejected"`, and bounded hyphenated lowercase `configErrorCode`) so hosts report applied or rejected overlay revisions without a separate cutover polling loop
-- **Usable capacity:** Optional `usableSlots` (`0..200`) counts the total agents the host can run under current local limits. Optional `limitedBy` reports a code such as `paused`, `draining` or `accounts`. Capacity codes start with a lowercase ASCII letter and contain 2–64 lowercase letters, digits or single internal hyphens. The set of codes is open. The Hub subtracts running attempts from usable slots, compares this with enrolled slots less all open attempts, then subtracts claimable offers. Hosts that omit usable slots retain legacy scheduling. A Hub that refuses the added fields gets a status without them. An agent that still runs on an account at its limit counts as usable until it ends, because the Hub takes every running attempt off. A dispatcher repeats an unchanged status every 30 seconds.
-- **Account budgets:** Optional `accountBudgets` carry the public display name, provider, shared flag, window usage and reserve percentages, reset times, reading time and observed limit. Unavailable readings are null or absent. Optional `noReading` is an open code, in the form of the capacity codes, that says why an account has no reading: `no-limit-published`, `not-permitted`, `sign-in-ended`, `read-failed` or `not-read-yet`. A Hub that refuses it gets the same accounts without it, and a viewer gets it only when it asks with `X-Jig-Account-Reasons: 1`. Optional `quotaWaits` name offered work that has to wait for a reset. `quotaBlockedUntilMs` describes a host whose enabled runners are all held by account limits. Credentials and provider account identifiers stay on the host.
-- **State transition / Durable decision point:** Replaces older samples in host partition (stale `hostSampleSeq` rejected with `409 stale-revision`); returns `host.status.recorded` (`acceptedSampleSeq`, `serverTimeMs`); a change that restores room can prompt work-partition offer selection
+- **Preconditions:** `hostSampleSeq` strictly increasing per `(hostId, incarnation)`; reports `sampledAtMs`, `availableSlots` (`0..200`), optional `stageSlots` (`{ pickup?, repair?, followup?, review? }`, each `0..200`), optional `totalSlots` (`0..200`), optional `hostKind` (`personal | shared`), `activeAttempts` (`0..200`), `degraded` (`boolean`), optional `accountWalls[]` (`{ provider, state, resetsAtMs }`, sanitized—never credentials or personal profiles per `ADR-0028`), and optional hub-managed config feedback fields (`appliedConfigRevision` integer `>= 0`, `rejectedConfigRevision` integer `>= 1`, `configStatus` in `"none" | "applied" | "rejected"`, and bounded hyphenated lowercase `configErrorCode`) so hosts report applied or rejected overlay revisions without a separate cutover polling loop
+- **Usable capacity:** Optional `usableSlots` (`0..200`) counts the total agents the host can run under current local limits. Optional `stageSlots` counts the usable agents for each stage after the runners' `stages` and `stageCaps`, account limits, the host's limit and memory room; its counts include running attempts of that stage. Optional `limitedBy` reports a code such as `paused`, `draining` or `accounts`. Capacity codes start with a lowercase ASCII letter and contain 2–64 lowercase letters, digits or single internal hyphens. The set of codes is open. The Hub subtracts running attempts from usable slots and from each stage's slots, compares this with enrolled slots less all open attempts, then subtracts claimable offers. Hosts that omit usable slots retain legacy scheduling, and hosts that omit stage slots keep offering every stage from their total room. A Hub that refuses the added fields gets a status without them. An agent that still runs on an account at its limit counts as usable until it ends, because the Hub takes every running attempt off. A dispatcher repeats an unchanged status every 30 seconds.
+- **Account budgets.** Optional `accountBudgets` carry the display name, provider, shared flag, usage, reserve, reset and reading times, and the observed limit. Optional `models` list the models configured on the account. Antigravity windows can name their quota group and whether that group serves any of the account's configured models. An OpenCode Go account also reports a `monthly` window; the machine retries a server that refuses it without that window. The open `noReading` code distinguishes an expired usage access token (`access-expired`) from an ended sign-in (`sign-in-ended`). A reader may see the last figure after usage access expires. The machine retries older servers with the original account fields. Viewers request model and group details with `X-Jig-Account-Details: 1`. Optional `quotaWaits` name offered work waiting for a reset. `quotaBlockedUntilMs` describes a machine whose enabled agents are all held by account limits. Credentials and provider account identifiers stay on the machine.
+- **State transition / Durable decision point:** Replaces older samples in host partition (stale `hostSampleSeq` rejected with `409 stale-revision`); returns `host.status.recorded` (`acceptedSampleSeq`, `serverTimeMs`); a change that restores room, including room for a stage, can prompt work-partition offer selection
 - **Allowed effects:** Informs hub scheduler and Health view (`fleet` tier); delayed reports never overwrite newer source facts or reopen closed work
+- Optional `runnerToolHolds` entries name the runner or installed tool and when the next launch can be tried. Health measures the remaining hold from the time of the machine's sample and displays it on the Hub's clock. These entries carry no local paths or diagnostics.
 - **Transport / Route & Proof:** `POST /v1/status` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`host.status.recorded`)
 - **Limits, Timeouts & Retries:** Body max 128 KiB (max 32 `accountWalls`); 2s deadline; safe idempotent retry by Layer 2 `id`
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `stale-recovery-epoch`, `incarnation-fenced`, `stale-revision`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
@@ -114,7 +139,7 @@ Older offers can omit either field.
 - **Hub instance / Subject:** Layer 1 `X-Jig-Instance-Id` · batch of active work `leases[]` and `ownerLeases[]` (shared runtime constraint: `1 <= leases.length + ownerLeases.length <= 200`)
 - **Permission:** Enrolled `dispatcher` credential + Layer 1 `RFC 9421` + active `incarnation` + current `recoveryEpoch` + current `grantRevision`
 - **Preconditions:** Leases belong to `(hostId, incarnation)`, are unended and have not lapsed past expiry + 60-second drain margin, unless the attempt's proposal is recorded; a successor of the same host may renew an unexpired lease of an issue or a pull request with a recorded proposal, and only the writes of that result can transfer its write authority: the attempt's first push, the draft against its proven push, and for a pull request the replies, resolutions and tracker writes of its repair round or follow-up; owner leases additionally require `ownerEligible: true`; caller supplies `leases[]` and optional `ownerLeases[]` (`{ ownerLeaseId, repo, ownerGeneration }`)
-- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, and which is `round-over` once a repair round has nothing left to answer, `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
+- **State transition / Durable decision point:** Extends each eligible lease in its partition (rechecking `currentIncarnation`, local enabled `grantRevision` and active stops in the same transaction) and returns `lease.renewed` (`serverTimeMs`, `results[]` for work leases, optional `ownerResults[]` for owner leases) with ordered per-lease outcomes (`renewed` with new `leaseExpiresAtMs`, `work-stopped` with `stopReason`, which for a hold still extends the lease and carries `leaseExpiresAtMs`, and which is `round-over` once a repair round has nothing left to answer (a conflict-resolution round keeps its lease when the base branch advanced while still containing the merged base commit), `lease-lost`, `lease-expired`, `attempt-closed`, `owner-ineligible`, `grant-stale`, `incarnation-fenced`, or `quarantine-active`); one failing entry never invalidates unrelated leases
 - **Allowed effects:** Keeps live attempts and owner duties active; a `work-stopped` for a stop, `lease-lost`, `lease-expired`, `grant-stale` or `quarantine-active` (past local lease deadline) outcome instructs dispatcher to cancel running local workers via `OP-WORK-10` and stop further admissions (already-consumed effects remain subject to reconciliation)
 - **Transport / Route & Proof:** `POST /v1/lease/renew` on `host` · Dedicated non-blocking lane separate from `OP-HOST-01` polls; Layer 1 `RFC 9421`; hub-signed reply (`lease.renewed`)
 - **Limits, Timeouts & Retries:** Aggregate `1 <= leases.length + ownerLeases.length <= 200` per call, body max 128 KiB; 2s deadline; cadence ~60s on independent timer; safe idempotent retry with fresh `RFC 9421` nonce
@@ -129,6 +154,9 @@ Older offers can omit either field.
 - **Permission:** Enrolled `dispatcher` holding the lease + Layer 1 `RFC 9421` + active `incarnation`
 - **Preconditions:** Local attempt or owner duty has finished or aborted (dispatcher reports any still-unresolved effects separately via `OP-EFF-04` / `OP-EFF-09`); sends either a work-lease payload (`idempotencyKey`, `leaseId`, `workId`, `attempt`, `reason`) or an owner-lease payload (`idempotencyKey`, `ownerLeaseId`, `repo`, `ownerGeneration`, `reason`)
 - **State transition / Durable decision point:** Under work-partition lock: marks lease released and returns `lease.released` carrying either `leaseId` (for work-lease release) or `ownerLeaseId` (for owner-lease release), `releasedAtMs`, and `exclusivityStillHeld: boolean`. If any `possibly-started`, `running`, `possibly-sent` or `escalated` effect still exists on `(workId, attempt)`, the lease closes while `exclusivityStillHeld` stays `true` until `OP-EFF-04` settles every effect (including `launch-exited` for running launches).
+- **Pickup account limit:** The dispatcher releases with `runner-budget-exhausted` after the harness refused with `budget-exhausted` and exited without a proposal. Closing that lease returns one try to the pickup when its launch was recorded and no proposal was filed. The dispatcher uses the same reason when the Hub refused the launch itself with `budget-exhausted`; that end also returns the pickup's try, and it counts neither as a repair round nor as a follow-up try.
+- **Follow-up request limit:** With `tracker-rate-limited` the dispatcher of a follow-up can add `retryAtMs`, on the Hub's clock. The Hub keeps it, at least a minute and at most a day after the release, and offers that follow-up to no host before it. It also takes the time for an attempt whose lease lapsed, then without the least wait of a minute, but for none that ended otherwise. A Hub that does not know the field refuses the message, and the dispatcher sends it again without the field.
+- A known startup failure uses `runner-tool-unavailable`. Once the harness has exited, the same recorded-launch and no-proposal checks return the pickup try.
 - **Allowed effects:** Frees host claim cleanly; triggers hub re-evaluation only when `exclusivityStillHeld === false` and work remains open
 - **Transport / Route & Proof:** `POST /v1/lease/release` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`lease.released`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; idempotent
@@ -150,6 +178,17 @@ Older offers can omit either field.
 - **Transport / Route & Proof:** `POST /v1/work/result` on `host` · Dedicated urgent non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`work.result.recorded`)
 - **Limits, Timeouts & Retries:** Body max 256 KiB; 5s deadline; persisted locally and retried with same `idempotencyKey` and fresh `RFC 9421` nonce until signed ack
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `signature-expired`, `nonce-reused`, `credential-revoked`, `outside-scope`, `effect-forbidden`, `stale-recovery-epoch`, `incarnation-fenced`, `key-reused`, `attempt-closed`, `not-found`, `payload-too-large`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+`resultKind: "terminal"` with `outcome: "asked"` carries `question`, one
+`parked-decision/v1` record of at most 8192 bytes. The Hub applies the retained
+strict check, and refuses the report with `invalid-request` when the record
+fails it or holds control or direction characters. A question that it takes
+closes the attempt, gives back the try and holds the work until a person answers
+(`OP-VIEW-22`) or the issue changes or closes. Any other question closes the
+attempt as `failed` and keeps its words: from a host that does not pass the
+isolation check of `OP-VIEW-19`, the third in a row (of a follow-up: the third), for work other than an
+issue or the follow-up of a merge, or after a publication began. A follow-up's
+question does not end with its issue.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before
@@ -220,6 +259,13 @@ available for a result without a preview.
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
 - **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+**Levels of trust.** A host adds `authorTrust: true` to its request to get
+`authorTrust` and `clipped` with each comment of a merge's review threads
+([`OP-WORK-01`](#op-work-01--harnesshandshake-v-1) says what they mean). The Hub
+sends them to no other host, because an older one refuses the reply. An older
+Hub refuses the field with `invalid-request`, and the host asks again without
+it.
 
 **Complete review inventory.** Request `include: ["review"]` without a
 continuation to start at zero. A `threads` projection alone cannot establish
@@ -448,6 +494,7 @@ authority after any binding change.
 - **Permission:** Enrolled `dispatcher` matching `offerId`'s `(hostId, incarnation)` + Layer 1 `RFC 9421` + current `recoveryEpoch`
 - **Preconditions:** Host cannot run the offered task (local slot taken, provider account walled, workspace unavailable, harness/plugin check failed, local policy refusal, draining, missing/unverified pinned scaffolding bundle, or unapproved connector profile) and supplies typed `reason` (`no-capacity | account-wall | workspace-unavailable | tool-mismatch | policy-refused | draining | bundle-unavailable | connector-unapproved`)
 - **State transition / Durable decision point:** Under work-partition lock: marks `offerId` declined by this host (no-op if already expired/superseded), returns `work.declined`, and immediately schedules re-evaluation to offer `workId` to the next eligible host without waiting for `offerExpiresAtMs`
+- A `tool-mismatch` decline can carry `toolRetryInMs`. The Hub measures the delay from when it accepts the decline and bounds it to one second through five minutes. A change to the machine's runner settings can make it eligible sooner.
 - **Allowed effects:** Eliminates offer-expiry wait latency when a host cannot accept work
 - **Transport / Route & Proof:** `POST /v1/work/decline` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`work.declined`)
 - **Limits, Timeouts & Retries:** Body max 16 KiB; 2s deadline; safe idempotent retry
@@ -461,7 +508,7 @@ decline is recorded, including for explicit dispatch, repair and follow-up.
 
 | Decline reason | When the host can receive the work again |
 | --- | --- |
-| `no-capacity` | It has room after an increase in usable slots or an attempt ends. |
+| `no-capacity` | It can start that stage again: the stage has room after its usable slots grow, the host process is replaced, or an attempt of that stage ends. An end of another stage leaves it in force. |
 | `draining` | It reports that it resumed and has room. |
 | `account-wall` | The account constraint for this work clears after a reset or repaired sign-in. |
 | Other reasons | The work changes or the host starts a new process. |
@@ -576,6 +623,38 @@ frame; diagnostics go exclusively to `stderr`).
 - **Limits, Timeouts & Retries:** Frame max 16 KiB; 2s deadline; no retry on digest mismatch
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `internal-defect`
 
+A dispatcher can add `questions: true` to its request to learn whether the
+harness lets an agent ask a person. A harness that does answers with
+`questions: true`, and only to a request that has it. A harness of an older
+release refuses the request with `invalid-request`. The dispatcher then says
+nothing of questions in `OP-HOST-01`. `followupQuestions: true` asks the same
+of the agent of a follow-up, in a request of its own.
+
+`authorTrust: true` asks in the same way whether the harness takes a snapshot
+with the fields that say who speaks. In such a snapshot each comment has
+`authorTrust`, which is what its source vouches for about the author:
+
+| Level | Meaning |
+|-------|---------|
+| `writer` | The author can write to the repository. |
+| `app` | The author is an installed app. |
+| `outside` | The author is neither. |
+| `unknown` | The source did not say, or could not be read. It is never read as trusted. |
+
+A comment without `authorTrust` reads as `unknown`. The level informs triage and
+grants nothing: a comment is untrusted data at every level. GitHub says of a
+review's author whether they can push, so review comments have an exact level.
+Of an issue comment it gives only the author association, which proves no
+write access except the owner's, so other people there are `unknown`. So are
+the authors of Linear comments.
+
+What Jig itself says has fields of its own, and is never in a comment's body or
+under an author's name: `isSummary` marks a thread that is a reviewer's summary,
+`rawPath` holds the path of a thread that does not have the form of `path`,
+`clipped` marks a comment whose end was cut off, and `followup.alreadyFiled`
+lists what an earlier follow-up of the merge filed. A harness of an older
+release gets the snapshot without these fields.
+
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -585,10 +664,24 @@ frame; diagnostics go exclusively to `stderr`).
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt + verified `OP-ID-11` mode binding + OS worker isolation; **no `leaseId` passed to worker**
 - **Preconditions:** Bounded work order carrying `workId`, `attempt`, `authorityGeneration`, `repo`, `itemId`, optional multi-item `subjects[]` (for batch pickups), `baseSha`, `snapshot`, `execution`, `publicationMode: "proposal-only"`, optional `contextBundles[]`, `requiredConnectors[]`, `contextMounts[]`, `approvedConnectors[]`
 - **State transition / Durable decision point:** Worker writes proposed patch, `pr-draft` (`prDraftArtifactContent`), `tracker-update` and evidence files under `execution.outputDir` and returns `pickup.proposed` (carrying `proposedBranch`, `patchDigest`, `artifacts[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **Account limits:** A `worker.refused` reply can carry the provider's absolute `resetsAtMs` when known. The retry hint in the reply metadata remains bounded.
+- A `worker.refused` reply can set `toolUnavailable: true` when the coding tool could never start. An installation check also supplies `installationTool` when a tool blocks the tested installation. A handshake refusal carries these fields in `error.details`. The dispatcher remembers the hold across restarts and allows another launch after five minutes.
 - **Allowed effects:** Produces local proposed artifacts only; trusted host publisher separately publishes `git.push` (`expectedHeadSha: null` for a new branch), `forge.write` (`action: "pr-open"` creating draft by default), and `tracker.write` (`action: "assign"` / `"state-transition"`) via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+The dispatcher copies `mayAsk` and `answers` from the offer (`OP-HOST-01`) and
+adds nothing of its own. Only an order with `mayAsk: true` can end with
+`pickup.asked`, which carries `question`, one `parked-decision/v1` record, and
+no artifact. The harness applies the Hub's strict check of that record first: an
+invalid one gets the one correction pass of any malformed result, and then
+`worker.refused` with the question's words. The dispatcher keeps the question on
+disk before it ends the session, publishes nothing of the attempt, and reports
+the question in `OP-HOST-07`. It repeats that report in the same words after a
+restart. To a Hub that refuses the question with `invalid-request` it reports a
+failed attempt with the words. `answers` changes what the agent reads and nothing
+that it may do.
 
 ### `OP-WORK-03` — `conflict.resolve` (`v: 1`)
 
@@ -662,7 +755,7 @@ of occurrences does not imply resolution or approval.
 - **Hub instance / Subject:** Managed `workId`, `attempt`, `authorityGeneration`, `evidenceRevision` · `(forgeId, repoId, pullId, headSha, provider, runId, runAttempt)`
 - **Permission:** Dispatcher holds `work.claim` + consumed `launch` receipt; **no `leaseId` passed to worker**
 - **Preconditions:** `workId`, `attempt`, `authorityGeneration`, `repo`, `prNumber`, `branch`, `headSha`, confirmed failing `failedChecks[]`, `snapshot`, `execution`, `publicationMode: "proposal-only"`
-- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, `patchDigest`, `artifacts[]`, `localChecksPassed`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
+- **State transition / Durable decision point:** Worker returns `ci.proposed` (`expectedHeadSha`, optional `patchDigest` (absent only when `unrelatedChecks[]` names every failed check of the order), `artifacts[]`, `localChecksPassed`, optional `unrelatedChecks[]`, `usage`, optional `learningSignals[]`, `summary`) or `worker.refused`
 - **Allowed effects:** Produces local repair patch and verification output; trusted host publisher publishes via `OP-EFF-01`–`OP-EFF-04`
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
@@ -681,6 +774,10 @@ of occurrences does not imply resolution or approval.
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON frames
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
+
+`mayAsk` and `answers` follow the rules of `OP-WORK-02`. An order with
+`mayAsk: true` can end with `followup.asked`, which carries `question` and
+nothing else. No arm is settled and nothing is published by that attempt.
 
 ### `OP-WORK-07` — `owner.duty` (`v: 1`)
 

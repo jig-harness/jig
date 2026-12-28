@@ -26,7 +26,7 @@ export function mergeBranchQueue(item?: MergeControl): HTMLElement[] {
       "section",
       "merge-branch-queue",
       h("h3", "", `One at a time into ${item.baseRef}`),
-      h("p", "", "The Hub skips requests that aren’t ready."),
+      h("p", "", "Jig skips requests that aren’t ready."),
       list,
       ...(queue.more ? [h("p", "", "More requests are waiting.")] : []),
     ),

@@ -4,6 +4,7 @@
 import { effectDigest } from "@jig/protocol/effect-journal";
 import type { EffectTry } from "../effects/journal.ts";
 import type { PublishEffect } from "./effects.ts";
+import { PublicationProblem } from "./problem.ts";
 import type { PublicationClaim } from "./proposal.ts";
 import type { KeptResult, Prepared, Publication } from "./publications.ts";
 
@@ -31,6 +32,15 @@ function matchesPush(
   return (
     request.effectDigest === effectDigest({ ...expected, workId, attempt })
   );
+}
+
+/** Keep what the agent of a repair round or a follow-up left. */
+export function keepResult(
+  { round, followup }: PublicationClaim,
+  publication: Publication,
+  result: KeptResult,
+) {
+  if (round || followup) publication.keep(result);
 }
 
 /** The result of a repair round or a follow-up whose agent had ended. The Hub
@@ -85,7 +95,9 @@ const UNSENT: readonly EffectTry["step"][] = [
 ];
 
 /** A pickup whose result the Hub has and whose push was never handed over. A
- * later process of this host may still wait for its approval and push it. */
+ * later process of this host may still wait for its approval and push it. When
+ * the last one ended while it asked again, about a longer list of protected
+ * files, `untold` is the result whose new question the Hub may not have. */
 export function neverPushed(
   claim: PublicationClaim,
   publication: Publication,
@@ -93,15 +105,19 @@ export function neverPushed(
 ) {
   if (claim.round || claim.followup || publication.ended()) return undefined;
   const prepared = publication.prepared();
-  return prepared?.patchDigest &&
-    publication.proposed(prepared.id) &&
+  if (!prepared) return undefined;
+  const told = publication.proposed(prepared.id);
+  const untold =
+    !told && publication.toldEarlier() ? publication.kept() : undefined;
+  return prepared.patchDigest &&
+    (told || untold) &&
     !prepared.round &&
     !prepared.followup &&
     history.every(
       ({ request, step }) =>
         request.effectKind !== "git.push" || UNSENT.includes(step),
     )
-    ? { prepared, patchDigest: prepared.patchDigest }
+    ? { prepared, patchDigest: prepared.patchDigest, untold }
     : undefined;
 }
 
@@ -123,4 +139,26 @@ export function pushEffect(
       bindingAuthorityGeneration: claim.authorityGeneration,
     },
   };
+}
+
+/** Whether a later process of this host has something of the attempt to go on
+ * with: a question to tell, or a result to publish. */
+export function goesOn(
+  claim: PublicationClaim,
+  publication: Publication,
+  history: readonly EffectTry[],
+): boolean {
+  try {
+    return (
+      publication.ended()?.end.state === "asked" ||
+      [
+        keptResult(claim, publication),
+        neverPushed(claim, publication, history),
+        savedApproval(claim, publication, history),
+      ].some(Boolean)
+    );
+  } catch (error) {
+    if (error instanceof PublicationProblem) return false;
+    throw error;
+  }
 }

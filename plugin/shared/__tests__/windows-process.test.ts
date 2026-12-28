@@ -167,3 +167,35 @@ test("marker publication failure still cancels the owned child and remains uncon
     "owned child killed, scope retained",
   );
 });
+
+test.skipIf(process.platform === "win32")(
+  "POSIX detached signal falls back to child.kill when group signalling fails",
+  () => {
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        "-e",
+        `
+    import { windowsProcessLifecycle } from ${JSON.stringify(lifecycle)};
+    const scope = windowsProcessLifecycle();
+    const received = [];
+    const child = {
+      pid: 99999999,
+      exitCode: null,
+      signalCode: null,
+      kill(sig) { received.push(sig); return true; },
+    };
+    scope.signal(child, true, "SIGTERM");
+    scope.signal(child, true, "SIGKILL");
+    console.log(JSON.stringify(received));
+  `,
+      ],
+      { stdout: "pipe", stderr: "pipe", timeout: 5000 },
+    );
+    expectSpawnExit(result, 0);
+    expect(JSON.parse(result.stdout.toString())).toEqual([
+      "SIGTERM",
+      "SIGKILL",
+    ]);
+  },
+);

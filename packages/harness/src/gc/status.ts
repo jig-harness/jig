@@ -14,8 +14,8 @@ import {
 import { jigHome } from "../record.ts";
 import { gcConfiguration } from "./config.ts";
 import { gcJobSpec } from "./job-spec.ts";
-import { lastRunCheck } from "./last-run.ts";
-import { readReceipt, receiptPaths } from "./receipts.ts";
+import { lastRunCheck, lastRunOf } from "./last-run.ts";
+import { receiptPaths } from "./receipts.ts";
 import { jobPresent, readInstalledJob } from "./scheduler/installed-job.ts";
 import {
   type ComponentStatus,
@@ -37,20 +37,7 @@ function job() {
 
 /** The newest receipt that reads; null when there is none. */
 function lastRun(): LastRun | null {
-  for (const path of receiptPaths().reverse()) {
-    const read = readReceipt(path);
-    // A receipt that does not read is no evidence of a run; the one before it may be.
-    if (!read.ok) continue;
-    const receipt = read.value;
-    return {
-      runId: receipt.runId,
-      startedAt: receipt.startedAt,
-      completed: receipt.completed,
-      exitStatus: receipt.exitStatus,
-      path,
-    };
-  }
-  return null;
+  return lastRunOf(receiptPaths());
 }
 
 /** Whether the machine file's collection settings read, as install and the job read them. */

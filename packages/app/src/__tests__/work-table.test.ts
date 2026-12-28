@@ -9,7 +9,7 @@ import type { LiveState } from "../live-viewer.ts";
 import { ViewerError } from "../protocol.ts";
 import { passingMs, WorkDetail } from "../work-detail.ts";
 import { WorkList } from "../work-list.ts";
-import { tableRow } from "../work-table.ts";
+import { paintWorkTable, tableRow } from "../work-table.ts";
 import { h } from "../dom.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW, ready, scope, snapshot } from "./fixtures.ts";
@@ -35,6 +35,25 @@ const line = (row: ViewerRowUpdate, hosts = new Map<string, string>()) =>
 const cell = (row: ViewerRowUpdate, name: string) =>
   line(row).querySelector(`.record-${name}`)?.textContent;
 
+test("repainting an unchanged Work table keeps the mounted rows and focus", () => {
+  const first = h("ul", "work-rows", line(issue));
+  const panel = h("div", "", h("div", "table-head"), first);
+  document.body.append(panel);
+  const title = first.querySelector<HTMLElement>(".record-title");
+  title?.focus();
+  paintWorkTable(panel, h("ul", "work-rows", line(issue)), [
+    h("div", "table-head"),
+  ]);
+  expect(panel.lastElementChild).toBe(first);
+  expect(document.activeElement).toBe(title);
+
+  const changed = h("ul", "work-rows", line({ ...issue, title: "New title" }));
+  paintWorkTable(panel, changed, [h("div", "table-head")]);
+  expect(panel.lastElementChild).toBe(changed);
+  expect(panel.querySelector(".record-title")?.textContent).toBe("New title");
+  expect(document.activeElement).toBe(changed.querySelector(".record-title"));
+});
+
 function visibleText(element: Element | null | undefined): string | undefined {
   const copy = element?.cloneNode(true) as Element | undefined;
   for (const part of copy?.querySelectorAll(".sr-only") ?? []) part.remove();
@@ -58,11 +77,83 @@ test("a line names a priority only where one is set", () => {
 });
 
 test("a line invents no diff or comments the Hub did not send", () => {
-  expect([cell(issue, "diff"), cell(issue, "comments")]).toEqual(["—", "—"]);
+  expect([cell(issue, "diff"), cell(issue, "rounds")]).toEqual(["—", "—"]);
   const pull = { ...ready, additions: 14, deletions: 4, commentCount: 1 };
   expect(cell(pull, "diff")).toBe("Lines changed +14 −4");
   // How many threads are open is a separate fact, and it did not come.
-  expect(cell(pull, "comments")).toBe("1 comment? open");
+  expect(cell(pull, "rounds")).toBe("1 comment? open");
+});
+
+type Rounds = NonNullable<ViewerRowUpdate["reviewRounds"]>;
+const charted = (reviewRounds: Rounds) => {
+  const shown = line({ ...ready, reviewRounds }).querySelector(
+    ".record-rounds",
+  );
+  return {
+    label: shown?.querySelector("svg")?.getAttribute("aria-label"),
+    bars: [...(shown?.querySelectorAll("rect") ?? [])].map((bar) => [
+      Number(bar.getAttribute("x")),
+      bar.classList.contains("zero"),
+    ]),
+    text: shown?.textContent,
+  };
+};
+
+test("a line draws a bar per round, a mark for a zero and a gap for an unread one", () => {
+  const { label, bars, text } = charted({
+    count: 4,
+    newComments: [3, "absent", 0, 1],
+    comments: 4,
+    partial: true,
+    openThreads: 2,
+  });
+  expect(label).toBe("New comments per round: 3, unread, 0, 1");
+  expect(text).toBe("4 rounds. 4+ total · 2 open");
+  const unit = 99 / 14;
+  expect(bars).toEqual([
+    [0, false],
+    [2 * unit, true],
+    [3 * unit, false],
+  ]);
+});
+
+test("a line names the rounds it leaves out, and what is withheld or withdrawn", () => {
+  const long = charted({
+    count: 23,
+    newComments: Array(20).fill(1),
+    comments: 23,
+    openThreads: 0,
+    openThreadsRound: 21,
+  });
+  expect(long.label).toStartWith("New comments in the latest 20 of 23 rounds:");
+  expect(long.bars).toHaveLength(20);
+  expect(long.text).toBe("23 rounds. 23 total · 0 open at round 21");
+  for (const state of ["withheld", "withdrawn"] as const) {
+    const hidden = charted({
+      count: 1,
+      newComments: [state],
+      comments: state,
+      openThreads: state,
+    });
+    expect(hidden).toEqual({
+      label: `New comments per round: ${state}`,
+      bars: [],
+      text: `1 round. Total ${state} · ? open`,
+    });
+  }
+});
+
+test("a line whose rounds are all unread keeps the figures the row has", () => {
+  const unread = {
+    count: 2,
+    newComments: ["absent", "absent"],
+    comments: "absent",
+    openThreads: "absent",
+  } satisfies Rounds;
+  const row = { ...ready, commentCount: 5, unresolvedThreadCount: 1 };
+  const withoutReviewPages = { ...row, reviewRounds: unread };
+  expect(cell(withoutReviewPages, "rounds")).toBe(cell(row, "rounds"));
+  expect(line(withoutReviewPages).querySelector(".round-spark")).toBeNull();
 });
 
 test("a line leads to both the pull request and its issue", () => {
@@ -97,15 +188,19 @@ test("a line leads to both the pull request and its issue", () => {
     ["PR #7", null],
     ["ENG-5", null],
   ]);
+  const url = "https://example.atlassian.net/browse/PROJ-1";
+  expect(links({ ...issue, issueKey: "PROJ-1", url })).toEqual([
+    ["PROJ-1", url],
+  ]);
 });
 
-async function openList() {
+async function openList(first = issue) {
   const fixture = await writesFixture();
-  fixture.rows(issue, { ...ready, repoId: "example/site" });
+  fixture.rows(first, { ...ready, repoId: "example/site" });
   const asked: WorkListRequest["payload"][] = [];
   fixture.viewer.list = async (query) => {
     asked.push(query);
-    const items = query.filter?.query === "nothing" ? [] : [issue, ready];
+    const items = query.filter?.query === "nothing" ? [] : [first, ready];
     return { ...scope, items, page: snapshot.page };
   };
   const opened: (string | undefined)[] = [];
@@ -135,10 +230,47 @@ test("the first item stands open until a person picks another", async () => {
   list.dispose();
 });
 
+test("Work marks an account once Health says its provider", async () => {
+  const { fixture, list } = await openList({ ...issue, agentAccount: "Cedar" });
+  const mark = () =>
+    list.root
+      .querySelector(".account-name .provider-mark")
+      ?.getAttribute("data-letters");
+  expect(list.root.querySelector(".account-name")?.textContent).toBe("Cedar");
+  expect(mark()).toBeUndefined();
+  const { view } = fixture.state;
+  if (!view) throw new Error("No view");
+  const accounts = [
+    {
+      name: "Cedar",
+      provider: "openai" as const,
+      shared: false,
+      readAtMs: null,
+      windows: [],
+      limitUntilMs: null,
+    },
+  ];
+  list.update(
+    {
+      ...fixture.state,
+      dataVersion: fixture.state.dataVersion + 1,
+      view: { ...view, health: { ...view.health, accounts } },
+    },
+    undefined,
+    true,
+  );
+  expect(mark()).toBe("OA");
+  list.dispose();
+});
+
 test("the bar asks the Hub as a person types or chooses", async () => {
   const { list, asked } = await openList();
-  const [repository, order] =
-    list.root.querySelectorAll<HTMLSelectElement>(".query-bar select");
+  const repository = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Repository']",
+  );
+  const order = list.root.querySelector<HTMLSelectElement>(
+    "[aria-label='Sort order']",
+  );
   const search = list.root.querySelector<HTMLInputElement>("[type=search]");
   if (!repository || !order || !search) throw new Error("No bar");
   expect([...repository.options].map(({ value }) => value)).toEqual([
@@ -412,11 +544,56 @@ test("a line says how long the work runs or took, and how long it waits", () => 
   ).toBe("1 hour 12 minutes");
 });
 
+test("a Work row shows the known run facts and leaves unknown ones out", () => {
+  const row = {
+    ...issue,
+    agentModel: "sample-model",
+    agentAccount: "Cedar",
+    repairRounds: 2,
+    lastContactAtMs: NOW - 3 * MINUTE,
+  };
+  expect(report(row)).toEqual([
+    "Model sample-model",
+    "Account Cedar",
+    "Repair rounds 2",
+    "Last contact 3m",
+    "Last update 17m",
+  ]);
+  expect(report(issue)).toEqual(["Last update 17m"]);
+  expect(report({ ...issue, repairRounds: 0 })).toEqual([
+    "Repair rounds 0",
+    "Last update 17m",
+  ]);
+});
+
+test("a Work row marks the account with its provider where that is known", () => {
+  const row = { ...issue, agentAccount: "Cedar" };
+  const marked = (name: string) =>
+    tableRow(row, {
+      now: NOW,
+      listed: false,
+      hosts: new Map(),
+      selected: undefined,
+      accounts: [
+        {
+          name,
+          provider: "openai",
+          shared: false,
+          readAtMs: null,
+          windows: [],
+          limitUntilMs: null,
+        },
+      ],
+    }).querySelector(".record-report .provider-mark");
+  expect(marked("Cedar")?.getAttribute("data-letters")).toBe("OA");
+  expect(marked("Birch")).toBeNull();
+});
+
 test("the line below the columns holds only what the Hub reports", () => {
   expect(report(issue)).toEqual(["Last update 17m"]);
   const checked = { ...issue, ciStatus: "failed" } as const;
   expect(report(checked, new Map([["host-1", "Cedar"]]))).toEqual([
-    "Host Cedar",
+    "Machine Cedar",
     "Checks Failed",
     "Last update 17m",
   ]);
@@ -458,6 +635,11 @@ test("the list and details show unknown for a visible older run that opened a pu
 test("the clock of a line and of the details goes on in place", async () => {
   const { fixture, list } = await openList();
   const half = { ...started, agentStartedAtMs: NOW - 72.5 * MINUTE };
+  fixture.viewer.list = async () => ({
+    ...scope,
+    items: [half, ready],
+    page: snapshot.page,
+  });
   fixture.rows(half, ready);
   list.update(fixture.state, undefined, true);
   await until(() => !!list.root.querySelector(".record-elapsed .clock"));
@@ -502,7 +684,7 @@ test("the tabs count what waits, and only Work is left without feeds", () => {
   const at = {
     section: "merge",
     workId: "w7",
-    phase: "live",
+    connection: { text: "Live", mark: "live" },
     listed: false,
     ready: 2,
     decisions: 1,
@@ -685,6 +867,37 @@ test("a feed change does not ask before the time the Hub named", async () => {
   expect((asked[1] ?? 0) - (asked[0] ?? 0)).toBeGreaterThanOrEqual(990);
   view.dispose();
 }, 10_000);
+
+test("a withdrawal clears open Work details even when the row was read separately", async () => {
+  const { view, show, fixture, reads, said } = await delayedDetails();
+  const other = { ...issue, workId: "issue:2", issueKey: "13" };
+  const state = { ...fixture.rows(other), scopeEpoch: 1 };
+  const current = state.view;
+  if (!current) throw new Error("Missing test view");
+  try {
+    show(state);
+    await until(() => reads.length === 1);
+    reads[0]?.(2);
+    await until(() => said()?.includes("Active attempt 2") === true);
+    show({
+      ...state,
+      dataVersion: state.dataVersion + 1,
+      view: {
+        ...current,
+        cursor: "withdrawn",
+        rowChanges: {
+          from: current.cursor,
+          updated: new Set(),
+          removed: new Set([issue.workId]),
+        },
+      },
+    });
+    expect(said()).toContain("Work details unavailable.");
+    expect(said()).not.toContain(issue.title);
+  } finally {
+    view.dispose();
+  }
+});
 
 test("a removed item stays hidden through later feed changes", async () => {
   const { view, show, fixture, reads, said } = await delayedDetails();

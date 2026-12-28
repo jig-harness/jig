@@ -19,7 +19,10 @@ import { statusViewFlags } from "./final-regate.ts";
 
 import { infraRecoveryBudget } from "./infra-recovery.ts";
 
-import { mailboxCheckpointOrExit } from "./mailbox.ts";
+import {
+  mailboxCheckpointOrExit,
+  pushHoldCheckpointOrExit,
+} from "./mailbox.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -42,6 +45,10 @@ interface DriverRoundOptions {
   keepDraft: boolean;
   dryRun: boolean;
   agent: string[];
+  /** The pass command printed by re-arm messages (without a synthesized default model). */
+  rearmAgent?: string[];
+  /** Explicit `--pass-model` value, carried before `--` in printed re-arms. */
+  passModel?: string | undefined;
   routingStage: DriveRoundContext["routingStage"];
   passModelOverride: boolean;
   /** Whether the pass command as given to `drive.ts` named a model (a provider pin). */
@@ -74,6 +81,8 @@ export async function runDriverRounds({
   keepDraft,
   dryRun,
   agent,
+  rearmAgent,
+  passModel,
   routingStage,
   passModelOverride,
   passCommandNamesModel,
@@ -188,7 +197,13 @@ export async function runDriverRounds({
   // forge read.
   const mailboxCheckpoint = async (opts?: {
     beforePass?: boolean;
+    gate?: "pause" | "hold-push";
   }): Promise<"clear" | "resumed" | number> => {
+    if (opts?.gate === "hold-push")
+      return pushHoldCheckpointOrExit(
+        { dir: mailboxDir, pr, generation },
+        ledgerRenewal(pr),
+      );
     const outcome = await mailboxOnly();
     if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
     return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;
@@ -224,6 +239,8 @@ export async function runDriverRounds({
     ciInfra,
     dryRun,
     agent,
+    ...(rearmAgent === undefined ? {} : { rearmAgent }),
+    ...(passModel === undefined ? {} : { passModel }),
     routingStage,
     passModelOverride,
     passCommandNamesModel,

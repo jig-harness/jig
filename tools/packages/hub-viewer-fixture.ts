@@ -119,6 +119,7 @@ async function viewerDirectory(options: {
     const active = () => [...records.values()].filter(owns);
     return {
       grant,
+      grantOf: () => grant,
       token: (id) => {
         const row = records.get(id);
         return row !== undefined && owns(row) ? row : undefined;
@@ -488,6 +489,7 @@ export const tool = (name: string, args: object) =>
   rpc("tools/call", { name, arguments: args });
 export const retry = {
   workId: "work-7",
+  attempt: 1,
   expectedEvidenceRevision: 42,
   idempotencyKey: "retry-work-7",
 };

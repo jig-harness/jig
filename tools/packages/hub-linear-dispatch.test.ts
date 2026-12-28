@@ -1,7 +1,11 @@
-// Scope: direct dispatch of a Linear issue: its states, a key without write
-// permission, races with the own pickup and a restart, and forged identities.
+// Scope: direct dispatch of a Linear issue, from Work and by the administrator's
+// command: its states, a key without write permission, races with the own
+// pickup and a restart, and forged identities.
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   createHarness,
   TRACKER,
@@ -13,8 +17,17 @@ import {
 } from "../../packages/hub/src/intake/linear-pickup-label.ts";
 import type { SourceRequest } from "../../packages/hub/src/intake/index.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
-import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  administrationSocket,
+  openAdministration,
+} from "../../packages/hub/src/program/administration-channel.ts";
+import { RefusedCommand } from "../../packages/hub/src/program/administration-input.ts";
+import {
+  createDispatch,
+  reofferDispatches,
+} from "../../packages/hub/src/program/dispatch.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { ORIGIN } from "./hub-enrollment-fixture.ts";
 import {
@@ -154,26 +167,30 @@ async function openLinearDispatch(
     },
   });
   expect((await env.hub.hub.addPartition(partition)).ok).toBe(true);
+  async function queueIssue(type: string, facts: Record<string, unknown> = {}) {
+    state.type = type;
+    env.scratch.advance(1);
+    const issue = linearIssue({
+      id: LINEAR_ITEM,
+      state: { name: `Our ${type}`, type },
+      ...facts,
+    });
+    env.reads.answer("JigLinearIssue", () => linearAnswer(issue));
+    await env.hub.hub.recordWebhookDelivery({
+      partition,
+      target,
+      authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
+      bodyDigest: DIGEST,
+      receivedAtMs: env.scratch.clock.now(),
+    });
+  }
   return {
     env,
     state,
     workId,
+    queueIssue,
     async seed(type: string, facts: Record<string, unknown> = {}) {
-      state.type = type;
-      env.scratch.advance(1);
-      const issue = linearIssue({
-        id: LINEAR_ITEM,
-        state: { name: `Our ${type}`, type },
-        ...facts,
-      });
-      env.reads.answer("JigLinearIssue", () => linearAnswer(issue));
-      await env.hub.hub.recordWebhookDelivery({
-        partition,
-        target,
-        authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
-        bodyDigest: DIGEST,
-        receivedAtMs: env.scratch.clock.now(),
-      });
+      await queueIssue(type, facts);
       expect(
         await env.reads.refresher.refresh({ partition, target }),
       ).toMatchObject({ kind: "refreshed" });
@@ -189,7 +206,7 @@ async function openLinearDispatch(
 const codeOf = async (response: Response) =>
   ((await response.json()) as { payload: { code?: string } }).payload.code;
 
-test("GitHub dispatch can use the configured base of a claimed Linear pickup", async () => {
+test("a claimed Linear pickup cannot replace a fresh read of GitHub provider policy", async () => {
   const { env, workId, seed } = await openLinearDispatch(true, { capacity: 3 });
   await using _env = env;
   const expectedEvidenceRevision = await env.seedIssue(12);
@@ -202,6 +219,7 @@ test("GitHub dispatch can use the configured base of a claimed Linear pickup", a
         nameWithOwner: "Example-Owner/Sample",
         owner: { databaseId: OWNER_ID },
         ref: { target: { oid: BASE } },
+        priorityPolicy: null,
       },
     }),
   );
@@ -242,19 +260,67 @@ test("GitHub dispatch can use the configured base of a claimed Linear pickup", a
     ok: false,
     failure: { code: "budget-exhausted" },
   });
-  // Hide the reader's in-memory cache to exercise the stored offer fallback.
+  // Leave the stored offer as the only prior observation available to dispatch.
   Object.assign(env.source, {
     reader: { base: env.reads.github.base },
   });
   const response = await env.dispatchRequest({ expectedEvidenceRevision });
-  expect(await response.json()).toMatchObject({ kind: "request.recorded" });
-  const github = await env.feed.poll(served.cursor);
-  expect(github.events).toMatchObject([
-    {
-      kind: "work.offered",
-      payload: { target: { baseBranch: "main", baseSha: BASE } },
+  expect(response.status).toBe(503);
+  expect(await codeOf(response)).toBe("dependency-unavailable");
+  expect((await env.feed.poll(served.cursor)).events).toEqual([]);
+});
+
+test("a dispatch from Work offers nothing while the tracker refuses the Hub's other reads", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true);
+  await using _env = env;
+  const payload = { workId, expectedEvidenceRevision: await seed("backlog") };
+  let isReadable = false;
+  Object.assign(env.source.linear ?? {}, { isReadable: () => isReadable });
+  // The tracker still says that this one issue may start.
+  expect(await codeOf(await env.dispatchRequest(payload))).toBe(
+    "dependency-unavailable",
+  );
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  isReadable = true;
+  expect((await env.dispatchRequest(payload)).status).toBe(200);
+});
+
+type LinearEnv = Awaited<ReturnType<typeof openLinearDispatch>>["env"];
+
+/** The tracker refuses the Hub during its `nth` read of the repository's base,
+ * the last read before an offer is written. */
+function refuseDuringBase(env: LinearEnv, nth: number) {
+  const tracker = { isReadable: true, baseReads: 0 };
+  const { base } = env.source.reader;
+  Object.assign(env.source.linear ?? {}, {
+    isReadable: () => tracker.isReadable,
+  });
+  Object.assign(env.source, {
+    reader: {
+      ...env.source.reader,
+      async base(...asked: Parameters<typeof base>) {
+        const answer = await base(...asked);
+        tracker.baseReads += 1;
+        if (tracker.baseReads === nth) tracker.isReadable = false;
+        return answer;
+      },
     },
-  ]);
+  });
+  return tracker;
+}
+
+test("a dispatch from Work writes no offer when the tracker refuses the Hub during its last read", async () => {
+  const { env, workId, seed } = await openLinearDispatch(true);
+  await using _env = env;
+  const payload = { workId, expectedEvidenceRevision: await seed("backlog") };
+  const tracker = refuseDuringBase(env, 1);
+  expect(await codeOf(await env.dispatchRequest(payload))).toBe(
+    "dependency-unavailable",
+  );
+  expect(tracker.baseReads).toBe(1);
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  tracker.isReadable = true;
+  expect((await env.dispatchRequest(payload)).status).toBe(200);
 });
 
 test.each([true, false])(
@@ -270,6 +336,7 @@ test.each([true, false])(
     state.boundRepo = OTHER_REPO.repositoryId;
     expect((await env.dispatchRequest(payload)).status).toBe(404);
     state.boundRepo = String(REPO_ID);
+    const dispatch = command(env);
     for (const [type, facts, code] of [
       ["started", {}, "exclusivity-held"],
       [
@@ -291,6 +358,7 @@ test.each([true, false])(
         expectedEvidenceRevision,
       });
       expect([type, await codeOf(answer)]).toEqual([type, code]);
+      expect(await refusalOf(dispatch({ key: "ENG-42" })), type).toBe(code);
     }
     payload.expectedEvidenceRevision = await seed("backlog");
     // Linear knows more than the Hub until its webhook arrives.
@@ -306,6 +374,10 @@ test.each([true, false])(
         now,
         code,
       ]);
+      expect(
+        await refusalOf(dispatch({ key: "ENG-42" })),
+        JSON.stringify(now),
+      ).toBe(code);
       Object.assign(state, { type: "backlog", assignee: null });
     }
     state.linearAnswers = false;
@@ -339,6 +411,62 @@ test.each([true, false])(
         served,
       ),
     ).toMatchObject({ ok: true });
+  },
+);
+
+test.each([
+  { type: "started", facts: {} },
+  { type: "backlog", facts: { assignee: { id: "person-2" } } },
+])(
+  "a returned Linear dispatch waits while claimed ($type)",
+  async ({ type, facts }) => {
+    const { env, workId, seed } = await openLinearDispatch(false);
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    expect(
+      (await env.dispatchRequest({ workId, expectedEvidenceRevision })).status,
+    ).toBe(200);
+    const served = await env.feed.poll(null);
+    const claimed = await claim(env, served);
+    expect(claimed).toMatchObject({ ok: true });
+    const host = env.host.state.read();
+    if (!claimed.ok || !host)
+      throw new Error("expected an enrolled host and lease");
+    expect(
+      await env.storage.releaseLease({
+        id: "linear-shutdown",
+        idempotencyKey: "linear-shutdown",
+        hostId: host.hostId,
+        authorityGeneration: 1,
+        workId,
+        attempt: claimed.value.attempt,
+        leaseId: claimed.value.leaseId,
+        reason: "host-shutdown",
+        nowMs: env.scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+    await seed(type, facts);
+    const pickups = createPickups({
+      storage: env.storage,
+      clock: { wallMs: env.scratch.clock.now, sleep: async () => "elapsed" },
+      source: env.source,
+      inTurn: env.inTurn,
+      label: PICKUP_LABEL,
+      random: randomBytes,
+    });
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    expect((await env.feed.poll(served.cursor)).events).toEqual([]);
+
+    await seed("unstarted");
+    await pickups.evaluate(AbortSignal.timeout(5_000));
+    const returned = await env.feed.poll(served.cursor);
+    expect(returned.events).toMatchObject([
+      { kind: "work.offered", payload: { workId } },
+    ]);
+    expect(await claim(env, returned, "returned-lease")).toMatchObject({
+      ok: true,
+      value: { attempt: 2 },
+    });
   },
 );
 
@@ -445,6 +573,95 @@ test("a Linear dispatch reaches no other repository by a forged team, issue or k
   expect((await env.dispatchRequest(press)).status).toBeGreaterThanOrEqual(400);
 });
 
+test("a repeated dispatch gives its receipt back after a label names another repository", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const { linear } = env.source;
+  const byLabel = {
+    sample: REPOSITORY.repositoryId,
+    other: OTHER_REPO.repositoryId,
+  };
+  Object.assign(env.source, {
+    linear: {
+      ...linear,
+      teams: [
+        {
+          teamId: TEAM,
+          repository: REPOSITORY,
+          labelled: {
+            mapping: { byLabel },
+            repositories: [REPOSITORY, OTHER_REPO],
+          },
+        },
+      ],
+    },
+  });
+  const labelled = (name: string) => ({ labels: list([{ name }]) });
+  const press = {
+    workId,
+    expectedEvidenceRevision: await seed("backlog", labelled("sample")),
+    idempotencyKey: "press",
+  };
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  // This viewer may not see the other repository.
+  await seed("backlog", labelled("other"));
+  expect((await env.dispatchRequest(press)).status).toBe(200);
+  expect(
+    await codeOf(
+      await env.dispatchRequest({ ...press, idempotencyKey: "second" }),
+    ),
+  ).toBe("not-found");
+});
+
+const reofferAll = (env: LinearEnv, signal: AbortSignal) =>
+  reofferDispatches(
+    {
+      storage: env.hub.hub,
+      inTurn: env.inTurn,
+      random: randomBytes,
+      clock: { wallMs: env.scratch.clock.now },
+    },
+    env.source,
+    signal,
+  );
+
+test.each([
+  ["offered again", 1],
+  ["rebuilt after the issue changed", 2],
+] as const)(
+  "a declined dispatch is not %s when the tracker refuses the Hub during its last read",
+  async (_name, nth) => {
+    const { env, workId, seed } = await openLinearDispatch();
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    const answer = await env.dispatchRequest({
+      workId,
+      expectedEvidenceRevision,
+    });
+    expect(answer.status).toBe(200);
+    const [event] = (await env.feed.poll(null)).events;
+    if (event?.kind !== "work.offered") throw new Error("Missing first offer");
+    const signal = new AbortController().signal;
+    const host = hostHub(env.host.state, env.scratch.clock);
+    expect(await host.decline(event.payload, "policy-refused", signal)).toBe(
+      true,
+    );
+    // Either lets the host that declined be offered it again.
+    if (nth === 2) await seed("unstarted");
+    else await env.host.restart();
+    await env.feed.poll(null);
+    const tracker = refuseDuringBase(env, nth);
+    const offers = async () =>
+      (await env.feed.poll(null)).events.map(({ kind }) => kind);
+    await reofferAll(env, signal);
+    expect(tracker.baseReads).toBe(nth);
+    expect(await offers()).not.toContain("work.offered");
+    tracker.isReadable = true;
+    await reofferAll(env, signal);
+    expect(await offers()).toContain("work.offered");
+  },
+);
+
 test("an explicit Linear dispatch can be rebuilt after a decline and an issue change", async () => {
   const { env, workId, seed } = await openLinearDispatch();
   await using _env = env;
@@ -463,19 +680,275 @@ test("an explicit Linear dispatch can be rebuilt after a decline and an issue ch
     true,
   );
   await seed("unstarted");
-  await reofferDispatches(
-    {
-      storage: env.hub.hub,
-      inTurn: env.inTurn,
-      random: randomBytes,
-      clock: { wallMs: env.scratch.clock.now },
-    },
-    env.source,
-    signal,
-  );
+  await reofferAll(env, signal);
   const next = await env.feed.poll(null);
   expect(next.events[0]?.payload).toMatchObject({
     workId,
     evaluationGeneration: 2,
   });
+});
+
+/** The administrator's `dispatch` command on the same Hub. */
+function command(env: LinearEnv) {
+  return createDispatch({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now },
+    random: randomBytes,
+    source: env.source,
+    inTurn: env.inTurn,
+  });
+}
+
+/** The code that the command refused with. */
+async function refusalOf(answer: Promise<unknown>) {
+  try {
+    await answer;
+  } catch (error) {
+    if (error instanceof RequestRefusal) return error.failure.code;
+    if (error instanceof RefusedCommand) return error.code;
+    throw error;
+  }
+  throw new Error("the command was not refused");
+}
+
+test("the dispatch command offers a Linear issue by its key once for two requests", async () => {
+  const { env, state, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const dispatch = command(env);
+  const [first, second] = await Promise.allSettled([
+    dispatch({ key: "ENG-42" }),
+    dispatch({ key: "ENG-42" }),
+  ]);
+  expect(first).toMatchObject({
+    status: "fulfilled",
+    value: { workId, title: "Sample issue", linearPickupLabel: "confirmed" },
+  });
+  expect(second.status).toBe("rejected");
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("exclusivity-held");
+  expect(state.labelWrites).toBe(1);
+  const served = await env.feed.poll(null);
+  expect(served.events).toMatchObject([
+    { kind: "work.offered", payload: { workId } },
+  ]);
+  expect(
+    await claim(
+      { hub: env.hub, host: env.host, scratch: env.scratch } as never,
+      served,
+    ),
+  ).toMatchObject({ ok: true });
+});
+
+test("the dispatch command refuses a key of an unknown team as Work does", async () => {
+  const { env, state, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const expectedEvidenceRevision = await seed("backlog");
+  const dispatch = command(env);
+  expect(await refusalOf(dispatch({ key: "OPS-7" }))).toBe("not-found");
+  // The Hub read the issue, but its team no longer maps to a repository.
+  const { linear } = env.source;
+  Object.assign(env.source, {
+    linear: { ...linear, teams: linear?.teams.slice(1) },
+  });
+  const work = await env.dispatchRequest({
+    workId,
+    expectedEvidenceRevision,
+    idempotencyKey: "unknown-team",
+  });
+  expect(await codeOf(work)).toBe("not-found");
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  // A team bound to another repository than its mapped one.
+  Object.assign(env.source, { linear });
+  state.boundRepo = OTHER_REPO.repositoryId;
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
+});
+
+test("the dispatch command shares its deadline across both Linear binding checks", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const { scope } = env.source;
+  const checks: [string, AbortSignal | undefined][] = [];
+  Object.assign(env.source, {
+    scope: {
+      async check(...args: Parameters<typeof scope.check>) {
+        checks.push([args[0].kind, args[2]]);
+        return scope.check(...args);
+      },
+    },
+  });
+  expect(await command(env)({ key: "ENG-42" })).toMatchObject({ workId });
+  const [repository, tracker] = checks;
+  expect(repository?.[0]).toBe("repository");
+  expect(repository?.[1]).toBeInstanceOf(AbortSignal);
+  expect(tracker?.[0]).toBe("tracker");
+  expect(tracker?.[1]).toBe(repository?.[1]);
+});
+
+test.each(["dependency-unavailable", "recovery-paused", "quarantine-active"])(
+  "the dispatch command refuses %s as Work does",
+  async (code) => {
+    const { env, workId, seed } = await openLinearDispatch(true, {
+      joinHost: code === "recovery-paused",
+      quarantine: code === "quarantine-active",
+    });
+    await using _env = env;
+    const expectedEvidenceRevision = await seed("backlog");
+    if (code === "recovery-paused")
+      Object.assign(env.hub.hub, { ready: async () => false });
+    expect(
+      await codeOf(
+        await env.dispatchRequest({ workId, expectedEvidenceRevision }),
+      ),
+    ).toBe(code);
+    expect(await refusalOf(command(env)({ key: "ENG-42" }))).toBe(code);
+  },
+);
+
+test("the dispatch command refuses an offer if its deadline passes before storage admits it", async () => {
+  const { env, state, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const offerWork = env.storage.offerWork;
+  Object.assign(env.hub.hub, {
+    offerWork(terms: Parameters<typeof offerWork>[0], signal?: AbortSignal) {
+      return offerWork(terms, signal && AbortSignal.abort());
+    },
+  });
+  expect(await refusalOf(command(env)({ key: "ENG-42" }))).toBe(
+    "deadline-passed",
+  );
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
+});
+
+test("the dispatch command refuses a Linear key that changed on refresh", async () => {
+  const { env, state, workId, seed, queueIssue } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  await queueIssue("backlog", { identifier: "ENG-43", number: 43 });
+  const dispatch = command(env);
+  expect(await refusalOf(dispatch({ key: "ENG-42" }))).toBe("not-found");
+  expect((await env.feed.poll(null)).events).toEqual([]);
+  expect(state.labelWrites).toBe(0);
+  expect(await dispatch({ key: "ENG-43" })).toMatchObject({ workId });
+});
+
+test("the administration channel passes a Linear key or a GitHub issue to the dispatch", async () => {
+  const directory = mkdtempSync(join(tmpdir(), "jig-dispatch-name-"));
+  const databasePath = join(directory, "hub.db");
+  const named: unknown[] = [];
+  const channel = await openAdministration(
+    { databasePath, instanceId: "hub", fenceToken: 1 },
+    {
+      quarantine: () => ({ active: false }),
+      dispatch: async (name: unknown) => named.push(name),
+    } as never,
+    console.error,
+  );
+  try {
+    const send = async (issue: string) =>
+      (await (
+        await fetch("http://localhost/", {
+          unix: administrationSocket(databasePath),
+          method: "POST",
+          body: JSON.stringify({
+            command: "dispatch",
+            instanceId: "hub",
+            issue,
+          }),
+        })
+      ).json()) as { ok: boolean; code?: string };
+    expect(await send("eng-42")).toMatchObject({ ok: true });
+    expect(await send("Example-Owner/Sample#12")).toMatchObject({ ok: true });
+    expect(await send("ENG-0")).toMatchObject({
+      code: "invalid-request",
+      reason:
+        "name the issue as <owner>/<repository>#<number>, or by its Linear key",
+    });
+    expect(named).toEqual([
+      { key: "ENG-42" },
+      { repo: "example-owner/sample", number: "12" },
+    ]);
+  } finally {
+    await channel[Symbol.asyncDispose]();
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+async function refusalError(answer: Promise<unknown>) {
+  try {
+    await answer;
+  } catch (error) {
+    return error as RefusedCommand;
+  }
+  throw new Error("Expected RefusedCommand");
+}
+
+test("dispatch refusal messages match main when Jira is off and include Jira when Jira is on", async () => {
+  const { env, seed } = await openLinearDispatch();
+  await using _env = env;
+  await seed("backlog");
+  const dispatchLinearOnly = command(env);
+  const dispatchWithJira = createDispatch({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now },
+    random: randomBytes,
+    inTurn: env.inTurn,
+    source: {
+      ...env.source,
+      jira: { organizationId: "jira.example", teams: [] },
+    },
+  });
+
+  const linearUnknown = await refusalError(
+    dispatchLinearOnly({ key: "PROJ-999" }),
+  );
+  expect([linearUnknown.code, linearUnknown.message]).toEqual([
+    "not-found",
+    "no Linear team that maps to a repository of this Hub has an issue with this key",
+  ]);
+  const jiraUnknown = await refusalError(dispatchWithJira({ key: "PROJ-999" }));
+  expect([jiraUnknown.code, jiraUnknown.message]).toEqual([
+    "not-found",
+    "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key",
+  ]);
+
+  // Store a second issue with the same key so dispatch refuses ambiguity.
+  const secondItem = "c00757f0-2480-4491-93dc-902ada43d812";
+  const secondTarget = JSON.stringify([TEAM, secondItem]);
+  const partition = trackerPartition(WORKSPACE);
+  env.reads.answer("JigLinearIssue", () =>
+    linearAnswer(
+      linearIssue({
+        id: secondItem,
+        identifier: "ENG-42",
+        number: 42,
+        state: { name: "Our backlog", type: "backlog" },
+      }),
+    ),
+  );
+  await env.hub.hub.recordWebhookDelivery({
+    partition,
+    target: secondTarget,
+    authenticatedIdentity: `linear-${randomBytes(4).toString("hex")}`,
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  expect(
+    await env.reads.refresher.refresh({ partition, target: secondTarget }),
+  ).toMatchObject({ kind: "refreshed" });
+
+  const linearDup = await refusalError(dispatchLinearOnly({ key: "ENG-42" }));
+  expect([linearDup.code, linearDup.message]).toEqual([
+    "several-issues",
+    "the Hub has read several Linear issues with this key; dispatch one from Work",
+  ]);
+  const jiraDup = await refusalError(dispatchWithJira({ key: "ENG-42" }));
+  expect([jiraDup.code, jiraDup.message]).toEqual([
+    "several-issues",
+    "the Hub has read several issues with this key; dispatch one from Work",
+  ]);
 });

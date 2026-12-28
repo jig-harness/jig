@@ -7,12 +7,23 @@ describe("protocol validation and digest", () => {
     const parsed = parseProtocol(DEFAULT_PROTOCOL);
     expect(parsed.errors).toEqual([]);
     expect(parsed.protocol).toEqual(DEFAULT_PROTOCOL);
-    expect(protocolDigest(DEFAULT_PROTOCOL)).toMatch(/^[0-9a-f]{12}$/);
+    const digest = protocolDigest(DEFAULT_PROTOCOL);
+    expect(digest).toMatch(/^[0-9a-f]{12}$/);
+    expect(digest).toBe("f3a704857123");
+    expect(protocolDigest({ ...DEFAULT_PROTOCOL })).toBe(digest);
+    expect(
+      protocolDigest(
+        Object.fromEntries(
+          Object.entries(DEFAULT_PROTOCOL).reverse(),
+        ) as typeof DEFAULT_PROTOCOL,
+      ),
+    ).toBe(digest);
     const modified = {
       ...DEFAULT_PROTOCOL,
       minAvoidableSpendShare: 0.35,
     };
-    expect(protocolDigest(modified)).not.toBe(protocolDigest(DEFAULT_PROTOCOL));
+    expect(protocolDigest(modified)).toBe("002163752ee9");
+    expect(protocolDigest(modified)).not.toBe(digest);
   });
 
   test("rejects unknown fields, invalid shares, and severe loss above total loss", () => {

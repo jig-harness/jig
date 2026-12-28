@@ -28,19 +28,23 @@ export interface RepositoryLabels {
  * The labels setting of the repository the checkout at `path` belongs to,
  * or of the one `slug` names, as the branch pull request `pr` merges into
  * holds it (the default branch when no pull request is named); why it does
- * not read otherwise.
+ * not read otherwise. `signal` ends the reads, whichever is under way.
  */
 export async function baseBranchLabels(
   path: string,
-  { slug, pr }: { slug?: string; pr?: number } = {},
+  {
+    slug,
+    pr,
+    signal,
+  }: { slug?: string; pr?: number; signal?: AbortSignal } = {},
 ): Promise<Outcome<RepositoryLabels, "unreadable">> {
-  const target = await repoTarget(path, slug);
+  const target = await repoTarget(path, slug, signal);
   if (!target.ok) return target;
   const repo = target.value;
   const policy =
     pr === undefined
-      ? await branchPolicy(repo, repo.defaultBranch)
-      : await pullPolicy(repo, pr);
+      ? await branchPolicy(repo, repo.defaultBranch, undefined, signal)
+      : await pullPolicy(repo, pr, undefined, signal);
   if (!policy.ok) return policy;
   const { branch, config } = policy.value;
   const where = `${repo.slug}@${branch}:.config/jig.yaml`;

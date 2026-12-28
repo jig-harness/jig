@@ -24,6 +24,22 @@ import { ISSUE, keepPull, PULL, WIDGETS } from "./hub-work-fixture.ts";
 export const HEAD = "a".repeat(40);
 export const BASE = "b".repeat(40);
 export const EVIDENCE = `sha256:${"f".repeat(64)}`;
+const NONE = {
+  nodes: [],
+  pageInfo: { hasNextPage: false, endCursor: null },
+};
+/** A pull request into the default branch without a label, a review thread or
+ * an issue that it closes. */
+export const CLOSES_NOTHING = {
+  labels: NONE,
+  reviewThreads: { ...NONE, totalCount: 0 },
+  baseRepository: {
+    url: "https://github.com/sample/widgets",
+    defaultBranchRef: { name: "main" },
+  },
+  closingIssuesReferences: NONE,
+  commits: NONE,
+};
 export const PROTECTED = ".github/workflows/build.yml";
 export const DESKTOP = {
   "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Chrome/140",
@@ -44,7 +60,10 @@ export async function keep(
   at: number,
   options: {
     whenReady?: boolean;
+    coverage?: "complete" | "partial";
     failed?: boolean;
+    missingChecks?: boolean;
+    readiness?: Partial<PullReadinessFacts>;
     conflict?: boolean;
     headBranch?: string;
     reviewer?: "human" | "bot";
@@ -57,13 +76,18 @@ export async function keep(
     hold?: boolean;
     draft?: boolean;
     behind?: boolean;
+    title?: string;
+    closes?: readonly string[];
+    mergeState?: string;
     repository?: typeof WIDGETS;
     wire?: Parameters<typeof readReadiness>;
   } = {},
 ) {
   const {
     whenReady = true,
+    coverage,
     failed,
+    missingChecks,
     conflict,
     headBranch,
     reviewer,
@@ -76,7 +100,10 @@ export async function keep(
     hold,
     draft,
     behind,
+    mergeState = behind ? "BEHIND" : "CLEAN",
     repository = WIDGETS,
+    title = "Add a widget",
+    closes = repository === WIDGETS ? [ISSUE] : [],
     wire,
   } = options;
   const readiness: PullReadinessFacts = {
@@ -111,12 +138,15 @@ export async function keep(
             reviewSkipped: false,
           },
         ]
-      : [],
+      : missingChecks
+        ? null
+        : [],
     mergeable: conflict ? "CONFLICTING" : "MERGEABLE",
-    mergeState: behind ? "BEHIND" : "CLEAN",
+    mergeState,
     threadsComplete: true,
     reviewedHead: true,
     ...(wire ? readReadiness(...wire) : {}),
+    ...options.readiness,
     ...(paths ? { changedFiles: { headSha: head, baseSha: base, paths } } : {}),
   };
   await keepPull(
@@ -124,10 +154,12 @@ export async function keep(
     at,
     { coverage: "complete", events: [] },
     {
-      closes: repository === WIDGETS ? [ISSUE] : [],
+      closes,
       repository,
+      ...(coverage === undefined ? {} : { coverage }),
       readiness,
       facts: {
+        title,
         prNumber,
         state: closed ? "closed" : "open",
         headSha: head,
@@ -249,6 +281,7 @@ export async function configuredPublisher(
     ...(await browser(hub)),
     ...DESKTOP,
     "x-jig-merge-wait-reason": "1",
+    "x-jig-merge-blockers": "2",
   };
   expect(await firstControl(hub, headers)).toMatchObject({ button: "none" });
   expect(await signed(publisherPoll)).toMatchObject({

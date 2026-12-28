@@ -3,7 +3,9 @@
 A webhook must never reach a host operation, even when a proxy forwards it
 to the wrong socket. The Hub binds a separate server for each audience and
 selects routes from the [protocol bindings](../protocol/src/bindings/).
-The existing plugin remains the production writer.
+The installed dispatcher's publisher (`packages/dispatcher`) pushes the
+branches and opens the pull requests ([publish what an attempt
+made](#publish-what-an-attempt-made)).
 
 ## Run the installed Hub
 
@@ -14,12 +16,14 @@ directories. The example runs from the Hub directory and reads Relay from
 Save the following as `hub.json` after replacing the paths and digest
 placeholders. All paths must be absolute. `recoveryLogPath` names the file of
 the [recovery log](#the-recovery-log-in-a-file), which needs no database
-server. A team that runs PostgreSQL can
-[keep the log there](#the-recovery-log-in-postgresql) instead. Mount an Ed25519
+server, and `recoveryCopyPath` optionally names its synchronous copy on another
+disk. A team that runs PostgreSQL can
+[keep the log there](#the-recovery-log-in-postgresql) instead, and
+[the database too](#the-database-in-postgresql). Mount an Ed25519
 private key in Privacy-Enhanced Mail format as a file
 readable only by the service account: start refuses a file that group or others
 can write, or can read unless it sits on a read-only mount that root or the
-service account owns. `provision` does not read it. Keep secret values out of the
+service account owns. `provision` does not read this key. Keep secret values out of the
 configuration. Use the approved lowercase SHA-256 values for the release
 manifest and each package. The package values come from `outputDigest` in
 each trusted build's `.evidence/build.record`. Until signed manifests arrive
@@ -91,21 +95,55 @@ database that a Hub has served from. `generation` is the
 with. Leave it as it is afterwards: each [restore](#back-up-and-restore)
 advances the stored one, and the recovery log keeps it. Startup requires an existing matching database. An empty file, or one
 whose provisioning stopped before its instance row, is refused as unprovisioned;
-run `provision` again to finish it. Startup then takes its listener
+run `provision` again to finish it.
+
+`provision` makes a new database, and the recovery log and copy that are
+configured as files, beside their paths, and puts each in place when it is
+whole. If a kill, a power failure or a full disk ends it earlier, make room and
+run it again. A kill or a power failure can leave a file
+with `-draft-` in its name, which you can delete after that. A Hub of an
+earlier release could leave a half-made database and a `-journal` file instead.
+`start` and `provision` then refuse with `unfinished-first-start`, name both
+files and say what to do. They say so only when nothing in the files shows that
+a Hub has served from them. If they also name a recovery log that is absent,
+mount its disk first.
+
+Startup then takes its listener
 addresses and checks that the database is [not a copy](#back-up-and-restore)
 and that its recovery would succeed. A start refused by one of these checks
 leaves the log's fence alone, so it cannot stop a Hub that is serving. After
 them startup fences the independent log, replays the decisions this database
 missed and passes the recovered authority to the listeners, which sign host
-replies under that fence. Each start verifies every entry and payload of the
-log, and keeps only those after the local checkpoint in memory. An entry or a
-payload that was lost or changed on either side of the checkpoint refuses the
-start. A pause or a stopped recovery logs `hub.recovery-failure` once, with a
-closed code, the kind of partition and the entry it concerns, and never a
-message or a connection string. A cause that concerns no single entry, such as
-a fence that another start moved, names the last decision this Hub recorded.
+replies under that fence. Each start logs `hub.start-step` for every step of
+the start, with its fixed name and elapsed milliseconds, and `hub.started` with
+the whole start's milliseconds once the listeners are reported; a step is
+logged whether or not it crossed the loop-stall threshold. Each start verifies
+every entry and payload of the log, and keeps only those after the local
+checkpoint in memory. The rehearsal and the recovery after fencing each
+verify the retained chain. For a log in a file, each of the two reads every
+payload once, in the order in which the file stores them, and then the entries
+of each partition. With small payloads, allow the process 400 MiB plus 128 bytes
+for each payload in the log until these two checks end: 990 MiB for 4.8 million
+payloads of 200 bytes. The runtime frees memory when it chooses, so equal starts
+differ: 490 to 620 MiB were measured there, and 440 to 680 MiB for 3.6 million.
+Each payload is read whole, so large ones need more, and the entries after the
+local checkpoint come on top. A lost or changed entry or payload on either side
+of the checkpoint refuses the start. A [pause](#when-the-hub-pauses) or a stopped recovery logs
+`hub.recovery-failure` once, with a closed code, the kind of partition and
+the entry it concerns. The event excludes messages and connection strings. For
+an entry that this release can't apply it also says
+[what the entry is and what is wrong](#rehearse-a-way-back). A
+cause that concerns no single entry, such as a fence that another start
+moved, names the last decision this Hub recorded.
 The two are left out when recovery stops before it can tell, as when the
-coordinator cannot be read. A new Hub's first start also records a six-minute
+coordinator cannot be read. Once it has started, the Hub also checks its stored
+rows about viewers: grants, profiles, the group mapping, tokens, sessions and
+work requests. It logs `hub.viewer-rows-damaged` with a code, the kind and the
+number of rows for each kind that has damaged ones, and nothing that a row
+holds. The check only logs: a row that is not JSON refuses the request that reads
+it, but a wrong field may be read as it is. A group mapping
+that the start itself cannot read refuses the start, which logs the same event
+first. A new Hub's first start also records a six-minute
 [quarantine](#opening-recovered-storage) from the Hub's clock, and a later
 start keeps that end time. `/ready` answers 503 once another start has fenced
 the log. A database that disagrees with the log is refused as
@@ -137,28 +175,79 @@ recovery log holds each decision before the database does, so a
 
 It survives a crash, a power cut, and a damaged, lost or restored database. It
 does not survive its disk, which it usually shares with the database: losing
-that disk loses the Hub. A copy of the log on a second disk is planned (#4011).
+that disk loses the Hub.
+
+After a write error of the disk, the Hub stops deciding. Check the disk, then
+start the Hub again. The system may have dropped what it could not write, and
+still show it to every program until the next power cut. So each start first
+writes the end of the log, and of its copy, to the disk again, and only then
+relies on it. A disk that fails again there refuses the start.
+
+With `recoveryCopyPath`, a second SQLite file on another disk keeps a
+synchronous copy of the log. Every append, erasure and fence move is synced in
+the copy before the Hub acknowledges it, and a copy that cannot be written stops
+the Hub. A start refuses a log that is behind its copy, because the database and
+log may have been rolled back together. A copy that misses only the last entries
+is brought up to date by the start.
+
+When the two files do not fit, the start checks both: SQLite's structure, the
+entries, payloads and evidence, and what each file tells of that the other one
+lacks. `provision` and `restore` do the same. Each refusal names the next step,
+and says so when that step can lose something:
+
+- **The log is whole and holds all that the copy tells of.** The copy is damaged,
+  lost something or was put back. The refusal is `log-invalid` or `log-replaced`
+  and names the copy. If `recoveryCopyPath` is right, stop the Hub and move the
+  copy and its `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a
+  symbolic link, move the link away too. Run `provision` to make a new copy from
+  the log. When the copy is damaged, do this only if neither the database nor the
+  log was put back from a backup or a snapshot.
+- **Otherwise, when the copy is whole and holds all that the log tells of,** follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost).
+- **One file is whole, but the other one tells of something that it lacks.** The
+  Hub cannot tell a change that nobody was told of, as a power cut leaves it, from
+  one that is lost. The refusal says what the way by hand can lose. From a whole
+  copy: move the log away and follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost). From a whole
+  log: move the copy away and run `provision`. Keep the files that you move away.
+- **Neither is whole and as the Hub left it.** The refusal says that neither file
+  can be made again from the other, and changes nothing. Keep both files. Put back
+  the directory of the log that the Hub used last, if it was only moved. Otherwise
+  [set up a new Hub](#after-the-recovery-log-is-lost).
+
+A start does not look for damage that both files share. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy covers
+a lost first disk, and `rebuild-log` makes the log again from it under a new
+recovery epoch. It first checks the copy in the same way, and makes no log from a
+damaged one. With the log gone, nothing shows that a copy lost evidence, a purge
+mark or an authority advance.
 
 Keep these rules, because no database server enforces them:
 
 - **Never start a Hub from a snapshot of a whole disk or virtual machine.**
-  The snapshot takes back the database and the log together, and the Hub cannot
-  notice. It could start work twice or accept a host that you revoked.
+  Without a synchronous copy outside the snapshot (or when the snapshot rolls
+  back the copy too), the snapshot takes back the database and the log together
+  and the Hub cannot notice: it could start work twice or accept a host that you
+  revoked. When `recoveryCopyPath` sits on a second disk outside the snapshot,
+  startup catches a rolled-back log and refuses it as `log-behind-copy`.
 - **Run agents where they cannot open the log**, under another account or in
   an isolation without its directory. Whoever can write the log can rewrite
   what the Hub decided.
-- **Leave the file alone.** The Hub refuses it for good after it was copied
-  back or renamed, after its mode or owner changed, and after another program
-  wrote to it. Changing it back does not help. The
-  files beside it whose names begin with its name belong to it. Open it
-  only read-only, for example with `sqlite3 -readonly`.
+- **Leave the file alone.** Never write a backup over the recovery log in place.
+  If a move of the write-ahead log (`-wal`) into the main file is interrupted,
+  a backup taken since the last completed move can pass the checks on the
+  main file until another move finishes. Without a synchronous copy, the log
+  can then lose acknowledged changes without reporting the loss
+  ([#5395](https://github.com/jig-harness/jig/issues/5395)). The Hub normally
+  refuses a log that was copied back, renamed, written to by another program,
+  or had its mode or owner changed. The files beside it whose names begin with
+  its name belong to it. Open it only read-only, for example with
+  `sqlite3 -readonly`.
 - **Keep it on a local disk**, with more free space than the file that ends in
   `-wal` takes. The Hub moves that file into the log from time to time.
 
 A refused log ends the command with one line: the cause, the file and the next
-step. A Hub that already serves stops deciding and signing instead. `/ready`
-answers 503, and its log has the cause as `kind` of the event `hub.recovery`.
-Start it again to read the whole line.
+step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
@@ -169,23 +258,116 @@ start.
 | Cause | What happened |
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |
-| `log-leftovers` | A log that is gone left files at this path. |
-| `log-exists` | Another `provision` was faster. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. |
+| `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
+| `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
 | `log-on-network` | The log is on a network file system, or on one that a program provides, such as `sshfs`. |
+| `log-behind-copy` | The log is behind its synchronous copy, so the database and log may have been rolled back together. |
 | `log-busy` | Another process holds the log. |
 | `log-full` | The disk is full. No acknowledged decision is lost. |
 | `log-unavailable` | The file cannot be read or written. |
 
+#### When the Hub pauses
+
+A decision goes into the recovery log first and into the database after it.
+When one of these writes fails, or its answer is lost, the Hub cannot know
+whether both have the decision. It then pauses: it decides and signs nothing,
+`/ready` answers 503, and nothing that it acknowledged is lost. Its log has
+`hub.recovery-pause` with the time, a closed `code` and what ends the pause:
+
+| `needs` | What ends the pause |
+| --- | --- |
+| `nothing` | The Hub itself. It has not looked yet, or it could not read or write the log or the database and looks again. `problem` says what it met. |
+| `room` | You free space on the disk of the database, the recovery log or its copy. The Hub then goes on by itself. |
+| `repair` | You repair what kept the Hub from reading or writing the log or the database for more than an hour. `code` and `problem` name it: a disk that is read-only or gone, a missing permission, a server that is down, another program that holds the log. The Hub then goes on by itself. |
+| `restart` | A person. Another start took over, the database and the log do not fit, a file or the installed package was changed, or the look itself failed or took longer than 15 minutes. Read the log, then start the Hub again: a start that cannot go on says why. |
+
+The Hub never goes on in the same process. It checks what a start checks before
+it changes anything, with the configuration it runs with: the installed package,
+the dashboard's files, the database and the log. It tries on a copy the
+decisions that the database misses, and proves that the disks take the first
+writes of a start, all at the same time. For that it writes to new files beside
+the database and the log, whose names it removes before it writes, so they take
+no room once it ends, even after a kill. It looks at the end again whether
+another start took over. Only when all of this succeeds does it end, with exit
+code 1 and the line `pause-over`. The start after it settles the open decision
+once. So **run the Hub under a service manager that starts it again after a
+failure**, such as systemd with `Restart=on-failure`. Without one it stays down until you start it.
+
+It first looks when it has run for 20 minutes, or a second after the pause when
+it has run longer. A service manager gives up on a program that fails too often,
+and this keeps the Hub to three starts an hour. To go on earlier, restart it
+yourself. Later looks come after 5 seconds, 15 seconds, a minute, and then every
+five minutes, also while it needs `room` or `repair`.
+
+A disk can fill up again between the last look and the start after it. A start
+that meets a full disk therefore does not end at once: it logs
+`hub.recovery-pause` with `room`, waits until it has run for 20 minutes, and
+then ends for the service manager to start it again. Free space and restart it
+to go on earlier. Until then nothing listens, so only this log tells of it.
+
+The check for room doesn't cover the disk that holds PostgreSQL's own
+write-ahead log: it writes a temporary table, which passes while that disk
+is full. Watch that disk on the server.
+
+A start whose PostgreSQL server is away, for the database or for the recovery
+log, waits as well. It logs `hub.recovery-pause` with `nothing` and the
+`problem`, and tries again after 1 second, 5 seconds, 15 seconds, and then every
+30 seconds, in the same process. So the Hub serves again soon after the server
+answers. After 20 minutes it ends, for the service manager to start it again.
+
+The same holds while a session that was cut off still has the lock on the
+decisions (`problem` is `55P03`): the start waits until PostgreSQL has ended that
+session, and does not end it itself. While a start waits it keeps no session, lock or
+address, and a stop ends it at once. Another Hub can start on the same store
+meanwhile. The waiting start then ends with `recovery-unsafe` and leaves the
+store to that Hub.
+
+A start that fails for any other reason ends at once: a wrong password, a
+database that does not exist, a server without the configured TLS, or storage
+that is damaged or does not fit. A wrong host name or port looks like a server
+that is away, so that start waits.
+
+Don't start a second Hub beside a paused one: stop the paused one first. One
+that starts in the moment between the last look and the end loses the Hub to the
+service manager's start.
+
+The dashboard says the same. Health and one card in the Inbox name the time,
+the cause and what to do while the pause needs `room`, `repair` or `restart`,
+and both go when the pause ends. A paused Hub cannot sign, so a dispatcher
+trusts none of its replies. It only names the pause in its error.
+
 #### After the recovery log is lost
 
-No command makes a lost or refused log again, and a database backup cannot be
-opened without it. Set up a new Hub:
+Without `recoveryCopyPath`, no command makes a lost or refused log again, and a
+database backup cannot be opened without it. With the copy still on its second
+disk, stop the Hub and prevent automatic restart until recovery is complete.
+Verify the Hub process has stopped before moving or rebuilding any log files.
+Move any older or refused log and its `-wal`, `-shm` and `-note` files away if
+they remain. Run `rebuild-log` to make the log again from the copy under a new
+recovery epoch. If the database was lost too, put back a backup or run
+`provision`. Run `restore` before starting the Hub, even if the database
+survived.
+
+If `rebuild-log` ends with an error, as on a full disk, repair the cause and run
+it again. When it then answers `log-exists`, the earlier run may have made the
+log before it ended. If you had moved every older log away before that run, this
+is the new one: run `provision`, which brings the copy up to date, and then
+`restore`. Otherwise it may be an older or refused log: move it away as above and
+run `rebuild-log` again.
+
+```sh
+bun --no-env-file --no-install main.js rebuild-log hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+Otherwise set up a new Hub:
 
 1. Stop the Hub, keep it from starting again by itself throughout the rebuild,
    and verify the Hub process is no longer running before moving files,
@@ -202,6 +384,100 @@ opened without it. Set up a new Hub:
 6. Settle by hand what the old Hub had started: its open pull requests and
    branches are still on the forge.
 
+### The database in PostgreSQL
+
+The Hub can keep its own database on a PostgreSQL 18 server. Replace
+`databasePath` in `hub.json` by these two fields:
+
+```json
+{
+  "databaseUrlFile": "/run/secrets/hub-database-url",
+  "statePath": "/var/lib/hub/hub"
+}
+```
+
+- `databaseUrlFile` names a file with the connection URL, under the same rules
+  as the [recovery log's](#the-recovery-log-in-postgresql): a secret file, with
+  a password in the URL, and `verify-full` for any server that isn't on this
+  machine's loopback address. `provision` reads this file too.
+- `statePath` is where the names of the Hub's own files begin: the count of its
+  last commit (`<statePath>-run`), its administration socket and the devices
+  that receive notices. Keep it on a local disk that only the service account
+  can write.
+
+Give the Hub a database of its own, with the C locale. Its login role owns the
+database, because `provision` makes and upgrades the tables:
+
+```sql
+CREATE ROLE hub LOGIN PASSWORD '<password>';
+CREATE DATABASE hub OWNER hub TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C';
+```
+
+Then run `provision` and `start` as above. An upgrade of the Hub runs
+`provision` again before the start.
+
+**Keep the server close.** While the Hub waits for its database it does nothing
+else, so the server belongs on the same machine or in the same data centre, at
+half a millisecond or less. No request waits longer than five seconds: a
+decision that takes longer is undone and refused as busy. After an answer that
+is lost, the Hub finds out whether the decision was stored. When it can't, it
+stops deciding, `/ready` answers 503, and the next start sorts it out.
+
+**Back up with the server's own tools**, `pg_dump` or continuous archiving. The
+Hub's `backup` command copies only a database in a file and refuses here. To
+put one back, stop the Hub, restore the dump into an empty database made as
+above, name it in `databaseUrlFile`, and run:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json
+bun --no-env-file --no-install main.js restore hub.json
+bun --no-env-file --no-install main.js start hub.json
+```
+
+`provision` upgrades a backup of an earlier release and changes nothing else.
+[Restore](#back-up-and-restore) then replays from the recovery log what the
+backup misses. `start` refuses a restored database, and one whose server lost
+the last commits when another took over, as `restore-required`. A server that
+only restarted, or a standby that has every commit, goes on without a restore.
+
+#### Move an existing Hub to PostgreSQL, or back
+
+The `transfer` command copies a stopped Hub's database into an empty one of the
+other kind and proves the copy. It works the same in both directions.
+
+1. Write a second configuration, for example `hub-postgres.json`: the first one
+   with only the [database's fields](#the-database-in-postgresql) changed. The
+   recovery log stays the same one.
+   Give `statePath` the first one's `databasePath`: the devices of
+   [Web Push](#web-push-notifications) are in a file beside it, `<databasePath>.push`, which
+   `transfer` doesn't copy. On the way back to a new file, copy that file to
+   the new name while the Hub is stopped.
+2. Stop the Hub with SIGTERM, wait until it has ended by itself, and keep it
+   from starting again. After a crash, start it once more and stop it.
+3. Make the new database and fill it:
+
+   ```sh
+   bun --no-env-file --no-install main.js provision hub-postgres.json
+   bun --no-env-file --no-install main.js transfer hub.json hub-postgres.json
+   ```
+
+4. Start the Hub with the second configuration.
+
+`transfer` reads every row back from the new database and compares the number
+of rows and a SHA-256 digest of each table before it commits. Any difference
+leaves the new database empty. It prints the counts and digests, and changes
+neither the first database nor the recovery log. Until the Hub starts from the
+new database, you can still start it from the first one instead. Whichever
+starts first goes on, and the other is refused as `restore-required`. To move
+back later, run `transfer` the other way into a new empty database: the old one
+lacks every decision since.
+
+It refuses as `hub-not-stopped` unless the last run ended by itself, as
+`restore-required` when the first database isn't the one that the last run
+left, and as `database-in-use` when the new one has rows of its own. If the Hub
+is started while a copy runs, `transfer` reports `hub-not-stopped` after the
+copy: provision another empty database for the next try.
+
 ### Back up and restore
 
 Take a backup with the `backup` command. The Hub may keep serving. The command
@@ -210,7 +486,9 @@ read, and refuses a file that exists. First it rehearses the restore of that
 file, which reads every entry of the recovery log: a log that lost or changed
 an entry is found now, not when you need the backup. If the Hub is too busy
 writing or restarts during the backup, `backup` refuses as `hub-busy` without
-writing the file; try again. Encrypt the file and
+writing the file; try again. It also checks the whole copy with SQLite's
+`integrity_check`, which takes some seconds for each gigabyte, and writes no file when the
+database [is damaged](#after-the-database-is-damaged). Encrypt the file and
 store it away from the Hub machine.
 The backup does not contain the recovery log, and cannot be restored without it.
 
@@ -254,6 +532,10 @@ removes. For any other copy the Hub compares contents:
   After a crash the database is at most one commit ahead of it.
 - The recovery log records which run serves. A clean stop commits once more and
   records the final count there, so every copy made during the run is behind.
+  A power cut during the stop can lose that last, empty commit of the database.
+  The `-run` file is then behind the recovery log as well, and the Hub starts.
+  An older release that doesn't know this case refuses that database as
+  `restore-required`. Its `restore` keeps every decision.
 - The database remembers what its last checkpoint moved into the main file. A
   main file that is older does not belong to the write-ahead log beside it.
   `restore` then drops that log, and replays the decisions from the recovery log.
@@ -275,11 +557,73 @@ and its `-run` file, taken while the Hub runs and put back after that same run
 crashed or could not record its stop, looks like the crash itself. It starts
 only when it misses at most one decision, which is then replayed. Always run
 `restore` after you put back a snapshot. A copy taken after a clean stop and
-put back before the next start is the same database, and it starts.
+put back before the next start is the same database, and it starts. So does a
+snapshot of the database and its `-run` file that was taken after the run's last
+change: it misses nothing.
+
+A stop leaves the write-ahead logs beside both files, and the next start moves
+them in. Whoever copies `hub.sqlite` or the recovery log of a stopped Hub by hand
+must copy its `-wal` file too, or the copy misses the latest decisions.
 
 A restore refused as `recovery-unsafe` found a copy that does not belong to
-this recovery log, for example another installation's backup, and changed
-nothing in the log.
+this recovery log, for example another installation's backup, or a log with an
+entry that this release can't apply. It changed nothing in the log.
+
+#### Rehearse a way back
+
+A release that changes the database's schema can write decisions that the
+release before it can't replay. Then the older release's `restore` refuses, and
+no backup helps. Find out before you need it, with the **older** release's
+`main.js`, a backup that this release wrote, and the recovery log or a copy of
+it:
+
+```sh
+bun --no-env-file --no-install main.js rehearse-restore hub.json \
+  /srv/backups/hub.sqlite /srv/backups/recovery-log.sqlite
+```
+
+The command only reads the files you name, and restores on private copies in a
+new directory beside the database, which it then deletes. Keep enough free
+space there for the log and two databases. A rehearsal that is killed leaves
+that directory, `hub-restore-rehearsal-` and six characters: delete it, since
+it holds copies of both files. It needs none of the Hub's
+secrets. It prints one line and ends with exit code 0 only when this release can
+replay the whole log onto the database:
+
+```json
+{"rehearsed":{"replays":false,"refused":{"code":"invalid-database","partition":"repo","seq":412,"kind":"future_wait","problem":"unknown-kind"},"originalsUnchanged":true}}
+```
+
+- `replayed` counts the decisions it tried, when all of them apply. Only the
+  kinds of entries that this log holds are proven, so rehearse again with the
+  log of a Hub that has served for a while.
+- `refused` is the first entry that stopped it: the kind of partition, the
+  entry's number there, its `kind` (the table it writes) and, for an event, its
+  `family`.
+- `originalsUnchanged` compares SHA-256 digests of the files from before and
+  after. When a program changed them meanwhile, as a serving Hub does, a
+  rehearsal that found no fault ends as `hub-busy`: give it copies.
+
+It rehearses the replay alone. The real `restore` also checks the installed
+package's digest and the [source bindings](#source-bindings-at-a-restore).
+
+`restore` and `start` log the same fields in `hub.recovery-failure`:
+
+| `problem` | What stands in the way |
+| --- | --- |
+| `unknown-kind` | This release has no such table in its entries. |
+| `unknown-column` | The row has a column that this schema lacks. |
+| `missing-column` | The row lacks a column that this schema has. |
+| `refused-value` | A constraint of this schema refuses a value. |
+| `unreadable-value` | This release can store the row but not read it. |
+| `different-row` | The database holds another row than the entry replaces, as when it isn't this Hub's. |
+| `other-partition` | The row belongs to a partition that the entry may not change. |
+| `malformed` | The entry isn't in the log's form. |
+
+The older release must have this command itself. It rehearses a database and
+a log in files, not in PostgreSQL. The release
+notes of each release that moves the schema say "Way back after serving: yes"
+or "no". With no, plan the switch as forward-only.
 
 #### Source bindings at a restore
 
@@ -328,6 +672,87 @@ work once the quarantine ends; no dispatcher restart is needed. The restore
 does not write to a registry, so the generation in a source's own record stays
 as its owner left it.
 
+### After the database is damaged
+
+When the disk reports a write error at a commit, the Hub pauses with
+`storage-error`. The next start writes the database's write-ahead log to the
+disk again before it moves that log into the database, and so do `restore` and
+an upgrade by `provision`. While the disk still refuses, they refuse too and
+leave the database as it is.
+
+Releases before this one did not do that. A power failure during the start after
+such an error could leave a database whose pages or indexes do not fit each
+other. No start looks for that, since the check reads the whole file: a Hub can
+serve from a damaged index. `backup` refuses when the damage is in the data or
+its indexes. It checks its copy, which leaves unused pages out, so damage in
+those shows only in step 2.
+
+After a write error the log can hold a commit that is on no disk. Any program
+that opens the database to write, such as `sqlite3` without `-readonly`, moves
+that commit into the database when it closes, and a power failure then damages
+it. So do these steps in this order, as the service account. They need the
+`sqlite3` program (on Debian and Ubuntu the package `sqlite3`); if you can't
+install it, do step 1 and then step 6, which needs none:
+
+1. Stop the Hub, keep it from starting again by itself, and keep a copy of the
+   database with its `-wal` and `-run` files.
+2. Look at the whole file without changing it:
+
+   ```sh
+   sqlite3 -readonly /var/lib/hub/hub.sqlite 'PRAGMA integrity_check;'
+   ```
+
+   If the answer is `ok`, there is nothing to repair: start the Hub.
+3. Put a copy of the log that is on the disk in its place. Without a `-wal`
+   file, go on with step 4. Only if the last line is `done` is the copy on the
+   disk. Otherwise the disk still refuses: repair or replace it, mount its file
+   system again if it became read-only, and begin this step again.
+
+   ```sh
+   cd /var/lib/hub &&
+     cp -p hub.sqlite-wal hub.sqlite-wal.new &&
+     dd if=hub.sqlite-wal of=hub.sqlite-wal.new bs=1M conv=notrunc,fsync &&
+     mv hub.sqlite-wal.new hub.sqlite-wal &&
+     dd if=/dev/null of=hub.sqlite-wal conv=notrunc,fsync &&
+     echo done
+   ```
+
+   The second `dd` writes nothing into the log. It makes the disk take the new
+   name, and reports an error. This was tried on ext4; other file systems may
+   not promise it. Don't use `sync` instead: on some systems, such as Ubuntu
+   26.04, `sync` with a file name reports no error, and `sync -f` can report an
+   old one from before the disk was repaired.
+
+4. Make every index again and check the result:
+
+   ```sh
+   sqlite3 /var/lib/hub/hub.sqlite 'REINDEX; PRAGMA integrity_check;'
+   ```
+
+5. If the answer is `ok`, start the Hub and take a new backup.
+6. With any other answer or an error, put back a backup made before the damage,
+   or delete the database with its `-wal` and `-shm` files and `provision` a new
+   one. Then run `restore`, which replays from the recovery log what is missing,
+   as [Back up and restore](#back-up-and-restore) says.
+
+A backup that an earlier release made after the damage can carry it. Check one
+with `PRAGMA integrity_check` before you rely on it.
+
+### Go back to a release with schema 12
+
+A release that keeps the changes of each pull request's head moves the database
+to schema 13, which no earlier release opens. To go back, stop the Hub and run
+this with the newer release:
+
+```sh
+bun --no-env-file --no-install main.js provision hub.json --schema 12
+```
+
+It removes only rows that the Hub can make again from its stored reads, and
+refuses while a Hub serves the database. Then start the older release on the
+same database and recovery log. No decision is lost and no restore is needed.
+`provision` of the newer release brings the database forward again.
+
 ### Go back to the release before schema 8
 
 The first `provision` of a release with rolling upgrades moves the database to
@@ -347,16 +772,19 @@ release cannot repeat. Go on with this release or a newer one.
 ### Walk through Relay
 
 1. Open the dashboard origin in a browser. The auth listener serves Relay
-   in `hub` and `both` modes. In `front` mode omit the auth listener and route
-   browser requests to the feed listener. Preserve the public Host header.
-2. Try signing in with `GET /auth/login` on the auth listener. Expect
-   `not-found`: sign-in through an identity provider comes after the cutover.
+   in `hub` and `both` modes, the feed listener in `front` and `both`. In
+   `front` mode omit the auth listener and route browser requests to the feed
+   listener. Preserve the public Host header.
+2. Open `/auth/login` on the auth listener. With the `oidc` settings of
+   [the company's identity provider](#people-of-the-companys-identity-provider)
+   it sends you there to sign in; without them it answers `not-found`.
 3. Request an item with `POST /feed/work/show` on the same dashboard
    origin as Relay. An anonymous request returns `unauthorized`. To read a
    stored item, let a viewer in and [follow the work](#follow-the-work).
 4. Send SIGTERM or press Ctrl+C. The Hub withdraws readiness, stops
    accepting requests and drains pending work within `shutdownMs` before
-   closing storage and flushing the log.
+   closing storage and flushing the log. Closing waits for about three disk
+   flushes.
 
 The [installed walkthrough](../../tools/packages/hub-program.test.ts) exercises
 these steps and restarts the same database, with the log in PostgreSQL. The
@@ -425,6 +853,11 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 | `rotate` | Replaces the signing key, in the last 14 of its 90 days. |
 | `leave` | Ends the enrollment and then deletes the key. It also works after a revocation. |
 
+A `restart`, and the first use of a rotated key, raise the host's grant
+revision. The host can no longer renew an owner lease that it took before. It
+takes a new one after the old one has ended and its work has drained. A
+`leave` also works during the [quarantine](#opening-recovered-storage).
+
 The server commands ask the running Hub through a socket in
 `<databasePath>.admin/`, a directory only its own account can open. They never
 open the database, which would fence the Hub they mean to administer.
@@ -435,11 +868,44 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Owner's chores on an installed single-machine host
+
+A fresh single-machine install joins without `--owner-eligible`, the grant to
+hold the single writer's owner lease of a repository. The Hub currently
+supports acquiring and renewing that lease. Running the owner's chores
+(notices, pull-request state labels and board updates) still requires the Hub
+to offer those duties and the host to claim and execute them.
+
+The installing person enables lease eligibility with the
+[owner-chores command](../../tools/hub-install/README.md#owners-chores-on-an-installed-single-machine-host),
+which also repeats it during the 90-day grant renewal and lists the credential
+that each chore needs. Each repository opts in on its default branch:
+
+- Pull-request state labels: `dispatch.labels.enabled: true`.
+- Notices: `dispatch.notices_branch`.
+- Board updates: `issue_tracker.states`, or a GitHub Projects board with
+  `issue_tracker.github.states_from: project` and
+  `issue_tracker.github.project`.
+
+The host then keeps the owner lease of each such repository.
+
+## See releases waiting for a tag
+
+Run `bun main.js releases hub.json OWNER/REPOSITORY` on the Hub. The
+administration socket returns the managed base commit, changelog versions
+missing a tag on GitHub, and the configured release pull request when one is
+open. Its blockers name required checks, open review threads, conflicts or
+approval requirements when the forge reports them. Open the linked pull
+request to address its blockers.
+
 ## Compare models by kind of work
 
 Run `bun main.js model-performance hub.json` on the Hub. Its administration
-socket returns one row per model and kind of work for launches in the past
-28 days. The report counts each attempt once. `sample` is `too few` below 30
+socket returns one row per model, kind of work and brief guidance digest for
+launches in the past 28 days. A run whose host gave its worker extra brief
+guidance records the text's digest in the launch route, so trials of two texts
+on the same stage and model family are compared apart. The report counts each
+attempt once. `sample` is `too few` below 30
 known outcomes, and a share or median of fewer than 30 values is `null`. It
 uses a model reported in token evidence when available and counts
 configured-model fallbacks separately. A run with several reported models counts
@@ -451,7 +917,7 @@ have an unknown outcome, and so has a repair that was cut short.
 `medianRounds` uses settled pulls opened by the Hub, including pulls with zero
 repair launches. `medianMinutes` uses recorded agent start and exit times.
 The report has no per-attempt identifiers, runner names, credentials or prompt
-text.
+text; a brief guidance digest names a text without showing it.
 
 A runner that uses a custom endpoint may set `supplier` to the provider's
 public name in lower case, such as `sample-provider`. The dispatcher records
@@ -478,13 +944,33 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
+| `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
 | `no-host`, `outside-scope` | No host is enrolled, or no host's grant names the repository. |
 | `grant-unavailable` | No host whose grant names the repository has connected with its current grant, or, with several hosts, asked for its feed in the last two minutes. |
-| `hosts-busy` | With several hosts, each host that may serve the repository has no free slot; or each one reported that none of its runners can start an agent. |
+| `provider-not-allowed` | No host that can serve the work reports a runner on a provider permitted by the repository. |
+| `hosts-busy` | With several hosts, each host that may serve the repository has no free room for the work's stage; or each one reported that none of its runners can start an agent. |
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
-| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. |
+| `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. After a merge, a person may [resume the rest](#after-the-merge). |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
+
+A Linear issue is named by the key that Linear shows:
+
+```sh
+bun main.js dispatch hub.json ENG-42
+```
+
+The Hub finds the key among the issues it has read of the mapped Linear teams
+(`teamRepositories`), so an issue that its listing has not reached yet is
+`not-found`. It then makes the checks of a dispatch from Work: the
+organization, the team and its binding to the mapped repository, and Linear's
+own answer whether the issue may start. It refuses with Work's codes, such as
+`not-found` for a team that maps to no repository here, `effect-forbidden` for
+an issue in Triage, `exclusivity-held` for one already offered, started or
+assigned, `attempt-closed` for one that is done, and `dependency-unavailable`
+when no host can take the work. On success it tries to add the configured
+pickup label and prints whether Linear confirmed it.
 
 `host.feed` returns the host's open offers after the position in its cursor,
 oldest first, and waits up to 30 seconds for one. An offer keeps its position
@@ -530,9 +1016,13 @@ host ([Several hosts](#several-hosts)) unless one of these holds it:
   starts an issue once;
 - the recovery quarantine, a binding that is not verified, or no connected host
   with a grant for the repository;
-- with several hosts, no such host with a free slot (`capacity-limit`). The
-  Hub looks again within a minute, since a slot frees or a host returns without
-  a decision of its own.
+- with several hosts, no such host with a free slot for the issue's stage
+  (`capacity-limit`). The Hub looks again within a minute, since a slot or a
+  stage's room frees or a host returns without a decision of its own.
+
+[Declared priorities](#start-work-by-declared-priorities) decide which eligible
+issue goes first. Without any, the tracker's priority does, then the older
+issue, with the repositories in turn.
 
 The Hub stores each offer with its generation, and for each issue that waits,
 the reasons. An answer about an earlier generation records nothing. Both
@@ -560,41 +1050,119 @@ issue or pull request, so two hosts never work on the same one. The Hub
 chooses, for each offer, among the hosts whose grant has not ended and names the
 repository and that have connected with that grant. A host whose process
 reported that none of its runners can start an agent gets nothing until it
-reports otherwise. With more than one host, a host must also have a free slot:
-the slots approved at its enrollment, less the attempts it holds (one whose
-result waits for its owner too) and the offers it may still claim. These slots
+reports otherwise. With more than one host, a host must also have a free slot
+for the work's stage: the slots approved at its enrollment and the room its
+process reports for that stage, less the attempts it holds for that stage, the
+attempts it holds (one whose result waits for its owner too) and the offers it
+may still claim. A host whose process does not report room by stage keeps its
+reported total room for every stage. These slots
 are the most attempts the Hub gives such a host at once; a host that should
 take more joins again with more. A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
-away. A single host is offered every issue and claims each as it can. Among
-the rest the Hub prefers, for a repair round or a follow-up, the host of the
+away. A single host whose process does not report its room is offered every
+issue and claims each as it can; a single host that reports its room needs a
+free slot for the work's stage as well. Among the rest the Hub prefers, for a repair round or a follow-up, the host of the
 pull request's last attempt, or of the attempt that opened it, and otherwise
-the host with the most free slots. It chooses in the same turn as it records
+the host with the most free room for that stage. It chooses in the same turn as it records
 the offer, so two offers never take one slot.
 
-A host can stop in the middle of an attempt. Every 30 seconds the Hub ends each
+A retry that a person asked for, of an issue or of the follow-up of a merged
+pull request, goes before all automatic work, and an earlier one before a later
+one. While no host can take it, it stays queued, Work says that it waits, and
+other work leaves it the next slot that it could use. It keeps no slot while
+something else holds it back, such as `jig:hold`. Automatic work waits up to a
+minute for the Hub's first look at such a retry, also after a restart. When no
+host could take it for four hours without a break, the Hub logs
+`hub.retry-waiting` once, with the work ID and the start of the wait. It does
+so again only if it stopped before it kept that it had. When the issue is
+closed, a pull request for it comes first, or the follow-up is done elsewhere,
+Work says that the retry was overtaken. A retry that a service asked for, or
+that a Hub recorded before this order existed, keeps its turn among the
+automatic work.
+
+A host renews its five-minute lease every minute. If it cannot renew, it stops a
+running agent 30 seconds before the lease ends to allow time for cleanup. The
+host logs `hub-disconnected` when it loses contact and `hub-reconnected` when
+the Hub answers again.
+
+A finished proposal is saved under `unpublished/` in the host's state
+directory before it reports the agent's exit. The same dispatcher process can
+hand in the proposal when the Hub comes back if the attempt is still open.
+After a dispatcher restart, resuming a pickup requires the Hub to have already
+recorded its proposal. The saved files remain available in either case if the
+attempt ends before publication.
+
+Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
 `hub.attempt-lapsed` with the host. It first looks six minutes after its own
-start, so a host can still hand in what it finished while the Hub was away. The
-issue's spent attempt is given back the first time this happens to it, so
-another host takes it; after a second lapse it waits for `jig hub work retry`.
-The attempt's agent launch stays for its host to settle when it returns, and
+start, so a host can still hand in what it finished while the Hub was away.
+The Hub gives an issue one retry across lease lapses and clean host shutdowns.
+A host that releases its lease on shutdown returns the try immediately if the
+attempt has no proposal and no unsettled write. Once the issue has used this
+retry, a later lapse or shutdown waits for `jig hub work retry`.
+
+An issue that a `dispatch` started needs no pickup label for the tries that
+come back. The Hub offers it again by itself after a lapse, a host shutdown, a
+request limit of its tracker, an end as `source-ineligible`, or a runner that
+had no budget or missed a tool, each within the limits that an issue with the
+label has. When the agent of such a later try asks a question, the issue goes on
+once a person has answered it. An unallocated hold does not stop it, but every
+other hold, a stop and an open pull request for the issue do. Closing the issue
+ends the dispatch, also when somebody reopens the issue later. A returned Linear
+issue has to be unassigned and in the queue or backlog before the Hub
+offers it again, unless it still shows what the claim of that dispatch wrote, as
+after a host went away.
+
+After an explicit release, an unsettled launch still holds its targets until
+the host settles it.
+After a lapse, the agent launch stays for its host to settle when it returns, and
 keeps back no other round, follow-up or retry: an isolated agent reaches no
 forge, and the ended attempt can reserve no push, pull request or tracker
 write. A host that returns finds the attempt closed. An attempt whose result
-waits for its owner is not ended this way, because only its own host holds
-the change: a pull request is therefore published once, by that host. If that
-host never returns, stop the work. The Hub then ends the attempt as
-`released:stopped` within the same time, and the issue can be tried again once
-you release the stop.
+is not published yet is not ended this way, because only its own host holds
+the change: a pull request is therefore published once, by that host. The Hub
+starts no other attempt meanwhile, however long the host stays away. An attempt
+whose pull request is open already needs nothing from you, as described below.
+
+Once the lease of such an unpublished result has been over for an hour, for an issue, a
+repair round or a follow-up, one Inbox card says that its machine is away. It
+names the work, and the machine to viewers who may see it. It goes away when the
+host renews the lease or publishes the result, and when a person stops the work.
+A stop settles no write, though. If the outcome of one is unknown, the card
+stays, or comes once the hour is over, for viewers who may see the machine: it
+then names the write instead of the result, also after the attempt ended and the
+stop was released. It goes away when the write is settled or its host is revoked.
+If a write of the attempt has an unknown outcome, a viewer who sees the card for
+that write gets only that one until it is settled. After the Hub itself was down
+for longer than an hour, such a card can show until the host renews its lease.
+Only the dispatcher process that still holds the result can renew a lease that
+has ended. If that process or its host never returns, stop the work. The Hub
+then ends the attempt as `released:stopped` with its next look, and the work can
+be tried again once you release the stop.
+
+An attempt on an issue whose pull request is open has nothing left to publish.
+If its machine goes away before it reports the end, the pull request gets no
+repair round until the Hub ends the attempt as `published`, an hour after its
+lease ended, and logs `hub.attempt-lapsed`. You need not stop the work. While
+another write of the attempt has an unknown outcome, it stays open, and after
+that hour one Inbox card tells viewers who may see its machine that it is away,
+also when the issue was closed meanwhile. Once the write itself waits for a
+person, its own card takes that place for viewers who may see it. Stop does not
+settle the write, so the card stays after one. If the machine never returns, revoke its host: the write then
+waits for [your decision](#decide-an-effect-that-nothing-settles), and once you
+decided it, the Hub ends the attempt. A machine that comes back later finds the
+attempt closed: it can write nothing for it. Its late report does not change how
+the attempt ended, but the usage in it is still counted.
 
 Relay can approve results only while `dashboardApprovalHosts` names every
 active dispatcher host. Until a new host's ID is added there, the results of
 the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
-covers the choice, a host killed mid-attempt and the follow-ups.
+covers the choice, a host killed mid-attempt and the follow-ups. The
+[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
+of one host, or the Hub, away for ten minutes and count the pull requests.
 
 ### Rolling upgrades
 
@@ -795,6 +1363,42 @@ its forge. `state` must be the directory the host was enrolled with.
 `execution` stands for one agent at a time. Name `runners` instead to run
 [several](#several-agents-at-once).
 
+### A credential wrapper for the host's gh
+
+A deployment may point the host's `gh` at a credential wrapper that supplies
+its read token and admits only the GitHub reads the dispatcher makes. The
+dispatcher program ships the admission check as `gh-wrapper`:
+`main.js gh-wrapper -- <gh arguments>` exits 0 when it admits the arguments
+and otherwise prints a refusal with `limited to configured GitHub reads` and
+exits 1. It admits only the argument vectors listed in
+[`packages/dispatcher/src/gh-calls.ts`](../dispatcher/src/gh-calls.ts): each
+`gh api` REST read with its own flags and paths, and `gh api graphql` with the
+host's one review-thread query and thread ids. The repository's tests run every
+call shape of that list through the check, so a change that builds a shape the
+check refuses fails its gates before it is released.
+
+The wrapper script runs the check of the `main.js` the host's unit runs, so
+the rules always come from the running release, and then replaces itself with
+the real `gh` (`exec`, by absolute path). The process the host bounds and kills is then
+the `gh` that talks to GitHub. With that `main.js` at
+`/srv/jig/dispatcher/main.js` (use your own path) and the real `gh` at
+`/usr/bin/gh`, the script named in `host.json`'s `gh` is:
+
+```sh
+#!/bin/sh
+bun --no-env-file --no-install /srv/jig/dispatcher/main.js \
+  gh-wrapper -- "$@" || exit 1
+exec /usr/bin/gh "$@"
+```
+
+A wrapper with admission rules of its own is not checked by the host: keep it
+in step with `gh-calls.ts` by hand, and update it together with the dispatcher.
+Two requests are easy to miss, because a release can change them without a new
+call: the text of the review-thread query, and the page size with which a
+follow-up reads an issue's comments (`issues/<n>/comments?per_page=50`). A
+wrapper that admits only the earlier form refuses repair rounds with review
+threads, or every follow-up of a GitHub issue.
+
 The dispatcher and everything it starts run in one systemd user unit:
 
 ```sh
@@ -811,6 +1415,7 @@ systemctl --user enable --now jig-dispatcher
 | `switch` | Takes the host out of work for [its step of a rolling upgrade](#move-a-host). |
 | `resume` | Claims again. |
 | `run` | The loop itself, as the unit starts it. Its events are JSON lines in the unit's journal: `journalctl --user -u jig-dispatcher`. |
+| `failures` | Prints each [failed run](#the-input-of-a-failed-run) with its cause and input, the oldest first, as one JSON line each. |
 
 A host that reported and then made no contact for two minutes is silent. For a
 person who may see it, Fleet Health then carries a sign on its tab, and the
@@ -838,8 +1443,10 @@ last one may have done. It never continues an agent: it ends what is left of
 each attempt and gives the leases back. Those attempts are spent, except one
 whose draft was [already on its way](#publish-what-an-attempt-made), and one
 whose result the dispatcher had already saved: of an issue, a repair round or a
-follow-up. A result is saved as soon as the agent has ended, so one whose agent
-ended in the last moment before the restart may be lost with it. Such a result keeps waiting for its approval, which you can give
+follow-up. The result of a round or a follow-up is saved the moment the harness
+hands it over, before the agent's session has ended. The new dispatcher then
+first makes sure that nothing of the agent still runs. If it cannot tell within
+30 seconds, it publishes nothing and the attempt is spent. A saved result keeps waiting for its approval, which you can give
 before, during or after the restart, and the new dispatcher makes each write
 that is not made yet, once. A round whose pull request's branch moved meanwhile
 pushes nothing, and Work says why. The new dispatcher has to run within five
@@ -879,17 +1486,23 @@ agent, with a number of slots:
 | --- | --- |
 | `name` | What the journal and Work call the runner. |
 | `kind` | The agent's program: `claude`, `codex`, `antigravity` or `opencode`. |
-| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup and review procedures only. |
+| `model`, `effort`, `procedure`, `minutes` | As in `execution`. `effort` may be left out. The model must be one of the kind (`<provider>/<model>` for `opencode`), except on a `claude` runner with `baseUrl`, which takes the provider's own model name. An `antigravity` runner takes pickup, review response, CI repair and conflict resolution procedures. |
 | `baseUrl` | The provider's HTTPS base address (required for `opencode`, optional for `claude` against an Anthropic-compatible endpoint, refused for `codex` and `antigravity`). Passed to that runner's harness alone. |
 | `signIn` | Where the runner's sign-in is, as an absolute path. For `claude` without `baseUrl`, a private file like `agent.env`; without it, `agent.env` itself. For `claude` with `baseUrl`, a required `0600` file whose first line holds the provider's API key (passed as `ANTHROPIC_AUTH_TOKEN`, with `ANTHROPIC_BASE_URL` set and `ANTHROPIC_API_KEY` empty). For `codex`, the directory of a sign-in made for this host alone, never your own `~/.codex`; without it, `CODEX_HOME` of the dispatcher's environment. For `antigravity`, a required `0700` directory of the host's own where `agy login` ran (never your own home); with `execution` alone, `JIG_ANTIGRAVITY_HOME` of the dispatcher's environment. For `opencode`, a required `0600` key file outside checkouts whose first line holds the provider's API key, passed as `JIG_OPENCODE_KEY_FILE`. |
 | `reserve` | Percentages kept for other consumers in the `short` and `weekly` windows. For example, `{"weekly": 40}` stops new launches at 60% used, until that window resets. |
 | `quotaSource` | For Claude subscriptions, the absolute path to a separate full Claude Code sign-in directory for the same account. Keep it outside every agent's mounted directories and separate from the runner's `signIn`. Refused with `baseUrl`. |
+| `account` | The account the runner bills: its public `name`, its `provider` and an optional `shared`. Runners of one account carry the same name on every host. |
+| `metered` | `true` when the account is paid by use. It needs `account`, and starts nothing until the Hub has a [spend cap](#spend-caps-for-metered-accounts) for that account. |
 | `slots` | How many agents of this runner may run at once. All runners together have at most 200. |
-| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`, which takes no other. |
-| `tiers` | Pickup complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. The host reads the same route as do-item from the offered commit. An unreadable route uses `complex`. |
+| `stages` | Kinds of work this runner serves. Choose from `pickup`, `repair` (check and conflict repair), `followup` and `review` (review-response rounds). Leave out to serve every kind, or `pickup` and `review` for `antigravity`. Include `repair` explicitly to route CI and conflict repairs to Antigravity. |
+| `tiers` | Complexity tiers this runner serves. Choose from `simple`, `standard` and `complex`. Leave out to serve every tier. For pickups, the host checks out the offered base commit and reads the do-item route with user and environment configuration overlays disabled. An unreadable pickup route uses `complex`. Repositories can enable [tiering for reviews and repairs](../../plugin/CONFIGURATION.md#review-and-repair-size). |
 | `weight` | Relative share of eligible launches. When any runner names a weight, omitted weights count as 1. A weight of 0 holds the runner out, and at least one runner needs more. |
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
+| `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
+| `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). Git has five minutes for a checkout: at 10, two checkouts of 2 GiB at once both run out of time. At 60, the advised rate, about 17 GiB fit, all preparations together. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -900,6 +1513,25 @@ runner. The host looks again at the offers beyond the slots as soon as a slot is
 free. An offer ends after ten minutes. The Hub then replaces the offer of an
 issue with the [pickup label](#offers-without-the-command), so that issue keeps
 waiting. An issue that you offered with `dispatch` needs the command again.
+
+To restrict which model providers receive a repository's code and issue text,
+set `dispatch.allowed_providers` in `.config/jig.yaml` on its managed base
+branch. The Hub reads that branch when it offers work, when a host claims
+it and before it admits the agent launch. It stops new pickups, rounds and
+follow-ups if the policy is unreadable or invalid. An omitted or null list
+leaves routing unrestricted. An empty list permits no runners.
+
+The list takes the names `anthropic`, `openai`, `google`, `gemini`,
+`openscale`, `melious`, `openrouter`, `opencode-go`, `opencode` and `other`.
+The Hub stops the work when the list has any other name. The dispatcher
+matches the list against each runner's `account.provider`. When a runner has
+no explicit account, it uses the runner's `baseUrl`, or its `kind` without one.
+An `account.provider` of `opencode` or `other` covers several providers, so a
+known `baseUrl` decides there too: `https://opencode.ai/zen/go` is
+`opencode-go`, any other address of OpenCode is `opencode`, and neither name
+permits the other. Account budget reports keep the name `opencode` for both.
+Only hosts that report a compatible runner can receive restricted work. Work
+explains when no runner is permitted.
 
 For a Claude subscription, sign into Claude Code with `CLAUDE_CONFIG_DIR`
 pointing to the private quota directory on this host. The dispatcher reads the
@@ -925,7 +1557,7 @@ journal records that it came from an outside consumer.
 **To choose the runner of one issue**, give the issue the label `runner:<name>`
 before you dispatch it. Then it waits for that runner. The host does not claim an
 issue that names two runners, one it does not have, or one held out by its stage,
-tier or weight.
+tier, weight or repositories.
 
 **A runner that cannot work is skipped**: one whose account has reached its
 limit, until the time the limit ends, and one whose sign-in failed, until the
@@ -933,7 +1565,26 @@ sign-in changes. When nobody says how long, the host tries again after an hour.
 The journal says `runner-skipped` with the reason, and Work names the runner
 beside an issue that is offered. The host asks `jig limits` before each claim
 and again just before the start. An answer it cannot read stops nothing: then
-the host learns of the limit when an agent ends.
+the host learns of the limit when an agent ends. All runners that share a
+sign-in share the learned wait. When a sign-in path is a symbolic link and you
+point it at another file with the same sign-in, the wait stays after a restart,
+if the dispatcher had started with that path once before you moved the link.
+A successful reading taken after the refusal
+can end the wait when it comes from the quota source associated with the
+refusal and shows capacity in every affected window. When the dispatcher
+cannot identify the affected window, the reading
+must cover every window in the relevant quota group.
+
+After a wait ends, one trial runs for the account before normal concurrency
+resumes. The first retry is at least one minute after the refusal. Continued
+refusals space trials by at least 15, 30 and then 60 minutes. These intervals
+use elapsed time and survive dispatcher restarts and credential refreshes.
+
+When usage cannot be read, pause and drain the dispatcher, stop it, and run
+`clear-limit --config <file> --runner <name>` with the dispatcher's sign-in
+settings. The command names every runner sharing the account whose wait it
+cleared. Start the dispatcher and resume claims. The trial interval and any
+outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
 no runner can work, a claimed attempt keeps its lease and waits. An agent that
@@ -972,32 +1623,180 @@ after three minutes of room. Running agents are never ended for it. While a
 figure cannot be read the host keeps its last number, and the journal says
 `memory-unreadable`. Without `memory` the host's memory limits nothing.
 
-**To limit a single agent**, add `agentLimits` with one or both of these:
+**Processor time.** Inside the dispatcher's unit, the dispatcher's processor weight is
+1,000 and each attempt has weight 10. The weights divide processor time when
+groups in that unit compete. Attempts all have the same weight and can use
+idle cores. The Hub's own unit has its own share alongside the dispatcher's.
+
+**To cap a single attempt or agent**, set any of these in `agentLimits`:
 
 ```json
-"agentLimits": { "memoryMiB": 24576, "tasks": 4096 }
+"agentLimits": { "cpuCores": 2, "memoryMiB": 24576, "tasks": 4096 }
 ```
 
-Without it nothing limits one agent but the service's own `MemoryMax` and
-`TasksMax`. `memory` above is what an agent usually needs, and never ends one.
-The limits hold for the agent with everything it starts, and the agent gets no
-swap once `memoryMiB` is set. File cache counts toward the memory, but the kernel
-drops it first. When that is not enough, the kernel kills one process of that
-agent, most often the largest. That is usually a test run, and the agent works
-on; if it is the agent itself, the attempt ends. Beyond `tasks`, a new
-process or thread is refused. An attempt that then ends without a result says
-`agent-memory-limit` or `agent-tasks-limit`, and like any failed attempt it is
-not started again by itself.
+`cpuCores` caps the processor time of the harness, agent and everything they start
+together. For example, `2` allows two cores' worth of time, and `0.5` allows half
+a core's worth. The setting accepts 0.01 to 1,024 cores. Choose a cap that leaves
+room for the other work on the host when every configured slot is busy, and
+size a load test's worker count to fit. Omit `cpuCores` to let attempts share all
+the processor time available to the dispatcher's unit.
 
-Choose a memory limit well above what your heaviest test suite uses: on one host,
-sessions that ran large suites peaked at 10 to 22 GiB with their file cache, and
-at more than 1,000 processes and threads.
+`memoryMiB` and `tasks` hold for the agent with everything it starts. With
+`memoryMiB` the agent gets no swap. File cache counts toward the memory,
+and the kernel drops it first. When that is insufficient, the kernel kills one
+process, most often the largest. That is usually a test run, and the agent works
+on. If it is the agent itself, the attempt ends. Beyond `tasks`, a new process or
+thread is refused. When an attempt ends without a result after hitting one of
+these limits, it reports `agent-memory-limit` or `agent-tasks-limit`. The usual
+failure rules apply. To choose a memory limit, measure your heaviest test suite
+with its file cache. On one host, large suites peaked at 10 to 22 GiB and more
+than 1,000 processes and threads.
 
-The limits need Linux with systemd and control groups v2, and the unit that
-`unit` prints. A host that cannot set them works on without them, and its journal
-says `agent-limits-unavailable`; otherwise it says `agent-limits`. Work that you
-start with the harness alone has no such limits. A dispatcher older than this
-setting does not start with it, so remove it before you go back.
+These limits use Linux control groups v2 and the unit's existing `Delegate=yes`.
+A dispatcher upgrade needs the usual restart to take effect. On startup the
+journal reports active limits as `agent-limits` and reports any unavailable
+controls once as `agent-limits-unavailable`. If the processor controller is unavailable,
+the configured memory and task limits can still take effect. These limits
+apply to work from the dispatcher unit.
+
+Before rolling back, remove `cpuCores` from `agentLimits` and remove the entire
+`agentLimits` object if it becomes empty. Older dispatchers reject the new field.
+Then restart with the older dispatcher.
+
+#### Spend caps for metered accounts
+
+An account that is paid by use needs a daily cap. Install the matching
+dispatcher on every host first, then name the account and its cap in the Hub
+configuration and restart the Hub:
+
+```json
+"spendCaps": [
+  {
+    "account": "<public account name>",
+    "daily": "10.00",
+    "perRun": "2.50",
+    "timeZone": "UTC",
+    "models": [
+      {
+        "model": "<model>",
+        "input": "0.60",
+        "output": "2.20",
+        "cacheRead": "0.11",
+        "cacheWrite": "0.75"
+      }
+    ]
+  }
+]
+```
+
+Amounts are US dollars in quotes, and prices are per million tokens. A price for
+cached tokens that you leave out counts as the input price; give `cacheWrite`
+when the provider charges more for it. `timeZone` says where the day starts, UTC
+without it. Name each model as the runner does.
+
+The Hub adds up all hosts. A launch takes `perRun` from the day until the run has
+reported its whole usage, which the Hub then prices with these settings. A run
+whose usage is missing, partial or has no price keeps counting at `perRun`, or at
+its known cost when that is more. Runs that were under way when you set the cap
+count too. A run that goes on past midnight counts on both days. When the day has no room for one more `perRun`, no new run starts on the
+account until its next day, or until a run under way turns out cheaper. Runs
+under way always finish, so the last ones can pass the daily amount by what they
+cost above `perRun`. The issue keeps its try and Work says "The account has
+reached its daily spend cap". Another eligible runner takes the work meanwhile.
+
+The Hub sees only the runs it starts. If something else uses the account, set
+`daily` to what may be left for the Hub, and keep a limit at the provider as
+well. The cap holds for every runner that names the account; `"metered": true` on
+the runner makes a missing cap or an older Hub stop its launches. Without
+`spendCaps` nothing changes. A release from before this setting refuses a
+configuration that has it: before you return to one, take out `spendCaps` and the
+metered runners.
+
+### PostgreSQL for pickup tests
+
+In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
+and the variables your tests use to read its connection URL.
+
+```yaml
+dispatch:
+  test_postgres:
+    major: 16
+    url_env: [TEST_DATABASE_URL]
+```
+
+On an enrolled Linux dispatcher running as a non-root user, install the
+PostgreSQL server and client programs under `/usr/lib/postgresql/<major>/bin`,
+add the majors it can serve to its `host.json` (for example
+`"testPostgresMajors": [16]`) and restart the dispatcher. The dispatcher reports
+no major while it runs as root. Use a dispatcher and harness that both support
+this setting.
+Shortly after connecting, the dispatcher asks the pinned harness whether it
+supports this setting. Once the harness confirms, the dispatcher reports the
+enabled majors with executable server programs in a fresh status and in every
+later one. Its first status after connecting may come before that answer.
+Work shows a reason when every eligible host lacks the required major.
+
+The harness initializes an empty database inside the pickup agent's isolation.
+Each listed variable contains `postgresql://jig@127.0.0.1:5432/postgres` there.
+That address belongs to the attempt's private network and needs no password.
+The server uses the same process, memory and processor limits as the agent. Its
+data lives on the isolation's temporary filesystem, which disappears with the
+isolation, including on a forced stop.
+
+### Brief guidance by model family and stage
+
+A host may give its Claude Code and Codex workers a short extra text as system
+instructions, chosen by the runner's model family and the attempt's stage. Add
+`guidance` to the dispatcher's `host.json` and restart it:
+
+```json
+"guidance": {
+  "families": { "sonnet": "/home/jig/guidance/sonnet.md" },
+  "stages": {
+    "repair": "/home/jig/guidance/repair.md",
+    "review": { "terra": "/home/jig/guidance/review-terra.md" }
+  }
+}
+```
+
+- **Keys.** `families` takes the family aliases Jig knows for Claude Code
+  (`haiku`, `sonnet`, `opus`, `fable`) and Codex (`luna`, `terra`, `sol`,
+  `astra`). `stages` takes `pickup`, `repair`, `followup` and `review`; each
+  names one file for every family, or a file per family alias. The dispatcher
+  refuses to start with any other key.
+- **Which file applies.** A stage's single file comes first, then the stage's
+  file for the model's family, then the family's file in `families`. A model
+  outside the known families gets none, and so does an OpenCode or Antigravity
+  runner.
+- **The files.** Each value is an absolute path to a file on the host, read the
+  way the host reads its other local files: owned by the dispatcher's user or
+  `root`, writable by no one else along its path, and not tracked by Git. It
+  holds at most 64 KiB once JSON-escaped, is not blank and has no NUL byte. A
+  launch whose file fails these checks is refused rather than started without
+  it.
+
+The launch route records the digest of the text, and `model-performance`
+compares runs by it ([Compare models by kind of work](#compare-models-by-kind-of-work)).
+Use a dispatcher, harness and Hub that all support this setting.
+
+### Reload runner settings
+
+On a running dispatcher, save the changes to the host configuration file that
+the unit starts with. The dispatcher can reload `stages`, `tiers`,
+`stageCaps`, `reserve` and `weight`. Keep the runners in their existing
+order and leave the other settings as they are for a reload.
+
+```sh
+systemctl --user kill --kill-whom=main --signal=HUP jig-dispatcher.service
+journalctl --user -u jig-dispatcher
+```
+
+The dispatcher finishes checking any offer it is already taking, then uses the
+new settings for the next offer. Work it has already claimed continues with
+its original runner settings. The dispatcher reports the new slots and
+provider routes to the Hub. The journal records `runner-settings-reloaded`
+on success or `runner-settings-refused` with the reason. A refused reload
+keeps the previous settings in force.
 
 ### The workspace of an attempt
 
@@ -1018,12 +1817,17 @@ Set this up on the host, once for the repositories it serves:
 
 - **Every program that the commands start, in `/usr/local/bin` or `/usr/bin`**:
   Bun for the derived install, or Node and `pnpm`, `uv`, Go, a compiler. Each is
-  a file and not a link into your home. The commands and the agent see the
-  system's programs and nothing of a runtime manager in your home. For Bun:
+  a file and not a link into your home. For Bun:
   `sudo install -m 755 "$(bun -p process.execPath)" /usr/local/bin/bun`. A
   program that needs files beside it, as Node's `npm` does, belongs below `/usr`
   as a whole. Use the versions the repository asks for: the dispatcher installs
-  no programs.
+  no programs. A tool that a repository pins in its `mise.toml` or `.mise.toml`
+  is different: when the host has that version installed under mise, it is
+  mounted read-only into the commands' isolation and the agent's, first on
+  their `PATH`. The installed version may carry a leading `v`, and a partial
+  pin such as `22` takes the newest installed release it covers. A pinned tool the host cannot provide is named and refuses the
+  attempt before its agent starts. Nothing is installed from inside either
+  sandbox.
 - **`--dependencies <name>` for each directory that the commands leave**, when
   you install the harness, such as `--dependencies node_modules --dependencies
   generated`. The harness refuses a worktree that holds anything else than its
@@ -1040,8 +1844,9 @@ Set this up on the host, once for the repositories it serves:
   add one itself. There is no sign-in, so a registry that asks for one does not
   work.
 
-The commands run in an isolation that holds the worktree, the system's programs
-and an empty home directory. They have none of your files, variables, sockets or
+The commands run in an isolation that holds the worktree, the system's programs,
+the matched mise installations that the repository pins, and an empty home
+directory. They have none of your files, variables, sockets or
 sign-ins, and reach nothing of your network but the registries. Everything else,
 such as a package from Git or from a web address, is refused. They can read the
 system's list of accounts (`/etc/passwd`, `/etc/group`), as the agent can.
@@ -1050,12 +1855,59 @@ can read the worktree and send it to one of those registries. For private code,
 list only commands whose scripts you trust. Nothing is kept for the next
 attempt, because another repository's files could have put it there.
 
+A host prepares one workspace at a time. The checkout and an install that copies
+every package write gigabytes within seconds, and while the disk catches up,
+everything else on the same file system waits for it, the Hub's own writes too.
+So an attempt that the host claimed while another one is prepared waits for its
+turn, with its lease kept, and its agent starts that much later. A repair round
+goes before other work that waits. An attempt asks GitHub what it needs, such as
+a missing commit, before it waits for its turn, so a slow answer there holds up
+only other fetches of the same clone. A pickup that waits when the dispatcher is
+stopped gets its try back, once across stops and lapsed leases; a follow-up
+spends one of its three. On a host whose disk keeps up, allow more at once with
+`"preparations": 2` in the host's configuration (at most 200).
+
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
 printed. The usual causes are a program that this host lacks (`pnpm: not found
-on this host`), a lockfile that does not fit its manifest, a registry that is not
-allowed (`403`), and the time limit. When the harness refuses the prepared
-worktree, its reason names the file that may not be there.
+on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
+(.mise.toml) is not installed on this host under mise`), a lockfile that does
+not fit its manifest, a registry that is not allowed (`403`), and the time
+limit. When the harness refuses the prepared worktree, its reason names the file
+that may not be there.
+
+### How fast a preparation writes
+
+A host prepares attempts as fast as its disk takes the writes, unless its
+configuration names a rate. **On a machine that also runs the Hub, set
+`"preparationMiBPerSecond": 60`** and restart the dispatcher. A lower rate helps
+when the Hub still reports slow writes while an attempt is prepared.
+
+With a rate, all preparations of the host together write about that much each
+second on average, the checkouts and the setup commands. When they are ahead of
+it, the dispatcher stops their processes for a moment. It looks every few
+milliseconds, so a short burst can be faster, and this is no strict limit. A
+small write beside them, such as the Hub's, then mostly finds the disk's queue
+short.
+
+**A large repository starts much later with a rate, from its first attempt on.**
+In our simulation, an install that writes 5 gigabytes took 87 seconds at 60
+instead of 7. The time limit of the setup counts the stops too, so at 60 a
+repository whose setup writes more than about 15 gigabytes needs a longer
+`workspace.setup_timeout_minutes`. The message of a setup that ran out of time
+names the rate.
+
+**To switch the pace off again**, take the line out and restart the dispatcher.
+It reads the rate only when it starts, and refuses a reload while the file adds,
+changes or removes the line. A dispatcher from before this setting does not
+start with a file that names it, so take the line out before you go back to one.
+
+The pace needs no right beyond the unit's own `Delegate=yes`: it uses the freezer
+of control groups v2 (Linux 5.2 or later) and the kernel's count of what a
+process writes. Where the host lacks one of them, attempts are prepared at full
+speed, and the journal says `preparation-pace-unavailable` once with the reason.
+The pace covers what a preparation writes, not the agent's own work, nor other
+programs on the disk. It makes long waits rarer; a slow disk can still have one.
 
 ## Publish what an attempt made
 
@@ -1118,8 +1970,19 @@ repository, or one `tokenFile` for several owners are refused, and the dispatche
 ### Send dashboard merges from this host
 
 Dashboard merges are disabled by default. Give the dashboard owner the
-`work.merge` capability with their GitHub login. Enable merge commits on the
-target repository. For installations without a Jig merge-check runner, set
+`work.merge` capability with their GitHub login. The repository and branch
+rules must allow a merge commit or a squash; a repository that allows only
+rebase merges cannot send dashboard merges. Keep the method the repository
+allows: a squash-only repository needs no policy change, and uses a dispatcher
+with dashboard squash support. In `.config/jig.yaml` on the base branch, leave
+`pull_requests.merge.method` unset or set it to `squash` for a squash-only
+repository; an explicit method that GitHub disallows sends nothing. When both
+methods are allowed, the dispatcher defaults to a merge commit. To select
+squash there, first upgrade every dispatcher to one with dashboard squash
+support, because an older dispatcher ignores the setting and sends a merge
+commit, then set `pull_requests.merge.method: squash` in that file.
+
+For installations without a Jig merge-check runner, set
 `pull_requests.merge.check: none` in `.config/jig.yaml` on the branch that the
 pull requests merge into. GitHub's required checks and Jig's existing readiness checks still
 apply.
@@ -1216,6 +2079,25 @@ and what a person can do. The reason stays until the merge goes on. The Hub,
 the page and the dispatchers can be updated in any order: until all have it,
 the page says In line.
 
+GitHub closes an issue together with the merge, before a follow-up can read
+what it still owes. So before a merge into the default branch, and again just
+before the write, the publisher reads every open issue that the merge would
+close: those linked to the pull request, and those that a closing keyword
+names in a commit message that lands. The merge waits with `operator-steps`
+when such an issue has the manual-operations label or an unticked operator
+checklist, when `plan_epic.ops_check_command` is configured, or when the
+configuration can't be read. That configuration is the base branch's, and for
+an issue of another repository the one on that repository's default branch.
+Replace the closing link with `Refs` to let the merge go on and leave the
+issue open.
+
+The merge App needs no access to issues for this. The publisher's own token
+reads them, so it needs read access to issues on a host that sends merges,
+and for an issue of another repository read access to that repository's issues
+and contents. The merge waits with `issue-unread` for an issue that the token
+can't read. A number in a commit message holds nothing when GitHub says that
+the issue was deleted, or when it is above the repository's newest number.
+
 Each press stays valid until its turn. When an earlier merge moves the base
 branch, a waiting press is pinned to the new base and judged again there: its
 head unchanged, checks green, review current and no hold. Until then it is not
@@ -1304,6 +2186,43 @@ a recorded approval if a dispatcher leaves the list.
 The viewer needs a human dashboard sign-in with `work.read` and
 `work.operate` scoped to the repository.
 
+Set `"sourceInstanceClaimKeys": true` in the Hub configuration to have each
+stored claim on a tracker issue name the source instance the issue belongs to.
+It is off by default: the Hub reads claims in both forms, but a release from
+before this setting refuses an offer that names the instance. Turn it on only
+when you no longer need to return to such a release. Turning it off again
+changes new claims only: the database and the recovery log keep the claims that
+name the instance, and an earlier release can't open them. A Hub with two
+sources of one kind refuses to start while it is off.
+
+Set `"agentQuestions": true` in the Hub configuration and restart it to let
+agents on verified hosts ask a person. A question already waiting can still
+be answered with the switch off while the isolation proof holds. An agent that
+works on an issue, or follows up on a merge, can then end its attempt with a
+question. The Hub gives the try back, holds the work and takes the answer from a
+person who may operate work in that repository; the next attempt gets the answer
+as data. An issue's question no longer waits after two questions in a row, or
+when the issue closes or its title or blockers change. An edited description
+leaves it open. A follow-up asks twice at most in all, and nothing that happens
+to its issue ends its question. After an answer that waits or leaves the next
+step to a person, no follow-up starts until someone releases the hold, and Work
+says why. Work also says so when no connected machine can read the answer. While
+any active dispatcher is missing from the list, no host is told that its agents
+may ask, and a question that arrives anyway counts as a failed attempt with its
+words kept. The list does not expire: remove a dispatcher whose isolation you no
+longer trust. A dispatcher and a dashboard of an earlier release neither send
+nor show questions.
+
+A person answers on the question's Inbox card, which says what each option does
+before it is sent. The Hub takes the answer once, and an answer to a question
+that ended is refused. To let agents ask, update the Hub and its front, then the
+dashboard, then the dispatcher and harness of each host. Only then add every
+active dispatcher to the list and restart the Hub. The same entry allows
+**Publish** from Relay, so there is no list for questions alone. To stop
+questions, take the list out and restart the Hub: agents are no longer told that
+they may ask, and a question that waits cannot be answered until the list is
+back. **Release** in Work frees such work without an answer.
+
 You can publish a result that changes protected paths from Work on a phone or
 computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still
@@ -1333,6 +2252,119 @@ the dashboard does not. Once the result is proposed, another title, priority,
 parent, label or assignee no longer keeps it from its draft pull request.
 Closing the issue, a hold label, taking the pickup label off and taking a Linear
 issue back from the assignee that the claim gave it still do.
+
+A result that stops for one of these reasons ends its attempt as `refused`, and
+Work names the reason: the issue was closed, got a hold label, lost its pickup
+label or was taken back, Jig can no longer see it, a read of it failed, or the
+repository's hold-label settings are invalid. A
+hold or a stop of the work itself shows as such.
+
+A changed description stops nothing. The host compares the description with the
+one it read at the claim when it prepares the draft, and the draft's text then
+begins with a line that says that it changed, and nothing of what changed. A
+change that comes later, as while the result waits for an approval, is not
+named. The host compares what an agent is shown, the first 32,768 characters.
+
+## Start work by declared priorities
+
+The Hub offers the issues that carry the
+[pickup label](#offers-without-the-command) in the order of the
+[priorities records](../../design/priorities-and-overview.md#one-priorities-record-each-level-whole).
+A repository's record is `.config/priorities.yaml` on its managed base branch.
+The Hub reads it inside the requests that list the open issues and name the
+base, so it costs no extra request. Your own record goes on top:
+
+```sh
+bun main.js priorities hub.json --file priorities.yaml --weights weights.yaml
+bun main.js priorities hub.json
+bun main.js priorities hub.json --remove
+```
+
+The first command hands over an `individual` record, and with `--weights` the
+weights of the lanes. The Hub checks both files before it keeps anything, and they
+count from its next evaluation on. To change the record, raise its
+`revision`: an older revision (`stale-revision`) and another record under the
+same one (`revision-conflict`) are refused. Without `--weights` the kept
+weights stay. After `--remove` any revision counts again. The last command goes back to the repositories' records and the
+default weights. The setting survives a restart and a restore. An older Hub
+ignores it.
+
+The second command, and each of the others, prints what is in force: each
+record with its revision, its objectives with the part of their lane that the
+order over all repositories gives them, how many issues each one started since
+Monday, 00:00 UTC, the holds of each repository, and under `problems` what does
+not count.
+
+The dashboard's **Health** page shows the same in its **Priorities** card, with
+links to the started issues that your feed lists. An objective's percentage is
+its part of the lane over all repositories, a lane's its part of the starts in
+lanes. Under **Held** the card lists the holds and says that a dispatch of a
+held issue still starts it. Only a viewer of the whole fleet whose grant covers
+every repository that the Hub serves sees it, since the shares count over all
+of them.
+
+**The order.**
+
+| Goes | What | Counted in a share |
+| --- | --- | --- |
+| First | Urgent issues of all repositories | No |
+| Next | High bugs with an assignee | No |
+| Then | Objectives, and other bugs with an assignee, by the weights of their lanes (`core` 50, `tactical` 25, `peripheral` 10, `bug-other` 15) | Yes, over all repositories |
+| Last | Issues outside every objective, by the tracker's priority | No |
+
+Within a lane, the objective that is furthest behind its share goes first,
+whichever repository its issues are in. Where several records have objectives
+in one lane, each record gets an equal part of it. An objective with nothing to
+start lends its share to the others. A lane with
+weight 0 starts nothing, and its issues wait with `lane-paused`. Each attempt
+and each open offer of this week counts as one start. What a start earned the
+`peripheral` lane stays as the weights of its time gave it. What the
+`peripheral` lane was owed and did not get last week goes to it first this week,
+for one week, counted under the records and issues as last read. A lane that had
+nothing to start, not even an offer that no host took yet, does not catch up for
+that time.
+
+**No repository waits for long.** After four starts elsewhere, a repository
+with ready work gets a turn. It waits at most one more start for each other
+repository already due at the same time. The longest wait goes first. This
+also applies to a repository without a record and takes precedence over
+urgent work elsewhere. An open offer counts as a start. The Hub skips a
+refused offer and tries the next issue in order.
+
+**What belongs to an objective.** An issue that the objective names by its key,
+one below an epic that it names, or one that carries a named label, itself or on
+an epic above it. Labels count in any case, keys only as written. The first
+objective of the record that matches counts. The Hub
+uses the parents that it already stores. An issue below a parent that it never
+read goes last and is named under `problems`, unless an objective names the issue
+or a parent that the Hub did read. A bug is an issue with the label `bug`; the Hub does not read GitHub's
+own issue type. `objective_bugs: true` under `repositories.<owner>/<name>` of
+the weights leaves Medium and Low bugs in their objective.
+
+**Your record governs each repository that it names**, by a selector or by a
+reference to one of the repository's objectives. Every other repository keeps
+its own record.
+
+**Nothing stops for a broken record.** A repository's record that is missing or
+broken orders nothing, and is named under `problems`: its issues go after those
+of the objectives, by the tracker's priority. An objective
+of yours that refers to it matches nothing until the record is repaired. An
+objective may name a repository that no host may work in: nothing starts there,
+its other issues do, and its share is lent. It counts from the moment that a
+host with a [grant](#enroll-a-host) for that repository and issues of it exist.
+
+**Holds.** The weights file may be the one of an earlier dispatcher, and its
+holds count. Under `repositories.<owner>/<name>`, `unallocated: hold` keeps the
+issues outside every objective from starting by themselves, and
+`unallocated: { labels: [...], priority: high }` starts only those of them with
+one of the labels and at least that priority. The Hub reads no issue types, so
+it refuses `types`. `hold_bug_other: true` does the same for bugs outside every
+objective that are not urgent nor an assigned High bug. A held issue waits with
+`unallocated-held` or `lane-paused`, which says so. A `dispatch` of the issue
+still starts it. A try of a dispatched issue that
+[came back](#several-hosts) also starts past `unallocated-held`, while
+`lane-paused` still holds it. The
+answer lists under `unused` what the Hub has no use for, such as `accounts`.
 
 ## Take over a pull request
 
@@ -1425,27 +2457,92 @@ Nobody is listed until you do that. An app's login ends in `[bot]`; a person
 with the same name does not count as the app. The Hub reads the open pull
 requests of these authors as it reads its own, and takes one over once a repair
 round would be due: a conflict, a failed required check, a change request or an
-open review thread. Until then it records nothing, and a person merges it
-without a follow-up. From then on it stays with the Hub, also after you remove
-the login.
+open review thread. Once the Hub takes a pull request over, it stays with the
+Hub, also after you remove the login.
+
+The Hub also follows up a listed author's merge when it never needed repair. On
+startup and periodically, it looks for merges it may have missed in the last
+seven days. Only merges into the managed base branch, after the Hub first
+recorded the author as enabled, qualify. On upgrade, the first startup with
+this behavior establishes the date for authors already listed. Removing an
+author and restarting the Hub ends that period of eligibility. The pull request
+and its issue can each hold or stop the follow-up. A follow-up marker on the
+pull request that this Hub did not write also keeps it from being offered.
+Right before the offer, and again before the host starts its agent, the Hub
+reads the pull request and its issue once more. If it cannot read them, or
+cannot see all their labels, it offers and starts nothing until a later read
+succeeds.
+
+The title or the branch of such a merge can name a Linear issue, such as
+`ENG-42`, that the Hub has not read as an issue of the repository. This counts
+for the teams that `teamRepositories` maps to the repository. The merge then
+waits, since the pull request must not stand for itself. The Hub asks Linear for
+the issue: again after ten minutes, and then ever more rarely, up to once a day,
+also when Linear does not answer. Once it has read the issue, it follows the
+merge up for that issue, and a hold on the issue counts. Work says which issue
+the merge waits for, or which text could be such an issue as long as the Hub has
+read no other one of that team. The log has `hub.pull-not-taken-over` with the
+code `issue-unread`. If the issue does not turn up within seven days of the
+merge, for example because it was deleted, a person follows the merge up. Text
+such as `UTF-8` that is no key of the repository's teams stops nothing, once
+Linear has told the Hub the keys of those teams. The Hub asks for them again
+when a later merge has such text, so it notices a team whose key changed.
+
+Two Hubs on one repository [are not supported](#binding-a-source). When both list
+the author of a merge with a linked issue, both can follow it up: the report of
+a follow-up goes on the issue, and a Hub looks for the other's report only on
+the pull request.
 
 The Hub reads the pull request once more before it takes it over, and the checks
 are those of the command. The log says `hub.pull-taken-over`, or
 `hub.pull-not-taken-over` with the reason as `code` when that changes. The codes are
-those of the table above, `held` when the issue behind it is held or stopped, and
+those of the table above, `held` when the issue behind it is held or stopped,
 `no-work` or `other-author` when the last read shows that it needs nothing or
-that somebody else opened it. The Hub tries a refused one again after ten
-minutes. For `several-issues`, run the command with `--issue`. The Hub leaves a
-held pull request alone.
+that somebody else opened it, `issue-unread` when a merge waits for the issue it
+names, and `repair-full` when three or more taken-over
+pull requests hold the repair places. Except for `repair-full`, which each look
+checks again, the Hub tries a refused one again after ten minutes. For
+`several-issues`, run the command with `--issue`. The Hub leaves a held pull
+request alone.
 
-At most three are repaired at once, the oldest first. While three pull requests
-that were taken over, in all repositories together, are under repair, the Hub
-adds none of these authors. One is under repair from its first round until the
-checks of its head are over and nothing asks for another round. It keeps its
-place while a round waits for your approval, and while the Hub has no recent
-read of it. A held one gives up its place once its attempt has ended, and so
-does one that used up its rounds. Those you name with the command are taken over
-at any time.
+Three repair places that taken-over pull requests share across all repositories
+limit automatic takeover, not repair rounds. While three or more taken-over
+pull requests hold a [repair place](../../GLOSSARY.md#repair-place), the Hub
+pauses automatic takeover. While places remain, a look takes over due pull
+requests in repository configuration order, the lowest pull request number
+first in each repository, up to the free places; a refused one still uses a
+place in that look. The round scheduler evaluates due
+rounds of pull requests the Hub already looks after and offers each to an
+eligible host according to the host's free slots for its stage and allowed
+runners, whether or not the repair places are full. More than three taken-over
+pull requests can therefore be under repair at once. You can still take over a
+pull request with the command while all three places are held.
+
+An open attempt on the pull request holds a place until it ends. So does one on
+the issue behind it, as long as the pull request still goes into the base branch
+it had at the takeover. A pending required check on the head or a pending check
+of the reviewer holds one until it ends or the Hub hands the wait to a person.
+Other pending checks hold none.
+
+A due round holds a place when a host with a current grant for the repository
+has asked for its feed in the last two minutes and supports taken-over pull
+requests. If the repository limits its providers, that host also needs a runner
+for the round that the policy allows. While the Hub cannot read the policy, no
+due round or wait there holds a place. With such a host, a wait also holds a place while both the wait
+itself and the last read are less than an hour old. When a required check
+has yet to appear and is keeping a repair round from starting, the wait rule
+applies. A pull request remains taken over when its
+place frees and can take a place again when a host returns or a fresh read
+shows a due round. A hold, a closed pull request or the round limit frees the
+place after the active attempt ends.
+
+When the limit blocks a due pull request from a listed author, Work shows why
+each holder has its place. The log records `hub.pull-not-taken-over` with
+`repair-full` for every waiting pull request, with the holders as `holder1` to
+`holder3`. A look that finds the same waiting pull requests and holders logs
+nothing more; a new waiting pull request or a changed holder set logs again. One
+look logs at most 100 of them and the next looks log the rest, and a repository
+that cannot be read leaves those already found to be logged.
 
 A Hub of a release that does not know `takeOverAuthors` refuses to start with
 it. Remove the field before you go back.
@@ -1468,6 +2565,22 @@ Hub offers a round for comments and checks as soon as both are true:
 - Every required check and the reviewer of that head have finished, so that one
   round answers both.
 
+When a managed pull request waits an hour for checks, its reviewer or evidence
+about the head commit, Work shows what has timed out and Inbox asks a person
+once. Jig keeps reading the pull request while it waits. A new head or a
+change in what the forge reports clears the notice. If something still needs
+to finish, its wait starts again.
+
+The hour counts only while Jig reads the pull request. When Jig's request
+budget is spent, GitHub limits it, a read fails or the Hub stands still, the
+round stays with Jig, also across a restart or a restore. Its next full read
+decides. Checks or a reviewer that the read finds unchanged since an hour or
+more before are then reported at once. GitHub works out some facts only when
+asked, such as whether the pull request can be merged, so for these the time
+without a read does not count. After ten minutes without an answer, Work says
+since when the pull request has not been read and when the next try is due.
+Health lists these pull requests, the longest wait first.
+
 Only a member of the organization, a collaborator of the repository or an app
 it installed can ask. What anybody else writes starts no round. The agent may
 see it in a thread that one of them continued.
@@ -1488,6 +2601,20 @@ like the first time. If it changed anything, the publisher makes one commit on
 that head and pushes it. Then it replies to each thread it was given. With approval on, the push and the
 replies wait for `approve <id>` together.
 
+A blocker or high finding that the configured reviewer reports for the head
+only in its summary, without a thread, counts like an open thread: the pull
+request is not ready and gets a round. The Hub takes it only from the
+reviewer's own account, reads it from the record or the finding lines in that
+summary, and never from prose. A summary that it cannot read keeps the pull
+request from being ready. So does a submitted review with a
+complete record when a line of its text says that the review is incomplete, or
+opens with a severe label (`Critical:`, `High severity:`, `P1:`) while neither
+the record nor a finding line holds anything severe. The round gets the summary's text and answers in a
+comment on the pull request. That answer ends the rounds for this summary, and
+does not make the pull request ready. The finding clears when a review of a
+newer head no longer has it, or when a person who can write to the repository
+declines it with the comment that `drive-pr` records.
+
 - The push is refused when the branch moved meanwhile. Nothing is posted then,
   and the next round starts from the new head.
 - A thread that opens during a round waits for the next one.
@@ -1495,6 +2622,17 @@ replies wait for `approve <id>` together.
   request, keeps the round from pushing and replying until it is released. A stop
   of either one ends the round.
 - A round that only repairs checks ends when they pass without it.
+- Before a round for failed checks, the Hub sets aside a check that also fails on
+  the base branch's tip, and a check that a round's agent reported in
+  `unrelatedChecks` as outside the pull request's change on the same head. The
+  read of the pull request brings the base's checks with it, so this needs no
+  delivery for the base. Only a check of the same name from the same app counts,
+  by its newest completed run; one that may be another check stays for a round.
+  When nothing is left, the pull request waits with that reason in Work until a
+  new head, a green base run or a failed retry of the check. A retry is a new
+  check run, or a commit status set again.
+- A round whose agent finds every failed check outside the change hands over no
+  patch. It ends without a push, and the Hub keeps its answer.
 - Each reply is made at most once, also when the Hub, the host or the publisher
   stops at any point. It carries a hidden mark by which the publisher finds it
   again.
@@ -1503,6 +2641,46 @@ After five rounds for comments and checks, or after two in a row that left the
 head as it was, the Hub offers no more and [Work](#follow-the-work) says that a
 person takes over. A round counts once it was claimed, also when its host
 stopped. A commit that someone else pushes lifts the second limit.
+
+The Inbox then shows a card that says why the rounds stopped and links to the
+pull request. So it does when a wait expired, or when machines keep finding the
+pull request held or closed. Where GitHub answered for an hour without the
+evidence a round needs, the card says that Jig could not read enough of the pull
+request and since when. A person whose grant allows `work.read` and
+`work.operate` on the repository has two answers there, and a service has none:
+
+- **One more round** makes exactly one more round due at the head the card
+  shows. The Hub first reads the pull request again, and offers the round only
+  after a read that began after the press shows that the head still needs one.
+  After the round limits or refusals by machines, the request waits for that
+  read, however long reads fail, and Work says since when the pull request has
+  not been read. After an expired wait, the card is back an hour after the press
+  unless a read has shown something else. In both cases a card also comes when
+  the answers lack evidence for an hour. The Hub refuses the press once the
+  head, the newest attempt or the state has changed, while an attempt runs, and
+  while nobody knows how an effect ended. The start of that round, another head,
+  the end of the pull request or a stop ends the request for good, also when the
+  earlier head comes back. A round that a machine gives back before its agent
+  starts is offered again for the same request. The third such release in a row
+  ends the request, and the card is back. Releases because GitHub showed the pull
+  request held or closed are counted apart, and those for an account without
+  budget not at all. A request that started no round ends after 28 days.
+  Until then an offer that no machine claims in time is made again. A card of an
+  expired wait on reads has the button, although the checks of the head may
+  still run: the checks did not finish in time, the reviewer did not report in
+  time, or Jig could not read enough of the pull request. There the press starts
+  the wait anew, and the card is back after an hour. A card of a wait that only
+  a change from outside ends has no button: the failed check also fails on the
+  base branch, it is outside the change, or a machine refused the head and base
+  as moved. Any other card has it only while one more round could start.
+- **Stop here** stops the pull request. The Hub starts no more work on it and
+  does not merge it. Work shows the stop, and a person releases it there. The
+  release alone starts no round beyond the limits, also when somebody had asked
+  for one more before the stop.
+
+The Hub keeps both as requests in the name of the person, so they outlast a
+restart and a restore. The card leaves the Inbox once the Hub reads that the
+pull request was merged or closed, wherever that happened.
 
 In repositories named by `resolveThreads` in `publisher.json`, the publisher
 resolves a thread when the round reports it as fixed, the fix is on the branch,
@@ -1575,10 +2753,25 @@ Jig never merges. The Hub reads each pull request that one of its attempts
 opened or that was [handed over](#take-over-a-pull-request), also after it was
 down, and records once how it ended:
 
-- **Merged.** The issue is settled with the merge commit and is never offered
-  again for that work. A later revert does not change that.
+- **Merged.** The issue is settled with the merge commit, and nothing offers it
+  again by itself. A later revert does not change that. If the issue is still
+  open once the follow-up below is done or was left to a person,
+  Work says that the rest is still open and keeps the issue on the dashboard. A
+  person may then grant one more attempt with **Resume the rest** in Work or
+  `jig hub work retry`. It starts by a dispatch, or by itself if the issue has
+  the pickup label. A service token cannot grant it. After the merge of a pull
+  request that was handed over, a person dispatches the issue. After a
+  [listed author's](#take-over-what-listed-authors-open) merge, a person may also
+  resume the rest if an earlier attempt was given back unused. That attempt is
+  still available, so the request only records that the rest is wanted, and Work
+  says how to start it. It starts as it would without the request: by a dispatch
+  or the pickup label, also while the follow-up of another listed author's merge
+  is due. The request itself never goes ahead of such a follow-up.
 - **Closed without a merge.** Nothing more happens by itself. A person may grant
   another attempt with `jig hub work retry`, and then dispatch the issue again.
+  A retry pressed while the Hub still records the close waits for that, for up
+  to three seconds. After that it answers `hub-busy`, and the same press works
+  a moment later. A dispatch after a granted retry waits the same way.
 
 The issue and the pull request say so in Work and Merge, and where the follow-up
 stands.
@@ -1602,13 +2795,54 @@ offers it again as one of its three tries, and the new host writes it unasked.
 Then `proposals` lists the texts under `followup.writes`, and `approve <id>`
 releases them. The publisher makes these writes in order:
 
-1. It files one issue for everything that the change left for later. For a
-   Linear issue it files none, and the comment lists what was left.
+1. It files one issue for everything that the change left for later. On
+   Linear it files the issue in the source issue's team, in a triage or
+   backlog state, unassigned, with no pickup label, and related to the
+   source issue; the comment links to it. When Linear refuses the filing,
+   the comment lists what was left and the result says why.
 2. It comments on the issue.
 3. It closes the issue, when the agent found its criteria met and nothing about
    the issue blocked. It leaves the issue open when the pull request says only
    `Part of` it, was merged into another branch than the recorded base, or when
    somebody reopened the issue after the merge.
+
+An issue that still owes a step outside the code doesn't close. The publisher
+moves it to the repository's `ops_pending` state, and the comment lists what is
+owed. It reads the rules from `.config/jig.yaml` on the managed base branch:
+
+- For a proposed close, the issue's own evidence decides first: the label
+  `issue_tracker.labels.manual_ops`, an unticked box under the issue's
+  `Operator Checklist` or `Manual Steps` heading, or labels or a description
+  the tracker did not show means a step is owed. An issue that owes no step
+  closes without asking a configured
+  [`plan_epic.ops_check_command`](../../plugin/CONFIGURATION.md); where a step
+  is owed, the command decides, and only a complete answer with evidence
+  permits the close. The publisher checks again before handing over the write
+  and revises the proposal if the issue now needs to wait. It reports the
+  answer's status and discards the raw output, including evidence and
+  diagnostics. The host runs the command in an isolated checkout of the
+  managed branch without network access.
+- When no command is configured, the label `issue_tracker.labels.manual_ops`
+  or an unticked box under the issue's `Operator Checklist` or `Manual Steps`
+  heading keeps an issue that owes a step open. The publisher reads both
+  again before closing.
+- When the agent already asks to park the issue, the publisher can park it
+  directly and explain what is owed.
+
+On GitHub, the Hub authorizes the parking labels from its own read of the
+managed branch. The publisher adds the destination label, removes the other
+configured state labels and checks that the issue shows the whole move. On
+a Projects board the issue stays where it is, open and with the comment.
+Linear issues move to an open `ops_pending` state or fall back to an open
+`in_review` state. When the configuration can't be read, the issue stays
+open. Update the Hub before its hosts so it can admit the parking and
+explanation effects.
+
+GitHub honors closing keywords in pull request descriptions when the pull
+request targets the default branch. The follow-up leaves already closed
+issues as it finds them, so use `Refs` for an issue that still owes a step.
+A merge from the dashboard waits while it would close such an issue
+([dashboard merges](#send-dashboard-merges-from-this-host)).
 
 The agent has read text of strangers. So in what it writes, a mention notifies
 nobody, only links and references into the repository itself work, and hidden
@@ -1631,9 +2865,20 @@ A hold or a stop on the pull request or on its issue, or the issue's label
 `jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+When a request limit of Linear or GitHub keeps the agent from starting, the
+host gives the attempt back at once and names the time when the limit ends. The
+Hub keeps that time, for at least a minute and at most a day, and offers the
+follow-up to no host before it, also after a restart or a lapsed lease. Such an
+attempt costs no try, and Work says until when the follow-up waits. Update the
+Hub before its hosts: an older one gets the lease back without the time.
+
 Every comment and filed issue carries a hidden mark of its merge, so another
 attempt does not write it again. The marks need `publisher/mark-secret` in the
-dispatcher's directory. Keep that file when you move the host. The publication
+dispatcher's directory. Keep that file when you move the host. A filed issue
+counts only if the publisher's own account wrote it, so somebody who copies a
+mark into an issue changes nothing. If you give the publisher another account,
+issues that the earlier one filed no longer count. The publication
 record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
@@ -1641,6 +2886,175 @@ the merge and will leave the reopened issue open for that merge.
 The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
 squashed merge while the Hub is down, a merge that is seen again, a host that
 dies, a stop, a revert and a pull request closed without a merge.
+
+## When work stops
+
+A pickup, a repair round or a follow-up can stop in the ways listed here. Each
+has one of these recoveries:
+
+- **goes on**: the Hub offers the work again by itself. On a pull request,
+  another agent then looks at what is wrong.
+- **N tries, then a person**: it goes on until N tries in a row ended this way.
+  Then the Inbox tells a person. Other endings can count toward the same N: on
+  an issue, a lapse and a shutdown share one returned try, and on a repair
+  round any two rounds whose agents started on one head reach a person,
+  however each ended.
+- **a person**: the Inbox tells a person at once.
+- **Work only**: Work says why it waits, and nobody is told.
+
+[A test](../../tools/packages/hub-stop-recovery.test.ts) makes a Hub go through
+the endings and compares what it does with these tables. It fails when the Hub
+gets a new way to stop that is not listed.
+
+### How an attempt can end
+
+These endings came before an agent started:
+
+| Ending | What happened | An issue | A repair round | A follow-up |
+| --- | --- | --- | --- | --- |
+| `released:refused-before-launch` | Its machine refused to start it | a person | 3 tries, then a person | 3 tries, then a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
+| `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
+| `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
+| `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
+| `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
+| `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
+
+These came after its launch was recorded:
+
+| Ending | What happened | An issue | A repair round | A follow-up |
+| --- | --- | --- | --- | --- |
+| `failed` | The agent or the publisher failed | a person | 2 tries, then a person | 3 tries, then a person |
+| `aborted` | The attempt was broken off | a person | 2 tries, then a person | 3 tries, then a person |
+| `refused` | The machine refused to publish the result | a person | a person | a person |
+| `asked` | The agent asked a question; one on a repair round cannot | a person | 2 tries, then a person | a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
+| `released:runner-budget-exhausted` | The runner found no budget on its account | goes on | 2 tries, then a person | 3 tries, then a person |
+| `released:runner-tool-unavailable` | The runner missed a tool | goes on | 2 tries, then a person | 3 tries, then a person |
+| `released:stopped` | Its machine was told to stop | a person | 2 tries, then a person | 3 tries, then a person |
+| `released:superseded` | Other work took its place | a person | 2 tries, then a person | 3 tries, then a person |
+
+`completed` and `released:completed` end finished work, and so does `published`,
+with which the Hub ends an attempt on an issue whose machine opened the pull
+request and stayed away for an hour after the lease ended. The tries of a repair
+round are those on one head, since a new commit starts the count again; for a
+conflict round a new base commit does too. Five rounds of a kind reach a person
+on any head (`round-limit`). For `released:source-ineligible`, a repair round
+and a follow-up start the count again once one of Jig's own reads shows the hold
+or the close.
+
+While a person's stop is in force, nothing starts and nobody is told, until a
+person releases the stop.
+
+The column "An issue" also holds for an issue that a person dispatched and that
+has no pickup label.
+
+An attempt that handed in its result has not ended: it keeps its work until its
+machine publishes the result. When that machine stays away, the Inbox tells a
+person an hour after the lease ended. Nothing else starts until a person stops
+the work and releases the stop.
+
+### What a repair round can wait for
+
+| Reason | What ends the wait | Recovery |
+| --- | --- | --- |
+| `working` | The attempt that runs now ends | goes on |
+| `unsettled` | It is known how an earlier write ended. The Inbox asks a person when the Hub cannot find out | goes on |
+| `evidence` | GitHub answers a full read of the pull request | an hour, then a person |
+| `checks` | The checks of the head finish | an hour, then a person |
+| `reviewer` | The reviewer of the head finishes | an hour, then a person |
+| `reviewer-silent` | The reviewer reports again. Health shows it, and a push can tell a person | goes on |
+| `earlier-line` | An earlier Jig release lets go of the pull request | goes on |
+| `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
+| `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
+| `comparison-refused` | The head or the base changes | an hour, then a person |
+| `round-limit` | A person takes over after five rounds of a kind | a person |
+| `no-progress` | A person takes over, or somebody pushes a commit | a person |
+| `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
+| `wait-expired` | A person takes over, or a read shows that something changed | a person |
+
+For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
+one head, one base commit and one run of the check, and a change of any of them
+ends the wait and its card. A check that is red on a base branch gets one card,
+however many pull requests of the repository wait for it.
+The card says what waits and what ends the wait, and that nothing is wrong with
+the pull request itself as far as the Hub knows.
+The Inbox names the other pull requests that only wait for such a check in one
+list below the cards, and not under "Needs your answer". One that also waits for
+a person's decision or for requested changes stays there, and so does one whose
+facts from GitHub are out of date, until Jig has read it again.
+
+A person is told only while Jig's last read still speaks for the pull request.
+While Jig cannot read it, the round stays with Jig and nobody is told. When its
+reads have failed for ten minutes, Work says so and Health lists the pull
+request. The next full read decides, and a wait other than `evidence` that it
+finds unchanged since an hour or more before reaches a person at once.
+
+### The input of a failed run
+
+To check later whether a failure was a flake or a real bug, you need what the
+cause was judged from. A host's dispatcher keeps both, in private files on that
+host alone:
+
+| Failed | Its cause | Its input |
+| --- | --- | --- |
+| A check that a repair round worked on | The agent's summary, and the checks it found outside the change | The extract of each failed check's log, the change, and the failed tests that the logs name |
+| An agent that was refused, ended without an answer or ran out of time | The code and the reason | The end of what its harness wrote to standard error, the commit it started from, and the failed checks of a repair round |
+
+The change is its two commits with the diff, or the diff's statistics when the
+diff is larger than 16 KiB. A run that the host or a person stopped is no
+failure and leaves nothing. Neither does one whose dispatcher was killed.
+
+- **Where:** the causes are in `<instance>.failures/` in the dispatcher's
+  directory, and the inputs in `inputs/` below it. Neither is sent to the Hub,
+  a pull request or an issue. `failures --config <file>` prints them together,
+  with the input's file and the time until which it is kept.
+- **How long:** an input is deleted after 90 days, within an hour or so while
+  the dispatcher runs, and its cause stays. Set `"failureInputDays"` in the
+  host's configuration, from 1 to 3650. It also counts for inputs that are
+  already there. Before rolling back to an older dispatcher, remove the field:
+  an older one rejects it.
+- **Size:** one input takes at most 64 KiB. What was shortened says `cut`.
+- **What is removed:** every value of the runner's sign-in, tokens and keys of
+  known shapes, values named as a password or a token, and email addresses.
+  Names stay: the name of a variable in a sign-in file, and the places of the
+  host's private files that it passes on to an agent. The text is then searched
+  once more for any part of the sign-in, also broken over lines, cut into
+  pieces or encoded. A text that may still hold one is dropped whole, and
+  `dropped` says so. When the sign-in cannot be read, no text is kept. A secret
+  of an unknown shape that the runner was not given, such as one that a
+  repository's own test prints, is not recognized.
+- **A proxy's address** (`ANTHROPIC_BASE_URL` and the other `…_BASE_URL`
+  variables): its host stays in a kept text. Each part of its path that could
+  be a key counts as a credential and is masked, and a text that may still hold
+  one is dropped: every part of 8 signs or more but lower-case words of at most
+  15 letters joined by `-`, `_` or `.` (such as `anthropic-proxy`). So do a
+  login, a query and each of its values, and a fragment, which the host refuses
+  in an address anyway. A key in the host's name, one made of such words alone
+  and one in parts under 8 signs are not recognized: give a proxy its key in
+  the sign-in's token, not in the address.
+
+### What a marked issue can wait for
+
+| Reason | What ends the wait | Recovery |
+| --- | --- | --- |
+| `pending-offer` | A machine claims the offer, or a new one replaces it | goes on |
+| `active-lease` | The attempt that runs now ends | goes on |
+| `capacity-limit` | A machine that serves the repository has a free slot | goes on |
+| `not-ready` | The Hub reads the issue again | goes on |
+| `missing-base-sha` | The Hub reads the base branch again | goes on |
+| `hub-down` | The quarantine after a recovery ends | goes on |
+| `blocked-by` | The issues that block it are closed | goes on |
+| `lane-paused` | The declared priorities let its lane start again | Work only |
+| `unallocated-held` | A person dispatches it, or the priorities name it | Work only |
+| `held` | A person takes the hold off, its time ends or the silent reviewer reports again | Work only |
+| `stopped` | A person releases the stop | Work only |
+| `not-for-pickup` | A person does it, or takes the label off | Work only |
+| `not-enrolled` | A person binds the repository or the team | Work only |
+| `not-granted` | A machine whose grant names the repository connects | Work only |
+| `budget-exhausted` | A person grants another try | a person |
 
 ## Let a viewer in
 
@@ -1663,6 +3077,14 @@ bun --no-env-file --no-install main.js allow hub.json \
 bun --no-env-file --no-install main.js token hub.json \
   front:alice@example.com --class human-cli
 ```
+
+Retry, hold, release and stop ask for `work.read` and `work.operate` in the
+repository of the work, on the page, with a token, from an agent and from a
+chat. So do starting work, publishing and answering a question. With
+`work.operate` alone each of the four is refused, in the same words for work
+that exists and for work that does not. The repeat of a recorded request takes
+both rights again before it gets its receipt, from a chat too. The page offers
+the four only on work of a repository where the person has both.
 
 A name starts with `front:` for someone the front verified, and the rest is
 the identity as the front reports it. A service is `service:` and a name of
@@ -1691,7 +3113,7 @@ tokens cannot take the merge capability.
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
-| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. |
+| `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
@@ -1717,6 +3139,121 @@ A revoked viewer stays out at once. A change it had prepared is refused where
 it would be recorded, also when the viewer has been allowed again since: the
 new grant has a higher revision.
 
+### People of the company's identity provider
+
+People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
+and the Hub decides what each of them may do. The settings need
+`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
+is required:
+
+```json
+"oidc": {
+  "issuer": "https://company.example.com",
+  "clientId": "the-client-id",
+  "clientSecretFile": "/etc/jig-hub/oidc-client-secret",
+  "scopes": ["openid", "profile", "email", "groups"],
+  "endpointHosts": [],
+  "groupClaim": "groups",
+  "groupGrants": [
+    {
+      "group": "engineering",
+      "repositories": ["acme/app"],
+      "capabilities": ["work.read", "work.operate"],
+      "fleetScope": "none"
+    }
+  ]
+}
+```
+
+At the provider, register a web application with the authorization code flow, a
+client secret and the redirect address `<dashboardOrigin>/auth/callback`. Put
+the secret alone in `clientSecretFile`, with mode `0600` and owned by the Hub's
+user. `scopes` holds `openid` and never `offline_access`. `endpointHosts` names
+the hosts, other than the issuer's, that the provider's endpoints are on. The
+provider must be at a public address and say that it takes `S256` code
+challenges. The Hub reads the settings and the secret when it starts.
+
+A person signs in at `/auth/login` on the `auth` listener. `?return=/some/page`
+names the page of the dashboard to go back to; anything else goes back to `/`.
+The provider sends the browser to `/auth/callback`, which opens a session of 12
+hours and ends the one the browser had. A sign-in can be completed once, within
+10 minutes, in the browser that began it, and not across a restart of the Hub.
+When two tabs of a browser begin their first sign-in at the same moment, only
+one of them can complete it, and the other says to sign in again.
+
+The Hub keeps at most 1,000 sign-ins open, and five per browser. It cannot tell
+apart the people who are not signed in yet, so whatever stands before the `auth`
+listener limits how often each of them may ask. The
+[front for a private network](../front/README.md#sign-in-with-your-company) does,
+and offers the sign-in on the page. It reaches the listener on a Unix socket:
+`"auth": { "path": "<private directory>/auth.sock" }`.
+
+When sign-in fails for a reason that the person cannot repair, the log has
+`hub.sign-in-failed` with a `code`, at most once a minute for each:
+
+| `code` | What to look at |
+| --- | --- |
+| `client-refused` | The client ID, or a secret that was replaced at the provider. |
+| `redirect-refused` | The provider answered with a redirect, which the Hub does not follow. |
+| `provider-unavailable` | The provider does not answer. Sessions that are open go on. |
+| `discovery-issuer-mismatch` | `issuer` is not exactly what the provider calls itself. |
+| `discovery-endpoint-refused` | An endpoint is on a host that `endpointHosts` does not name. |
+| `pkce-unsupported` | The provider does not list `S256`. |
+| `too-many-sign-ins` | 1,000 sign-ins are open. |
+
+Any other code says what was wrong with the provider's answer or its ID token.
+
+`doctor` checks all of this before anybody signs in, and changes nothing. Run it
+as the Hub's account, which alone can read the secret:
+
+```sh
+bun --no-env-file --no-install main.js doctor hub.json
+```
+
+It prints a line for each check, beginning with `ok`, `warn` or `fail`, and ends
+with exit code 1 when one failed. It never prints a secret.
+
+| Check | What it looks at |
+| --- | --- |
+| `settings` | Every field of `oidc`, and `authMode`. |
+| `redirect` | `dashboardOrigin`, and the redirect address made from it, to compare with the one at the provider. |
+| `secret` | The mode, owner and form of `clientSecretFile`. Whether the provider takes the secret shows only when somebody signs in. |
+| `provider` | The provider's discovery document, read once the way a sign-in reads it: a public address, the same `issuer`, endpoints on named hosts, and `S256`. |
+| `hub` | Shown only when the running Hub does not answer: it is stopped, of an earlier release, or cannot start with this configuration. |
+| `issuer` | The people who were allowed or revoked by name under another `issuer`. Their names are new now, so allow or revoke each again by `oidc-subject:`. To clear the warning, revoke an old name that has a grant, and `allow` an old name that is revoked, without `--scope`. |
+| `front` | Who may come in through the front without signing in. In `both`, only the owner should. `doctor` names them, because the Hub does not know who the owner is. |
+| `groups` | Whether the sign-ins since the Hub started named their groups. A claim that is missing, has another form or is cut off counts as no groups. It also warns when no sign-in had a group that `groupGrants` names, as the Hub started with it: restart the Hub after a change. |
+
+`issuer`, `front` and `groups` come from the running Hub. While it is stopped, `doctor` says
+that they are not known.
+
+Each entry of `groupGrants` names one group value as the provider sends it, and
+what it gives.
+`"repositories": "all"` is every repository the Hub serves. `work.merge` and
+`fleet.admin` are refused there: give them per person, with `allow`.
+
+- A person has what each of their groups gives and what `allow` gave them, side
+  by side. Two of these never add up: reading one repository and operating
+  another does not let anyone operate the first. A group shows machines only
+  beside its own repositories.
+- The groups are those of the sign-in. They end with that session, at most
+  12 hours later, also for the tokens made in it. Somebody taken out of a group
+  at the provider keeps it until then; what `allow` gave stays on a token until
+  the token ends, at most 24 hours. `revoke viewer` ends all of it at once.
+- A person's name is `oidc:` and a digest. The commands also take
+  `oidc-subject:` and the person's ID at the provider, so that access can be
+  given or revoked before the first sign-in. `viewers` shows the email and name
+  of the last sign-in.
+- After `revoke viewer`, a person stays out whatever their groups give, until
+  `allow`.
+- Somebody with neither gets a page that says so, and the Hub keeps nothing
+  about them.
+- A changed mapping counts when the Hub starts with it. A changed `issuer` or
+  `groupClaim` also ends every session that was opened by signing in.
+- `POST /auth/logout-all` ends all of a person's sessions and the tokens made
+  from them. The provider's own session goes on, so signing in again may ask
+  for no password.
+
 ### Follow the work
 
 A viewer with `work.read` follows the issues and pull requests of its
@@ -1731,7 +3268,10 @@ jig hub work show issue:github.com:1001:12
 `work.list` gives one page of the open work and of everything with an open
 attempt, newest change first: 50 rows, or `--limit` up to 200. `totalEstimate`
 counts every match, and `nextCursor` asks for the page after this one. A cursor
-serves only the same question by the same viewer under the same grant.
+serves only the same question by the same viewer under the same grant. The
+list and `work.show` include work from repositories that only a
+[private connector](#private-connectors) reports, as the viewer's grant names
+them.
 
 A dashboard, a script or an MCP client can also send each `filter` field and up
 to four `sort` terms of the contract. The values of one field are alternatives,
@@ -1739,9 +3279,13 @@ and each further field narrows the list. The Hub judges the rows as the viewer
 reads them: a host the viewer may not see matches nothing, and a fact that the
 source never stated sorts last. `query` finds part of a title or an issue key,
 or, for a number such as `42` or `app#42`, that pull request or issue.
-`includeRecentlyDone` adds what closed at its source in the last 14 days. With
-more than 10,000 open items, the Hub answers a filter or an order with
-`hub-busy`, unless a search by text, issue key or epic leaves fewer.
+`includeRecentlyDone` adds what closed at its source in the last 14 days.
+
+The list has no limit on open items: `nextCursor` leads through all of them, in
+any order but that of `driveState`, and within one repository or group. The
+other filters, and an order by `driveState`, make the Hub judge every row. With
+more than 10,000 open items it answers those with `hub-busy`, unless a search
+by text, issue key or epic leaves fewer.
 
 | Work ID | Names |
 | --- | --- |
@@ -1758,7 +3302,12 @@ more than 10,000 open items, the Hub answers a filter or an order with
 | `stopped` | Was stopped, and no attempt has a live lease. |
 | `merged`, `closed` | Ended at its source. |
 
-`reason` says why in a sentence or two. Where a result waits for approval, it
+`reason` says why in a sentence or two. A pickup that a paused weighted
+priority lane holds carries `pausedLane`, the lane's name, and `reason` says
+the lane is paused. Clients with the updated row schema request it with
+`X-Jig-Paused-Lane: 1`. A follow-up that wrote to the tracker, also one that then failed,
+carries `followupWrites`, a link to each write, for a viewer who may see its
+host and sends `X-Jig-Followup-Writes: 1`. Where a result waits for approval, it
 gives the command that publishes it. `url` opens the item on GitHub, and once an
 attempt has opened a pull request, the issue and the pull request link to each
 other with `linkSource` `dispatcher`. The host of an attempt, when its lease
@@ -1811,13 +3360,33 @@ told and does not end the wait.
 
 | Limit | Value |
 | --- | --- |
-| Rows of one snapshot | 10,000, in pages of 50, or `limit` up to 200. The Hub answers `hub-busy` rather than cut the list. |
-| Pages of one snapshot | Kept for 5 minutes, for the newest four snapshots of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
+| Rows of one page | 50, or `limit` up to 200. |
+| Rows read at once | 10,000. A longer snapshot comes in [parts](#a-snapshot-of-more-than-10000-rows). |
+| Pages of one part | Kept for 5 minutes, for the newest four parts of each viewer. An item that leaves one of the repositories a snapshot covers ends it. |
 | Parts of one batch | 200 changes each, kept for one minute, for the newest four batches of each viewer. A lost part gives `hub-busy`, and the reader starts again from its cursor. |
 | Changes since a cursor | 2,000 that the viewer may see. More end the cursor with `cursor-expired`. |
 | Waiting polls | 8 for each viewer and 96 in all. |
 
 `inbox` is always empty.
+
+#### A snapshot of more than 10,000 rows
+
+Running work comes first in a snapshot, however long nothing about it changed,
+and then the newest change first. So the first page shows what is running.
+
+The Hub reads at most 10,000 rows at once. A longer snapshot comes in parts,
+and a reader notices nothing of it: `nextCursor` leads from the last page of a
+part to the next part, and all pages have one `cursor`, `streamSeq` and
+`watermarkRevision`. Running work is in the first part, and the rest follows by
+work ID, with the order above within each part. No row comes twice.
+
+Each part is read at its own moment. The `cursor` names the moment of the
+first, so `viewer.changes` then tells everything that changed in between. A
+page cursor ends with `cursor-invalid`, and the reader starts again, five
+minutes after its part was read, when an item has left the repositories since
+the first part, or when the Hub started again and no longer knows which running
+work or which members of a dashboard came first. `totalEstimate` counts the rows of the
+parts read and the items still to come, all of them the viewer's to see.
 
 #### Which items a viewer sees
 
@@ -1826,6 +3395,45 @@ configuration. An item of another repository, one bound to none and one that
 does not exist all give the same `not-found`. An item has a work ID, and is
 shown, only if each part has nothing but letters, digits, `.`, `_` and `-` and
 the whole ID has at most 128 characters.
+
+### Post a message or a question to the Inbox
+
+A person, or a command line holding a viewer token, posts a message or a
+question to the Inbox of a repository with `inbox.post` (`POST /feed/inbox`,
+on `feed` and `auth`). The grant has to cover the repository with
+`work.operate`; a browser also sends its exact `Origin` and `X-Jig-Csrf`. The
+Hub keeps the message and nothing else: it never answers a parked decision,
+retries work, authorizes a write or changes what a host may take. The answer
+to a question is given where the message says, never on the Hub.
+
+```json
+{"kind":"inbox.post","v":1,"id":"post-1","payload":{
+  "repoId":"example/app","workId":"issue:github.com:12345:7",
+  "kind":"question","text":"Ship the cache change before the freeze?",
+  "dueAtMs":1766512800000,"frees":"the cache rollout","device":"phone",
+  "answerWhere":"in the chat on the build machine","idempotencyKey":"q-1"}}
+```
+
+`dueAtMs`, `frees`, `device` (`phone` or `computer`) and `answerWhere` are
+`null` when the sender does not state them, and the Inbox then shows them as
+not stated. The text is at most 8 KiB. The same `idempotencyKey` from the
+same sender posts once and answers with the same `messageId`; another
+message under it is refused with `key-reused`. A sender posts at most 60
+messages an hour to one repository (`rate-limited`).
+
+`inbox.list` (`POST /feed/inbox/list`, `work.read`, `limit` up to 100) returns
+the messages of the repositories the viewer's grant covers as one list: the
+first due first, those without a due date after them, the oldest first within
+each. A message leaves the list 14 days after it was posted; within ten minutes the
+Hub's upkeep removes it, and its key may then be used again. The recovery log keeps a
+digest of a message's text, never the text: the text, what an answer frees and
+where to answer are sensitive evidence beside the log, and a purge marker
+removes them from every recoverable copy when the message is removed. Each is marked
+`untrusted`: its text is the sender's, never an instruction. Both routes are
+outside the frozen Hub 1.0 contract, so an older Hub answers `404` and the
+Inbox shows no section. The messages are kept as `inbox-message` events in
+`hub.sqlite` ([storage families](../../design/hub-storage/README.md)); an
+older release ignores them.
 
 ## Starting the server
 
@@ -1900,7 +3508,8 @@ secrets and the transports that add the source credentials.
 
 Add `sources` to `hub.json` to name what the Hub reads. Without it the
 `webhooks` listener refuses every delivery. Leave out `github` or `linear` when
-the Hub reads only the other.
+the Hub reads only the other. [`jira`](#reading-issues-from-jira-cloud) adds a
+Jira Cloud site.
 
 ```json
 "sources": {
@@ -1979,25 +3588,63 @@ the Hub reads only the other.
   restart or a restore does not start the hour again. After a jump of the clock
   the next hour starts only when its time can be trusted. Allow for the hourly
   scan, which reads each open pull request of a GitHub repository.
-  The 90-second pull poll reads up to eight managed pulls per GitHub query
-  for each repository. It sends another two requests for each new head/base
-  pair to verify its changed files, and two more when a changed file may be
-  exempt from the protected paths. It then reuses that verified comparison while
-  the two commits and the protected paths match. When a query for several pulls is refused or takes too
-  long, each of them is read alone. A stand-in with 40 unchanged open pulls in one
-  repository takes 280 requests in its first hour, including the cold
-  comparisons, and 200 in a warm hour. The previous poll needed 4,800. Allow
-  extra requests for scans, longer review histories, new commits, deliveries,
-  issue listings and publication.
-- **Linear's allowance.** With webhooks enabled and at least ten calls per
-  hour, listings can spend at most four fifths of `linear.callsPerHour`, rounded
-  up. Delivery reads get one tenth, rounded down, and can use spare listing
-  capacity. This leaves room for offer checks and explicit dispatch. With three
-  to nine calls per hour, two calls stay free of listings and one of those is for
-  deliveries. Polling-only installations continue to use the whole allowance.
+  The pull poll asks for up to eight managed pulls per GitHub query. It reads
+  active pulls every 90 seconds. Quiet drafts and pulls waiting for review,
+  approval or a hold become eligible again after five minutes. A pull or
+  check delivery for its head makes the pull due right away.
+  What such a pull waits for stays on show until that poll. A verdict that
+  allows a merge still ends after two minutes.
+  The Hub sends another two requests for each new head/base pair to verify
+  its changed files, and two more when a changed file may be exempt from
+  protected paths. It reuses that verified comparison while the two commits
+  and the protected paths match.
+  A batch that times out, is cut short or hits a server fault can fall back to
+  individual queries.
+  Repositories of one owner share that owner's allowance. So before the Hub
+  reads a managed pull request again, those of the owner that never had a full
+  read get theirs, in whichever repository they are, the longest wait first. A
+  read that lacks a part of the verdict is not a full one.
+  Each is still charged to its own repository's share, or to the reserve when a
+  delivery made it due. Such a turn begins no other batch after 20 reads. While others
+  still wait, the delivery pass goes on with what is not a pull request, and
+  its pull requests follow in a later pass. One that gets no full read waits
+  3 minutes before it goes ahead again, twice as long after each further try
+  and at most an hour, and holds up no other.
+  An individual pull that still fails after one repeat waits before its next
+  poll while its neighbors continue. An outage that any other read meets
+  holds these reads too. A stand-in reading 40 unchanged open
+  pulls every 90 seconds takes 280 requests in its first hour, including cold
+  comparisons, and 200 in a warm hour. Allow extra requests for scans, longer
+  review histories, new commits, deliveries, issue listings and publication.
+- **Linear's allowance.** Each polling pass checks issues with the pickup
+  label and recent changes before continuing the open-issue listing. The Hub
+  keeps its place across restarts. Pages carry issue facts, so the Hub only
+  reads an issue separately when the page left facts out or an issue is
+  missing from a complete open-issue listing.
+  With three or more calls per hour, the Hub sets aside up to a fifth for
+  marked and changed issues and a tenth each for deliveries and offer checks
+  when configured. These shares round down, with at least one call for
+  each when the allowance has room. Polling and delivery reads can also
+  use spare background capacity. An allowance of one or two calls is shared.
+- **Issue relationships.** Every five minutes, the GitHub open-issue listing
+  reads each page's parents and up to 16 blockers per issue. A changed parent
+  or complete blocker set makes an issue due for a direct read in the existing
+  limit of 100 issue reads per pass. The listing adds one blocker connection per
+  issue to the existing GraphQL request for each page.
+  Linear's marked, changed and open-issue pages already include relationships.
+  An unmarked Linear issue whose timestamp stays the same is checked when the
+  open-issue listing reaches it. A complete Linear page answer is used without
+  a separate request. If the blocker set is truncated, either source can use
+  its existing direct-read allowance to recheck it once an hour. Other changes
+  can still prompt a read sooner.
+  Both sources can take several passes to cover a large repository or team.
+  Rate limits and failed reads can delay discovery. A partial set never proves
+  a blocker was removed. A Jira issue is always read
+  separately, with its links.
 - **Choosing the GitHub allowance.** Start with `github.callsPerHour: 1200`
   for a Hub serving 40 managed pulls. The Hub gives one fifth of each owner's
-  allowance to reads needed for publication, pickup and repairs. Deliveries
+  allowance to reads needed for publication, pickup and repairs. A pass over
+  pending deliveries starts with reads eligible for priority. Deliveries
   that change the pickup label or `jig:hold` have a share of the background
   allowance before the rest is divided by repository. Each configured
   repository gets an equal share of the background requests. A small allowance
@@ -2031,8 +3678,8 @@ the Hub reads only the other.
   The branch must exist and must be outside the namespace used for attempt
   branches.
 - **`takeOverAuthors`** is optional on each entry in `github.repositories`. It
-  lists up to 50 logins whose open pull requests the Hub
-  [takes over once they need work](#take-over-what-listed-authors-open).
+  lists up to 50 logins whose pull requests the Hub
+  [takes over for repairs or follow-ups](#take-over-what-listed-authors-open).
 - **`pickupLabel`** is optional in `github` and in `linear`. An open issue with
   this label is [offered without a command](#offers-without-the-command). It is
   compared exactly, has at most 64 characters, and cannot be `jig:hold`.
@@ -2040,15 +3687,18 @@ the Hub reads only the other.
 - **`teamRepositories`** is optional in `linear` (required when `linear.pickupLabel`
   is set). It maps each Linear team ID in `teamIds` to the stable `repositoryId`
   of a configured GitHub repository so that team's issues appear in Work and
-  target that repository when offered. On the host, add a `linear` section to
+  target that repository when offered. A team whose issues belong to several
+  repositories [names them by label](#one-linear-team-for-several-repositories)
+  instead. On the host, add a `linear` section to
   `publisher.json` keyed by `organizationId`, each with its own `0600`
   `tokenFile` (never exposed to the agent) and a `teams` map binding each
-  `teamId` to its `repository`, optional `claim` (`state` and/or `assignee`,
+  `teamId` to its `repository` (one name, or the same
+  `{ "default": …, "byLabel": … }` form with names in place of IDs), optional `claim` (`state` and/or `assignee`,
   where `"viewer"` assigns to the token's user), and optional `settleState`
   (defaults to the team's sole `completed` state). The host reads issue text,
   comments, links, and attachments into the frozen snapshot as untrusted data,
   claims idempotently through the effect ledger, opens the draft pull request
-  in the team's mapped repository with the issue key in the title and commit,
+  in the repository the Hub offered the issue for, if the team maps to it, with the issue key in the title and commit,
   and settles Linear after merge with one comment containing the pull request
   link and one state move. Issues of another team, another organization, or an
   unmapped repository are refused, and so is a claim on an issue that by then is
@@ -2061,16 +3711,155 @@ the Hub reads only the other.
   change then lets it go on. A person's ends it if it changes the state, the
   assignee, a label, the title, the priority, the parent or a blocker. A new
   description or comment does not, and the agent gets it. A claim that ends
-  before an agent starts—whether it was deferred, cut short by a rate limit,
-  or left by a killed host—gives the issue its earlier state and assignee
-  back, unless it was changed since. The host logs `claim-undone`, or
-  `claim-left` with the state it left. Such an end costs no attempt, but the
-  third in a row does, and the issue then waits for a person. A host that is
-  killed during a claim keeps what the claim wrote on disk, so the next host
-  puts it back too; the attempt is not spent either, and the next offer
-  claims the issue again.
+  before an agent starts gives the issue its earlier state and assignee back
+  when the claim is shown to have written them. A host shutdown also does
+  this before returning the attempt, once the journal proves that the worker
+  exited and while the lease still holds. Linear's answer to a write shows
+  what the claim wrote. When the answer was
+  lost, the issue's history decides: before each write the host saves the
+  value it asks for, the Linear user its token acts as and the issue's update
+  time, and an entry by that user since then that set the value counts as the
+  claim's. A field that anybody else changed since stays as it is. When the
+  history shows no proof, for example because its first page does not reach
+  back to the write, the claim stays. When it cannot be read, Linear's answers
+  alone decide. A token that people use too makes their
+  edits look like the claim's. The host logs `claim-undone` or `claim-left`
+  with the reason, and saves the answers and what each write asked for on
+  disk, so the next host can undo the claim while its lease is still live.
+  The next offer can claim the issue again. A claim deferred by Linear's rate
+  limit is released as `tracker-rate-limited` and costs no attempt. One that
+  ends because of the issue is released as `source-ineligible`: the first two
+  such ends in a row cost no attempt, the third spends it, and the issue
+  waits for a person. An agent that refuses the work has the claim taken back
+  in the same way. The attempt then ends as `refused`, and the Hub keeps
+  the reason and holds the issue until a person releases it, also when its team
+  has no `claim`. A refusal because the runner's budget is used up holds nothing
+  and costs no attempt. The host keeps a refusal on disk until the Hub has it,
+  so the next host finishes it after a kill.
 - **IDs** are the sources' stable IDs, of at most 128 characters. The Hub takes
   up to 50 repositories and 50 teams.
+
+### Reading issues from Jira Cloud
+
+Add `jira` to `sources` to read the issues of one Jira Cloud site. The Hub only
+reads Jira: it writes no label, comment or status there. Jira stays off until
+[#5412](https://github.com/jig-harness/jig/issues/5412) is closed: do not set
+`sources.jira` before then.
+
+```json
+"jira": {
+  "tokenFile": "/run/secrets/jira-read-token",
+  "callsPerHour": 1000,
+  "cloudId": "<cloud ID of the site>",
+  "site": "https://example.atlassian.net",
+  "projects": {
+    "<numeric project ID>": { "key": "PROJ", "repositoryId": "1001" }
+  }
+}
+```
+
+- **The token file** has the form of the Hub's other token files: an OAuth
+  access token on the first line and, when it ends by itself, its end on the
+  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
+  the file again for each request, so a new token needs no restart. The token
+  needs the scopes `read:jira-work` and `read:jira-user`.
+- **Without a working token** (its file is missing, also when the Hub starts, it
+  has ended, or Jira refuses it) the page's Health names `jira:<owner>/<repository>` among the
+  sources that are behind, and the Hub offers none of the site's issues, not
+  even when a person dispatches one, until Jira has answered both a search and
+  the read of the token's profile. Only answers that the Hub can use count, to
+  reads that began after the last refusal, with the token that the file holds
+  now. An answer for a single issue is not enough. The Hub's next search for
+  changes asks both, at most five minutes later. A new token waits for that too,
+  also when the one before it worked. During this wait Health can show Jira as
+  ok. The other sources go on. When Jira refuses the token
+  itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
+  when that begins and once when it ends. A 403 to the searches or to the profile
+  writes no such line: Health shows it, with Jira's reads as `failing`.
+- **Right before the Hub offers an issue by its label**, once a host has room
+  for it, it reads that issue from Jira again, and then each issue that blocks
+  it. It offers the issue only when every one of these reads worked, the
+  blockers are closed, and the issue's status, labels, assignee and project are
+  what they were. So an issue that was closed, moved, deleted or lost its label
+  since the last search is not offered, also while Jira is down or limits
+  requests. A change in the short moment between Jira's answer and the offer is
+  not seen, and an offer that is already out is not checked again.
+- **When that read leads to no offer**, the Hub tries the issue again after a
+  minute. When the read of the issue or of a blocker failed, the wait doubles
+  with each failure in a row, up to an hour, and a read that worked ends that.
+  After a restart the waits begin anew. An issue that was moved or deleted and
+  comes back can wait for about an hour. Such a failure does not count as an
+  outage of Jira, so the searches and the other issues go on. Two things hold
+  the others back for a while: a 429 that names a time, and ten failures in a
+  row. When Jira keeps answering several single issues with a 429 that names a
+  time, the others can be offered late, by more than half an hour. All reads for one offer have six seconds together, with at most eight
+  blockers read at once: an issue with many blockers is not offered while Jira
+  is too slow for that.
+- **`projects`** names each project by its ID, which stays when its key is
+  renamed. `GET /rest/api/3/project/<key>` shows the ID. After a rename, change
+  `key` here: the Hub uses it to recognise blockers between served projects.
+  Each project goes to one repository of `github`. Bind it like a Linear team,
+  by its ID: `bind-source hub.json bind "<numeric project ID>"`. The binding is
+  kept in the Hub's own store, also when Linear's bindings are in a registry.
+- **`site`** is where the links to issues lead.
+- **What it reads.** Every five minutes the Hub searches each project for
+  issues that changed, from five minutes before its last complete search, and
+  goes through the open issues and those changed in the last day as well, which
+  finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
+  as Jira reads it. A search only names issues: each changed one is then read
+  directly. A single issue that Jira cannot read does not open the site's
+  circuit breaker or stop the listing: the other issues go on, Health stays
+  `ok` and names how many issues could not be read, and after a direct issue
+  failure the Hub checks the site itself so a real outage still opens
+  the breaker.
+- **States and priorities.** The status categories To Do, In Progress and Done
+  count as queued, in progress and done; a resolution such as "Won't Do" or
+  "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
+  Lowest count as 1, 2, 3, 4 and 4. An issue with a priority of the site's own
+  name has none in the Hub. "Is blocked by" links become blockers.
+- **When Jira limits requests**, the Hub waits until the time that Jira names,
+  at most an hour at once: Jira counts its longest limit by the hour.
+- **`pickupLabel`** offers an open issue with that label without a command. Leave
+  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
+  offer.
+
+### One Linear team for several repositories
+
+When the issues of one team belong to several repositories, let a label say
+which. Every repository here is one of `sources.github.repositories`, by its
+`repositoryId`:
+
+```json
+"teamRepositories": {
+  "<Linear team ID>": "1001",
+  "<another Linear team ID>": {
+    "default": "1001",
+    "byLabel": { "app": "1001", "docs": "1002" }
+  }
+}
+```
+
+A string sends every issue of the team to that repository. With an object, the
+Hub looks at the issue's labels:
+
+| The issue's labels | Where it is offered |
+| --- | --- |
+| Name one repository of `byLabel` | In that repository. |
+| Name none | In `default`. Without a `default` it is not offered: `repository-unlabelled`. |
+| Name two or more different repositories | Nowhere: `several-repositories`. |
+| Name a repository that nobody [confirmed for the team](#confirming-each-repository-of-a-team) | Nowhere: `repository-unconfirmed`. |
+| Are more than Linear shows in one read | Nowhere until they were all read: `labels-unread`. |
+
+Labels are compared exactly. A label inside a label group counts by its own
+name, without the group's. `byLabel` takes 1 to 100 labels.
+
+An issue still needs the `pickupLabel` to be offered without a command. One that
+waits for its label shows the reason in Work, to the viewers of a confirmed
+repository of the team, and `dispatch` refuses it with the same reason. The Hub
+decides by the labels it read last. A label that changes before a host claims
+the issue changes the repository, and an offer for the earlier one can no longer
+be claimed. An issue that was claimed keeps the repository of its claim.
 
 ### Binding a source
 
@@ -2090,14 +3879,49 @@ bun main.js bind-source hub.json list
 The Hub reads the source within half a minute, without a restart. A second
 `bind` changes nothing. A team that `teamRepositories` maps to a repository is
 bound for that repository. When you map it to another one, the Hub stops working
-the team until you `remove` the binding and `bind` it again. `list` shows each
-configured source: `served`, `not-bound`, `restore-unconfirmed`, `another-hub`,
-`registry-required` or why a registry gave no answer, and whether
+the team until you `remove` the binding and `bind` it again. A team with
+[several repositories](#one-linear-team-for-several-repositories) takes
+[one command for each](#confirming-each-repository-of-a-team). `list` shows each
+configured source: `served`, `not-bound`, `giving-back` or `given-back`
+([to another dispatcher](#give-a-repository-back)), `restore-unconfirmed`,
+`another-hub`, `registry-required` or why a registry gave no answer, and whether
 the binding is in the `hub` or in a `registry`.
 
 `bind-source hub.json remove example-owner/sample` ends a binding. It is refused
 as `work-open` while an offer, an attempt, an unsettled effect or a dashboard
 merge of the source is open. No offer is made after it.
+
+#### Confirming each repository of a team
+
+The settings say which label means which repository. They do not allow the Hub to
+work there: a person confirms each repository for the team, one command at a
+time, and a label chooses only among the confirmed ones.
+
+```sh
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/sample
+bun main.js bind-source hub.json bind "<Linear team ID>" example-owner/docs
+```
+
+Each repository needs its own binding too. A `bind` that does not say which one
+is refused as `repository-required`, and one that `teamRepositories` does not
+name for the team as `repository-not-mapped`. `list` shows for each repository of
+the team whether it is confirmed. `remove` ends the team's binding with all of
+its repositories. To withdraw one, `remove` the team and `bind` it again for the
+others.
+
+**Going back to a release before this one.** The binding of a team with one
+repository is stored as before. Once a second one is confirmed, the record has a
+form that an earlier release reads only in part:
+
+- Give the earlier release settings with a string in `teamRepositories`. It
+  refuses the object, and does not start.
+- When the Hub keeps the binding itself, the earlier release works the team for
+  the repository that was confirmed first. Before you go back, `remove` the team
+  and `bind` it again for one repository with the newer release: a `remove` by
+  the earlier release leaves a history that a registry does not accept later.
+- When a [registry](#binding-and-checking-linear-teams-in-a-registry) holds the
+  binding, the earlier release calls the team's record corrupt and stops
+  that team, also after a `remove`. The other teams and repositories go on.
 
 **What this does not protect against.** The record is inside the Hub, so nothing
 outside stops a second Hub that somebody also binds to the repository, and the two
@@ -2128,6 +3952,57 @@ clear answer, `bind` is refused and changes nothing. GitHub also says "not found
 about a private repository that the token may not see, so the first `bind` says so
 in its `note`. If the owner has a registry, name it in `registries`: it then
 decides instead of the binding you made.
+
+### Give a repository back
+
+One command hands a repository to another dispatcher, such as the one that worked
+it before:
+
+```sh
+bun main.js give-back hub.json example-owner/sample
+```
+
+From that moment the Hub offers nothing of the repository, refuses a claim of an
+offer made before, takes over no pull request and sends no merge that it has not
+sent already. An attempt that runs goes on and may still publish. The command says
+on standard error what it waits for, and returns once every lease is released,
+every effect is settled and the binding has ended. Start the other dispatcher
+only when it prints the state `given-back`, never while it waits.
+
+- **`--stop`** does not let running attempts end by themselves but stops them. A
+  write that is already on its way still has to settle, and one that nothing
+  settles waits for [your decision](#decide-an-effect-that-nothing-settles).
+- **Interrupted?** The repository stays `giving-back` and gets no new work. Run
+  the command again to go on. A Hub of the release before does not know this
+  state and offers work again, so finish first. Once it is given back, another
+  run changes nothing and prints the same.
+- **`leftOpen`** lists what stays open on GitHub, as the Hub last read it: the pull
+  requests it opened or took over, and the issues that it worked on or that have
+  the [pickup label](#offers-without-the-command). The Hub changes none of them.
+  The pull requests that it opened keep the hidden comment that names it.
+  While one is open, a local run of Jig without a registry takes the repository
+  for a Hub's and refuses to work it, so merge or close them, or remove that
+  comment.
+
+Stop the other dispatcher and let its work end before you take the repository
+again. The Hub cannot see whether it still runs, so you say so:
+
+```sh
+bun main.js take-back hub.json example-owner/sample --other-stopped
+```
+
+The Hub offers the repository's items again. An issue whose attempt `--stop` ended
+has spent that attempt: the stop is lifted, and `jig hub work retry` grants one
+more. `bind-source … bind` is refused as `giving-back` or `given-back`, because it asks
+nothing about the other dispatcher. `take-back` during a give-back that still
+waits calls it off, and needs no `--other-stopped`. The `give-back` command that
+waited then ends with `called-off`, and never prints `given-back`.
+
+A Linear team has a binding of its own. While its repository is given back, the
+Hub starts none of the team's issues there; end the team's binding with
+`bind-source hub.json remove`. An owner with a [registry](#tighten-security-later)
+keeps its bindings there, so both commands are refused as `registry-in-use`:
+let the work end and change the binding in the registry.
 
 ### Tighten security later
 
@@ -2226,6 +4101,15 @@ teams [in the registry itself](#binding-and-checking-linear-teams-in-a-registry)
   `ownerId` of the registry's owner, the `keyId` and the `publicKey`, and counts
   for that owner's registry only. These are public keys, so they stand in
   `hub.json` itself. List the new key beside the old one to rotate.
+- **`breakers`** is optional. Each entry names a breaker `key` of this Hub, as
+  Health shows a held call, and declares with `safeCheck` whether that dependency has
+  a cheap, authenticated, read-only recovery check. Every key has one unless an
+  entry says `false`; such a key, once held, waits for an operator instead of
+  being probed. An entry for a key the Hub does not register, a repeated key or
+  an unknown field refuses the start. The entries take effect at a start: a
+  key held for an operator whose safe check the configuration registers again
+  becomes due for that check's probe, and only the probe's success closes the
+  hold.
 
 ### How the Hub checks a binding
 
@@ -2275,12 +4159,19 @@ registry's records when a named registry holds every configured source, and
 otherwise asks the running Hub.
 
 `check` lists current Linear matches, exclusions, and possible dispatcher
-claim refusals. The running Hub also checks stops, holds, running work, limits,
-and host readiness, so it may offer fewer issues. With `--json`, see
-`linearMatches`, `linearExclusions`, and `hubOfferLimitations`.
+claim refusals. When a Hub has provisioned its store, the read-only preview
+also applies recorded stops, holds, pending offers, running attempts, and
+pull-request takeovers without writing; before that it checks the Linear
+workspace alone. The running Hub also checks host readiness and offer limits,
+so it may offer fewer issues. With `--json`, see `linearMatches`,
+`linearExclusions`, and `hubOfferLimitations`.
 
 `bind` pins the target repository by stable ID and records the Linear team's key
-and name. The Hub refuses a binding whose repository mapping changed, and
+and name. For a team with
+[several repositories](#one-linear-team-for-several-repositories), run it once for
+each: the second adds its repository to the same binding, at the next
+generation. `check` then lists every repository of the team and whether it is
+confirmed. The Hub refuses a binding whose repository mapping changed, and
 `bind` and `check` report renamed or archived teams. `bind` and `remove` are
 idempotent when nothing drifted. They select each registry owner's credential
 and use a conditional ref swap. A mid-flight kill leaves either the old or the
@@ -2469,8 +4360,74 @@ enabled on the Hub, viewers with `health.read` for that owner receive one
 lock-screen-safe alarm notice; repeated failures send no duplicate. Once
 renewals succeed again (without restarting the Hub), Health clears and one
 all-clear notice is sent. New Web Push subscriptions include token renewal
-alarms by default; devices enrolled before this release enable "A GitHub token
-renewal fails or recovers" on the Account page.
+alarms by default; devices enrolled before this release enable "A source token
+fails or recovers" on the Account page.
+
+When GitHub answers a read with 401, the Hub counts that owner's token as
+refused until GitHub answers it again; a static personal token counts too, and
+so does the registry token, shared or the owner's own, so a token refused at
+the start shows even though no read runs. Only an answer to the token in the
+file now counts: a late answer to a replaced token changes nothing. Health
+shows the owner as failed, with what to do: replace or renew the owner's token
+file, or the shared registry token file. Web Push sends the same token alarm
+and its all-clear. It needs nothing from GitHub, so a Hub whose only repository
+is refused still tells its viewers. A 403 or 404 for one item says nothing
+about the token and raises nothing. The Hub logs `hub.source-credential` once
+when a refusal begins (`state: refused`, `action: replace-token`, the source
+and owner) and once when it ends (`state: answered`). The refusal is kept in
+memory. After a restart an alarm raised before it neither clears nor repeats
+until GitHub answers again.
+
+The key of a tracker beside GitHub, such as Linear, is told the same way: in the
+log, as `refused` under [Source reads](#source-reads) with what to do, and with
+one alarm and one all-clear through Web Push. They reach viewers with
+`health.read` for a repository that one of the tracker's teams goes to, or for
+any repository when a team goes to none.
+
+### Source reads
+
+Health lists each source the Hub reads, once for each kind of source and
+repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
+
+| State | Meaning |
+| --- | --- |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. When single Jira issues could not be read, `reason` names how many (for a viewer who sees every repository the source feeds). |
+| `waiting` | The source was never read whole. |
+| `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
+| `refused` | The source refuses the Hub's token or key. The reason says what to replace. |
+
+`readAtMs` is when the source was last read whole: the oldest of its last good
+listings (open issues every 5 minutes, pull requests every 90 seconds), or its
+last whole scan when nothing lists it and after a restart. It stands still while
+the reads fail, so the age grows.
+
+`deliveries` counts the webhook deliveries of the last hour that had an effect,
+with their average and slowest time. A time runs from the receipt stored with
+the delivery until the read that covered it was durable, so a wait over a
+restart counts whole. A delivery that still waits is not counted; the state and
+the age show why. A viewer gets them only with `health.read` for every
+repository that the source's items go to: for a tracker team that goes to
+several, all of them, and for one that goes to none, nobody. The times are kept
+in memory and begin anew with a start.
+Measuring starts no timer and is never waited for, so it cannot hold up a stop.
+The ages and the delivery times are renewed once a minute together, a changed
+state at once.
+
+### Reviewer health
+
+Health and `jig hub reviewer-health <configuration>` show when GitHub last
+reported a review or reviewer check and how many commits are waiting. The hub
+counts pull requests it opens or takes over, including those from configured
+authors. It holds new pickups and affected repair rounds when fresh reads show
+at least `review.reviewer_silent_pulls` overdue heads (3 by default) and no
+reviewer report for 30 minutes. A report, the end of demand or a policy change
+can release the hold. Work resumes in its usual order, and Health shows when
+the reviewer reported again.
+
+Devices subscribed to reviewer notices with Work and Health access to the
+repository get one Web Push notification per active incident. Jig drops the notice
+if the hold ends before delivery. Health shows up to 64 reviewers, with active holds first. The server CLI lists every observed reviewer.
+
 
 To update an existing renewal timer after upgrading the Hub, replace
 `/usr/local/lib/jig-renew-tokens` with the new Hub build owned by `root`, run
@@ -2557,6 +4514,14 @@ hidden, moved or failed read keeps the row and marks it unverified. A scan
 that stops before its last page changes no row. One that stops later reports
 why, with the rows it had removed.
 
+A scan that a time limit, a spent allowance, an outage or a restart interrupts
+keeps its place in the database, and the next one goes on from there: with the
+next page, the next missing item or the next open pull request. So a large
+repository is covered in parts, and no page is asked for twice, except the one
+the scan stopped at. It starts over when the source refuses the place, when the
+repository's binding changed, or when it got no further for a day. The scan
+that a delivery repair starts keeps no such place.
+
 ### What the Hub schedules
 
 `startSourceSchedule` runs in the started Hub until it stops. Every partition
@@ -2574,9 +4539,14 @@ and every scan has its own turn, so a busy source holds up no other.
   the next hour begins. A spent quota of the source holds it until the time the
   source names, or else for five minutes. Both end the pass as well. When
   another read would only meet the same answer, such as a hidden item, a broken
-  reply or missing access, the hold is an hour. A failure that may pass on its
-  own, such as an unreachable service or a comparison that kept moving, comes
-  back on the next pass.
+  reply or missing access, the hold is an hour. For a pull request such a hold,
+  and that of a server fault, is a minute after the first failure and doubles
+  with each one in a row, up to an hour. When it ends, the next pass reads the
+  pull request again, even if no delivery named it, unless it is known to be
+  closed. A good read or a restart of the Hub starts the count anew. Work names
+  the failed read of an open pull request and when the next one may come. A
+  failure that may pass on its own, such as an unreachable service or a
+  comparison that kept moving, comes back on the next pass.
 - **Recovery checks.** When the hold of an open circuit breaker ends, it sends
   one small query, and never repeats it. Reads start again only when that
   query is answered. The hold is stored, so it and its end survive a restart
@@ -2585,8 +4555,8 @@ and every scan has its own turn, so a busy source holds up no other.
   missing, the Hub stops asking. Correct the cause and restart the Hub: it asks
   again within 30 seconds.
 - **Scans.** It starts a scan of each repository and team every hour. One that
-  did not finish starts again after five minutes, or when the hold that stopped
-  it ends.
+  did not finish goes on after five minutes, or when the hold that stopped it
+  ends.
 - **Listings.** Every five minutes it lists the open issues of each GitHub
   repository (up to ten pages of 100, newest change first) and each Linear team
   (up to twenty pages of 50, excluding `completed`, `canceled`, `duplicate` and
@@ -2614,10 +4584,74 @@ The log's `hub.source` event names the step that failed. The fault
 `outbound-record-damaged` names a source whose stored hold or budget cannot be
 read, and `outbound-storage-failed` one the database failed for, such as on a
 full disk. The Hub sends that source nothing. Each is logged once for each
-source. The `hub.webhook.refused` event records the status, closed refusal code
-and process-wide refusal count without request content. An error message could
-quote a credential, so the event holds only the kind of the error and the
-leading codes of a refusal.
+source. The `hub.webhook.refused` event records the status, the closed
+refusal code, the sender (`github`, `linear` or
+`unknown`), the event kind the sender's unsigned event header names (a kind
+from a closed list, else `other`, or `unknown` without the header), the check
+it failed and the process-wide refusal count. The first refusal in each group
+per minute emits a line. Health counts every refusal. The checks are `http`
+(the HTTP parser refused it), `route`, `size`, `signature`, `body` (not a JSON object),
+`shape` (a signed body without the IDs its event needs), `scope` (a source
+this Hub does not serve), `busy`, `deadline`, `sender-left` (the sender hung
+up before the answer or before its whole body came, so it saw a timeout and
+learns nothing) and `other`. A
+connection that ends or is reset without a request in flight, as when a proxy
+drops an idle connection, is no refusal and is not logged. A signed delivery
+of a kind the Hub does not use is answered 2xx and counted in
+`hub.webhook.ignored` by sender and kind. Health shows the exact number of
+the last hour's refusals and their largest groups by sender, kind and check,
+counted to the second, to a viewer who sees every
+repository this Hub serves and sends `X-Jig-Webhook-Refusals: 1`. An error
+message could quote a credential, so the event holds only the kind of the
+error and the leading codes of a refusal.
+
+### Warning before a disk or an account runs out
+
+Every ten minutes the Hub stores how much the disk with its own files has left,
+and what each account that its hosts report has used, with its reset time. It
+keeps these readings for 21 days, so that a weekly clean-up is seen twice. From
+them it forecasts when the disk is full or the account reaches its reserve. A
+Hub with its database in PostgreSQL watches the disk of its `statePath` and not
+that of the PostgreSQL server, which needs a watch of its own.
+
+- **The range.** The earliest time follows from the faster of two paces, the
+  latest from the slower: of the last day and the last 3 days for a disk, and of the
+  last 1 and 3 hours for an account. A forecast also says how many readings
+  its pace rests on and since when.
+- **Clean-ups.** The pace comes from the losses between clean-ups only. A
+  clean-up that recurs, one of two or more that free similar amounts within 21
+  days, adds no space: the low point before the last one counts as what is
+  left. A one-time clean-up adds what it freed. A rise of less than 3
+  percent of the disk is ordinary coming and going, and no clean-up.
+- **No forecast.** Fewer than four readings, or readings over less than 6 hours of
+  a disk or 1 hour of an account, give the last reading and no forecast. That
+  holds for the first hour of an account's new window too. A reading older than an hour counts as old, and
+  never as room left. An account at its reserve needs no pace: one reading says
+  that it is out now.
+
+A warning starts when the earliest time is near and, for an account, comes
+before its reset. It stays one warning while the forecast shifts, and also
+across a restart. A warning that the log could not take, or whose Hub died
+before or right after it, is logged again by a later pass. It ends when the
+account's window begins anew, or when the forecast leaves half as much time
+again as starts a warning. A missing or old reading does not end it.
+
+Set how many hours ahead the Hub warns, from 1 to 168, in the Hub's
+configuration. These are the defaults:
+
+```json
+"runOutWarning": { "diskHours": 24, "accountHours": 6 }
+```
+
+A release from before this setting refuses a configuration that has it, so take
+it out before you return to one.
+
+The log's `hub.run-out` event has the state `open` when a warning starts and
+`ended` when it ends. Both name what they are about, and `subject` is the same
+in the two. The first also has the earliest and the latest time, the basis and
+the act that helps: `free-disk-space` or `use-another-account`. A pass that fails is the same event with the state
+`failed` and its fault. The dashboard and notifications do not show warnings
+yet, and the Hub does not read the disks of other hosts.
 
 ### Limits
 
@@ -2632,19 +4666,33 @@ leading codes of a refusal.
   through.
 - The check of the bindings before a restore has no storage yet. It counts its
   requests by itself and does not see an open hold.
-- Nothing lists the open pull requests of a repository for a read, so one the
-  Hub has never read waits for its next delivery. So does a pull request whose
-  approval has expired.
+- An open pull request the Hub has never read waits for an inventory scan or
+  its next delivery. Inventory scans normally run hourly. Page limits, API
+  holds and failed scans can delay discovery.
 - The queries have run against scripted answers only, never against GitHub or
   Linear themselves.
-- A lost delivery of a pull request is not repaired by itself without
-  `sources.github.app`. A scan does not queue the items it lists for a read.
-- A listing holds the 1,000 open issues that changed last. In a repository or
-  Linear team with more, an older issue stays unknown until it changes, and one
-  that was closed without a delivery stays open in the Hub.
-- More than 100 checks on a commit, or one check of an unknown state, hide the
-  commit's whole CI state. The Hub records no part of such a set and reads it
-  again every hour.
+- Without `sources.github.app`, scheduled reads reconcile managed pull requests
+  and hourly scans read open pull requests, but an unmanaged pull request
+  closed or merged without a delivery stays open until a later read.
+- A repository or team can take several listing passes to cover. An issue
+  farther down the list waits for its page. An issue closed without a delivery
+  can stay open in the Hub until a complete listing finds it missing and a
+  direct read confirms the closure.
+- Managed pull readiness reads checks and review threads past their first 100
+  in at most 20 page reads, including a recheck when checks span multiple
+  pages. One read has ten seconds. When a time limit, an outage or a spent
+  allowance ends it, the Hub keeps the pages it got in memory, for up to an
+  hour, and the next read of that pull request goes on from there. Before that
+  read ends, it asks again whether the kept pages still hold. The request for
+  the checks counts toward the 20, and the one for the threads comes on top. If
+  only the checks changed, it reads the checks anew and keeps the threads, also
+  when only the recheck at the end of a read shows it. If the pull request
+  changed, it starts over. A restart starts over too. Transport retries also
+  count against the source request budget. If the check results disagree across
+  reads or a required page cannot be read, readiness stays unknown.
+  Standalone commit reads still take the first 100 checks. If there are more,
+  or a check has an unknown state, the Hub leaves the commit's CI state
+  unknown and reads it again every hour.
 - An issue that moves to another visible team leaves a `stale-unverified` row
   in the old team. The Hub reads it again every hour, and only a scan that finds
   the issue in no visible team removes it.
@@ -2746,7 +4794,14 @@ the Hub has to know. The whole part and each of its fields are optional:
 - **`repositories`** gives the stable ID of each repository that only a
   connector reads. Reports about one the Hub does not know are refused. Those
   under `sources.github` are known already as `github.com` and are not repeated.
-  A report may still use one of the `formerNames`. A grant may not.
+  A report may still use one of the `formerNames`. A grant may not. Names that
+  differ only in case within one source are refused at startup. Configurations
+  with matching IDs across forges, or with grant names that match across forges,
+  stay accepted for startup and connector intake; viewer `work.list`,
+  `work.show`, native-only feeds and `work.rounds` scope pull requests by forge
+  and omit bindings whose current name collides (ignoring case) with another
+  binding, while keeping a single unambiguous native binding visible when only
+  connectors collide with it.
 - **`snapshotKeys`** pins the key of a provider that signs whole inventories. It
   is a public key, so it stands in the file itself.
 
@@ -2888,9 +4943,12 @@ enabled grant is applied and that host settles or escalates it. When the host
 never returns, revoke it, also if it is revoked already. Its open effects are
 then escalated, and those that the Hub had let it begin go on holding
 admissions until you [decide them](#decide-an-effect-that-nothing-settles).
-Until admissions reopen, the Hub also refuses every other host operation that does not settle, release
-or report, including credential refresh and a leave. Do not edit the
-database to release an effect.
+Source intake, credential refresh and a host's leave stay open through a
+long hold. Intake records or reconciles observations. Refresh stages a
+replacement under the same enrollment, grant revision and scope. First use
+advances the grant revision for the same scope. Leaving revokes the
+enrollment and releases its leases. All three leave admissions closed.
+Use the effect decisions above to release a restored effect.
 
 `epoch.current` reports the same state. It gives no end time once only a
 restored effect holds admissions. During the quarantine the Hub answers
@@ -3007,7 +5065,8 @@ access and recovery using generated counterexamples.
 
 To compare two ways of working later, the Hub has to record the facts now. It
 keeps what its hosts and sources report about runs, reviews, checks, merges and
-cost, and stores daily and monthly totals of them. No view shows them yet. The
+cost, and stores daily and monthly totals of them. The dashboard shows the
+[rounds of a pull request](#review-rounds) from them, and no totals yet. The
 [fact matrix](../../design/hub-storage/fact-matrix.md) names every fact and
 the ones that nobody reports.
 
@@ -3016,13 +5075,53 @@ the ones that nobody reports.
 | Workflow steps, required pull requests, reviews, merges and check states | The [source intake](#signed-source-intake), with the read that found them |
 | Runs, with their tokens, applied context, learning signals, check receipts and reported charges | `recordWorkResult`, with the [report of an attempt](#publish-what-an-attempt-made) |
 | Confirmed charges | `confirmCharge`, for a caller that has verified the account and the work |
-| Findings and threads of a review | `recordReviewPage` |
+| Review threads: who wrote each comment and when, and whether the thread is resolved | The [source intake](#signed-source-intake), with the [read of the pull request](#review-rounds) |
+| Findings in the summary of a review | `recordReviewPage`, which nothing calls yet |
 | What a worker proposed for each finding and thread | `recordReviewResponse` |
 
 The same report again adds nothing and keeps the time of the first. A report
 that contradicts an earlier one at the same revision leaves the fact disputed:
 it counts as missing until a higher revision settles it. Review comments and
 the free text of a result are not kept, only a digest of each comment.
+
+### Review rounds
+
+A round lasts from the first read that finds a commit at the head of a pull
+request until the next head, the merge or the close. This holds for pull
+requests that the Hub opened, that it took over and that people opened.
+
+The Hub reads the review threads with the request that already reads the pull
+request after a delivery and at each check for changes. It costs no further
+request and no further points. Threads and pull request are stored together,
+so a restart keeps both or neither. An unchanged thread is not stored again.
+
+| Count of a round | Meaning |
+| --- | --- |
+| New comments | Comments that the person or App that opened a thread wrote on the round's commit. GitHub's review of the comment names that commit, so it does not matter when the Hub read it. A reply by anybody else is an answer: it is neither counted nor kept. A comment that a read has seen stays counted after it is deleted. |
+| Open threads | The unresolved threads at the last read during the round. |
+
+A count is unread, never zero, when no whole read stands behind it:
+
+- GitHub's answer missed a part: a thread with more than 50 comments, or a page
+  that did not arrive.
+- A review is still being written, as far as the Hub's account can see it.
+- The newest read of the pull request failed. The present round is unread until
+  a read succeeds; the rounds before it keep their counts.
+- GitHub names no commit for a comment, or one that the Hub never saw at the
+  head. The round during which it was written is then unread.
+
+The counts start with the update. The Hub asks GitHub for nothing about the
+time before it. An open pull request comes with its next ordinary read, and its
+earlier rounds with it, marked `readLater`: their new comments leave out those
+deleted before, and their open threads stay unread, because GitHub does not say
+when a thread was resolved. A pull request that merged before the update stays
+unread. The mark is sent only to an app that asks for it with
+`X-Jig-Round-Reads: 1`.
+
+An open page is told of a read only when something it shows changed. A changed
+thread or count, a new deadline of a judgment or approval, and a gap wait half a
+second and go out together. "Last update" alone sends nothing, so an open page
+can show it a little late.
 
 ### How long measurements are kept
 
@@ -3044,6 +5143,26 @@ jumps, since a wrong date could end a fact too early. From the second skipped
 pass in a row on, each one is the log's `hub.measurement` event with the fault
 `time-untrusted`. A step that fails is the same event, with the kind of
 partition and the code of the refusal or the kind of the error.
+
+A finished day is counted in pages of at most 200 stored facts. A merge and a
+fact of the work partition cost more reads, so a page holds at most 25 of those.
+Each page is a decision of its own, so listeners run between two of them. The
+pages stay in memory, and the last decision stores all totals of the day at
+once. A Hub that stops in between has stored nothing of that day and counts it
+again. Evidence that arrives meanwhile has its page counted again. The report of
+a run has the whole day counted again, because it can change which claim of a
+charge counts. Confirmed charges are read together in the last decision.
+
+Evidence that has had its time goes in decisions of at most 40 facts of each
+kind. A pass takes at most 500 decisions for each partition and the next one
+goes on ten minutes later, so a pass counts up to 100,000 checks or removes up
+to 20,000 reports of them. A Hub that was away for a month with 100,000 facts a
+day in one repository has its totals after about five hours.
+
+Old work that has to stay is looked at once, 200 rows in one decision, and not
+again at each step. The Hub keeps its place in memory. It goes back when old
+evidence arrives late, and starts again after a purge, on the next day and after
+a restart.
 
 ### Reading measurements
 
@@ -3073,6 +5192,14 @@ repository. If the reader may not see that repository, the row only says in
 `hidden` how many such bundles it leaves out. The name of a parent run is left
 out when its report is about work that the reader may not see.
 
+`cycleTimes` gives the time from first launch to merge for each of the last 7 or
+14 days, and on request the median over every merge in them. It reads the merges
+themselves, which are kept longer than that. The median is `withheld` or
+`withdrawn` as soon as one of the days is, so it never stands for fewer merges
+than it seems to. `missing` says how many merges have no known time. The
+`health.totals` read sends it as `cycleMedian` to an app that asks with
+`X-Jig-Cycle-Median: 1`, since an older app refuses a field it does not know.
+
 `hostMetrics24h` is `null` as soon as one input is missing or hidden, and for 24
 hours after a purge of any repository. Slot utilization uses intervals between
 status samples from the same boot. The caller checks whether the reader may see
@@ -3084,8 +5211,8 @@ facts once it is restored.
 
 ### Limits of the measurements
 
-- Nothing calls the recording operations for reviews yet. A running Hub measures
-  what its sources report and the runs that its hosts report.
+- Nothing records the findings in the summary of a review yet. A running Hub
+  measures what its sources report and the runs that its hosts report.
 - No producer of bills exists, so confirmed spend stays withheld. Reported
   charges are a measure of their own.
 - A source account is not mapped to a Hub principal. The fact keeps the account
@@ -3119,7 +5246,8 @@ The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The
 [charge](../../tools/design/hub-storage-measurement-charges.test.ts),
 [retention](../../tools/design/hub-storage-measurement-retention.test.ts),
-[scope](../../tools/design/hub-storage-measurement-scope.test.ts) and
+[scope](../../tools/design/hub-storage-measurement-scope.test.ts),
+[paging](../../tools/design/hub-storage-measurement-day-pages.test.ts) and
 [upkeep](../../tools/design/hub-storage-measurement-upkeep.test.ts) suites
 cover the rest on a Hub with its recovery log.
 
@@ -3136,6 +5264,7 @@ for them:
 | `effect.reconcile` | Records what the host can prove: the effect happened, was refused, or never started. |
 | `effect.abandon` | Gives back a reservation that was never consumed. |
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
+| `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
@@ -3145,8 +5274,9 @@ and the same applied effect is never reserved again. A repair round gets one
 launch, one push to the branch of its pull request and one reply to each thread
 it was offered, which it may also resolve after the reply. The follow-up of a
 merge gets one launch, and pushes nothing. With a recorded proposal it may write
-to the issue of that merge: comment once, close it once, and file one issue for
-each title. The Hub refuses every other kind of effect. A pull request needs a settled push of its
+to the issue of that merge: comment once, explain an owed operator step once,
+close or park the issue, and file one issue for each title. The Hub refuses
+every other kind of effect. A pull request needs a settled push of its
 branch. Its proof names the repository, both branches and the head commit, and
 the Hub compares them with the reservation and that push. An attempt pushes to, and opens a pull request
 from, only a branch that it claimed. The Hub does not yet store the repository
@@ -3177,8 +5307,41 @@ incarnations and its runtime handle contains the launch's invocation id.
 ### Decide an effect that nothing settles
 
 When the network or the host failed before a write, nothing at the destination
-proves that the write can no longer arrive. The effect then waits for the
-owner, who decides it on the server:
+proves that the write can no longer arrive. Before the Hub asks anyone, it
+looks at GitHub again. A push, a pull request or a review reply that GitHub
+plainly shows as this very write, or a thread that is resolved, is recorded as made, by
+`jig:hub`, and logged as `hub.unknown-write-found` when a later look found it.
+It looks again two minutes later and then ever more seldom, up to once an hour.
+It never concludes by itself that a write is missing.
+
+What GitHub does not show plainly waits in the Inbox. Its card shows what was
+sent, when, and what GitHub shows now, with a link. Of a review reply or a pull
+request it also shows the text that was sent: the title and at most the first
+2,000 characters, without hidden HTML comments. The host hands the text over
+right before it escalates the write. The Hub keeps it in the independent
+evidence store, with only its digest in the database and the recovery log, shows
+it to nobody else, and removes it about a minute after the write is settled.
+When the host or the Hub was of an earlier release at that moment, or the host
+has no record of the text any more, the card says that the text is not known.
+The card takes one of two answers:
+
+- **It arrived** is possible only while GitHub shows something that can be the
+  write.
+- **It did not arrive** is possible from ten minutes after the write was handed
+  over, which is longer than a host waits for any request, or at once if the
+  Hub never let the host begin it. The same attempt may then make the write
+  again, after it has looked for the first one. Git can go on with a push after
+  the host gave up. It moves the branch only from where it was before, so a push
+  that lands late is not made twice.
+
+Only a person whose grant has `work.operate` for the repository, and who may
+see the host, can look and answer, and the Hub records who did. It reads GitHub
+once more before it records an answer, and refuses one that was given on
+anything else than what GitHub shows then.
+
+The Hub does not read a tracker's comments and issues here, so the card of such
+a write names this command instead. The owner can decide any effect on the
+server:
 
 ```sh
 bun --no-env-file --no-install main.js resolve-effect hub.json
@@ -3408,10 +5571,11 @@ A hold or stop blocks new claims and offers for the work and invalidates its
 pending offers. A hold with `holdUntilAtMs` stops blocking once the Hub clock
 reaches that time, and `request.show` then answers `expired`. A stop blocks
 the whole work until a person releases it, whether its scope is an attempt, a
-drive or a stage. It does not yet follow the work to a replacement work ID, so
-an offer under another ID is not blocked. The host hears of either when it
-renews the lease of a running attempt, once a minute: the Hub does not send the
-`work.stopped` signal yet. A stop then ends the agent or the waiting
+drive or a stage. Another work ID does not clear it: a hold or stop of an issue
+also blocks the repair rounds and the follow-up of a pull request that the Hub
+opened for the issue or that was handed over for it. The host hears of either
+when it renews the lease of a running attempt, once a minute: the Hub does not
+send the `work.stopped` signal yet. A stop then ends the agent or the waiting
 publication. A hold keeps the lease: the agent finishes, and the publisher
 waits and goes on after the release. A release clears the holds and stops
 recorded for that work.
@@ -3451,6 +5615,23 @@ Hub's request path through `governedCall` with
 private/loopback/link-local/metadata IP blocking, no redirects, and live
 grant/repository/host re-verification immediately before encryption.
 
+On a clean shutdown the Hub stops new sends and lets dispatched requests
+settle within their existing deadlines, but for no longer than half of the
+listeners' share of `shutdownMs`. A request still running then is aborted and
+handled as a timeout after dispatch, and the Hub stops waiting for the
+delivery worker; work it had not finished then cannot touch the delivery store
+or the Hub's storage once they close. The Hub records confirmed acceptances
+before closing the delivery store. Retryable failures keep their backoff.
+If the Hub observes a timeout after dispatch, it treats the send as possibly
+accepted and records it to suppress a retry.
+
+If the process exits before it can record an outcome, the restarted Hub
+rechecks pending notices and retries those that are still due and relevant.
+An earlier attempt may already have reached the device. When a replay
+contains the same event or the same batch of events, the dashboard passes the
+same notification tag to the browser so it can replace a matching
+notification that is still displayed.
+
 A trusted front does not tell the Hub when it ends a person's access. A device
 subscribed through one therefore gets notices only for 7 days after the person
 last opened the dashboard on it. Set `"pushFrontTermDays"` (1 to 30) in the
@@ -3476,9 +5657,10 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   `(destination, occurrence)` in the Hub's `pending_delivery` table and sends
   through `governedCall` under the circuit breaker, shared outbound budget, and
   a 5-second default deadline without storing or returning the webhook URL. It
-  posts only to Slack's webhook hosts and follows no redirect. A post whose
-  outcome is unknown is not sent again, but a Hub that dies between a post and
-  its stored receipt sends that one notice again.
+  posts only to Slack's webhook hosts and follows no redirect. A sent marker is
+  persisted before each webhook post leaves, so a post whose outcome is unknown
+  or whose process crashes before recording its receipt is not sent again
+  automatically.
 - **Slack Socket Mode action bridge (`createSlackActionBridge`,
   `createSqliteChatLinkStore`, `createSqliteInteractionJournal`,
   `startSlackSocketModeClient`).** Opens an outbound Socket Mode WebSocket via
@@ -3487,12 +5669,29 @@ Slack actions (`OP-EXT-02`, `chat.slack.action`) are built as separate paths:
   [`chat-link` record](../../GLOSSARY.md#chat-link) (stored
   in `event_record` family `chat-link`), and live rights through the
   `ChatActorDirectory` port. Admits each interaction durably before acknowledging
-  within Slack's 3-second budget and turns each verified interaction—including
-  redeliveries—into one checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12`
-  or the named bridge decision port under ADR-0022). The recorded request names
-  the linked principal as its actor, and its retry key names the workspace and
-  the interaction. The private reply states the limits a viewer command states:
-  a stop ends running work within about a minute, and a hold lets it finish. The links and the interaction
-  journal are not in the recovery log yet. Live directory grants,
+  within Slack's 3-second budget, and records the successful acknowledgement
+  send before crash recovery (`recoverPending`) may execute an admission. If
+  the send's outcome was never durably recorded, the pending action waits ten
+  minutes for a Slack redelivery, and recovery then refuses it without running
+  it. The journal stores personal and
+  free-text fields in erasable recovery-log evidence. Settlement purges input,
+  while retention pruning and subject erasure purge settled evidence. The
+  bridge turns each verified interaction, including redeliveries, into one
+  checked Hub request receipt (`OP-VIEW-09`–`OP-VIEW-12` or the named bridge decision
+  port under ADR-0022). The recorded request names the linked principal as its
+  actor, carries durable chat attribution in the request and recovery record,
+  and keys replay on the workspace and interaction. The private reply states the
+  limits a viewer command states: a stop ends running work within about a
+  minute, and a hold lets it finish. `startSlackSocketModeClient` owns the
+  startup and periodic recovery loop (with keyset pagination and retry backoff
+  over `pending_delivery.due_ms`) and the bounded settled-row retention loop
+  (`pruneExpired`, defaulting to `CHAT_INTERACTION_RETENTION.defaultSettledRetentionMs`);
+  direct bridge embedders own calling both methods. Both `chat-link` directory
+  records (erasing historical revisions separately from any reassigned active
+  binding) and the interaction journal run through the Hub's fenced coordinator
+  and independent recovery log, with explicit retention classifications and
+  executed erasure. Restoring a backup can replay pruning, erasure, or receipt
+  conversion of legacy rows using their locators and non-personal metadata.
+  Their private fields stay out of new replay entries. Live directory grants,
   source-raised notices, owner-duty notice routing (`OP-HOST-10`), and program
   mounting plug into these ports as their upstream waves land.

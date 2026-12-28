@@ -44,6 +44,7 @@ import type {
 } from "../../../../../../plugin/shared/taxonomy/taxonomy.ts";
 import {
   inCategory,
+  labelLimitErrors,
   missingRequired,
   SIZE_GROUP,
   labelPrerequisiteErrors,
@@ -375,6 +376,17 @@ export function settledLabels(
   if (conflict !== undefined) return { why: conflict };
   const errors = labelPrerequisiteErrors(labels, taxonomy, type);
   return errors.length === 0 ? { labels } : { why: errors.join("; ") };
+}
+
+/** A group or category-max conflict among a batch's combined labels, if any. */
+export function batchLabelConflict(
+  labels: string[],
+  taxonomy: Taxonomy,
+): string | undefined {
+  const conflict = labelLimitErrors(labels, taxonomy)[0];
+  return conflict === undefined
+    ? undefined
+    : `Batch labels contradict the taxonomy: ${conflict}`;
 }
 
 /**

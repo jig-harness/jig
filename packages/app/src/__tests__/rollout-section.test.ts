@@ -70,9 +70,9 @@ test("Fleet Health shows a rolling upgrade with what each host runs", async () =
   await shown(view);
   expect(table(section(view), ".rollout > .health-facts")).toEqual({
     Next: "Move the next host",
-    Hub: "writer · aaaaaaaaaaaa",
-    "Hosts at the last step": "3 of 1",
-    "Hosts out of work": "1, at most 2 at a time",
+    "The hub": "writer · aaaaaaaaaaaa",
+    "Machines at the last step": "3 of 1",
+    "Machines out of work": "1, at most 2 at a time",
     Approved: "by operator-1, for another 3h",
     "Mixed packages": "for another 2d",
     "Last revocation check": "7m",
@@ -112,7 +112,7 @@ test("a halted rollout says why, and an ended approval says that it ended", asyn
   expect(tags(view)[0]).toEqual(["tag blocked", "Halted"]);
   expect(table(section(view), ".rollout > .health-facts")).toMatchObject({
     Approved: "by operator-1, expired",
-    "Hub handover": "Prepared",
+    Handover: "Prepared",
   });
 });
 

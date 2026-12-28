@@ -425,6 +425,34 @@ describe("refusedCodexPassArgs", () => {
   ])("keeps %j", (words) => {
     expect(refusedCodexPassArgs(words)).toBeUndefined();
   });
+
+  it.each([
+    ["--effort", "high"],
+    ["--service-tier", "fast"],
+    ["--verbosity", "high"],
+    ["--reasoning-summary", "auto"],
+    ["--web-search", "live"],
+    ["--approvals-reviewer", "auto-review"],
+    ["--remote", "ws://127.0.0.1:1"],
+    ["--remote-auth-token-env", "CODEX_TOKEN"],
+  ])(
+    "refuses %s left without its value, and keeps it with %s (Codex 0.180.0)",
+    (option, value) => {
+      expect(refusedCodexPassArgs([option])).toContain(
+        `cannot end with ${option}`,
+      );
+      expect(refusedCodexPassArgs([option, value])).toBeUndefined();
+    },
+  );
+
+  it("requires a value for --env in a Cloud invocation", () => {
+    expect(refusedCodexPassArgs(["--cloud", "--env"])).toContain(
+      "cannot end with --env",
+    );
+    expect(
+      refusedCodexPassArgs(["--cloud", "--env", "env_0123456789abcdef"]),
+    ).toBeUndefined();
+  });
 });
 
 describe("permissionMode", () => {

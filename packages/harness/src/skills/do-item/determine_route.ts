@@ -33,7 +33,8 @@
  * the item's `size`, and each size the configuration lists is read as a
  * size value or as the label of one; without one, it reads the labels.
  * Output: JSON `{ agent, type, size, tier, effort, model, runtime_model,
- *   runtime_effort, runtime, declared, fields, reasons }`
+ *   delegation_model, runtime_effort, runtime, declared, fields, reasons }`
+ *   with `delegation_model` present when the route selects a model.
  *
  * Usage:
  *     jig skill do-item determine_route <issue-json-file>
@@ -51,7 +52,14 @@ import {
   withSource,
 } from "../../../../../plugin/shared/consumer.ts";
 import { detectHarness } from "../../../../../plugin/shared/harness.ts";
-import { runtimeModel } from "../../../../../plugin/shared/model-families.ts";
+import {
+  delegationModel,
+  runtimeModel,
+} from "../../../../../plugin/shared/model-families.ts";
+import {
+  claudeCode,
+  claudeModelIds,
+} from "../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { parseTrackerLabels } from "../../../../../plugin/shared/tracker-labels.ts";
 import {
   type MapEntry,
@@ -147,6 +155,8 @@ export interface RouteFacts {
   sizes?: string[];
   /** The runtime's name (`claude-code`, `codex`), or `null` when none is identified. */
   runtime: string | null;
+  /** Whether the runtime's compatible CLI takes a catalog model id; default true for a route report. */
+  modelIds?: boolean;
 }
 
 export type Source = "rules" | "person" | "settings" | "pin";
@@ -166,8 +176,10 @@ export interface Route {
   effort: Effort;
   /** The tier's family alias for the runtime, or `null` when it has none. */
   model: string | null;
-  /** The model the runtime is given for the alias: Codex's model id, Claude Code's alias. */
+  /** The model a compatible CLI is given for the alias: the catalog id, or the alias on an alias-only launcher. */
   runtime_model: string | null;
+  /** The model a subagent delegation is given: Claude's family alias, Codex's model id, a name outside the catalog as written. */
+  delegation_model?: string;
   /** The effort as the runtime spells it. */
   runtime_effort: string;
   runtime: string | null;
@@ -260,7 +272,7 @@ function raises(facts: RouteFacts, rules: RoutingRules): string[] {
  * reason. Where several sizes are recognised the largest wins, so the
  * order of the labels never changes the route.
  */
-function sizeOf(facts: RouteFacts): { step: SizeStep; why: string } {
+function sizeOf(facts: RouteFacts): { step: SizeStep | null; why: string } {
   let largest: SizeStep | null = null;
   for (const name of facts.sizes ?? facts.labels) {
     const step = sizeStep(name);
@@ -274,7 +286,7 @@ function sizeOf(facts: RouteFacts): { step: SizeStep; why: string } {
   if (largest !== null) return { step: largest, why: `size ${largest}` };
   const named = facts.sizes?.[0];
   return {
-    step: "M",
+    step: null,
     why:
       named === undefined
         ? "no size, read as M"
@@ -300,7 +312,7 @@ function complexFlag(facts: RouteFacts, rules: RoutingRules): string | null {
 function baseOf(
   facts: RouteFacts,
   rules: RoutingRules,
-  size: { step: SizeStep; why: string },
+  size: ReturnType<typeof sizeOf>,
 ): { tier: Tier; effort: Effort; tierWhy: string; effortWhy: string } {
   const own = Object.hasOwn(rules.rows, facts.type)
     ? rules.rows[facts.type]
@@ -320,10 +332,19 @@ function baseOf(
       tierWhy: `routing.types.${facts.type}.tier`,
       effortWhy,
     };
+  const sizeTier =
+    size.step === null ? undefined : rules.pickupTiersBySize[size.step];
+  if (sizeTier !== undefined)
+    return {
+      tier: sizeTier,
+      effort: own.effort,
+      tierWhy: `routing.pickup_tiers_by_size.${size.step?.toLowerCase()}`,
+      effortWhy,
+    };
   // A type with no tier of its own is a default type: the table has its row.
   const table = isDefaultType(facts.type) ? TIER_TABLE[facts.type] : null;
   return {
-    tier: table?.[size.step] ?? rules.unknownRow.tier,
+    tier: table?.[size.step ?? "M"] ?? rules.unknownRow.tier,
     effort: own.effort,
     tierWhy: `type ${facts.type}, ${size.why}`,
     effortWhy,
@@ -359,6 +380,7 @@ function modelFor(
   runtime: string | null,
   rules: RoutingRules,
   reasons: string[],
+  modelIds = true,
 ): string | null {
   if (runtime === null) {
     reasons.push("model: none (no runtime identified)");
@@ -370,8 +392,8 @@ function modelFor(
     return null;
   }
   const model = cell.model;
-  reasons.push(`model: ${model} (${cell.field})`);
-  const given = runtimeModel(runtime, model);
+  reasons.push(`model: ${model} (${cell.source})`);
+  const given = runtimeModel(runtime, model, modelIds);
   if (given !== model)
     reasons.push(`model: ${given} for ${runtime} (the model ${model} names)`);
   return model;
@@ -394,7 +416,11 @@ function spelledFor(
 }
 
 /** Derive the proposed route from the facts and the rules. */
-export function deriveRoute(facts: RouteFacts, rules: RoutingRules): Route {
+export function deriveRoute(
+  facts: RouteFacts,
+  rules: RoutingRules,
+  modelIds = facts.modelIds ?? true,
+): Route {
   const reasons: string[] = [`agent: ${facts.agent} (determine_agent.ts)`];
   const size = sizeOf(facts);
   const base = baseOf(facts, rules, size);
@@ -404,20 +430,23 @@ export function deriveRoute(facts: RouteFacts, rules: RoutingRules): Route {
   if (flag !== null) reasons.push(`tier: complex (${flag})`);
   reasons.push(`effort: ${base.effort} (${base.effortWhy})`);
   const effort = raisedEffort(base.effort, raises(facts, rules), reasons);
-  const model = modelFor(tier, facts.runtime, rules, reasons);
+  const model = modelFor(tier, facts.runtime, rules, reasons, modelIds);
   const runtimeEffort = spelledFor(effort, facts.runtime, rules, reasons);
   const rulesField = (): FieldSource => ({ requested: null, source: "rules" });
   return {
     agent: facts.agent,
     type: facts.type,
-    size: size.step,
+    size: size.step ?? "M",
     tier,
     effort,
     model,
     runtime_model:
       model === null || facts.runtime === null
         ? null
-        : runtimeModel(facts.runtime, model),
+        : runtimeModel(facts.runtime, model, modelIds),
+    ...(model === null || facts.runtime === null
+      ? {}
+      : { delegation_model: delegationModel(facts.runtime, model) }),
     runtime_effort: runtimeEffort,
     runtime: facts.runtime,
     declared: rules.declared,
@@ -662,6 +691,8 @@ async function readInputs(
     catalog,
     settings.agentRouting,
   );
+  const runtime =
+    process.env.JIG_ROUTE_RUNTIME || (detectHarness()?.name ?? null);
   const base = {
     agent: String(agents.primary_agent),
     type: verdict.type,
@@ -670,7 +701,9 @@ async function readInputs(
     hitl: settings.labels.hitl,
     knownSizes: settings.sizes,
     batchSizes: settings.labels.batchSizes,
-    runtime: process.env.JIG_ROUTE_RUNTIME || (detectHarness()?.name ?? null),
+    runtime,
+    modelIds:
+      runtime === claudeCode.runtime && claudeModelIds(claudeCode.program),
   };
   const routed =
     settings.sizeFacet === null

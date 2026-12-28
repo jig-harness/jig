@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: connect enrolled private connectors to the started Hub: the handlers
 // of the host listener, the grant behind each request, and what follows a
 // stored report. The work partition hears of it, and a source this Hub can read
@@ -114,8 +115,9 @@ export function connectConnectors(
 
   async function sweep(): Promise<void> {
     for (let sweeps = 0; !signal.aborted; sweeps += 1) {
-      if (sweeps % SWEEPS_PER_RESUME === 0) await eachPartition(resume);
-      await eachPartition(finish);
+      if (sweeps % SWEEPS_PER_RESUME === 0)
+        await observeLoopPass("connector-resume", () => eachPartition(resume));
+      await observeLoopPass("connector-finish", () => eachPartition(finish));
       await clock.sleep(SWEEP_MS, signal);
     }
   }

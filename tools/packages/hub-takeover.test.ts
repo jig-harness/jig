@@ -6,6 +6,13 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { pullReaderOf } from "../../packages/hub/src/viewer/linked-pulls.ts";
+import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
+import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import {
+  createWorkRequests,
+  type WorkRequest,
+} from "../../packages/hub/src/core/viewer/work-requests.ts";
 import { followupState } from "../../packages/hub/src/storage/followup.ts";
 import {
   describeMergePull,
@@ -34,6 +41,7 @@ import {
   type Shown,
 } from "./hub-takeover-fixture.ts";
 import {
+  outage,
   issueAnswer,
   list,
   linearAnswer,
@@ -63,7 +71,7 @@ const takeovers = ({ hub }: On) => {
     .map(({ body }) => JSON.parse(body) as { issue: string });
 };
 
-test("a pull request that nobody handed over is left alone", async () => {
+test("a pull request that nobody handed over is left alone, and its issue waits for it", async () => {
   await using on = await openTakeover();
   await on.seedIssue();
   // A webhook or a scan reads it, and its check is red.
@@ -71,6 +79,231 @@ test("a pull request that nobody handed over is left alone", async () => {
   expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(on.rounds()).toEqual([]);
   expect(on.followups()).toEqual([]);
+  // It says it closes the issue, so a second worker would do the work twice.
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  const reread = async (more: Record<string, unknown>) => {
+    on.scratch.advance(1_000);
+    on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, ...more }));
+    expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  };
+  await reread({ isDraft: true });
+  await expect(on.dispatch()).rejects.toEqual(refusal("pull-open"));
+  // Once it is closed without a merge, the issue can start again.
+  await reread({ state: "CLOSED" });
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+});
+
+test("an offer made before such a pull request opened is not served or claimed while it is open", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  // The host has the offer in hand when the Hub reads the pull request.
+  const { events } = await on.feed.poll(null, { takenOverPulls: true });
+  const offered = events.at(-1);
+  assert(offered?.kind === "work.offered");
+  const { offerId, evidenceRevision, evaluationGeneration } = offered.payload;
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.store().claimWork({
+      ...on.host(),
+      offerId,
+      workId: ISSUE_WORK,
+      expectedEvidenceRevision: evidenceRevision,
+      evaluationGeneration,
+      authorityGeneration: 1,
+      id: "claim-in-hand",
+      leaseId: "a".repeat(32),
+      nowMs,
+      expiresAtMs: nowMs + 600_000,
+    }),
+  ).toMatchObject({ ok: false, code: "stale-evidence" });
+  expect(await on.claim(ISSUE_WORK)).toBe("not offered");
+  // The same offer counts again once the pull request is closed unmerged.
+  on.scratch.advance(1_000);
+  on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, state: "CLOSED" }));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await on.claim(ISSUE_WORK)).toMatchObject({ attempt: 1 });
+});
+
+test("a person's retry waits for such a pull request too", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  const lease = await on.claim(ISSUE_WORK);
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease, "failed")).toMatchObject({ ok: true });
+  const retry = async (requestId: string) => {
+    let refused: unknown;
+    await on.store().decideViewerWork(requestId, (rows) => {
+      refused = rows.record({
+        requestId,
+        key: requestId,
+        principalId: "owner",
+        principalKind: "human",
+        workId: ISSUE_WORK,
+        attempt: null,
+        action: "retry",
+        requestRevision: 1,
+        repoId: REPO,
+        arguments: { attempt: 1 },
+        reason: null,
+        payloadDigest: `sha256:${"0".repeat(64)}`,
+        outcome: { ok: true },
+      });
+      return { keep: refused === undefined, value: true };
+    });
+    return refused;
+  };
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await retry("retry-while-open")).toMatchObject({ code: "pull-open" });
+  on.scratch.advance(1_000);
+  on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, state: "CLOSED" }));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await retry("retry-once-closed")).toBeUndefined();
+});
+
+const viewer = (on: On): ViewerAccess => ({
+  instanceId: on.store().fence.instanceId,
+  principalId: "owner",
+  principalKind: "human",
+  audience: "cli",
+  grantRevision: 1,
+  grantExpiresAtMs: on.scratch.clock.now() + 3_600_000,
+  scopeDigest: `sha256:${"a".repeat(64)}`,
+  repositories: [REPO],
+  capabilities: ["work.read", "work.operate"],
+  fleetScope: "none",
+  teamIds: [],
+  visibleHostIds: [],
+});
+
+/** How many times the pull request was read since `before` requests. */
+const pullReadsSince = (on: On, before: number) =>
+  on.reads.requests
+    .slice(before)
+    .filter(({ operation }) => operation.startsWith("JigPull")).length;
+
+/** A webhook says the pull request changed; the Hub has not read it since. */
+async function changed(on: On) {
+  on.scratch.advance(1_000);
+  const decision = await on.store().recordWebhookDelivery({
+    ...PULL,
+    authenticatedIdentity: `delivery-${on.scratch.clock.now()}`,
+    bodyDigest: `sha256:${"d".repeat(64)}`,
+    receivedAtMs: on.scratch.clock.now(),
+  });
+  expect(decision.ok).toBe(true);
+}
+
+test("a refused dispatch names the pull request in the way", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  const before = on.reads.requests.length;
+  await expect(on.dispatch()).rejects.toMatchObject({
+    code: "pull-open",
+    message: expect.stringContaining(`${REPO}#7 is open`),
+  });
+  // Its state is up to date, so it is not read again.
+  expect(pullReadsSince(on, before)).toBe(0);
+});
+
+test("a pull request that changed since its read is read again before a dispatch is refused", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  // It was closed unmerged, and only the webhook has told the Hub so far.
+  await changed(on);
+  show(on.reads, { more: { ...CLOSES, state: "CLOSED" } });
+  const before = on.reads.requests.length;
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  expect(pullReadsSince(on, before)).toBe(1);
+});
+
+test("a pull request that changed and cannot be read again keeps the issue from starting, by name", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, state: "CLOSED" }));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  // Closed, but it may have been reopened since.
+  await changed(on);
+  on.reads.answer("JigPull", () => outage);
+  on.reads.answer("JigPullReadiness", () => outage);
+  await expect(on.dispatch()).rejects.toMatchObject({
+    code: "pull-open",
+    message: expect.stringContaining(
+      `${REPO}#7 changed and could not be read again`,
+    ),
+  });
+});
+
+test("a person's retry reads a changed pull request again, and names one that is open", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  const lease = await on.claim(ISSUE_WORK);
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease, "failed")).toMatchObject({ ok: true });
+  const requests = createWorkRequests(
+    createRecoveredViewerWorkStore({
+      storage: on.store(),
+      verifyAccess: () => ({ ok: true, value: undefined }),
+      repositoryOf: () => REPO,
+      pullReader: pullReaderOf(on.source),
+    }),
+  );
+  const evidence = async () => {
+    const seen = await on.store().decideViewerWork("evidence", (rows) => ({
+      keep: false,
+      value: rows.workState(ISSUE_WORK)?.evidenceRevision,
+    }));
+    assert(seen.ok && seen.value !== undefined);
+    return seen.value;
+  };
+  const retry = async (idempotencyKey: string) =>
+    requests.record(
+      viewer(on),
+      {
+        kind: "work.retry",
+        payload: {
+          workId: ISSUE_WORK,
+          attempt: 1,
+          expectedEvidenceRevision: await evidence(),
+          idempotencyKey,
+        },
+      } as WorkRequest,
+      AbortSignal.timeout(10_000),
+    );
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await retry("retry-while-open")).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining(`${REPO}#7 is open`),
+  });
+  // It was closed unmerged; the retry reads it before it answers.
+  await changed(on);
+  show(on.reads, { more: { ...CLOSES, state: "CLOSED" } });
+  const before = on.reads.requests.length;
+  expect(await retry("retry-after-change")).toMatchObject({ ok: true });
+  expect(pullReadsSince(on, before)).toBe(1);
+});
+
+test("a pull request that closes another issue leaves this one free", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () =>
+    pullAnswer({
+      closingIssuesReferences: list([
+        { number: 13, repository: { databaseId: REPO_ID } },
+      ]),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
   expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 
@@ -134,7 +367,8 @@ test("a pull request that was handed over gets rounds, and one follow-up", async
   assert(typeof again === "object", String(again));
   expect(await on.complete(again)).toMatchObject({ ok: true });
   expect(on.followups()).toEqual([]);
-  await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
+  // The issue stayed open, so a person may start the rest of it.
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 
 test("what another read finds wrong is refused by name, and nothing is recorded", async () => {
@@ -150,6 +384,8 @@ test("what another read finds wrong is refused by name, and nothing is recorded"
     ["earlier-line-driven", { comments: [ledger("soon")] }],
     ["earlier-line-asked", { labels: ["jig:drive"] }],
     ["earlier-line-asked", { labels: ["jig:rearm"] }],
+    ["earlier-line-asked", { labels: ["JIG:DRIVE"] }],
+    ["earlier-line-asked", { labels: ["Jig:Rearm"] }],
     ["earlier-line-unread", { comments: Array(2_001).fill("Hello.") }],
   ];
   for (const [code, shown] of cases) {
@@ -377,6 +613,38 @@ test("a hold of the issue or of the pull request keeps its rounds", async () => 
   expect(on.rounds()).toEqual([PULL_WORK]);
 });
 
+test("a held pull request handed over by a person stays held even when its recorded verdict is not current", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  show(on.reads, { check: "FAILURE", labels: ["jig:hold"], more: CLOSES });
+  await on.takeOver();
+  expect(on.rounds()).toEqual([]);
+  expect(await on.offer("offerRound")).toMatchObject({
+    ok: false,
+    code: "stale-evidence",
+  });
+
+  on.scratch.advance(1_000);
+  expect(
+    await on.store().recordWebhookDelivery({
+      partition: PULL.partition,
+      target: PULL.target,
+      authenticatedIdentity: "webhook-retire-takeover",
+      bodyDigest: `sha256:${"d".repeat(64)}`,
+      receivedAtMs: on.scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(on.rounds()).toEqual([]);
+  expect(await on.offer("offerRound")).toMatchObject({
+    ok: false,
+    code: "stale-evidence",
+  });
+
+  await on.read({ check: "FAILURE", more: CLOSES });
+  expect(on.rounds()).toEqual([PULL_WORK]);
+  expect(await on.offer("offerRound")).toMatchObject({ ok: true });
+});
+
 test("the earlier line that comes back stops the next round and pauses a running one", async () => {
   await using on = await openTakeover();
   show(on.reads, { check: "FAILURE" });
@@ -516,6 +784,38 @@ test("only a host that says it carries such work on is offered it", async () => 
   expect(
     (await on.feed.poll(resumed.cursor, { takenOverPulls: true })).events,
   ).toEqual([]);
+});
+
+test("repeating a takeover keeps its acknowledgement while repair has no seat", async () => {
+  await using on = await openTakeover();
+  const first = await on.takeOver();
+  expect(first).toMatchObject({ recorded: true });
+  const nowMs = on.scratch.clock.now();
+  expect(
+    await on.store().recordHostStatus(
+      { ...on.host(), nowMs },
+      {
+        kind: "host.status",
+        v: 1,
+        id: "busy-repair",
+        payload: {
+          hostSampleSeq: 1,
+          sampledAtMs: nowMs,
+          availableSlots: 1,
+          activeAttempts: 0,
+          degraded: false,
+          usableSlots: 1,
+          stageSlots: { pickup: 1, repair: 0, review: 1, followup: 1 },
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true });
+  expect(await on.takeOver()).toEqual({
+    workId: PULL_WORK,
+    issue: first.issue,
+    branch: BRANCH,
+    recorded: false,
+  });
 });
 
 test("a Hub that dies on either side of the record knows it once or not at all", async () => {

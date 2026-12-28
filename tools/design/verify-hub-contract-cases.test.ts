@@ -256,6 +256,80 @@ describe("the independent contract cases", () => {
     ]);
   });
 
+  test("a duty case's expected events and reply must pass the feed schemas", () => {
+    const c = caseNamed("notice-duty-excludes-stale-owner-generation");
+    const reply = structuredClone(c.expect.reply) as {
+      payload: {
+        grantRevision: unknown;
+        events: { payload: { streamSeq: unknown } }[];
+      };
+    };
+    const brokenEvent = structuredClone(reply);
+    const first = brokenEvent.payload.events[0];
+    if (!first) throw new Error("no expected event");
+    first.payload.streamSeq = "21";
+    const eventIssues = mappingIssues(
+      { ...c, expect: { ...c.expect, reply: brokenEvent } },
+      protocol,
+      ROOT,
+    );
+    expect(eventIssues.join("\n")).toContain(
+      "notice-duty-excludes-stale-owner-generation: expected event breaks host.schema.json#/$defs/dutyOfferedEvent",
+    );
+    const brokenReply = structuredClone(reply);
+    brokenReply.payload.grantRevision = "11";
+    expect(
+      mappingIssues(
+        { ...c, expect: { ...c.expect, reply: brokenReply } },
+        protocol,
+        ROOT,
+      ),
+    ).toEqual([
+      expect.stringContaining(
+        "notice-duty-excludes-stale-owner-generation: expected reply breaks host.schema.json#/$defs/hostBatchReply",
+      ),
+    ]);
+  });
+
+  function expectingBoardEvent(offerId: unknown, boardState: unknown) {
+    const c = caseNamed("board-duty-excludes-stale-owner-generation");
+    const reply = structuredClone(c.expect.reply) as {
+      payload: {
+        events: {
+          payload: { offerId: unknown; target: { boardState: unknown } };
+        }[];
+      };
+    };
+    const event = reply.payload.events[0];
+    if (!event) throw new Error("no expected board event");
+    event.payload.offerId = offerId;
+    event.payload.target.boardState = boardState;
+    return { ...c, expect: { ...c.expect, reply } };
+  }
+
+  test("requires a matcher to establish the board state's minimum length", () => {
+    const c = expectingBoardEvent("7".repeat(32), { $type: "string" });
+    expect(mappingIssues(c, protocol, ROOT)).toContainEqual(
+      expect.stringMatching(
+        /cannot establish schema constraints.*target\.boardState/u,
+      ),
+    );
+  });
+
+  test("accepts an escaped digit class contained in the offer ID schema", () => {
+    const c = expectingBoardEvent({ $pattern: "^[\\d]{32}$" }, "pr_open");
+    expect(mappingIssues(c, protocol, ROOT)).toEqual([]);
+  });
+
+  test("reports an unsupported matcher without blaming an invented value", () => {
+    const c = expectingBoardEvent({ $pattern: "^(?:[0-9]){32}$" }, "pr_open");
+    const issues = mappingIssues(c, protocol, ROOT);
+    expect(issues).toContainEqual(
+      expect.stringMatching(/cannot verify matcher pattern.*offerId/u),
+    );
+    expect(issues.join("\n")).not.toContain("breaks");
+  });
+
   test("a maintenance case with only a red-base delivery leaves the other duties uncovered", () => {
     const c = caseNamed("maintenance-delivers-all-duty-kinds");
     const reply = c.expect.reply as { payload: { events: unknown[] } };

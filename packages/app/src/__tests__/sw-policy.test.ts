@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
 import {
   CLEAR_CACHE_MESSAGE,
+  HUB_UNREACHABLE_HTML,
   OFFLINE_NAVIGATION_HTML,
   SERVICE_WORKER_OFF_HEADER,
   STATIC_ICON_PATHS,
@@ -11,102 +13,11 @@ import {
 } from "../sw-policy.ts";
 import { attachServiceWorker, type WorkerGlobalLike } from "../sw.ts";
 import {
+  busyHere,
   clearDashboardServiceWorkerCache,
   syncServiceWorker,
 } from "../sw-register.ts";
-
-const ORIGIN = "https://hub.example.ts.net";
-
-function fakeCaches(initial: Record<string, Map<string, Response>> = {}) {
-  const buckets = new Map<string, Map<string, Response>>(
-    Object.entries(initial).map(([name, entries]) => [name, new Map(entries)]),
-  );
-  return {
-    buckets,
-    storage: {
-      async open(name: string) {
-        let map = buckets.get(name);
-        if (!map) {
-          map = new Map();
-          buckets.set(name, map);
-        }
-        return {
-          async match(request: Request | string) {
-            const key = typeof request === "string" ? request : request.url;
-            return map.get(key) ?? map.get(new URL(key, ORIGIN).pathname);
-          },
-          async put(request: Request | string, response: Response) {
-            const key = typeof request === "string" ? request : request.url;
-            map.set(key, response);
-          },
-        };
-      },
-      async match(request: Request, { cacheName }: { cacheName: string }) {
-        const map = buckets.get(cacheName);
-        return map?.get(request.url) ?? map?.get(new URL(request.url).pathname);
-      },
-      async has(name: string) {
-        return buckets.has(name);
-      },
-      async keys() {
-        return [...buckets.keys()];
-      },
-      async delete(name: string) {
-        return buckets.delete(name);
-      },
-    },
-  };
-}
-
-function fakeWorker(
-  fetchImpl: (request: Request) => Promise<Response>,
-  initialCaches: Record<string, Map<string, Response>> = {},
-) {
-  const listeners = new Map<string, ((event: unknown) => void)[]>();
-  const caches = fakeCaches(initialCaches);
-  let skipped = false;
-  let claimed = false;
-  const worker: WorkerGlobalLike = {
-    location: { origin: ORIGIN },
-    caches: caches.storage,
-    clients: {
-      async claim() {
-        claimed = true;
-      },
-    },
-    async skipWaiting() {
-      skipped = true;
-    },
-    fetch: fetchImpl,
-    addEventListener(type: string, listener: (event: never) => void) {
-      const list = listeners.get(type) ?? [];
-      list.push(listener as (event: unknown) => void);
-      listeners.set(type, list);
-    },
-  };
-  return {
-    worker,
-    caches,
-    skipped: () => skipped,
-    claimed: () => claimed,
-    async dispatch(type: string, event: Record<string, unknown>) {
-      const pending: Promise<unknown>[] = [];
-      let responded: Promise<Response> | undefined;
-      const full = {
-        ...event,
-        waitUntil(promise: Promise<unknown>) {
-          pending.push(promise);
-        },
-        respondWith(response: Response | Promise<Response>) {
-          responded = Promise.resolve(response);
-        },
-      };
-      for (const listener of listeners.get(type) ?? []) listener(full);
-      await Promise.all(pending);
-      return responded !== undefined ? await responded : undefined;
-    },
-  };
-}
+import { fakeCaches, fakeWorker, SW_ORIGIN as ORIGIN } from "./sw-fixture.ts";
 
 describe("sw-policy allowlist and response safety", () => {
   test("caches only icons and immutable content-hashed static files", () => {
@@ -334,6 +245,146 @@ describe("sw-policy allowlist and response safety", () => {
 });
 
 describe("attachServiceWorker lifecycle and fetch isolation", () => {
+  test("activation keeps the last complete build across a failed install", async () => {
+    const previous = "jig-relay-111111111111111111111111";
+    const failed = "jig-relay-222222222222222222222222";
+    const next = "jig-relay-333333333333333333333333";
+    const files = ["/relay.html", "/relay.js", "/styles.css", "/manrope.ttf"];
+    const bucket = (build: string, paths: readonly string[]) =>
+      new Map(
+        paths.map((path) => [
+          `${ORIGIN}/relay-build/${build}${path}`,
+          new Response(path),
+        ]),
+      );
+    const harness = fakeWorker(async () => Response.error(), {
+      [previous]: bucket(previous, files),
+      [failed]: bucket(failed, ["/relay.js"]),
+      [next]: bucket(next, files),
+    });
+    attachServiceWorker(harness.worker, next, {});
+    await harness.dispatch("activate", {});
+    expect([...harness.caches.buckets.keys()]).toEqual([previous, next]);
+  });
+
+  test("a missing build asset asks the Hub for the expected bytes", async () => {
+    const build = "jig-relay-111111111111111111111111";
+    const expected = "sha256-example";
+    const harness = fakeWorker(async (request) => {
+      expect(request.url).toBe(`${ORIGIN}/relay.js`);
+      expect(request.headers.get("X-Jig-Relay-Shell")).toBe("1");
+      return new Response("bundle", {
+        headers: {
+          "Cache-Control": "private, no-cache",
+          "X-Jig-Cacheable": "static",
+          "X-Private-Header": "Alice",
+        },
+      });
+    });
+    attachServiceWorker(harness.worker, build, { "/relay.js": expected });
+    const reply = await harness.dispatch("fetch", {
+      request: new Request(`${ORIGIN}/relay-build/${build}/relay.js`),
+    });
+    expect(await reply?.text()).toBe("bundle");
+    expect(reply?.headers.has("X-Private-Header")).toBe(false);
+  });
+
+  test("a full device drops the old build, and a cut connection keeps it", async () => {
+    const old = "jig-relay-111111111111111111111111";
+    const next = "jig-relay-222222222222222222222222";
+    const files = { "/relay.html": "sha256-a", "/relay.js": "sha256-b" };
+    const install = async (full: boolean) => {
+      const harness = fakeWorker(
+        async (request) => {
+          if (!full && request.url.endsWith("/relay.js"))
+            throw new TypeError("Failed to fetch");
+          return new Response("<html lang>", {
+            headers: { "X-Jig-Cacheable": "static" },
+          });
+        },
+        { [old]: new Map() },
+      );
+      const { open } = harness.caches.storage;
+      harness.caches.storage.open = async (name) => ({
+        ...(await open(name)),
+        async put() {
+          throw new DOMException("No room", "QuotaExceededError");
+        },
+      });
+      attachServiceWorker(harness.worker, next, files);
+      await expect(harness.dispatch("install", {})).rejects.toThrow();
+      expect(harness.skipped()).toBe(false);
+      return harness.caches.buckets.has(old);
+    };
+    expect(await install(true)).toBe(false);
+    expect(await install(false)).toBe(true);
+  });
+
+  test("a server without a worker switches off one that opens a saved page", async () => {
+    const build = "jig-relay-111111111111111111111111";
+    for (const [status, gone, page] of [
+      [404, true, "page"],
+      [404, true, undefined],
+      [502, false, "page"],
+      [403, false, "page"],
+    ] as const) {
+      const harness = fakeWorker(async () => new Response("", { status }), {
+        [build]: new Map(
+          ["/relay.html", "/relay.js", "/styles.css", "/manrope.ttf"].map(
+            (path) => [
+              `${ORIGIN}/relay-build/${build}${path}`,
+              new Response(path),
+            ],
+          ),
+        ),
+      });
+      let unregistered = false;
+      const reopened: string[] = [];
+      attachServiceWorker(
+        {
+          ...harness.worker,
+          registration: {
+            showNotification: () => Promise.resolve(),
+            async unregister() {
+              unregistered = true;
+              return true;
+            },
+          },
+          clients: {
+            ...harness.worker.clients,
+            get: async () => ({
+              url: `${ORIGIN}/`,
+              focus: () => Promise.resolve(),
+              navigate: async (url) => void reopened.push(url),
+            }),
+          },
+        },
+        build,
+        {},
+      );
+      await harness.dispatch("fetch", {
+        request: Object.defineProperty(new Request(`${ORIGIN}/`), "mode", {
+          value: "navigate",
+        }),
+        resultingClientId: page,
+      });
+      expect(unregistered).toBe(gone);
+      expect(harness.caches.buckets.has(build)).toBe(!gone);
+      expect(reopened).toEqual(gone && page ? [`${ORIGIN}/`] : []);
+    }
+  });
+
+  test("an already installed worker bypasses a token navigation", async () => {
+    const harness = fakeWorker(async () => new Response("network"));
+    attachServiceWorker(harness.worker, "jig-relay-new");
+    const request = Object.defineProperty(
+      new Request(`${ORIGIN}/?token=private`),
+      "mode",
+      { value: "navigate" },
+    );
+    expect(await harness.dispatch("fetch", { request })).toBeUndefined();
+  });
+
   test("precaches icons, evicts older buckets, bypasses dynamic routes, and handles offline navigations", async () => {
     let networkCalls = 0;
     const harness = fakeWorker(
@@ -443,11 +494,16 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
       request: navRequest("/hub-stopped"),
     });
     expect(stoppedReply?.status).toBe(503);
-    expect(await stoppedReply?.text()).toBe(OFFLINE_NAVIGATION_HTML);
+    expect(await stoppedReply?.text()).toBe(HUB_UNREACHABLE_HTML);
 
-    // Purge message removes only Relay's buckets, leaving other apps' caches intact.
+    // A session change removes the transient cache and leaves the public build.
+    const publicBuild = "jig-relay-123456789012345678901234";
+    await harness.caches.storage.open(publicBuild);
     await harness.dispatch("message", { data: { type: CLEAR_CACHE_MESSAGE } });
-    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+    expect([...harness.caches.buckets.keys()]).toEqual([
+      "other-app-v1",
+      publicBuild,
+    ]);
 
     // The worker still serves the open page: an icon it fetches after the
     // purge comes from the network and does not bring the bucket back.
@@ -455,7 +511,10 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
       request: new Request(`${ORIGIN}/icon-192.png`),
     });
     expect(await purgedReply?.text()).toBe("icon-bytes");
-    expect([...harness.caches.buckets.keys()]).toEqual(["other-app-v1"]);
+    expect([...harness.caches.buckets.keys()]).toEqual([
+      "other-app-v1",
+      publicBuild,
+    ]);
   });
 
   test("falls back to network response when Cache Storage throws", async () => {
@@ -517,6 +576,24 @@ describe("attachServiceWorker lifecycle and fetch isolation", () => {
     }
     expect(await (await responded)?.text()).toBe("live-icon");
   });
+});
+
+test("a release waits while something is written or decided on the page", () => {
+  const { document } = new Window();
+  const page = document as unknown as Document;
+  page.body.innerHTML =
+    '<input value="kept"><input type="checkbox"><textarea></textarea><dialog></dialog>';
+  const [input, , area] =
+    page.querySelectorAll<HTMLInputElement>("input, textarea");
+  expect(busyHere(page)).toBe(false);
+  if (input) input.value = "an answer";
+  expect(busyHere(page)).toBe(true);
+  if (input) input.value = "kept";
+  if (area) area.value = "a reason";
+  expect(busyHere(page)).toBe(true);
+  if (area) area.value = "";
+  page.querySelector("dialog")?.setAttribute("open", "");
+  expect(busyHere(page)).toBe(true);
 });
 
 describe("syncServiceWorker server kill switch and compatibility", () => {

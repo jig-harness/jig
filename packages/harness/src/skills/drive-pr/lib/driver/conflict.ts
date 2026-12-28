@@ -7,6 +7,7 @@ import {
 } from "./settings.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
@@ -14,7 +15,12 @@ import type { DriveRoundContext } from "./round-context.ts";
 import { runRepairPass } from "./repair.ts";
 import { announcePolicyBase } from "./policy-base.ts";
 
-import { beforeConflictPass, mergeOpen } from "./conflict-merge.ts";
+import {
+  beforeConflictPass,
+  type MergeSettlement,
+  mergeOpen,
+} from "./conflict-merge.ts";
+import { waitOutPushHold } from "./push-hold.ts";
 import { launchOf } from "../../../../../../../plugin/shared/launched-session.ts";
 import {
   CONCLUDED_MAX,
@@ -152,6 +158,10 @@ async function attemptConflictRepair(
     "conflict-resolve",
     base,
     context.mailboxCheckpoint,
+    undefined,
+    undefined,
+    undefined,
+    rearmPass(context),
   );
   // Same mailbox handling as the CI-repair call site above — see its
   // own comments for why.
@@ -161,23 +171,22 @@ async function attemptConflictRepair(
   }
   // Confirmed dispatch — NOW commit the charge.
   context.conflictRepairs += 1;
-  const resolveCode = resolve.code;
   if (driverRuntime.compromised !== "") {
     await rejoinConflictTakeover(context);
     return "continue";
   }
-  const settlement = await settleMerge();
-  if (
-    settlement !== null ||
-    (resolveCode !== 0 && resolve.providerWall == null)
-  )
-    recordConflictSettlement(context.pr, resolveCode, settlement);
-  return await conflictPassOutcome(context, resolve);
+  const unsettledTree = keepConflictSettlement(
+    context.pr,
+    resolve,
+    await settleMerge(),
+  );
+  return await conflictPassOutcome(context, resolve, unsettledTree);
 }
 
 async function conflictPassOutcome(
   context: DriveRoundContext,
   resolve: Extract<RepairDispatch, { dispatched: true }>,
+  unsettledTree: boolean,
 ): Promise<number | "continue" | undefined> {
   // Same post-pass mailbox precedence as the CI-repair call site
   // above — see its own comment for why.
@@ -191,6 +200,7 @@ async function conflictPassOutcome(
     );
     return 5;
   }
+  if (unsettledTree) return undefined;
   if (resolve.providerWall != null)
     return await handleRepairProviderWall(
       resolve.providerWall,
@@ -204,6 +214,17 @@ async function conflictPassOutcome(
         ? undefined
         : "no conflict-resolution pass remains to use the reopened window",
     );
+  if (resolve.pushHeld === true) {
+    // A push refused by a mailbox `hold-push` directive is an interruption,
+    // not a spent conflict repair: give the allowance back, wait out the hold
+    // within its bound, and let the loop re-run the conflict round.
+    context.conflictRepairs = Math.max(0, context.conflictRepairs - 1);
+    return await waitOutPushHold(
+      context,
+      driverRuntime.passRound ?? 0,
+      "conflict-resolution pass's push",
+    );
+  }
   if (resolve.code === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",
@@ -221,6 +242,27 @@ async function rejoinConflictTakeover(
   ) {
     context.held.length = 0;
   }
+}
+
+/**
+ * Record what settling the tree observed, when the pass's report owes it, and
+ * say whether the tree was left unsettled. A held push re-runs the round, so
+ * its report is not yet owed — unless the tree could not be settled, which
+ * stops the drive instead of retrying over it.
+ */
+function keepConflictSettlement(
+  pr: string,
+  resolve: Extract<RepairDispatch, { dispatched: true }>,
+  settlement: MergeSettlement | null,
+): boolean {
+  const unsettledTree = settlement !== null && !settlement.settled;
+  const failed = resolve.code !== 0 && resolve.providerWall == null;
+  if (
+    (resolve.pushHeld !== true || unsettledTree) &&
+    (settlement !== null || failed)
+  )
+    recordConflictSettlement(pr, resolve.code, settlement?.report ?? null);
+  return unsettledTree;
 }
 
 /** Keep the observed cleanup with the pass's own explanation, when it wrote one. */

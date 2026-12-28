@@ -92,6 +92,8 @@ export interface PacketKey {
   study: string;
   /** The digest of the packet it belongs to. */
   packet: string;
+  /** When this packet was first written, kept here so a saved copy can still be graded after expiry. */
+  created_at?: string;
   cases: { instance: string; case: string }[];
   observations: KeyItem[];
   recommendations: KeyItem[];

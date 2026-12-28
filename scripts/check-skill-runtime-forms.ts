@@ -3,8 +3,10 @@
  * skill-directory variable, its structured-question tool, the plugin's
  * review-arbiter agent) when it names the fallback beside it, so a harness
  * without the form can still run the skill
- * ([plugin/AGENTS.md](../plugin/AGENTS.md#rules), ADR-0026). It is a heuristic
- * over the shapes the plugin writes, not a proof of every phrasing. Its rules:
+ * ([plugin/AGENTS.md](../plugin/AGENTS.md#rules), ADR-0026). Blocks follow
+ * CommonMark's block grammar (with GFM tables), through `markdownBlocks` in
+ * `lib/files.ts`; the phrasing rules are a heuristic over the shapes the
+ * plugin writes, not a proof of every phrasing. Its rules:
  *
  * - `skill-dir-form`: a file that names `${CLAUDE_SKILL_DIR}` (or the plugin
  *   root variable) says in one paragraph that another harness fills it in by
@@ -19,13 +21,22 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
-import { fenceAfter, walk } from "../lib/files.ts";
+import {
+  EOL,
+  fenceAfter,
+  inlineTargets,
+  type MarkdownBlock,
+  type MarkdownInline,
+  markdownBlocks,
+  walk,
+} from "../lib/files.ts";
 import {
   couldNotCheck,
   type Finding,
   repoPath,
   reportFindings,
 } from "../lib/findings.ts";
+import { decode, unescapeDestination } from "../lib/markdown-links.ts";
 
 const SKILL_DIR = `\${CLAUDE_SKILL_DIR}`;
 const PLUGIN_ROOT = "CLAUDE_PLUGIN_ROOT";
@@ -234,19 +245,21 @@ function maskLine(
  * and without HTML comments, which nobody reads.
  */
 export function withoutFrontmatter(source: string): string {
-  const lines = source.split(/\r?\n/);
-  let body = source;
-  if (lines[0] === "---") {
-    const end = lines.indexOf("---", 1);
-    if (end >= 0)
-      body = [...Array(end + 1).fill(""), ...lines.slice(end + 1)].join("\n");
-  }
-  return withoutComments(body);
+  return withoutComments(frontmatterBody(source));
+}
+
+const EOL_SPLIT = new RegExp(EOL);
+
+/** `source` with its YAML frontmatter lines kept as blanks, comments untouched. */
+function frontmatterBody(source: string): string {
+  const lines = source.split(EOL_SPLIT);
+  if (lines[0] !== "---") return source;
+  const end = lines.indexOf("---", 1);
+  if (end < 0) return source;
+  return [...Array(end + 1).fill(""), ...lines.slice(end + 1)].join("\n");
 }
 
 const QUOTE = /^ {0,3}>[ \t]?/;
-const DELIMITER_ROW =
-  /^[ \t]*(?=[^|]*\|)\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 
 /** A line's block-quote depth and the content inside the quotes. */
 function unquote(line: string): { depth: number; content: string } {
@@ -257,104 +270,6 @@ function unquote(line: string): { depth: number; content: string } {
     depth += 1;
   }
   return { depth, content };
-}
-
-/** Whether a line is a table's header row, given the line after it. */
-function startsTable(content: string, next: string | undefined): boolean {
-  return (
-    content.includes("|") &&
-    DELIMITER_ROW.test(next ? unquote(next).content : "")
-  );
-}
-
-/** The ordered number (as text) or `-` of a list item line, if it is one. */
-function listMarker(content: string): string | undefined {
-  const ordered = /^\s*(\d+)[.)]\s/.exec(content);
-  if (ordered) return ordered[1];
-  return /^\s*[-*+]\s/.test(content) ? "-" : undefined;
-}
-
-/**
- * Whether a line ends the paragraph before it: a bullet, a heading, or an
- * ordered item numbered `1`, one that opens a block or one in a list.
- */
-function interrupts(
-  content: string,
-  marker: string | undefined,
-  empty: boolean,
-  inList: boolean,
-): boolean {
-  if (marker === "-" || /^\s*#{1,6}\s/.test(content)) return true;
-  return marker !== undefined && (marker === "1" || empty || inList);
-}
-
-/**
- * Blank-line separated blocks with 1-based lines. Fenced code is kept whole
- * (the top-level grammar of `fenceAfter`, applied inside quotes), a change of
- * quote depth or a table row starts a block, and only `1.` or `1)` interrupts
- * a paragraph that is not a list.
- */
-function paragraphs(source: string): Paragraph[] {
-  const result: Paragraph[] = [];
-  let current: string[] = [];
-  let start = 0;
-  let inList = false;
-  const flush = (): void => {
-    if (current.length)
-      result.push({
-        text: current.join(" ").replace(/\s+/g, " "),
-        line: start,
-      });
-    current = [];
-    inList = false;
-  };
-  const lines = source.split(/\r?\n/);
-  let fence: string | undefined;
-  let depth = 0;
-  let table = false;
-  lines.forEach((raw, index) => {
-    const quote = unquote(raw);
-    const content = quote.content;
-    const after = fenceAfter(fence, content);
-    if (fence !== undefined || after !== undefined) {
-      // A fence is one block of its own: its blank lines and list-like
-      // lines do not split it, and its text never joins a neighbour.
-      if (fence === undefined) flush();
-      if (current.length === 0) start = index + 1;
-      current.push(content.trim());
-      fence = after;
-      depth = quote.depth;
-      if (fence === undefined) flush();
-      return;
-    }
-    if (quote.depth !== depth) flush();
-    depth = quote.depth;
-    if (content.trim() === "") {
-      table = false;
-      flush();
-      return;
-    }
-    if (!table && startsTable(content, lines[index + 1])) {
-      flush();
-      table = true;
-    }
-    if (table) {
-      flush();
-      start = index + 1;
-      current.push(content.trim());
-      flush();
-      return;
-    }
-    const list = listMarker(content);
-    if (interrupts(content, list, current.length === 0, inList)) {
-      flush();
-      inList = list !== undefined;
-    }
-    if (current.length === 0) start = index + 1;
-    current.push(content.trim());
-  });
-  flush();
-  return result;
 }
 
 const OTHER_HARNESS = /\b(?:other|another) (?:harness|runtime)\b/i;
@@ -372,9 +287,36 @@ function explainsDirectory(text: string, isSkillPage: boolean): boolean {
   );
 }
 
+function blockTargets(block: MarkdownBlock): string[] {
+  return block.inlines
+    ? inlineTargets(block.inlines).map(unescapeDestination)
+    : [];
+}
+
+function decodeDestination(target: string): string {
+  return target
+    .split(/([/?#&=])/)
+    .map(decode)
+    .join("");
+}
+
+function decodeDestinationPath(target: string): string {
+  const path = target.trim().split(/[?#]/)[0] ?? "";
+  return path.split("/").map(decode).join("/");
+}
+
+function destinationSkillDirPath(target: string): string[] {
+  const decoded = decodeDestinationPath(target);
+  const at = decoded.indexOf(`${SKILL_DIR}/`);
+  if (at < 0) return [];
+  if (!/^(?:file:\/\/\/?)?$/i.test(decoded.slice(0, at))) return [];
+  const path = decoded.slice(at + SKILL_DIR.length);
+  return path.length > 1 ? [path] : [];
+}
+
 function skillDirFindings(
   file: string,
-  blocks: Paragraph[],
+  blocks: MarkdownBlock[],
   isSkillPage: boolean,
 ): Finding[] {
   const out: Finding[] = [];
@@ -382,7 +324,13 @@ function skillDirFindings(
     ["skill directory", SKILL_DIR],
     ["plugin root", PLUGIN_ROOT],
   ] as const) {
-    const uses = blocks.find(({ text }) => text.includes(variable));
+    const uses = blocks.find(
+      (block) =>
+        block.text.includes(variable) ||
+        blockTargets(block).some((target) =>
+          decodeDestination(target).includes(variable),
+        ),
+    );
     if (!uses) continue;
     const explained = blocks.some(
       ({ text }) =>
@@ -422,7 +370,7 @@ function questionFindings(file: string, blocks: Paragraph[]): Finding[] {
 // The exact agent: its ID, or the basename of its file, never a longer name
 // (`jig:review-arbiter-sandbox`, `review-arbiter_sandbox`, `archived-review-arbiter.md`,
 // `review-arbiter.md.bak`) and never a possessive (`jig:review-arbiter's`).
-// Run on text `recipientText` has already reduced to plain words.
+// Run on text `recipientTextFromInlines` has already reduced to plain words.
 const AGENT = String.raw`(?<![\w-])(?:jig:review-arbiter|review-arbiter\.md)(?![\w-]|\.\w|['\u2019]s\b)`;
 // The words that may name the recipient before its ID: an article, and the
 // words agent or Review Arbiter. Anything else (a maintainer, a clause such as
@@ -439,200 +387,48 @@ const HANDS_OVER = new RegExp(
   "i",
 );
 
-const UNDERSCORE = /(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g;
-
 /** Whether a link destination names the agent's own file, by its whole basename. */
 function namesAgentFile(destination: string): boolean {
   const target = (
-    destination.trim().replace(/^</, "").split(/[\s>]/)[0] ?? ""
+    unescapeDestination(destination)
+      .trim()
+      .replace(/^</, "")
+      .split(/[\s>]/)[0] ?? ""
   ).split(/[#?]/)[0] as string;
   return (
-    target.slice(target.lastIndexOf("/") + 1).toLowerCase() ===
+    decode(target.slice(target.lastIndexOf("/") + 1)).toLowerCase() ===
     "review-arbiter.md"
   );
 }
 
 /**
- * Every code span of a text as `[start, end)` ranges, in one left-to-right
- * pass: a backslash escapes the next character outside a span, and a run with
- * no closer of its length is literal.
+ * Parsed inline content reduced to the words a reader sees, for recognising a
+ * recipient: a link to the agent's own file becomes that file's name (its
+ * label is prose), any other link keeps its label and loses its destination,
+ * and code spans keep their parsed content verbatim.
  */
-function codeSpans(
-  text: string,
-  runs: ReturnType<typeof runMatcher>,
-): [number, number][] {
-  const spans: [number, number][] = [];
-  for (let i = 0; i < text.length; ) {
-    if (text[i] === "\\") i += 2;
-    else if (text[i] === "`") {
-      const close = runs.closeOf(i);
-      if (close >= 0) {
-        spans.push([i, close]);
-        i = close;
-      } else i += runLength(text, i);
-    } else i += 1;
-  }
-  return spans;
-}
-
-/** The end of the quoted string opening at `at`, or -1 if it never closes. */
-function titleEnd(text: string, at: number): number {
-  const quote = text[at];
-  for (let end = at + 1; end < text.length; end++) {
-    if (text[end] === quote) return end;
-    if (text[end] === "\\") end += 1;
-  }
-  return -1;
-}
-
-/** Which characters are inside a code span or are a backslash and what it escapes. */
-function inertCharacters(text: string, spans: [number, number][]): Uint8Array {
-  const inert = new Uint8Array(text.length);
-  for (const [start, end] of spans) inert.fill(1, start, end);
-  for (let i = 0; i < text.length; i++) {
-    if (inert[i] || text[i] !== "\\") continue;
-    inert.fill(1, i, i + 2);
-    i += 1;
-  }
-  return inert;
-}
-
-/** `at`, or the end of the link title that opens there: a quote after whitespace. */
-function afterTitle(text: string, at: number): number {
-  if ((text[at] !== '"' && text[at] !== "'") || !/\s/.test(text[at - 1] ?? ""))
-    return at;
-  const end = titleEnd(text, at);
-  return end < 0 ? at : end;
-}
-
-/**
- * Each `open` character's matching `close` index, by one stack pass that
- * skips backslash escapes and code spans: nested pairs balance, an unmatched
- * one is absent. With `titles`, a quoted string (double or single) after whitespace
- * inside an open pair (a link title) is skipped whole.
- */
-function pairsOf(
-  text: string,
-  spans: [number, number][],
-  open: string,
-  close: string,
-  titles: boolean,
-): Map<number, number> {
-  const pairs = new Map<number, number>();
-  const stack: number[] = [];
-  const inert = inertCharacters(text, spans);
-  for (let i = 0; i < text.length; i++) {
-    if (inert[i]) continue;
-    const c = text[i];
-    if (c === open) stack.push(i);
-    else if (c === close) {
-      const start = stack.pop();
-      if (start !== undefined) pairs.set(start, i);
-    } else if (titles && stack.length) i = afterTitle(text, i);
-  }
-  return pairs;
-}
-
-/** A code span's text as a reader sees it: one padding space on each side goes. */
-function spanText(raw: string): string {
-  return raw.startsWith(" ") && raw.endsWith(" ") && /[^ ]/.test(raw)
-    ? raw.slice(1, -1)
-    : raw;
-}
-
-/**
- * The links of a text by the index of their `[`, as `[label end, destination
- * end]`. A label holding another link is no link (CommonMark does not nest
- * them), so only the innermost count.
- */
-function innermostLinks(
-  brackets: Map<number, number>,
-  parens: Map<number, number>,
-): Map<number, [number, number]> {
-  const links = new Map<number, [number, number]>();
-  for (const [start, label] of [...brackets].sort((a, b) => a[0] - b[0])) {
-    const paren = parens.get(label + 1);
-    if (paren !== undefined) links.set(start, [label, paren]);
-  }
-  const starts = [...links.keys()];
-  const inner = new Map<number, [number, number]>();
-  starts.forEach((start, k) => {
-    const next = starts[k + 1];
-    const link = links.get(start) as [number, number];
-    if (next === undefined || next >= link[0]) inner.set(start, link);
-  });
-  return inner;
-}
-
-/**
- * A paragraph reduced to the words a reader sees, for recognising a recipient,
- * in one left-to-right pass: a link to the agent's own file becomes that
- * file's name (its label is prose), any other link keeps its label and loses
- * its destination, a code span keeps its contents minus the padding Markdown
- * removes, and emphasis marks outside code are dropped, so none of them
- * breaks the phrase between a verb and its recipient. Brackets and
- * parentheses are paired once for the whole text, outside code spans and link
- * titles, nested pairs included; the pass never recurses, so nesting depth
- * costs no stack.
- */
-export function recipientText(text: string): string {
-  const runs = runMatcher(text);
-  const spans = codeSpans(text, runs);
-  const links = innermostLinks(
-    pairsOf(text, spans, "[", "]", false),
-    pairsOf(text, spans, "(", ")", true),
-  );
-  // A label's closing bracket, mapped to where its link's destination ends.
-  const skipFrom = new Map<number, number>();
-  let out = "";
-  let plain = "";
-  const flush = () => {
-    out += plain.replace(/\*+/g, "").replace(UNDERSCORE, "");
-    plain = "";
-  };
-  const step = (i: number): number => {
-    const skip = skipFrom.get(i);
-    if (skip !== undefined) return skip;
-    const c = text[i] as string;
-    if (c === "\\") {
-      plain += text.slice(i, i + 2);
-      return i + 2;
-    }
-    if (c === "`") return codeAt(i);
-    const link = c === "[" ? links.get(i) : undefined;
-    if (link === undefined) {
-      plain += c;
-      return i + 1;
-    }
-    flush();
-    if (namesAgentFile(text.slice(link[0] + 2, link[1]))) {
-      out += "review-arbiter.md";
-      return link[1] + 1;
-    }
-    skipFrom.set(link[0], link[1] + 1);
-    return i + 1;
-  };
-  const codeAt = (i: number): number => {
-    const n = runLength(text, i);
-    const close = runs.closeOf(i);
-    if (close < 0) {
-      plain += text.slice(i, i + n);
-      return i + n;
-    }
-    flush();
-    out += spanText(text.slice(i + n, close - n));
-    return close;
-  };
-  for (let i = 0; i < text.length; ) i = step(i);
-  flush();
-  return out;
+function recipientTextFromInlines(inlines: MarkdownInline[]): string {
+  return inlines
+    .map((item) => {
+      if (item.kind === "text") return item.text;
+      if (item.kind === "code") return item.text;
+      if (item.kind === "image") return recipientTextFromInlines(item.children);
+      return namesAgentFile(item.href)
+        ? "review-arbiter.md"
+        : recipientTextFromInlines(item.children);
+    })
+    .join("");
 }
 
 const NO_SUBAGENTS = /\bno subagents?\b/i;
 const CALLING_SESSION = /\bcalling session\b/i;
 
-function subagentFindings(file: string, blocks: Paragraph[]): Finding[] {
-  const hands = blocks.find(({ text }) => HANDS_OVER.test(recipientText(text)));
+function subagentFindings(file: string, blocks: MarkdownBlock[]): Finding[] {
+  const hands = blocks.find((block) =>
+    HANDS_OVER.test(
+      block.inlines ? recipientTextFromInlines(block.inlines) : block.text,
+    ),
+  );
   if (!hands) return [];
   const covered = blocks.some(
     ({ text }) => NO_SUBAGENTS.test(text) && CALLING_SESSION.test(text),
@@ -669,16 +465,22 @@ export function skillDirPathsIn(text: string): string[] {
   });
 }
 
-function skillDirPaths(blocks: Paragraph[]): { path: string; line: number }[] {
-  return blocks.flatMap(({ text, line }) =>
-    skillDirPathsIn(text).map((path) => ({ path, line })),
-  );
+function skillDirPaths(
+  blocks: MarkdownBlock[],
+): { path: string; line: number }[] {
+  return blocks.flatMap((block) => {
+    const paths = new Set([
+      ...skillDirPathsIn(block.text),
+      ...blockTargets(block).flatMap(destinationSkillDirPath),
+    ]);
+    return [...paths].map((path) => ({ path, line: block.line }));
+  });
 }
 
 function pathFindings(
   file: string,
   skillDir: string,
-  blocks: Paragraph[],
+  blocks: MarkdownBlock[],
 ): Finding[] {
   return skillDirPaths(blocks)
     .filter(({ path }) => !existsSync(resolve(skillDir, `.${path}`)))
@@ -691,6 +493,13 @@ function pathFindings(
     }));
 }
 
+/** Every visible path a skill document writes under `${CLAUDE_SKILL_DIR}`. */
+export function visibleSkillDirPaths(source: string): string[] {
+  return skillDirPaths(markdownBlocks(frontmatterBody(source))).map(
+    ({ path }) => path,
+  );
+}
+
 /** Findings for one skill document; `skillDir` is the skill's directory. */
 export function formFindings(
   file: string,
@@ -698,7 +507,7 @@ export function formFindings(
   isEntryPage: boolean,
   skillDir?: string,
 ): Finding[] {
-  const blocks = paragraphs(withoutFrontmatter(source));
+  const blocks = markdownBlocks(frontmatterBody(source));
   return [
     ...skillDirFindings(file, blocks, isEntryPage),
     ...questionFindings(file, blocks),

@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { StoredEnrollment } from "../../packages/hub/src/storage/enrollment-records.ts";
 import { migrateHub } from "../../packages/hub/src/storage/schema.ts";
 import {
   type ExclusiveTarget,
@@ -19,11 +20,39 @@ export const instance = {
   manifestDigest: "manifest",
 };
 
+/** Whether these tests run on PostgreSQL. A test that is about the SQLite file
+ * itself is left out there. */
+export const onPostgres =
+  process.env.JIG_HUB_STORAGE_TEST_ENGINE === "postgres";
+const postgres = onPostgres
+  ? await import("../packages/hub-postgres-engine.ts")
+  : undefined;
+
+function emptyDatabase(databasePath: string): Database {
+  if (postgres) return postgres.postgresDatabase(databasePath);
+  const db = new Database(databasePath, { create: true });
+  migrateHub(db);
+  return db;
+}
+
+/** Another connection to a Hub's database, or to a copy of one. */
+export function databaseAt(
+  databasePath: string,
+  options: {
+    readonly readonly?: boolean;
+    readonly readwrite?: boolean;
+    readonly safeIntegers?: boolean;
+  } = { readwrite: true },
+): Database {
+  return postgres
+    ? postgres.reopened(databasePath, options.safeIntegers)
+    : new Database(databasePath, options);
+}
+
 export function fixture(scratchRoot = tmpdir()) {
   const dir = mkdtempSync(join(scratchRoot, "jig-hub-storage-"));
   const config = { databasePath: join(dir, "hub.sqlite"), instance };
-  const db = new Database(config.databasePath, { create: true });
-  migrateHub(db);
+  const db = emptyDatabase(config.databasePath);
   // A deadline long past: this Hub's first six minutes are over. Zero would
   // start them at the next recovery.
   db.exec(`
@@ -75,6 +104,37 @@ export const grant = {
   actor: "admin",
   recordedAtMs: 100,
 };
+/** Seed the enrollment for a fixture that exercises the raw grant adapter. */
+export function ownerEnrollment(
+  db: Database,
+  { subject, incarnation, revision, expiresAtMs }: typeof grant,
+  repository = "repository",
+) {
+  const enrollment: StoredEnrollment = {
+    version: 1,
+    hostId: subject,
+    generation: 1,
+    credentialId: subject,
+    credentialHash: "fixture",
+    keyFingerprint: "fixture",
+    boot: incarnation,
+    role: "dispatcher",
+    hostKind: "shared",
+    ownerEligible: true,
+    totalSlots: 1,
+    label: subject,
+    scope: { repositories: [repository], queues: [] },
+    grantRevision: revision,
+    grantExpiresAtMs: expiresAtMs,
+    status: "active",
+  };
+  db.run(
+    `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('directory','enrollment',?,?,'1',100,?)`,
+    [subject, revision, JSON.stringify(enrollment)],
+  );
+}
+
 export const branch = {
   kind: "branch",
   sourceInstanceId: "forge",

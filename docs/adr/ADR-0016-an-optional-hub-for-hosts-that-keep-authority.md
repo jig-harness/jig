@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The local harness runs without a service. After the hosted hub cutover, automation requires a hub that owns workflow records and a dispatcher that controls execution."
 lifecycle: permanent
-version: "1.15"
-last_updated: 2026-12-21
+version: "1.22"
+last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -131,11 +131,10 @@ units off the webhook listener's event loop.
   SQLite dialect and one implementation of the storage port's operations
   serve `bun:sqlite` and Durable Object SQLite, with migrations
   `drizzle-kit` generates and the repository keeps. Queries are SQLite's
-  SQL, written freely, JSON functions included. A PostgreSQL adapter is
-  built only when a team needs a managed database, and accepts the rework
-  of what SQLite's SQL does differently: its own schema module and its own
-  implementation of the port's operations, held to the first by one
-  contract suite. Drizzle reaches the plugin as a
+  SQL, written freely, JSON functions included. PostgreSQL
+  runs the same operations through a connection of its own, with what it
+  says differently in one place, held to SQLite by one contract suite
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)). Drizzle reaches the plugin as a
   bundle Jig builds from the pinned package and vendors, as
   [ADR-0001](ADR-0001-bun-typescript-toolchain.md) requires of code that
   runs from the plugin; `drizzle-kit` is a development dependency that
@@ -217,6 +216,8 @@ units off the webhook listener's event loop.
   under an OS user of its own; its secrets (the App's key, the webhook
   secrets, the tracker application's secret, its identity key) are
   readable by that user alone, and only `/webhooks/` is public.
+  For the single-machine exception and its mandatory isolation proof, see
+  [ADR-0038](ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md).
 - A host pins the hub's identity at enrollment: the fingerprint of the
   hub's identity key, shown to both the host and the approving person,
   and every answer after is signed with that key over the host's request
@@ -343,8 +344,9 @@ the sweep and the alarms, and Effect stays declined.
   what it saves.
 - **Queries limited to what SQLite and PostgreSQL share.** Rejected: it
   forbids JSON functions and makes filtering happen in code, a cost paid
-  now for an adapter no team has asked for; a PostgreSQL adapter accepts
-  rework instead.
+  now for an adapter no team has asked for. What PostgreSQL needs in other
+  words is kept in one place instead
+  ([2026-12-23](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)).
 - **Per-host fixes only.** Conditional reads on each host and each host's
   tick sending a heartbeat to an external monitor close part of the
   problem with no hub: the GitHub side of reads that did not change, and
@@ -455,6 +457,197 @@ host's session is review's to hold.
 
 ## Amendments
 
+### 2026-12-24 · A Jira site may sign in with a 3LO app, and that is built first (v1.22)
+
+Widens the [entry of v1.19](#2026-12-23--a-jira-sites-service-account-carries-the-dispatchers-write-credential-v119).
+A Jira site's two credentials may come from
+[OAuth 2.0 (3LO) apps](../../GLOSSARY.md#3lo-app) of that site, consented to
+once by an account made for the hub, instead of from a service account. This
+way is built first; the service account stays as the second. Who holds what
+does not change: the hub holds the credential that reads, only the dispatcher
+holds the one that reads and writes, and the hub writes nothing on the
+tracker. With 3LO each credential is an app of its own, because Atlassian
+keeps one grant per app and account, so one app could not give the hub fewer
+rights than the dispatcher. Consent by somebody on the team stays ruled out:
+it would end when they leave, and their own assignments could not be told from
+the hub's.
+
+**Reverses if** Atlassian refuses an app per customer to a program that the
+customer runs itself
+([the open question](../../design/hub-jira.md#open-before-the-first-customer)).
+The service account is then the way in.
+
+### 2026-12-24 · Company sign-in through OIDC comes first, on the private network (v1.21)
+
+Changes the order of the
+[v1.10 amendment](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110),
+which put GitHub OAuth first and OIDC second. Its rules hold, except two
+that this amendment changes for the hosted Hub (neither is built yet): a
+person's access from provider groups will be worked out from the groups kept
+with the session that verified them, not stored as a grant of its own, and
+provider calls will use the Hub's governed outbound transport and address
+checks, not a port of their own. On the hosted Hub, human sign-in through
+[OIDC](../../GLOSSARY.md#oidc) is built first, proved first against Okta: one
+company, one identity provider, the authorization code flow with PKCE, and
+grants by the person's groups at the provider or per person. Two rulings go
+with it:
+
+- **It does not wait for PostgreSQL.** It is built beside the
+  [v1.20](#2026-12-23--postgresql-runs-the-same-storage-operations-v120) work,
+  on the storage the Hub runs today.
+- **Its first delivery is reached only over the private network.** People
+  open the page through the private-network front and sign in there with their
+  company account. Serving sign-in on a public address is a later step with
+  its own security review.
+
+A session, a grant and a revocation stay decisions of the hub's directory,
+written through the recovery log
+([v1.13](#2026-12-20--the-recovery-log-is-a-sqlite-file-by-default-v113)), so
+restoring the database cannot bring back a revoked session; a snapshot of the
+whole disk could, and v1.13 rules that a Hub is never started from one. A
+person the administrator revoked stays refused at sign-in whatever their
+groups at the provider, until the administrator grants them again. GitHub OAuth, host
+self-enrollment, contributor mode and teams follow the first delivery.
+[design/hub-enterprise-auth.md](../../design/hub-enterprise-auth.md#the-hosted-hub-what-is-live-and-company-sign-in-first)
+has the steps, the threats and what stays out.
+
+### 2026-12-23 · PostgreSQL runs the same storage operations (v1.20)
+
+Changes [the storage rule](#a-portable-core-with-adapters) and _Share storage
+behavior across databases_ in the
+[hosted application amendment](#2026-12-16--hosted-application-and-managed-mode-v111).
+Both gave PostgreSQL its own implementation of every storage operation. That
+was decided when storage was small. It now has about 50,000 lines that change
+daily, all synchronous, and Bun's PostgreSQL driver is asynchronous.
+
+**One implementation serves both engines.** The operations, their rules and
+their order stay as they are. On PostgreSQL:
+
+- **The connection runs in a worker thread.** The Hub hands it a statement and
+  waits for the answer, so a decision still never spans an `await`.
+- **One place holds the dialect**: the schema steps' differences and the
+  statements that PostgreSQL needs in other words.
+- **Locks follow the [storage design](../../design/hub-storage/README.md)**: a
+  decision locks its partition head before it reads.
+
+SQLite keeps its driver, its statements and its speed. A pull request that
+changes a shared path measures the Hub's hot reads before and after.
+
+**Every wait has a deadline, and a reached deadline leaves a known state.**
+
+The Hub drops the connection and decides nothing more until it knows what
+became of the decision. A dropped connection proves nothing by itself, because
+the server can keep the session and its locks. So the Hub first ends the old
+session from a second connection and sees that it is gone. Then it depends on
+whether the decision may have reached the
+[recovery log](../../design/hub-storage/README.md#restore-and-transfer):
+
+- **It was never sent there.** The decision is rolled back, and the Hub goes on.
+- **It may be there.** The Hub stays paused. It fences the log's old writer,
+  compares the log with the stored position and applies a missing confirmed
+  entry once, as after a restart. An entry that isn't in the log is final only
+  after that fence.
+
+Without a second connection the Hub stays paused. The caller never gets
+"perhaps written" as a refusal it may retry.
+
+Tests must show this with the connection cut at each step before anything else
+is built on it.
+
+**The database stands near the Hub**: on the same machine or in the same data
+centre. While the Hub waits for the database it does nothing else, so each
+round trip counts. The statements were counted on 2026-12-23, and
+[a test](../../tools/packages/hub-statement-counts.test.ts) fails when they
+grow. The added time is calculated for a round trip of 0.5 ms:
+
+| Call                                   | Statements | Added time |
+| -------------------------------------- | ---------: | ---------: |
+| Claim                                  |         63 |      32 ms |
+| First page, 1,000 open pull requests   |        197 |      0.1 s |
+| A later page of the same list          |          7 |       4 ms |
+
+**So PostgreSQL serves nobody until two limits hold:**
+
+- The first page with 1,000 open pull requests takes less than 1 s with the
+  database 0.5 ms away. The Hub reads two hundred items together, on
+  both engines. Item by item, the same page took 57,509 statements, or 29 s.
+  With its reads answered by PostgreSQL the page takes 0.5 to 0.6 s on a
+  machine that also runs other tests. When every core of the machine has more
+  work than it can do, both engines take two to four times as long.
+- No single request keeps the Hub waiting for the database longer than the
+  deadline, however many statements it sends.
+
+**Alternatives.**
+
+- **A second, asynchronous implementation.** Rejected: every later storage
+  change would be written twice, and the two could decide differently.
+- **All operations asynchronous on both engines.** Rejected: a change could
+  span an `await`, and SQLite would pay for a need it doesn't have.
+
+**Reverses if** a team needs its database in another region, or the measured
+waits of one Hub delay its hosts' lease renewals.
+
+### 2026-12-23 · A Jira site's service account carries the dispatcher's write credential (v1.19)
+
+Touches [The rules it keeps](#the-rules-it-keeps) and replaces the Jira
+queues entry of v1.6. When the hub serves a Jira Cloud site, the site's
+administrator provisions one [service account](../../GLOSSARY.md#service-account),
+an account that belongs to no person, with a role on the served projects
+only. It carries two credentials. The hub holds the one that reads, and reads
+the served projects with it. Only the dispatcher holds the one that reads and
+writes, and writes the tracker claim, status changes, comments and follow-ups
+with it. The hub still writes nothing on the tracker, and the tracker claim
+stays the dispatcher's fence. Jira has no conditional write, so the hub's
+lease decides who may claim, and the dispatcher proves its claim from the
+issue's history. A Jira project the hub serves must be served by nothing
+else; the hub cannot enforce that, so the operator confirms it at setup. Jira
+Cloud's webhooks can be verified, so the hub may take them once it does, with
+polling kept as the sweep; that needs no change to this record.
+[design/hub-jira.md](../../design/hub-jira.md) has how it works.
+
+### 2026-12-22 · Direct host install on one machine under proven isolation (v1.18)
+
+Touches [Trust on a shared machine](#trust-on-a-shared-machine).
+[ADR-0038](ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md)
+adds a narrow exception for a single-machine install: the hub may run directly
+under an OS account of its own without a container once an automated test
+proves that agents' programs cannot reach the hub's secrets or its connection
+to the dashboard while the hub is running, stopped, starting or restarting.
+Every installation without that proof, and every multi-machine installation,
+keeps the container rule, and a container image remains a required distribution
+for a later stage.
+
+### 2026-12-22 · Two steps: in your session, and with a hub (v1.17)
+
+States the rule of v1.11 that keeps the hub optional outside managed scope and
+requires it for automation as two steps, replacing the three ways to run work
+of [ADR-0033](ADR-0033-the-hosted-hub-replaces-code-in-place-on-a-program-branch.md#amendments).
+
+- **Jig in your session.** For work outside managed scope, a person starts
+  the skills without a hub.
+- **Jig with a hub.** The hub runs the work by itself, on one machine or many.
+
+Where the hub runs (on a person's machine or on a team's server) and how it
+hears of changes for each source (at once through webhooks, or by looking on
+a schedule, with scheduled reconciliation for missed events) are two separate
+settings of the second step, not levels. A private hub can take webhooks. The
+integration runtime of v1.11 polls an assigned source scope on a schedule; it
+is one way to poll a source, not the mark of a private hub or of a hub with
+no webhooks. The dispatcher stays a separate process, designed to run under
+its own system user because it holds a machine's accounts and credentials.
+The names users read for these parts are
+[ADR-0037](ADR-0037-users-read-jig-the-hub-and-machine.md)'s.
+
+### 2026-12-22 · The hub takes the answer to a hosted agent's question (v1.16)
+
+Touches the rules of v1.10 and v1.11 that keep people's decisions, and answering
+parked decisions, on the person's own path. One answer goes to the hub instead:
+the answer to a question that a hosted agent returned as the result of its
+attempt ([ADR-0036](ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md)).
+An answer to a decision that a drive parked, merging and `jig send` stay where
+they were. The hub still writes nothing to the forge or the tracker as the
+person.
+
 ### 2026-12-21 · The dashboard keeps its last list on the device (v1.15)
 
 Touches the [one feed for the whole dashboard](../../design/hub-application.md#one-feed-for-the-whole-dashboard)
@@ -498,6 +691,16 @@ shows it at once and asks the Hub only for what changed since.
   belongs to the browser profile: two people sharing one profile behind the
   same gateway would see each other's last list until hello, so they use
   _Forget this device_.
+
+**After the hub restarts** its change log is still there, but not its memory
+of which Inbox a cursor stands for. A page that asks for it
+(`X-Jig-Inbox-Replaced: 1`) then gets the changed rows and the whole Inbox,
+at most 200 items, marked `inboxReplaced: true`, and drops the Inbox it had.
+So an update of the hub alone costs no new snapshot, as long as the change
+log still covers the cursor (see below), and a question that was settled or
+withdrawn meanwhile does not stay on the device. An older page
+does not ask and reads a new snapshot, as before; an older hub or front
+ignores the header, and the page does the same.
 
 The Hub keeps changes for a cursor as long as its last 20,000 decisions and
 2,000 changed items reach. On a day of reading in repositories, 2,000 items
@@ -745,10 +948,12 @@ cutover. PostgreSQL for managed databases and larger teams is the first
 infrastructure priority afterward. The [database design](../../design/hub-data.md#database-design)
 covers both before implementation. Define one logical model and named,
 atomic changes through [`StoragePort`](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/storage.ts).
-Give each dialect its own [Drizzle](../../GLOSSARY.md#drizzle) schema,
-operations and migrations. Keep the portability gate and register each
-table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify the same safety rules
-and replay the same cases against each implementation, including
+Both engines run the same operations, and one place holds what PostgreSQL
+needs in other words, as
+[v1.20](#2026-12-23--postgresql-runs-the-same-storage-operations-v120)
+decided in place of separate implementations. Keep the portability gate and
+register each table under [ADR-0013](ADR-0013-records-not-a-daemon.md). Verify
+the same safety rules and replay the same cases on each engine, including
 [contention](../../design/hub-data.md#benchmark-profiles) in one work
 partition per instance. Serverless deployment remains optional and
 requires its own design. Verify each driver's transaction and recovery
@@ -1035,8 +1240,9 @@ design is
   `plugin/shared/records/registry-hub.ts` under ADR-0013's records-registry
   gate. [ADR-0028](ADR-0028-a-person-profile-stays-on-the-host.md) also stays
   intact: no `$JIG_HOME/person.yaml`, routine, time zone, quiet hours or
-  `priorities.local.yaml` is synced to the hub; the hub holds only viewer
-  authorization and host-ownership metadata.
+  `priorities.local.yaml` is synced to the hub. Besides viewer authorization
+  and host-ownership metadata, the hub holds the one individual priorities
+  record that its owner hands over with a command.
 
 ### 2026-12-14 · Reorder claims and owner leases ahead of the Cloudflare adapter (v1.9)
 

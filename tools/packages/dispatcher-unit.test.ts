@@ -52,6 +52,10 @@ import {
   unitProperties,
 } from "./dispatcher-host-fixture.ts";
 import { isAlive } from "./harness/session.ts";
+import {
+  fixtureUnitLimits,
+  startGuardedUnit,
+} from "./package-test-unit-owner.ts";
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "jig-unit-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -113,16 +117,25 @@ describe("the unit", () => {
       );
       const properties = unitProperties();
       expect(properties).toContain("KillMode=mixed");
-      const name = `jig-unit-test-${crypto.randomUUID()}`;
-      const started = run(
-        "systemd-run",
-        "--user",
-        "--quiet",
-        `--unit=${name}`,
-        ...properties.flatMap((property) => ["-p", property]),
-        program,
+      const name = `jig-unit-test-${crypto.randomUUID()}.service`;
+      using _owner = startGuardedUnit(
+        name,
+        { directory: scratch, program },
+        (dependencies) => {
+          const started = run(
+            "systemd-run",
+            "--user",
+            "--quiet",
+            "--collect",
+            `--unit=${name}`,
+            ...[...properties, ...dependencies, ...fixtureUnitLimits].flatMap(
+              (property) => ["-p", property],
+            ),
+            program,
+          );
+          expectSpawnExit(started, 0, "systemd-run");
+        },
       );
-      expectSpawnExit(started, 0, "systemd-run");
       const seen = (who: string) =>
         readFileSync(pids, "utf8")
           .split("\n")
@@ -144,6 +157,7 @@ describe("the unit", () => {
         await eventually("a new main process", () => seen("main")[1]);
       } finally {
         run("systemctl", "--user", "stop", name);
+        run("systemctl", "--user", "reset-failed", name);
       }
       expect([...seen("main"), ...seen("left")].filter(isAlive)).toEqual([]);
     },
@@ -437,9 +451,17 @@ describe("the host's slots", () => {
     const seat = seats.take("a");
     passed.add(first);
     // The Hub takes the running one off again, which leaves the two of "b".
-    expect(seats.capacity()).toEqual({ usableSlots: 3, limitedBy: "accounts" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 3,
+      stageSlots: { pickup: 3, repair: 2, followup: 2, review: 2 },
+      limitedBy: "accounts",
+    });
     seat?.agentEnded();
-    expect(seats.capacity()).toEqual({ usableSlots: 2, limitedBy: "accounts" });
+    expect(seats.capacity()).toEqual({
+      usableSlots: 2,
+      stageSlots: { pickup: 2, repair: 2, followup: 2, review: 2 },
+      limitedBy: "accounts",
+    });
   });
 });
 
@@ -472,6 +494,7 @@ describe("a runner that cannot work", () => {
       unitSignIn: { [CLAUDE_SIGN_IN]: "of-the-unit" },
       forEvery,
       clock,
+      elapsed: () => nowMs,
       log: () => undefined,
       changed: (skipped) => told.push(skipped),
     });
@@ -487,6 +510,9 @@ describe("a runner that cannot work", () => {
     utimesSync(auth, 1, 1);
     expect(runners.isUsable(codex)).toBe(false);
     nowMs = untilMs;
+    expect(runners.needsSkipCheck()).toBe(true);
+    runners.lookAgain();
+    expect(runners.needsSkipCheck()).toBe(false);
     expect(runners.isUsable(codex)).toBe(true);
     expect(told).toEqual([[{ runner: "codex", why: "limit", untilMs }], []]);
   });
@@ -642,6 +668,7 @@ describe("a runner that cannot work", () => {
     expect(restarted.accountBudgets()).toEqual([
       {
         name: "Team Gateway",
+        models: [gateway.model],
         provider: "openscale",
         shared: true,
         windows: [],

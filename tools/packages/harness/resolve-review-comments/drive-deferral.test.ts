@@ -12,7 +12,7 @@ const script = join(
 );
 const preload = join(import.meta.dir, "fixtures/drive-deferral-cli.ts");
 
-async function run(category: string, exit = 0) {
+async function run(category: string, exit = 0, driven = true) {
   const root = mkdtempSync(join(tmpdir(), "drive-deferral-"));
   try {
     const config = JSON.stringify({
@@ -54,7 +54,7 @@ async function run(category: string, exit = 0) {
           JIG_HOME: join(root, "home"),
           JIG_CONSUMER_ROOT: root,
           JIG_TEST_DEFERRAL_CAPTURE: capture,
-          DRIVE_PR_TARGET: "42",
+          ...(driven ? { DRIVE_PR_TARGET: "42" } : {}),
           ...commitPolicyBase(root, config),
         },
         stdin: Buffer.from("The finding itself"),
@@ -77,9 +77,25 @@ async function run(category: string, exit = 0) {
   }
 }
 
+test("the deferral command outside a drive files the finding and prints the tracker's result", async () => {
+  const { result, body, calls } = await run("correctness", 0, false);
+  expect(result).toEqual({
+    identifier: "#43",
+    url: "https://github.com/example/project/issues/43",
+    created: true,
+    alreadyPresent: false,
+  });
+  expect(body).toContain("The finding itself");
+  expect(body).toContain("Needs a separate refactor");
+  expect(body).toContain(`Deferred finding: ${PR_URL}#discussion_r1`);
+  expect(body).not.toContain("Filed by");
+  expect(calls).toEqual([]);
+});
+
 test("the attended drive's deferral command files directly with provenance", async () => {
   const { result, body, calls } = await run("correctness");
   expect(result).toMatchObject({ identifier: "#43", created: true });
+  expect(body).toContain("The finding itself");
   expect(body).toContain(
     "Filed by `/jig:drive-pr` from https://github.com/example/project/pull/42, without a person's confirmation: Needs a separate refactor",
   );
@@ -101,6 +117,94 @@ test("a malformed category is refused before the fallback writes", async () => {
   const { body, calls } = await run("broken --> marker", 1);
   expect(body).toBeNull();
   expect(calls).toEqual([]);
+});
+
+test("defer-batch refuses adding a label that exceeds a category max on an existing batch", async () => {
+  const root = mkdtempSync(join(tmpdir(), "drive-deferral-max-"));
+  try {
+    const config = JSON.stringify({
+      autonomy: { level: "attended" },
+      issue_tracker: { adapter: "github" },
+      review: {
+        repo_slug: "example/project",
+        taxonomy: { categories: ["correctness"] },
+      },
+    });
+    const taxonomy = [
+      "version: 1",
+      "types:",
+      "  - id: bug",
+      "statuses:",
+      "  - id: backlog",
+      "groups:",
+      "  - id: size",
+      "    labels:",
+      "      - id: small",
+      "categories:",
+      "  - id: program",
+      '    prefix: "program:"',
+      "    max: 1",
+      "    labels:",
+      "      - id: alpha",
+      "      - id: beta",
+      "flags:",
+      "  - id: pr-followup",
+      "    fires: deferred review finding",
+      "    scope: shipping-item",
+      "    apply_when: a review finding is deferred",
+      "",
+    ].join("\n");
+    mkdirSync(join(root, ".config"));
+    mkdirSync(join(root, "home"));
+    writeFileSync(join(root, ".config/jig.yaml"), config);
+    writeFileSync(join(root, "label-taxonomy.yaml"), taxonomy);
+    const capture = join(root, "capture.md");
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--preload",
+        preload,
+        script,
+        "42",
+        "bug",
+        "--thread-url",
+        `${PR_URL}#discussion_r2`,
+        "--reason",
+        "Needs a separate refactor",
+        "--severity",
+        "high",
+        "--category",
+        "correctness",
+        "--originating",
+        "none",
+        "--labels",
+        "program:beta",
+      ],
+      {
+        cwd: root,
+        env: {
+          PATH: process.env.PATH ?? "",
+          SYSTEMROOT: process.env.SYSTEMROOT ?? "",
+          JIG_HOME: join(root, "home"),
+          JIG_CONSUMER_ROOT: root,
+          JIG_TEST_DEFERRAL_CAPTURE: capture,
+          JIG_TEST_DEFERRAL_EXISTING_LABELS: "pr-followup,program:alpha",
+          ...commitPolicyBase(root, config),
+        },
+        stdin: Buffer.from("The finding itself"),
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    await expectSpawnExited(child, 1);
+    const stderr = await new Response(child.stderr).text();
+    expect(stderr).toContain(
+      "Batch labels contradict the taxonomy: 2 labels of category 'program', more than its max 1",
+    );
+    expect(await Bun.file(capture).exists()).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });
 
 test("the drive records, replies and resolves in order after filing without confirmation", async () => {

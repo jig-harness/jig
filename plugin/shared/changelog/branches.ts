@@ -34,6 +34,25 @@ function eventBase(env: Env): string | null {
   return (isMapping(base) ? text(base.ref) : null) ?? text(env.GITHUB_BASE_REF);
 }
 
+/**
+ * The author a squash merge of the change gives its one commit: `explicit`
+ * (`--pr-author`), else the author of the pull request that started the CI
+ * job. Null when neither names one, or when the event says the repository
+ * does not allow squash merging, so the branch's own commits are merged.
+ */
+export function squashAuthor(
+  explicit: string | null,
+  env: Env = process.env,
+): string | null {
+  const pullRequest = event(env)?.pull_request;
+  if (!isMapping(pullRequest)) return explicit;
+  const { base, user } = pullRequest;
+  const repository = isMapping(base) ? base.repo : undefined;
+  if (isMapping(repository) && repository.allow_squash_merge === false)
+    return null;
+  return explicit ?? (isMapping(user) ? text(user.login) : null);
+}
+
 /** The repository's default branch as the event that started the job names it. */
 function eventDefault(env: Env): string | null {
   const repository = event(env)?.repository;

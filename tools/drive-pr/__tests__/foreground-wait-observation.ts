@@ -15,8 +15,12 @@ export async function awaitObserved(
   timeoutMs = 20_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (!(await observed()) && Date.now() < deadline) await sleepMs(20);
-  expect(await observed(), description).toBe(true);
+  let seen = await observed();
+  while (!seen && Date.now() < deadline) {
+    await sleepMs(20);
+    seen = await observed();
+  }
+  expect(seen, description).toBe(true);
 }
 
 export async function capturedCommand(marker: string, pids: number[]) {
@@ -60,6 +64,45 @@ export async function capturedRunner(
   for (const pid of pids)
     expect(targets?.some((target) => target.pid === pid)).toBe(true);
   return targets ?? [];
+}
+
+export function windowsOutageCommand(marker: string): string {
+  return `
+    const fs = require("node:fs");
+    const pidFile = ${JSON.stringify(marker)};
+    fs.writeFileSync(pidFile + ".tmp", String(process.pid));
+    fs.renameSync(pidFile + ".tmp", pidFile);
+    setInterval(() => {}, 1000);
+    setTimeout(() => process.exit(0), 30000);
+  `;
+}
+
+/** A Windows table that binds the runner, then fails until a snapshot is supplied. */
+export function installWindowsOutageFixture(cwd: string) {
+  const shim = join(cwd, "shim");
+  mkdirSync(shim);
+  const snapshotFile = join(cwd, "native-snapshot.json");
+  const runnerFile = join(cwd, "runner-own.pid");
+  const marker = join(cwd, "owned.pid");
+  const deadlineGate = join(cwd, "start-deadline");
+  writeFakeProgram(
+    join(shim, "powershell.exe"),
+    `#!/usr/bin/env bun
+const fs = require("node:fs");
+if (!fs.existsSync(${JSON.stringify(marker)})) {
+  const pid = Number(fs.readFileSync(${JSON.stringify(runnerFile)}, "utf8"));
+  process.stdout.write(JSON.stringify([{
+    ProcessId: pid, ParentProcessId: 0,
+    CreationDate: "2026-10-19T00:00:00.0000000Z", CommandLine: "runner",
+  }]));
+} else {
+  const snapshot = ${JSON.stringify(snapshotFile)};
+  if (!fs.existsSync(snapshot)) process.exit(1);
+  process.stdout.write(fs.readFileSync(snapshot));
+}
+`,
+  );
+  return { shim, snapshotFile, runnerFile, marker, deadlineGate };
 }
 
 /** Process-enumerator fixture with observable failure and recovery boundaries. */

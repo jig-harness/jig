@@ -16,10 +16,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { unshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
 import {
-  LAUNCH_PROOF,
   provenTargets,
   writtenProof,
 } from "../../../packages/harness/src/local/admission.ts";
+import { LAUNCH_PROOF } from "../../../packages/harness/src/local/launch-proof.ts";
 import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { unmanagedGuard } from "../../../packages/harness/src/local/publication.ts";
 import { git } from "../../plugin/artifact.ts";
@@ -110,7 +110,7 @@ function install(extra: Record<string, string> = {}): void {
         }),
         admission: () => ({
           ok: true,
-          value: { github: estate.github(), registries: [] },
+          value: { github: estate.github(), stated: estate.stated() },
         }),
       },
       (line) => said.push(line),
@@ -547,6 +547,14 @@ describe("what cannot be told is refused", () => {
 });
 
 describe("a run that jig run started", () => {
+  beforeEach(() => {
+    seed(
+      registry,
+      [{ ...trees[1], "repos/1002.json": recordText(UNMANAGED) }],
+      head(),
+    );
+  });
+
   const launched = async (pull?: number): Promise<string> => {
     const proof = await provenTargets(
       [
@@ -557,7 +565,10 @@ describe("a run that jig run started", () => {
           ...(pull === undefined ? {} : { pull }),
         },
       ],
-      () => ({ ok: true, value: { github: estate.github(), registries: [] } }),
+      () => ({
+        ok: true,
+        value: { github: estate.github(), stated: estate.stated() },
+      }),
     );
     if (!proof.ok) throw new Error(proof.reason);
     return writtenProof(proof.value);
@@ -578,16 +589,6 @@ describe("a run that jig run started", () => {
   test("each child of a local run refuses a destination absent from the launch proof", async () => {
     const initialProof = await launched();
     estate.repository("archive", 1002);
-    seed(
-      registry,
-      [
-        {
-          ...trees[1],
-          "repos/1002.json": recordText(UNMANAGED),
-        },
-      ],
-      head(),
-    );
     for (let invocation = 0; invocation < 2; invocation++) {
       install({ [LAUNCH_PROOF]: initialProof });
       expect(

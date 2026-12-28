@@ -310,4 +310,18 @@ describe("accountCosts (AC-2)", () => {
       costs.unnecessaryChanges.costs.respondingAgentSpendUsd.measuredTotal,
     ).toBeCloseTo(0.95, 6);
   });
+
+  test("keeps an unflagged revert of a confirmed valid finding out of unnecessaryChanges", () => {
+    const ds = costDataset(60_000);
+    const revert = ds.changes[0]?.events.find((e) => e.id === "e-unnec-revert");
+    if (revert === undefined) throw new Error("missing revert event");
+    revert.unnecessaryChange = false;
+    revert.findingIds = ["f-real"];
+    const costs = accountCosts(traceDataset(ds).changes);
+    expect(costs.unnecessaryChanges.eventCount).toBe(0);
+    expect(
+      costs.unnecessaryChanges.costs.respondingAgentSpendUsd.measuredTotal,
+    ).toBe(0);
+    expect(costs.unnecessaryChanges.sharedBoundary.eventCount).toBe(1);
+  });
 });

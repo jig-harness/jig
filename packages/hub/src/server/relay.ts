@@ -6,6 +6,25 @@ import type { ReplyFrame } from "./reply.ts";
 import type { HubListener, HubOptions } from "./types.ts";
 import { readHeaders, readTarget } from "./wire.ts";
 
+/** Response header on `viewer.hello` naming the dashboard build or `"off"`. */
+export const RELAY_BUILD_HEADER = "X-Jig-Dashboard-Build";
+
+/** The dashboard build this Hub serves (`jig-relay-<24hex>`), or `"off"` when
+ * the Hub serves no service worker (disabled or pre-PWA bundle). */
+export function servedRelayBuild(
+  relay: HubOptions["relay"],
+  serviceWorker: boolean,
+): string | undefined {
+  if (!relay) return undefined;
+  if (!serviceWorker) return "off";
+  const sw = relay.get("/sw.js");
+  if (!sw) return "off";
+  const text = Buffer.from(sw.buffer, sw.byteOffset, sw.byteLength).toString(
+    "utf8",
+  );
+  return /\bjig-relay-[a-f0-9]{24}\b/.exec(text)?.[0] ?? "off";
+}
+
 interface AssetSpec {
   readonly type: string;
   readonly cacheControl: string;
@@ -43,11 +62,15 @@ const workerSpec: AssetSpec = {
 const KILL_SWITCH_WORKER = Buffer.from(
   [
     'self.addEventListener("install", () => { self.skipWaiting(); });',
+    'self.addEventListener("message", (event) => {',
+    '  if (event.data && event.data.type === "JIG_SW_SKIP_WAITING") event.waitUntil(self.skipWaiting());',
+    "});",
     'self.addEventListener("activate", (event) => {',
     "  event.waitUntil(",
     "    self.caches.keys()",
     '      .then((names) => Promise.all(names.filter((name) => name.startsWith("jig-relay-")).map((name) => self.caches.delete(name))))',
     "      .catch(() => undefined)",
+    "      .then(() => self.clients.claim())",
     "      .then(() => self.registration.unregister())",
     "  );",
     "});",
@@ -96,7 +119,14 @@ function frame(
 }
 
 async function readiness(context: DispatchContext, peer: string | undefined) {
-  if (peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1")
+  // Normalize IPv4-mapped IPv6 loopback peers; a Unix feed socket has no peer
+  // address and only the Hub's account can enter its private directory.
+  const normalized = peer?.replace(/^::ffff:(?=\d+\.)/i, "");
+  if (
+    normalized !== undefined &&
+    normalized !== "127.0.0.1" &&
+    normalized !== "::1"
+  )
     return;
   // A hub another start has fenced refuses every decision: not ready.
   const ready =
@@ -121,6 +151,7 @@ function assetReply(
   context: DispatchContext,
   relay: NonNullable<HubOptions["relay"]>,
   asset: string,
+  shell: boolean,
 ): ReplyFrame | undefined {
   if (asset === "/sw.js" && !context.serviceWorker) {
     return frame(200, workerSpec, KILL_SWITCH_WORKER, {
@@ -132,7 +163,13 @@ function assetReply(
   return spec && data
     ? frame(
         200,
-        spec,
+        shell && asset !== "/sw.js"
+          ? {
+              ...spec,
+              cacheControl: "private, no-cache",
+              extraHeaders: { "X-Jig-Cacheable": "static" },
+            }
+          : spec,
         Buffer.from(data.buffer, data.byteOffset, data.byteLength),
       )
     : undefined;
@@ -143,16 +180,19 @@ function viewerAsset(
   listener: HubListener,
   relay: NonNullable<HubOptions["relay"]>,
   { authority, path }: ReturnType<typeof readTarget>,
+  shell: boolean,
 ) {
-  const viewer = context.authMode === "front" ? "feed" : "auth";
+  // In `both`, a front's viewers open the page on `feed` and people with a
+  // session on `auth`.
+  const without = listener === "feed" ? "hub" : "front";
   if (
-    listener !== viewer ||
+    context.authMode === without ||
     !context.accepting() ||
     !context.dashboardOrigin ||
     authority.toLowerCase() !== new URL(context.dashboardOrigin).host
   )
     return;
-  return assetReply(context, relay, path === "/" ? "/relay.html" : path);
+  return assetReply(context, relay, path === "/" ? "/relay.html" : path, shell);
 }
 
 /** Only installed browser files and a local probe bypass protocol dispatch. */
@@ -174,7 +214,13 @@ export async function relayFrame(
       return;
     if (listener === "feed" && target.path === "/ready" && !target.query)
       return await readiness(context, request.socket.remoteAddress);
-    return viewerAsset(context, listener, relay, target);
+    return viewerAsset(
+      context,
+      listener,
+      relay,
+      target,
+      headers.get("x-jig-relay-shell") === "1",
+    );
   } catch (error) {
     // Let normal dispatch frame the protocol refusal.
     if (!(error instanceof RequestRefusal)) throw error;

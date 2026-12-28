@@ -109,8 +109,9 @@ The [drive end states and exit codes](../../../protocol/drive-exits.md)
 chapter defines the complete contract. The operational table below is a
 held restatement: the chapter's gate checks its pairings against the code
 because the step uses them to decide how to continue.
-`PASS_DEADLINE`, `QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED` are the
-exception: named exits `drive.ts` returns directly, never through this report — a
+`PASS_DEADLINE`, `QUOTA_PARKED`, `MAILBOX_STOPPED`, `MAILBOX_PAUSE_TIMEOUT`,
+`PUSH_HOLD_TIMEOUT`, `TAKEN_OVER`, `CI_REPAIR_SPENT` and `CI_INFRA_PERSISTED`
+are the exception: named exits `drive.ts` returns directly, never through this report — a
 consumer polling `--json` for one of these states will never see it there.
 
 | State | Exit | Meaning |
@@ -126,6 +127,7 @@ consumer polling `--json` for one of these states will never see it there.
 | `QUOTA_PARKED` | 16 | The pass hit a subscription usage wall beyond the sleep bound or a provider account refusal. The dispatcher holds a spent-credit account and can re-arm on another eligible account. `drive.ts` only, and **not a failure of the drive loop** — but the pass may have modified or committed locally before hitting the wall, so read what the stop lists the pass left (the uncommitted paths and the unpushed commits, or that there are none) before re-arming. A *short* window never reaches this state — the drive sleeps through that one and resumes. The exit names the account the wall belongs to and prints the re-arm command: a pass that bills **another** account may pick the drive up now, the same account only after the reset ([§ Picking up a stopped drive](running.md#picking-up-a-stopped-drive)) |
 | `MAILBOX_STOPPED` | 18 | A mailbox `stop` for this driver (one naming its generation, or one naming none) ended `drive.ts` at a round boundary, after any running pass completed; the outbox carries its `ack`. A stop naming no generation stops every later driver too: resume it before re-arming |
 | `MAILBOX_PAUSE_TIMEOUT` | 19 | A mailbox `pause` remained active past `$DRIVE_PR_PAUSE_MAX_SEC` (default 30m). Resume the pause directive and re-arm |
+| `PUSH_HOLD_TIMEOUT` | 27 | A mailbox `hold-push` remained active past the wait the driver gives it after a pass's push was refused (`$DRIVE_PR_PAUSE_MAX_SEC`, default 30m). Resume the hold-push directive and re-arm |
 | `CI_REPAIR_SPENT` | 21 | The diagnosing CI-repair session could not complete the repair on the failing head. Once the CI-repair passes per head and failing check (`drive.ci_repair_rounds`; `DRIVE_PR_CI_REPAIR_ROUNDS` for one run) are spent, the drive starts one `ci-diagnose` session on that head; this is the stop when that session pushes no repair. The handoff carries its diagnosis and the tracker issue it names, when it recorded them. A re-arm on the same head stops here again at once, unless an answer has removed the park its diagnosis named; a new head starts with a fresh budget. Under `jig dispatch` a stop with a diagnosis on the current head is a person's, and one without is re-driven once per head commit. With repair disabled (`0`), or a verdict that names no failing check, the stop stays `1` |
 | `CI_INFRA_PERSISTED` | 23 | The review converged, and every failing check on the head failed on the infrastructure (a lost runner, or a setup step's network failure, with no code diagnostic) through the drive's re-runs and head moves (`DRIVE_PR_CI_INFRA_RERUNS` per head and `DRIVE_PR_CI_INFRA_HEAD_MOVES` per drive, default 2 each). No CI-repair pass was spent and nothing in the code needs repair. Under `jig dispatch` the dispatcher re-drives it after a backoff that doubles with each consecutive such stop, and tells a person once the stops outlast its re-drives |
 | `FORGE_RATE_LIMITED` | 24 | A read of the drive met the forge's spent rate limit for its credential: the report names the reset (`rateLimit.until`), and nothing more is sent before it. Never `INDETERMINATE`. `drive.ts` waits for a reset within `DRIVE_PR_RATE_LIMIT_WAIT` seconds (default 30 minutes) and goes on, during attach, between rounds and during the converged CI watch; past that it stops with this exit, the reset recorded on its stop, and under `jig dispatch` the dispatcher re-drives it after the reset, on any account, without a person |
@@ -246,6 +248,19 @@ name none or several, prints `missing-required-run` and exits `8`, which
 pushed change `.github/workflows/`, it prints `workflow-change` instead and
 the push goes ahead unheld, so the change can start the check. A head
 nothing has run on yet keeps the wait.
+A required check whose runs on the head that count (every run before the
+hold is first added, the runs after the release before it is re-added) are
+all completed skips, with nothing newer queued or running, never completes
+either: no event starts a real run there. `ensure` then reads the head's
+commit statuses, its workflow runs and its check runs again. It keeps the wait
+(exit `4`) while a workflow run on the head is still to finish, when one of
+those reads fails, or when they newly show a failed required check, whose
+repair the next `ensure` lets through unheld. Otherwise, when the commits
+about to be pushed change `.github/workflows/`, it prints `workflow-change`
+and the push goes ahead unheld; else it parks `skipped-required-run`, naming
+each such check, its newest skipped run and the event behind it, and giving
+M13's mirror run and the command that fetches and runs the
+workflow-convention lint, prints `skipped-required-run` and exits `8`.
 The hold label is a CI cost setting, not a signal to the drive. A live label
 this drive holds no record of (one an earlier run lost track of, a drive that
 died left, or anyone else added) is adopted: `ensure` records its newest
@@ -268,6 +283,61 @@ starts are no earlier than that server-side unlabeled-event timestamp and whose
 run ids exceed the pre-unlabel watermark. It then requires the overall
 non-reviewer CI verdict to be green before it writes the PR-global
 `verifiedSha` or certifies convergence.
+
+**When a drive stops or parks before convergence**, one rule governs every
+active hold while the driver still owns the pull request:
+
+- **Released on stop** through `ci-hold.ts`'s guarded `release` against the live
+  pull request head and its recorded transition (when the label is already
+  absent, an ordinary `held` record invokes nothing and an interrupted
+  `releasing` record is reconciled without removing a replacement label):
+  parks ([`HITL_PARKED`](../../../protocol/drive-exits.md),
+  [`QUOTA_PARKED`](../../../protocol/drive-exits.md)), error stops
+  ([`INDETERMINATE`](../../../protocol/drive-exits.md),
+  [`UNSUPPORTED_CLI`](../../../protocol/drive-exits.md), uncaught driver errors
+  and thrown refusals), and person-facing stops
+  ([`MAX_ROUNDS`](../../../protocol/drive-exits.md),
+  [`REVIEWER_FAILED`](../../../protocol/drive-exits.md),
+  [`STALLED`](../../../protocol/drive-exits.md),
+  [`PASS_DEADLINE`](../../../protocol/drive-exits.md) when locks are not
+  retained, [`MAILBOX_STOPPED`](../../../protocol/drive-exits.md),
+  [`MAILBOX_PAUSE_TIMEOUT`](../../../protocol/drive-exits.md),
+  [`PUSH_HOLD_TIMEOUT`](../../../protocol/drive-exits.md),
+  [`REVIEW_SKIPPED`](../../../protocol/drive-exits.md),
+  [`CI_REPAIR_SPENT`](../../../protocol/drive-exits.md), and
+  [`CI_INFRA_PERSISTED`](../../../protocol/drive-exits.md)). If the live head
+  cannot be read or the guarded release is not confirmed, the stop falls back
+  to the kept-hold record below without changing the drive's exit code.
+- **Kept with a reason** in the drive's stop record, beside the head and label
+  transition its release must name. The handoff file and `drive-status.ts`
+  (`ciHoldKept` in `--json`, and standard error in plain mode) show the reason
+  and the guarded release command built from that record; so does the drive
+  ledger, unless the command holds text a comment would alter or redact, when
+  it points to those two instead. `drives --doctor` shows the reason but never
+  takes its recovery command from the record: it recommends a release only
+  when its own evidence establishes one. A hold is kept when locks are retained
+  over an unwitnessed pass (the stop record is then written although the ledger
+  stays running), on signal shutdown, on a person's `--stop` (which records it
+  as it publishes the stop), when settling the hold fails unexpectedly, when
+  the forge rate limit is spent
+  ([`FORGE_RATE_LIMITED`](../../../protocol/drive-exits.md) or a fenced forge
+  limit), when the check-runs listing could not be read whole
+  ([`CHECK_RUNS_UNREADABLE`](../../../protocol/drive-exits.md)), when the pull
+  request conflicts with its base
+  ([`PR_CONFLICTING`](../../../protocol/drive-exits.md)), on short-horizon
+  automatic re-arm stops ([`NOT_SETTLED`](../../../protocol/drive-exits.md),
+  [`WORKTREE_UNCLEAN`](../../../protocol/drive-exits.md),
+  [`PASS_PERMISSION_REQUIRED`](../../../protocol/drive-exits.md)), when the
+  hold is an interrupted acquisition (`acquiring`) or an adopted hold
+  (`adopted: true`), or when the stop already failed a CI-hold release.
+- **Left untouched** (no label mutation and no kept-hold record): dry runs,
+  closed or merged pull requests
+  ([`PR_NOT_OPEN`](../../../protocol/drive-exits.md)), convergence
+  ([`CONVERGED`](../../../protocol/drive-exits.md)), and ownership-loss or
+  lock-refusal stops ([`TAKEN_OVER`](../../../protocol/drive-exits.md),
+  [`SINGLE_INSTANCE_LOCK`](../../../protocol/drive-exits.md),
+  [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../../protocol/drive-exits.md), or a
+  compromised or displaced driver).
 
 **A red verdict there is a repair round, not a stop**. Up to
 `drive.ci_repair_rounds` times per head and failing check (default 2;
@@ -294,6 +364,15 @@ stops with [`INDETERMINATE`](../../../protocol/drive-exits.md) if no completed r
 A `ci-repair` pass that stood down because review work appeared (§ 0) is
 not charged when the driver's own read of the unchanged head finds that work
 too (`ROUND_READY`): the next round is the review round.
+A `ci-repair` pass that ends with a non-zero exit, a deadline kill included,
+is charged, and the driver then reads the pull request. When it is no longer
+open, the drive stops with [`PR_NOT_OPEN`](../../../protocol/drive-exits.md).
+When the pass moved its head, the driver gates the new head as after an exit
+`0`. When the head did not move, or cannot be read, the drive stops with
+[`INDETERMINATE`](../../../protocol/drive-exits.md) for `/jig:fix-ci` by hand;
+once the budget is spent on that head, the diagnosing session below runs
+instead. A pass whose termination or cleanup could not be confirmed always stops
+the drive with `INDETERMINATE`, without that read.
 Once each failing check's repair budget is spent, the drive starts one
 `ci-diagnose` session on that head (§ 0); it stops with
 [`CI_REPAIR_SPENT`](../../../protocol/drive-exits.md) when that session could not complete the repair; the handoff
@@ -349,13 +428,26 @@ head or tree stops its direct push and needs a validated review round.
 nothing about the code, so the verdict reads `cancelled: …`. That covers only a
 check concluded `cancelled`; another failed job in the same cancelled run
 still counts as failing. Once a run of the same workflow on this head, started no
-earlier, has completed with a result, the cancelled run's checks no longer
-count, under whatever name they carry, except that an unsuccessful check stays
-when the replacing runs report its name only as skipped, or report it only
-under its matrix's expanded names (`tests (1/2)` for `tests`) and any of them
-has no result. The event that started
-either run does not matter. A failure beside a cancelled check is still a failure, and
-reads `failing: …`. When every failing check is a job of a run that concluded
+earlier, has completed with a result (for a re-run, from its latest attempt, or
+carried from an earlier attempt by a job that started no earlier than the
+cancelled run), the cancelled run's checks no longer count, under whatever name
+they carry, except that a failed check stays when the replacing runs report its
+name only as skipped, and a cancelled job stays when the replacing runs report
+its name only as skipped without any of them completing successfully, or report
+a plain name only under prefix-extending names (`tests (1/2)` for `tests`) and
+any of them has no result. A successful replacing run's skip of an ordinary
+cancelled job replaces it by exact name or by matching expanded legs of an
+unexpanded matrix template, because that run left the job out by design; a
+replacing run that failed, was cancelled or never started does not, nor does a
+retained skip from an earlier attempt of a partial re-run. Every known matrix
+leg needs a report, including legs that share a name in the cancelled run. A
+skip leaves a timed-out job or a cancellation that occurred after a standing
+recovery request in the verdict. Recovery waits to check timeout annotations
+while the workflow is running. If the annotations listing is incomplete or the
+recovery record is unreadable, the skip leaves the cancellation in the verdict.
+The event that started either run does not matter. A failure beside a cancelled
+check is still a failure, and reads `failing: …`.
+When every failing check is a job of a run that concluded
 `cancelled` (an always-run aggregator fails when a job it needs was cancelled),
 no commit status fails beside them and a cancelled job in them is unreplaced,
 the drive recovers that run as it
@@ -411,8 +503,9 @@ that cancels itself blocking the merge.
 runner stops a job that runs past its `timeout-minutes` and the forge
 reports it `cancelled`, with an annotation on its check run saying it
 "exceeded the maximum execution time". Before recovering a cancelled job
-whose check run carries annotations, the drive reads them (one request per
-page, once per driver process) and classes such a job as a
+whose check run has a positive or unknown annotation count, the drive reads
+its annotations (one request per page, once per driver process) and classes
+a job with that annotation as a
 [timed-out job](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): its run is never re-run, counted
 against the head's re-run or parked `cancelled-ci`, since a re-run stops at
 the same limit, and the other cancelled jobs of that run (a matrix's
@@ -454,6 +547,12 @@ When the exact head has zero workflow runs and a required check is still
 missing a grace after this drive began waiting on it, whatever the aggregate
 verdict reads, the drive parks `missing-required-run` with a fresh-push
 recovery command. It stops with [`HITL_PARKED`](../../../protocol/drive-exits.md).
+After the hold's release, a required check whose runs since the release are
+all completed skips parks `skipped-required-run` the same way, once every
+workflow run on the head finished. A failed post-release required check run
+or a failed required commit status keeps the existing repair path. The
+existing witness deadline still bounds the wait while a workflow runs or a
+read fails.
 A required check whose fresh run completed `skipped` is *passing* to the
 aggregate verdict and *no witness at all* to the exact-head check, and nothing
 later turns a skipped run into a successful one. The drive reports [`NOT_SETTLED`](../../../protocol/drive-exits.md) there

@@ -17,7 +17,7 @@ import {
 import { privateFiles, proveMergeIsolation } from "./merge-proof.ts";
 import type { ReportingMerge, SendingMerge } from "./merge-settings.ts";
 import { ownerOf, SettingsProblem } from "./owner-files.ts";
-import { type PublisherSettings, readToken } from "./settings.ts";
+import { type PublisherSettings, readToken, tokenUse } from "./settings.ts";
 
 type Ask = (
   payload: PublisherMergeRequest["payload"],
@@ -330,6 +330,7 @@ export function publisherMergeCycle(
           throw new SettingsProblem(`No merge token can be used for ${repo}`);
         return token;
       },
+      issueToken: (repo) => tokenUse.for(settings, repo)(),
     });
     await sendMergeTick(
       forge,

@@ -1,6 +1,16 @@
 import { expect, test } from "bun:test";
-import type { PullCheck, PullReadinessFacts } from "../core/pull-readiness.ts";
-import { nextRound, repairedItself, type RoundFacts } from "./round.ts";
+import type {
+  BaseCheck,
+  PullCheck,
+  PullReadinessFacts,
+} from "../core/pull-readiness.ts";
+import {
+  nextRound,
+  REPAIR_READ_BOUND_MS,
+  repairedItself,
+  repairPlace,
+  type RoundFacts,
+} from "./round.ts";
 
 const head = "a".repeat(40);
 const other = "b".repeat(40);
@@ -17,6 +27,21 @@ const check = (
   status,
   startedAtMs: 1,
   reviewSkipped: false,
+  ...more,
+});
+const baseGates = [{ provider: "github-actions", name: "gates" }];
+const gatesRun = [
+  { id: "12", name: "gates", app: "github-actions", startedAtMs: 1 },
+] as const;
+const baseRun = (
+  status: BaseCheck["status"],
+  more: Partial<BaseCheck> = {},
+): BaseCheck => ({
+  kind: "CheckRun",
+  name: "gates",
+  app: "github-actions",
+  status,
+  startedAtMs: 1,
   ...more,
 });
 const reviewer = (status: PullCheck["status"]) =>
@@ -92,6 +117,33 @@ const rounds = (
   }));
 const conflicting = readiness([], { mergeable: "CONFLICTING", points });
 
+test("a review response can carry failed checks without reading base history", () => {
+  let baseReads = 0;
+  const facts: RoundFacts = {
+    ...open,
+    readiness: readiness([check("failed")], { points }),
+    get baseFailedChecks() {
+      baseReads += 1;
+      return baseGates;
+    },
+  };
+  expect(nextRound(facts)).toMatchObject({
+    kind: "round",
+    round: { task: "review.respond", checks: gatesRun },
+  });
+  expect(baseReads).toBe(0);
+});
+
+test("a repair at its limit still waits when all its checks fail on the base", () => {
+  expect(
+    nextRound({
+      ...open,
+      baseFailedChecks: baseGates,
+      rounds: rounds([head], [head], [head], [head], [head]),
+    }),
+  ).toEqual({ kind: "wait", reason: "base-red" });
+});
+
 const cases: [string, Partial<RoundFacts>, object][] = [
   [
     "a red required check asks for a repair",
@@ -99,8 +151,159 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     { kind: "round", round: { task: "ci.repair", points: [], headSha: head } },
   ],
   [
+    "a check red on the base branch waits instead",
+    { baseFailedChecks: baseGates },
+    { kind: "wait", reason: "base-red" },
+  ],
+  [
+    "a check of the same name from another provider on the base does not",
+    { baseFailedChecks: [{ provider: "custom", name: "gates" }] },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ name: "gates" }] },
+    },
+  ],
+  [
+    "a green base run afterwards asks for a round",
+    { baseFailedChecks: [] },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a green run read on the base outweighs an earlier observation",
+    {
+      readiness: readiness([check("failed")], {
+        baseChecks: [baseRun("failed"), baseRun("passed", { startedAtMs: 2 })],
+      }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "an incomplete base read cannot revive an earlier base failure",
+    {
+      readiness: readiness([check("failed")], { baseChecks: null }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a base run still going leaves the newest completed one to decide",
+    {
+      readiness: readiness([check("failed")], {
+        baseChecks: [baseRun("pending", { startedAtMs: 2 })],
+      }),
+      baseFailedChecks: baseGates,
+    },
+    { kind: "wait", reason: "base-red" },
+  ],
+  [
+    "an observation that names no app does not stand for a custom app's check",
+    {
+      readiness: readiness([check("failed", { app: "sample-app" })], {
+        baseChecks: [
+          baseRun("failed", { app: "other-app" }),
+          baseRun("pending", { app: "sample-app" }),
+        ],
+      }),
+      baseFailedChecks: [{ provider: "custom", name: "gates" }],
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: head } },
+  ],
+  [
+    "a failed check the pull request can have caused still asks for a round",
+    {
+      readiness: readiness([
+        check("failed"),
+        check("failed", { id: "14", name: "other" }),
+      ]),
+      baseFailedChecks: baseGates,
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ name: "other" }] },
+    },
+  ],
+  [
+    "a check an earlier round declared outside the change waits for a new head",
+    {
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: gatesRun,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    { kind: "wait", reason: "unrelated-check" },
+  ],
+  [
+    "a retry of a check declared outside the change that fails again asks for a round",
+    {
+      readiness: readiness([check("failed", { id: "15" })]),
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: gatesRun,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ id: "15", name: "gates" }] },
+    },
+  ],
+  [
+    "a declaration on another head does not answer this head",
+    {
+      pull: { ...open.pull, headSha: other },
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: gatesRun,
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    { kind: "round", round: { task: "ci.repair", headSha: other } },
+  ],
+  [
+    "one declaration cannot answer two same-named checks from different apps",
+    {
+      readiness: readiness([
+        check("failed"),
+        check("failed", { id: "14", app: "sample-app" }),
+      ]),
+      rounds: [
+        {
+          task: "ci.repair",
+          headSha: head,
+          baseSha: other,
+          checks: [
+            ...gatesRun,
+            { ...gatesRun[0], id: "14", app: "sample-app" },
+          ],
+          unrelatedChecks: ["gates"],
+        },
+      ],
+    },
+    {
+      kind: "round",
+      round: { task: "ci.repair", checks: [{ id: "12" }, { id: "14" }] },
+    },
+  ],
+  [
     "one round answers the review and the red check",
-    { readiness: readiness([check("failed")], { points }) },
+    {
+      readiness: readiness([check("failed")], { points }),
+      baseFailedChecks: baseGates,
+    },
     {
       kind: "round",
       round: { task: "review.respond", points, checks: [{ name: "gates" }] },
@@ -219,9 +422,9 @@ const cases: [string, Partial<RoundFacts>, object][] = [
     },
   ],
   [
-    "a conflict that the forge has not confirmed asks for nothing",
+    "a comparison the forge has not confirmed waits for evidence",
     { readiness: readiness([check("passed")], { mergeable: "UNKNOWN" }) },
-    { kind: "none" },
+    { kind: "wait", reason: "evidence" },
   ],
   [
     "a conflict waits for the policy that names the labels of a hold",
@@ -322,4 +525,21 @@ test("a conflict is over once the forge can merge the same commits", () => {
     false,
   );
   expect(repairedItself(round, readiness([]))).toBe(true);
+});
+
+test("a required check that never started holds a repair place only as a bounded wait", () => {
+  const facts = { ...open, readiness: readiness([], { points }) };
+  const decision = nextRound(facts);
+  expect(decision).toEqual({ kind: "wait", reason: "checks" });
+  const now = 10 * REPAIR_READ_BOUND_MS;
+  expect(repairPlace(facts, decision, 0, now, true)).toBeUndefined();
+  expect(repairPlace(facts, decision, now - 1, now, false)).toBeUndefined();
+  expect(repairPlace(facts, decision, now - 1, now, true)).toBe("read");
+  const running = {
+    ...open,
+    readiness: readiness([check("pending")], { points }),
+  };
+  expect(repairPlace(running, nextRound(running), 0, now, false)).toBe(
+    "checks",
+  );
 });

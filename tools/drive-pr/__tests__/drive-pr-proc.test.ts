@@ -1318,9 +1318,10 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
   }
 
   it("covers the durable-read retry, transition calls and escalation grace", () => {
-    // The dispatch path can take eight calls: the ready-marked read and its
+    // The dispatch path can take ten calls: the ready-marked read and its
     // retry, the initial readSnapshot, claim-ready-mark, renew-ready-mark,
-    // gh pr ready, the follow-up readSnapshot, and commit-ready-mark.
+    // gh pr ready, the follow-up readSnapshot, commit-ready-mark, and the
+    // closing-reference guard’s repo view and closing-reference read.
     // A parent timeout that undercounts
     // this chain can kill mark-ready.ts after gh pr ready applied
     // server-side but before commit-ready-mark persists that fact, so once
@@ -1333,13 +1334,13 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
     });
     expect(result.helper).toBe(120);
     expect(result.gh).toBe(30);
-    expect(result.markReady).toBe(5 * 120 + 3 * 30 + 8 * 2);
+    expect(result.markReady).toBe(5 * 120 + 5 * 30 + 10 * 2);
   });
 
   it("does not silently fall short when GH_CALL_TIMEOUT is skewed far above the helper/gh default ratio", () => {
     // The regression a flat `helper * 4` multiplier could reintroduce: with
     // GH_CALL_TIMEOUT configured much larger relative to
-    // DRIVE_PR_HELPER_TIMEOUT than the 120s/30s default, three gh-bound calls
+    // DRIVE_PR_HELPER_TIMEOUT than the 120s/30s default, five gh-bound calls
     // alone can exceed a flat 4x-of-helper bound. The derived sum tracks
     // whichever unit actually grows.
     const result = readTimeouts({
@@ -1348,7 +1349,7 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
     });
     expect(result.helper).toBe(10);
     expect(result.gh).toBe(60);
-    expect(result.markReady).toBe(5 * 10 + 3 * 60 + 8 * 2);
+    expect(result.markReady).toBe(5 * 10 + 5 * 60 + 10 * 2);
     // The regression case, stated directly: a flat 4x-of-helper bound (40)
     // would be far short of what this chain can actually take.
     expect(result.markReady).toBeGreaterThan(result.helper * 4);
@@ -1357,7 +1358,7 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
   it("clamps to the 32-bit-safe ceiling instead of overflowing when summed", () => {
     // helperTimeoutSeconds() individually refuses a value whose OWN `* 1000`
     // would overflow setTimeout's 32-bit signed millisecond delay — but
-    // markReadyTimeoutSeconds() sums up to eight of them, so an individually
+    // markReadyTimeoutSeconds() sums up to five of them, so an individually
     // VALID DRIVE_PR_HELPER_TIMEOUT can still produce a total that overflows
     // here even though helperTimeoutSeconds() itself never saw an invalid
     // value. 600000s comfortably clears helperTimeoutSeconds()'s own
@@ -1375,7 +1376,7 @@ describe("markReadyTimeoutSeconds() outlives mark-ready.ts's own worst-case sequ
     expect(result.markReady).toBe(maxSafeSeconds);
     // The regression, stated directly: the unclamped sum would have
     // overflowed past the 32-bit ceiling instead of stopping at it.
-    expect(5 * result.helper + 3 * result.gh + 8 * 2).toBeGreaterThan(
+    expect(5 * result.helper + 7 * result.gh + 12 * 2).toBeGreaterThan(
       maxSafeSeconds,
     );
   });

@@ -47,6 +47,8 @@ export interface TakeoverClaim {
 
 export interface ClaimComment {
   id: number;
+  /** When the forge created the comment, as an ISO 8601 time; governs lapse over author-controlled `claim.at`. */
+  createdAt?: string;
   claim: TakeoverClaim;
 }
 
@@ -153,7 +155,7 @@ function takeoverOf(r: ClaimRecord): TakeoverClaim {
 
 /** A trusted takeover claim the forge-claims module read, as the ledger carries it. */
 export function claimComment(c: Claim): ClaimComment {
-  return { id: c.id, claim: takeoverOf(c) };
+  return { id: c.id, createdAt: c.createdAt, claim: takeoverOf(c) };
 }
 
 export function parseClaim(body: string): TakeoverClaim | null {
@@ -177,7 +179,7 @@ export function effectiveClaims(
     id: c.id,
     key: takeoverKey(c.claim.generation),
     generation: c.claim.generation,
-    at: c.claim.at,
+    createdAt: c.createdAt ?? "",
     payload: claimPayload(c.claim),
     comment: c,
   }));

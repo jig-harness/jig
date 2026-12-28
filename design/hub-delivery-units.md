@@ -6,7 +6,7 @@ into smaller changes, or did it spend the next week fixing mistakes?
 A team should be able to trace a change in throughput back to the
 work it accepted, the cost of getting there and what happened afterwards.
 
-This study for [plan item 49](plan.md#49-the-hub-a-shared-control-plane-for-many-dispatchers)
+This study for [the hub](control-plane.md) (retired plan item 49)
 proposes a [Delivery Unit](../GLOSSARY.md#delivery-unit) (DU), a
 versioned estimate of the engineering work represented by a delivery.
 The [hosted hub](hosted-hub.md#build-order) needs the underlying facts

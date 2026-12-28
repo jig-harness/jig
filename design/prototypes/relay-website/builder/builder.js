@@ -633,8 +633,7 @@ function followLink(){
  try{
   path=location.hash.slice(1).split('/');
   path[1]=decodeURIComponent(path.slice(1).join('/'));
- }catch{toast('This setting link is incomplete.')}
- if(!path)return;
+ }catch{toast('This setting link is incomplete.');return;}
  const s=path.shift(),k=path[0];
  if(!validScopes.includes(s))return;
  const f=at(s,k);if(!f)return;

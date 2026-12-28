@@ -104,12 +104,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "notice-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -236,12 +236,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "labels-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -365,12 +365,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "board-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -489,12 +489,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "steward-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -612,12 +612,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "reflection-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -735,12 +735,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "epic-accept-duty-excludes-stale-owner-generation",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,
@@ -947,12 +947,12 @@
           "kind": "host.batch",
           "v": 1,
           "id": {
-            "$type": "string"
+            "$pattern": "^[A-Za-z0-9._-]{1,128}$"
           },
           "replyTo": "maintenance-delivers-all-duty-kinds",
           "payload": {
             "cursor": {
-              "$type": "string"
+              "$pattern": "^[A-Za-z0-9_-]{1,4096}$"
             },
             "grantRevision": 11,
             "grantExpiresAtMs": 1765901400000,

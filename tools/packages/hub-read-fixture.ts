@@ -121,10 +121,13 @@ export async function openReads(
       },
       options.storage,
     );
+  const policyStorage = options.storage;
   const github = createGithubReader({
     ...source,
     forgeId,
-    repositories: [REPOSITORY],
+    repositories: [
+      { ...REPOSITORY, ...(takeOverAuthors ? { takeOverAuthors } : {}) },
+    ],
     onHubMark: async (mark) => void marks.push(mark),
     ...(options.storage
       ? {
@@ -132,24 +135,29 @@ export async function openReads(
             options.storage?.tracksPullReadiness(repo, number) ?? false,
           isTakenOver: (workId) =>
             options.storage?.isTakenOver(workId) || isListed?.(workId) || false,
+          onManagedBase: async (_repository, base, observedAtMs) => {
+            await policyStorage?.recordRepoProviderPolicy(
+              `${REPOSITORY.owner}/${REPOSITORY.name}`.toLowerCase(),
+              base ? (base.allowedProviders ?? null) : "unread",
+              observedAtMs,
+            );
+          },
         }
       : {}),
   });
-  const readers = [
-    github,
-    createLinearReader({
-      ...source,
-      organizationId: WORKSPACE,
-      ...(options.teamRepositories
-        ? { teamRepositories: options.teamRepositories }
-        : {}),
-      forge: {
-        forgeId,
-        webOrigin: "https://forge.example",
-        repositories: [REPOSITORY],
-      },
-    }),
-  ];
+  const linear = createLinearReader({
+    ...source,
+    organizationId: WORKSPACE,
+    ...(options.teamRepositories
+      ? { teamRepositories: options.teamRepositories }
+      : {}),
+    forge: {
+      forgeId,
+      webOrigin: "https://forge.example",
+      repositories: [REPOSITORY],
+    },
+  });
+  const readers = [github, linear];
   const storage: RefreshStorage & ScanStorage =
     options.storage ?? opened.storage;
   const nowMs = options.nowMs ?? (() => governed.clock.wallMs());
@@ -169,6 +177,7 @@ export async function openReads(
     defects,
     marks,
     github,
+    linear,
     refresher,
     scanner: createInventoryScanner({
       storage,
@@ -327,6 +336,7 @@ export const openIssuesAnswer = (
   labels: Readonly<Record<string, readonly string[]>> = {},
   /** In place of the labels of every issue. */
   allLabels?: object,
+  relationships: Readonly<Record<string, object>> = {},
 ) =>
   success(
     repositoryData({
@@ -336,6 +346,7 @@ export const openIssuesAnswer = (
           updatedAt,
           labels:
             allLabels ?? list((labels[number] ?? []).map((name) => ({ name }))),
+          ...relationships[number],
         })),
         next,
       ),
@@ -382,10 +393,16 @@ export const issueAnswer = (
 ) => success(repositoryData({ issue: issueData(overrides) }), errors);
 
 /** The head of the default branch, as the source names it. */
-export const baseAnswer = (oid: string | null = BASE) =>
+export const baseAnswer = (
+  oid: string | null = BASE,
+  priorityPolicy: unknown = null,
+  ref?: object,
+) =>
   success(
     repositoryData({
       defaultBranchRef: oid === null ? null : { name: "main", target: { oid } },
+      priorityPolicy,
+      ...(ref ? { ref } : {}),
     }),
   );
 

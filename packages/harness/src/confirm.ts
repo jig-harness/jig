@@ -1,6 +1,7 @@
 // Scope: the last question before a proposal: does the evidence the work
 // started from still stand? Only the dispatcher's own answer, for this attempt
 // and with the same evidence, lets a proposal be made.
+import { staleFacts } from "./evidence.ts";
 import type { Prepared, Session } from "./prepare.ts";
 import {
   newId,
@@ -9,7 +10,7 @@ import {
   refreshBody,
 } from "./protocol.ts";
 import { EXIT, refuse } from "./refusal.ts";
-import { readSnapshot, stillHolds } from "./snapshot.ts";
+import { readSnapshot } from "./snapshot.ts";
 import { now } from "./time.ts";
 import { cancelled, type Ending } from "./watch.ts";
 
@@ -22,6 +23,7 @@ function refreshed(
   order: Order,
   prepared: Prepared,
   root: string,
+  commonDir: string,
 ): Ending | undefined {
   const read = readRefreshAnswer(body);
   if (!read.ok) return { broken: read };
@@ -43,9 +45,13 @@ function refreshed(
   if (answer.kind === "worker.evidence.superseded") return { exit: EXIT.ended };
   const after = readSnapshot(root, answer.payload.snapshot, order);
   if (!after.ok) return after;
-  return stillHolds(prepared.snapshot, after.value)
+  const stale = staleFacts(order, prepared.snapshot, after.value, commonDir);
+  return stale.length === 0
     ? undefined
-    : refuse("stale-revision", "the evidence changed while the work was done");
+    : refuse(
+        "stale-revision",
+        `the evidence changed while the work was done: ${stale.join(", ")}`,
+      );
 }
 
 /** Asks whether the evidence still stands; an ending, or nothing when the proposal may be made. */
@@ -53,6 +59,8 @@ export async function confirm(
   order: Order,
   prepared: Prepared,
   session: Session,
+  /** The git directory that holds the order's commits. */
+  commonDir: string,
 ): Promise<Ending | undefined> {
   const id = newId();
   const { workId, attempt, snapshot, execution } = order.payload;
@@ -68,7 +76,7 @@ export async function confirm(
     execution.deadlineAtMs,
   );
   if (!sent.ok) return sent;
-  return awaitRefresh(id, order, prepared, session);
+  return awaitRefresh(id, order, prepared, session, commonDir);
 }
 
 async function awaitRefresh(
@@ -76,6 +84,7 @@ async function awaitRefresh(
   order: Order,
   prepared: Prepared,
   session: Session,
+  commonDir: string,
 ): Promise<Ending | undefined> {
   const until = Math.min(
     now() + REFRESH_MS,
@@ -88,7 +97,14 @@ async function awaitRefresh(
       return { exit: EXIT.ended };
     if (arrival.on === "refused") return { broken: arrival.refusal };
     if (arrival.frame.kind !== "worker.cancel")
-      return refreshed(arrival.frame.body, id, order, prepared, session.root);
+      return refreshed(
+        arrival.frame.body,
+        id,
+        order,
+        prepared,
+        session.root,
+        commonDir,
+      );
     const cancel = cancelled(arrival.frame.body, order, session.say);
     if (cancel === undefined) continue;
     return "broken" in cancel ? cancel : { exit: EXIT.ended };

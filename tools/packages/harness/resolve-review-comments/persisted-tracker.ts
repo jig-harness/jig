@@ -25,8 +25,8 @@ export function persistedTracker(tracker: Tracker): Tracker {
       });
       return made;
     },
-    async getIssue(key) {
-      return written.get(key) ?? tracker.getIssue(key);
+    async getIssue(key, signal) {
+      return written.get(key) ?? tracker.getIssue(key, signal);
     },
     async searchIssues(text, opts) {
       return [

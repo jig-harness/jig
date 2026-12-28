@@ -164,6 +164,25 @@ test("a launch settles only through its own start and exit", async () => {
   ).toMatchObject(accepted);
 });
 
+test("an accepted effect report is contact at the Hub's decision time", async () => {
+  using f = recoveryFixture();
+  // The Hub clock (220) runs past the time the request was read (200), as it
+  // does when the report waits for the storage writer.
+  using hub = await open(f);
+  const consume = await reserveLaunch(hub);
+  expect(await hub.consumeEffect(consume)).toMatchObject(accepted);
+  expect(await hub.settleEffect(keyed(consume, "s"), started)).toMatchObject(
+    accepted,
+  );
+  expect(
+    f.db
+      .query(
+        "SELECT occurred_ms FROM event_record WHERE family='attempt-contact'",
+      )
+      .all(),
+  ).toEqual([{ occurred_ms: 220 }]);
+});
+
 test("a push is applied only at the commit it reserved, and refused only by the forge", async () => {
   for (const refused of [false, true]) {
     using f = recoveryFixture();

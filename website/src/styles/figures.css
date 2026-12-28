@@ -1,0 +1,115 @@
+/* The architecture figures' one drawing style (components/architecture/).
+   Every color is a token, so each figure follows the theme. Each figure is
+   drawn twice, for a wide page and for a phone, and the width of the place it
+   stands in picks one. */
+.fig {
+  container-type: inline-size;
+}
+.fig > svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  font-family: var(--sans);
+  font-weight: 600;
+}
+.fig > .slim {
+  max-width: 420px;
+  margin-inline: auto;
+}
+@container (width < 900px) {
+  .fig > .wide {
+    display: none;
+  }
+}
+@container (width >= 900px) {
+  .fig > .slim {
+    display: none;
+  }
+}
+
+.fig text {
+  fill: var(--ink);
+}
+.fig .icon path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.fig .frame {
+  fill: var(--sunk);
+  stroke: var(--line);
+}
+.fig .quiet {
+  fill: var(--muted);
+}
+
+.fig .chip {
+  color: var(--ink);
+}
+.fig .chip rect {
+  fill: var(--card);
+  stroke: var(--line-strong);
+}
+.fig .chip.ok {
+  color: var(--accent);
+}
+.fig .chip.ok rect {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+}
+.fig .chip.stop {
+  color: var(--red);
+}
+.fig .chip.stop rect {
+  stroke: var(--red);
+  stroke-dasharray: 4 3;
+}
+.fig .chip.wait {
+  color: var(--amber);
+}
+.fig .chip.wait rect {
+  stroke: var(--amber);
+}
+
+.fig .wire .line {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 5px color-mix(in srgb, var(--accent) 62%, transparent));
+}
+.fig .wire .tip-head {
+  fill: var(--accent);
+}
+.fig .life {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+
+/* A numbered stop: which step of the list this part belongs to. */
+.fig .stop-n circle {
+  fill: var(--card);
+  stroke: var(--accent);
+  stroke-width: 2.5;
+}
+.fig .stop-n text {
+  font-weight: 750;
+  text-anchor: middle;
+}
+.fig .now > .stop-n circle {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 10px var(--accent));
+}
+.fig .now > .stop-n text {
+  fill: var(--on-accent);
+}
+.fig .now .chip rect {
+  stroke-width: 2;
+  filter: drop-shadow(0 0 9px color-mix(in srgb, currentColor 45%, transparent));
+}
+.fig .now .chip.plain rect {
+  stroke: var(--accent);
+}

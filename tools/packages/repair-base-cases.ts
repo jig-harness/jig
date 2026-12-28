@@ -302,6 +302,7 @@ export function repairBaseCases(getSuite: () => Suite) {
             world.killAt(cuts);
             signalIsolatedAgent(suite);
             await world.event("recovered", PULL);
+            await world.throughCuts(cuts.length);
             await world.event("released", PULL);
             expect(world.cutsLeft()).toEqual([]);
             expect(world.attempts(PULL)).toEqual(["completed"]);

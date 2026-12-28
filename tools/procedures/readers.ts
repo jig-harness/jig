@@ -37,8 +37,8 @@ export interface EvidenceReader {
 export const changedPathsReader: EvidenceReader = {
   name: "changed_paths",
   version: "1",
-  async read(history) {
-    const changes = await history.changedPaths();
+  async read(history, _input, signal) {
+    const changes = await history.changedPaths(signal);
     return changes.ok
       ? { coverage: "complete", facts: { changes: changes.value } }
       : { coverage: "unavailable", gap: changes.failure.reason };

@@ -12,16 +12,18 @@ import {
   type DrainedRemoval,
   type ModeRecord,
   sameTrackerBinding,
+  schemaVersionOf,
   serializeModeRecord,
   type TrackerBinding,
 } from "./mode-record.ts";
-import { isOid, type Pass, write } from "./reader.ts";
+import { checkStopped, isOid, type Pass, write } from "./reader.ts";
 import { messageOf, refuse, refuseStale } from "./refusals.ts";
 import type { SourceSubject } from "./subjects.ts";
 import {
   newPass,
   type Registry,
-  readSubject,
+  readSubjectState,
+  requireBinding,
   type SubjectState,
 } from "./verify.ts";
 
@@ -66,16 +68,14 @@ export type SwapAnswer =
 
 /** The record that follows `state`'s at the next generation, linked to its latest version. */
 export function nextRecord(
-  state: Pick<SubjectState, "latest" | "recordDigest"> & {
-    readonly binding: Pick<VerifiedBinding, "authorityGeneration">;
-  },
+  state: Pick<SubjectState, "latest" | "recordDigest">,
   nowMs: number,
   fields: Pick<
     ModeRecord,
     "mode" | "pinnedInstanceId" | "drainedRemoval" | "trackerBinding"
   >,
 ): ModeRecord {
-  const generation = state.binding.authorityGeneration + 1;
+  const generation = (state.latest?.authorityGeneration ?? 0) + 1;
   if (!Number.isSafeInteger(generation))
     refuse(
       "generation-exhausted: the next authority generation is not a safe integer",
@@ -86,7 +86,7 @@ export function nextRecord(
     );
   const { drainedRemoval, trackerBinding, ...rest } = fields;
   return {
-    schemaVersion: 1,
+    schemaVersion: schemaVersionOf(trackerBinding),
     ...rest,
     authorityGeneration: generation,
     updatedAtMs: nowMs,
@@ -102,7 +102,7 @@ function requireHeldBy(
   instanceId: string,
   expectedGeneration: number,
 ): void {
-  const binding = state.binding;
+  const binding = requireBinding(state);
   if (binding.mode !== "managed" || binding.pinnedInstanceId !== instanceId)
     refuse(`not-bound: the subject is not managed by ${instanceId}`);
   if (binding.authorityGeneration !== expectedGeneration)
@@ -117,11 +117,12 @@ export function activation(input: ActivationInput): Change {
     describe: `activate for ${input.instanceId}`,
     lost: "lost-activation",
     plan(state, nowMs) {
-      if (state.neverEnrolled && state.binding.subject.kind === "repository")
+      if (state.subject.kind === "repository") requireBinding(state);
+      if (state.neverEnrolled && state.subject.kind === "repository")
         refuse(
           "namespace-never-enrolled: the namespace declares its repositories never enrolled, which must stay true",
         );
-      if (state.binding.mode === "managed")
+      if (state.binding?.mode === "managed")
         refuseStale(
           "already-managed: a second activation is a transfer",
           state.binding,
@@ -139,7 +140,7 @@ export function activation(input: ActivationInput): Change {
       )
         refuseStale(
           `generation-mismatch: the next generation is ${next.authorityGeneration}, not ${input.authorityGeneration}`,
-          state.binding,
+          state.binding ?? undefined,
         );
       return next;
     },
@@ -217,7 +218,7 @@ export async function swapFiles(
   },
 ): Promise<{ commit: string; answer: SwapAnswer }> {
   const written = await write(pass, () =>
-    registry.store.writeCommit({
+    pass.store.writeCommit({
       parent: input.parent,
       files: input.files,
       message: input.message,
@@ -231,14 +232,10 @@ export async function swapFiles(
     );
   const commit = written.value;
   const swapped = await write(pass, () =>
-    registry.store.updateRef(
-      pass.branch,
-      commit,
-      input.expected ?? input.parent,
-    ),
+    pass.store.updateRef(pass.branch, commit, input.expected ?? input.parent),
   );
   if (!swapped.ok) {
-    if (swapped.error instanceof RegistryDeniedError)
+    if (!pass.signal?.aborted && swapped.error instanceof RegistryDeniedError)
       refuse(
         `registry-denied: the branch update was denied (${messageOf(swapped.error)})`,
         swapped.error,
@@ -261,15 +258,18 @@ function swap(
   state: SubjectState,
   next: ModeRecord,
   message: string,
+  signal?: AbortSignal,
 ): Promise<{ commit: string; answer: SwapAnswer }> {
-  return swapFiles(registry, newPass(registry), {
+  return swapFiles(registry, newPass(registry, undefined, signal), {
     parent: state.head,
     files: { [state.path]: serializeModeRecord(next) },
     message,
   });
 }
 
-/** Refuses a change when its commits would make the segment too long to read, for a later checkpoint too. */
+const CHECKPOINT_RESERVE_COMMITS = 100;
+
+/** Keeps a recovery margin for a checkpoint operator even if no signer is available. */
 export function requireRoom(
   { chain, checkpoint }: Pick<SubjectState, "chain" | "checkpoint">,
   adding = 1,
@@ -279,6 +279,10 @@ export function requireRoom(
     refuse(
       `checkpoint-required: the registry holds ${commits} commits since its ${checkpoint === null ? "start" : "latest checkpoint"}, and takes no change until a checkpoint is written`,
     );
+  if (commits + adding > MAX_SEGMENT_COMMITS - CHECKPOINT_RESERVE_COMMITS)
+    refuse(
+      `checkpoint-required-soon: the change would leave fewer than ${CHECKPOINT_RESERVE_COMMITS} commits before the ${MAX_SEGMENT_COMMITS}-commit limit. Write a checkpoint before changing bindings`,
+    );
 }
 
 /** Applies `change` to `subject`, verified before and read back after. */
@@ -286,8 +290,9 @@ export async function applyChange(
   registry: Registry,
   subject: SourceSubject,
   change: Change,
+  signal?: AbortSignal,
 ): Promise<VerifiedBinding> {
-  let state = await readSubject(registry, subject);
+  let state = await readSubjectState(registry, subject, signal);
   let lastFailure: { failed: string; cause?: unknown } | null = null;
   for (let attempt = 1; attempt <= MAX_SWAPS; attempt += 1) {
     const next = change.plan(state, registry.nowMs());
@@ -298,9 +303,10 @@ export async function applyChange(
       state,
       next,
       `${message}\n\nAttempt: ${crypto.randomUUID()}`,
+      signal,
     );
     lastFailure = typeof outcome === "object" ? outcome : null;
-    const after = await readSubject(registry, subject);
+    const after = await readSubjectState(registry, subject);
     const commitLanded =
       outcome !== "conflict" &&
       (await descendsFrom(
@@ -309,15 +315,17 @@ export async function applyChange(
         after.chain,
         after.checkpoint?.checkpoint.atCommit ?? null,
       ));
-    if (commitLanded && landed(after.binding, next)) return after.binding;
+    if (commitLanded && after.binding && landed(after.binding, next))
+      return after.binding;
     if (outcome === "updated")
       refuse(
         "readback-mismatch: the update landed but the binding read back differs",
       );
+    checkStopped(signal);
     if (!unchanged(state, after))
       refuseStale(
         `${change.lost}: another writer changed the binding first`,
-        after.binding,
+        after.binding ?? undefined,
       );
     state = after;
   }

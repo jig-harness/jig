@@ -5,6 +5,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -64,7 +65,7 @@ export function fixtures(): Fixtures {
     return loaded.case;
   }
 
-  /** A tree whose `jig` (its harness source) lists only these commands and has no skill, agent or hook; it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
+  /** A tree whose `jig` (its harness source) lists only these commands. It has this repository's skills, agents and hooks, and it carries a copy of the workflow catalog, and the parity folder is this repository's (`PARITY`). */
   function treeListing(commands: string[]): string {
     const root = mkdtempSync(join(tmpdir(), "jig-hub-parity-tree-"));
     temps.push(root);
@@ -74,6 +75,8 @@ export function fixtures(): Fixtures {
       join(root, "design", "hub-protocol", "catalog.md"),
     );
     mkdirSync(join(root, "plugin"));
+    for (const part of ["skills", "agents", "hooks"])
+      symlinkSync(join(REPO_ROOT, "plugin", part), join(root, "plugin", part));
     mkdirSync(join(root, "packages", "harness", "src"), { recursive: true });
     const listed = commands
       .map((c) => `  ${c.padEnd(12)}A command.`)

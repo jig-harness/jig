@@ -1,0 +1,31 @@
+{
+  "kind": "pickup.execute",
+  "v": 1,
+  "id": "ord-postgres-1",
+  "payload": {
+    "workId": "w7",
+    "attempt": 4,
+    "authorityGeneration": 7,
+    "repo": "acme/app",
+    "itemId": "12",
+    "baseSha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "snapshot": {
+      "mode": "file-ref",
+      "snapshotDigest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "evidenceRevision": 81,
+      "snapshotRef": "snapshots/first.json"
+    },
+    "execution": {
+      "workspaceRef": "worktrees/w7-a4",
+      "outputDir": "artifacts/w7-a4",
+      "procedure": "do-item",
+      "model": "claude-sonnet-5-5",
+      "deadlineAtMs": 1765900600000
+    },
+    "testPostgres": {
+      "major": 16,
+      "urlEnv": ["TEST_DATABASE_URL"]
+    },
+    "publicationMode": "proposal-only"
+  }
+}

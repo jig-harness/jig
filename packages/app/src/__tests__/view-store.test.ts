@@ -14,10 +14,25 @@ import {
   keptView,
   ViewStore,
 } from "../view-store.ts";
-import type { CommittedView } from "../viewer-state.ts";
-import { checking, hello, NOW, ready, snapshot } from "./fixtures.ts";
+import {
+  BatchAssembly,
+  type CommittedView,
+  SnapshotAssembly,
+} from "../viewer-state.ts";
+import {
+  checking,
+  firstPart,
+  hello,
+  NOW,
+  ready,
+  snapshot,
+} from "./fixtures.ts";
 
 const DAY = 86_400_000;
+
+/** An icon of its own text, as the Hub sends one. */
+const iconOf = (title: string) =>
+  `data:image/svg+xml;base64,${Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg"><title>${title}</title></svg>`, "utf8").toString("base64")}`;
 
 /** One origin's database, as the page sees it through its steps. */
 function memoryRecords() {
@@ -129,6 +144,24 @@ function keptOf(
 const store = (records: KeptRecords, now = NOW) =>
   new ViewStore(records, { writeMs: 60_000, now: () => now });
 
+test("the saved active roster replaces backlog rows and restores its own cursor", async () => {
+  const db = memoryRecords();
+  const first = store(db.records);
+  const backlog = rowsOf(4500);
+  first.keep(keptOf(viewOf(backlog)));
+  await first.flush();
+  expect(db.rows.size).toBe(4500);
+  first.keep(keptOf({ ...viewOf(rowsOf(2), "active-work"), activeWork: true }));
+  await first.flush();
+  const reopened = await store(db.records).load();
+  expect(reopened?.view).toMatchObject({
+    activeWork: true,
+    cursor: "active-work",
+  });
+  expect(reopened?.view.rows.size).toBe(2);
+  expect(db.rows.size).toBe(2);
+});
+
 test("a kept list comes back newest first with its cursor", async () => {
   const db = memoryRecords();
   const rows = rowsOf(3);
@@ -217,6 +250,18 @@ test("a head without all of its rows is removed, not shown", async () => {
   expect(db.head).toBeUndefined();
 });
 
+test("a list an earlier release kept, whole Health and all, is removed unread", async () => {
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(viewOf(rowsOf(2))));
+  await page.flush();
+  if (!db.head) throw new Error("Nothing was kept");
+  db.head = { ...db.head, format: 1 };
+  expect(await store(db.records).load()).toBeUndefined();
+  expect(db.head).toBeUndefined();
+  expect(db.rows.size).toBe(0);
+});
+
 test("a row in another release's shape is refused", async () => {
   const db = memoryRecords();
   const page = store(db.records);
@@ -238,9 +283,10 @@ test("a row in another release's shape is refused", async () => {
 
 test("a list too old, past its grant, or from a clock set back is not shown", () => {
   const head: KeptHead = {
-    format: 1,
+    format: 3,
     gen: "g",
     writer: "p",
+    signIn: "",
     scope: keptOf(viewOf(new Map())).scope,
     cursor: "feed-start",
     streamSeq: 1,
@@ -291,7 +337,7 @@ test("a device that may keep nothing keeps nothing, and clearing drops what wait
   const db = memoryRecords();
   let allowed = false;
   const page = new ViewStore(db.records, {
-    allowed: () => allowed,
+    signIn: () => (allowed ? "one" : undefined),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -335,7 +381,7 @@ test("a list the browser will not remove is shown no more, and kept no more", as
   const db = memoryRecords();
   const storage = flags();
   const page = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     refuse: () => refuseKeeping(storage),
     writeMs: 60_000,
     now: () => NOW,
@@ -369,7 +415,7 @@ test("a sign-out in one tab stops every other tab keeping", async () => {
   const db = memoryRecords();
   const storage = flags();
   const other = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -388,7 +434,7 @@ test("a list read while another tab signs out is not shown", async () => {
   const db = memoryRecords();
   const storage = flags();
   const page = new ViewStore(db.records, {
-    allowed: keepingHere(storage),
+    signIn: keepingHere(storage),
     writeMs: 60_000,
     now: () => NOW,
   });
@@ -400,6 +446,58 @@ test("a list read while another tab signs out is not shown", async () => {
     return read();
   };
   expect(await page.load()).toBeUndefined();
+});
+
+test("a list of an ended sign-in is not read, though a writer still holds the lock", async () => {
+  const db = memoryRecords();
+  const storage = flags();
+  let last = Promise.resolve();
+  db.records.exclusive = (task) => {
+    const run = last.then(task);
+    last = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  };
+  let refused = 0;
+  const open = () =>
+    new ViewStore(db.records, {
+      signIn: keepingHere(storage),
+      refuse: () => (refused += 1),
+      writeMs: 60_000,
+      now: () => NOW,
+    });
+  const alice = open();
+  alice.keep(keptOf(viewOf(rowsOf(2)), "alice"));
+  await alice.flush();
+  expect((await open().load())?.scope.principalId).toBe("alice");
+  // Her page stops in the middle of the next write, with the lock.
+  const writing = Promise.withResolvers<void>();
+  const going = Promise.withResolvers<void>();
+  db.stallOn((step) => {
+    if (step !== "stage") return undefined;
+    writing.resolve();
+    return going.promise;
+  });
+  alice.keep(keptOf(viewOf(rowsOf(600), "feed-next"), "alice"));
+  const written = alice.flush();
+  await writing.promise;
+  const signer = open();
+  endKeeping(storage);
+  const cleared = signer.clear();
+  const bob = open();
+  expect(await bob.load()).toBeUndefined();
+  expect(db.head?.scope.principalId).toBe("alice");
+  going.resolve();
+  await Promise.all([written, cleared, bob.flush()]);
+  expect(db.head).toBeUndefined();
+  expect(db.rows.size).toBe(0);
+  expect(refused).toBe(0);
+  // What is kept under the new sign-in comes back in it.
+  bob.keep(keptOf(viewOf(rowsOf(2)), "bob"));
+  await bob.flush();
+  expect((await open().load())?.scope.principalId).toBe("bob");
 });
 
 test("a removal another page holds up counts as refused, so a sign-out ends", async () => {
@@ -430,18 +528,144 @@ test("a sign-out stops the other tabs and forgetting holds where the browser's s
   };
   const other = keepingHere(storage);
   const third = keepingHere(storage);
-  expect(other()).toBe(true);
-  expect(third()).toBe(true);
+  expect(other()).toBeString();
+  expect(third()).toBeString();
   room = [...kept].flat().join("").length;
   refuseKeeping(storage);
   expect(keepsView(storage)).toBe(false);
   kept.clear();
   room = Number.POSITIVE_INFINITY;
   const tab = keepingHere(storage);
-  expect(tab()).toBe(true);
+  expect(tab()).toBeString();
   room = 0;
   endKeeping(storage);
-  expect(tab()).toBe(false);
+  expect(tab()).toBeUndefined();
   // Nothing could tell a page opened now of a sign-out, so it keeps nothing.
-  expect(keepingHere(storage)()).toBe(false);
+  expect(keepingHere(storage)()).toBeUndefined();
+});
+
+test("kept icons come back, a carried one with its time and none carried for a day", async () => {
+  const uri = `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>', "utf8").toString("base64")}`;
+  const db = memoryRecords();
+  const first = store(db.records);
+  first.keep(
+    keptOf({
+      ...viewOf(rowsOf(1)),
+      repoIcons: new Map([
+        ["example/app", uri],
+        ["example/old", uri],
+      ]),
+      repoIconsAt: new Map([
+        ["example/app", NOW - 60_000.5],
+        ["example/old", NOW - DAY + 30_000],
+      ]),
+    }),
+  );
+  await first.flush();
+  const kept = await store(db.records, NOW + 60_000).load();
+  expect(Object.fromEntries(kept?.view.repoIcons ?? [])).toEqual({
+    "example/app": uri,
+  });
+  expect(kept?.view.repoIconsAt?.get("example/app")).toBe(NOW - 60_001);
+  // An icon without a time, as an earlier release kept them all, is the
+  // Hub's own: shown whatever the list's age, until the Hub leaves it out.
+  const head = db.head;
+  if (!head) throw new Error("nothing kept");
+  db.head = { ...head, repoIcons: [["example/app", uri]] };
+  const older = await store(db.records, NOW + 3 * DAY).load();
+  expect(older?.view.repoIcons?.get("example/app")).toBe(uri);
+  expect(older?.view.repoIconsAt).toBeUndefined();
+});
+
+test("a kept list writes changed icons and their carried times when only they moved", async () => {
+  const [uri, other] = [iconOf("app"), iconOf("other")];
+  const base = viewOf(rowsOf(1));
+  // A replaced icon is kept even when the rows and cursor did not move.
+  const replaced = memoryRecords();
+  const page = store(replaced.records);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", uri]]) }));
+  await page.flush();
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", other]]) }));
+  await page.flush();
+  expect(
+    (await store(replaced.records).load())?.view.repoIcons?.get("example/app"),
+  ).toBe(other);
+
+  // An icon the Hub leaves out keeps the time from which it may stand.
+  const carried = memoryRecords();
+  const first = store(carried.records);
+  const icons = new Map([["example/app", uri]]);
+  first.keep(keptOf({ ...base, repoIcons: icons }));
+  await first.flush();
+  first.keep(
+    keptOf({
+      ...base,
+      repoIcons: icons,
+      repoIconsAt: new Map([["example/app", NOW]]),
+    }),
+  );
+  await first.flush();
+  const later = await store(carried.records, NOW + DAY).load();
+  expect(later?.view.cursor).toBe("feed-start");
+  expect(later?.view.repoIcons?.get("example/app")).toBeUndefined();
+});
+
+test("a view confirmed while a write is under way is written after it", async () => {
+  const [a, b] = [iconOf("a"), iconOf("b")];
+  const base = viewOf(rowsOf(1));
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", a]]) }));
+  await page.flush();
+  // The write of icon B waits for the disk; the next confirmed view is A again.
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  db.stallOn((step) => (step === "apply" ? held : undefined));
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", b]]) }));
+  const writing = page.flush();
+  await Promise.resolve();
+  db.stallOn(undefined);
+  page.keep(keptOf({ ...base, repoIcons: new Map([["example/app", a]]) }));
+  release();
+  await writing;
+  await page.flush();
+  const kept = await store(db.records).load();
+  expect(kept?.view.repoIcons?.get("example/app")).toBe(a);
+});
+
+test("icons that come in parts of a snapshot or a batch are kept", async () => {
+  const [a, b] = [iconOf("a"), iconOf("b")];
+  const pages = new SnapshotAssembly();
+  pages.add({
+    ...snapshot,
+    repoIcons: { "example/app": a },
+    page: { ...snapshot.page, hasMore: true, nextCursor: "snapshot-next" },
+  });
+  const second = { ...checking, workId: "w-second" };
+  const whole = pages.add({ ...snapshot, streamSeq: 21, rows: [second] });
+  if (typeof whole === "string") throw new Error("snapshot did not commit");
+  const db = memoryRecords();
+  const page = store(db.records);
+  page.keep(keptOf(whole));
+  await page.flush();
+  expect(
+    (await store(db.records).load())?.view.repoIcons?.get("example/app"),
+  ).toBe(a);
+  // A batch whose second part only names a new icon leaves the rows as they were.
+  const batch = new BatchAssembly(whole);
+  batch.add({ ...firstPart, updates: [] });
+  const next = batch.add({
+    ...firstPart,
+    batchPart: 2,
+    streamSeq: 22,
+    cursor: "feed-next",
+    updates: [],
+    repoIcons: { "example/app": b },
+  });
+  if (!("rows" in next)) throw new Error("batch did not commit");
+  expect(next.rows).toBe(whole.rows);
+  page.keep(keptOf({ ...next, cursor: whole.cursor }));
+  await page.flush();
+  const kept = await store(db.records).load();
+  expect(kept?.view.repoIcons?.get("example/app")).toBe(b);
+  expect(kept?.view.rows.size).toBe(2);
 });

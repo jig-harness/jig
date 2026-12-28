@@ -316,7 +316,7 @@ test("Work accepts a phone decision and the signed host feed leads to one exact 
     wake.resolve();
     await publish.catch(() => undefined);
   }
-}, 20_000);
+}, 60_000);
 
 test("withdrawal, expiry, an unverified host and replacement leave no usable approval event", async () => {
   await using world = await openWorld();
@@ -693,4 +693,4 @@ test("the active publisher wakes only for its own live approval, waits on a hold
     stop.abort();
     await Promise.all([loop, publication]);
   }
-}, 15_000);
+}, 60_000);

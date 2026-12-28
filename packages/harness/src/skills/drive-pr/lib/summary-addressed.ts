@@ -7,133 +7,16 @@
  * and prints the report; `collectAddressed` holds the marker rules in full.
  */
 import {
-  ADDRESSED_MARKER,
-  summaryAnswerBlocks,
-} from "../../../../../../plugin/shared/summary-answer-blocks.ts";
+  answerMarkers,
+  FIX_DEPENDENT_OUTCOMES,
+} from "../../../../../../plugin/shared/review-summary/answer-markers.ts";
 import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import type { ReviewerPosition } from "./reviewer-position.ts";
-
-/**
- * Marker a driver writes to record that a summary finding has been answered.
- *
- * A FIX-DEPENDENT answer carries the SHA its fix landed on, and the reviewer
- * round it was posted in (`<fingerprint>@<sha>#<round>`); a durable one carries
- * the bare fingerprint. See `collectAddressed` for why the two are not
- * interchangeable. The round records when the answer was posted; no rule
- * reads it to decide whether the answer still stands.
- */
-export interface MarkerPayload {
-  fingerprint: string;
-  /** `''` for a durable marker, which names no head. */
-  sha: string;
-  /** The reviewer round the marker was posted in; null when it carries none. */
-  round: number | null;
-}
-
-/**
- * Split a marker's payload into its parts — the ONE parser, shared by
- * `collectAddressed` and `findExactMarkers`.
- *
- * Shared rather than duplicated because the two ask different questions of the
- * same bytes ("is this finding still open" vs "would posting this duplicate an
- * existing comment"), and a grammar that drifts between them means a driver
- * writes markers one of them can no longer read — the finding then either never
- * retires or gets answered twice.
- *
- * Suffixes are stripped OUTSIDE-IN — round, then SHA — because that is the
- * order they were added in and the only order that keeps an older, roundless
- * marker parsing identically. A payload whose `#` suffix is not all digits is
- * NOT a round, so it stays part of the SHA and the marker simply fails to match
- * any real head: fail-closed, in the direction that costs a re-answer rather
- * than a suppressed live finding.
- *
- * A round suffix is only ever stamped on the fix-dependent `@sha` shape
- * (`answer-summary-finding.ts`'s `roundSuffix` rides along on `suffix`, which
- * is empty for a durable marker) — so an all-digit `#` suffix with no `@`
- * anywhere before it is not a round either, for the same reason a non-digit
- * one isn't: nothing produces that shape, and treating it as one would strip
- * a real trailing `#7` off a durable marker's fingerprint before the SHA check
- * ever sees it, silently mis-keying the marker.
- *
- * That `@` must also have a NONEMPTY sha after it, not merely be present
- * somewhere earlier in the payload: `abc@#7` has an `@`, but nothing between
- * it and the `#`, so stripping `#7` as a round would leave `abc@` — an EMPTY
- * sha — which the fingerprint/sha split below reads back as sha `''`, the
- * exact shape `collectAddressed` treats as a bare, DURABLE marker. That
- * silently coerces a malformed fix-dependent attempt into a permanent answer
- * for `abc`, the same mis-keying this round-suffix guard exists to prevent
- *. Requiring the last `@` before the `#`
- * to be followed by at least one character closes this the same way: the
- * round is not stripped, so `abc@#7` falls through to the ordinary fingerprint
- * fingerprint/sha split — a NONEMPTY sha `'#7'` that matches no real head,
- * fail-closed in the same direction as the non-digit case above.
- */
-export function parseMarkerPayload(raw: string): MarkerPayload {
-  const hash = raw.lastIndexOf("#");
-  const roundPart = hash === -1 ? "" : raw.slice(hash + 1);
-  const beforeHash = hash === -1 ? "" : raw.slice(0, hash);
-  const at = beforeHash.lastIndexOf("@");
-  const round =
-    at !== -1 && at < beforeHash.length - 1 && /^\d+$/.test(roundPart)
-      ? Number.parseInt(roundPart, 10)
-      : null;
-  const rest = round === null ? raw : beforeHash;
-  const restAt = rest.lastIndexOf("@");
-  return {
-    fingerprint: restAt === -1 ? rest : rest.slice(0, restAt),
-    sha: restAt === -1 ? "" : rest.slice(restAt + 1),
-    round,
-  };
-}
-/**
- * The closed outcome vocabulary, as `answer-summary-finding.ts` composes it and
- * `reply-to-thread.ts` enforces it: bold, lowercase, the body's literal opening.
- *
- * Anchored with no leading whitespace and with the `—` separator required,
- * because that is the exact prefix the sanctioned producer emits
- * (`**${outcome}** — ${reason}`) and the exact prefix `reply-to-thread.ts`
- * enforces on a thread reply. Tolerating indentation admitted a comment that
- * merely SHOWS the grammar — a trusted collaborator pasting an indented worked
- * example carrying both a token and a fingerprint marker — as a real answer,
- * retiring the finding from `unaddressed` with nobody having dispositioned it.
- *
- * A hand-written answer in a near-miss shape fails to match and the finding
- * stays open, which is the correct direction: it costs a re-answer through the
- * script, not a silently suppressed live finding.
- */
-const OUTCOME_OPENER = /^\*\*(accepted|rejected|wont-fix|deferred|moot)\*\* —/;
-
-/**
- * The outcome a comment opens with, or null if it is not an answer at all.
- *
- * Trust is necessary but not sufficient: the comment must also BE an answer.
- * A trusted collaborator who merely quotes or documents a marker — pasting a
- * worked example into a design note, say — would otherwise retire the finding
- * from `unaddressed` without anyone having dispositioned it, and the drive
- * converges over live work.
- *
- * Requiring the outcome opener makes the marker meaningful rather than merely
- * present, and reuses the vocabulary the replies are already scored on, so an
- * answer that counts here is exactly an answer that counts in the sample. The
- * token itself is then load-bearing a second time, in `collectAddressed`.
- */
-export function outcomeOf(body: string): string | null {
-  return body.match(OUTCOME_OPENER)?.[1] ?? null;
-}
 
 export interface AddressedSource extends VerifiedAuthor {
   body: string;
   authorAssociation: string;
 }
-
-/**
- * Outcomes that assert something about a COMMIT rather than about the finding's
- * merit, so an answer carrying one is only as good as the head it names.
- * `answer-summary-finding.ts` refuses to post either without `--pushed-sha`;
- * this set is the consumer half of the same contract, rejecting an undated one
- * that reached the PR by hand.
- */
-const FIX_DEPENDENT_OUTCOMES = new Set(["accepted", "moot"]);
 
 export interface AddressedOptions {
   /**
@@ -278,10 +161,6 @@ export function collectAddressedOutcomes(
   opts: AddressedOptions = {},
 ): Map<string, AddressedOutcome> {
   const out = new Map<string, AddressedOutcome>();
-  const re = new RegExp(
-    `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->`,
-    "g",
-  );
   const resolvePosition =
     opts.reviewerPosition ?? ((): ReviewerPosition => "past");
   // `resolvePosition` shells out to git (`reviewerPosition`, below) against a
@@ -297,17 +176,35 @@ export function collectAddressedOutcomes(
     positionCache.set(sha, computed);
     return computed;
   };
-  for (const body of trustedAnswerBlocks(sources)) {
-    const outcome = outcomeOf(body);
-    if (outcome === null) continue;
-    for (const m of body.matchAll(re)) {
-      const { fingerprint, sha } = parseMarkerPayload(m[1] ?? "");
-      const answer = honouredAnswer(fingerprint, sha, outcome, opts, position);
-      if (answer !== undefined)
-        recordAddressedOutcome(out, fingerprint, answer);
-    }
+  for (const { fingerprint, sha, outcome } of addressedMarkers(sources)) {
+    const answer = honouredAnswer(fingerprint, sha, outcome, opts, position);
+    if (answer !== undefined) recordAddressedOutcome(out, fingerprint, answer);
   }
   return out;
+}
+
+/**
+ * Whether a fix-dependent answer (`accepted` or `moot`) posted at `sha` counts
+ * under the reviewer's position relative to `sha` and the sticky's backlog
+ * sets. Shared by `honouredAnswer` (which decides whether a comment retires a
+ * finding) and summary-answer disposition (which detects a body-sourced answer
+ * that cannot count at its reviewed head).
+ */
+export function fixAnswerCounts(
+  fingerprint: string,
+  sha: string,
+  where: ReviewerPosition,
+  opts: {
+    backlogFingerprints?: ReadonlySet<string>;
+    winddownDeferred?: ReadonlySet<string>;
+  } = {},
+): boolean {
+  if (sha === "") return false;
+  return (
+    where === "behind" ||
+    (where === "at" && opts.backlogFingerprints?.has(fingerprint) === true) ||
+    (where !== "unknown" && opts.winddownDeferred?.has(fingerprint) === true)
+  );
 }
 
 function honouredAnswer(
@@ -319,12 +216,9 @@ function honouredAnswer(
 ): AddressedOutcome | undefined {
   if (sha === "")
     return FIX_DEPENDENT_OUTCOMES.has(outcome) ? undefined : { outcome };
-  const where = position(sha);
-  const honour =
-    where === "behind" ||
-    (where === "at" && opts.backlogFingerprints?.has(fingerprint) === true) ||
-    (where !== "unknown" && opts.winddownDeferred?.has(fingerprint) === true);
-  return honour ? { outcome, sha } : undefined;
+  return fixAnswerCounts(fingerprint, sha, position(sha), opts)
+    ? { outcome, sha }
+    : undefined;
 }
 
 function recordAddressedOutcome(
@@ -339,14 +233,9 @@ function recordAddressedOutcome(
     outcomes.set(fingerprint, answer);
 }
 
-function trustedAnswerBlocks(sources: AddressedSource[]): string[] {
-  return sources
-    .filter(
-      (source) =>
-        source.authorRepositoryWriter === true &&
-        outcomeOf(source.body) !== null,
-    )
-    .flatMap((source) => summaryAnswerBlocks(source.body));
+function* addressedMarkers(sources: AddressedSource[]) {
+  for (const { body, authorRepositoryWriter } of sources)
+    if (authorRepositoryWriter === true) yield* answerMarkers(body);
 }
 
 /**
@@ -379,18 +268,23 @@ export function findExactMarkers(
   fingerprints: Set<string>,
   markerSha: string | undefined,
 ): Set<string> {
-  const out = new Set<string>();
-  const re = new RegExp(
-    `<!--\\s*${ADDRESSED_MARKER}:\\s*([^\\s>]+)\\s*-->`,
-    "g",
-  );
-  for (const body of trustedAnswerBlocks(sources)) {
-    if (outcomeOf(body) === null) continue;
-    for (const m of body.matchAll(re)) {
-      const { fingerprint, sha } = parseMarkerPayload(m[1] ?? "");
-      if (!fingerprints.has(fingerprint)) continue;
-      if (markerSha ? sha === markerSha : sha === "") out.add(fingerprint);
-    }
+  return findExactAnswers(sources, fingerprints, markerSha).found;
+}
+
+/** Read delivery and explicit verification from the same trusted answer block. */
+export function findExactAnswers(
+  sources: AddressedSource[],
+  fingerprints: Set<string>,
+  markerSha: string | undefined,
+): { found: Set<string>; verified: Set<string> } {
+  const found = new Set<string>();
+  const verified = new Set<string>();
+  for (const marker of addressedMarkers(sources)) {
+    const { fingerprint, sha, outcome } = marker;
+    if (!fingerprints.has(fingerprint) || sha !== (markerSha ?? "")) continue;
+    found.add(fingerprint);
+    if (sha && marker.verified && FIX_DEPENDENT_OUTCOMES.has(outcome))
+      verified.add(fingerprint);
   }
-  return out;
+  return { found, verified };
 }

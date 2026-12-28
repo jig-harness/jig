@@ -1,22 +1,32 @@
 // Scope: the Work reads on the `feed` and `auth` listeners (OP-VIEW-04 and
 // OP-VIEW-05), for whoever the listener has already verified.
-import type { WorkListRequest, WorkShowRequest } from "@jig/protocol/contract";
+import type {
+  ViewerRowUpdate,
+  WorkListRequest,
+  WorkShowRequest,
+} from "@jig/protocol/contract";
 import { createRecoveredWorkList } from "../adapters/viewer/recovered-work-list.ts";
 import { createRecoveredWorkProjection } from "../adapters/viewer/recovered-work-projection.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
-import type { ViewerAccess } from "../core/viewer/ports.ts";
+import { refuse, type ViewerAccess } from "../core/viewer/ports.ts";
 import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { HubHandler, HubReply, HubRequest } from "../server/types.ts";
-import type { RecoveredHubStorage } from "../storage/index.ts";
+import type { FeedPosition, RecoveredHubStorage } from "../storage/index.ts";
 import { checkAuthority } from "./recovery-authority.ts";
+import type { ViewPositions } from "./view-positions.ts";
+import { withReviewRounds } from "./work-rounds.ts";
 
 export interface WorkReadOptions {
   readonly hub: RecoveredHubStorage;
   readonly viewers: Pick<ViewerSessions, "verifyAccess" | "feedKey">;
   readonly repositories: readonly BoundRepository[];
+  readonly roundRepositories?: readonly BoundRepository[];
+  readonly pickupLabels?: readonly string[];
   readonly now: () => number;
+  /** Shared with the other reads of Work. */
+  readonly positions: ViewPositions;
 }
 
 type Route = "work.list" | "work.show";
@@ -26,6 +36,9 @@ export function workReadHandlers({
   viewers,
   repositories,
   now,
+  positions,
+  pickupLabels = [],
+  roundRepositories = repositories,
 }: WorkReadOptions): Readonly<Record<Route, HubHandler>> {
   const projection = createRecoveredWorkProjection({
     storage: hub,
@@ -35,8 +48,10 @@ export function workReadHandlers({
   const list = createRecoveredWorkList({
     storage: hub,
     repositories,
+    measuredRepositories: roundRepositories,
     cursorKey: viewers.feedKey,
     recoveryEpoch: hub.fence.recoveryEpoch,
+    pickupLabels,
     now,
   });
 
@@ -61,9 +76,11 @@ export function workReadHandlers({
     kind: Route,
     { id }: { readonly id: string },
     value: object,
-    { scopeDigest, grantRevision, grantExpiresAtMs }: ViewerAccess,
+    access: ViewerAccess,
+    position: FeedPosition,
   ): HubReply => ({
     status: 200,
+    viewPosition: `${positions.of(access, position)}:${position.atMs}`,
     message: {
       kind,
       v: 1,
@@ -71,13 +88,22 @@ export function workReadHandlers({
       replyTo: id,
       payload: {
         ...value,
-        scopeDigest,
-        grantRevision,
-        grantExpiresAtMs,
+        scopeDigest: access.scopeDigest,
+        grantRevision: access.grantRevision,
+        grantExpiresAtMs: access.grantExpiresAtMs,
         serverTimeMs: now(),
       },
     },
   });
+
+  const rounds = (
+    { workRounds }: HubRequest,
+    access: ViewerAccess,
+    rows: readonly ViewerRowUpdate[],
+  ) =>
+    workRounds
+      ? withReviewRounds(hub, roundRepositories, access, rows)
+      : [...rows];
 
   return {
     async "work.list"(request) {
@@ -85,18 +111,48 @@ export function workReadHandlers({
       const message = request.message as WorkListRequest;
       await checkAuthority(hub, request.signal);
       context(request, access, "grant-changed");
-      const page = viewerValue(list(message.payload, access));
-      return answer("work.list", message, page, access);
+      const read = viewerValue(
+        await list.inSlices(
+          message.payload,
+          access,
+          hub.readViewer,
+          request.signal,
+          request.workOutside,
+        ),
+      );
+      await checkAuthority(hub, request.signal);
+      context(request, access, "grant-changed");
+      if (
+        hub.workLeftSince(read.position.serial, read.scopedRepositories) ||
+        hub.feedPurgeChanged(read.position, read.repositoryIds)
+      )
+        viewerValue(
+          refuse("hub-busy", "The work changed while the Hub read it."),
+        );
+      const page = viewerValue(read.page);
+      const items = rounds(request, access, page.items);
+      return answer(
+        "work.list",
+        message,
+        { ...page, items },
+        access,
+        read.position,
+      );
     },
     async "work.show"(request) {
       const { access } = sessionOf(request);
       const message = request.message as WorkShowRequest;
       await checkAuthority(hub, request.signal);
-      const read = projection["work.show"](
-        message.payload,
-        context(request, access, "grant-stale"),
+      const position = hub.feedPosition(now());
+      const detail = viewerValue(
+        projection["work.show"](
+          message.payload,
+          context(request, access, "grant-stale"),
+          position.atMs,
+        ),
       );
-      return answer("work.show", message, viewerValue(await read), access);
+      const [row = detail.row] = rounds(request, access, [detail.row]);
+      return answer("work.show", message, { ...detail, row }, access, position);
     },
   };
 }

@@ -23,6 +23,10 @@ import {
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { shellQuote } from "../../../plugin/shared/cli.ts";
 import { worktreePathKey } from "../../../packages/harness/src/skills/drive-pr/lib/state/actor.ts";
+import {
+  type Ledger,
+  parseLedger,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
 import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
 import { lockNameOfTreeKey } from "../../../packages/harness/src/skills/drive-pr/lib/state/store.ts";
 import { lockRow, putLock, readStateCommandInProcess } from "./state-rows.ts";
@@ -37,6 +41,17 @@ export const skipLongDriveFixture = skipsOnWindows(
   "fixture-throughput",
   "the multi-round or long-CI driver fixture exceeds 30 seconds on native Windows",
 );
+
+/** The last drive ledger the stand-in forge was sent. */
+export function lastLedger(dir: string): Ledger {
+  const bodies = readFileSync(join(dir, "posted.jsonl"), "utf8")
+    .split(/(?=\{"body":)/)
+    .filter((post) => post.includes("drive-pr-ledger-data"))
+    .map((post) => (JSON.parse(post) as { body: string }).body);
+  const parsed = parseLedger(bodies.at(-1) ?? "");
+  if (parsed?.kind !== "ledger") throw new Error("no ledger was posted");
+  return parsed.ledger;
+}
 
 /**
  * Wait for actual pass readiness; the budget includes fixture startup, which
@@ -56,8 +71,12 @@ export async function awaitFixtureMarker(marker: string): Promise<boolean> {
   return existsSync(marker);
 }
 
-/** Wait until a fixture marker contains the spawned process's numeric id. */
-export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
+/**
+ * Wait until a fixture marker publishes the spawned process's numeric id, and
+ * return it. Writers publish the marker atomically, so a present marker is
+ * complete; the grammar still rejects an empty or malformed value.
+ */
+export async function awaitFixturePid(marker: string): Promise<number | null> {
   const budgetMs = Number(
     byPlatform(
       "native Windows must launch the CLI and Git Bash fixture chain before a pass can announce itself",
@@ -67,14 +86,12 @@ export async function awaitFixturePidMarker(marker: string): Promise<boolean> {
   const deadline = Date.now() + budgetMs;
   while (Date.now() < deadline) {
     if (existsSync(marker)) {
-      // A writer creates the marker before it writes the process id. Do not
-      // let a reader race that write and use an empty or partial identity.
       const pid = readFileSync(marker, "utf8").trim();
-      if (/^[1-9][0-9]*$/.test(pid)) return true;
+      if (/^[1-9][0-9]*$/.test(pid)) return Number(pid);
     }
     await Bun.sleep(25);
   }
-  return false;
+  return null;
 }
 
 /**
@@ -156,6 +173,9 @@ export function spawnDriveIn(
       DRIVE_PR_FIXTURES: dir,
       DRIVE_PR_STATE_DIR: stateDir,
       DRIVE_PR_HANDOFF_DIR: join(dir, "handoff"),
+      // Its own name: a fixture that names `mailbox` for one drive leaves the
+      // next, defaulted drive without that mail.
+      DRIVE_PR_MAILBOX_DIR: join(dir, "drive-mailbox"),
       DRIVE_PR_CHURN_ROUNDS: "0",
       ...(opts.pacing === false ? {} : DRIVE_PACING_ENV),
       ...(opts.env ?? {}),

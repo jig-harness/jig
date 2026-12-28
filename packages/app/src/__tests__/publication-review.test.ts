@@ -16,14 +16,18 @@ const live = {
   },
 } as unknown as LiveState;
 
-async function reviewOf(protectedFiles: string[], canApprove = true) {
+async function reviewOf(
+  protectedFiles: string[],
+  canApprove = true,
+  section: "work" | "inbox" = "work",
+) {
   const content = {
     commit: "a".repeat(40),
     title: "Say two",
     body: "It says <b>two</b> now.",
     files: ["README.md", ".config/jig.yaml", "x\u202e.ts"],
     protectedFiles,
-    diff: "+two",
+    diff: "+<b>two</b>\n+hidden\u202e",
   };
   const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
   const sent: unknown[] = [];
@@ -38,7 +42,7 @@ async function reviewOf(protectedFiles: string[], canApprove = true) {
       sent.push(intent);
     },
   } as unknown as LiveViewer);
-  view.update(live, { section: "work" }, "issue:github.com:12345:7");
+  view.update(live, { section }, "issue:github.com:12345:7");
   await until(() => view.root.querySelector(".publication-result") !== null);
   return { view, sent, digest };
 }
@@ -140,5 +144,68 @@ test("a moved round does not send the person to a computer", async () => {
   expect(view.root.textContent).toContain("can no longer publish");
   expect(view.root.textContent).not.toContain("Use a computer");
   expect(view.root.querySelector("button")).toBeNull();
+  view.dispose();
+});
+
+test("the Inbox names every changed file and says when none is protected", async () => {
+  const files = ["README.md", "docs/guide.md"];
+  const shown = async (protectedFiles: string[]) => {
+    const content = {
+      commit: "a".repeat(40),
+      title: "Say two",
+      body: "",
+      files,
+      protectedFiles,
+      diff: "+two",
+    };
+    const digest = `sha256:${createHash("sha256").update(publicationPreviewBytes(content)).digest("hex")}`;
+    const view = new PublicationReview({
+      publication: async () => ({
+        preview: { ...content, digest },
+        attempt: 1,
+        canApprove: true,
+        canWithdraw: false,
+      }),
+    } as unknown as LiveViewer);
+    view.update(live, { section: "inbox" }, "issue:github.com:12345:7");
+    expect(view.root.textContent).toBe("Reading the prepared change…");
+    await until(() => view.root.querySelector("button") !== null);
+    const text = view.root.textContent ?? "";
+    view.dispose();
+    return text;
+  };
+  const open = await shown([]);
+  expect(open).toContain("2 changed files");
+  for (const file of files) expect(open).toContain(file);
+  expect(open).toContain("None of the changed files is protected.");
+  const guarded = await shown(["README.md"]);
+  expect(guarded).toContain("This result changes protected paths:README.md");
+  expect(guarded).not.toContain("None of the changed files");
+});
+
+test("the Inbox says when the prepared change cannot be read", async () => {
+  const view = new PublicationReview({
+    publication: async () => {
+      throw new Error("offline");
+    },
+  } as unknown as LiveViewer);
+  view.update(live, { section: "inbox" }, "issue:github.com:12345:7");
+  await until(() => view.root.textContent?.includes("cannot be read"));
+  expect(view.root.querySelector("button")).toBeNull();
+  view.dispose();
+});
+
+test("Inbox displays patch text with explicit direction controls", async () => {
+  const { view } = await reviewOf([], true, "inbox");
+  expect(view.root.querySelector("pre")?.textContent).toBe(
+    "+<b>two</b>\n+hidden‹U+202E›",
+  );
+  expect(view.root.querySelector("pre b")).toBeNull();
+  view.dispose();
+});
+
+test("Inbox omits the patch when the Hub withholds approval", async () => {
+  const { view } = await reviewOf([], false, "inbox");
+  expect(view.root.querySelector("button, pre")).toBeNull();
   view.dispose();
 });

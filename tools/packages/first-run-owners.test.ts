@@ -11,6 +11,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { unmanagedRecordText } from "../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import { isRefusal } from "../../packages/hub/src/core/source-bindings/refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import { hasUserManager } from "./dispatcher-host-fixture.ts";
@@ -18,7 +19,7 @@ import { openFirstRun, REPO } from "./first-run-fixture.ts";
 import { type Forge, openForge } from "./first-run-forge.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { agentLog, planAgent, USAGE_LINE } from "./harness/session.ts";
-import { FORGE_HOST, startSuite, type Suite } from "./harness/suite.ts";
+import { FORGE_HOST, type Suite, startSuite } from "./harness/suite.ts";
 import {
   type Program,
   provisionAnchor,
@@ -137,7 +138,12 @@ function plan(forge: Forge, text: string) {
 /** The second owner's registry, which binds its repository to this Hub. */
 async function otherRegistry(instanceId: string) {
   const registry = githubRegistry({ location: OTHER_REGISTRY });
-  seed(registry.repository, [{ "README.md": "Source bindings.\n" }]);
+  seed(registry.repository, [
+    {
+      "README.md": "Source bindings.\n",
+      [`repos/${OTHER.repositoryId}.json`]: unmanagedRecordText(),
+    },
+  ]);
   const bound = await createSourceBindings({
     store: registry.store({ as: "admin" }),
     location: OTHER_REGISTRY,

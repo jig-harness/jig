@@ -43,11 +43,16 @@ import {
   decodeMarker,
   encodeMarker,
 } from "../../../../../plugin/shared/records/envelope.ts";
+import {
+  PICKUP_HOLDER_SHAPE,
+  type PickupHolder,
+} from "../../../../../plugin/shared/records/pickup-holder-shape.ts";
 import { localWriter } from "../../../../../plugin/shared/records/writer.ts";
 import { type Infer, matches } from "../../../../../plugin/shared/shapes.ts";
 import {
   CLAIM_MARKER_PAYLOAD_SHAPE,
-  CLAIM_OVERRIDE_SHAPE,
+  CLAIM_OVERRIDE_READ_SHAPE,
+  type CLAIM_OVERRIDE_SHAPE,
   CLAIM_OUTCOME_PAYLOAD_SHAPE,
   type CLAIM_OUTCOMES,
 } from "../../../../../plugin/shared/records/marker-shapes.ts";
@@ -60,7 +65,7 @@ const CLAIM_MARKER_VERSION = 1;
 /** What a claim marker claims: the item it is on. */
 const CLAIM_MARKER_KEY = "claim";
 
-export interface ClaimMarkerFacts {
+export interface ClaimMarkerFacts<Override = MarkerOverride> {
   /**
    * The claim attempt the marker stands for, unique to it, so the claim
    * finds its own comment when it reads the item's markers back; absent on
@@ -73,29 +78,29 @@ export interface ClaimMarkerFacts {
   branch: string;
   /** Who the item is now assigned to. */
   claimant: string;
+  holder?: PickupHolder;
   /** A claim started ahead of the item's open blockers on a person's decision. */
-  override?: MarkerOverride;
+  override?: Override;
   at: string;
 }
 
 export type MarkerOverride = Infer<typeof CLAIM_OVERRIDE_SHAPE>;
+type ReadMarkerOverride = Infer<typeof CLAIM_OVERRIDE_READ_SHAPE>;
 
 const OUTCOME_DATA = "jig-claim-outcome";
 
 export type ClaimOutcome = (typeof CLAIM_OUTCOMES)[number];
+
+/** Whether a claim outcome ends the attempt so its marker holds nothing. */
+export function isTerminalClaimOutcome(outcome: ClaimOutcome): boolean {
+  return outcome === "released" || outcome === "unresolved";
+}
 
 export interface ClaimOutcomeFacts {
   /** The attempt the outcome is of, as its marker names it. */
   attempt: string;
   outcome: ClaimOutcome;
   at: string;
-}
-
-/** The session the claim runs in, as the intent chain names it. */
-export function claimSession(
-  env: Record<string, string | undefined> = process.env,
-): string {
-  return env.CLAUDE_CODE_SESSION_ID || env.CODEX_THREAD_ID || "unknown";
 }
 
 /** The branch checked out at `root`; `HEAD` when detached or unreadable. */
@@ -124,6 +129,7 @@ export function claimMarkerBody(facts: ClaimMarkerFacts): string {
       session: facts.session,
       branch: facts.branch,
       claimant: facts.claimant,
+      ...(facts.holder === undefined ? {} : { holder: facts.holder }),
       ...(facts.override === undefined ? {} : { override: facts.override }),
     },
   );
@@ -139,7 +145,7 @@ export function claimMarkerBody(facts: ClaimMarkerFacts): string {
 export function readClaimMarker(
   body: string,
   host?: string,
-): ClaimMarkerFacts | null {
+): ClaimMarkerFacts<ReadMarkerOverride> | null {
   if (!body.includes(`<!-- ${CLAIM_DATA}`)) return null;
   const read = decodeMarker(body, CLAIM_DATA, CLAIM_MARKER_KIND);
   if (
@@ -147,7 +153,10 @@ export function readClaimMarker(
     (host !== undefined && read.value.envelope.writer.host !== host)
   )
     return null;
-  const { override, ...held } = read.value.payload as Record<string, unknown>;
+  const { override, holder, ...held } = read.value.payload as Record<
+    string,
+    unknown
+  >;
   if (!matches(CLAIM_MARKER_PAYLOAD_SHAPE, held)) return null;
   const { attempt, session, branch, claimant } = held;
   return {
@@ -155,7 +164,8 @@ export function readClaimMarker(
     session,
     branch,
     claimant,
-    ...(matches(CLAIM_OVERRIDE_SHAPE, override) ? { override } : {}),
+    ...(matches(PICKUP_HOLDER_SHAPE, holder) ? { holder } : {}),
+    ...(matches(CLAIM_OVERRIDE_READ_SHAPE, override) ? { override } : {}),
     at: read.value.envelope.at,
   };
 }

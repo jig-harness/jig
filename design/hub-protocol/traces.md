@@ -1093,7 +1093,7 @@ The viewer immediately requests part 2 using the `batchId` and `partIndex: 2`, a
 
 ### Step 2: Claim rejected during quarantine with signed `retryMs` (`OP-HOST-04`)
 
-- **Rule:** During quarantine, `host.hello`, `host.status`, `host.held-state`, `effect.reconcile` and `effect.escalate` are permitted, while new claims and new admissions fail closed with `503 quarantine-active`.
+- **Rule:** During quarantine, including a long recovery hold, `host.hello`, `host.status`, `host.held-state`, `effect.reconcile`, `effect.escalate`, source intake, `credential.refresh` and `host.leave` are permitted because they admit no work or effect, while new claims and new admissions fail closed with `503 quarantine-active`.
 
 <!-- schema: common.schema.json#/$defs/errorEnvelope -->
 ```json

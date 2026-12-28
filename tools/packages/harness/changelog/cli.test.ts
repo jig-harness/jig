@@ -8,8 +8,10 @@ import { join } from "node:path";
 import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import {
   cleanEnv,
+  COMMON_CHANGELOG,
   commit,
   git,
+  gitAt,
   jigYaml,
   KEEP_CHANGELOG,
   repository,
@@ -301,5 +303,98 @@ describe("where the configuration and the base come from", () => {
     });
     expect(result.code).toBe(0);
     expect(result.out).toContain("branch checks skipped (HEAD is origin/main)");
+  });
+});
+
+describe("a note a squash merge would leave to the pull request's author", () => {
+  const BOT = "renovate[bot]";
+  const REFUSAL =
+    "changes/a.md: every commit that wrote it is by a bot, and a release credits people only: name them with `authors:` in the note's front matter";
+  const note = (authors = "") =>
+    `---\nrelease: patch\n${authors}---\n### Fixed\n\n- Bump x\n`;
+
+  /** A bot's branch `work` on which a person wrote the note `text`. */
+  function bumped(text = note(), base: Record<string, string> = {}): string {
+    const root = repository({
+      "CHANGELOG.md": COMMON_CHANGELOG,
+      "package.json": `{"version": "1.2.0"}\n`,
+      ".config/jig.yaml": jigYaml(
+        "  file: CHANGELOG.md\n  format: common-changelog",
+      ),
+      ...base,
+    });
+    git(root, "remote", "add", "origin", "https://github.com/o/r.git");
+    git(root, "checkout", "-qb", "work");
+    commit(root, { "dep.txt": "2\n" }, "Bump x", BOT);
+    commit(root, { "changes/a.md": text }, "Write the note", "Jane Doe");
+    return root;
+  }
+
+  /** The check in the job a pull request by `login` started. */
+  function check(
+    root: string,
+    login: string,
+    repo: Record<string, boolean> = { allow_squash_merge: true },
+    args: string[] = [],
+  ) {
+    const dir = temporary();
+    write(
+      dir,
+      "event.json",
+      JSON.stringify({
+        pull_request: { user: { login }, base: { ref: "main", repo } },
+      }),
+    );
+    return run("check.ts", ["--base", "main", ...args], root, {
+      GITHUB_EVENT_PATH: `${dir}/event.json`,
+    });
+  }
+
+  /** The release step after `work` was squash-merged as one commit by the bot. */
+  function releaseSquashed(root: string) {
+    git(root, "checkout", "-q", "main");
+    git(root, "merge", "--squash", "-q", "work");
+    gitAt(root, { GIT_AUTHOR_NAME: BOT }, "commit", "-qm", "Bump x (#3)");
+    return run("release.ts", [], root);
+  }
+
+  test("is refused with the release's own message, and passes both with authors", () => {
+    const root = bumped();
+    const checked = check(root, BOT);
+    expect(checked.err).toContain(REFUSAL);
+    expect(checked.code).toBe(1);
+    const released = releaseSquashed(root);
+    expect(released.err).toContain(REFUSAL);
+    expect(released.code).toBe(1);
+
+    const named = bumped(note("authors: Jane Doe\n"));
+    expect(check(named, BOT)).toMatchObject({ code: 0, err: "" });
+    expect(releaseSquashed(named).code).toBe(0);
+  });
+
+  test("is judged by its commits for a person's pull request or without squash merging", () => {
+    const root = bumped();
+    expect(check(root, "jane")).toMatchObject({ code: 0, err: "" });
+    expect(check(root, BOT, { allow_squash_merge: false })).toMatchObject({
+      code: 0,
+      err: "",
+    });
+    expect(run("check.ts", ["--base", "main"], root).code).toBe(0);
+  });
+
+  test("--pr-author names the author where the event does not, and wins over it", () => {
+    const root = bumped();
+    const local = run("check.ts", ["--base", "main", "--pr-author", BOT], root);
+    expect(local.code).toBe(1);
+    expect(local.err).toContain(REFUSAL);
+    expect(check(root, BOT, {}, ["--pr-author", "jane"]).code).toBe(0);
+  });
+
+  test("passes when a person wrote it on the base, whom the release still credits", () => {
+    const root = bumped(note(), {
+      "changes/a.md": note().replace("Bump x", "Bump w"),
+    });
+    expect(check(root, BOT)).toMatchObject({ code: 0, err: "" });
+    expect(releaseSquashed(root).code).toBe(0);
   });
 });

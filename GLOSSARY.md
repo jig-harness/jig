@@ -182,9 +182,11 @@ make, use the entry's term instead.
   item before the items it is blocked by are finished. A claim refuses an
   item with an open blocker; in an interactive session the person may claim
   it anyway with a reason (`do-item tracker claim --override-blockers`), which
-  clears that refusal alone. The claim states what starting early risks,
-  then records who decided, why and which blockers were open, on the item
-  and in its pull request. An agent never decides one on its own
+  clears refusals for open blockers. The claim states what starting early
+  risks. The tracker record names the identity used to claim the item,
+  the person's reason and the open blocker keys. The pull request gives
+  the reason and any blocker keys as merge advice. The decision belongs
+  to the person
   ([do-item](plugin/skills/do-item/README.md#starting-ahead-of-open-blockers)).
 - **Tracker namespace** — the stable name of the tracker collection whose
   served assignments a repository reads: `linear:<team>` for Linear, or
@@ -219,7 +221,7 @@ make, use the entry's term instead.
   improvised", "no backward compatibility yet") paired with the explicit
   condition under which it flips (its *flip condition*). A disposition
   without a flip condition becomes dogma. In the Procedures pilot's records it
-  means something else: a person's decision about one *finding*.
+  means something else: a person's decision about one [*finding*](#finding).
 - **Tool delta** — a runtime-specific instruction file (`CLAUDE.md`,
   `.cursorrules`, …) carrying only what is specific to that runtime, with the
   universal instruction file brought in by the runtime's import or native
@@ -535,7 +537,7 @@ make, use the entry's term instead.
   `[reviewed: db-migration]`) recording that a mandatory process step
   happened, required by a commit-msg hook and re-verified by a gate the
   committer can't skip.
-- **Change-area catalog** — one machine-readable file mapping path patterns to
+- <a id="change-area-catalog"></a>**Change-area catalog** — one machine-readable file mapping path patterns to
   named *change-areas* and their implications (which CI jobs run, which reviews
   are mandatory, which deploy tier applies). It is the *SSoT* every consumer
   reads via generated *projections*, instead of each re-hardcoding its own
@@ -665,9 +667,13 @@ make, use the entry's term instead.
   a different visible form. Jig enforces the 39-character GitHub.com grammar
   where it reads an account's login on its
   own (a served person, the signed-in login, a reviewer, a parked
-  question's person, the owners a dashboard token answers for), but not
-  where it reads a repository's owner out of a repository's name (an
-  address, the GitHub tracker settings, an `owner/repo` slug).
+  question's person, the owners a dashboard token answers for). A managed
+  user can own repositories in their own namespace (`mona_acme/tools`), so
+  where Jig reads a repository's owner out of a repository's name (an
+  address, the GitHub tracker and reflection settings, an issue key, a
+  remote or web address, an `owner/repo` slug) it takes the short code too,
+  and a user's board address (`users/mona_acme`); an organization's name
+  holds no underscore, so an organization's board address takes none.
 - **Expression injection** — a value an outsider can set (a branch name, a
   pull-request title, a commit message, a dispatch input) that a CI
   provider's expression syntax substitutes into a script's text before the
@@ -717,12 +723,25 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
-- <a id="proof-obligation"></a>**Proof obligation** — a requirement that a
-  handler keeps a proof: an entry in the *boundary map* naming the handler's
-  path, the package that owns it and the task whose evidence proves it.
-  Moving or deleting the handler fails the package check unless the entry
-  follows it, names a replacement that takes it over, or is retired with a
-  reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="proof-obligation"></a>**Proof obligation** — a requirement that
+  something keeps a proof. It takes two forms. A handler's obligation is an
+  entry in the *boundary map* naming the handler's path, the package that
+  owns it and the task whose evidence proves it; moving or deleting the
+  handler fails the package check unless the entry follows it, names a
+  replacement that takes it over, or is retired with a reason
+  ([packages](packages/README.md#the-boundary-map)). A theorem's obligation
+  is an entry in the *obligation register* naming the theorem, its expected
+  statement, the axioms and constants it may use, and the *retirement
+  records* of the tests it replaces; the compiled check fails when the
+  theorem is missing or differs
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
+- <a id="obligation-register"></a>**Obligation register** — the Lean file
+  `formal/JigFormal/Obligations.lean` that lists every theorem obligation.
+  The compiled check builds it and fails when the register is empty, a
+  listed theorem is missing or states something else, the project constants
+  its statement and proof use directly differ from the entry's list, or
+  anything it depends on rests on an axiom the entry does not allow
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
 - <a id="retirement-record"></a>**Retirement record** — the entry under a
   theorem that identifies one retired test assertion, its production replay,
   and the evidence that a deliberate defect caused a check to fail both
@@ -816,7 +835,7 @@ make, use the entry's term instead.
   failure signature. It excludes changing details such as run IDs and times,
   so repeated failures find one issue. See
   [M11](modules/M11-process-observability/README.md#scheduled-failures-one-issue-per-cause).
-- **Fencing** — protection against a worker that still believes it holds an
+- <a id="fencing"></a>**Fencing** — protection against a worker that still believes it holds an
   expired lock. Each lock acquisition gets a number larger than every earlier
   one, and every write carries it; the store refuses a write whose number is
   older than the newest it has seen, so the replaced worker cannot overwrite
@@ -955,8 +974,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
-- **Merge class** — a repository rule that selects pull requests whose
-  exact reviewed head the dispatcher may merge. The default branch defines
+- **Merge class** — in release v0.442.6, a repository rule that selects pull
+  requests whose exact reviewed head the dispatcher may merge; nothing on the
+  hosted Hub reads one. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 
 <a id="merge-wish"></a>
@@ -1007,6 +1027,27 @@ make, use the entry's term instead.
   touching the same file is only overlap. A revert someone states, and a person
   correcting their own change, are kept apart from an undo between different
   owners.
+- <a id="post-merge-repair"></a>**Post-merge repair** — a later merged change
+  that reverts or repairs an earlier merged change within a declared follow-up
+  window, reported as a stated revert, a stated repair or a candidate repair.
+  A planned follow-up and a mechanical change are never repairs. A candidate
+  is a lead to check, not a verdict
+  ([M11](modules/M11-process-observability/README.md#what-happens-after-the-merge)).
+- <a id="stated-revert"></a>**Stated revert** — a later change whose message
+  says it reverts an earlier change. It is kept apart from a candidate repair
+  and from a stated repair.
+- <a id="stated-repair"></a>**Stated repair** — a later change that names an
+  earlier change as the origin of the defect it repairs. It is kept apart
+  from a candidate repair.
+- <a id="candidate-repair"></a>**Candidate repair** — a later change of a
+  declared repair type that modifies or deletes an earlier change's lines
+  above declared thresholds for how many lines, what share of the later
+  change and how soon. It is a lead, not a verdict, and its rate is reported
+  unadjudicated; a seeded audit sheet hides each row's group so a person can
+  grade a sample and the report can state precision.
+- <a id="planned-follow-up"></a>**Planned follow-up** — a later change that
+  settles a review finding an earlier change deferred. It is expected work
+  and never counts as a repair.
 - <a id="delivery-unit"></a>**Delivery Unit (DU)** — a proposed estimate of
   the engineering work represented by a delivery. Compare scores under
   the same policy revision and a comparable *workload mix*. Measure time,
@@ -1032,9 +1073,10 @@ make, use the entry's term instead.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="trimmed-evidence"></a>**Trimmed evidence** — what the hosted hub
   keeps of a measured fact once its 28 days are over: its identity, revision,
-  day and boundary, a digest of what it said and whether it was disputed. The
-  hub knows the fact by it when the source reports it again, and does not count
-  it twice.
+  day and boundary, a digest of what it said, whether it was disputed, and for
+  a run or a claim the run it was about and the run above it. The hub knows the
+  fact by it when the source reports it again, or when a related run or claim
+  arrives later, and does not count it twice.
   See [counting and trimming](design/hub-storage/README.md#counting-and-trimming).
 - <a id="coverage-gap"></a>**Coverage gap** — the hosted hub's record that it
   could not read a source item, such as a pull request or an issue, with one
@@ -1114,7 +1156,7 @@ make, use the entry's term instead.
   the people who use it, and its own version; a change that reaches none of
   them gets no entry. A repository can release several, at their own
   versions ([M16](modules/M16-releases-versions/README.md)).
-- **Release baseline** — the recorded behaviour of a released artifact,
+- <a id="release-baseline"></a>**Release baseline** — the recorded behaviour of a released artifact,
   captured by installing the released bytes outside the checkout and
   observing each entry point: its digest, its arguments, what it prints and
   what it refuses. Presently the workflow inventory is checked against it;
@@ -1298,24 +1340,25 @@ make, use the entry's term instead.
   unparented and moved to the standing destination for its kind. New review
   deferrals go straight to the backlog with related links; they never become
   children merely because their origin belongs to the epic.
-- **Follow-up epic** — an *epic* that holds work found while another epic
+- <a id="follow-up-epic"></a>**Follow-up epic** — an *epic* that holds work found while another epic
   was under way, which that epic's designed scope does not need. It is
   linked to the original epic by a `related` relation, never as its child,
   may have another type (quality work beside a feature, for example), and
   starts only when a person assigns it or opts the host in, since ranking
   grants no authority to start
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
-- **Placed child** — an open child of an *epic* that was added after the
+- <a id="placed-child"></a>**Placed child** — an open child of an *epic* that was added after the
   epic's *execution plan* was last rendered. `/jig:plan-epic` places it in a
   lane of its own with no edge, since plans default to parallel, and holds it
   as a *human gate* until a planning session has read it against its open
   siblings, so an open step with no blocking edge never becomes eligible
   unexamined.
-- **Scope candidate** — a not-started child of an *epic* that carries a
-  mechanical sign its designed scope may not need it: its priority is below
-  what the epic's priority rule gives the epic's children, or it waits on an
-  unfinished issue outside the epic. A sign is evidence for a person to weigh;
-  a move to a *follow-up epic* is always an approval row
+- <a id="scope-candidate"></a>**Scope candidate** — a not-started child of an *epic* that carries a
+  mechanical sign its designed scope may not need it: its live priority is set
+  and both its live and rule-derived priorities are below the baseline the
+  epic's priority rule gives its children, or it waits on an unfinished issue
+  outside the epic. A sign is evidence for a person to weigh; a move to a
+  *follow-up epic* is always an approval row
   ([ADR-0031](docs/adr/ADR-0031-an-epic-keeps-only-the-work-its-designed-scope-needs.md)).
 - **Person-checks list** — one standing open issue that holds the checks only
   a person can perform after an epic's designed scope is delivered. At
@@ -1340,7 +1383,7 @@ make, use the entry's term instead.
   renders the plan, applies the mechanical changes on its own and asks a
   person once for the changes that need judgment
   ([design](design/epic-planner.md)).
-- **Critical path** — the longest chain of an *epic*'s open children that
+- <a id="critical-path"></a>**Critical path** — the longest chain of an *epic*'s open children that
   must land one after another, each child weighted by its size. Its children
   take the epic's priority in the *epic planner*'s priority rule.
 - **Lane** — a group of related children of an *epic*, named for the reader,
@@ -1359,7 +1402,9 @@ make, use the entry's term instead.
 - **Ops check** — the command a repository may declare
   (`plan_epic.ops_check_command`) to say whether the operator step a child is
   waiting on is complete. Only a complete answer with evidence lets the *epic
-  planner* propose closing the child; without the command it never does
+  planner* propose closing the child; without the command it never does. A
+  merged issue closes on the same answer only when its own evidence shows a
+  step is owed; an issue that owes none closes without asking the command
   ([CONFIGURATION.md](plugin/CONFIGURATION.md)).
 - **Relation statement** — a hold or an order stated as data rather than a
   sentence: subject references, a relation word from a closed list (such as
@@ -1650,6 +1695,20 @@ make, use the entry's term instead.
   failure), and a failed fetch is never read as a pass
   ([M14](modules/M14-testing-strategy/README.md); `fix-ci` ships it as
   `probe-base.ts`).
+
+<a id="repair-origin"></a>
+
+- **Repair origin** — the change that introduced a defect a repair change
+  fixes, stated in the repair's commit message as one `Repair-Origin`
+  trailer: a change (`#<PR>` or a commit id, with how it was established),
+  `none` when the defect is not a regression, or `unknown` when the origin
+  was looked for and not established. One change carries one statement,
+  read from history alone; `unknown` is always acceptable, and a guessed
+  origin is worse than `unknown`. The statement lets the cost of a merged
+  change be counted and traced to the check that let the defect through
+  ([M8](modules/M8-learning-loop/README.md#a-cause-that-returns),
+  [M11](modules/M11-process-observability/README.md#rework-across-runs-a-worked-example)).
+
 - **Evidence record** — the kept proof that a check ran: the command, the
   working tree it ran against (every tracked file, with its staged and
   unstaged changes, and every untracked file Git does not ignore), its exit
@@ -1714,14 +1773,14 @@ make, use the entry's term instead.
 
 <a id="finding"></a>
 
-- **Finding (Procedures pilot)** — one cause that a check reported in one
+- **Procedures pilot finding** — one cause that a check reported in one
   repository. Seeing the same cause again updates it rather than adding
   another.
 
 <a id="intervention"></a>
 
 - **Intervention** — in the proposed Procedures pilot, a merged change meant
-  to remove the cause of a *finding*, recorded with the goal it should meet.
+  to remove the cause of a [*finding*](#finding), recorded with the goal it should meet.
 
 <a id="recheck"></a>
 
@@ -1773,6 +1832,12 @@ make, use the entry's term instead.
 - **Tiered review** — a review that runs cheap pattern checks first, contract
   checks second, and an expensive semantic review last; each tier can block
   or warn, and a change only pays for the tiers its file types need.
+- <a id="reserved-change"></a>**Reserved change** — in Jig's own repository, a
+  change that merges only after the maintainer's own approval: security,
+  sign-in or authorization, releases, workflows, the licence, governance or
+  the merge rules. A change that may be one is treated as one.
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) says when an
+  agent may merge it after approval of the checked head.
 - **Red-team review** (adversarial review) — a review that reads a document
   on purpose against it, looking for what is wrong, missing or unclear
   rather than confirming what is there. The reviewer starts in **fresh
@@ -2021,6 +2086,18 @@ make, use the entry's term instead.
   as is, narrow the change or keep driving; a round with a `high` or
   `blocker` finding never counts toward the same-file streak
   ([drive-pr](plugin/skills/drive-pr/README.md#the-structural-churn-park)).
+- **Change growth and the growth advisory** — how much a *PR drive loop*'s
+  change at a round's head has grown since the head at which the pull
+  request became ready for review, by the *size budget*'s counting rule,
+  with test lines reported apart. The gate report's **growth advisory**
+  (`growthEscalationDue`) raises, changing no state and no exit code, when
+  grown non-test lines cross the declared ratio and floor after the
+  declared rounds. The *size budget* is rechecked each round; a head that
+  crossed it after opening is brought back under, or parked under the
+  `scope` *decision class* with the structural-churn park's framed choice.
+  The **growth replay** measures the distribution of growth over merged
+  pull requests, with cohort metadata, denominators and coverage
+  ([drive-pr](plugin/skills/drive-pr/README.md#change-growth-and-the-size-budget-recheck)).
 - **Session-framed decision, dispatcher-framed decision** — the *framed
   decision* a need on the dispatcher's line carries when it is not a
   *park*. A **session-framed decision** is the one a dispatched follow-up's
@@ -2185,7 +2262,7 @@ make, use the entry's term instead.
   that person; unresolving the thread alone reverses nothing. It is
   admissible because the merge stays a person's
   ([drive-pr](plugin/skills/drive-pr/SKILL.md)).
-- **Transparent follow-up** — a review bot's comment after a reply the drive
+- <a id="transparent-follow-up"></a>**Transparent follow-up** — a review bot's comment after a reply the drive
   is holding open until its fix is pushed, which carries no new finding. No
   unquoted line of it opens with an outcome token, and it is either a
   confirmation carrying the bot's confirmation marker, or a chat
@@ -2319,14 +2396,14 @@ make, use the entry's term instead.
   Collapsing the two feeds a *miss→lens flywheel* false positives the reviewer
   never committed, training away findings it got right. Still needs a trail
   naming what superseded it.
-- **Post-merge stage** — the step after a pull request merges that settles
+- <a id="post-merge-stage"></a>**Post-merge stage** — the step after a pull request merges that settles
   what the merge still owes: for each class of residual obligation (the
   tracker state, deferred findings, out-of-tree actions, temporary
   scaffolding, live verification, the next step) it records *owed* (filed or
   done) or *not owed* (with the evidence that settled it). "Nothing found" is
   not evidence
   ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).
-- **Follow-up arm** — one class of obligation the *post-merge stage* checks,
+- <a id="follow-up-arm"></a>**Follow-up arm** — one class of obligation the *post-merge stage* checks,
   such as the tracker item, deferred findings or live verification, ending
   with one verdict: owed (done or filed), not owed (with a checkable fact),
   pending (it settles by itself, such as a rollout in progress) or unread.
@@ -2385,6 +2462,32 @@ make, use the entry's term instead.
   the drive, whoever wrote it
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
+- <a id="failure-title"></a>**Failure title** — a check-run title that says
+  the check run ended without its review: it contains one of the whole words
+  `did not complete`, `incomplete`, `fail`, `failed`, `failure` or `error`,
+  in any case, and nowhere has a phrase that names none, such as
+  `No error found` or `0 critical errors`. Such a phrase excludes the whole
+  title, so `Review failed without error details` is not a failure title.
+  The drive reads a reviewer check run's summary for gave-up words only under
+  a failure title, since a review's own summary may quote them
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
+- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — the drive's
+  record that the reviewer's check run on the head has completed and says it
+  will not retry, in its title or in its summary under a *failure title*. A
+  run that has not completed never carries it. Its two fields are recorded
+  under different conditions. `reviewer.gaveUp` in the status JSON is `true`
+  for such a run whatever its conclusion. `reviewerGaveUp: true` on the stop
+  event, beside `reviewerHead`, is recorded only on a `REVIEWER_FAILED` (exit
+  `7`) stop whose status read reports a `neutral` conclusion and a full
+  40-character head commit: a neutral run that says it will not retry stops
+  the drive on its first read when the reviewer has no review of that head. A
+  stop on any other conclusion, such as `failure`, records no reviewer
+  evidence, even when `reviewer.gaveUp` is `true`. No code in this repository
+  reads the stop-event field; it stays in the drive's state and ledger as a
+  record
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
 - <a id="managed-review"></a>**Managed review** — a proposed mode in which
   the hosted hub schedules a review and reserves its budget. A separate
   reviewer analyzes the change. The *drive* handles the findings alongside
@@ -2470,8 +2573,8 @@ make, use the entry's term instead.
 - **Reflection** — the cycle that accumulates end-of-session feedback into an
   inbox and processes it into *proposed* scaffolding changes, which a human
   approves before anything is edited (self-modifying rules stay *HITL*).
-- **Reflection store** — where reflection's records accumulate, shared by
-  every repository that reflects into it: an append-only log of *findings*
+- <a id="reflection-store"></a>**Reflection store** — where reflection's records accumulate, shared by
+  every repository that reflects into it: an append-only log of findings
   (what a session learned about the scaffolding) and *decisions* about them,
   from which a finding's status is computed. Any store answering the same
   contract (`check`, `append`, `list`, `diagnose`) will do; a folder of files
@@ -2600,7 +2703,7 @@ make, use the entry's term instead.
   each part, the source (the rules, or the person who chose instead, whose
   choice always wins) and whether it was applied recorded on the pull request
   ([design](design/agent-routing.md)).
-- **Complexity tier** — how hard one piece of work is, for its *route*; it is not chosen from how important the job sounds:
+- <a id="complexity-tier"></a>**Complexity tier** — how hard one piece of work is, for its *route*; it is not chosen from how important the job sounds:
   simple, standard or complex, derived from its *work type*, its size and
   the flags a repository marks complex at any size (a migration, an API
   change). Each tier maps to a model per agent tool, by default Sonnet or
@@ -3274,7 +3377,7 @@ make, use the entry's term instead.
   that hold the provider to the account's base URL, so no other login,
   plugin or endpoint is used in the pass
   ([design/provider-accounts.md](design/provider-accounts.md#the-provider-pin)).
-- **Agent harness** — the program that runs an AI model as an agent: it
+- <a id="agent-harness"></a>**Agent harness** — the program that runs an AI model as an agent: it
   reads the prompt, calls the tools, edits files and ends with a result.
   Claude Code and Codex are the harnesses Jig supports, and OpenCode an
   opt-in trial that runs only under a *provider account*. Jig
@@ -3394,6 +3497,31 @@ make, use the entry's term instead.
   account*, the *dispatcher* reads how much of each is used, and parks the
   account until the reset of any that is spent
   ([design/provider-accounts.md](design/provider-accounts.md#usage-windows)).
+- <a id="outside-consumer"></a>**Outside consumer** — anything outside the
+  *dispatcher* that spends a subscription login one of its accounts uses, so
+  that it spends the account's *usage windows* without holding a *slot*: a
+  service such as an automated pull-request reviewer, a manual session, a host
+  without enrollment or an old client. A host names the services among them
+  in `accounts[].outside_consumers`. On `main`, the machine-file reader
+  validates those names only; in `v0.442.5`, the standalone dispatcher treated
+  an account declaring them as shared, held it closed when a readable usage
+  source could not be read, kept any configured
+  [shared-account reserve](#shared-account-reserve), and accepted
+  quota-failure reports for it. Not a *consumer repository*, which is a
+  repository that uses Jig.
+- <a id="shared-account-reserve"></a>**Shared-account reserve** — the share
+  of each *usage window* a subscription account keeps free for work outside
+  the dispatcher, such as an *outside consumer*, declared per window as
+  `accounts[].reserve`. On `main`, the machine-file reader validates that
+  mapping only; the hosted-Hub dispatcher enforces its separate per-runner
+  `reserve` (`short` and `weekly` windows in `host.json`) without raising a
+  `shared-account-quota` need. In `v0.442.5`, the standalone dispatcher
+  admitted no new launch on an account once a reserved window reached
+  `100% - reserve`, left passes already running to finish, resumed once the
+  window reset, and raised an urgent `shared-account-quota` need per account
+  and window
+  ([plugin/CONFIGURATION.md](plugin/CONFIGURATION.md#the-machines-dispatch-file),
+  [design/hub-slot-pools.md](design/hub-slot-pools.md)).
 - **Harness profile** — the configuration a stage's *agent harness* runs
   with, kept apart from the host's own configuration of that harness: its
   instructions, system-prompt text, skills and the extensions it may load.
@@ -3406,7 +3534,8 @@ make, use the entry's term instead.
   *dispatcher* starts no pass for the repository on an account of another
   provider; a subscription account counts under its vendor's provider. A
   repository with no list uses only its Claude and OpenAI subscription
-  accounts.
+  accounts under the local dispatcher; a hosted Hub then restricts no
+  provider.
 - **BYOK (bring your own key)** — paying a model provider with a key the
   team or the host already holds, in place of a subscription the agent
   program's vendor sells. In Jig that is a *provider account*.
@@ -3422,7 +3551,7 @@ make, use the entry's term instead.
   closed by one pull request, with one commit for each issue, so the review
   is paid once instead of once per issue
   ([work-batch](plugin/skills/work-batch/README.md)).
-- **Batch anchor** — what a batch is drawn from: an area of the
+- <a id="batch-anchor"></a>**Batch anchor** — what a batch is drawn from: an area of the
   *change-area catalog*, a path in the repository, an epic, or one issue
   whose area's other open issues join it.
 - **In-flight compatibility bucket** — one of four classes a *dispatcher*
@@ -3461,15 +3590,23 @@ make, use the entry's term instead.
   workspace in one *workspace runtime*. Providers differ only in that last
   step, so adding one does not change the rest of the launcher; which exist
   and which are planned is in the launcher's README on `main`.
-- **Dispatcher** — on `main`'s retired release (`v0.442.5`), the standalone
-  program that started the stages of the execution line with nobody at the
-  keyboard: a pickup for an item assigned to the *factory identity*, a
-  restart of a stopped review drive, and the follow-up after a merge. It ran
-  as a *tick* on a timer, started sessions through a *session runtime*, and
-  never answered a parked question. It was Jig's first *control plane*. On
-  `hub-1.0` branch, the [host dispatcher](packages/hub/README.md#run-work-on-a-host)
-  claims offers from the Hub, runs them and publishes their results.
-- **Tick** — one run of the standalone *dispatcher* in `v0.442.5`: read the tracker, the pull
+- **Dispatcher** — in the retired standalone release line (up to `v0.442.6`),
+  the standalone program that started the stages of the execution line with
+  nobody at the keyboard: a pickup for an item assigned to the *factory
+  identity*, a restart of a stopped review drive, and the follow-up after a
+  merge. It ran as a *tick* on a timer, started sessions through a *session
+  runtime*, and never answered a parked question. It was Jig's first *control
+  plane*. On `main`, the
+  [dispatcher](packages/hub/README.md#run-work-on-a-host) is the program on
+  each *machine* that claims offers from the *hub*, runs them and publishes
+  their results. It stays a separate process, designed to run under its own
+  system user because it holds the machine's accounts and credentials; running
+  the hub and dispatcher as user units of one account shares that account's
+  access to those credentials (see [the hub guide](packages/hub/README.md)).
+  Texts for users say *machine* instead
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+- **Tick** — one run of the standalone *dispatcher* in the retired standalone
+  release line (up to `v0.442.6`): read the tracker, the pull
   requests' drive ledgers and the running sessions, work out which stages
   are wanted and not running, report them, and start them only when told
   to. What is wanted comes from those records alone; the dispatcher keeps
@@ -3639,7 +3776,7 @@ make, use the entry's term instead.
   succeeds. Of two, the earlier comment wins, and the later run stands
   down. Only a marker from the dispatcher's own account or from an owner,
   member or collaborator of the repository counts.
-- **Address (of a station)** — the name of one *station* on one piece of
+- <a id="address-of-a-station"></a>**Address (of a station)** — the name of one *station* on one piece of
   work, written `station@repository#key`: `drive@jig#456` is the drive of
   pull request 456. Nobody declares one. It is resolved from the records
   the line keeps (the tracker claim, the *drive ledger*, the *launch
@@ -3659,12 +3796,13 @@ make, use the entry's term instead.
   An item already in the tracker's pull-request-open state, or with a move
   to it still to make, keeps its existing handling and is not reported as
   carried.
-- **Dispatch dashboard** — on `main`'s retired release (`v0.442.5`), the
-  page a person watched and steered the standalone execution line from, and
-  the process that served it (`jig dispatch dashboard`). Its source and
-  command remain only on `main`'s release and have left the `hub-1.0`
-  branch, where Relay replaces it. The retired page showed one host's
-  *dispatcher*: what was safe to merge, what waited on the person, what ran,
+- **Dispatch dashboard** — in the retired standalone release line (up to
+  `v0.442.6`), the page a person watched and steered the standalone execution
+  line from, and the process that served it (`jig dispatch dashboard`). Its
+  source and command remain only in that release line; on `main`, Jig's
+  dashboard (*Relay* in the code) replaces it. The retired page showed one
+  *machine*'s *dispatcher*: what was safe to merge, what waited on the person,
+  what ran,
   what was queued, and (in its Capacity view) account quota and roles. Each
   machine served its own read-only loopback dashboard, and its page's Send
   posted a parked decision's answer from the person's browser with a token
@@ -3699,7 +3837,7 @@ make, use the entry's term instead.
 - **QR code** (quick response code) — a square barcode a phone camera can
   scan to open an address; scanning transfers the address and does not
   authenticate the reader.
-- **Secure context** — a page environment the browser considers trustworthy,
+- <a id="secure-context"></a>**Secure context** — a page environment the browser considers trustworthy,
   normally because it was delivered over an encrypted web connection or
   from the browser's own loopback address. Browser APIs such as the
   clipboard require it, and may also require permission. An unencrypted web connection to another
@@ -3707,7 +3845,7 @@ make, use the entry's term instead.
   encrypted. A phone reads
   the *dispatch dashboard* through its encrypted private-network front for this reason. See
   [MDN's secure-context definition](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts).
-- **Private-network front** — a layer that publishes a
+- <a id="private-network-front"></a>**Private-network front** — a layer that publishes a
   machine's *dispatch dashboard* from its loopback address to a private network, with a
   certificate, so a phone can open the page; called a front for short.
   Tailscale Serve is its first implementation: it can name the viewer in a
@@ -3742,25 +3880,47 @@ make, use the entry's term instead.
   encryption scheme that also detects changed ciphertext. Each encryption
   under a key needs a fresh nonce, a value used only once.
   See [the unlock design](design/priorities-and-overview.md#phone-unlock-and-browser-evidence).
-- <a id="hub"></a>**Hub** — Jig's *shared control plane*. It reconciles source facts,
-  schedules managed work and records authority for launches and writes.
-  Outside managed scope the local harness runs independently. See
-  [Hub architecture and access](docs/architecture/hub.md).
+- <a id="hub"></a>**Hub** — the server a team runs so that Jig runs the work
+  by itself, on one *machine* or many: Jig's *shared control plane*. It
+  reconciles source facts, schedules managed work and records authority for
+  launches and writes. Jig comes in two steps: in your session, where a
+  person starts the skills without a hub for work outside *managed mode*, and
+  with a hub. Where the hub runs (a person's machine or a team's server) and
+  how it hears of changes for each source (*webhooks* at once, or looking on
+  a schedule) are two settings of the second step, not levels; a private hub
+  can take webhooks
+  ([ADR-0016 § v1.17](docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-22--two-steps-in-your-session-and-with-a-hub-v117)).
+  Texts for users write "the hub" in lower case, only in texts for whoever
+  installs, operates or evaluates deploying Jig; a person using the dashboard
+  reads "Jig" ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  The hub on `main` that schedules managed work has no public release;
+  `v0.442.6` ships only the earlier optional hub (`jig hub serve`), which
+  does not schedule work.
+  See [Hub architecture and access](docs/architecture/hub.md).
+- <a id="machine"></a>**Machine** — a computer where agents work, whether a
+  person starts them in a session or a *hub* offers them the work. Code, designs and maintainers' documents
+  call it a host, and the program on it the *dispatcher*; a runner is one of
+  the agent configurations it runs. Texts for users say machine
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  *Avoid* in texts for users: host, dispatcher, runner.
 - <a id="hub-instance"></a>**Hub instance** — one independently trusted
   *hub* with a stable identity, its own keys, permissions and data.
   A **deployment** is the infrastructure running it. Moving a hub to
   another machine can preserve the instance. See the [proposed
   boundary](design/hub-data.md#instance-boundaries).
 - <a id="managed-mode"></a>**Managed mode** — the Hub's way to automate
-  dispatch. One *hub* schedules the work. The host decides whether
+  dispatch, the second of Jig's two steps. One *hub* schedules the work. The host decides whether
   it can run each task. The host needs current authority to admit a new
   launch or write. See [the hosted hub](design/hosted-hub.md).
 - <a id="attached-dispatcher"></a>**Attached dispatcher** — a dispatcher
-  installed alongside the [proposed hosted hub](design/hosted-hub.md)
-  on one machine. It runs under a separate account and follows the same
-  rules as a remote execution host.
+  installed alongside the [hub](design/hosted-hub.md) on one machine. It runs under a separate account and follows the same
+  rules as a remote execution host; on a single machine, running the hub
+  directly without a container requires the proven isolation boundary of
+  [ADR-0038](docs/adr/ADR-0038-a-single-machine-hub-may-run-directly-under-proven-isolation.md).
 - <a id="integration-runtime"></a>**Integration runtime** — a separately
-  installed connector for a [private hub](design/hosted-hub.md#what-each-installation-includes).
+  installed connector for a [hub](design/hosted-hub.md#what-each-installation-includes)
+  that polls an assigned source scope on a schedule; a private hub can take
+  *webhooks* too, and a deployment can choose webhooks or polling per source.
   It reads changes from approved sources and reports observations to the
   hub. It has no authority to run tasks or change those sources.
 - <a id="authority-generation"></a>**Authority generation** — the increasing
@@ -3778,12 +3938,24 @@ make, use the entry's term instead.
   history can only grow, and it is outside every checkout and every hub, so a
   second hub or an old backup reads there that a source is not its own. It is
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
-- <a id="checkpoint"></a>**Checkpoint** — a signed `checkpoint.json` at
-  the root of a protected [source-binding](#source-binding) registry. It
-  records every subject and the namespace declaration at `atCommit` in
-  canonical JSON and names the preceding checkpoint by its digest when
-  one exists. A verified checkpoint bounds the history a reader must walk
-  to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
+- <a id="service-account"></a>**Service account** — an account in a
+  tracker's or forge's organization that belongs to no person, so it keeps
+  working when people leave. On Jira Cloud it is the second way to sign the
+  hub in, beside a [3LO app](#3lo-app): the hub holds its read credential,
+  and only the dispatcher holds its read-and-write credential. See
+  [Jira as a source](design/hub-jira.md#signing-in).
+- <a id="3lo-app"></a>**3LO app** — an app registered with Atlassian that acts
+  for an account which agreed to it once in a browser ("three-legged OAuth",
+  the OAuth 2.0 authorization code flow). The app gets an access token that
+  ends soon and a refresh token that is replaced at every use. The hub signs
+  in to Jira Cloud this way with an account made for it. See
+  [Jira as a source](design/hub-jira.md#signing-in).
+- <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
+  [source-binding](#source-binding) registry. Its root file `checkpoint.json`
+  holds the snapshot or lists its parts. The snapshot records every subject
+  and the namespace declaration at `atCommit` in canonical JSON and names
+  the preceding checkpoint by its digest when one exists. A verified
+  checkpoint bounds the history a reader must walk to the commits after it. See the [registry guide](packages/hub/src/core/source-bindings/README.md#checkpoints-authority-and-continuity-proof).
 - <a id="checkpoint-authority"></a>**Checkpoint authority** — the registry
   owner's trusted [Ed25519](#ed25519) keys for signing a [checkpoint](#checkpoint).
   The reader gets the public keys through its trusted `checkpointKeys`
@@ -3806,8 +3978,13 @@ make, use the entry's term instead.
   the last verified revocation check against its operator-configured bound
   in the [rolling upgrade proposal](design/hub-rolling-upgrades.md). When
   it runs out, managed authorization expires until a fresh check succeeds.
-- <a id="relay"></a>**Relay** — the hosted Hub dashboard. It shows work,
-  decisions, merge evidence and fleet health within the viewer's grant.
+- <a id="relay"></a>**Relay** — the name the code and the designs give
+  Jig's dashboard and installed app. It shows work, decisions, merge
+  evidence and fleet health within the viewer's grant. Users read "Jig":
+  Relay was a design's name. Stored values that carry it, such as the
+  browser's `jig-relay-…` keys and `/relay.html`, keep it
+  ([ADR-0037](docs/adr/ADR-0037-users-read-jig-the-hub-and-machine.md)).
+  *Avoid* in texts for users: Relay, Jig Relay.
 - <a id="effect-admission"></a>**Effect admission** — the Hub's durable
   decision to permit a specific launch or write. See [admission and
   handoff](docs/architecture/hub.md#admission-for-each-launch-or-write).
@@ -4159,6 +4336,10 @@ make, use the entry's term instead.
   records the cause, how long the hold has been active and when to probe
   again. A due hold with an unknown result stays active until a validated
   probe closes it.
+- <a id="repair-place"></a>**Repair place** — one of the three slots that
+  taken-over pull requests share across the hub's repositories. While all
+  three are held, the hub pauses automatic takeovers of listed authors' pull
+  requests ([Hub README](packages/hub/README.md#take-over-what-listed-authors-open)).
 - <a id="degraded-source"></a>**Degraded source** — a source named in
   `health.degradedSources[]`: a repository or tracker with a read that the
   Hub still owes itself, that it cannot read now, or that it never listed to
@@ -4590,7 +4771,7 @@ make, use the entry's term instead.
   repository; the pickup's claim assigns it to the *factory identity*, and
   the claim marker decides between hosts that take the same item
   ([dispatch.pool](plugin/CONFIGURATION.md#dispatch)).
-- **Steward** — the agent pass a *dispatcher*'s host starts when a
+- <a id="steward"></a>**Steward** — the agent pass a *dispatcher*'s host starts when a
   repository's *judgment backlog* holds work no pass has judged, to read
   what is stopped and waiting on the line and propose what to do about it:
   re-arm a drive once when its logs show a passing cause, frame a need that
@@ -4727,7 +4908,7 @@ make, use the entry's term instead.
   never pushes it and `jig gc` never collects it; the launch's receipt names it, and, for a launch on a
   pull request, so does a comment on it, unless the forge refuses the comment. Only a host that turns on `rescue_unpushed` gets one
   ([the machine file](plugin/CONFIGURATION.md#the-machines-dispatch-file)).
-- **Act (of a need)** — the one thing a person does to settle something
+- <a id="act-of-a-need"></a>**Act (of a need)** — the one thing a person does to settle something
   that waits on them, from a closed list: Merge, Decide, Authorize, Reply,
   Do or Investigate. Each need on the *dispatch board* opens with its act,
   derived from its park's class, then the ask and the recommended option
@@ -4778,27 +4959,21 @@ make, use the entry's term instead.
   fixer reinstalls from it ([resolve-conflicts](plugin/skills/resolve-conflicts/SKILL.md)).
 - **Frozen install** — a dependency installation that uses the versions pinned
   in its lockfile and refuses inputs that would require rewriting that file.
+- **CISO (chief information security officer)** — the head of information
+  security in an organization: the person who decides which systems and data
+  a tool may reach, and who answers for that decision.
 - **WCAG (Web Content Accessibility Guidelines)** — the W3C's standard for
   making web pages usable by people with disabilities. Its levels A, AA and
   AAA are increasingly strict.
 - **CSS (Cascading Style Sheets)** — the language a web page's look is
   written in: layout, colors, type, and animation, kept apart from the
   page's content.
-- **Bleed** — a picture that runs past the edge of the page or window
-  instead of stopping at its column, a term taken from print
-  ([design/website.md](design/website.md)).
-- **Jig model** — the figure on the website's home page: a three-dimensional
-  model of a doweling jig that the browser draws as a technical drawing
-  (paper faces, ink edges) in the page's own colors, closes as the reader
-  scrolls, and turns a few degrees toward the pointer. It needs WebGL (the
-  browser's drawing interface for three-dimensional graphics) and
-  JavaScript; without them, for a reader who asks for reduced motion, or on
-  a narrow screen, a still drawing stands in its place
-  ([design/website.md](design/website.md)).
 - **GLB** — the binary form of glTF, the standard file format for
   three-dimensional models on the web: one file holding a model's parts,
   their placement, their materials and its animations, which a browser can
-  load and draw ([design/website.md](design/website.md)).
+  load and draw ([the jig's model](website/models/doweling-jig/README.md)).
+- **WebGL** — the browser's drawing interface for three-dimensional
+  graphics, which a page reaches through JavaScript.
 - **SVG (scalable vector graphics)** — an image format made of shapes and
   lines described in text, which a browser draws at any size without losing
   sharpness and which a program can write. The line figure's candidates are
@@ -4806,15 +4981,9 @@ make, use the entry's term instead.
   ([intro figure pass 2](design/prototypes/intro-figure-pass-2/README.md)).
 - **UV map** — the flat layout a three-dimensional model's surface is
   unfolded onto, giving every point on it two coordinates (called U and V)
-  so that a pattern or an image can be drawn across the surface; the website
-  draws the jig model's grain and hatching from its UV maps
-  ([design/website.md](design/website.md)).
-- **Inverted hull** — a way to draw a 3D model's outline: a second copy of
-  each part, pushed slightly outward and with only its inside faces drawn,
-  in ink. Where the part's edge curves away from the viewer, the copy shows
-  past it as a line, so smooth shapes such as a cylinder's sides get an
-  outline that edge lines alone would miss
-  ([design/website.md](design/website.md)).
+  so that a pattern or an image can be drawn across the surface; the model
+  of the doweling jig carries one for its grain and hatching
+  ([the jig's model](website/models/doweling-jig/README.md)).
 - **Implementation guidance** — the skills and notes a kind of change brings
   to whichever agent implements it, chosen by the issue's labels, the paths
   the change touches and the change areas it reaches, and handed to the

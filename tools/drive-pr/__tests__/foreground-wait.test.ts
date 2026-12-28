@@ -37,8 +37,11 @@ import {
   byPlatform,
 } from "../../../lib/test-helpers/windows-skip.ts";
 import {
+  awaitObserved,
   capturedCommand,
   capturedRunner,
+  installWindowsOutageFixture,
+  windowsOutageCommand,
 } from "./foreground-wait-observation.ts";
 
 const SCRIPT = resolve(
@@ -818,25 +821,18 @@ describe("foreground-wait.ts", () => {
     "recovered",
     "permanent outage",
     "unknown live identity",
+    "missing live child",
   ] as const)
     test(
       `an unavailable Windows process table (${mode}) ends the owned child without certifying the tree`,
       async () => {
-        const shim = join(cwd, "shim");
         const dir = join(stateRoot(), "gen-1");
         const registry = join(cwd, "registry");
-        mkdirSync(shim);
+        const { shim, snapshotFile, runnerFile, marker, deadlineGate } =
+          installWindowsOutageFixture(cwd);
         mkdirSync(dir, { recursive: true });
         mkdirSync(registry);
-        const snapshotFile = join(cwd, "native-snapshot.json");
-        const runnerFile = join(cwd, "runner-own.pid");
-        const marker = join(cwd, "owned.pid");
-        writeFakeProgram(
-          join(shim, "powershell.exe"),
-          `#!/usr/bin/env bun\nconst fs=require("node:fs");if(!fs.existsSync(${JSON.stringify(marker)})){process.stdout.write(JSON.stringify([{ProcessId:Number(fs.readFileSync(${JSON.stringify(runnerFile)},"utf8")),ParentProcessId:0,CreationDate:"2026-10-19T00:00:00.0000000Z",CommandLine:"runner"}]));}else{if(!fs.existsSync(${JSON.stringify(snapshotFile)}))process.exit(1);process.stdout.write(fs.readFileSync(${JSON.stringify(snapshotFile)}));}\n`,
-        );
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
-        const command = `require("node:fs").writeFileSync(${JSON.stringify(marker)},String(process.pid)); setInterval(()=>{},1000); setTimeout(()=>process.exit(0),30000);`;
         const args = [
           process.execPath,
           SCRIPT,
@@ -844,7 +840,7 @@ describe("foreground-wait.ts", () => {
           dir,
           "fixture",
           "--",
-          ...bunCommand(command),
+          ...bunCommand(windowsOutageCommand(marker)),
         ];
         // Modeling the platform only in this subprocess exercises the native
         // Windows cancellation branch without changing the test worker's state.
@@ -861,6 +857,8 @@ describe("foreground-wait.ts", () => {
               ...PACING,
               PATH: `${shim}${delimiter}${process.env.PATH}`,
               JIG_PROCESS_REGISTRY_DIR: registry,
+              NODE_ENV: "test",
+              DRIVE_PR_FOREGROUND_WAIT_DEADLINE_GATE: deadlineGate,
               DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "1",
               DRIVE_PR_FOREGROUND_WAIT_KILL_GRACE_MS: "100",
               ...(mode === "recovered"
@@ -875,22 +873,26 @@ describe("foreground-wait.ts", () => {
         void runner.exited.then(() => {
           runnerExited = true;
         });
+        const runnerRow = {
+          ProcessId: runner.pid,
+          ParentProcessId: process.pid,
+          CreationDate: "2026-10-19T00:00:00.0000000Z",
+          CommandLine: "runner",
+        };
         try {
-          const readyDeadline = Date.now() + 10_000;
-          while (!existsSync(marker) && Date.now() < readyDeadline)
-            await sleepMs(20);
-          expect(existsSync(marker)).toBe(true);
-          const pid = Number(readFileSync(marker, "utf8"));
+          await awaitObserved(
+            "PID published",
+            () => existsSync(marker),
+            10_000,
+          );
+          const pidText = readFileSync(marker, "utf8");
+          expect(pidText).toMatch(/^[1-9]\d*$/);
+          const pid = Number(pidText);
           if (mode === "unknown live identity")
             writeFileSync(
               snapshotFile,
               JSON.stringify([
-                {
-                  ProcessId: runner.pid,
-                  ParentProcessId: process.pid,
-                  CreationDate: "2026-10-19T00:00:00.0000000Z",
-                  CommandLine: "runner",
-                },
+                runnerRow,
                 {
                   ProcessId: pid,
                   ParentProcessId: runner.pid,
@@ -899,46 +901,42 @@ describe("foreground-wait.ts", () => {
                 },
               ]),
             );
+          if (mode === "missing live child")
+            writeFileSync(snapshotFile, JSON.stringify([runnerRow]));
+          // Start the cancellation deadline only after the fixture's PID and
+          // initial process table are ready.
+          writeFileSync(deadlineGate, "");
 
-          const deadline = Date.now() + 10_000;
-          let childGone = false;
-          while (!childGone && Date.now() < deadline) {
-            childGone = !(await alive(pid));
-            if (!childGone) await sleepMs(20);
-          }
-          expect(childGone).toBe(true);
+          if (mode !== "missing live child")
+            await awaitObserved(
+              "owned child exited",
+              async () => !(await alive(pid)),
+              10_000,
+            );
           if (mode === "recovered") {
             expect(runnerExited).toBe(false);
             expect(existsSync(join(dir, "result.json"))).toBe(false);
             expect(processRegistryRoots(registry)).toEqual([
               {
                 pid: runner.pid,
-                start: "2026-10-19T00:00:00.0000000Z",
+                start: runnerRow.CreationDate,
                 resultFile: processCompletionPath(registry, "fixture"),
               },
             ]);
             // Recover enumeration only after the owned child was forced. Its
             // absence now cannot establish what happened to unobserved descendants.
-            writeFileSync(
-              snapshotFile,
-              JSON.stringify([
-                {
-                  ProcessId: runner.pid,
-                  ParentProcessId: process.pid,
-                  CreationDate: "2026-10-19T00:00:00.0000000Z",
-                  CommandLine: "foreground runner",
-                },
-              ]),
-            );
+            writeFileSync(snapshotFile, JSON.stringify([runnerRow]));
           }
-          const recoveryDeadline = Date.now() + 10_000;
-          while (!runnerExited && Date.now() < recoveryDeadline)
-            await sleepMs(20);
-          expect(runnerExited).toBe(true);
+          await awaitObserved("runner exited", () => runnerExited, 10_000);
           expect(
             JSON.parse(readFileSync(join(dir, "result.json"), "utf8")),
           ).toMatchObject({ exitCode: 124, treeWitnessed: false });
           expect(processRegistryRoots(registry)).toBeNull();
+          if (mode === "missing live child")
+            await awaitObserved(
+              "owned child exited",
+              async () => !(await alive(pid)),
+            );
           if (mode === "permanent outage") {
             // Loss of the public copy cannot erase the registered authority.
             rmSync(join(dir, "result.json"));

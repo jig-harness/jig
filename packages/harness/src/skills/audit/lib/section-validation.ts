@@ -66,7 +66,7 @@ import {
   parseWorkBatchSection,
   sizePointsMismatch,
 } from "../../work-batch/lib/policy.ts";
-import { at, type Finding } from "./schema.ts";
+import { at, type Finding, loadSchema, type Schema } from "./schema.ts";
 
 type Config = Record<string, unknown>;
 
@@ -162,14 +162,37 @@ function checkReadyPoolTypes(
   }
 }
 
+function configuredDispatcherKeys(
+  declared: Record<string, unknown>,
+  schema: Schema,
+): string[] {
+  const configured = new Set<string>();
+  for (const field of schema.fields) {
+    if (
+      !field.path.startsWith("dispatch.") ||
+      !field.read_by.includes("dispatch") ||
+      field.deprecated !== undefined
+    )
+      continue;
+
+    const path = field.path.slice("dispatch.".length);
+    const [key] = path.split(".", 1);
+    if (key === undefined || LOCAL_SECTION_KEYS.includes(key)) continue;
+    const value = at(declared, path);
+    if (value !== undefined && value !== null) configured.add(key);
+  }
+  return Object.keys(declared).filter((key) => configured.has(key));
+}
+
 /**
  * The `dispatch` section's findings: what the local helpers refuse, the
- * settings only the dispatcher reads, and a label prefix that cannot mark
+ * settings the schema assigns to the dispatcher, and a label prefix that cannot mark
  * pull requests owing steps.
  */
 function dispatchFindings(
   config: Config,
   refuse: (skill: string, reason: string) => unknown,
+  schema: Schema,
 ): Finding[] {
   const findings: Finding[] = [];
   const dispatch = localSection(config);
@@ -178,17 +201,12 @@ function dispatchFindings(
     return findings;
   }
   const declared = isRecord(config.dispatch) ? config.dispatch : {};
-  const dispatcherOnly = Object.keys(declared).filter(
-    (key) => !LOCAL_SECTION_KEYS.includes(key),
-  );
-  // The dispatcher's own settings (waits, overlap, pool, redrive and the
-  // rest) are read by `jig dispatch`, which refuses a value it cannot parse;
-  // say so beside the score rather than let silence read as checked.
+  const dispatcherOnly = configuredDispatcherKeys(declared, schema);
   if (dispatcherOnly.length > 0)
     findings.push({
       id: "unchecked:dispatch-settings",
       severity: "info",
-      message: `dispatch.${dispatcherOnly.join(", dispatch.")} ${dispatcherOnly.length === 1 ? "is" : "are"} read by the dispatcher, which checks the value when it ticks; the audit checks the shape the schema describes, not these values`,
+      message: `The configuration schema identifies dispatch.${dispatcherOnly.join(", dispatch.")} as ${dispatcherOnly.length === 1 ? "a dispatcher setting" : "dispatcher settings"}.`,
     });
   if (dispatch.value.labels.enabled) {
     const manualOps = manualOpsLabel(config, dispatch.value.labels.prefix);
@@ -211,6 +229,7 @@ export function skillValidation(
   config: Config,
   path: string,
   root: string,
+  schema: Schema = loadSchema(),
 ): Finding[] {
   const findings: Finding[] = [];
   const refuse = (skill: string, reason: string) =>
@@ -308,7 +327,7 @@ export function skillValidation(
   if (!rules.ok) refuse("every skill (rule matcher)", rules.failure.reason);
   const gc = parseDeclaration(config.gc, root);
   if (!gc.ok) refuse("gc", gc.failure.reason);
-  findings.push(...dispatchFindings(config, refuse));
+  findings.push(...dispatchFindings(config, refuse, schema));
   attempt("docs", () => parseDocsSettings(config.docs, root));
   attempt("design-brief-builder (handback)", () => {
     const handback = at(config, "design_brief.handback");

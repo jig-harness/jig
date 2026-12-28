@@ -144,6 +144,7 @@ function classifyFinding(finding: TracedFinding): {
 }
 
 interface EventLinkEntry {
+  changeId: string;
   event: LifecycleEvent;
   keys: Set<string>;
 }
@@ -161,6 +162,7 @@ function indexEventLinks(changes: TracedChange[]): EventLinkEntry[] {
     }
     for (const ev of change.uniqueEvents) {
       entries.push({
+        changeId: change.id,
         event: ev,
         keys: linksByEvent.get(ev.id) ?? new Set<string>(),
       });
@@ -304,13 +306,12 @@ function accumulateAvoidable(
 ) {
   const agent: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
   const human: BoundedRange = { low: 0, high: 0, missingEvents: 0 };
-  const extraRounds = { low: 0, high: 0 };
+  const extraRoundRoles = new Map<string, { exclusive: boolean }>();
   const perFindingAgent = new Map<string, number | null>();
   const perFindingHuman = new Map<string, number | null>();
   const perFindingShared = new Map<string, string[]>();
 
-  const countedExtraRounds = new Set<string>();
-  for (const { event, keys } of eventLinks) {
+  for (const { changeId, event, keys } of eventLinks) {
     if (!AVOIDABLE_EVENT_KINDS.has(event.kind)) continue;
     const role = classifyPreventedEvent(keys, preventedKeys);
     if (role === "none") continue;
@@ -319,11 +320,12 @@ function accumulateAvoidable(
     addRangeValue(agent, event.respondingAgentSpendUsd, isExclusive);
     addRangeValue(human, event.humanEffortMinutes, isExclusive);
     if (event.kind === "extra-round") {
-      const roundKey = `${event.revision}:${event.round}`;
-      if (!countedExtraRounds.has(roundKey)) {
-        countedExtraRounds.add(roundKey);
-        extraRounds.high++;
-        if (isExclusive) extraRounds.low++;
+      const roundKey = JSON.stringify([changeId, event.revision, event.round]);
+      const seen = extraRoundRoles.get(roundKey);
+      if (seen === undefined) {
+        extraRoundRoles.set(roundKey, { exclusive: isExclusive });
+      } else if (isExclusive) {
+        seen.exclusive = true;
       }
     }
     recordFindingAttribution(
@@ -336,6 +338,11 @@ function accumulateAvoidable(
       perFindingShared,
     );
   }
+
+  const extraRounds = {
+    low: [...extraRoundRoles.values()].filter((r) => r.exclusive).length,
+    high: extraRoundRoles.size,
+  };
 
   return {
     agent,
@@ -384,10 +391,16 @@ export function replayAdvisoryAlternative(
   }
 
   const obsResponding = metrics.costAccounting.total.respondingAgentSpendUsd;
+  const hasMissingLifecycleEvents = changes.some(
+    (change) =>
+      change.missingEvents.length > 0 ||
+      change.findings.some((finding) => finding.missingEvents.length > 0),
+  );
   const shareDefined =
     obsResponding.complete &&
     obsResponding.measuredTotal > 0 &&
-    agent.missingEvents === 0;
+    agent.missingEvents === 0 &&
+    !hasMissingLifecycleEvents;
 
   return {
     observedSummary: {

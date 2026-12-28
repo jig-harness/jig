@@ -24,6 +24,9 @@ import {
   type JiraApiError,
 } from "../../../../packages/harness/src/shared/tracker/jira/transport.ts";
 import { GATEWAY, SITE, tokenRun } from "./jira-fixtures.ts";
+import { jiraAuthorization as coreJiraAuthorization } from "../../../../packages/harness/src/shared/tracker/jira/core/credential.ts";
+import type { Client } from "../../../../packages/harness/src/shared/tracker/jira/core/client.ts";
+import { dispatchSource } from "../../../../packages/harness/src/shared/tracker/jira/core/dispatch-source.ts";
 
 const fieldOf = (f: () => unknown): string | null => {
   try {
@@ -773,6 +776,69 @@ describe("JIRA_TOKEN_COMMAND process state", () => {
     expect(of(0)).toBe(first);
     for (let i = 1; i <= SHARED_COMMANDS_MAX; i++) of(i);
     expect(of(0)).not.toBe(first);
+  });
+
+  it("shares a command's token only among callers with the same runner", async () => {
+    // Two callers that pass their own runner may resolve the same words to
+    // different secrets; neither may be handed the other's token.
+    const runnerFor =
+      (token: string): TokenRunner =>
+      async () => ({
+        code: 0,
+        stdout: `${token}\n`,
+        stderr: "",
+        timedOut: false,
+        spawnFailed: false,
+      });
+    const credential = { kind: "command" as const, argv: ["tenant-broker"] };
+    const first = runnerFor("first-tenant");
+    const one = coreJiraAuthorization(credential, {
+      runner: first,
+      share: true,
+    });
+    const other = coreJiraAuthorization(credential, {
+      runner: runnerFor("second-tenant"),
+      share: true,
+    });
+    expect(await one.header()).toEqual({
+      ok: true,
+      value: "Bearer first-tenant",
+    });
+    expect(await other.header()).toEqual({
+      ok: true,
+      value: "Bearer second-tenant",
+    });
+    expect(
+      coreJiraAuthorization(credential, { runner: first, share: true }),
+    ).toBe(one);
+  });
+
+  it("stops a dispatch credential lookup when its caller gives up on a stalled command", async () => {
+    const stalled: TokenRunner = () => new Promise<TokenRun>(() => undefined);
+    const credential = { kind: "command" as const, argv: ["stalled-broker"] };
+    const client = {
+      model: { stateNames: () => [] },
+      credentials: {
+        resolve: () => ({ ok: true as const, value: credential }),
+        authorization: () =>
+          coreJiraAuthorization(credential, { runner: stalled }),
+      },
+    } as unknown as Client;
+    const source = dispatchSource(client, async () => {
+      throw new Error("no issue is projected here");
+    });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 20);
+    const outcome = await Promise.race([
+      source.credential({ signal: controller.signal }).then(
+        () => "resolved",
+        () => "refused",
+      ),
+      new Promise<string>((done) =>
+        setTimeout(() => done("still waiting"), 1_000),
+      ),
+    ]);
+    expect(outcome).toBe("refused");
   });
 });
 

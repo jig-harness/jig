@@ -154,7 +154,7 @@ reader who has not seen the description can see it.
 ### What makes a description misleading
 
 The comparison puts each claim into one closed class, and the study tests
-all five:
+every class below:
 
 | Class                 | What it says                                                         | Material?     |
 | --------------------- | -------------------------------------------------------------------- | ------------- |
@@ -231,8 +231,8 @@ class and normalized claim text:
 - **Retained**: confirmed in both arms.
 - **Unknowns**: unknown in either arm, counted per arm as well.
 
-The report also counts claims, confirmed and refuted per arm for each of the
-five classes. Sample size is reported by change size, ordinary cases and
+The report also counts claims, confirmed and refuted per arm for each class.
+Sample size is reported by change size, ordinary cases and
 known examples apart. The outcome reads confirmed additions, misses and
 introduced false alarms over the material classes only, so a confirmed
 control adds no yield. Every attempt, failed ones and retries included,
@@ -248,7 +248,7 @@ predeclared limits, and the study's outcome follows the criteria above:
 attempts, and reads them through the same path as an observation. They show
 the study's handling of known shapes; they observe no line.
 
-- **`caught`**: four ordinary cases with all five classes. Ordinary review
+- **`caught`**: four ordinary cases covering every class. Ordinary review
   shares an accurate summary and a harmless wording difference with the
   account arm, misses an omitted side effect, scope creep and a claim of
   unfinished behaviour, and raises one refuted false alarm the account arm
@@ -314,11 +314,12 @@ practice; a criterion would then score the practice M7's README states.
 2. Run the study on a frozen historical sample, with frozen accounts and
    an independent grader, and record the result on the issue: act, leave
    ordinary review alone, or withhold judgement, with the evidence gaps.
-3. Only if the criteria for acting hold: measure the practice's marginal
-   value in M8, and design a live review lens or practice with a fresh
-   profile for the blind reader, separate from the proposed pilot judge.
-4. Only then: a larger trial in a repository, and a decision on whether
-   the practice or a lens is adopted.
+3. Only if the criteria for acting hold: run a larger trial in a
+   repository, with a fresh profile for the blind reader separate from the
+   proposed pilot judge, to measure the practice's marginal value in M8
+   through M7's promotion bar and M8's corpus.
+4. Only then: decide whether to adopt the practice, design a live review
+   lens, or promote a lens from comment-only.
 
 ## Left out
 

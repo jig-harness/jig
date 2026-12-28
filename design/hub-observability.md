@@ -6,7 +6,7 @@ reachable and know when a retry is safe. Copying a request or an error
 message into a log can expose credentials or private work.
 
 This [hosted hub study](hub-stack/README.md) proposes the following
-boundaries for [item 49](plan.md). The released
+boundaries for [the hub](control-plane.md) (retired plan item 49). The released
 [observability port](https://github.com/jig-harness/jig/blob/v0.442.5/plugin/hub/core/observability.ts) already separates
 the core from the process that writes the logs. Keep it across the
 [installation split](hosted-hub.md#what-each-installation-includes).

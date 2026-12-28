@@ -6,6 +6,8 @@
  *   --run      install the last captured release outside the checkout, run
  *              the release's own checks of every listed area cold and warm,
  *              and write design/hub-parity/replays/<tag>.json
+ *   --missing  with --run: keep each passing archived run of the same release
+ *              bytes, and run only the areas without one
  *   --check    report each workflow on the deletion list left without a
  *              passing replay or a retirement (the parity check runs this too)
  */
@@ -17,7 +19,7 @@ import { ReplayError, replayRelease } from "./hub-parity/replay-run.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..");
 const USAGE =
-  "Usage: bun tools/design/replay-hub-release.ts (--run [--no-warm] [--timeout-seconds N] | --check) [--repo PATH] [--parity DIR]";
+  "Usage: bun tools/design/replay-hub-release.ts (--run [--missing] [--no-warm] [--timeout-seconds N] | --check) [--repo PATH] [--parity DIR]";
 /** How long one area's run may take by default, the host's test-lock wait included. */
 const DEFAULT_TIMEOUT_SECONDS = 3600;
 
@@ -41,6 +43,7 @@ function report(problems: string[], started: number): number {
 const OPTIONS = {
   run: { type: "boolean" },
   check: { type: "boolean" },
+  missing: { type: "boolean" },
   "no-warm": { type: "boolean" },
   "timeout-seconds": { type: "string" },
   repo: { type: "string" },
@@ -66,6 +69,7 @@ async function main(): Promise<number> {
   if (values.run)
     await replayRelease(resolve(values.repo ?? ROOT), parity, {
       warm: !values["no-warm"],
+      missing: values.missing ?? false,
       timeoutMs: timeoutMs(values["timeout-seconds"]),
       log: (line) => console.log(line),
     });

@@ -50,20 +50,26 @@ export function authorsIn(root: string, range: string, path: string): string[] {
 }
 
 /**
- * What the history says about the note at `path`: the reference to the change
- * and the people who wrote it. A note that is not committed yet has neither.
+ * What the history of `revision` says about the note at `path`: the reference
+ * to the change and the people who wrote it. A note that is not committed yet
+ * has neither.
  */
 export function creditOf(
   root: string,
   path: string,
+  revision = "HEAD",
 ): Credit & { committed: boolean; bots: boolean } {
-  const landing = landings(root, [path]).get(path) ?? null;
+  const landing = landings(root, [path], revision).get(path) ?? null;
   // Every commit that touched the file since it was last added: those of the
   // merged branch and any that changed the note afterwards.
   const hasParent =
     landing !== null &&
     tryGit(root, ["rev-parse", "--verify", "-q", `${landing}^`]) !== null;
-  const names = authorsIn(root, hasParent ? `${landing}^..HEAD` : "HEAD", path);
+  const names = authorsIn(
+    root,
+    hasParent ? `${landing}^..${revision}` : revision,
+    path,
+  );
   const people = names.filter((name) => !isBot(name));
   if (landing === null)
     return { reference: null, authors: people, committed: false, bots: false };

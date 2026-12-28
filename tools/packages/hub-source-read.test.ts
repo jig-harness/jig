@@ -1,8 +1,18 @@
+import { createHash } from "node:crypto";
 import { describe, expect, test } from "bun:test";
 import {
   createHarness,
   TRACKER,
 } from "../../packages/hub/src/core/__tests__/harness.ts";
+import {
+  encodeEntry,
+  projectLogRecord,
+} from "../../packages/hub/src/core/log-record.ts";
+import { safeIdentifier } from "../../packages/hub/src/core/redact.ts";
+import {
+  SOURCE_LOG_EVENTS,
+  sourceDefect,
+} from "../../packages/hub/src/program/source-log.ts";
 import { startRead } from "../../packages/hub/src/intake/read.ts";
 import { pullTarget } from "../../packages/hub/src/intake/targets.ts";
 import { repoPartition } from "../../packages/hub/src/storage/index.ts";
@@ -38,8 +48,80 @@ import {
 const NEW_HEAD = "c".repeat(40);
 const HOUR_MS = 3_600_000;
 const QUOTA_WAIT_MS = 300_000;
+const MINUTE_MS = 60_000;
 const gaps = ({ storage }: Reads) =>
   storage.openCoverageGaps(REPO_PARTITION, 10);
+
+test.each(["changes", "spans two pages"])(
+  "a base check %s while threads are read",
+  async (scenario) => {
+    using reads = await openReads();
+    const check = {
+      __typename: "CheckRun",
+      databaseId: 1,
+      name: "gates",
+      isRequired: true,
+      status: "COMPLETED",
+      conclusion: "FAILURE",
+    };
+    const rollup = (oid: string, nodes: readonly object[], next?: string) => ({
+      target: { oid, statusCheckRollup: { contexts: list(nodes, next) } },
+    });
+    const headRef = rollup(HEAD, [check]);
+    const paged = scenario === "spans two pages";
+    const first = paged ? rollup(BASE, [], "base-next") : rollup(BASE, [check]);
+    const last = rollup(BASE, [
+      paged ? check : { ...check, conclusion: "SUCCESS" },
+    ]);
+    const core = {
+      baseRef: { target: { oid: BASE, file: null } },
+      mergeable: "MERGEABLE",
+      headRef,
+    };
+    reads.answer("JigPullReadiness", ({ variables }) =>
+      pullAnswer({
+        ...core,
+        baseChecksRef: variables.threads ? last : first,
+        reviewThreads: {
+          totalCount: 1,
+          ...(variables.threads
+            ? list([{ id: "resolved", isResolved: true }])
+            : list([], "thread-next")),
+        },
+      }),
+    );
+    reads.answer("JigPullCheckReplay", () =>
+      pullAnswer({
+        ...core,
+        checkPage0: headRef,
+        checkPage1: first,
+        checkPage2: last,
+      }),
+    );
+    const [result] = await reads.github.readPulls(String(REPO_ID), [PULL]);
+    expect(result).toMatchObject(
+      paged
+        ? {
+            ok: true,
+            value: {
+              pullReadiness: {
+                baseChecks: [{ name: "gates", status: "failed" }],
+              },
+            },
+          }
+        : {
+            ok: false,
+            failure: { code: "source-moved", retireReadiness: true },
+          },
+    );
+    expect(reads.requests).toHaveLength(paged ? 3 : 2);
+    if (paged)
+      expect(reads.requests[1]?.variables).toMatchObject({
+        baseChecks: "base-next",
+        threads: "thread-next",
+      });
+  },
+);
 
 describe("a read that gives no facts", () => {
   /** A pull whose facts are known, then a delivery that makes them stale. */
@@ -158,8 +240,8 @@ describe("a read that gives no facts", () => {
     const { reads, before } = await stalePull();
     using _reads = reads;
     reads.answer("JigPull", () => reply);
-    // Nothing names a time, and another read would only meet this again.
-    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : HOUR_MS;
+    // Nothing names a time, so a pull is asked for again after a minute.
+    const waitMs = reason === "quota-wait" ? QUOTA_WAIT_MS : MINUTE_MS;
     expect(await reads.refresher.refresh(PULL)).toEqual({
       kind: "unread",
       reason,
@@ -167,6 +249,145 @@ describe("a read that gives no facts", () => {
     });
     expect(gaps(reads)).toMatchObject([{ ...PULL, reason }]);
     expect(pullRow(reads)).toEqual(before);
+  });
+
+  test("reports the requested pull when the reply describes another", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () =>
+      pullAnswer({ number: 8, title: "private-reply" }),
+    );
+    expect(await reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+      reason: "invalid-reply",
+    });
+    expect(reads.defects).toEqual([
+      { stage: "read", ...PULL, cause: "invalid-reply" },
+    ]);
+    const [defect] = reads.defects;
+    if (!defect) throw new Error("Missing read diagnostic");
+    expect(
+      projectLogRecord(sourceDefect(defect), CLOCK_MS, SOURCE_LOG_EVENTS),
+    ).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "repository",
+          fault: "invalid-reply",
+          sourceId: FORGE,
+          namespace: String(REPO_ID),
+          targetKind: "pull",
+          itemId: "7",
+        },
+      },
+    });
+  });
+
+  test("preserves bounded references for long, opaque and secret-shaped stable IDs", () => {
+    const digest = (value: string) =>
+      `sha256:${createHash("sha256").update(value).digest("hex").slice(0, 16)}`;
+    const longSource = `source-${"s".repeat(90)}`;
+    const opaqueTeam = "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8";
+    const secretLikeItem = "ghp_0123456789abcdefghijklmnopqrstuvwxyz1234";
+    const uuid = "123e4567-e89b-12d3-a456-426614174000";
+
+    // The shared logger's identifier guard stays strict.
+    expect(safeIdentifier(longSource)).toBeNull();
+    expect(safeIdentifier(opaqueTeam)).toBeNull();
+    expect(safeIdentifier(secretLikeItem)).toBeNull();
+    expect(safeIdentifier(uuid)).toBe(uuid);
+
+    const projected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${longSource}`,
+        target: { kind: "issues", namespace: opaqueTeam },
+        cause: "incomplete-read",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(projected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "incomplete-read",
+          sourceId: digest(longSource),
+          namespace: digest(opaqueTeam),
+          targetKind: "issues",
+        },
+      },
+    });
+    const encodedListing = projected.entry ? encodeEntry(projected.entry) : "";
+    expect(encodedListing).not.toContain(longSource);
+    expect(encodedListing).not.toContain(opaqueTeam);
+
+    const itemProjected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${uuid}`,
+        target: JSON.stringify([opaqueTeam, secretLikeItem]),
+        cause: "invalid-reply",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(itemProjected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "invalid-reply",
+          sourceId: uuid,
+          namespace: digest(opaqueTeam),
+          targetKind: "issue",
+          itemId: digest(secretLikeItem),
+        },
+      },
+    });
+    const encodedItem = itemProjected.entry
+      ? encodeEntry(itemProjected.entry)
+      : "";
+    expect(encodedItem).not.toContain(secretLikeItem);
+    expect(encodedItem).not.toContain(opaqueTeam);
+
+    // Values outside the accepted 128-character stable ID domain remain omitted.
+    const invalidProjected = projectLogRecord(
+      sourceDefect({
+        stage: "read",
+        partition: `tracker:${"x".repeat(129)}`,
+        target: { kind: "issues", namespace: "has space" },
+        cause: "invalid-reply",
+      }),
+      CLOCK_MS,
+      SOURCE_LOG_EVENTS,
+    );
+    expect(invalidProjected).toEqual({
+      droppedFields: 0,
+      entry: {
+        atMs: CLOCK_MS,
+        level: "error",
+        event: "hub.source",
+        fields: {
+          stage: "read",
+          family: "tracker",
+          fault: "invalid-reply",
+          targetKind: "issues",
+        },
+      },
+    });
   });
 
   test("because its transport broke is a reported defect", async () => {
@@ -466,7 +687,7 @@ describe("a pass over the waiting targets", () => {
   const pass = ({ refresher }: Reads, limit = 10) =>
     refresher.refreshPending(REPO_PARTITION, { limit });
 
-  test("asks again about an unreadable item only after a change or an hour", async () => {
+  test("asks again about an unreadable pull after a change, or after a pause that doubles up to an hour", async () => {
     using reads = await openReads();
     reads.answer("JigPull", () => forbiddenPull);
     deliver(reads.storage);
@@ -477,10 +698,96 @@ describe("a pass over the waiting targets", () => {
     await reads.clock.advance(1_000);
     deliver(reads.storage);
     expect(await pass(reads)).toMatchObject(unread);
-    expect(await pass(reads)).toEqual([]);
+    for (const minutes of [2, 4, 8, 16, 32, 60, 60]) {
+      await reads.clock.advance(minutes * MINUTE_MS - 1);
+      expect(await pass(reads)).toEqual([]);
+      await reads.clock.advance(1);
+      expect(await pass(reads)).toMatchObject(unread);
+    }
+    expect(reads.requests).toHaveLength(9);
+
+    // An answer ends the row of failures.
+    reads.answer("JigPull", () => pullAnswer());
     await reads.clock.advance(HOUR_MS);
-    expect(await pass(reads)).toMatchObject(unread);
-    expect(reads.requests).toHaveLength(3);
+    expect(await pass(reads)).toMatchObject([{ result: REFRESHED }]);
+    reads.answer("JigPull", () => forbiddenPull);
+    deliver(reads.storage);
+    expect(await pass(reads)).toMatchObject([
+      { result: { holdUntilAtMs: reads.clock.wallMs() + MINUTE_MS } },
+    ]);
+  });
+
+  const numbers = [7, 8, 9];
+  const pullOf = (number: number) => ({
+    partition: REPO_PARTITION,
+    target: pullTarget(number),
+  });
+  /** Pulls read well, whose next read fails though no delivery came. */
+  async function failedQuietly(reads: Reads, state = "OPEN") {
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: Number(variables.number), state }),
+    );
+    for (const number of numbers)
+      expect(await reads.refresher.refresh(pullOf(number))).toEqual(REFRESHED);
+    reads.answer("JigPull", () => forbiddenPull);
+    for (const number of numbers)
+      expect(await reads.refresher.refresh(pullOf(number))).toMatchObject({
+        reason: "not-visible",
+        holdUntilAtMs: reads.clock.wallMs() + MINUTE_MS,
+      });
+  }
+
+  test("asks again about an open pull that no delivery named, once its hold ends", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads);
+    await reads.clock.advance(MINUTE_MS - 1);
+    expect(await pass(reads)).toEqual([]);
+    await reads.clock.advance(1);
+    expect(await pass(reads, 1)).toMatchObject([
+      { target: pullTarget(7), result: { reason: "not-visible" } },
+    ]);
+    reads.answer("JigPull", ({ variables }) =>
+      pullAnswer({ number: Number(variables.number) }),
+    );
+    // The failed one waits for its longer hold, behind the two that are due.
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(8), result: REFRESHED },
+      { target: pullTarget(9), result: REFRESHED },
+    ]);
+    await reads.clock.advance(2 * MINUTE_MS);
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(7), result: REFRESHED },
+    ]);
+    expect(gaps(reads)).toEqual([]);
+    expect(await pass(reads)).toEqual([]);
+  });
+
+  test("asks again about a pull that was never read", async () => {
+    using reads = await openReads();
+    reads.answer("JigPull", () => forbiddenPull);
+    await reads.refresher.refresh(PULL);
+    await reads.clock.advance(MINUTE_MS);
+    reads.answer("JigPull", () => pullAnswer());
+    expect(await pass(reads)).toMatchObject([{ ...PULL, result: REFRESHED }]);
+  });
+
+  test("leaves a closed pull whose read failed to the next change", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads, "CLOSED");
+    await reads.clock.advance(HOUR_MS);
+    expect(await pass(reads)).toEqual([]);
+  });
+
+  test("stops at a spent quota among pulls that no delivery named", async () => {
+    using reads = await openReads();
+    await failedQuietly(reads);
+    await reads.clock.advance(MINUTE_MS);
+    reads.answer("JigPull", () => refused("quota-wait"));
+    const sent = reads.requests.length;
+    expect(await pass(reads)).toMatchObject([
+      { target: pullTarget(7), result: { reason: "quota-wait" } },
+    ]);
+    expect(reads.requests).toHaveLength(sent + 1);
   });
 
   test("settles an absent item of which nothing is kept", async () => {

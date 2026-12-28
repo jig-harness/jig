@@ -264,7 +264,7 @@ test("a run says who holds the lock, waits LOCK_TIMEOUT for a live holder and gi
   }
 });
 
-test("the suite tripwire refuses an entirely skipped shard and preserves test failures", () => {
+test("the suite tripwire refuses an entirely skipped full suite and preserves test failures", () => {
   const root = mkdtempSync(join(tmpdir(), "jig-test-executed-"));
   try {
     for (const [body, status] of [
@@ -276,21 +276,120 @@ test("the suite tripwire refuses an entirely skipped shard and preserves test fa
         join(root, "suite.test.ts"),
         `import { test, expect } from "bun:test";\n${body}\n`,
       );
-      const result = Bun.spawnSync(
-        [process.execPath, SCRIPT, "--shard=1/1", "./suite.test.ts"],
-        {
-          cwd: root,
-          env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      );
+      const result = Bun.spawnSync([process.execPath, SCRIPT, "--shard=1/1"], {
+        cwd: root,
+        env: { ...process.env, RESOURCE_LOCK_BYPASS: "1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
       expectSpawnExit(result, status, body);
       if (body.includes("test.skip"))
         expect(result.stderr.toString()).toContain(
           "0 of 1 test case(s) executed",
         );
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("only a local targeted run can leave all its self-skipped tests to CI", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-targeted-"));
+  try {
+    writeFileSync(
+      join(root, "suite.test.ts"),
+      `import { test, expect } from "bun:test";
+test.skip("skipped", () => {});
+`,
+    );
+    writeFileSync(
+      join(root, "nested.test.ts"),
+      `import { describe, test } from "bun:test";\ndescribe("nested", () => {
+  test.skip("nested skip", () => {});
+});\n`,
+    );
+    const selected = ["./suite.test.ts", "./nested.test.ts"];
+    for (const [label, args, ci, status] of [
+      ["local targeted", selected, "", 0],
+      ["CI targeted", selected, "true", 1],
+      ["full suite", [], "", 1],
+      ["explicit full suite", ["./"], "", 1],
+      ["sharded suite", ["--shard=1/1", ...selected], "", 1],
+      ["name-filtered suite", [...selected, "-t", "^skipped$"], "", 1],
+      ["unmatched tests", [...selected, "-t", "missing name"], "", 1],
+    ] as const) {
+      const result = Bun.spawnSync([process.execPath, SCRIPT, ...args], {
+        cwd: root,
+        env: {
+          ...process.env,
+          CI: ci,
+          JIG_TEST_DURATION_CHECK: "0",
+          RESOURCE_LOCK_BYPASS: "1",
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(result, status, label);
+      const stdout = result.stdout.toString();
+      if (status === 0) {
+        expect(stdout).toMatch(
+          /0 of 2 test case\(s\) executed \(2 skipped\); left to CI: (nested\.test\.ts suite\.test\.ts|suite\.test\.ts nested\.test\.ts)$/m,
+        );
+      } else {
+        expect(stdout).not.toContain("left to CI:");
+      }
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a successful local targeted run reads and parses its report once", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-test-report-once-"));
+  try {
+    writeFileSync(
+      join(root, "suite.test.ts"),
+      'import { test, expect } from "bun:test";\ntest("runs", () => expect(true).toBe(true));\n',
+    );
+    const baseline = join(root, "baseline.yaml");
+    writeFileSync(baseline, "version: 1\nfiles: []\n");
+    const preload = join(root, "observe-report.ts");
+    const parser = new URL("../plugin/shared/junit-report.ts", import.meta.url);
+    writeFileSync(
+      preload,
+      `import { spyOn } from "bun:test";
+import * as fs from "node:fs";
+import { basename } from "node:path";
+import * as junit from ${JSON.stringify(parser.href)};
+const read = spyOn(fs, "readFileSync");
+const parse = spyOn(junit, "parseJunitReport");
+process.on("exit", () => {
+  const reads = read.mock.calls.filter(([path]) =>
+    typeof path === "string" && basename(path) === "junit.xml"
+  ).length;
+  console.log("JUnit reads and parses:", reads, parse.mock.calls.length);
+});
+`,
+    );
+    const result = Bun.spawnSync(
+      [process.execPath, "--preload", preload, SCRIPT, "./suite.test.ts"],
+      {
+        cwd: root,
+        env: {
+          ...contended({}),
+          RESOURCE_LOCK_BYPASS: "1",
+          JIG_TEST_DURATION_CHECK: "1",
+          JIG_TEST_DURATION_BASELINE: baseline,
+        },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    expectSpawnExit(result, 0, "local targeted suite with durations enabled");
+    const output = result.stdout.toString();
+    expect(output).toContain("1 of 1 test case(s) executed");
+    expect(output).toContain("test-durations: 1 test file(s)");
+    expect(output).toMatch(/^JUnit reads and parses: 1 1$/m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -15,8 +15,6 @@ import type { Ending } from "./watch.ts";
 export interface VerifiedLaunch {
   /** Why the verified set no longer stands, or the ending that stopped it. */
   confirm(checkpoint?: Checkpoint): Ending | undefined;
-  /** A digest of what the checkout accepted below the installed dependency directories. */
-  readonly dependencies: string;
   /** The git directories, the commit and the branch that were verified. */
   readonly binding: CheckedOut;
 }
@@ -47,7 +45,6 @@ export async function verifyLaunch(
     const { manifest } = installed;
     const { tool } = prepared;
     return ok({
-      dependencies: checkout.value.dependencies,
       binding: checkout.value.binding,
       confirm: (at?: Checkpoint): Ending | undefined => {
         try {

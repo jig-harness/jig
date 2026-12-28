@@ -59,7 +59,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-08` | `feed.thread.get` | R | Thread ID, revision and grant | Read retained thread event |
 | `OP-VIEW-09` | `work.retry` | K | Work evidence, controls and remaining budget | Work retry request and budget accounting, schedule once |
 | `OP-VIEW-10` | `work.hold` | K | Scope and revision | Work hold, invalidate eligibility and notify |
-| `OP-VIEW-11` | `work.release` | K | Matching control and actor class | Work release and reevaluate, service cannot lift human stop |
+| `OP-VIEW-11` | `work.release` | K | Matching control and actor class | Work release of the one named control and reevaluate, service cannot lift human stop |
 | `OP-VIEW-12` | `work.stop` | K | Attempt, drive or stage and authority | Work stop and invalidate offers, preserve admitted effects |
 | `OP-VIEW-13` | `request.show` | R | Request ID, actor and scope | Return current control disposition |
 | `OP-VIEW-14` | `browser.personal.write` | A | Browser credential and target at source | One direct send attempt, resolve uncertainty at source, no hub credential or write |
@@ -70,6 +70,7 @@ retention. Neither a read nor replay of an outcome confers new authority.
 | `OP-VIEW-19` | `work.publication.decide` | K | Human grant, current attempt, preview digest, decision and effects | Update the proposal and its decision in work. Record an approval event for its host and a keyed receipt |
 | `OP-VIEW-20` | `work.publication.show` | R | Human grant and attempt | Read the bounded proposal preview and its decision |
 | `OP-VIEW-21` | `work.dispatch` | K | Human grant, trusted issue evidence, blockers, controls, quarantine and host | Record one pickup offer, its host-feed event and a keyed receipt in work |
+| `OP-VIEW-22` | `work.answer` | K | Human grant, waiting question, its digest, issue evidence and host | Record the answer with the attempt that asked, lift that question's hold and keep a keyed receipt in work |
 | `OP-HOST-01` | `host.feed` | R | Boot, grant and stream position | Return eligible events, host journals before acknowledgement |
 | `OP-HOST-02` | `host.ack` | S | Prior checkpoint and stream | Host advance checkpoint monotonically |
 | `OP-HOST-03` | `host.status` | S | Current boot and sample sequence | Host report, capacity observation and evaluation event |

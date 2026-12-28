@@ -8,6 +8,11 @@ import type {
   ViewerRowUpdate,
   ViewerSnapshotReply,
 } from "../../packages/protocol/src/contract/entry.ts";
+import {
+  GITHUB_READS,
+  githubSourceBudget,
+  repositoryBudgetKey,
+} from "../../packages/hub/src/program/github-source-budget.ts";
 import { createRecoveredFeed } from "../../packages/hub/src/adapters/viewer/recovered-feed.ts";
 import {
   BatchAssembly,
@@ -336,6 +341,11 @@ test("a snapshot that needs pages reads its rows once, to keep them", async () =
         read += found.items.length;
         return found;
       },
+      snapshotWork: (ids, linked, now, max, project) =>
+        hub.hub.snapshotWork(ids, linked, now, max, (items, links) => {
+          read += items.length;
+          project(items, links);
+        }),
     },
     repositories: [WIDGETS],
     cursorKey: new Uint8Array(32),
@@ -488,6 +498,22 @@ test("a narrowed grant resets the feed, also while a poll is held", async () => 
   });
   await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
   expect(await held).toEqual(refused(403, "outside-scope"));
+});
+
+test("a grant that is revoked while a held poll waits to read again ends the poll", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const held = askChanges(hub, { cursor, waitMs: 20_000 });
+  // Two decisions that tell this viewer nothing: the poll then waits to read.
+  for (const viewer of ["front:bob1@example.com", "front:bob2@example.com"]) {
+    await Bun.sleep(100);
+    await hub.admin.allowViewer({ ...terms, viewer });
+  }
+  await Bun.sleep(10); // wherever a slow disk puts the revoke, it ends the poll
+  await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
+  const answer = await Promise.race([held, Bun.sleep(8_000)]);
+  expect(answer).toEqual(refused(403, "outside-scope"));
 });
 
 test("a cursor serves only the viewer and the Hub it was made for", async () => {
@@ -659,6 +685,40 @@ test("a held poll answers a visible change at once, and a lease that ran out", a
   ]);
 });
 
+test("a held poll builds the Inbox once when a visible decision wakes it", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const { cursor } = await snapshot(hub);
+  const original = hub.hub.readViewer;
+  const held = Promise.withResolvers<void>();
+  let builds = 0;
+  hub.hub.readViewer = (now, run, signal) =>
+    original(
+      now,
+      (view, turn) =>
+        run(
+          {
+            ...view,
+            inboxCandidateWorkIds: (...args) => {
+              builds++;
+              held.resolve();
+              return view.inboxCandidateWorkIds(...args);
+            },
+          },
+          turn,
+        ),
+      signal,
+    );
+  const poll = changes(hub, cursor, { waitMs: 30_000 });
+  await held.promise;
+  expect(builds).toBe(1);
+  await keepIssue(hub, ISSUE, scratch.clock.now(), { title: "Renamed" });
+  expect((await poll).updates).toMatchObject([
+    { workId: ISSUE, title: "Renamed" },
+  ]);
+  expect(builds).toBe(2);
+});
+
 test("a Hub that stops refuses held polls instead of confirming old rows", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
@@ -744,10 +804,11 @@ test("a large change comes in parts of one moment and survives a restart between
   expect(await secondOf(oldest)).toEqual(gone);
   const [kept = first] = newer;
   expect((await secondOf(kept)).status).toBe(200);
-  // Nor is a part sent once the feed cannot tell what moved since.
-  storeWork(hub, (db) =>
-    db.run("UPDATE recovery_position SET serial=serial+20001"),
-  );
+  // The feed expires inside the read: this many decisions later, it no longer
+  // reaches back. Nothing here writes, so no decision of the Hub is in the way.
+  const { workLeftSince } = hub.hub;
+  hub.hub.workLeftSince = (serial, repositoryIds) =>
+    workLeftSince(serial - 20_001, repositoryIds);
   expect(await secondOf(kept)).toEqual(gone);
 });
 
@@ -872,23 +933,39 @@ test("the live feed carries a newly exhausted GitHub budget and its recovery", a
   using scratch = enrollmentScratch();
   await using hub = await openWork(scratch);
   const retryAtMs = scratch.clock.now() + MINUTE;
+  const ownerId = "7";
+  const { repositoryId } = WIDGETS;
+  const budget = githubSourceBudget(
+    {
+      registries: [],
+      checkpointKeys: [],
+      github: {
+        callsPerHour: 10,
+        webhookSecretFiles: [],
+        owners: [{ ownerId, tokenFile: "/token" }],
+        repositories: [
+          { ownerId, owner: "sample", name: "widgets", repositoryId },
+        ],
+      },
+    },
+    scratch.clock.now,
+  );
   const wait = {
-    ownerId: "7",
-    repositoryId: WIDGETS.repositoryId,
+    ownerId,
+    repositoryId,
     activity: "background",
-    resource: "core",
-    used: 4000,
-    limit: 5000,
+    resource: "hub",
+    used: 7,
+    limit: 7,
     retryAtMs,
   } as const;
-  let waiting = false;
   const feed = createRecoveredFeed({
     storage: hub.hub,
     repositories: [WIDGETS],
     cursorKey: new Uint8Array(32),
     recoveryEpoch: 0,
     now: scratch.clock.now,
-    budgetHealth: () => (waiting ? [wait] : []),
+    budgetHealth: budget.health,
   });
   const access = {
     instanceId: "test-hub",
@@ -906,13 +983,16 @@ test("the live feed carries a newly exhausted GitHub budget and its recovery", a
   } as const;
   const first = feed.snapshot({ views: ["health"] }, access);
   assert(first?.ok);
-  waiting = true;
+  budget.exhausted({
+    source: repositoryBudgetKey(`${GITHUB_READS}.${ownerId}`, repositoryId),
+    retryAtMs,
+  });
   const next = feed.changes({ cursor: first.value.cursor }, access);
   assert(next.ok);
   expect(next.value.healthDelta?.sourceBudgetWaits).toEqual([wait]);
   expect(next.value.streamSeq).toBeGreaterThan(first.value.streamSeq);
   assert(next.value.cursor);
-  waiting = false;
+  scratch.advance(MINUTE);
   const recovered = feed.changes({ cursor: next.value.cursor }, access);
   assert(recovered.ok);
   expect(recovered.value.healthDelta).toBeDefined();

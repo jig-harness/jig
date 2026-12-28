@@ -7,12 +7,16 @@ import type {
   WorkListFilter,
   WorkListSortSpec,
 } from "@jig/protocol/contract";
+import { carriedLabel } from "../../../../../plugin/shared/pr-labels/projection.ts";
 import type { WorkItem } from "../../storage/index.ts";
 
 type Row = ViewerRowUpdate;
 type Filter = Required<WorkListFilter>;
 /** The value of each sort term, in the terms' order. */
 export type SortKey = readonly (number | string | null)[];
+export type WorkOrderTerm =
+  | WorkListSortSpec
+  | { field: "pickupPosition"; direction: "asc" };
 
 const DRIVE_STATES: Readonly<Record<NonNullable<Row["driveState"]>, number>> = {
   driving: 0,
@@ -38,7 +42,7 @@ function labelled(
   labels: readonly string[] = [],
   { any, all, none }: LabelFilter,
 ): boolean {
-  const has = (label: string) => labels.includes(label);
+  const has = (label: string) => carriedLabel(labels, label) !== undefined;
   return (
     (any?.some(has) ?? true) && (all?.every(has) ?? true) && !none?.some(has)
   );
@@ -71,12 +75,10 @@ const hasKey = (key: string | undefined, wanted: readonly string[]) =>
   wanted.some((value) => same(key, value));
 
 /** Keep rows that might match through links until their viewer projection exists. */
-export function searchFilter({
-  query,
-  titleContains,
-  issueKeys,
-  epicIds,
-}: WorkListFilter) {
+export function searchFilter(
+  { query, titleContains, issueKeys, epicIds }: WorkListFilter,
+  linkedTitles = false,
+) {
   if (
     query === undefined &&
     titleContains === undefined &&
@@ -85,8 +87,12 @@ export function searchFilter({
   )
     return undefined;
   return (row: SearchFields, mayHaveLinkedIssues: boolean) =>
-    (query === undefined || matchesQuery(row, query)) &&
-    (titleContains === undefined || contains(row.title, titleContains)) &&
+    (query === undefined ||
+      (linkedTitles && mayHaveLinkedIssues) ||
+      matchesQuery(row, query)) &&
+    (titleContains === undefined ||
+      (linkedTitles && mayHaveLinkedIssues) ||
+      contains(row.title, titleContains)) &&
     (!issueKeys || mayHaveLinkedIssues || hasKey(row.issueKey, issueKeys)) &&
     (!epicIds ||
       mayHaveLinkedIssues ||
@@ -102,9 +108,13 @@ const RULES: {
     work: WorkItem,
   ) => boolean;
 } = {
+  group: (_row, wanted, { group }) => (group ?? "active") === wanted,
+  workScope: () => true,
   repoIds: ({ repoId }, wanted) => wanted.includes(repoId),
   // A row names its host only to whoever may see it.
   hostIds: ({ hostId }, wanted) => isOneOf(hostId, wanted),
+  // Storage reads only the items of that machine's ended attempts.
+  endedOn: () => true,
   // Nor does it tell anybody else whether that host is still at work.
   unclaimedOnly: ({ hostId }, wanted, { attempt }) =>
     !wanted ||
@@ -132,7 +142,9 @@ const RULES: {
     isOneOf(mergeReadiness, wanted),
   // It widens what is read, and takes nothing away.
   includeRecentlyDone: () => true,
-  assignees: ({ assignee }, wanted) => isOneOf(assignee, wanted),
+  assignees: ({ assignee }, wanted, { item }) =>
+    isOneOf(assignee, wanted) ||
+    item.assignees.some((login) => wanted.includes(login)),
   // Left out means unknown, and only null that nobody is assigned.
   unassigned: ({ assignee }, wanted) => !wanted || assignee === null,
   authors: ({ author }, wanted) => isOneOf(author, wanted),
@@ -154,10 +166,21 @@ export function matches(
   filter: WorkListFilter,
   row: Row,
   work: WorkItem,
+  linkedTitles = false,
 ): boolean {
   const passes = <Field extends keyof Filter>(field: Field) => {
     const wanted = filter[field] as Filter[Field] | undefined;
-    return wanted === undefined || RULES[field](row, wanted, work);
+    if (wanted === undefined || RULES[field](row, wanted, work)) return true;
+    if (!linkedTitles || typeof wanted !== "string") return false;
+    const issues = row.linkedIssues ?? [];
+    if (field === "titleContains")
+      return issues.some(({ title }) => contains(title, wanted));
+    return (
+      field === "query" &&
+      issues.some((issue) =>
+        matchesQuery({ ...issue, repoId: row.repoId }, wanted),
+      )
+    );
   };
   return (Object.keys(RULES) as (keyof Filter)[]).every(passes);
 }
@@ -175,8 +198,11 @@ export function orderOf(
 }
 
 export const sortKey = (
-  row: Row,
-  order: readonly WorkListSortSpec[],
+  row: Partial<
+    Record<Exclude<WorkOrderTerm["field"], "driveState">, SortKey[number]>
+  > &
+    Pick<Partial<Row>, "driveState">,
+  order: readonly WorkOrderTerm[],
 ): SortKey =>
   order.map(({ field }) =>
     field === "driveState"
@@ -190,7 +216,7 @@ export const sortKey = (
 export function compareKeys(
   a: SortKey,
   b: SortKey,
-  order: readonly WorkListSortSpec[],
+  order: readonly WorkOrderTerm[],
 ): number {
   for (const [index, { direction }] of order.entries()) {
     const left = a[index] ?? null;

@@ -33,6 +33,7 @@ import {
   type WorkResult,
 } from "../../packages/dispatcher/src/publisher/publish.ts";
 import { parseSettings } from "../../packages/dispatcher/src/publisher/settings.ts";
+import { throttledRefusal } from "../../packages/dispatcher/src/effects/ledger.ts";
 
 export const REPO = "sample/widgets";
 export const BRANCH = "jig/issue-7-1";
@@ -106,6 +107,8 @@ interface Pull {
   readonly mergeCommitSha?: string;
   readonly mergedAt?: string;
   readonly commits?: number;
+  /** The pull request's labels, which a round reads again before it writes. */
+  labels?: { name: string }[];
   readonly files?: readonly (
     | string
     | { readonly filename: string; readonly previous_filename?: string }
@@ -118,9 +121,37 @@ interface TrackerIssue {
   readonly body: string;
   state: "open" | "closed";
   state_reason?: string;
+  labels?: { name: string }[];
   readonly created_at: string;
   updated_at: string;
+  /** Somebody else wrote it, and not the publisher's account. */
+  readonly isForeign?: true;
 }
+
+/** The node ID that GitHub gives an issue. */
+const nodeIdOf = ({ number }: Pick<TrackerIssue, "number">) =>
+  `issue-node-${number}`;
+
+/** GitHub's refusal of one request for a rate limit. */
+export interface Throttle {
+  readonly method: string;
+  readonly path: RegExp;
+  /** For GraphQL: a text the query holds. */
+  readonly query?: string;
+  readonly status: number;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly message?: string;
+  /** For GraphQL: the type of the error that the answer names. */
+  readonly graphqlType?: string;
+}
+
+const throttleAnswer = ({ status, headers, message, graphqlType }: Throttle) =>
+  Response.json(
+    graphqlType
+      ? { data: null, errors: [{ type: graphqlType }] }
+      : { message: message ?? "API rate limit exceeded" },
+    { status, ...(headers ? { headers } : {}) },
+  );
 
 /** The three answers of GitHub that the publisher reads. */
 function scriptedForge(headOf: (branch: string) => string) {
@@ -150,6 +181,18 @@ function scriptedForge(headOf: (branch: string) => string) {
     reviewThread: undefined as string | undefined,
     threadReplies: [] as string[],
     threadResolved: false,
+    refuseLabelRemoval: false,
+    /** Refuse the next request that matches each of these, before it acts. */
+    throttled: [] as Throttle[],
+  };
+  const throttle = (method: string, pathname: string, query = "") => {
+    const at = script.throttled.findIndex(
+      (one) =>
+        one.method === method &&
+        one.path.test(pathname) &&
+        query.includes(one.query ?? ""),
+    );
+    return at < 0 ? undefined : script.throttled.splice(at, 1)[0];
   };
   const listed = (pull: Pull) => ({
     number: pull.number,
@@ -172,12 +215,24 @@ function scriptedForge(headOf: (branch: string) => string) {
       repo: { full_name: script.name },
     },
     base: { ref: pull.base, sha: pull.recordedBase ?? headOf(pull.base) },
+    labels: pull.labels ?? [],
   });
   async function handleGraphql(request: Request) {
     const { query, variables } = (await request.json()) as {
       query: string;
-      variables: { id: string; body: string };
+      variables: { id: string; body: string; ids?: readonly string[] };
     };
+    const throttled = throttle("POST", "/graphql", query);
+    if (throttled) return throttleAnswer(throttled);
+    if (query.includes("query JigIssueAuthors"))
+      return Response.json({
+        data: {
+          nodes: variables.ids?.map((id) => {
+            const found = script.issues.find((one) => nodeIdOf(one) === id);
+            return found ? { id, viewerDidAuthor: !found.isForeign } : null;
+          }),
+        },
+      });
     if (variables.id !== script.reviewThread)
       return Response.json({ data: null, errors: [{ type: "NOT_FOUND" }] });
     if (query.includes("mutation JigReply")) {
@@ -218,13 +273,51 @@ function scriptedForge(headOf: (branch: string) => string) {
     });
   }
 
+  async function handleLabels(
+    request: Request,
+    pathname: string,
+  ): Promise<Response | undefined> {
+    const labels = /\/issues\/(\d+)\/labels(?:\/(.+))?$/.exec(pathname);
+    const labelled = script.issues.find(
+      ({ number }) => number === Number(labels?.[1]),
+    );
+    if (!labels || !labelled) return undefined;
+    const removed = decodeURIComponent(labels[2] ?? "");
+    if (request.method === "DELETE" && script.refuseLabelRemoval)
+      return Response.json({}, { status: 503 });
+    const added =
+      request.method === "POST"
+        ? ((await request.json()) as { labels: string[] }).labels
+        : [];
+    labelled.labels = [
+      ...(labelled.labels ?? []).filter(({ name }) => name !== removed),
+      ...added
+        .filter(
+          (name) =>
+            !(labelled.labels ?? []).some((label) => label.name === name),
+        )
+        .map((name) => ({ name })),
+    ];
+    labelled.updated_at = nextIso();
+    return request.method === "DELETE"
+      ? new Response(null, { status: 204 })
+      : Response.json(labelled.labels);
+  }
+
   async function handleIssues(
     request: Request,
     pathname: string,
   ): Promise<Response | undefined> {
     if (pathname === `/repos/${REPO}/issues`) {
       if (request.method === "GET")
-        return Response.json([...script.issues].reverse());
+        return Response.json(
+          script.issues
+            .map(({ isForeign: _, ...one }) => ({
+              ...one,
+              node_id: nodeIdOf(one),
+            }))
+            .reverse(),
+        );
       const asked = (await request.json()) as { title: string; body: string };
       const at = nextIso();
       const created: TrackerIssue = {
@@ -269,7 +362,8 @@ function scriptedForge(headOf: (branch: string) => string) {
       if (asked.state) found.state = asked.state;
       found.updated_at = nextIso();
     }
-    return Response.json(found);
+    // GitHub always shows an issue's labels, an empty list where it has none.
+    return Response.json({ labels: [], ...found });
   }
 
   function handlePullFiles(
@@ -298,59 +392,68 @@ function scriptedForge(headOf: (branch: string) => string) {
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
-    async fetch(request) {
-      const { pathname, searchParams } = new URL(request.url);
+    fetch(request) {
+      const { pathname } = new URL(request.url);
       script.requests.push({
         method: request.method,
         path: pathname,
         authorization: request.headers.get("authorization") ?? "",
       });
-      if (pathname === "/graphql") return handleGraphql(request);
-      if (pathname === `/repos/${REPO}`)
-        return Response.json({
-          full_name: script.name,
-          default_branch: script.defaultBranch,
-        });
-      const handled =
-        (await handleIssues(request, pathname)) ??
-        handlePullFiles(request, pathname, searchParams);
-      if (handled) return handled;
-      const individual = script.pulls.find(
-        ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
-      );
-      if (individual && request.method === "GET") {
-        const status = script.unreadPull.shift();
-        return status
-          ? Response.json({}, { status })
-          : Response.json(listed(individual));
-      }
-      if (pathname !== `/repos/${REPO}/pulls`)
-        return Response.json({}, { status: 404 });
-      const refused = request.method === "GET" && script.unread.shift();
-      if (refused) return Response.json({}, { status: refused });
-      if (request.method === "GET")
-        return Response.json(
-          script.pulls
-            .filter(
-              ({ head, base }) =>
-                searchParams.get("head") === `sample:${head}` &&
-                searchParams.get("base") === base,
-            )
-            .map(listed),
-        );
-      const status = script.failing.shift();
-      if (status) return Response.json({}, { status });
-      const asked = (await request.json()) as Omit<Pull, "number">;
-      const pull = { ...asked, number: script.pulls.length + 41 };
-      script.pulls.push(pull);
-      if (script.loseAnswer) {
-        script.loseAnswer = false;
-        pull.body = script.edited(pull.body);
-        return Response.json({}, { status: 502 });
-      }
-      return Response.json(listed(pull), { status: 201 });
+      const throttled =
+        pathname === "/graphql"
+          ? undefined
+          : throttle(request.method, pathname);
+      return throttled ? throttleAnswer(throttled) : answer(request);
     },
   });
+  async function answer(request: Request): Promise<Response> {
+    const { pathname, searchParams } = new URL(request.url);
+    if (pathname === "/graphql") return handleGraphql(request);
+    if (pathname === `/repos/${REPO}`)
+      return Response.json({
+        full_name: script.name,
+        default_branch: script.defaultBranch,
+      });
+    const handled =
+      (await handleLabels(request, pathname)) ??
+      (await handleIssues(request, pathname)) ??
+      handlePullFiles(request, pathname, searchParams);
+    if (handled) return handled;
+    const individual = script.pulls.find(
+      ({ number }) => pathname === `/repos/${REPO}/pulls/${number}`,
+    );
+    if (individual && request.method === "GET") {
+      const status = script.unreadPull.shift();
+      return status
+        ? Response.json({}, { status })
+        : Response.json(listed(individual));
+    }
+    if (pathname !== `/repos/${REPO}/pulls`)
+      return Response.json({}, { status: 404 });
+    const refused = request.method === "GET" && script.unread.shift();
+    if (refused) return Response.json({}, { status: refused });
+    if (request.method === "GET")
+      return Response.json(
+        script.pulls
+          .filter(
+            ({ head, base }) =>
+              searchParams.get("head") === `sample:${head}` &&
+              searchParams.get("base") === base,
+          )
+          .map(listed),
+      );
+    const status = script.failing.shift();
+    if (status) return Response.json({}, { status });
+    const asked = (await request.json()) as Omit<Pull, "number">;
+    const pull = { ...asked, number: script.pulls.length + 41 };
+    script.pulls.push(pull);
+    if (script.loseAnswer) {
+      script.loseAnswer = false;
+      pull.body = script.edited(pull.body);
+      return Response.json({}, { status: 502 });
+    }
+    return Response.json(listed(pull), { status: 201 });
+  }
   return Object.assign(script, {
     origin: `http://127.0.0.1:${server.port}`,
     [Symbol.asyncDispose]: () => server.stop(true),
@@ -387,6 +490,10 @@ function ledger(file: string, observer: () => Publisher) {
     /** What the hub has yet to hear of: the next tries it was asked for and
      * never answered. */
     unheard: [] as string[],
+    /** The hub's answer to a reservation: the code of a refusal, if any. */
+    admit: undefined as
+      | ((effect: PublishEffect) => Promise<string | undefined>)
+      | undefined,
     effects: [] as PublishEffect[],
     handOvers: [] as Kind[],
     slots: [] as string[],
@@ -397,11 +504,26 @@ function ledger(file: string, observer: () => Publisher) {
   const write = (slot: string, step: Step) => {
     writeFileSync(file, JSON.stringify({ ...read(), [slot]: step }));
   };
+  /** A write that a rate limit refused: the ledger counts it as no try, and
+   * admits the next one. */
+  const throttledEnd = (
+    error: unknown,
+    { effectKind }: PublishEffect,
+    slot: string,
+  ): EffectOutcome | undefined => {
+    const nowMs = Temporal.Now.instant().epochMilliseconds;
+    const proof = throttledRefusal(error, effectKind, nowMs);
+    if (!proof) return undefined;
+    const { [slot]: _refused, ...others } = read();
+    writeFileSync(file, JSON.stringify(others));
+    return { state: "refused", proof, reported: true };
+  };
   const perform: PublisherEffects["perform"] = async (
     lease,
     effect,
     handOver,
     beforeHandOver,
+    beforeReserve,
   ): Promise<EffectOutcome> => {
     const { effectKind: kind } = effect;
     const slot = slotOf(effect);
@@ -431,6 +553,9 @@ function ledger(file: string, observer: () => Publisher) {
         proof: object;
         reported: boolean;
       };
+    await beforeReserve?.();
+    const refusal = await script.admit?.(effect);
+    if (refusal) return { state: "not-started", code: refusal, reported: true };
     script.beforeHandOver?.();
     await beforeHandOver?.();
     script.effects.push(effect);
@@ -441,8 +566,8 @@ function ledger(file: string, observer: () => Publisher) {
     let ended: HandedOver;
     try {
       ended = await handOver();
-    } catch {
-      return settle();
+    } catch (error) {
+      return throttledEnd(error, effect, slot) ?? settle();
     }
     if (matchesSlot(slot, script.killAfter)) throw new Killed();
     const state = "applied" in ended ? "applied" : "refused";
@@ -475,6 +600,7 @@ export interface Changes {
   readonly forge?: PublisherOptions["settings"]["forge"];
   readonly report?: PublisherOptions["report"];
   readonly dashboardDecision?: PublisherOptions["dashboardDecision"];
+  readonly askOpsCheck?: PublisherOptions["askOpsCheck"];
 }
 
 /** One host with one attempt that has ended its work. */
@@ -659,6 +785,7 @@ export function publisherScratch() {
       forge,
       report,
       dashboardDecision,
+      askOpsCheck,
     }: Changes = {}) {
       publisher = createPublisher({
         instanceId: "hub",
@@ -666,6 +793,7 @@ export function publisherScratch() {
         settings: { ...settings(changed), ...(forge ? { forge } : {}) },
         effects,
         ...(dashboardDecision ? { dashboardDecision } : {}),
+        ...(askOpsCheck ? { askOpsCheck } : {}),
         report:
           report ??
           ((result) => {

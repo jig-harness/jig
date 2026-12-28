@@ -287,10 +287,10 @@ export async function claimDrive(
     { repo: "{owner}/{repo}", number: Number(pr) },
     TAKEOVER_CLAIM,
     {
-      id: own,
+      id: own.id,
       key: takeoverKey(generation),
       generation,
-      at: claim.at,
+      createdAt: own.createdAt,
       payload: { beatSeconds: claim.beatSeconds },
     },
     { self: id.login, rule: claimRule() },
@@ -299,13 +299,13 @@ export async function claimDrive(
   if (won === null)
     return fail(
       1,
-      `drive.ts: posted claim ${own} on PR #${pr}, but ${back.ok ? back.value.reason : back.failure.reason}, so whether an earlier claim beat it is unknown; not starting the drive.`,
+      `drive.ts: posted claim ${own.id} on PR #${pr}, but ${back.ok ? back.value.reason : back.failure.reason}, so whether an earlier claim beat it is unknown; not starting the drive.`,
       "The claim stays on the pull request, and a re-arm from this clone drives by it once the comments read.",
     );
   const winner = claimComment(won);
   if (winner.claim.clone !== id.clone) {
     console.error(
-      `drive.ts: standing down. Claim ${winner.id} from another clone (${winner.claim.actor}) was posted before this one (${own}) on the same ledger generation ${generation}, so that clone drives PR #${pr}.`,
+      `drive.ts: standing down. Claim ${winner.id} from another clone (${winner.claim.actor}) was posted before this one (${own.id}) on the same ledger generation ${generation}, so that clone drives PR #${pr}.`,
     );
     return null;
   }

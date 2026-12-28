@@ -32,8 +32,8 @@ export function transportFault(
   phone: boolean,
 ): string | undefined {
   if (page.protocol === "https:") return undefined;
-  if (phone) return "Open Relay over HTTPS to send from a phone.";
+  if (phone) return "Open Jig over HTTPS to send from a phone.";
   return isLoopback(page.hostname)
     ? undefined
-    : "Open Relay over HTTPS or from this machine's loopback to send.";
+    : "Open Jig over HTTPS or from this machine's loopback to send.";
 }

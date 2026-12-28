@@ -454,17 +454,22 @@ describe.skipIf(skipsIsolation("opencode"))("a managed OpenCode", () => {
     const noCredits = await order("inrun-402");
     expect(payloadOf(noCredits.answer).code).toBe("budget-exhausted");
 
-    // Gateway hears 429 with Retry-After -> budget-exhausted with retryMs
+    // The full reset travels alongside the bounded retry hint.
+    const resetsAtMs =
+      Math.ceil(Date.now() / 1_000) * 1_000 + 13 * 24 * HOUR_MS;
     answerReply = {
       status: 429,
       headers: { "retry-after": "120" },
-      body: { error: { message: "slow down" } },
+      body: { error: { message: "slow down", resets_at: resetsAtMs / 1_000 } },
     };
     setPlan({ asksLast: true, files: {}, stdout: "", exitCode: 1 });
     const limited = await order("inrun-429");
-    expect(payloadOf(limited.answer).code).toBe("budget-exhausted");
+    expect(payloadOf(limited.answer)).toMatchObject({
+      code: "budget-exhausted",
+      resetsAtMs,
+    });
     const meta = limited.answer?.meta as { retryMs: number | null };
-    expect(meta.retryMs).toBeGreaterThan(0);
+    expect(meta.retryMs).toBe(24 * HOUR_MS);
 
     // An agent that waits out the limit until its deadline -> the limit, not the deadline.
     // Compute the deadline after handshake from the immediately preceding identical

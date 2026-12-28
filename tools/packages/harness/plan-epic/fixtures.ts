@@ -1,7 +1,9 @@
 /**
- * Builders for the planner's unit tests: a snapshot of an epic with its
- * children, a plan, and a `blocks` relation wired on both ends. Keys are
- * neutral (`ENG-1`); a test of `#12` keys builds its own.
+ * Builders and test helpers for the planner's unit tests: a snapshot of an
+ * epic with its children, a plan, a `blocks` relation wired on both ends, and
+ * `normalizeLikeLinear` (with its pipe-table reflow helper) to simulate
+ * Linear's Markdown normalization on save. Keys are neutral (`ENG-1`); a test
+ * of `#12` keys builds its own.
  */
 
 import type {

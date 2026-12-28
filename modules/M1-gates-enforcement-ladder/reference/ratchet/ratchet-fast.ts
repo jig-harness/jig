@@ -8,7 +8,11 @@ import { availableParallelism } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 import { timeoutSec } from "../../../../lib/bounded-shell.ts";
-import { readBounded, spawnRooted } from "../../../../lib/tree-root.ts";
+import {
+  readBounded,
+  settleRooted,
+  spawnRooted,
+} from "../../../../lib/tree-root.ts";
 import { LEAKY_GIT_ENV } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import { readable } from "./ratchet-common.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
@@ -71,18 +75,21 @@ export async function runAsync(
     stderr: "pipe",
     timeoutSec: seconds,
   });
+  const settled = settleRooted(tree);
   const output = Promise.all([
-    readBounded(tree.child.stdout, tree.ended),
-    readBounded(tree.child.stderr, tree.ended),
+    readBounded(tree.child.stdout, settled),
+    readBounded(tree.child.stderr, settled),
   ]);
-  // The command's end, not its output's: a descendant it left running can
-  // hold the pipes open, and ending the tree is what closes them. The
-  // deadline bounds the command, which has ended; the read has its own bound.
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdout, stderr] = await output;
+  const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+    await Promise.all([settled, output]);
   tree.release();
-  if (tree.timedOut())
+  if (!rootGone)
+    throw new CountsError(`${cmd.join(" ")} kept running after it was ended`);
+  if (cleanupError)
+    throw new CountsError(
+      `${cmd.join(" ")} process tree cleanup failed: ${cleanupError}`,
+    );
+  if (timedOut)
     throw new CountsError(`${cmd.join(" ")} timed out after ${seconds}s`);
   // A command whose output was cut off at the read's grace did not report all
   // of it, so the text cannot be parsed as what the command said.

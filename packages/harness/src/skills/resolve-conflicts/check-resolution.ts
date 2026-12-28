@@ -23,9 +23,9 @@ import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
  * Both, and the attributes, are read from the index, as the commit carries
  * them (shared/conflicts/staged-config.ts), so a file changed on disk and not staged
  * decides nothing;
- * and when a side's change is dropped
- * without that being the recorded decision (the dropped-change check; see
- * lib/drops.ts). Every staged change must belong to the operation and match
+ * and when a side's change is dropped or another side's deletion is
+ * restored without that being the recorded decision (the dropped-change
+ * check; see lib/drops.ts). Every staged change must belong to the operation and match
  * Git's automatic result or a recorded decision. Repository obligations are
  * reported over the whole resolved diff; failed commands block conclusion.
  *
@@ -64,7 +64,7 @@ import {
   catalogGeneratedEntries,
 } from "../../shared/conflicts/classify.ts";
 import { THROWAWAY_INDEX_CONFIG } from "./lib/attributes.ts";
-import { droppedLines } from "./lib/drops.ts";
+import { droppedLines, restoredLines } from "./lib/drops.ts";
 import { checkMigrations } from "./lib/migration-check.ts";
 import { migrationPlans } from "./lib/migration-plan.ts";
 import {
@@ -298,6 +298,17 @@ function checkPath(
           `${what}. Restore it, or if it is gone on purpose record it: record.ts ${path} combined --dropped "<why>" (or ours/theirs/rewritten with a reason)`,
         );
     } else if (d.side === decision)
+      problem(`${what}, although the decision keeps ${decision}`);
+    else note(`${what} (decision: ${decision})`);
+  }
+  for (const r of restoredLines(root, stages, text)) {
+    const what = `${r.side} deleted, ${r.other} line ${r.line} restored: "${r.text}"`;
+    if (decision === "rewritten" || decision === "deleted") note(what);
+    else if (decision === "combined")
+      problem(
+        `${what}. Remove it again, or if keeping it on purpose record a decision with a reason: record.ts ${path} ${r.other} --reason "<why>" (or rewritten with a reason)`,
+      );
+    else if (r.side === decision)
       problem(`${what}, although the decision keeps ${decision}`);
     else note(`${what} (decision: ${decision})`);
   }

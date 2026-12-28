@@ -6,6 +6,16 @@ import {
   DEFAULT_HOLD_LABELS,
   parseHoldLabels,
 } from "@jig/protocol/hold-labels";
+import {
+  MISE_FILES,
+  readPinnedToolsWith,
+  type PinnedTool,
+} from "@jig/protocol/pinned-tools";
+import {
+  type ReviewSizeBounds,
+  reviewSizeBounds,
+} from "../../../../plugin/shared/pickup/review-size.ts";
+import { load } from "../../../../plugin/shared/yaml.ts";
 import { ProgramFailed } from "./process.ts";
 
 const CONFIG = ".config/jig.yaml";
@@ -38,6 +48,8 @@ export interface Setup {
   readonly minutes: number;
   /** The paths of the lockfiles that the base commit holds. */
   readonly lockfiles: readonly string[];
+  /** The tools that the base commit's mise configuration pins. */
+  readonly tools?: readonly PinnedTool[];
 }
 
 /** The public registries that lockfiles ask for, as `host:port`. */
@@ -103,7 +115,7 @@ export async function readSetup(
   const listed = await git(
     [
       ...["diff-tree", "-r", "-z", EMPTY_TREE, base, "--"],
-      ...[CONFIG, ...names.map((name) => `:(glob)**/${name}`)],
+      ...[CONFIG, ...MISE_FILES, ...names.map((name) => `:(glob)**/${name}`)],
     ],
     signal,
   );
@@ -115,7 +127,37 @@ export async function readSetup(
   const said = files.includes(CONFIG)
     ? parseSetup(await git(["cat-file", "blob", `${base}:${CONFIG}`], signal))
     : { minutes: DEFAULT_MINUTES };
-  return { ...said, lockfiles: files.filter((path) => path !== CONFIG) };
+  const miseFiles = new Map<string, string>();
+  for (const file of MISE_FILES) {
+    if (files.includes(file))
+      miseFiles.set(
+        file,
+        await git(["cat-file", "blob", `${base}:${file}`], signal),
+      );
+  }
+  const parsed = readPinnedToolsWith((file) => {
+    const text = miseFiles.get(file);
+    return text === undefined ? {} : { text };
+  });
+  if (!parsed.ok)
+    throw new ProgramFailed(
+      `The base commit's mise configuration cannot be used: ${parsed.reason}`,
+    );
+  const mise = new Set<string>(MISE_FILES);
+  return {
+    ...said,
+    lockfiles: files.filter((path) => path !== CONFIG && !mise.has(path)),
+    ...(parsed.tools.length === 0 ? {} : { tools: parsed.tools }),
+  };
+}
+
+/** Read the regular configuration file at the base commit, if present. */
+async function readBaseConfig(git: Git, base: string, signal: AbortSignal) {
+  const entry = await git(["ls-tree", "-z", base, "--", CONFIG], signal);
+  if (!entry) return undefined;
+  if (!/^100(644|755) blob /.test(entry))
+    throw invalid("it is not a regular file");
+  return await git(["cat-file", "blob", `${base}:${CONFIG}`], signal);
 }
 
 /** Hold labels configured by `.config/jig.yaml` at `base`, or the defaults
@@ -125,13 +167,37 @@ export async function readHoldLabels(
   base: string,
   signal: AbortSignal,
 ): Promise<readonly string[]> {
-  const entry = await git(["ls-tree", "-z", base, "--", CONFIG], signal);
-  if (!entry) return DEFAULT_HOLD_LABELS;
-  if (!/^100(644|755) blob /.test(entry))
-    throw invalid("it is not a regular file");
-  const holds = parseHoldLabels(
-    await git(["cat-file", "blob", `${base}:${CONFIG}`], signal),
-  );
+  const text = await readBaseConfig(git, base, signal);
+  if (text === undefined) return DEFAULT_HOLD_LABELS;
+  const holds = parseHoldLabels(text);
   if (!holds) throw invalid("hold labels are invalid");
   return holds;
+}
+
+export async function readReviewSizeBounds(
+  git: Git,
+  base: string,
+  signal: AbortSignal,
+): Promise<ReviewSizeBounds | undefined> {
+  const text = await readBaseConfig(git, base, signal);
+  if (text === undefined) return undefined;
+  let config: unknown;
+  try {
+    config = load(text);
+  } catch {
+    throw invalid("it is not YAML");
+  }
+  if (config === null || config === undefined) return undefined;
+  if (!isMapping(config)) throw invalid("it is not a mapping");
+  const dispatch = config.dispatch;
+  if (dispatch === undefined || dispatch === null) return undefined;
+  if (!isMapping(dispatch)) throw invalid('"dispatch" is not a mapping');
+  const value = dispatch.review_size;
+  if (value === undefined || value === null) return undefined;
+  const bounds = reviewSizeBounds(value);
+  if (!bounds)
+    throw invalid(
+      '"dispatch.review_size" must give positive integers for max_lines and max_files',
+    );
+  return bounds;
 }

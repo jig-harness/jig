@@ -1,0 +1,168 @@
+---
+// The station map: the line every change travels, with its repair loop, the
+// way back from Follow up, and where a hub can start the work. A light runs
+// along each. A press on a station explains it beside or under the map: what arrives, what is
+// handed on and who acts. Names, order and actors come from FACTORY.md
+// (data/factory.ts), the sentences from lib/stations.ts.
+import { type Actor, HUB_STARTS } from "../../lib/data/factory.ts";
+import { factory } from "../../lib/data/index.ts";
+import { STATION_WORDS } from "../../lib/stations.ts";
+import Facts from "../Facts.astro";
+import PauseButton from "../PauseButton.astro";
+import Rail from "../scene/Rail.astro";
+import StationMark from "../scene/StationMark.astro";
+
+/** Where each station stands, in per cent: wide page, then phone. */
+const AT: Record<string, readonly [number, number, number, number]> = {
+  b1: [8.33, 41.45, 17.2, 13.9],
+  b2: [22, 41.45, 50, 13.9],
+  b3: [35.67, 41.45, 82.8, 13.9],
+  b4: [49.33, 41.45, 50, 48.3],
+  b5: [62.75, 77.63, 17.2, 48.3],
+  b6: [76.67, 41.45, 50, 81.1],
+  b7: [91.33, 41.45, 82.8, 81.1],
+};
+const LOOP = "M622 126H708Q753 126 753 171V207M725 236H554Q512 236 512 194V168Q512 126 554 126H568";
+const WIDE = [
+  { d: "M100 104V75Q100 48 127 48H1069Q1096 48 1096 75V104M592 48V104", tone: "blue", dashed: true },
+  { d: "M100 126H1096", tone: "accent" },
+  { d: LOOP, tone: "red", seconds: 4 },
+  { d: "M1096 154V210Q1096 236 1070 236H951", tone: "accent" },
+] as const;
+const NARROW = [
+  { d: "M62 50H298H314Q347 50 347 83V141Q347 174 314 174H180V292H298", tone: "accent" },
+  { d: "M180 174H62M62 174V154Q62 121 95 121H147Q180 121 180 154V174", tone: "red", seconds: 4 },
+  { d: "M298 292H320Q349 292 349 265V258Q349 241 328 241H307", tone: "accent" },
+] as const;
+
+const started = new Set(Object.values(HUB_STARTS));
+const f = factory();
+const stations = f.line.flatMap((s) => {
+  const words = STATION_WORDS[s.id];
+  const at = AT[s.id];
+  return words && at ? [{ ...s, words, at }] : [];
+});
+
+/** An actor as the panel writes it: a skill or an agent by its command. */
+function named(a: Actor): string {
+  if (a.kind === "person") return "a person";
+  if (a.kind === "todo") return "";
+  if (a.name === "hub") return "the hub, when a person asks for the merge";
+  if (a.kind === "tool") return "the repository's follow-up command";
+  return a.kind === "skill" ? `an agent with /${a.name}` : `the agent ${a.name}`;
+}
+function who(s: (typeof stations)[number]): string {
+  const all = [...new Set(s.actors.map(named).filter(Boolean))].map((n) =>
+    s.id === "b6" && n.startsWith("the hub") ? `${n}, if the team allows it` : n,
+  );
+  const said = all.join(", ").replaceAll(", an agent with /", ", /");
+  return said.charAt(0).toUpperCase() + said.slice(1);
+}
+---
+
+<div class="board beside" data-picks data-loop data-hold role="group" aria-label="The stations of the line">
+  <div class="field">
+    <Rail class="wide-only" view={{ w: 1200, h: 304 }} lines={WIDE} />
+    <Rail class="narrow-only" view={{ w: 360, h: 360 }} lines={NARROW} />
+    <span class="callout blue-sign wide-only" style="left:29%;top:15.8%">A hub can start these</span>
+    <span class="callout red-sign wide-only" style="left:52%;top:77.6%">← Check again</span>
+    <span class="callout wide-only" style="left:80.5%;top:77.6%">← New issues, to Pick up</span>
+    <span class="callout narrow-only" style="left:80%;top:67%">New issues</span>
+    {
+      stations.map((s) => (
+        <StationMark
+          class={`at ${started.has(s.id) ? "started" : ""}`}
+          name={s.name}
+          n={`0${s.n}`}
+          sign={s.words.sign}
+          tone={s.words.tone}
+          pick={s.id}
+          style={`--x:${s.at[0]}%;--y:${s.at[1]}%;--mx:${s.at[2]}%;--my:${s.at[3]}%`}
+        />
+      ))
+    }
+  </div>
+  <div class="legend">
+    <span class="blue-sign">A hub can start the work here</span>
+    <span class="red-sign">Only when something fails</span>
+    <span class="amber-sign">A person decides</span>
+    <PauseButton text />
+  </div>
+  <div class="stack">
+    {
+      stations.map((s) => (
+        <Facts
+          id={`station-${s.id}`}
+          for={s.id}
+          eyebrow={`Station ${s.n} · ${s.name}`}
+          title={s.words.title}
+          text={s.words.text}
+          facts={[
+            { name: "Arrives", value: s.words.arrives },
+            { name: "Hands on", value: s.words.handsOn },
+            { name: "Who acts", value: who(s) },
+          ]}
+        />
+      ))
+    }
+  </div>
+</div>
+
+<script is:inline>
+  // The rows this page once had, `#line-b4`, are the stations of the map.
+  {
+    const row = /^#line-(b\d)$/.exec(location.hash);
+    if (row) history.replaceState(history.state, "", `#station-${row[1]}`);
+  }
+</script>
+<script>
+  import "../../scripts/hold.ts";
+</script>
+
+<style>
+  .field {
+    min-height: 320px;
+  }
+  .field :global(.at) {
+    left: var(--x);
+    top: var(--y);
+  }
+  /* Where a hub starts the work by itself. */
+  .field :global(.started::after) {
+    content: "";
+    position: absolute;
+    top: 1px;
+    right: 1px;
+    width: 11px;
+    height: 11px;
+    border: 2px solid var(--card);
+    border-radius: 50%;
+    background: var(--blue);
+  }
+  .legend b {
+    font-weight: inherit;
+  }
+  @media (width <= 760px) {
+    .field {
+      min-height: 0;
+      height: 312px;
+    }
+    .field :global(.at) {
+      left: var(--mx);
+      top: var(--my);
+    }
+    /* The text follows the map directly, so both are in view. */
+    .board {
+      display: flex;
+      flex-direction: column;
+    }
+    .legend {
+      order: 1;
+      border-top: 1px solid var(--line);
+      border-bottom: 0;
+    }
+    .legend .narrow-only {
+      display: flex !important;
+    }
+  }
+</style>

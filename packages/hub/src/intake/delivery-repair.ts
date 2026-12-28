@@ -1,3 +1,4 @@
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: recover missed GitHub webhooks while their App log can account for
 // them. The log holds the outcomes of asynchronous requests across Hub starts.
 import type {
@@ -147,11 +148,13 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
         return { kind: "held", waitMs: result.failure.waitMs };
       }
       const { value } = result;
-      if (value.unreadable.some((at) => at >= since))
-        gap = { gap: "delivery-log-entry" };
+      const reached = measureLoopWork(() => {
+        if (value.unreadable.some((at) => at >= since))
+          gap = { gap: "delivery-log-entry" };
+        return appendPage(entries, seen, value.entries, since);
+      });
       cursor = value.next;
-      if (appendPage(entries, seen, value.entries, since) || cursor === null)
-        return { kind: "read", entries, ...gap };
+      if (reached || cursor === null) return { kind: "read", entries, ...gap };
     }
     return { kind: "read", entries, gap: "delivery-log-page-limit" };
   }
@@ -237,8 +240,10 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     const page = await inspectLog(since, floor, cutoff);
     if (page.kind === "held") return page.waitMs;
     const through = gapScan?.through ?? cutoff;
-    const failures = collect(page.entries, repositoryId, through);
-    const { pending, waiting } = toRetry(failures, now, options.lastAttempt);
+    const { failures, pending, waiting } = measureLoopWork(() => {
+      const failures = collect(page.entries, repositoryId, through);
+      return { failures, ...toRetry(failures, now, options.lastAttempt) };
+    });
     if (pending.length > 0) return await recoverPending(pending, through);
     if (waiting) return null;
     if (!gapScan && failures.length > 0)
@@ -251,7 +256,7 @@ export function startDeliveryRepair(options: RepairOptions): AsyncDisposable {
     while (!signal.aborted) {
       let wait: number | null = null;
       try {
-        wait = await pass();
+        wait = await observeLoopPass("source-delivery-repair", pass);
       } catch (error) {
         report(faultKind(error));
       }

@@ -250,7 +250,7 @@ function releaseOwnerLeases(
   revision: number,
   nowMs: number,
 ) {
-  tx.run(sql`UPDATE owner_lease SET released_ms=min(expires_ms,${nowMs})
+  tx.run(sql`UPDATE owner_lease SET released_ms=CASE WHEN expires_ms<${nowMs} THEN expires_ms ELSE ${nowMs} END
     WHERE p='work' AND host_id=${subject} AND grant_rev<${revision} AND released_ms IS NULL`);
 }
 

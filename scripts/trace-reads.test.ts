@@ -10,7 +10,10 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { skipsOnWindows } from "../lib/test-helpers/windows-skip.ts";
-import { checkGeneratedFiles } from "./check-generated-files.ts";
+import {
+  auditTracedRun,
+  checkGeneratedFiles,
+} from "./check-generated-files.ts";
 import type { CheckInputs, Tree } from "./scope-inputs.ts";
 import {
   auditTrace,
@@ -259,17 +262,50 @@ describe("parsing a trace", () => {
     ]);
   });
 
+  test("an interrupted call whose entry strace lost is a lost call", () => {
+    const lost = (pid: number) =>
+      `strace lost a call of process ${pid}, so what that call read is unknown`;
+    expect(
+      parseTrace(
+        [
+          `10 ???( <unfinished ...>`,
+          `10  <... ??? resumed>)                = ?`,
+          `10 +++ exited with 0 +++`,
+        ].join("\n"),
+        ROOT,
+      ).blind,
+    ).toEqual([lost(10)]);
+    // The resumed half alone is as lost as the entry half.
+    expect(
+      parseTrace(`11  <... ??? resumed>)                = ?`, ROOT).blind,
+    ).toEqual([lost(11)]);
+    expect(
+      parseTrace(`12 <... ??? resumed>) = ? <unavailable>`, ROOT).blind,
+    ).toEqual([lost(12)]);
+    // A whole call strace could not decode, with or without its result.
+    expect(parseTrace(`13 ???() = ?`, ROOT).blind).toEqual([lost(13)]);
+    expect(parseTrace(`14 ???() = ? <unavailable>`, ROOT).blind).toEqual([
+      lost(14),
+    ]);
+    // A malformed spelling of it stays unread rather than passing as lost.
+    expect(parseTrace(`10 <... ??? resumed>) =?`, ROOT).blind).toEqual([
+      'the trace held 1 line(s) the audit could not read, the first: "10 <... ??? resumed>) =?"',
+    ]);
+  });
+
   test.each([
     ["10 openat( <unavailable>) = ? <unavailable>", 10],
     ["10 openat() = ?", 10],
     ["10 openat( <detached ...>", 10],
+    ["10 openat( <unfinished ...>", 10],
     ["10 openat( <unfinished ...>\n10 +++ exited with 0 +++", 10],
     ["10 <... openat resumed>) = 3", 10],
     ["10 <... openat resumed>) = ? <unavailable>", 10],
   ])("reports an incomplete named call: %s", (line, pid) => {
-    expect(parseTrace(line, ROOT).blind).toContain(
+    // Only the lost call: an extra finding beside it would stop the retry.
+    expect(parseTrace(line, ROOT).blind).toEqual([
       `${LOST_CALL_PROBLEM} ${pid}, so what that call read is unknown`,
-    );
+    ]);
   });
 });
 
@@ -730,6 +766,114 @@ describe("the audit around a real check", () => {
       reruns: 0,
     });
     expect(await run([[]])).toEqual({ violations: [], reruns: 0 });
+  });
+
+  test("a trace whose only fault is a lost resumed call is retried, and a persistent one fails", async () => {
+    const audit = (log: string) =>
+      auditTrace(
+        parseTrace(log, ROOT),
+        inputs(["a.ts"]),
+        tree(["a.ts"]),
+        ROOT,
+        none,
+      );
+    const clean = [
+      `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
+      `10 +++ exited with 0 +++`,
+    ].join("\n");
+    const lost = [
+      `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`,
+      `11  <... ??? resumed>)                = ?`,
+      `10 +++ exited with 0 +++`,
+    ].join("\n");
+    let reruns = 0;
+    expect(
+      await auditWithRetries(
+        () => audit(reruns === 0 ? lost : clean),
+        async () => {
+          reruns += 1;
+          return undefined;
+        },
+      ),
+    ).toEqual([]);
+    expect(reruns).toBe(1);
+    let attempts = 0;
+    const persistent = await auditWithRetries(
+      () => audit(lost),
+      async () => {
+        attempts += 1;
+        return undefined;
+      },
+    );
+    expect(attempts).toBe(2);
+    expect(persistent.map((v) => v.problem)).toEqual([
+      `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`,
+    ]);
+  });
+
+  test("a lost resumed call is traced again, and only a repeat that ends as the first run did clears it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-trace-repeat-"));
+    temps.push(dir);
+    const read = `10 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`;
+    const lost = `${LOST_CALL_PROBLEM} 11, so what that call read is unknown`;
+    const firstTrace = `${read}\n11  <... ??? resumed>)                = ?\n10 +++ exited with 0 +++\n`;
+    // The first run's trace holds a lost resumed call and ends with exit 0;
+    // the repeat (a real process under the bounded runner) leaves `next`.
+    const audited = async (next: string, maxBytes?: number) => {
+      const trace = join(dir, "trace");
+      const replacement = join(dir, "next");
+      writeFileSync(trace, firstTrace);
+      writeFileSync(replacement, next);
+      const run = {
+        command: [
+          process.execPath,
+          "-e",
+          `require("node:fs").copyFileSync(${JSON.stringify(replacement)}, ${JSON.stringify(trace)})`,
+        ],
+        trace,
+        // The test removes `dir` itself.
+        cleanup: () => undefined,
+      };
+      const audit = () =>
+        auditTraceFile(
+          trace,
+          inputs(["a.ts"]),
+          tree(["a.ts", "b.ts"]),
+          ROOT,
+          none,
+          [],
+          maxBytes,
+        );
+      const violations = await auditTracedRun(run, dir, audit, maxBytes);
+      return violations.map((v) => v.problem);
+    };
+    // Each trace names its own first process.
+    const again = `20 openat(AT_FDCWD</repo>, "a.ts", O_RDONLY) = 3`;
+    expect(await audited(`${again}\n20 +++ exited with 0 +++\n`)).toEqual([]);
+    // The repeat's trace decides the audit, so its reads are held to the
+    // inputs as the first run's are.
+    expect(
+      await audited(
+        `${again}\n20 openat(AT_FDCWD</repo>, "b.ts", O_RDONLY) = 3\n20 +++ exited with 0 +++\n`,
+      ),
+    ).toEqual(["reads a file that is not an input"]);
+    // A whole trace that does not show the first process ending, or shows it
+    // ending otherwise, is no evidence of what the first run read.
+    expect(await audited(`${again}\n`)).toEqual([
+      lost,
+      "could not be traced again after a lost call: the repeat left a trace that does not show it ending",
+    ]);
+    expect(await audited(`${again}\n20 +++ exited with 1 +++\n`)).toEqual([
+      lost,
+      "could not be traced again after a lost call: the repeat exited 1, not the first run's 0",
+    ]);
+    // A repeat's trace over the bound is not read for its end either.
+    const large = `${`${again}\n`.repeat(8)}20 +++ exited with 0 +++\n`;
+    const first = Buffer.byteLength(firstTrace);
+    expect(await audited(large, first)).toEqual([
+      lost,
+      `could not be traced again after a lost call: the repeat left a trace of ${Buffer.byteLength(large)} bytes, over the ${first} the audit reads`,
+    ]);
   });
 
   test("a repeat that cannot stand in for the first run leaves the lost call reported", async () => {

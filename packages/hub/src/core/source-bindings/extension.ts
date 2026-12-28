@@ -7,13 +7,13 @@ import { MAX_SWAPS, requireRoom, swapFiles } from "./changes.ts";
 import { sha256Hex } from "./digest.ts";
 import { verifyModeHistoryFrom } from "./history.ts";
 import { type ModeRecord, serializeModeRecord } from "./mode-record.ts";
-import { isOid, write } from "./reader.ts";
+import { checkStopped, isOid, write } from "./reader.ts";
 import { messageOf, refuse } from "./refusals.ts";
 import { type SourceSubject, subjectKey } from "./subjects.ts";
 import {
   newPass,
   type Registry,
-  readSubject,
+  readSubjectState,
   type SubjectState,
 } from "./verify.ts";
 
@@ -46,8 +46,9 @@ interface Planned {
 async function plan(
   registry: Registry,
   { subject, records }: SourceHistory,
+  signal?: AbortSignal,
 ): Promise<Planned> {
-  const state = await readSubject(registry, subject);
+  const state = await readSubjectState(registry, subject, signal);
   const missing = followOn(state.versions, records);
   if (missing === null)
     return refuse(
@@ -91,6 +92,7 @@ async function append(
   registry: Registry,
   head: string,
   planned: readonly Planned[],
+  signal?: AbortSignal,
 ) {
   const steps = Math.max(...planned.map(({ missing }) => missing.length));
   const filesAt = (step: number) =>
@@ -105,8 +107,9 @@ async function append(
     `carry over version ${step + 1} of ${steps}\n\nAttempt: ${attempt}`;
   let parent = head;
   for (let step = 0; step < steps - 1; step += 1) {
-    const written = await write(newPass(registry), () =>
-      registry.store.writeCommit({
+    const stepPass = newPass(registry, undefined, signal);
+    const written = await write(stepPass, () =>
+      stepPass.store.writeCommit({
         parent,
         files: filesAt(step),
         message: message(step),
@@ -120,12 +123,16 @@ async function append(
       );
     parent = written.value;
   }
-  const { answer } = await swapFiles(registry, newPass(registry), {
-    parent,
-    expected: head,
-    files: filesAt(steps - 1),
-    message: message(steps - 1),
-  });
+  const { answer } = await swapFiles(
+    registry,
+    newPass(registry, undefined, signal),
+    {
+      parent,
+      expected: head,
+      files: filesAt(steps - 1),
+      message: message(steps - 1),
+    },
+  );
   return answer;
 }
 
@@ -134,16 +141,20 @@ async function append(
 export async function extendRegistry(
   registry: Registry,
   histories: readonly SourceHistory[],
+  signal?: AbortSignal,
 ): Promise<{ readonly added: number }> {
   let added = 0;
   let failure: { failed: string; cause?: unknown } | undefined;
   for (let attempt = 0; attempt <= MAX_SWAPS; attempt += 1) {
+    // Once a ref update was attempted, settle it even if the caller stopped.
+    const readSignal = added === 0 ? signal : undefined;
     const planned: Planned[] = [];
     for (const history of histories)
-      planned.push(await plan(registry, history));
+      planned.push(await plan(registry, history, readSignal));
     const open = planned.filter(({ missing }) => missing.length > 0);
     // Whatever the last update answered, the registry holds everything now.
     if (open.length === 0) return { added };
+    checkStopped(signal);
     if (attempt === MAX_SWAPS) break;
     const [first] = open;
     // Another writer moved the branch between two reads: look again.
@@ -154,7 +165,7 @@ export async function extendRegistry(
       Math.max(...open.map(({ missing }) => missing.length)),
     );
     added = open.reduce((sum, { missing }) => sum + missing.length, 0);
-    const answer = await append(registry, first.state.head, open);
+    const answer = await append(registry, first.state.head, open, signal);
     failure = typeof answer === "object" ? answer : undefined;
   }
   return failure

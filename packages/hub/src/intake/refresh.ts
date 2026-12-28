@@ -2,6 +2,7 @@
 // trusted reader and committed against the fence taken before the read, so an
 // answer older than the newest delivery is never kept. A read that gives no
 // facts leaves a coverage gap instead of silence.
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import type {
   CapturedTarget,
   CoverageGapReason,
@@ -9,11 +10,25 @@ import type {
   SourceTarget,
   StorageRefusal,
 } from "../storage/index.ts";
-import { faultKind } from "./defect.ts";
+import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
-import type { ReadOutcome, SourceReader, TargetAnswer } from "./read.ts";
+import type { ReadFirst } from "./read-first.ts";
+import {
+  readSent,
+  type ReadOutcome,
+  type SourceReader,
+  type TargetAnswer,
+} from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
-import { targetNamespace } from "./targets.ts";
+import { parseTarget, targetNamespace } from "./targets.ts";
+
+/** The writes that keep what one read found, or why it found nothing. */
+type ReadWrites = StoragePort<
+  | "recordTrustedRead"
+  | "recordTrustedAbsence"
+  | "recordCoverageGap"
+  | "recordReadinessAttempt"
+>;
 
 export type RefreshStorage = StoragePort<
   | "captureSourceTarget"
@@ -21,8 +36,12 @@ export type RefreshStorage = StoragePort<
   | "recordTrustedAbsence"
   | "pendingSourceRefreshes"
   | "recordCoverageGap"
+  | "recordReadinessAttempt"
 > & {
   readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
+  /** Keep the writes that `build` asks for as one decision for each
+   * partition, each with its own outcome. */
+  readonly recordReadsTogether?: <T>(build: (writes: ReadWrites) => T) => T;
 } & DrainStorage;
 
 export interface RefreshOptions extends WorkNotice {
@@ -30,6 +49,10 @@ export interface RefreshOptions extends WorkNotice {
   readonly readers: readonly SourceReader[];
   /** The most reads one refresh makes when the source keeps moving. */
   readonly maxReads?: number;
+  /** Told once a read is durable, with the capture that names the deliveries
+   * it made good. It answers at once and never throws, so no read and no stop
+   * waits for it. */
+  readonly onCovered?: (captured: CapturedTarget) => void;
 }
 
 export type RefreshResult =
@@ -46,6 +69,11 @@ export type RefreshResult =
   /** The storage could not take the answer, nor a gap. */
   | { readonly kind: "refused"; readonly code: StorageRefusal };
 
+export type ConfirmResult = RefreshResult & {
+  /** False when the read was refused before a request left the Hub. */
+  readonly sent?: boolean;
+};
+
 export type RefreshPass = readonly (SourceTarget & {
   readonly result: RefreshResult;
 })[];
@@ -55,7 +83,7 @@ export interface SourceRefresher {
   refresh(
     target: SourceTarget,
     signal?: AbortSignal,
-    priority?: "pickup",
+    priority?: "pickup" | "repair",
   ): Promise<RefreshResult>;
   /** Capture all targets before a shared read, then settle each fenced answer. */
   refreshBatch(
@@ -63,14 +91,29 @@ export interface SourceRefresher {
     read: (
       targets: readonly SourceTarget[],
     ) => Promise<readonly ReadOutcome<TargetAnswer>[]>,
+    signal?: AbortSignal,
+    readPass?: string,
   ): Promise<readonly RefreshResult[]>;
+  /** Account for due pulls the poll skipped after a shared refusal. */
+  recordSkippedReadiness(
+    captures: readonly CapturedTarget[],
+    reason: CoverageGapReason,
+    holdUntilAtMs: number | null,
+  ): Promise<void>;
   /** Read a target once, if `captured` is still its newest evidence, and keep
    * the answer only while that holds. Undefined when it moved. */
   refreshUnmoved(
     captured: CapturedTarget,
     signal?: AbortSignal,
-    priority?: "pickup",
+    priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined>;
+  /** Read a target once before an offer, and keep what the answer says of the
+   * item. A read that says nothing of it keeps nothing, so no gap holds the next
+   * one back: the caller spaces its tries. Undefined when it was overtaken. */
+  confirm(
+    target: SourceTarget,
+    signal?: AbortSignal,
+  ): Promise<ConfirmResult | undefined>;
   /** Commit an answer read since `captured`, or the gap it leaves. Undefined
    * when a newer delivery overtook it. */
   settle(
@@ -81,17 +124,23 @@ export interface SourceRefresher {
    * whose hold has not ended. A spent quota ends the pass for its owner's. */
   refreshPending(
     partition: string,
-    options: { readonly limit: number; readonly signal?: AbortSignal },
+    options: {
+      readonly limit: number;
+      readonly signal?: AbortSignal;
+      readonly readFirst?: ReadFirst | undefined;
+    },
   ): Promise<RefreshPass>;
 }
 
 const MAX_READS = 3;
-const MAX_PENDING = 500;
+/** The storage's largest page of pending targets. */
+const PENDING_PAGE = 500;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
-/** How long a target waits when the failure names no time. Another read of it
- * would only meet the same answer. A newer delivery ends the wait. */
+/** How long a target other than a pull waits when the failure names no time.
+ * Another read of it would only meet the same answer. A newer delivery ends the
+ * wait. */
 const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
   "access-missing": MAX_HOLD_MS,
   defect: MAX_HOLD_MS,
@@ -101,15 +150,38 @@ const HOLD_MS: Partial<Record<CoverageGapReason, number>> = {
   "not-visible": MAX_HOLD_MS,
   "outside-scope": MAX_HOLD_MS,
   "quota-wait": 300_000,
+  "server-fault": 300_000,
 };
 
+/** The first wait of a pull request, which somebody may be waiting to merge.
+ * Each failure in a row doubles it, up to the longest hold. */
+const PULL_RETRY_MS = 60_000;
+/** What an answer for one pull may well be another time. The other reasons
+ * wait for a quota, or for somebody to change what this Hub may read. */
+const PULL_RETRIES: ReadonlySet<CoverageGapReason> = new Set([
+  "access-missing",
+  "defect",
+  "incomplete-read",
+  "invalid-reply",
+  "not-visible",
+  "server-fault",
+]);
+
+const isPullRetry = (target: SourceTarget, reason: CoverageGapReason) =>
+  PULL_RETRIES.has(reason) && parseTarget(target)?.kind === "pull";
+
+/** `failures` counts the failed reads of a pull before this one. */
 function holdFor(
   reason: CoverageGapReason,
   named: number | null,
   nowMs: number,
+  failures?: number,
 ): number | null {
   if (named !== null) return Math.min(named, nowMs + MAX_HOLD_MS);
-  const wait = HOLD_MS[reason];
+  const wait =
+    failures === undefined
+      ? HOLD_MS[reason]
+      : Math.min(MAX_HOLD_MS, PULL_RETRY_MS * 2 ** failures);
   return wait === undefined ? null : nowMs + wait;
 }
 
@@ -128,10 +200,12 @@ const OVERTAKEN: RefreshResult = {
   holdUntilAtMs: null,
 };
 
+const waitsForQuota = (reason: CoverageGapReason) =>
+  reason === "quota-wait" || reason === "budget-exhausted";
+
 /** One more read with the same credential would only meet the same spent quota. */
 const isSpent = (result: RefreshResult) =>
-  result.kind === "unread" &&
-  (result.reason === "quota-wait" || result.reason === "budget-exhausted");
+  result.kind === "unread" && waitsForQuota(result.reason);
 
 export function createSourceRefresher(
   options: RefreshOptions,
@@ -139,6 +213,18 @@ export function createSourceRefresher(
   const { storage, readers, nowMs } = options;
   const maxReads = options.maxReads ?? MAX_READS;
   const inFlight = new Map<string, Promise<RefreshResult>>();
+  /** The answers of one shared read wait for the disk once, not once each. */
+  const together = <T>(build: (writes: ReadWrites) => T): T =>
+    storage.recordReadsTogether
+      ? storage.recordReadsTogether(build)
+      : build(storage);
+  /** Failed reads in a row of each pull. A restart starts them anew. */
+  const failures = new Map<string, number>();
+  const cover = (captured: CapturedTarget) =>
+    measureLoopWork(() => {
+      failures.delete(keyOf(captured));
+      options.onCovered?.(captured);
+    });
 
   /** Leave the gap of a read. One that names the fence it was captured at is
    * refused as `stale-evidence` once a newer delivery has moved it, because the
@@ -147,36 +233,58 @@ export function createSourceRefresher(
     item: SourceTarget | CapturedTarget,
     reason: CoverageGapReason,
     named: number | null,
+    sent: boolean,
+    readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
-    const holdUntilAtMs = holdFor(reason, named, observedAtMs);
-    const decision = await storage.recordCoverageGap({
+    const key = keyOf(item);
+    const failed = isPullRetry(item, reason)
+      ? (failures.get(key) ?? 0)
+      : undefined;
+    const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
+    const decision = await writes.recordCoverageGap({
       partition,
       target,
       reason,
       holdUntilAtMs,
       observedAtMs,
+      sent,
+      ...(readinessRequestAtMs === undefined ? {} : { readinessRequestAtMs }),
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
-    return decision.ok
-      ? { kind: "unread", reason, holdUntilAtMs }
-      : { kind: "refused", code: decision.code };
+    if (!decision.ok) return { kind: "refused", code: decision.code };
+    if (failed !== undefined) failures.set(key, failed + 1);
+    return { kind: "unread", reason, holdUntilAtMs };
   }
 
   /** An item without a row is settled by its absence. Only a completed scan may
    * remove a row, so absence is a gap where one is kept. */
   async function settleAbsence(
     captured: CapturedTarget,
+    readinessRequestAtMs?: number | null | false,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
-    const decision = await storage.recordTrustedAbsence({
+    const decision = await writes.recordTrustedAbsence({
       captured,
       verifiedAtMs: nowMs(),
     });
-    if (decision.ok) return { kind: "absent" };
+    if (decision.ok) {
+      cover(captured);
+      return { kind: "absent" };
+    }
     if (decision.code === "stale-evidence") return undefined;
     return decision.code === "revision-conflict"
-      ? unlessOvertaken(await leaveGap(captured, "not-visible", null))
+      ? unlessOvertaken(
+          await leaveGap(
+            captured,
+            "not-visible",
+            null,
+            true,
+            readinessRequestAtMs,
+          ),
+        )
       : { kind: "refused", code: decision.code };
   }
 
@@ -192,29 +300,45 @@ export function createSourceRefresher(
       );
   }
 
+  /** `writes` takes the first write only. What follows from its outcome is
+   * decided alone. */
   async function settle(
     captured: CapturedTarget,
     answer: ReadOutcome<TargetAnswer>,
+    writes: ReadWrites = storage,
   ): Promise<RefreshResult | undefined> {
+    const { readinessRequestAtMs } = answer;
     if (!answer.ok) {
-      const { partition } = captured;
-      const { code, holdUntilAtMs, cause } = answer.failure;
-      if (cause !== undefined)
-        options.onDefect?.({ stage: "read", partition, cause });
-      return unlessOvertaken(await leaveGap(captured, code, holdUntilAtMs));
+      const { partition, target } = captured;
+      const { code, holdUntilAtMs } = answer.failure;
+      reportReadFailure(options.onDefect, partition, target, answer.failure);
+      return unlessOvertaken(
+        await leaveGap(
+          captured,
+          code,
+          holdUntilAtMs,
+          readSent(answer.failure),
+          readinessRequestAtMs,
+          writes,
+        ),
+      );
     }
-    if (answer.value.kind === "absent") return await settleAbsence(captured);
-    const { sourceUpdatedAtMs, coverage, reads, links, pullReadiness } =
-      answer.value;
-    const decision = await storage.recordTrustedRead({
+    if (answer.value.kind === "absent")
+      return await settleAbsence(captured, readinessRequestAtMs, writes);
+    const {
+      kind: _kind,
+      repoHoldLabels: _repoHoldLabels,
+      ...facts
+    } = answer.value;
+    const decision = await writes.recordTrustedRead({
+      ...facts,
       captured,
-      sourceUpdatedAtMs,
-      coverage,
-      reads,
-      ...(pullReadiness ? { pullReadiness } : {}),
-      ...(links.length === 0 ? {} : { links }),
+      ...(readinessRequestAtMs === undefined || readinessRequestAtMs === false
+        ? {}
+        : { readinessRequestAtMs }),
     });
     if (decision.ok) {
+      cover(captured);
       await keepHoldLabels(answer.value);
       return { kind: "refreshed" };
     }
@@ -246,11 +370,15 @@ export function createSourceRefresher(
     signal: AbortSignal | undefined,
     began: (captured: CapturedTarget) => void,
     priority?: "pickup" | "repair",
+    readPass?: string,
   ): Promise<RefreshResult> {
     const reader = readerOf(target);
-    if (!reader) return await leaveGap(target, "outside-scope", null);
+    if (!reader) {
+      return await leaveGap(target, "outside-scope", null, false);
+    }
     let moved: CoverageGapReason = "stale-evidence";
     let readAt: SourceTarget | CapturedTarget = target;
+    let lastRequest: ReadOutcome<TargetAnswer>["readinessRequestAtMs"];
     for (let reads = 0; reads < maxReads; reads += 1) {
       const { partition } = target;
       const captured = await storage.captureSourceTarget({
@@ -258,40 +386,77 @@ export function createSourceRefresher(
         target: target.target,
       });
       began(captured);
-      const answer = await reader.read(target, signal, priority);
+      const answer = await (readPass
+        ? observeLoopPass(readPass, () => reader.read(target, signal, priority))
+        : reader.read(target, signal, priority));
+      lastRequest = answer.readinessRequestAtMs;
       if (!answer.ok && answer.failure.code === "source-moved") {
         moved = "source-moved";
         // An older judgment cannot survive a comparison known to have moved,
         // even while another governed read is in flight.
         if (answer.failure.retireReadiness)
-          await leaveGap(captured, moved, null);
+          await leaveGap(
+            captured,
+            moved,
+            null,
+            readSent(answer.failure),
+            lastRequest,
+          );
         readAt = captured;
         continue;
       }
-      const result = await settle(captured, answer);
+      const result = await measureLoopWork(() => settle(captured, answer));
       if (result) return result;
       moved = "stale-evidence";
       readAt = target;
     }
-    return unlessOvertaken(await leaveGap(readAt, moved, null)) ?? OVERTAKEN;
+    return (
+      unlessOvertaken(
+        await leaveGap(readAt, moved, null, false, lastRequest),
+      ) ?? OVERTAKEN
+    );
   }
 
   /** Read once, for as long as `captured` is the newest evidence. */
   async function readUnmoved(
     captured: CapturedTarget,
     signal: AbortSignal | undefined,
-    priority?: "pickup",
+    priority?: "pickup" | "poll",
   ): Promise<RefreshResult | undefined> {
     const reader = readerOf(captured);
-    if (!reader) return await leaveGap(captured, "outside-scope", null);
+    if (!reader) {
+      return await leaveGap(captured, "outside-scope", null, false);
+    }
     const { partition, target } = captured;
     const now = await storage.captureSourceTarget({ partition, target });
     return now.watermark === captured.watermark
       ? await settle(
-          captured,
+          now.trackerRevision === undefined ? captured : now,
           await reader.read({ partition, target }, signal, priority),
         )
       : undefined;
+  }
+
+  async function readToConfirm(
+    { partition, target }: SourceTarget,
+    signal: AbortSignal | undefined,
+    began: (captured: CapturedTarget) => void,
+  ): Promise<ConfirmResult | undefined> {
+    const reader = readerOf({ partition, target });
+    if (!reader) return undefined;
+    const captured = await storage.captureSourceTarget({ partition, target });
+    began(captured);
+    const answer = await reader.read({ partition, target }, signal, "offer");
+    if (answer.ok || answer.failure.code === "not-visible")
+      return await settle(captured, answer);
+    const { code: reason, holdUntilAtMs } = answer.failure;
+    reportReadFailure(options.onDefect, partition, target, answer.failure);
+    return {
+      kind: "unread",
+      reason,
+      holdUntilAtMs,
+      sent: readSent(answer.failure),
+    };
   }
 
   /** Run one read, tell the work partition of its facts, and leave a gap where
@@ -313,7 +478,8 @@ export function createSourceRefresher(
       const cause = faultKind(error);
       options.onDefect?.({ stage: "refresh", partition, cause });
       return (
-        unlessOvertaken(await leaveGap(failing, "defect", null)) ?? OVERTAKEN
+        unlessOvertaken(await leaveGap(failing, "defect", null, false)) ??
+        OVERTAKEN
       );
     }
   }
@@ -343,26 +509,96 @@ export function createSourceRefresher(
     );
   }
 
+  async function settleBackground(
+    captured: CapturedTarget,
+    answer: ReadOutcome<TargetAnswer>,
+    beganAtMs: number,
+    writes: ReadWrites = storage,
+  ): Promise<RefreshResult | undefined> {
+    if (answer.ok || !waitsForQuota(answer.failure.code))
+      return settle(captured, answer, writes);
+    // The poll takes this hold, but a delivery can still use the reserve.
+    const { code: reason } = answer.failure;
+    const holdUntilAtMs = holdFor(
+      reason,
+      answer.failure.holdUntilAtMs,
+      nowMs(),
+    );
+    const recorded = await writes.recordReadinessAttempt({
+      ...captured,
+      atMs: beganAtMs,
+      sent: readSent(answer.failure),
+      holdUntilAtMs,
+      ...(typeof answer.readinessRequestAtMs === "number"
+        ? { askedAtMs: answer.readinessRequestAtMs }
+        : {}),
+    });
+    // The refusal still holds the poll when this pull's evidence has moved.
+    if (!recorded.ok && recorded.code !== "stale-evidence")
+      return { kind: "refused", code: recorded.code };
+    return {
+      kind: "unread",
+      reason,
+      holdUntilAtMs,
+    };
+  }
+
   async function refreshBatch(
     targets: readonly SourceTarget[],
     read: Parameters<SourceRefresher["refreshBatch"]>[1],
+    signal?: AbortSignal,
+    readPass?: string,
   ) {
     const idle = targets.filter((target) => !inFlight.has(keyOf(target)));
     if (idle.length === 0) return [];
     const captured = Promise.all(
       idle.map((target) => storage.captureSourceTarget(target)),
     );
-    const answers = captured.then(() => read(idle));
+    const answers = captured.then(async () => {
+      const atMs = nowMs();
+      return { atMs, outcomes: await read(idle) };
+    });
     // When capture itself fails, no attempt reaches the shared read.
     void answers.catch(() => undefined);
+    // Each answer's first write goes into one decision for the whole batch.
+    // A target named twice shares the first one's attempt.
+    const keys = idle.map(keyOf);
+    const settled = Promise.all([captured, answers]).then(
+      ([known, { atMs, outcomes }]) =>
+        measureLoopWork(() =>
+          together((writes) =>
+            keys.map((key, index) => {
+              const capture = known[index];
+              const answer = outcomes[index];
+              return capture && answer && keys.indexOf(key) === index
+                ? settleBackground(capture, answer, atMs, writes)
+                : undefined;
+            }),
+          ),
+        ),
+    );
+    void settled.catch(() => undefined);
     return Promise.all(
       idle.map((target, index) =>
         share(target, async (began) => {
           const known = (await captured)[index];
           if (!known) return OVERTAKEN;
           began(known);
-          const answer = (await answers)[index];
-          return (answer && (await settle(known, answer))) ?? OVERTAKEN;
+          const first = (await settled)[index];
+          if (!first) return OVERTAKEN;
+          const result = await first;
+          if (signal?.aborted) return result ?? OVERTAKEN;
+          if (!result)
+            return readAndSettle(
+              target,
+              signal,
+              began,
+              laneOf(target).priority,
+              readPass,
+            );
+          if (result.kind === "unread" && result.reason === "source-moved")
+            return readAndSettle(target, signal, began, undefined, readPass);
+          return result;
         }),
       ),
     );
@@ -380,39 +616,97 @@ export function createSourceRefresher(
     };
   }
 
+  /** Let what waits for its first full read go before the pulls of one pass.
+   * Answers whether a target is not to be read now: it was among them, or it
+   * is a pull and others still wait. The rest of the pass goes on, and the
+   * next one takes the next turn. */
+  function yieldingTo({
+    readFirst,
+    signal,
+  }: Parameters<SourceRefresher["refreshPending"]>[1]) {
+    const done = new Set<string>();
+    let waits = false;
+    return async (pending: SourceTarget): Promise<boolean> => {
+      if (!readFirst || parseTarget(pending)?.kind !== "pull") return false;
+      if (!waits && !done.has(pending.target)) {
+        const { read, more } = await readFirst(pending.partition, signal);
+        for (const target of read) done.add(target);
+        waits = more;
+      }
+      return waits || done.has(pending.target);
+    };
+  }
+
   return {
     refresh,
     refreshBatch,
+    async recordSkippedReadiness(captures, reason, holdUntilAtMs) {
+      if (!waitsForQuota(reason) && reason !== "breaker-open") return;
+      const atMs = nowMs();
+      const recorded = await Promise.all(
+        together((writes) =>
+          captures.map((captured) =>
+            writes.recordReadinessAttempt({
+              ...captured,
+              atMs,
+              sent: false,
+              holdUntilAtMs,
+            }),
+          ),
+        ),
+      );
+      measureLoopWork(() => {
+        for (const [index, { partition }] of captures.entries()) {
+          const decision = recorded[index];
+          if (decision && !decision.ok && decision.code !== "stale-evidence")
+            options.onDefect?.({
+              stage: "refresh",
+              partition,
+              cause: decision.code,
+            });
+        }
+      });
+    },
     refreshUnmoved: (captured, signal, priority) =>
       attempt(captured, () => readUnmoved(captured, signal, priority)),
+    confirm: (target, signal) =>
+      attempt(target, (began) => readToConfirm(target, signal, began)),
     settle,
-    async refreshPending(partition, { limit, signal }) {
+    async refreshPending(partition, pass) {
+      const { limit, signal } = pass;
       const results: RefreshPass[number][] = [];
-      const passed = new Set<string>();
       const spent = new Set<string>();
-      /** Those that are due and that this pass has not come to yet. */
-      async function due(size: number) {
+      const yields = yieldingTo(pass);
+      // Collect the whole due set before reading any target, so a read that
+      // records an attempt or a gap does not shift a later page under us.
+      const now = nowMs();
+      const targets: string[] = [];
+      for (let offset = 0; !signal?.aborted; offset += PENDING_PAGE) {
         const page = await storage.pendingSourceRefreshes(
           partition,
-          Math.min(size, MAX_PENDING),
-          nowMs(),
+          PENDING_PAGE,
+          now,
+          offset,
         );
-        return page.filter(({ target }) => !passed.has(target));
+        for (const { target } of page) targets.push(target);
+        if (page.length < PENDING_PAGE) break;
       }
-      for (let page = await due(limit); page.length > 0; ) {
-        for (const { target } of page) {
-          if (signal?.aborted || results.length === limit) return results;
-          passed.add(target);
-          const pending = { partition, target };
-          const { priority, quota } = laneOf(pending);
-          // It would only meet the same spent quota as the one before it.
-          if (spent.has(quota)) continue;
-          const result = await refresh(pending, signal, priority);
-          results.push({ ...pending, result });
-          if (isSpent(result)) spent.add(quota);
-        }
-        // Another owner's may stand behind those of a spent quota.
-        page = spent.size > 0 ? await due(limit + passed.size) : [];
+      // Read repairs and pickups before background work, wherever they sit in
+      // the storage order.
+      const ready = targets
+        .map((target) => ({ target, ...laneOf({ partition, target }) }))
+        .sort(
+          (a, b) => Number(Boolean(b.priority)) - Number(Boolean(a.priority)),
+        );
+      for (const { target, priority, quota } of ready) {
+        if (signal?.aborted || results.length === limit) break;
+        // It would only meet the same spent quota as the one before it.
+        if (spent.has(quota)) continue;
+        const pending = { partition, target };
+        if (await yields(pending)) continue;
+        const result = await refresh(pending, signal, priority);
+        results.push({ ...pending, result });
+        if (isSpent(result)) spent.add(quota);
       }
       return results;
     },

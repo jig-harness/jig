@@ -174,7 +174,9 @@ call, and gains each obligation of
 [ADR-0021](../docs/adr/ADR-0021-outbound-calls-are-governed.md) as that
 adapter's transport does (plan item 55). Within that, it reads one snapshot
 per run and reuses it until `apply`, which reads one more; one epic costs
-one snapshot, and `sweep` pages through the tracker scope; a tracker
+one snapshot, and `sweep` pages through the tracker scope and reads its epics,
+their children and their relations many per request (`epicOutlines`,
+`relatedIssues`), a few requests at once; a tracker
 failure stops the run with the failure's class, and a run with no answer
 writes nothing and says which read failed.
 

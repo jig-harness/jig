@@ -2165,6 +2165,7 @@ export const ViewerBatchReply = ReplyEnvelope(
       removals: Type.Array(SubjectId, { maxItems: 200 }),
       inboxUpdates: Type.Optional(Type.Array(ViewerInboxItem, { maxItems: 200 })),
       inboxRemovals: Type.Optional(Type.Array(SubjectId, { maxItems: 200 })),
+      inboxReplaced: Type.Optional(Type.Literal(true)),
       healthDelta: Type.Optional(ViewerHealthSummary),
       scopeInvalidation: Type.Optional(ScopeInvalidation),
     },
@@ -2955,6 +2956,19 @@ export const HostStatusRequest = RequestEnvelope(
       activeAttempts: Type.Integer({ minimum: 0, maximum: 200 }),
       degraded: Type.Boolean(),
       accountWalls: Type.Optional(Type.Array(AccountWallSample, { maxItems: 32 })),
+      runnerToolHolds: Type.Optional(
+        Type.Array(
+          Type.Object(
+            {
+              scope: Type.Enum(["selected", "installation"], { type: "string" }),
+              name: Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+              retryAtMs: EpochMs,
+            },
+            { additionalProperties: false },
+          ),
+          { maxItems: 32 },
+        ),
+      ),
       unplacedWork: Type.Optional(Type.Array(UnplacedWorkSample, { maxItems: 32 })),
       appliedConfigRevision: Type.Optional(NonNegSeq),
       rejectedConfigRevision: Type.Optional(PosSeq),
@@ -3118,6 +3132,7 @@ export const WorkDeclineRequest = RequestEnvelope(
       idempotencyKey: SubjectId,
       offerId: Hex128,
       workId: SubjectId,
+      toolRetryInMs: Type.Optional(DurationMs),
       reason: Type.Union([
         Type.Literal("no-capacity"),
         Type.Literal("account-wall"),
@@ -3230,7 +3245,10 @@ export const LeaseReleaseRequest = RequestEnvelope(
           Type.Literal("stopped"),
           Type.Literal("host-shutdown"),
           Type.Literal("refused-before-launch"),
+          Type.Literal("runner-budget-exhausted"),
+          Type.Literal("runner-tool-unavailable"),
         ]),
+        retryAtMs: Type.Optional(EpochMs),
       },
       { additionalProperties: false },
     ),
@@ -3360,6 +3378,11 @@ export const WorkResultRequest = RequestEnvelope(
         ...workResultCommonFields,
         resultKind: Type.Literal("proposal"),
         outcome: Type.Literal("proposed"),
+        unrelatedChecks: Type.Optional(
+          Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+            maxItems: 64,
+          }),
+        ),
       },
       { additionalProperties: false },
     ),
@@ -3898,9 +3921,14 @@ export const CiProposedReply = ReplyEnvelope(
       attempt: PosSeq,
       evidenceRevision: PosSeq,
       expectedHeadSha: GitSha40,
-      patchDigest: Sha256Digest,
+      patchDigest: Type.Optional(Sha256Digest),
       artifacts: Type.Array(ArtifactRef, { minItems: 1, maxItems: 32 }),
       localChecksPassed: Type.Boolean(),
+      unrelatedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+          maxItems: 64,
+        }),
+      ),
       usage: WorkerUsage,
       learningSignals: Type.Optional(Type.Array(LearningSignal, { maxItems: 20 })),
       summary: Type.String({ minLength: 1, maxLength: 1024 }),
@@ -3990,6 +4018,11 @@ export const WorkerRefusedReply = ReplyEnvelope(
       attempt: PosSeq,
       code: ErrorCode,
       reason: Type.String({ minLength: 1, maxLength: 512 }),
+      resetsAtMs: Type.Optional(EpochMs),
+      toolUnavailable: Type.Optional(Type.Literal(true)),
+      installationTool: Type.Optional(
+        Type.String({ pattern: "^[a-z0-9][a-z0-9-]{0,31}$" }),
+      ),
     },
     { additionalProperties: false },
   ),

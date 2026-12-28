@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { createPrivateKey } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { chromium } from "playwright-core";
 import { EnrollmentFailure } from "../../packages/protocol/src/enrollment-failure.ts";
@@ -22,6 +23,7 @@ import {
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import { assignment, branch } from "../design/hub-storage-fixture.ts";
+import { hold as adminHold } from "../design/hub-storage-recovery-fixture.ts";
 import { buildPackage } from "./build-package.ts";
 import { routeAsAlice } from "./dashboard-browser-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
@@ -182,33 +184,6 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
     return claimed.value;
   };
 
-  // Merge-ready PR #7
-  await keepPull(
-    hub,
-    nowMs,
-    { coverage: "complete", events: [] },
-    {
-      facts: {
-        prNumber: 7,
-        headSha: HEAD_A,
-        baseSha: BASE_B,
-        mergeableState: "clean",
-        state: "open",
-        isDraft: false,
-        pullLabels: [],
-        unresolvedThreadCount: 0,
-        title: "Ship clean export",
-        approvalEvidence: {
-          baseRef: "main",
-          forgeDecision: "none",
-          coverage: "complete",
-          events: [],
-        },
-      },
-      readiness: BASE_READINESS,
-    },
-  );
-
   // Follow-up handed to a person on PR #24
   await keepPull(
     hub,
@@ -276,6 +251,34 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         mergeSha: MERGE_SHA,
         earlierLine: { followupUnproven: true },
       },
+    },
+  );
+
+  // Merge-ready PR #7 after the observed merge changes main.
+  scratch.advance(1);
+  await keepPull(
+    hub,
+    scratch.clock.now(),
+    { coverage: "complete", events: [] },
+    {
+      facts: {
+        prNumber: 7,
+        headSha: HEAD_A,
+        baseSha: MERGE_SHA,
+        mergeableState: "clean",
+        state: "open",
+        isDraft: false,
+        pullLabels: [],
+        unresolvedThreadCount: 0,
+        title: "Ship clean export",
+        approvalEvidence: {
+          baseRef: "main",
+          forgeDecision: "none",
+          coverage: "complete",
+          events: [],
+        },
+      },
+      readiness: BASE_READINESS,
     },
   );
 
@@ -394,11 +397,11 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
           .locator(".inbox-row .record-title")
           .allTextContents();
         expect(titles).toEqual([
-          "Branch push outcome unknown for #21 · Fix auth header",
-          "Draft pull request waits for approval: #22 · Export weekly report",
-          "Follow-up needs a person: PR #24 · Repair cache invalidation",
-          "Ready to merge: PR #7 · Ship clean export",
-          "No attempts remain: #23 · Retry billing job",
+          "Did the branch push for “Fix auth header” arrive?",
+          "Publish “Export weekly report”?",
+          "Check the follow-up of “Repair cache invalidation”?",
+          "“Ship clean export” can’t be merged here now",
+          "Try “Retry billing job” again?",
         ]);
         const listText =
           (await page.locator(".inbox-list").textContent()) ?? "";
@@ -407,18 +410,25 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         const inboxTabText =
           (await page.locator('nav a[href="#inbox"]').textContent()) ?? "";
         expect(inboxTabText).toContain("5");
-        const colorOf = (stage: string) =>
-          page
-            .locator(`.inbox-stage[data-stage="${stage}"]`)
-            .first()
-            .evaluate(
-              (el) =>
-                (
-                  globalThis as unknown as {
-                    getComputedStyle(node: unknown): { color: string };
-                  }
-                ).getComputedStyle(el).color,
-            );
+        // A repaint between the look-up and the read leaves a node without a
+        // style, so the read looks again until one has it.
+        const colorOf = async (stage: string) => {
+          const read = await page.waitForFunction(
+            (name) => {
+              const { document, getComputedStyle } = globalThis as unknown as {
+                document: { querySelector(selector: string): unknown };
+                getComputedStyle(node: unknown): { color: string };
+              };
+              const node = document.querySelector(
+                `.inbox-stage[data-stage="${name}"]`,
+              );
+              return node ? getComputedStyle(node).color : "";
+            },
+            stage,
+            { timeout: 5_000 },
+          );
+          return String(await read.jsonValue());
+        };
         const stageColors = {
           needsCheck: await colorOf("Needs check"),
           waiting: await colorOf("Waiting"),
@@ -457,6 +467,41 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
         }
       }
     }
+    // Two holds on one piece of work: Work lifts the one that was pressed.
+    for (const requestId of ["freeze", "audit"])
+      await hub.hub.recordWorkControl({
+        ...adminHold(requestId),
+        target: issueExh,
+      });
+    await page.goto(
+      `${ORIGIN}/?theme=dark#work/${encodeURIComponent(issueExh)}`,
+      {
+        waitUntil: "domcontentloaded",
+        timeout: 8_000,
+      },
+    );
+    const releases = page.getByRole("button", { name: /^Release an admin/ });
+    await releases.nth(1).waitFor({ timeout: 8_000 });
+    expect(await releases.count()).toBe(2);
+    await releases.first().click();
+    if (shots)
+      await page.screenshot({
+        path: join(shots, "work-release-390-dark.png"),
+        timeout: 8_000,
+      });
+    await page.getByRole("button", { name: "Release it" }).click();
+    await page
+      .getByRole("button", { name: "Release", exact: true })
+      .waitFor({ timeout: 8_000 });
+    using db = new Database(hub.config.databasePath, { readonly: true });
+    expect(
+      db
+        .query(
+          `SELECT count(*) AS open FROM control_request
+             WHERE action='hold' AND disposition IS NULL`,
+        )
+        .get(),
+    ).toEqual({ open: 1 });
     await page.unrouteAll({ behavior: "ignoreErrors" });
   } finally {
     await browser.close();

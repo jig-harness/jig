@@ -1,7 +1,7 @@
 // Scope: the trusted front before a whole Hub and as an installed program:
 // who it takes a person's name from, what it keeps from the Hub, and that a
 // write through it still needs the page's origin and token.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   mkdirSync,
@@ -210,10 +210,28 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
     "X-Forwarded-For": "192.0.2.1",
     "Tailscale-User-Name": "Alice",
     "X-Jig-Account-Reasons": "1",
+    "X-Jig-Account-Window-Duration": "1",
     "X-Jig-Host-Capacity-Reason": "1",
     "X-Jig-Token-Renewals": "1",
+    "X-Jig-Webhook-Refusals": "1",
+    "X-Jig-Source-Reads": "1",
+    "X-Jig-Inbox-Replaced": "1",
+    "X-Jig-Work-Rounds": "1",
+    "X-Jig-Work-Parent-Ref": "1",
     "X-Jig-Work-Run-Facts": "1",
+    "X-Jig-Work-Attempt-Contact": "1",
+    "X-Jig-Attempt-Decline": "1",
+    "X-Jig-Followup-Writes": "1",
+    "X-Jig-Paused-Lane": "1",
     "X-Jig-Merge-Wait-Reason": "1",
+    "X-Jig-Merge-Blockers": "1",
+    "X-Jig-Shown-Occurrence": "1",
+    "X-Jig-Active-Work": "1",
+    "X-Jig-Operate-Repositories": "1",
+    "X-Jig-Round-Reads": "1",
+    "X-Jig-Cycle-Median": "1",
+    "X-Jig-Pull-Standing": "1",
+    "X-Jig-Write-Text": "1",
   });
   expect([page.status, await page.text()]).toEqual([200, "page"]);
   expect(page.headers.get("content-security-policy")).toBe(
@@ -228,11 +246,29 @@ test("only the page, the viewer calls and the listed headers reach the Hub", asy
   expect(headers).toEqual({
     host: "hub.example.test",
     "x-jig-account-reasons": "1",
+    "x-jig-account-window-duration": "1",
     "x-jig-front-secret": FRONT_SECRET,
     "x-jig-host-capacity-reason": "1",
     "x-jig-token-renewals": "1",
+    "x-jig-webhook-refusals": "1",
+    "x-jig-source-reads": "1",
+    "x-jig-inbox-replaced": "1",
+    "x-jig-work-rounds": "1",
+    "x-jig-work-parent-ref": "1",
     "x-jig-work-run-facts": "1",
+    "x-jig-work-attempt-contact": "1",
+    "x-jig-attempt-decline": "1",
+    "x-jig-followup-writes": "1",
+    "x-jig-paused-lane": "1",
     "x-jig-merge-wait-reason": "1",
+    "x-jig-merge-blockers": "1",
+    "x-jig-shown-occurrence": "1",
+    "x-jig-active-work": "1",
+    "x-jig-operate-repositories": "1",
+    "x-jig-round-reads": "1",
+    "x-jig-cycle-median": "1",
+    "x-jig-pull-standing": "1",
+    "x-jig-write-text": "1",
     "x-jig-viewer": "alice@example.com",
   });
 });
@@ -355,28 +391,64 @@ test("a Hub that is down gives a short answer", async () => {
   const reply = await front.get("/");
   expect([reply.status, await reply.text()]).toEqual([
     502,
-    "The Hub does not answer.\n",
+    "Can’t reach Jig. Try again in a moment.\n",
   ]);
 });
 
-test("a Hub that accepts the page request without answering times out", async () => {
+test("the first dashboard visit retries a front failure and logs only its path", async () => {
   using scratch = enrollmentScratch();
-  const closed = Promise.withResolvers<string>();
-  using hub = await scriptedHub((_, reply) => {
-    reply.on("close", () => closed.resolve("closed"));
-  });
+  const hub = await scriptedHub(() => undefined);
+  hub[Symbol.dispose]();
   using front = await openFront(scratch, hub.origin);
-  const reply = await fetch(SERVE, {
-    unix: front.unix,
-    headers: asAlice,
-    signal: AbortSignal.timeout(7_000),
+  using log = spyOn(console, "info").mockImplementation(() => undefined);
+  const reply = await front.get("/relay.html?token=never-log-this", {
+    ...asAlice,
+    "Sec-Fetch-Mode": "navigate",
   });
-  expect([reply.status, await reply.text()]).toEqual([
-    504,
-    "The Hub took too long to answer.\n",
+  expect(reply.status).toBe(502);
+  expect(reply.headers.get("refresh")).toBe("3");
+  expect(await reply.text()).toContain("Can’t reach Jig.");
+  expect(log.mock.calls).toEqual([
+    [
+      expect.stringMatching(
+        /^\d{4}-\d\d-\d\dT\S+Z dashboard 502 \/relay\.html \d+ms$/,
+      ),
+    ],
   ]);
-  expect(await within(closed.promise, 2_000)).toBe("closed");
-}, 10_000);
+});
+
+const FRONT_PAGE_TIMEOUT_MS = 5_000;
+
+test(
+  "a Hub that accepts the page request without answering times out",
+  async () => {
+    using scratch = enrollmentScratch();
+    const closed = Promise.withResolvers<string>();
+    using hub = await scriptedHub((_, reply) => {
+      const slow = setTimeout(() => reply.end("Dashboard"), 7_000);
+      reply.on("close", () => {
+        clearTimeout(slow);
+        closed.resolve("closed");
+      });
+    });
+    using front = await openFront(scratch, hub.origin);
+    using log = spyOn(console, "info").mockImplementation(() => undefined);
+    const reply = await fetch(SERVE, {
+      unix: front.unix,
+      headers: asAlice,
+      signal: AbortSignal.timeout(FRONT_PAGE_TIMEOUT_MS + 15_000),
+    });
+    expect([reply.status, await reply.text()]).toEqual([
+      504,
+      "Jig took too long to answer. Try again in a moment.\n",
+    ]);
+    expect(await within(closed.promise, 10_000)).toBe("closed");
+    expect(log.mock.calls).toEqual([
+      [expect.stringMatching(/^\d{4}-\d\d-\d\dT\S+Z dashboard 504 \/ \d+ms$/)],
+    ]);
+  },
+  FRONT_PAGE_TIMEOUT_MS + 25_000,
+);
 
 test("the installed front opens a private socket and keeps its secret", async () => {
   await prepareProtocol();

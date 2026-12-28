@@ -11,7 +11,11 @@ import type {
   SlackInteractionResponder,
 } from "../../core/chat/bridge-types.ts";
 import { type Outcome, failed, ok } from "../../core/outcome.ts";
-import { LOOPBACK_HOSTS, SLACK_HOOK_HOSTS } from "./slack-hosts.ts";
+import {
+  LOOPBACK_HOSTS,
+  parseCheckedHookUrl,
+  redactedErrorCode,
+} from "./slack-hosts.ts";
 
 function parseJson(body: string): unknown {
   try {
@@ -37,13 +41,47 @@ export interface SlackSocketModeOptions {
   readonly maxReconnectAttempts?: number;
   /** Time allowed for the WebSocket handshake (default 10s). */
   readonly handshakeTimeoutMs?: number;
+  /** Cadence for retrying acknowledged pending interaction recovery (default 5s). */
+  readonly recoveryIntervalMs?: number;
+  /** Cadence for bounded settled-row retention pruning (default 1h). */
+  readonly retentionIntervalMs?: number;
   readonly onDiagnostic?: (event: {
-    readonly phase: "connect" | "envelope" | "reply" | "disconnect";
+    readonly phase:
+      | "connect"
+      | "envelope"
+      | "reply"
+      | "disconnect"
+      | "recovery"
+      | "retention";
     readonly code: string;
   }) => void;
 }
 
+export type SlackSocketModeTerminalReason =
+  | "reconnect-exhausted"
+  | "unauthorized";
+
+export type SlackSocketModeStatus =
+  | { readonly state: "connected" }
+  | { readonly state: "reconnecting"; readonly attempts: number }
+  | {
+      readonly state: "failed";
+      readonly reason: SlackSocketModeTerminalReason;
+    }
+  | { readonly state: "stopped" };
+
+export type SlackSocketModeClosed =
+  | { readonly state: "stopped" }
+  | {
+      readonly state: "failed";
+      readonly reason: SlackSocketModeTerminalReason;
+    };
+
 export interface SlackSocketModeHandle {
+  /** Current connection lifecycle state, including terminal failure once reconnects end. */
+  status(): SlackSocketModeStatus;
+  /** Resolves once when the client stops cleanly or enters a terminal failure state. */
+  readonly closed: Promise<SlackSocketModeClosed>;
   stop(): Promise<void>;
 }
 
@@ -56,19 +94,11 @@ const DEFAULT_SLACK_API = "https://slack.com/api";
 const DEFAULT_OPEN_TIMEOUT_MS = 10_000;
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 const MAX_RECONNECT_DELAY_MS = 30_000;
+const DEFAULT_RECOVERY_INTERVAL_MS = 5_000;
+const DEFAULT_RETENTION_INTERVAL_MS = 60 * 60 * 1_000;
 
-function safeErrorCode(error: unknown): string {
-  if (error instanceof Error) {
-    const code = "code" in error ? error.code : undefined;
-    if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
-      return code;
-    }
-    if (/^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
-      return error.name;
-    }
-  }
-  return "unexpected-error";
-}
+const safeErrorCode = (error: unknown): string =>
+  redactedErrorCode(error, "unexpected-error");
 
 /** Slack's own domains: the app token and the socket upgrade go nowhere else. */
 function isSlackHost(hostname: string): boolean {
@@ -106,20 +136,7 @@ function allowedResponseUrl(
   raw: string,
   allowLoopbackHttp: boolean,
 ): string | null {
-  if (!URL.canParse(raw)) return null;
-  const parsed = new URL(raw);
-  if (parsed.username !== "" || parsed.password !== "") return null;
-  if (parsed.protocol === "https:" && SLACK_HOOK_HOSTS.has(parsed.hostname)) {
-    return parsed.toString();
-  }
-  if (
-    allowLoopbackHttp &&
-    (parsed.protocol === "http:" || parsed.protocol === "https:") &&
-    LOOPBACK_HOSTS.has(parsed.hostname)
-  ) {
-    return parsed.toString();
-  }
-  return null;
+  return parseCheckedHookUrl(raw, allowLoopbackHttp, true)?.toString() ?? null;
 }
 
 function parseActionJson(raw: unknown): SlackActionPayload | null {
@@ -145,8 +162,16 @@ function parsePositiveRevision(raw: string | undefined): number | null {
   return Number.isSafeInteger(rev) && rev >= 1 ? rev : null;
 }
 
-function parseRevisionVerb(
-  kind: "work.retry" | "work.release",
+/** The word that names a hold or an attempt. No reason starts like this. */
+const HOLD_NAME = /^(?:hold|refused|question):\S+$/;
+const ATTEMPT_NAME = /^attempt:([1-9]\d{0,14})$/;
+
+const attemptNamed = (word: string | undefined): number | undefined => {
+  const number = ATTEMPT_NAME.exec(word ?? "")?.[1];
+  return number === undefined ? undefined : Number(number);
+};
+
+function parseRetryVerb(
   repoId: string,
   workId: string,
   rawRev: string | undefined,
@@ -154,12 +179,35 @@ function parseRevisionVerb(
 ): SlackActionPayload | null {
   const expectedEvidenceRevision = parsePositiveRevision(rawRev);
   if (expectedEvidenceRevision === null) return null;
-  const reason = rest.join(" ").trim();
+  const attempt = attemptNamed(rest[0]);
+  const reason = rest.slice(attempt === undefined ? 0 : 1).join(" ");
   return {
-    kind,
+    kind: "work.retry",
     repoId,
     workId,
     expectedEvidenceRevision,
+    ...(attempt === undefined ? {} : { attempt }),
+    ...(reason === "" ? {} : { reason }),
+  };
+}
+
+function parseReleaseVerb(
+  repoId: string,
+  workId: string,
+  rawRev: string | undefined,
+  rest: readonly string[],
+): SlackActionPayload | null {
+  const expectedEvidenceRevision = parsePositiveRevision(rawRev);
+  if (expectedEvidenceRevision === null) return null;
+  const [first] = rest;
+  const holdId = first && HOLD_NAME.test(first) ? first : undefined;
+  const reason = rest.slice(holdId === undefined ? 0 : 1).join(" ");
+  return {
+    kind: "work.release",
+    repoId,
+    workId,
+    expectedEvidenceRevision,
+    ...(holdId === undefined ? {} : { holdId }),
     ...(reason === "" ? {} : { reason }),
   };
 }
@@ -188,11 +236,19 @@ function parseStopVerb(
   scope: string | undefined,
   rest: readonly string[],
 ): SlackActionPayload | null {
-  if (scope === "attempt" || scope === "drive") {
+  const attempt = attemptNamed(scope);
+  if (scope === "attempt" || scope === "drive" || attempt !== undefined) {
     const reason = rest.join(" ").trim();
     return reason === ""
       ? null
-      : { kind: "work.stop", repoId, workId, scope, reason };
+      : {
+          kind: "work.stop",
+          repoId,
+          workId,
+          scope: scope === "drive" ? "drive" : "attempt",
+          ...(attempt === undefined ? {} : { attempt }),
+          reason,
+        };
   }
   if (scope !== "stage") return null;
   const [stage, ...reasonParts] = rest;
@@ -213,6 +269,13 @@ function parseStopVerb(
 /**
  * Parse a `/jig <verb> <repoId> <workId> <revision> [reason...]` slash command.
  * Example: `/jig hold sample/widgets work-42 7 freeze`
+ *
+ * A release names one hold and a retry one attempt before the reason, and the
+ * stop of an attempt names it in the place of the revision:
+ * `/jig release sample/widgets work-42 7 hold:3f9a1c0b77de`,
+ * `/jig retry sample/widgets work-42 7 attempt:3`,
+ * `/jig stop sample/widgets work-42 attempt:3 wrong branch`.
+ * Without the name the Hub changes nothing and lists what there is to name.
  */
 export function parseSlashCommandAction(
   text: string,
@@ -225,10 +288,10 @@ export function parseSlashCommandAction(
     return null;
   }
   if (verb === "retry") {
-    return parseRevisionVerb("work.retry", repoId, workId, fourth, rest);
+    return parseRetryVerb(repoId, workId, fourth, rest);
   }
   if (verb === "release") {
-    return parseRevisionVerb("work.release", repoId, workId, fourth, rest);
+    return parseReleaseVerb(repoId, workId, fourth, rest);
   }
   if (verb === "hold") return parseHoldVerb(repoId, workId, fourth, rest);
   if (verb === "stop") return parseStopVerb(repoId, workId, fourth, rest);
@@ -438,11 +501,22 @@ export async function startSlackSocketModeClient(
   const allowLoopbackHttp = options.allowLoopbackHttp === true;
   const controller = new AbortController();
   let stopped = false;
+  let terminalFailed = false;
+  let lifecycleStatus: SlackSocketModeStatus = { state: "connected" };
+  const closedDeferred = Promise.withResolvers<SlackSocketModeClosed>();
   const reconnectDelayMs = Math.max(1, options.reconnectDelayMs ?? 1_000);
   const maxReconnectAttempts = Math.max(1, options.maxReconnectAttempts ?? 6);
   const handshakeTimeoutMs = Math.max(
     1,
     options.handshakeTimeoutMs ?? DEFAULT_HANDSHAKE_TIMEOUT_MS,
+  );
+  const recoveryIntervalMs = Math.max(
+    1,
+    options.recoveryIntervalMs ?? DEFAULT_RECOVERY_INTERVAL_MS,
+  );
+  const retentionIntervalMs = Math.max(
+    1,
+    options.retentionIntervalMs ?? DEFAULT_RETENTION_INTERVAL_MS,
   );
   let reconnecting = false;
   /** The caller holds a handle only after the first open, so only then may a loss reconnect. */
@@ -450,10 +524,26 @@ export async function startSlackSocketModeClient(
   let openedAt = 0;
   let attempts = 0;
   let socket: WebSocket | null = null;
+  let wakeMaintenance: (() => void) | undefined;
+  let recoveryRequested = false;
   const inFlight = new Set<Promise<unknown>>();
 
+  function enterTerminalFailure(reason: SlackSocketModeTerminalReason): void {
+    if (stopped || terminalFailed) return;
+    terminalFailed = true;
+    lifecycleStatus = { state: "failed", reason };
+    closedDeferred.resolve({ state: "failed", reason });
+    wakeMaintenance?.();
+  }
+
   const report = (
-    phase: "connect" | "envelope" | "reply" | "disconnect",
+    phase:
+      | "connect"
+      | "envelope"
+      | "reply"
+      | "disconnect"
+      | "recovery"
+      | "retention",
     code: string,
   ) => {
     try {
@@ -497,8 +587,9 @@ export async function startSlackSocketModeClient(
   }
 
   function scheduleReconnect(reason: string): void {
-    if (stopped || reconnecting || !opened) return;
+    if (stopped || terminalFailed || reconnecting || !opened) return;
     reconnecting = true;
+    lifecycleStatus = { state: "reconnecting", attempts };
     report("disconnect", reason);
     trackTask(reconnectLoop());
   }
@@ -548,12 +639,24 @@ export async function startSlackSocketModeClient(
         }
         if (stopped) return;
         attempts += 1;
+        lifecycleStatus = { state: "reconnecting", attempts };
         const end = await attemptReconnect();
         // A socket that closed while this loop still ran scheduled nothing.
-        if (end === "open" && socket?.readyState === WebSocket.OPEN) return;
-        if (end === "refused") return;
+        if (end === "open" && socket?.readyState === WebSocket.OPEN) {
+          lifecycleStatus = { state: "connected" };
+          recoveryRequested = true;
+          wakeMaintenance?.();
+          return;
+        }
+        if (end === "refused") {
+          enterTerminalFailure("unauthorized");
+          return;
+        }
       }
-      if (!stopped) report("connect", "reconnect-exhausted");
+      if (!stopped) {
+        report("connect", "reconnect-exhausted");
+        enterTerminalFailure("reconnect-exhausted");
+      }
     } finally {
       reconnecting = false;
     }
@@ -677,16 +780,97 @@ export async function startSlackSocketModeClient(
     return handshake.promise;
   }
 
+  function waitMaintenance(ms: number): Promise<void> {
+    return new Promise<void>((resolve) => {
+      const end = () => {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", end);
+        wakeMaintenance = undefined;
+        resolve();
+      };
+      const timer = setTimeout(end, ms);
+      wakeMaintenance = end;
+      controller.signal.addEventListener("abort", end, { once: true });
+    });
+  }
+
+  async function runRecoveryPass(): Promise<void> {
+    try {
+      const recovered = await options.bridge.recoverPending({
+        signal: controller.signal,
+      });
+      if (!recovered.ok && !stopped) {
+        report("recovery", recovered.failure.code);
+      }
+    } catch (error) {
+      if (!stopped)
+        report("recovery", `recovery-error:${safeErrorCode(error)}`);
+    }
+  }
+
+  async function runRetentionPass(): Promise<void> {
+    try {
+      const pruned = await options.bridge.pruneExpired({
+        signal: controller.signal,
+      });
+      if (!pruned.ok && !stopped) {
+        report("retention", pruned.failure.code);
+      }
+    } catch (error) {
+      if (!stopped) {
+        report("retention", `retention-error:${safeErrorCode(error)}`);
+      }
+    }
+  }
+
+  /**
+   * Client-owned maintenance loop: runs startup and periodic recovery for
+   * acknowledged pending interactions and bounded retention pruning for settled
+   * rows until `stop()` aborts the client signal.
+   */
+  async function maintenanceLoop(): Promise<void> {
+    let nextRetentionAt = 0;
+    while (!stopped && !terminalFailed && !controller.signal.aborted) {
+      recoveryRequested = false;
+      await runRecoveryPass();
+      if (stopped || terminalFailed || controller.signal.aborted) return;
+      const now = performance.now();
+      if (now >= nextRetentionAt) {
+        await runRetentionPass();
+        nextRetentionAt = performance.now() + retentionIntervalMs;
+      }
+      if (
+        stopped ||
+        terminalFailed ||
+        controller.signal.aborted ||
+        recoveryRequested
+      ) {
+        continue;
+      }
+      const untilRetention = Math.max(1, nextRetentionAt - performance.now());
+      await waitMaintenance(Math.min(recoveryIntervalMs, untilRetention));
+    }
+  }
+
   const connected = await connect();
   if (!connected.ok) {
     stopped = true;
     controller.abort();
     return connected;
   }
+  trackTask(maintenanceLoop());
 
   return ok({
+    status() {
+      return lifecycleStatus;
+    },
+    closed: closedDeferred.promise,
     async stop() {
       stopped = true;
+      if (!terminalFailed) {
+        lifecycleStatus = { state: "stopped" };
+        closedDeferred.resolve({ state: "stopped" });
+      }
       controller.abort();
       if (socket !== null) {
         try {

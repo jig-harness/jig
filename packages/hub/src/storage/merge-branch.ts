@@ -41,23 +41,6 @@ export function flightIn(
   );
 }
 
-/** Once GitHub confirms our merge, a cached comparison to its former base
- * cannot admit another write, even if a forge read is also briefly stale. */
-export function baseAdvanced(
-  db: Queries,
-  repoId: string,
-  baseRef: string | undefined,
-  baseSha: string | undefined,
-): boolean {
-  if (!baseRef || !baseSha) return false;
-  return (
-    db.all(sql`SELECT 1 FROM merge_wish
-    WHERE ${branch(repoId, baseRef)}
-    AND json_extract(body,'$.wish.stage')='merged'
-    AND json_extract(body,'$.baseSha')=${baseSha} LIMIT 1`).length > 0
-  );
-}
-
 type QueueRow = {
   readonly body: string;
   readonly flight: number;

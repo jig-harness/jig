@@ -167,16 +167,26 @@ export async function authenticateHost(
   };
 }
 
-function sessionCookie(headers: Headers): string | undefined {
+function cookieOf(
+  headers: Headers,
+  name: "__Host-jig_session" | "__Host-jig_flow",
+): string | undefined {
   let token: string | undefined;
   for (const pair of headers.get("cookie")?.split(";") ?? []) {
     const cookie = pair.trim();
-    if (!cookie.startsWith("__Host-jig_session=")) continue;
+    if (!cookie.startsWith(`${name}=`)) continue;
     if (token !== undefined) throw new RequestRefusal("invalid-request");
-    token = cookie.slice("__Host-jig_session=".length);
+    token = cookie.slice(name.length + 1);
   }
   return token || undefined;
 }
+
+/** What a sign-in route reads of the browser. Any other proof a request
+ * carries, such as a front's, says nothing there. */
+export const signInCookies = (headers: Headers) => ({
+  flow: cookieOf(headers, "__Host-jig_flow"),
+  session: cookieOf(headers, "__Host-jig_session"),
+});
 
 function verifyCsrf(
   headers: Headers,
@@ -246,7 +256,7 @@ export async function authenticateViewer(
     if (target.path.startsWith("/feed/merge/") && headers.has("authorization"))
       throw new RequestRefusal("outside-scope");
     kind = "session";
-    const token = sessionCookie(headers);
+    const token = cookieOf(headers, "__Host-jig_session");
     if (token)
       viewer = await auth.session?.(
         { instanceId, token, path: target.path },

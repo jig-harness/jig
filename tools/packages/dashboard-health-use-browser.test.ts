@@ -51,14 +51,20 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
     );
     db.run(
       `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
-      VALUES ('work','launch-1',?,1,?,'launch','{}','digest',?,'running',?,?)`,
+      VALUES ('work','launch-1',?,1,?,'launch',?,'digest',?,'running',?,?)`,
       [
         ISSUE,
         "7".repeat(32),
+        JSON.stringify({ model: "selected-model" }),
         nowMs + HOUR,
         JSON.stringify({ startedAtMs: nowMs - HOUR }),
         nowMs - HOUR,
       ],
+    );
+    db.run(
+      `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES ('work','older-launch',?,1,?,'launch','{}','digest',?,'running','{}',?)`,
+      [ISSUE, "8".repeat(32), nowMs + HOUR, nowMs - 2 * HOUR],
     );
   });
   const tell = (hostSampleSeq: number) =>
@@ -92,7 +98,10 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
   const { page } = health;
   const section = page.locator(".health-use");
   for (const [width, theme] of [
-    [1440, "dark"],
+    [1280, "dark"],
+    [1280, "light"],
+    [360, "dark"],
+    [360, "light"],
     [390, "dark"],
     [390, "light"],
   ] as const) {
@@ -110,10 +119,10 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
     expect(await section.locator("h2").textContent()).toBe(
       "1 of 4 slots busy now",
     );
-    // It comes before every other Health card.
+    // Without account readings, slot use is the first visible card.
     expect(
       await page
-        .locator(".fleet-health .health-card")
+        .locator(".fleet-health .health-card:visible")
         .first()
         .evaluate((node) => node.classList.contains("health-use")),
     ).toBe(true);
@@ -126,7 +135,9 @@ test("Health opens with slot use at desktop and phone widths, in both themes", a
       ),
     ).toBe(true);
     const row = section.locator("details summary").first();
-    expect(await row.textContent()).toContain("Model not recorded");
+    expect(await row.textContent()).toContain("selected-model");
+    expect(await section.locator("details").count()).toBe(1);
+    expect(words).toContain("Older runs without a recorded model: 1");
     const accessible = await section.ariaSnapshot();
     expect(accessible).toContain('heading "1 of 4 slots busy now"');
     expect(accessible).toContain(

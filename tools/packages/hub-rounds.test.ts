@@ -1,12 +1,32 @@
 // Scope: what the Hub lets one repair round do: exactly the push and the
 // replies it was offered for, once each, and nothing of another pull request.
 import { strict as assert } from "node:assert";
-import { randomBytes } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import {
+  createHarness,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
+import { startDeadline } from "../../packages/hub/src/core/clock.ts";
+import {
+  createGithubReader,
+  createPullLister,
+  createSourceRefresher,
+} from "../../packages/hub/src/intake/index.ts";
+import { governedCall } from "../../packages/hub/src/core/governed-call.ts";
+import { governance } from "../../packages/hub/src/program/sources.ts";
+import {
+  GITHUB_READS,
+  repositoryBudgetKey,
+  reserveBudgetKey,
+} from "../../packages/hub/src/program/github-source-budget.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
-import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import { currentRoundComparison } from "../../packages/hub/src/storage/publication-round.ts";
+import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
+import type { PublicationPreview } from "../../packages/protocol/src/contract/entry.ts";
 import type {
   ViewerBatchReply,
   ViewerSnapshotReply,
@@ -14,14 +34,19 @@ import type {
   WorkShowReply,
 } from "../../packages/protocol/src/contract/entry.ts";
 import type { PublishEffect } from "../../packages/dispatcher/src/publisher/effects.ts";
-import { openHost, request, scope } from "./hub-enrollment-fixture.ts";
+import {
+  joinUntilAnswered,
+  openHost,
+  request,
+  scope,
+} from "./hub-enrollment-fixture.ts";
 import {
   attemptOnHub,
+  claimed,
+  exited,
   launch,
   launched,
-  opened,
   PATCH,
-  pullRequest,
   push,
   pushed,
   recordProposal,
@@ -34,244 +59,21 @@ import {
   REPO_ID,
   REPO_PARTITION,
 } from "./hub-intake-fixture.ts";
-import {
-  list,
-  openReads,
-  PULL,
-  pullData,
-  REFRESHED,
-  success,
-} from "./hub-read-fixture.ts";
+import { list, PULL, pullData, success } from "./hub-read-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
-
-const REPO = "example-owner/sample";
-const ISSUE = `issue:${FORGE}:${REPO_ID}:12`;
-const ROUND = `pull:${FORGE}:${REPO_ID}:7`;
-const digest = `sha256:${"6".repeat(64)}`;
-const repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }];
-
-type Author = "member" | "app" | "stranger";
-const WRITERS: Readonly<Record<Author, object>> = {
-  member: { authorAssociation: "MEMBER", author: { __typename: "User" } },
-  app: { authorAssociation: "NONE", author: { __typename: "Bot" } },
-  stranger: { authorAssociation: "NONE", author: { __typename: "User" } },
-};
-/** The comments of each thread: how many of a member's, or who wrote them. */
-type Threads = Readonly<Record<string, number | readonly Author[]>>;
-const written = (comments: Threads[string]) =>
-  typeof comments === "number"
-    ? Array.from({ length: comments }, () => "member" as const)
-    : comments;
-
-/** A review at the head. */
-const review = (threads: Threads, more: Record<string, unknown> = {}) => ({
-  mergeable: "MERGEABLE",
-  reviewDecision: null,
-  witnessComments: list([]),
-  latestOpinionatedReviews: list([]),
-  reviewThreads: {
-    ...list(
-      Object.entries(threads).map(([id, comments]) => ({
-        id,
-        isResolved: false,
-        comments: {
-          totalCount: written(comments).length,
-          nodes: written(comments).map((author) => WRITERS[author]),
-        },
-      })),
-    ),
-    totalCount: Object.keys(threads).length,
-  },
-  headRef: {
-    target: { oid: HEAD, statusCheckRollup: { contexts: list([]) } },
-  },
-  baseRef: { target: { oid: BASE, file: null } },
-  ...more,
-});
-
-/** How the required check of the head ended. */
-const checked = (conclusion: string) => ({
-  headRef: {
-    target: {
-      oid: HEAD,
-      statusCheckRollup: {
-        contexts: list([
-          {
-            __typename: "CheckRun",
-            databaseId: 12,
-            name: "gates",
-            isRequired: true,
-            startedAt: "2026-12-16T11:00:00Z",
-            status: "COMPLETED",
-            conclusion,
-            checkSuite: { app: { slug: "github-actions" } },
-          },
-        ]),
-      },
-    },
-  },
-});
-
-async function pullOnHub(workId = ISSUE, isOpeningKnown = true) {
-  const on = await attemptOnHub({
-    repositories,
-    workId,
-    forge: { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) },
-  });
-  const { hub, scratch, lease, enrollment } = on;
-  const store = hub.hub;
-  const ledger = on.open();
-  const own = { repo: REPO };
-  const work = [
-    [{ ...push, target: { ...push.target, ...own } }, pushed],
-    [
-      { ...pullRequest, target: { ...pullRequest.target, ...own } },
-      { ...opened, pullRequest: { ...opened.pullRequest, ...own } },
-    ],
-  ] as const;
-  for (const [effect, proof] of work)
-    if (isOpeningKnown || proof === pushed)
-      expect(
-        await ledger.perform(lease, effect, async () => ({ applied: proof })),
-      ).toMatchObject({ state: "applied" });
-    else
-      expect(
-        await ledger.perform(lease, effect, async () => {
-          throw new Error("no answer");
-        }),
-      ).not.toMatchObject({ state: "applied" });
-  const host = {
-    hostId: enrollment.hostId,
-    boot: enrollment.incarnation,
-    grantRevision: enrollment.grantRevision,
-  };
-  type Lease = typeof lease;
-  const end = (ended: Lease) =>
-    store.releaseLease({
-      ...ended,
-      hostId: host.hostId,
-      authorityGeneration: 1,
-      reason: "completed",
-      nowMs: scratch.clock.now(),
-      id: `release-${ended.leaseId}`,
-    });
-  expect(await end(lease)).toMatchObject({ ok: true });
-  expect(await store.addPartition(REPO_PARTITION)).toMatchObject({ ok: true });
-  const reads = await openReads({ storage: store, nowMs: scratch.clock.now });
-  const order = () => {
-    using db = new Database(hub.config.databasePath, { readonly: true });
-    return db
-      .query<{ evidence: number; evaluation: number }, [string]>(
-        "SELECT evidence_rev AS evidence,evaluation FROM work_order WHERE work_id=?",
-      )
-      .get(ROUND);
-  };
-  let offers = 0;
-  return {
-    ...on,
-    ledger,
-    end,
-    /** Ask the Hub for an effect as a host without a ledger would. */
-    reserve(
-      { workId, attempt, leaseId, evidenceRevision }: Lease,
-      effect: PublishEffect,
-    ) {
-      const nowMs = scratch.clock.now();
-      return store.reserveEffect({
-        ...host,
-        ...effect,
-        workId,
-        attempt,
-        leaseId,
-        authorityGeneration: 1,
-        expectedEvidenceRevision: evidenceRevision,
-        id: "reserve-again",
-        reservationId: randomBytes(16).toString("hex"),
-        effectDigest: effectDigest({ ...effect, workId, attempt }),
-        evidenceDeadlineAtMs: nowMs + 60_000,
-        nowMs,
-      });
-    },
-    /** Let the Hub read the pull request as it is now. */
-    async read(
-      threads: Threads,
-      more?: Record<string, unknown>,
-      need?: "pickup",
-    ) {
-      scratch.advance(1_000);
-      reads.answer("JigPullReadiness", () =>
-        success({
-          repository: {
-            databaseId: REPO_ID,
-            nameWithOwner: REPO,
-            owner: { databaseId: OWNER_ID },
-            pullRequest: pullData(review(threads, more)),
-          },
-        }),
-      );
-      expect(await reads.refresher.refresh(PULL, undefined, need)).toEqual(
-        REFRESHED,
-      );
-    },
-    due: () => store.roundsToOffer(FORGE, String(REPO_ID)),
-    /** Offer the next round, and claim it as the dispatcher does. */
-    async offer() {
-      const offered = await store.offerRound({
-        ...host,
-        workId: ROUND,
-        offerId: `offer-${offers + 1}`,
-        lifetimeMs: 60_000,
-      });
-      if (offered.ok) offers += 1;
-      return offered;
-    },
-    async claim(by: typeof host = host, offerId = `offer-${offers}`) {
-      const { evidence, evaluation } = order() ?? {
-        evidence: 1,
-        evaluation: 1,
-      };
-      const nowMs = scratch.clock.now();
-      const leaseId = randomBytes(16).toString("hex");
-      const claim = await store.claimWork({
-        hostId: by.hostId,
-        boot: by.boot,
-        grantRevision: by.grantRevision,
-        workId: ROUND,
-        offerId,
-        expectedEvidenceRevision: evidence,
-        evaluationGeneration: evaluation,
-        authorityGeneration: 1,
-        id: `claim-${offerId}`,
-        leaseId,
-        nowMs,
-        expiresAtMs: nowMs + 600_000,
-      });
-      return claim.ok
-        ? {
-            workId: ROUND,
-            attempt: claim.value.attempt,
-            leaseId,
-            grantRevision: host.grantRevision,
-            evidenceRevision: evidence,
-          }
-        : claim.code;
-    },
-    /** What the host learns when it renews the lease. */
-    async renew({ workId, attempt, leaseId }: Lease) {
-      const renewed = await store.renewLeases({
-        ...host,
-        authorityGeneration: 1,
-        leases: [{ workId, attempt, leaseId }],
-        nowMs: scratch.clock.now(),
-      });
-      return renewed.ok ? renewed.value[0] : renewed.code;
-    },
-    async [Symbol.asyncDispose]() {
-      ledger[Symbol.dispose]();
-      await on[Symbol.asyncDispose]();
-    },
-  };
-}
+import {
+  REPO,
+  ISSUE,
+  ROUND,
+  digest,
+  WRITERS,
+  review,
+  checked,
+  readAtHead,
+  type Author,
+  openingEffects,
+  pullOnHub,
+} from "./hub-rounds-fixture.ts";
 
 const reply = (threadId: string, more: object = {}) =>
   ({
@@ -300,6 +102,12 @@ const moved = (expectedHeadSha: string | null) =>
       patchDigest: PATCH,
     },
   }) as const;
+const conflicting = { mergeable: "CONFLICTING" };
+const laterBase = {
+  ...conflicting,
+  baseRef: { target: { oid: "9".repeat(40), file: null } },
+  updatedAt: "2026-12-16T11:30:00Z",
+};
 
 test("Work counts only started repair rounds on a pull request the Hub opened", async () => {
   await using on = await pullOnHub();
@@ -533,6 +341,189 @@ test("a round needs a read after the one that the round before began from", asyn
   expect(on.due()).toEqual([ROUND]);
 });
 
+async function releaseBeforeStart(
+  on: Awaited<ReturnType<typeof pullOnHub>>,
+  reason: string,
+  reserveLaunch = false,
+) {
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  if (reserveLaunch)
+    expect(
+      await on.reserve(
+        lease,
+        { ...launch, target: { ...launch.target, workflow: "review.respond" } },
+        `reserve-${lease.leaseId}`,
+      ),
+    ).toMatchObject({ ok: true });
+  expect(
+    await on.hub.hub.releaseLease({
+      workId: ROUND,
+      attempt: lease.attempt,
+      leaseId: lease.leaseId,
+      hostId: on.enrollment.hostId,
+      authorityGeneration: 1,
+      reason,
+      nowMs: on.scratch.clock.now(),
+      id: `release-${lease.leaseId}`,
+    }),
+  ).toMatchObject({ ok: true });
+}
+
+test("a round released before its agent started does not use up the idle rounds", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (const reason of ["stopped", "refused-before-launch"]) {
+    await releaseBeforeStart(on, reason);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
+test("a launch reserved but never used does not start a round", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (let tries = 0; tries < 2; tries++) {
+    await releaseBeforeStart(on, "refused-before-launch", true);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
+test("rounds released before their agent started reach a person once three come in a row", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (let tries = 0; tries < 2; tries++) {
+    await releaseBeforeStart(on, "refused-before-launch");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+  await releaseBeforeStart(on, "refused-before-launch");
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  expect(on.due()).toEqual([]);
+});
+
+test("rounds that their agent's account had no budget for never count", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  for (let tries = 0; tries < 4; tries++) {
+    await releaseBeforeStart(on, "runner-budget-exhausted");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    expect(on.due()).toEqual([ROUND]);
+  }
+});
+
+/** Let a host refuse the round for a hold that each read of the Hub misses. */
+async function refuseAtSource(
+  on: Awaited<ReturnType<typeof pullOnHub>>,
+  head: string,
+  times: number,
+) {
+  for (let tries = 0; tries < times; tries++) {
+    expect(on.due()).toEqual([ROUND]);
+    await releaseBeforeStart(on, "source-ineligible");
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+  }
+}
+
+const repairDecision = (on: Awaited<ReturnType<typeof pullOnHub>>) =>
+  on.hub.hub.workItem(ROUND, [String(REPO_ID)])?.repair?.decision;
+
+test("a pull request that hosts keep finding held while the Hub does not reaches a person, until a new commit", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 3);
+  expect(on.due()).toEqual([]);
+  expect(repairDecision(on)).toEqual({
+    kind: "person",
+    reason: "refused-at-source",
+  });
+  // Neither time nor another read that misses the hold offers it again.
+  on.scratch.advance(SOURCE_INELIGIBLE_COOLDOWN_MS);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  expect(on.due()).toEqual([]);
+
+  const next = "c".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(next));
+  await refuseAtSource(on, next, 3);
+  expect(on.due()).toEqual([]);
+});
+
+test.each([
+  ["held", { labels: list([{ name: "jig:hold" }]) }],
+  ["closed", { state: "CLOSED" }],
+])(
+  "a pull request that the Hub itself saw %s gets its rounds back once that ends",
+  async (_name, stopped) => {
+    await using on = await pullOnHub();
+    const head = "b".repeat(40);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    await refuseAtSource(on, head, 3);
+    expect(on.due()).toEqual([]);
+    await on.read({ "thread-1": 1 }, { ...readAtHead(head), ...stopped });
+    expect(on.due()).toEqual([]);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    // The refusals from before are settled: it takes three new ones.
+    await refuseAtSource(on, head, 3);
+    expect(on.due()).toEqual([]);
+  },
+);
+
+test("a round that started ends the count of refusals before it", async () => {
+  await using on = await pullOnHub();
+  const head = "b".repeat(40);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 2);
+  await startRound(on);
+  await on.read({ "thread-1": 1 }, readAtHead(head));
+  await refuseAtSource(on, head, 2);
+  expect(on.due()).toEqual([ROUND]);
+});
+
+async function startRound(on: Awaited<ReturnType<typeof pullOnHub>>) {
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  expect(
+    await on.ledger.perform(
+      lease,
+      { ...launch, target: { ...launch.target, workflow: "review.respond" } },
+      async () => ({
+        applied: { ...launched, startedAtMs: on.scratch.clock.now() },
+      }),
+    ),
+  ).toMatchObject({ state: "running" });
+  expect(
+    await on.ledger.exited(lease.workId, lease.attempt, {
+      ...exited,
+      exitedAtMs: on.scratch.clock.now(),
+    }),
+  ).toMatchObject({ state: "applied" });
+  expect(await on.end(lease)).toMatchObject({ ok: true });
+}
+
+test("a round released before its agent started does not use up the round limit", async () => {
+  await using on = await pullOnHub();
+  for (const letter of ["b", "c", "d", "e"]) {
+    const head = letter.repeat(40);
+    await on.read({ "thread-1": 1 }, readAtHead(head));
+    for (let tries = 0; tries < 2; tries++) {
+      await releaseBeforeStart(on, "stopped");
+      await on.read({ "thread-1": 1 }, readAtHead(head));
+      expect(on.due()).toEqual([ROUND]);
+    }
+    await startRound(on);
+  }
+  await on.read({ "thread-1": 1 }, readAtHead("f".repeat(40)));
+  expect(on.due()).toEqual([ROUND]);
+});
+
 test("a round whose host went away lapses and is offered again, its launch left open", async () => {
   await using on = await pullOnHub();
   const store = on.hub.hub;
@@ -567,7 +558,7 @@ test("a round that its host lets expire goes to another host, and only that one 
   const { hub, scratch, enrollment } = on;
   const store = hub.hub;
   const second = openHost(scratch, hub, "second");
-  await second.join({
+  await joinUntilAnswered(second, {
     ...request,
     scope: { ...scope, repositories: [REPO] },
     totalSlots: 1,
@@ -682,22 +673,52 @@ test("a hold or stop of the issue, or a label, reaches the round that runs", asy
   }
 });
 
-test("a push lets a conflict round outlive its base only while it counts", async () => {
-  const conflicting = { mergeable: "CONFLICTING" };
-  const later = {
-    ...conflicting,
-    baseRef: { target: { oid: "9".repeat(40), file: null } },
-    updatedAt: "2026-12-16T11:30:00Z",
+// Dashboard approval and a decision-gated push both ask this of the preview;
+// the publisher rechecks that the newer base still contains the round's base.
+test("a review or conflict round preview still compares after its base advances", async () => {
+  await using on = await pullOnHub();
+  await on.read({ "thread-1": 1 });
+  expect(await on.offer()).toMatchObject({ ok: true });
+  const lease = await on.claim();
+  assert(typeof lease === "object", String(lease));
+  const round = {
+    prNumber: 7,
+    headSha: HEAD,
+    baseSha: BASE,
+    baseBranch: "main",
+  } as NonNullable<PublicationPreview["round"]>;
+  const conflict = { ...round, conflict: { outside: [], files: [] } };
+  const compares = () => {
+    using sqlite = new Database(on.hub.config.databasePath, {
+      readonly: true,
+    });
+    return [round, conflict].map((each) =>
+      currentRoundComparison(drizzle(sqlite), lease.workId, each),
+    );
   };
+  expect(compares()).toEqual([true, true]);
+  const later = "9".repeat(40);
+  await on.read(
+    { "thread-1": 1 },
+    {
+      baseRefOid: later,
+      baseRef: { target: { oid: later, file: null } },
+      updatedAt: "2026-12-16T11:30:00Z",
+    },
+  );
+  expect(compares()).toEqual([true, true]);
+});
+
+test("a conflict round outlives its base, also with its push in flight", async () => {
   const refused = {
     kind: "git-lease-rejected",
     refusedAtMs: 1,
     reason: "stale info",
   } as const;
   const applied = { ...pushed, observedCommitSha: "7".repeat(40) };
-  for (const [ended, state, renewal] of [
-    [{ refused }, "refused", { stopReason: "round-over" }],
-    [{ applied }, "applied", { status: "renewed" }],
+  for (const [ended, state] of [
+    [{ refused }, "refused"],
+    [{ applied }, "applied"],
   ] as const) {
     await using on = await pullOnHub();
     await on.read({}, conflicting);
@@ -705,17 +726,17 @@ test("a push lets a conflict round outlive its base only while it counts", async
     const lease = await on.claim();
     assert(typeof lease === "object", String(lease));
     recordProposal(on.hub, lease);
+    await on.read({}, laterBase);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
     expect(
       await on.ledger.perform(lease, moved(HEAD), async () => ended),
     ).toMatchObject({ state });
-    await on.read({}, later);
-    expect(await on.renew(lease)).toMatchObject(renewal);
+    expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
   }
 });
 
-test("a conflict round stands only on the two commits it was offered for", async () => {
+test("a conflict round keeps its merge after a base advance and asks again while it conflicts", async () => {
   await using on = await pullOnHub();
-  const conflicting = { mergeable: "CONFLICTING" };
   await on.read({}, { ...checked("SUCCESS"), mergeable: "UNKNOWN" });
   expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
   await on.read({ "thread-1": 1 }, conflicting);
@@ -729,23 +750,42 @@ test("a conflict round stands only on the two commits it was offered for", async
       code: "effect-forbidden",
     });
 
-  // Another base ends it, and the conflict with that one asks for a new round.
-  const later = {
+  // Another base does not end it, and the merge against the first base pushes.
+  await on.read({ "thread-1": 1 }, laterBase);
+  expect(await on.renew(lease)).toMatchObject({ status: "renewed" });
+  const pushedHead = "7".repeat(40);
+  const pushedRead = (more: object) => ({
     ...conflicting,
+    headRefOid: pushedHead,
+    baseRefOid: "9".repeat(40),
+    headRef: {
+      target: { oid: pushedHead, statusCheckRollup: { contexts: list([]) } },
+    },
     baseRef: { target: { oid: "9".repeat(40), file: null } },
-    updatedAt: "2026-12-16T11:30:00Z",
-  };
-  await on.read({ "thread-1": 1 }, later);
-  expect(await on.reserve(lease, moved(HEAD))).toMatchObject({
-    code: "stale-evidence",
+    ...more,
   });
+  const applied = { ...pushed, observedCommitSha: pushedHead };
+  expect(
+    await on.ledger.perform(lease, moved(HEAD), async () => ({
+      applied,
+    })),
+  ).toMatchObject({ state: "applied" });
   expect(await on.end(lease)).toMatchObject({ ok: true });
-  await on.read({ "thread-1": 1 }, later);
+
+  // A read showing the pushed head with another base starts the next round.
+  await on.read({}, pushedRead({ updatedAt: "2026-12-16T11:31:00Z" }));
   expect(await on.offer()).toMatchObject({ ok: true });
+  const second = await on.claim();
+  expect(second).toMatchObject({ attempt: 2 });
+  assert(typeof second === "object", String(second));
+  expect(await on.end(second)).toMatchObject({ ok: true });
 
   // A base that no longer conflicts leaves nothing to claim.
-  await on.read({}, { ...later, mergeable: "MERGEABLE" });
-  expect(await on.claim()).toBe("stale-evidence");
+  await on.read(
+    {},
+    pushedRead({ mergeable: "MERGEABLE", updatedAt: "2026-12-16T11:32:00Z" }),
+  );
+  expect(await on.offer()).toMatchObject({ code: "stale-evidence" });
   expect(on.due()).toEqual([]);
 });
 
@@ -780,4 +820,181 @@ test("a pull request that the Hub opened, or may have opened, cannot be handed o
   expect(await lost.hub.hub.takeOverPull(terms)).toMatchObject({
     value: { refused: "publication-unsettled" },
   });
+});
+
+test("a busy and a quiet repository of one owner can both offer a repair round before the hour ends", async () => {
+  const quietId = String(REPO_ID + 1);
+  const githubRepositories = [
+    {
+      owner: "example-owner",
+      name: "sample",
+      repositoryId: String(REPO_ID),
+      ownerId: String(OWNER_ID),
+    },
+    {
+      owner: "example-owner",
+      name: "quiet",
+      repositoryId: quietId,
+      ownerId: String(OWNER_ID),
+    },
+  ];
+  const repoOf = ({ owner, name }: (typeof githubRepositories)[number]) =>
+    `${owner}/${name}`;
+  const forge = { sourceInstanceId: FORGE, repositoryId: String(REPO_ID) };
+  await using world = await attemptOnHub({
+    repositories: githubRepositories.map((repository) => ({
+      repositoryId: repository.repositoryId,
+      repoId: repoOf(repository),
+    })),
+    workId: ISSUE,
+    forge,
+  });
+  const { hub, scratch, enrollment } = world;
+  const store = hub.hub;
+  const quietLease = await claimed(
+    hub,
+    enrollment,
+    scratch.clock.now(),
+    `issue:${FORGE}:${quietId}:13`,
+    undefined,
+    { ...forge, repositoryId: quietId },
+  );
+  recordProposal(hub, quietLease);
+  using ledger = world.open();
+  const host = {
+    hostId: enrollment.hostId,
+    boot: enrollment.incarnation,
+    grantRevision: enrollment.grantRevision,
+  };
+  for (const [index, repository] of githubRepositories.entries()) {
+    const lease = index === 0 ? world.lease : quietLease;
+    const repo = repoOf(repository);
+    for (const [effect, proof] of openingEffects(repo))
+      expect(
+        await ledger.perform(lease, effect, async () => ({ applied: proof })),
+      ).toMatchObject({ state: "applied" });
+    expect(
+      await store.releaseLease({
+        ...lease,
+        hostId: host.hostId,
+        authorityGeneration: 1,
+        reason: "completed",
+        nowMs: scratch.clock.now(),
+        id: `release-${lease.leaseId}`,
+      }),
+    ).toMatchObject({ ok: true });
+    expect(
+      await store.addPartition(repoPartition(FORGE, repository.repositoryId)),
+    ).toMatchObject({ ok: true });
+  }
+  scratch.advance(1_000);
+
+  const baseClock = createHarness().clock;
+  const clock = { ...baseClock, wallMs: scratch.clock.now };
+  const key = `${GITHUB_READS}.${OWNER_ID}`;
+  const governed = governance({
+    clock,
+    config: {
+      registries: [],
+      checkpointKeys: [],
+      github: {
+        callsPerHour: 12,
+        webhookSecretFiles: [],
+        owners: [{ ownerId: String(OWNER_ID), tokenFile: "/token" }],
+        repositories: githubRepositories,
+      },
+    },
+  });
+  for (let call = 0; call <= 4; call++) {
+    const result = await governedCall(governed, {
+      key,
+      budgetKey: repositoryBudgetKey(key, String(REPO_ID)),
+      cost: 1,
+      deadline: startDeadline(clock, { allowancesMs: [1_000] }),
+      requestId: uniqueRequestId("busy-background"),
+      send: async () => ({ kind: "success", value: null }),
+    });
+    if (call < 4) expect(result.ok).toBe(true);
+    else
+      expect(result).toMatchObject({
+        ok: false,
+        failure: { code: "budget-exhausted" },
+      });
+  }
+  const reader = createGithubReader({
+    forgeId: FORGE,
+    repositories: githubRepositories,
+    scope: { check: async () => ({ kind: "served", authorityGeneration: 1 }) },
+    governed,
+    key,
+    budgetFor: (id, priority) =>
+      priority ? reserveBudgetKey(key) : repositoryBudgetKey(key, id),
+    requestId: () => uniqueRequestId("round-read"),
+    tracksReadiness: (repo, number) => store.tracksPullReadiness(repo, number),
+    async transport({ variables }) {
+      const repository = githubRepositories.find(
+        ({ name }) => variables.name === name,
+      );
+      assert(repository);
+      return success({
+        repository: {
+          databaseId: Number(repository.repositoryId),
+          nameWithOwner: repoOf(repository),
+          owner: { databaseId: OWNER_ID },
+          pullRequest: pullData(review({}, checked("FAILURE"))),
+        },
+      });
+    },
+  });
+  const refresher = createSourceRefresher({
+    storage: store,
+    readers: [reader],
+    nowMs: clock.wallMs,
+  });
+  const lister = createPullLister({
+    reader,
+    refresher,
+    targets: (id) => {
+      const repository = githubRepositories.find(
+        ({ repositoryId }) => repositoryId === id,
+      );
+      assert(repository);
+      return store.capturePullsToRead(
+        repoPartition(FORGE, id),
+        repoOf(repository),
+        clock.wallMs(),
+      );
+    },
+    onDefect: ({ cause }) => {
+      throw new Error(cause);
+    },
+  });
+  const signal = new AbortController().signal;
+  expect(await lister.list(String(REPO_ID), signal)).toMatchObject({
+    short: true,
+  });
+  expect(
+    await store.recordWebhookDelivery({
+      ...PULL,
+      authenticatedIdentity: "busy-pull-check",
+      bodyDigest: digest,
+      receivedAtMs: clock.wallMs(),
+    }),
+  ).toMatchObject({ ok: true });
+  expect(
+    await refresher.refreshPending(PULL.partition, { limit: 1 }),
+  ).toMatchObject([{ target: PULL.target, result: { kind: "refreshed" } }]);
+  expect(await lister.list(quietId, signal)).toMatchObject({ read: 1 });
+  for (const { repositoryId } of githubRepositories) {
+    const workId = `pull:${FORGE}:${repositoryId}:7`;
+    expect(store.roundsToOffer(FORGE, repositoryId)).toEqual([workId]);
+    expect(
+      await store.offerRound({
+        ...host,
+        workId,
+        offerId: `offer-${repositoryId}`,
+        lifetimeMs: 60_000,
+      }),
+    ).toMatchObject({ ok: true });
+  }
 });

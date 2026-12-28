@@ -48,3 +48,15 @@ export async function parkChurn(
     },
   );
 }
+
+/** `drive-state.ts clear-churn-evidence-lost [PR]`: clear the cut-evidence marker after inspection. */
+export async function clearChurnEvidenceLost(
+  store: StateStore,
+): Promise<number> {
+  await store.update((s) => {
+    if (s.churnEvidenceLost === undefined) return s;
+    const { churnEvidenceLost: _cleared, ...rest } = s;
+    return rest;
+  });
+  return 0;
+}

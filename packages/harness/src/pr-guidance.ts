@@ -234,6 +234,24 @@ function readTreeFile(
   return readBlobUtf8(objects, leaf.sha, maxBytes, checkpoint);
 }
 
+/** Reads the regular UTF-8 file at `relPath` as it is at `commit`, within `maxBytes`. */
+export function readCommitFile(
+  objects: GitObjects,
+  commit: string,
+  relPath: string,
+  maxBytes: number,
+  checkpoint?: Checkpoint,
+): FileRead {
+  const rootTreeSha = commitTreeSha(objects, commit, checkpoint);
+  return rootTreeSha === undefined
+    ? { status: "refused", reason: "the commit cannot be read" }
+    : readTreeFile(objects, rootTreeSha, relPath, maxBytes, checkpoint);
+}
+
+/** Reads the repository's `.config/jig.yaml` as it is at `commit`. */
+export const readBaseConfig = (objects: GitObjects, commit: string): FileRead =>
+  readCommitFile(objects, commit, OVERLAY_PATH, OVERLAY_MAX_BYTES);
+
 function checkTitlePatternSize(pattern: string, refused: string[]): boolean {
   if (
     Buffer.byteLength(pattern, "utf8") <= TITLE_PATTERN_MAX_BYTES &&
@@ -575,6 +593,11 @@ function titlePolicyLine(
   return `- Title format (\`pull_requests.title_format: pattern\`): follow \`pull_requests.title_pattern\` (${inlineCode(rendered)}, keeping the issue key and replacing \`<summary>\` with a concise summary).`;
 }
 
+/** The issues that no pull request may close by itself: the follow-up of the
+ * merge closes them, once no operator step is owed. */
+export const NEVER_CLOSED_BY_MERGE =
+  "Never use a closing word for an issue that has the manual-operations label (`issue_tracker.labels.manual_ops`, by default `manual-ops`) or an unticked operator checklist, nor where the repository sets `plan_epic.ops_check_command`: write `Refs` there. Never put a closing keyword before any other issue's reference in prose either — GitHub closes every issue named after one on merge — so write `#123 can then be closed`, not `close #123`.";
+
 function issueLinkPolicyLine(
   issueLink: IssueLink | undefined,
   issueKey: string | undefined,
@@ -584,7 +607,7 @@ function issueLinkPolicyLine(
       issueKey === undefined
         ? "Closes <KEY>"
         : (issueLinkLine("closes", issueKey) ?? `Closes ${issueKey}`);
-    return `- Issue link (\`pull_requests.issue_link: closes\`): include ${inlineCode(line)} only when every criterion is met and nothing is left to do; otherwise reference the issue without a closing keyword.`;
+    return `- Issue link (\`pull_requests.issue_link: closes\`): include ${inlineCode(line)} only when every criterion is met and nothing is left to do; otherwise reference the issue without a closing keyword. ${NEVER_CLOSED_BY_MERGE}`;
   }
   if (issueLink === "refs") {
     const line =

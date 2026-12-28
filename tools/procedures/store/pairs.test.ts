@@ -197,9 +197,11 @@ describe("paired counts", () => {
     expect(store.model(AS_OF)).toEqual(before);
     // A's text was written before B was refused, then rolled back.
     const db = new Database(join(store.directory, "state.sqlite"));
-    expect(db.query("SELECT COUNT(*) AS n FROM bundles").get()).toEqual({
-      n: 0,
-    });
+    expect(db.query("SELECT COUNT(*) AS n FROM bundle_contents").get()).toEqual(
+      {
+        n: 0,
+      },
+    );
     db.close();
   });
 

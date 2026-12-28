@@ -10,9 +10,11 @@ import { failed, ok, type Outcome } from "../outcome.ts";
 import { parseLabelConfig } from "../../../packages/harness/src/shared/pr-labels/config.ts";
 import {
   DEFAULT_LABELS,
+  labelChange,
   type LabelConfig,
   ledgerState,
   type Projected,
+  STATE_LABELS,
 } from "../pr-labels/projection.ts";
 import {
   type OwnForge,
@@ -74,6 +76,28 @@ describe("a writer's own state label", () => {
     });
   });
 
+  it("projects a re-armable ledger to stale rather than driving until a drive runs", () => {
+    const rearmable = ledgerState({ class: "re-armable" }, EXITS);
+    expect(rearmable).toEqual({ state: "stale" });
+    expect(labelChange(ON, 7, ["jig:parked"], rearmable, false)).toEqual({
+      pr: 7,
+      add: ["jig:stale"],
+      remove: ["jig:parked"],
+    });
+
+    const driven = ledgerState({ class: "driven" }, EXITS);
+    expect(driven).toEqual({ state: "driving" });
+    expect(labelChange(ON, 7, ["jig:stale"], driven, false)).toEqual({
+      pr: 7,
+      add: ["jig:driving"],
+      remove: ["jig:stale"],
+    });
+
+    expect(STATE_LABELS.driving.meaning).toBe(
+      "A drive runs on this pull request",
+    );
+  });
+
   it("writes nothing when the labels already agree", async () => {
     const { f, edits } = forge(["jig:converged"]);
     const r = await write("drive", { state: "converged" }, f);
@@ -107,6 +131,33 @@ describe("a writer's own state label", () => {
     }
   });
 
+  it("reads a label whose casing differs from the configured name as the same label", async () => {
+    // The forge's label names ignore case: a label renamed only in casing is
+    // still the one the writer projects, so it is neither added again nor
+    // kept, and a removal names it as the pull request carries it.
+    const { f, edits } = forge(["JIG:Drive", "Jig:Stale"]);
+    const r = await write("drive", { state: "driving" }, f);
+    expect(edits).toEqual([
+      { add: ["jig:driving"], remove: ["Jig:Stale", "JIG:Drive"] },
+    ]);
+    expect(r.outcome).toBe("written");
+
+    const agreeing = forge(["Jig:Converged"]);
+    expect(await write("drive", { state: "converged" }, agreeing.f)).toEqual({
+      outcome: "agrees",
+    });
+    expect(agreeing.edits).toEqual([]);
+
+    for (const label of ["JIG:HOLD", "Jig:Held"]) {
+      const held = forge([label]);
+      expect(await write("drive", { state: "driving" }, held.f)).toEqual({
+        outcome: "held",
+        detail: `it carries ${label}`,
+      });
+      expect(held.edits).toEqual([]);
+    }
+  });
+
   it("sets a follow-up's end whatever command labels the merged pull request carries", async () => {
     const { f, edits } = forge(["jig:hold", "jig:converged"]);
     const r = await write("followup", { state: "followed-up" }, f);
@@ -114,6 +165,16 @@ describe("a writer's own state label", () => {
     expect(edits).toEqual([
       { add: ["jig:followed-up"], remove: ["jig:converged"] },
     ]);
+  });
+
+  it("keeps a differently cased readiness label and withdraws it by its carried name", () => {
+    const labels = ["Jig:Ready", "JIG:Stale", "Jig:Hold"];
+    expect(
+      labelChange(ON, 7, labels, "unknown", true, { ready: "ready" }),
+    ).toEqual({ pr: 7, add: [], remove: ["JIG:Stale"] });
+    expect(
+      labelChange(ON, 7, labels, "unknown", true, { ready: "not-ready" }),
+    ).toEqual({ pr: 7, add: [], remove: ["Jig:Ready"] });
   });
 
   it("returns a refused read and a refused edit as values, and lets a throw through as a defect", async () => {

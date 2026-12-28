@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { failed, ok, type Outcome } from "../../../../plugin/shared/outcome.ts";
 import { gcGit as git } from "./git.ts";
 
@@ -75,5 +75,32 @@ export function canonicalPath(path: string): string {
     return realpathSync(path);
   } catch {
     return resolve(path);
+  }
+}
+
+/**
+ * Whether `path` sits inside a Git checkout that carries Git's checkout
+ * marker in an ancestor: a `.git` directory or the `.git` file a linked
+ * worktree or submodule has. A checkout of any repository changes
+ * independently of the machine's policy, so a marked one is refused
+ * whichever repository owns it, without an inventory of this repository's
+ * roots.
+ *
+ * The scan cannot recognize a working tree that reaches an external Git
+ * directory through `core.worktree` or `GIT_DIR`/`GIT_WORK_TREE`: such a
+ * tree carries no marker. Trust in installed code must be established
+ * separately. An unreadable ancestor is left to the caller's error path.
+ */
+export function insideCheckout(path: string): boolean {
+  let directory = dirname(path);
+  for (;;) {
+    if (
+      lstatSync(join(directory, ".git"), { throwIfNoEntry: false }) !==
+      undefined
+    )
+      return true;
+    const parent = dirname(directory);
+    if (parent === directory) return false;
+    directory = parent;
   }
 }

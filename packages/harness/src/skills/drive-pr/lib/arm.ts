@@ -42,7 +42,8 @@
  * dispatched session's tab carries that launch as `JIG_DISPATCHED_FROM`
  * (`dispatchedFromEnv`), so the drive's passes know they were dispatched.
  */
-import { scriptArgv } from "./scripts.ts";
+import { isAbsolute } from "node:path";
+import { driveScript, scriptArgv } from "./scripts.ts";
 import { shellQuote } from "../../../../../../plugin/shared/cli.ts";
 import { sessionOverrides } from "../../../shared/session-overrides.ts";
 
@@ -57,7 +58,13 @@ import { isRecord } from "../../../../../../plugin/shared/guards.ts";
 import { driveTs, drives } from "./driver/paths.ts";
 import type { HarnessName } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import type { ArmDriveMode } from "../../../../../../plugin/shared/drive/overlay.ts";
-import { codexPermission, type PassArgs, permissionMode } from "./pass-args.ts";
+import {
+  codexPermission,
+  type PassArgs,
+  permissionMode,
+  sessionVendor,
+} from "./pass-args.ts";
+import { launchProofWords } from "../../../local/launch-proof.ts";
 import { runTabEnv } from "../../../shared/orca-tabs.ts";
 import {
   DISPATCHED_FROM_VARIABLE,
@@ -66,11 +73,12 @@ import {
 import {
   defaultHarness,
   harnessFor,
-  harnessOfRuntime,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import { passPrompt } from "./pass-command.ts";
 import { withHarnessModel } from "./pass-model.ts";
+import { boundedRealpath } from "./status/pre-report.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
+import { startDetachedDrive } from "./detached-drive.ts";
 
 type Env = Record<string, string | undefined>;
 
@@ -78,14 +86,6 @@ type Env = Record<string, string | undefined>;
 export interface ArmModel {
   model: string | null;
   source: string;
-}
-
-/**
- * The agent tool whose pass command a session arms: Claude Code's in a
- * Claude Code session, Codex's in a Codex session; `null` for any other.
- */
-export function sessionVendor(env: Env): HarnessName | null {
-  return harnessOfRuntime(detectHarness(env)?.name)?.name ?? null;
 }
 
 /** The way a drive is armed once the setting meets the session. */
@@ -103,6 +103,8 @@ export interface ArmRequest {
    * there.
    */
   forward: string[];
+  /** Use the level-1 loop instead of the full driver. */
+  local?: boolean;
 }
 
 /**
@@ -167,6 +169,7 @@ export function driveArgv(
   codexBypass = false,
 ): string[] {
   const { pr, tree, forward } = request;
+  if (request.local === true) return localDriveArgv(request, model, vendor);
   return scriptArgv(
     driveTs,
     [
@@ -178,6 +181,21 @@ export function driveArgv(
     ],
     tree,
   );
+}
+
+function localDriveArgv(
+  request: ArmRequest,
+  model: string | null,
+  vendor: HarnessName,
+): string[] {
+  const args = [request.pr, "--harness", vendor];
+  if (model !== null) args.push("--model", model);
+  for (const flag of ["--max-rounds", "--pass-args"]) {
+    const value = request.forward.indexOf(flag);
+    const word = value < 0 ? undefined : request.forward[value + 1];
+    if (word !== undefined) args.push(flag, word);
+  }
+  return scriptArgv(driveScript("drive-local"), args, request.tree);
 }
 
 /** The commands a person uses on the drive: list the clone's drives, stop this one. */
@@ -325,6 +343,11 @@ export interface TabDeps {
   confirmMs: number;
   pollMs: number;
   /**
+   * A path with its symbolic links resolved, `null` when it does not resolve
+   * within `timeoutSec`; `boundedRealpath` unless a test replaces it.
+   */
+  realpath?: (path: string, timeoutSec: number) => Promise<string | null>;
+  /**
    * Record the tab `terminal create` answered `result` for, so the drive
    * closes it when it ends, and close the PR's earlier run tabs; it never
    * fails the arm. Without it the tab is not recorded and stays open.
@@ -393,28 +416,71 @@ async function recordTabSafely(
 }
 
 /**
- * Poll until the clone lists a drive on the PR in `request.tree` that started
- * after the tab opened, or `confirmMs` passes. A request that asked for a
- * targeted-checks choice keeps looking within the window for the claim to show
- * it, returning the last matched row if it never does.
+ * Whether the `claimed` worktree is `tree`. A relative or empty claim names no
+ * place, since it would resolve against this process's own directory. Two
+ * spellings are resolved only within what is left until `deadline`: a path on
+ * a stalled mount must not hold the arm past its confirmation window.
+ */
+async function claimsTree(
+  claimed: string | null,
+  tree: string,
+  deadline: number,
+  deps: TabDeps,
+): Promise<boolean> {
+  if (claimed === null || !isAbsolute(claimed)) return false;
+  if (claimed === tree) return true;
+  const left = deadline - deps.now();
+  if (left <= 0) return false;
+  const realpath = deps.realpath ?? boundedRealpath;
+  const [from, to] = await Promise.all([
+    realpath(claimed, left / 1000),
+    realpath(tree, left / 1000),
+  ]);
+  return from !== null && from === to;
+}
+
+type LaunchedDrive = Pick<Bun.Subprocess, "pid" | "exitCode" | "signalCode">;
+
+function exited(child?: LaunchedDrive): boolean {
+  return (
+    child !== undefined &&
+    (child.exitCode !== null || child.signalCode !== null)
+  );
+}
+
+function matchesLaunch(
+  drive: LiveDrive | null | "unreadable",
+  opened: number,
+  child?: LaunchedDrive,
+): drive is LiveDrive {
+  return (
+    drive !== null &&
+    drive !== "unreadable" &&
+    (child === undefined || drive.pid === child.pid) &&
+    parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
+  );
+}
+
+/**
+ * Confirm a new claim in the requested tree within the launch window.
+ * If the arm requested a targeted-checks choice, give the claim time to show it.
  */
 async function awaitDrive(
   request: ArmRequest,
   opened: number,
   deps: TabDeps,
+  child?: LaunchedDrive,
 ): Promise<LiveDrive | null> {
   const deadline = opened + deps.confirmMs;
   const wantsChoice = targetedAsked(request.forward) !== null;
   let matched: LiveDrive | null = null;
   for (;;) {
     const left = deadline - deps.now();
-    if (left <= 0) return matched;
+    if (left <= 0 || exited(child)) return matched;
     const drive = await deps.liveDrive(request, Math.ceil(left / 1000));
     if (
-      drive !== null &&
-      drive !== "unreadable" &&
-      drive.worktree === request.tree &&
-      parseMs(drive.started ?? "") >= opened - STARTED_SLACK_MS
+      matchesLaunch(drive, opened, child) &&
+      (await claimsTree(drive.worktree, request.tree, deadline, deps))
     ) {
       matched = drive;
       if (!wantsChoice || drive.targetedChecks !== null) return drive;
@@ -492,13 +558,14 @@ export interface ArmReport {
   way: ArmWay | null;
   /**
    * What the caller does next: `armed`, `unconfirmed` and `already-live`
-   * after a tab; `spawn` (start `command` in the background); `print` (emit
-   * it only); `failed`.
+   * after a launch; `finished` if a detached drive already exited successfully;
+   * `spawn` (caller starts `command`); `print` (emit it only); `failed`.
    */
   status:
     | "armed"
     | "unconfirmed"
     | "already-live"
+    | "finished"
     | "spawn"
     | "print"
     | "failed";
@@ -517,6 +584,8 @@ export interface ArmReport {
   command: string | null;
   argv: string[];
   tab: { title: string; terminal: string | null } | null;
+  /** Console output from a detached launch, in the clone's state directory. */
+  launchOutput?: string;
   /** The tab's last lines, when the drive did not show up. */
   tail: string[];
   drive: LiveDrive | null;
@@ -603,7 +672,7 @@ function liveTargetedChecks(
  * a Codex pass's bypass only when `codexBypass` says the host opted in.
  */
 export function failedReport(
-  request: { pr: string; tree: string | null; forward: string[] },
+  request: Omit<ArmRequest, "tree"> & { tree: string | null },
   setting: ArmReport["armDrive"],
   pass: {
     model: ArmModel;
@@ -706,12 +775,18 @@ export async function arm(
     commandLine([
       ...sessionOverrides(env),
       ...runTabEnv(env),
+      ...launchProofWords(env),
       ...dispatchedFromEnv(env),
       ...base.argv,
     ]),
     deps,
   );
-  return tabReport(chosen, outcome, setting.value === "auto");
+  return tabReport(
+    chosen,
+    outcome,
+    setting.value === "auto" &&
+      !(request.local === true && outcome.status === "unconfirmed"),
+  );
 }
 
 /**
@@ -732,6 +807,87 @@ function fallBack(
   };
 }
 
+/** Start a pickup's background drive and confirm only the claim of the PID we launched. */
+export async function armDetached(
+  decision: ArmReport,
+  request: ArmRequest,
+  deps: TabDeps,
+): Promise<{ report: ArmReport; exit: number }> {
+  const before = await deps.liveDrive(request);
+  if (before === "unreadable")
+    return detachedFailure(
+      decision,
+      "could not read drives.ts before starting the drive",
+    );
+  if (before !== null) return alreadyLive(decision, before);
+  const opened = deps.now();
+  const started = await startDetachedDrive(
+    decision.argv,
+    request.tree,
+    request.pr,
+  );
+  if (!started.ok) return detachedFailure(decision, started.reason);
+  const { child, output } = started;
+  const chosen = { ...decision, launchOutput: output };
+  const drive = await awaitDrive(request, opened, deps, child);
+  if (child.exitCode === 0)
+    return {
+      report: {
+        ...chosen,
+        status: "finished",
+        reason: "the detached drive already exited with code 0",
+      },
+      exit: 0,
+    };
+  if (exited(child))
+    return detachedFailure(
+      chosen,
+      `the detached drive ended with ${child.signalCode ?? `exit ${child.exitCode}`}; see the arm output`,
+    );
+  if (drive === null)
+    return {
+      report: {
+        ...chosen,
+        status: "unconfirmed",
+        reason: `started detached driver PID ${child.pid}, but drives.ts has not listed its claim`,
+      },
+      exit: 0,
+    };
+  return {
+    report: {
+      ...chosen,
+      status: "armed",
+      reason: "the detached drive holds the pull request",
+      drive,
+      targetedChecks: armedTargetedChecks(chosen, drive),
+    },
+    exit: 0,
+  };
+}
+
+function detachedFailure(chosen: ArmReport, reason: string) {
+  return { report: { ...chosen, status: "failed" as const, reason }, exit: 1 };
+}
+
+function alreadyLive(chosen: ArmReport, drive: LiveDrive) {
+  return {
+    report: {
+      ...chosen,
+      status: "already-live" as const,
+      reason: "a drive already holds the pull request",
+      drive,
+      model: drive.model ?? "unknown",
+      modelSource:
+        drive.model === null
+          ? "the live drive records no model"
+          : "the live drive's own record, not this request",
+      permissionMode: drive.permissionMode ?? "unknown",
+      targetedChecks: liveTargetedChecks(chosen, drive),
+    },
+    exit: 0,
+  };
+}
+
 /**
  * The report after a tab. Under `auto`, a tab that did not open, or whose
  * drive was not listed in time, falls back to the background: a drive the
@@ -745,21 +901,7 @@ function tabReport(
   const tab = { title: tabTitle(chosen.pr), terminal: null };
   switch (outcome.status) {
     case "already-live":
-      return {
-        report: {
-          ...chosen,
-          status: outcome.status,
-          drive: outcome.drive,
-          model: outcome.drive.model ?? "unknown",
-          modelSource:
-            outcome.drive.model === null
-              ? "the live drive records no model"
-              : "the live drive's own record, not this request",
-          permissionMode: outcome.drive.permissionMode ?? "unknown",
-          targetedChecks: liveTargetedChecks(chosen, outcome.drive),
-        },
-        exit: 0,
-      };
+      return alreadyLive(chosen, outcome.drive);
     case "armed":
       return {
         report: {

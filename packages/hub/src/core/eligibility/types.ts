@@ -141,7 +141,19 @@ export interface ObjectiveSpec {
   readonly share?: number;
 }
 
-export type UnallocatedPolicy = "start" | "hold" | "hold-unless-urgent";
+/** Which work outside every objective starts without a command: all, none,
+ * the urgent only, or what carries one of the labels and has at least the
+ * priority (1 Urgent to 4 Low). */
+export type UnallocatedPolicy =
+  | "start"
+  | "hold"
+  | "hold-unless-urgent"
+  | UnallocatedFilter;
+
+export interface UnallocatedFilter {
+  readonly labels?: readonly string[];
+  readonly priority?: number;
+}
 
 export interface RankingPolicy {
   readonly enforce: boolean;
@@ -150,6 +162,9 @@ export interface RankingPolicy {
   readonly epochs: LaneEpochs;
   readonly objectives?: readonly ObjectiveSpec[];
   readonly unallocatedPolicy?: UnallocatedPolicy;
+  /** The order over all repositories only: for each repository, how many
+   * starts the Hub made since its last one. */
+  readonly startsWaited?: Readonly<Record<string, number>>;
 }
 
 /** Repository-level enrollment, pause, red-base, serialization and limits state. */
@@ -216,6 +231,11 @@ export interface PickupStallState {
   readonly noticeAlreadySent?: boolean;
 }
 
+/** Why an issue is never a pickup: an epic is delivered through its
+ * sub-issues, a person does a `hitl` issue, and a `manual-ops` step is
+ * performed outside the code. */
+export type NotForPickupMark = "epic" | "hitl" | "manual-ops";
+
 /** Source + work-partition state for one work item fed to the evaluator. */
 export interface WorkItemState {
   readonly workId: string;
@@ -242,6 +262,12 @@ export interface WorkItemState {
   readonly carriedHold?: boolean;
   /** Operator stop active on this work item. */
   readonly stopped?: boolean;
+  /** A mark that makes the issue no pickup's work, with the label or native
+   * type that carries it. */
+  readonly notForPickup?: {
+    readonly mark: NotForPickupMark;
+    readonly label: string;
+  };
   /** Stable identity of the drive or stage, kept when the work ID is replaced. */
   readonly stableId?: string;
   /** Pending human question and optional recorded answer. */
@@ -258,6 +284,8 @@ export interface WorkItemState {
   readonly stall?: PickupStallState;
   /** Tracker priority (1 urgent, 2 high, 3 medium, 4 low, 0/undefined none). */
   readonly priority?: number;
+  /** The key a person knows it by, when the tracker's item ID says nothing of its age. */
+  readonly issueKey?: string;
   readonly size?: string;
   readonly labels?: readonly string[];
   /** Configured change-area key(s) matching this item's labels. */
@@ -269,6 +297,9 @@ export interface WorkItemState {
   readonly lane?: PriorityLane | "unallocated" | "excluded";
   readonly batchAllowed?: boolean;
   readonly relaunch?: boolean;
+  /** A host stop returned the try of the latest attempt, which a dispatch
+   * started, so an unallocated hold does not keep the work waiting. */
+  readonly dispatched?: boolean;
   readonly footprint?: Footprint;
   /** Exclusive targets this work item acquires when claimed. */
   readonly exclusiveTargets?: readonly ExclusiveTargetSpec[];
@@ -336,6 +367,11 @@ export type WaitReason =
       readonly untilMs: number | null;
     }
   | { readonly code: "stopped"; readonly scope: "item" | "repo" }
+  | {
+      readonly code: "not-for-pickup";
+      readonly mark: NotForPickupMark;
+      readonly label: string;
+    }
   | { readonly code: "red-base" }
   | { readonly code: "missing-base-sha" }
   | { readonly code: "decision-pending"; readonly question: string }
@@ -374,7 +410,11 @@ export type WaitReason =
       readonly cost: number;
       readonly patienceEndsAtMs: number | null;
     }
-  | { readonly code: "capacity-limit"; readonly scope: "repo" | "global" }
+  | {
+      readonly code: "capacity-limit";
+      readonly scope: "repo" | "global";
+      readonly stage?: "pickup" | "repair" | "followup" | "review";
+    }
   | { readonly code: "batched-with"; readonly leadWorkId: string };
 
 /** One eligible work offer produced by the evaluator. */
@@ -421,6 +461,7 @@ export interface WaitingItem {
 /** Pure output of `evaluateEligibility`. */
 export interface EligibilityResult {
   readonly evaluatedAtMs: number;
+  readonly pickupOrder: readonly string[];
   readonly offers: readonly EligibleOffer[];
   readonly duties: readonly EligibleDutyOffer[];
   readonly waiting: readonly WaitingItem[];

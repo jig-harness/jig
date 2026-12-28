@@ -5,24 +5,18 @@
 // CI's checks leg) a modelled stage that runs is traced, and a read outside
 // its model is a finding, so the model the planner skips by is never
 // narrower than what the stage reads.
-import { readFileSync } from "node:fs";
 import { runShell, type ShellResult } from "../lib/bounded-shell.ts";
 import {
   couldNotCheck,
   type Finding,
   reportFindings,
 } from "../lib/findings.ts";
-import { repeatTraced } from "./check-generated-files.ts";
+import { auditTracedRun } from "./check-generated-files.ts";
 import { type Plan, STAGE_MODELS } from "./gates-scope.ts";
 import { stageScope } from "./gates-scope-base.ts";
 import type { RunnableStage } from "./gates-runner.ts";
 import { checkInputs, type ModelEntry, workingTree } from "./scope-inputs.ts";
-import {
-  auditTraceFile,
-  auditWithRetries,
-  rootExit,
-  tracedCommand,
-} from "./trace-reads.ts";
+import { auditTraceFile, tracedCommand } from "./trace-reads.ts";
 
 const RULE = "stage-inputs";
 const MODELS = "scripts/gates-scope.ts";
@@ -32,7 +26,8 @@ const SHOWN = 20;
 /**
  * Replaces each modelled stage of `stages` with one that asks `plan` whether
  * the change owes it: a stage the plan leaves out reports its skip and
- * passes, any other runs, under the read audit when `trace` is set.
+ * passes, any other runs, under the read audit when `trace` is set, with
+ * the environment the runner gives its commands.
  */
 export function scopeStages(
   stages: RunnableStage[],
@@ -52,8 +47,8 @@ export function scopeStages(
         if (skip) return 0;
         const run = () =>
           trace
-            ? runAudited(root, model, stage.command)
-            : runPlain(root, stage);
+            ? runAudited(root, model, stage.command, ctx?.env)
+            : runPlain(root, stage, ctx?.env);
         return ctx ? await ctx.withSlot(run) : await run();
       },
     };
@@ -81,9 +76,11 @@ function statusOf(name: string, result: ShellResult): number {
 async function runPlain(
   root: string,
   stage: Extract<RunnableStage, { command: string[] }>,
+  env?: Record<string, string | undefined>,
 ): Promise<number> {
   const result = await runShell([process.execPath, ...stage.command], {
     cwd: root,
+    env,
   });
   return statusOf(stage.name, result);
 }
@@ -93,23 +90,22 @@ async function runAudited(
   root: string,
   model: ModelEntry,
   args: string[],
+  env?: Record<string, string | undefined>,
 ): Promise<number> {
   const run = tracedCommand(model.check, process.execPath, args);
   try {
     const status = statusOf(
       model.check,
-      await runShell(run.command, { cwd: root }),
+      await runShell(run.command, { cwd: root, env }),
     );
     const tree = workingTree(root);
     const inputs = checkInputs(tree, [model]);
-    const exitNow = () => rootExit(readFileSync(run.trace, "utf8"));
-    let first: { exit: number | undefined } | undefined;
-    const violations = await auditWithRetries(
+    const violations = await auditTracedRun(
+      run,
+      root,
       () => auditTraceFile(run.trace, inputs, tree, root),
-      () => {
-        first ??= { exit: exitNow() };
-        return repeatTraced(run, root, first.exit, exitNow);
-      },
+      undefined,
+      env,
     );
     if (!violations.length) {
       console.log(`${RULE}: OK — ${model.check} read only its inputs`);

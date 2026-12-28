@@ -42,11 +42,15 @@ settles an absent external write only.
 - Every typed settlement proof the hub accepts is authentic: an applied or
   refused result reports a real handoff, a burn attestation reports a
   journal that never started a handoff, a runtime fence really bars any
-  later start, and a verified sender or destination exclusion holds.
-  Authoritative absence reports an external write that never committed at
-  the destination, and the hub refuses it once a recorded launch
-  contradicts that. The model reads those facts from the host's journal,
-  fence and exclusion state instead of from signatures.
+  later start, and a verified sender exclusion bars a later start or send.
+  A verified destination exclusion really fences the destination against
+  this invocation; on its own it shows neither that no commit landed nor
+  that no in-flight request can still commit. Authoritative invocation
+  outcome evidence establishes both of those facts for an external write,
+  which is why an absent settlement needs it alongside the exclusion, and
+  the hub refuses it once a recorded launch contradicts it. The model reads
+  those facts from the host's journal, fence and exclusion state instead of
+  from signatures.
 - Requests are authenticated, so a request names the host, incarnation,
   lease and reservation it was issued for.
 - Invocation identifiers are fresh: a caller never presents an invocation
@@ -261,11 +265,12 @@ inductive Event where
   /-- The hub verifies a sender exclusion: the invocation's sender can no
       longer start or send. -/
   | senderExclude (r inv : Nat)
-  /-- The hub verifies a destination exclusion: no request of the invocation
-      can still commit at the destination. -/
+  /-- The hub verifies a destination exclusion: a fence at the destination
+      against this invocation. Absence also needs authoritative outcome
+      evidence. -/
   | destinationExclude (r inv : Nat)
   /-- Authoritative invocation outcome evidence: the target invocation never
-      committed at the destination. -/
+      committed at the destination and no request of it can still commit. -/
   | confirmAuthoritativeAbsent (r inv : Nat)
   /-- Authoritative application evidence for an administrator's applied
       decision. -/
@@ -362,10 +367,12 @@ structure State where
   fenced : Nat → Bool
   /-- A verified sender exclusion bars the sender. -/
   senderExcluded : Nat → Bool
-  /-- A verified destination exclusion: nothing in flight can still commit. -/
+  /-- A verified destination exclusion fences the destination against the
+      invocation; absence also needs authoritative outcome evidence. -/
   destinationExcluded : Nat → Bool
   /-- Authoritative invocation outcome evidence: the invocation never
-      committed at the destination (OP-EFF-04 `confirmed-absent`). -/
+      committed at the destination and no request of it can still commit
+      (OP-EFF-04 `confirmed-absent`). -/
   authoritativeAbsent : Nat → Bool
   /-- Authoritative application evidence for an administrator's applied
       decision. -/
@@ -1281,6 +1288,31 @@ theorem no_handoff_after_host_crash (s : State) (h r : Nat) (hn : r < s.next)
       have keep := dead_keeps_handoffs t e r hd
       exact (ih _ keep.1).trans keep.2
   have := closed suffix (step s (.hostCrash h)).1 (by simp [step, stepWith, hn, hh])
+  simpa [step, stepWith] using this
+
+/-- A dead reservation with no launch continuation stays that way, and
+    its launch count is unchanged. -/
+theorem dead_keeps_launches (s : State) (e : Event) (r : Nat)
+    (hd : s.dead r = true) (hr : s.ready r = false) :
+    (step s e).1.dead r = true ∧ (step s e).1.ready r = false ∧
+      (step s e).1.launches r = s.launches r := by
+  cases e <;> simp only [step, stepWith, settle, reconcileWith, grantOk] <;>
+    (repeat' split) <;> grind [upd]
+
+/-- A crash ends the host's launch continuations for existing reservations,
+    even when the host already recorded a handoff. -/
+theorem no_launch_after_host_crash (s : State) (h r : Nat) (hn : r < s.next)
+    (hh : s.resHost r = h) (suffix : List Event) :
+    (runFrom (step s (.hostCrash h)).1 suffix).launches r = s.launches r := by
+  have closed (events : List Event) (t : State) (hd : t.dead r = true)
+      (hr : t.ready r = false) : (runFrom t events).launches r = t.launches r := by
+    induction events generalizing t with
+    | nil => rfl
+    | cons e rest ih =>
+      obtain ⟨dead, ready, launches⟩ := dead_keeps_launches t e r hd hr
+      exact (ih _ dead ready).trans launches
+  have := closed suffix (step s (.hostCrash h)).1
+    (by simp [step, stepWith, hn, hh]) (by simp [step, stepWith, hn, hh])
   simpa [step, stepWith] using this
 
 end JigFormal.HubAdmission.Model

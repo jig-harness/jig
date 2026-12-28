@@ -174,8 +174,9 @@ when all of these hold at the tick:
    check completed green: required as the base branch's protection and
    rulesets say, or as `ci.required_checks` lists where it is set, a
    listed check not yet posted keeping the card where it was.
-8. Its author is the repository's own (association `OWNER`, `MEMBER` or
-   `COLLABORATOR`), or a person approved it, or its author is
+8. Its author is associated with the repository (`OWNER`, `MEMBER` or
+   `COLLABORATOR`) and GitHub confirms the author has repository write access,
+   or a person approved it, or its author is
    [trusted automation](../GLOSSARY.md): a bot the default branch's
    `pull_requests.trusted_automation` lists, whose head is in the
    repository, whose commits are all the bot's own or a listed

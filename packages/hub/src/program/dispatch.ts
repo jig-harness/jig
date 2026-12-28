@@ -10,31 +10,66 @@ import {
   REGISTRY_REQUIRED,
   UNCONFIRMED,
 } from "../intake/index.ts";
-import type { StoredEnrollment } from "../storage/enrollment-records.ts";
-import type {
-  OfferedWork,
-  RecoveredHubStorage,
-  RepoHoldLabels,
+import { RequestRefusal } from "../server/refusal.ts";
+import {
+  type OfferedWork,
+  type RecoveredHubStorage,
+  type RepoHoldLabels,
+  trackerPartition,
 } from "../storage/index.ts";
+import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
+import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
-import { hostChoice, type NoHost, offerToHost } from "./host-choice.ts";
+import {
+  choosePickupHost,
+  type HostChoice,
+  hostChoice,
+  type NoHost,
+  NO_ALLOWED_RUNNER,
+  noTestPostgres,
+  offerToHost,
+} from "./host-choice.ts";
 import {
   type InTurn,
   type IssueSource,
+  isTrackerReadable,
+  isWorkReadable,
   issueWork,
   pickupTerms,
   repoName,
   repositorySubject,
   trackerBindingMatchesRepository,
   trackerIssueWork,
+  trackerOf,
+  trackerSources,
   trackerSubject,
 } from "./issue-offers.ts";
+import { readProviderPolicy, sameTestPostgres } from "./provider-policy.ts";
 import {
   bindHint,
   confirmHint,
   anotherHubHint,
   registryHint,
 } from "./source-binding-commands.ts";
+import {
+  boundTarget,
+  DISPATCH_HELD_REASON,
+  dispatchTarget,
+  ensureFresh,
+  labelLinear,
+  mapDispatchRefusal,
+  requireDispatchHost,
+  requireStartable,
+  resolveBase,
+  routedTarget,
+} from "../viewer/work-dispatch.ts";
+import {
+  type Obstacle,
+  forOperator,
+  obstacleOf,
+  offerObstacleAfterReading,
+  pullReaderOf,
+} from "../viewer/linked-pulls.ts";
 
 export interface DispatchOptions {
   readonly storage: RecoveredHubStorage;
@@ -52,6 +87,12 @@ export interface IssueName {
   readonly number: string;
 }
 
+/** A Linear issue by the key that Linear shows, such as `ENG-42`. */
+export interface LinearKey {
+  /** In upper case. */
+  readonly key: string;
+}
+
 /** The command line stops waiting after 30 s. */
 export const READ_MS = 20_000;
 const REOFFER_RETRY_MS = 60_000;
@@ -62,17 +103,25 @@ const REASONS = {
   "quarantine-active": "nothing new is offered during the recovery quarantine",
   "grant-unavailable":
     "the host has not connected with its current grant; start it, then try again",
-  "work-held": "the issue is held or stopped",
+  "work-held": DISPATCH_HELD_REASON,
+  "reviewer-silent":
+    "The repository’s reviewer is silent. Work resumes after it reports.",
   "already-offered": "the issue is already offered to a host",
   "already-claimed": "a host already works on the issue",
   "work-completed": "an attempt has completed this issue",
   "publication-unsettled": "an effect of a previous attempt is unsettled",
   "already-published":
     "a pull request of the Hub, or one that it took over, covers this issue",
+  "pull-open":
+    "an open pull request, or one not read since it changed, says it closes this issue",
   "attempts-exhausted": "the issue has no attempts remaining",
   "stale-evidence": "the issue keeps changing; try again",
-  "recovery-paused": "the repository's binding ended meanwhile",
+  "recovery-paused":
+    "the repository's binding ended meanwhile, or is being given back",
 } as const;
+
+const refusedFor = ({ code, reason }: Obstacle): RefusedCommand =>
+  reason === undefined ? refused(code) : new RefusedCommand(code, reason);
 
 function refused(code: string): RefusedCommand {
   return Object.hasOwn(REASONS, code)
@@ -103,17 +152,13 @@ export const NO_HOST: Record<NoHost, string> = {
   "outside-scope": "the grant of no enrolled host names this repository",
   "grant-unavailable": REASONS["grant-unavailable"],
   "hosts-outdated": "every host that serves this repository needs an update",
-  "hosts-busy": "every host that serves this repository has no free slot",
+  "hosts-busy": "no host can take a pickup now",
+  "provider-not-allowed": NO_ALLOWED_RUNNER,
+  "test-postgres-unavailable":
+    "No eligible host provides the PostgreSQL major required by this pickup.",
 };
 
-/** The host an offer goes to, or why none may take it now. */
-function chosenHost(
-  storage: RecoveredHubStorage,
-  repo: string,
-  nowMs: number,
-  workId: string,
-): StoredEnrollment {
-  const chosen = hostChoice(storage, nowMs).pick(repo, undefined, workId);
+function requireHost(chosen: HostChoice) {
   if (chosen.host) return chosen.host;
   throw new RefusedCommand(
     chosen.why,
@@ -184,7 +229,11 @@ function startable(
       "the repository's .config/jig.yaml hold labels are invalid",
     );
   const held = matchedHoldLabel(item.labels, holdLabels);
-  if (held) throw new RefusedCommand("held", `the issue has the label ${held}`);
+  if (held)
+    throw new RefusedCommand(
+      "held",
+      `The issue has the label ${held}. Remove that label in the tracker, then dispatch again.`,
+    );
   return { title: item.title, watermark };
 }
 
@@ -222,6 +271,16 @@ async function resolveHoldLabels(
   return storage.repoHoldLabels(repositoryId);
 }
 
+const unknownKeyReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "no Linear team or Jira project that maps to a repository of this Hub has an issue with this key"
+    : "no Linear team that maps to a repository of this Hub has an issue with this key";
+
+const severalIssuesReason = (source: IssueSource | undefined) =>
+  source?.jira !== undefined
+    ? "the Hub has read several issues with this key; dispatch one from Work"
+    : "the Hub has read several Linear issues with this key; dispatch one from Work";
+
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
 
@@ -230,16 +289,24 @@ export function createDispatch(options: DispatchOptions) {
     const issue = issueWork(source.forgeId, repository.repositoryId, number);
     const { partition, target } = issue.source;
     const { workId } = issue.work;
+    const signal = AbortSignal.timeout(READ_MS);
+    const reader = forOperator(pullReaderOf(source));
     /** Reading the issue again would end an offer or an attempt that rests on
      * it, so each read comes right after this check. */
-    function checkFree() {
-      const free = storage.offerObstacle(issue.work);
-      if (!free.ok) throw refused(free.code);
+    async function checkFree() {
+      const obstacle = await offerObstacleAfterReading(
+        storage,
+        reader,
+        issue.work,
+        signal,
+      );
+      if (obstacle) throw refusedFor(obstacle);
     }
 
-    checkFree();
-    const host = chosenHost(storage, repo, clock.wallMs(), workId);
-    const signal = AbortSignal.timeout(READ_MS);
+    await checkFree();
+    requireHost(
+      hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId),
+    );
     const base = await source.reader.base(repository, signal);
     const holdLabels = await resolveHoldLabels(
       storage,
@@ -250,7 +317,7 @@ export function createDispatch(options: DispatchOptions) {
     );
 
     for (let tries = 1; ; tries += 1) {
-      checkFree();
+      await checkFree();
       checkRead(
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
@@ -272,7 +339,19 @@ export function createDispatch(options: DispatchOptions) {
           reason,
         );
       }
-      const { baseBranch, baseSha } = base.value;
+      const { baseBranch, baseSha, allowedProviders, testPostgres } =
+        base.value;
+      const host = requireHost(
+        await choosePickupHost(
+          storage,
+          repo,
+          issue,
+          watermark,
+          clock.wallMs(),
+          allowedProviders,
+          testPostgres,
+        ),
+      );
       const offerId = random(16).toString("hex");
       const offered = await storage.offerWork(
         pickupTerms(issue, host, {
@@ -282,6 +361,8 @@ export function createDispatch(options: DispatchOptions) {
           number,
           baseBranch,
           baseSha,
+          allowedProviders,
+          testPostgres,
         }),
       );
       if (offered.ok)
@@ -294,11 +375,134 @@ export function createDispatch(options: DispatchOptions) {
           baseSha,
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
-        throw refused(offered.code);
+        throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
     }
   }
 
-  return (issue: IssueName) => inTurn(() => offer(issue));
+  /** A Linear issue goes through the checks that Work makes. */
+  async function offerLinear(key: string) {
+    const signal = AbortSignal.timeout(READ_MS);
+    await checkAuthority(storage, signal);
+    const source = options.source;
+    const targets = trackerSources(source ?? {}).flatMap(({ organizationId }) =>
+      storage
+        .issuesKeyed(trackerPartition(organizationId), key)
+        .flatMap(({ namespace, itemId }) => {
+          const workId = `issue:${organizationId}:${namespace}:${itemId}`;
+          const target = source && dispatchTarget(workId, source, storage);
+          return target ? [target] : [];
+        }),
+    );
+    const [known, other] = targets;
+    if (!source || !known)
+      throw new RefusedCommand("not-found", unknownKeyReason(source));
+    if (other)
+      throw new RefusedCommand("several-issues", severalIssuesReason(source));
+    if (storage.quarantine().active)
+      throw new RequestRefusal("quarantine-active");
+    const reader = forOperator(pullReaderOf(source));
+    const target = await routedTarget(
+      storage,
+      source,
+      known,
+      reader,
+      signal,
+      // The operator may see every repository.
+      () => undefined,
+    );
+    const { repository, number, issue, label } = target;
+    const repo = repoName(repository);
+    await boundTarget(source, target, signal);
+    const obstacle = await offerObstacleAfterReading(
+      storage,
+      reader,
+      issue.work,
+      signal,
+    );
+    if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
+    requireDispatchHost(
+      hostChoice(storage, clock.wallMs()).pick(
+        repo,
+        undefined,
+        issue.work.workId,
+      ),
+    );
+    await ensureFresh(storage, source, issue.source, signal);
+    const { partition, target: item } = issue.source;
+    if (storage.sourceItem(partition, item)?.issueKey !== key)
+      throw mapDispatchRefusal("not-found");
+    const { watermark } = storage.captureSourceTarget(issue.source);
+    if (watermark < 1) throw mapDispatchRefusal("not-found");
+    await requireStartable(target, signal);
+    const base = await resolveBase(
+      storage,
+      source,
+      repository,
+      signal,
+      clock.wallMs(),
+      { issue, watermark },
+    );
+    if (base.holdLabels !== undefined)
+      await storage.recordRepoHoldLabels(
+        repository.repositoryId,
+        base.holdLabels,
+        base.holdLabelsObservedAtMs ?? clock.wallMs(),
+      );
+    const { baseBranch, baseSha, allowedProviders, testPostgres } = base;
+    const host = requireDispatchHost(
+      await choosePickupHost(
+        storage,
+        repo,
+        issue,
+        watermark,
+        clock.wallMs(),
+        allowedProviders,
+        testPostgres,
+      ),
+    );
+    const offerId = random(16).toString("hex");
+    const terms = {
+      ...pickupTerms(issue, host, {
+        offerId,
+        watermark,
+        repo,
+        number,
+        baseBranch,
+        baseSha,
+        allowedProviders,
+        testPostgres,
+      }),
+      checkTrackerQueue: true as const,
+      ...(label ? { addedLabel: label } : {}),
+    };
+    if (!isWorkReadable(source, issue.work.workId))
+      throw mapDispatchRefusal("dependency-unavailable");
+    const offered = await storage.offerWork(terms, signal);
+    if (!offered.ok) {
+      const { code, reason } = obstacleOf(
+        offered.code,
+        storage,
+        reader,
+        issue.work.workId,
+      );
+      throw mapDispatchRefusal(code, reason);
+    }
+    return {
+      workId: issue.work.workId,
+      offerId,
+      hostId: host.hostId,
+      title: storage.sourceItem(issue.source.partition, issue.source.target)
+        ?.title,
+      baseBranch,
+      baseSha,
+      linearPickupLabel: await labelLinear(target, true, signal),
+    };
+  }
+
+  return (issue: IssueName | LinearKey) =>
+    "key" in issue
+      ? inTurn(() => offerLinear(issue.key))
+      : inTurn(() => offer(issue));
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;
@@ -318,21 +522,55 @@ export async function reofferDispatches(
     );
     if (
       !repository ||
-      !hostChoice(storage, clock.wallMs()).pick(repo, undefined, workId).host
+      !hostChoice(storage, clock.wallMs()).pick(
+        repo,
+        undefined,
+        workId,
+        false,
+        "pickup",
+      ).host
     )
       return;
-    if (!(await stillBound(source, repository, workId))) return;
+    if (!(await stillBound(storage, source, repository, workId))) return;
+    const policy = await readProviderPolicy(source, repository, signal);
+    if (policy.reason)
+      return keepWorkProviderRefusal(storage, workId, policy.reason);
+    const { providers: allowedProviders, testPostgres } = policy;
+    if (!sameTestPostgres(testPostgres, target.testPostgres))
+      return renewDispatch(
+        options,
+        source,
+        repository,
+        repo,
+        workId,
+        target.itemId,
+        signal,
+      );
     let stale = false;
-    await offerToHost(options, { repo, workId }, async (host, lifetimeMs) => {
-      const result = await storage.reofferDispatch({
-        ...host,
-        previous,
-        offerId: random(16).toString("hex"),
-        lifetimeMs,
-      });
-      stale = !result.ok && result.code === "stale-evidence";
-      return result;
-    });
+    const result = await offerToHost(
+      options,
+      { repo, workId, allowedProviders, testPostgres },
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
+        const result = await storage.reofferDispatch({
+          ...host,
+          previous,
+          allowedProviders: allowedProviders ?? null,
+          offerId: random(16).toString("hex"),
+          lifetimeMs,
+        });
+        stale = !result.ok && result.code === "stale-evidence";
+        return result;
+      },
+    );
+    if (result === "provider-not-allowed")
+      return keepWorkProviderRefusal(storage, workId, NO_ALLOWED_RUNNER);
+    if (result === "test-postgres-unavailable" && testPostgres)
+      return keepWorkProviderRefusal(
+        storage,
+        workId,
+        noTestPostgres(testPostgres.major),
+      );
     if (stale)
       await renewDispatch(
         options,
@@ -363,8 +601,7 @@ function readDispatchIssue(
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId)
     return issueWork(tracker, repository.repositoryId, number);
-  if (!tracker || !namespace || tracker !== source.linear?.organizationId)
-    return undefined;
+  if (!tracker || !namespace || !trackerOf(source, tracker)) return undefined;
   return trackerIssueWork(tracker, namespace, number, {
     sourceInstanceId: source.forgeId,
     repositoryId: repository.repositoryId,
@@ -408,31 +645,46 @@ async function renewDispatch(
     if (
       linear &&
       (!team ||
-        (await source.linear?.startOf?.(team, number, bounded)) !== "ready")
+        (await trackerOf(source, tracker)?.startOf?.(team, number, bounded)) !==
+          "ready")
     )
       return;
     if (!base.ok) return;
-    const { baseBranch, baseSha } = base.value;
-    await offerToHost(options, { repo, workId }, (host, lifetimeMs) =>
-      storage.offerWork({
-        ...pickupTerms(issue, host, {
-          offerId: random(16).toString("hex"),
-          watermark,
-          repo,
-          number,
-          baseBranch,
-          baseSha,
-        }),
-        lifetimeMs,
-        ...(linear ? { checkTrackerQueue: true } : {}),
-      }),
+    const { baseBranch, baseSha, allowedProviders, testPostgres } = base.value;
+    const result = await offerToHost(
+      options,
+      { repo, workId, allowedProviders, testPostgres },
+      async (host, lifetimeMs) => {
+        if (!isWorkReadable(source, workId)) return { ok: false };
+        return await storage.offerWork({
+          ...pickupTerms(issue, host, {
+            offerId: random(16).toString("hex"),
+            watermark,
+            repo,
+            number,
+            baseBranch,
+            baseSha,
+            allowedProviders,
+            testPostgres,
+          }),
+          lifetimeMs,
+          ...(linear ? { checkTrackerQueue: true } : {}),
+        });
+      },
     );
+    if (result === "test-postgres-unavailable" && testPostgres)
+      await keepWorkProviderRefusal(
+        storage,
+        workId,
+        noTestPostgres(testPostgres.major),
+      );
   } catch (error) {
     if (!(error instanceof RefusedCommand)) throw error;
   }
 }
 
 async function stillBound(
+  storage: Pick<RecoveredHubStorage, "sourceItem">,
   source: IssueSource,
   repository: GithubRepository,
   workId: string,
@@ -444,19 +696,18 @@ async function stillBound(
   if (repo.kind !== "served") return false;
   const [, tracker, namespace] = workId.split(":");
   if (tracker === source.forgeId) return namespace === repository.repositoryId;
-  const linear = source.linear;
+  const known = trackerOf(source, tracker);
+  if (!known || !namespace || !isTrackerReadable(known)) return false;
+  const target = dispatchTarget(workId, source, storage);
+  // The labels may name another repository since the issue was dispatched.
   if (
-    !linear ||
-    tracker !== linear.organizationId ||
-    !namespace ||
-    !linear.teams.some(
-      ({ teamId, repository: target }) =>
-        teamId === namespace && target.repositoryId === repository.repositoryId,
-    )
+    !target ||
+    target.refusal ||
+    target.repository.repositoryId !== repository.repositoryId
   )
     return false;
   const bound = await source.scope.check(
-    trackerSubject(tracker, namespace),
+    trackerSubject(known.organizationId, namespace),
     true,
   );
   return (

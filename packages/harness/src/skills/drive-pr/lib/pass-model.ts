@@ -7,28 +7,28 @@
  *
  *   1. `--pass-model` on `drive.ts`, for one run: it replaces the pass
  *      command's own `--model`, or is added after `claude`;
- *   2. the pass command's own `--model`, kept as written (the arm command
- *      `arm-drive.ts` builds carries the configured model there, and the
- *      driver log then names the setting it came from); an own `--model`
+ *   2. the pass command's own `--model`, kept as written. Where it names
+ *      the same model as the configuration's, the command runs on the
+ *      resolved model id and the log names the setting; an own `--model`
  *      that names no model (empty, or not one word) is reported as none;
- *   3. `drive.pass_model`, else `sonnet`, added after `claude`.
+ *   3. `drive.pass_model`, else the stage's standard cell, else `sonnet`,
+ *      added after `claude`.
  *
- * A CI-repair pass follows the same decision, except that a pass running on
- * a provider account whose harness cannot name a model on that provider
- * keeps a model the command named as written (`ciRepairPassModel`): the
- * dispatcher pinned the account's model there, and a consumer's
- * `routing.subagents.ci_repair` alias is subscription-oriented. A harness
- * that names a model on a provider still validates the role's model against
- * the account's provider and may replace the pin. The kept model is the one
- * the command as given to `drive.ts` named, not the configured default the
- * driver adds to a command that named none, and the trusted routing table is
- * validated either way.
+ * A compatible subscription Claude Code client takes the catalog model id
+ * for Jig's own defaults (`claude-sonnet-5-5` for `sonnet`), so a client
+ * update cannot move a route to a model nobody measured; an alias-only
+ * launcher keeps the family alias. A pinned model id passes as written,
+ * and a provider account's pin or custom endpoint keeps its spelling. Two
+ * model names are compared as models by `sameModel`, so an alias and the
+ * catalog id it names count as one selection and different releases stay
+ * different (`claude-opus-5-5` and `claude-opus-5-6`).
  *
- * A value is a model id, a Claude Code alias (`sonnet` follows the latest
- * Sonnet) or a complexity tier (`simple`, `standard`, `complex`; the legacy
- * `execution` and `strategic` read as `standard` and `complex`), which
- * resolves through the same tier-to-model table as the implementer's route
- * (`routing.models.claude-code`).
+ * CI repair can use a configured role. A provider pin is kept as written
+ * for harnesses whose model names carry no provider. On a declared
+ * context window, matching the role's model permits reusing the command,
+ * including its exact model argument. A provider-qualified harness also
+ * validates the role against the account. The trusted routing table is
+ * validated even when the pass command's model takes precedence.
  *
  * When it is Codex's (`codex`, the other documented pass command,
  * `pass-command.ts`), the model is the pass command's own (`-m`, `--model`),
@@ -57,7 +57,15 @@
 import { basename } from "node:path";
 import { formatDisplayValue } from "../../../../../../plugin/shared/config-layers.ts";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
-import { runtimeModel } from "../../../../../../plugin/shared/model-families.ts";
+import {
+  familyOf,
+  runtimeModel,
+  sameModel,
+} from "../../../../../../plugin/shared/model-families.ts";
+import {
+  claudeModelIds,
+  claudeProviderRouted,
+} from "../../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { canonicalStage } from "../../../../../../plugin/shared/stage-aliases.ts";
 import {
   RoutingError,
@@ -128,9 +136,18 @@ export interface PassModel {
 export class PassModelUsageError extends Error {}
 
 /**
+ * Codex's CLI takes the catalog ID, and a compatible Claude Code CLI takes
+ * the catalog ID for Jig's own defaults; an alias-only launcher keeps the
+ * spelling it has.
+ */
+function modelForPass(runtime: string, value: string, modelIds = true): string {
+  return runtimeModel(runtime, value, modelIds);
+}
+
+/**
  * The model `value` names: a complexity tier resolved through the selected
  * runtime's `routing.models` row, anything else as written, each given as
- * the model the runtime takes for it (Codex's model id for a family alias).
+ * the spelling the runtime takes for it.
  * `where` names the value's origin in the source and in errors.
  */
 export function resolveModelValue(
@@ -139,6 +156,7 @@ export function resolveModelValue(
   overlay: () => Record<string, unknown> = readOptionalOverlay,
   runtime = PASS_RUNTIME,
   stage?: Stage,
+  modelIds = true,
 ): PassModel {
   if (!PASS_MODEL_PATTERN.test(value))
     throw new PassModelUsageError(
@@ -146,7 +164,7 @@ export function resolveModelValue(
     );
   const tier = tierNamed(value);
   if (tier === undefined) {
-    const model = runtimeModel(runtime, value);
+    const model = modelForPass(runtime, value, modelIds);
     return {
       model,
       source: model === value ? where : `${where}: the model ${value} names`,
@@ -159,22 +177,23 @@ export function resolveModelValue(
     );
   const named =
     value === tier ? `the ${tier} tier` : `the ${tier} tier (${value})`;
-  const model = runtimeModel(runtime, cell.model);
+  const model = modelForPass(runtime, cell.model, modelIds);
   return {
     model,
-    source: `${where}: ${named}, ${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${where}: ${named}, ${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
 /**
  * The model the configuration asks for: `drive.pass_model`, a tier resolved
  * at `stage`; else, at a stage whose row of `routing.stages` sets the
- * standard tier's model, that model; else `sonnet`.
+ * standard tier's model, that model; else the `sonnet` alias.
  */
 export function configuredPassModel(
   stage?: Stage,
   overlay: () => Record<string, unknown> = readOptionalOverlay,
   setting: () => string | undefined = passModelSetting,
+  modelIds = true,
 ): PassModel {
   const value = setting();
   if (value !== undefined)
@@ -184,17 +203,18 @@ export function configuredPassModel(
       overlay,
       PASS_RUNTIME,
       stage,
+      modelIds,
     );
   const own = stageCell(overlay, PASS_RUNTIME, stage);
   if (own !== undefined) {
-    const model = runtimeModel(PASS_RUNTIME, own.model);
+    const model = modelForPass(PASS_RUNTIME, own.model, modelIds);
     return {
       model,
-      source: `${own.field}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
+      source: `${own.source}; drive.pass_model is not set${model === own.model ? "" : ` (${own.model})`}`,
     };
   }
   return {
-    model: DEFAULT_PASS_MODEL,
+    model: modelForPass(PASS_RUNTIME, DEFAULT_PASS_MODEL, modelIds),
     source: "the default; drive.pass_model is not set",
   };
 }
@@ -273,10 +293,10 @@ export function configuredCodexModel(
       model: null,
       source: `Codex's own configuration; routing.models.${CODEX_RUNTIME} names no ${CODEX_TIER} model`,
     };
-  const model = runtimeModel(CODEX_RUNTIME, cell.model);
+  const model = modelForPass(CODEX_RUNTIME, cell.model);
   return {
     model,
-    source: `${cell.field}${model === cell.model ? "" : ` (${cell.model})`}`,
+    source: `${cell.source}${model === cell.model ? "" : ` (${cell.model})`}`,
   };
 }
 
@@ -354,12 +374,88 @@ export function passCommandNamesModel(argv: readonly string[]): boolean {
 }
 
 /**
- * Apply an explicit CI-repair role to a registered pass command, keeping the
- * provider account's pinned `--model` (see the module header).
- * `commandNamesModel` says whether the pass command as given to `drive.ts`
- * named one: only a dispatcher's pin counts, not the model the driver's own
- * default adds to a command that named none. A declared context window can
- * keep that pin only when the dispatcher also declared the matching model.
+ * Whether the environment declares a context window for `harness`'s model.
+ * `CLAUDE_CODE_MAX_CONTEXT_TOKENS` is Claude Code's own setting: a pass of
+ * another harness can inherit it from the session that started the drive, and
+ * it says nothing of that pass's model.
+ */
+function declaresContextWindow(harness: AgentHarness | null): boolean {
+  return (
+    harness?.runtime === PASS_RUNTIME &&
+    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined
+  );
+}
+
+/**
+ * Enforce a declared context window on a Claude Code pass. When a provider
+ * account or `JIG_PROVIDER_MODEL` is active, the pass model must match
+ * `JIG_PROVIDER_MODEL` as written (provider aliases have the provider's
+ * meaning). Otherwise, `--pass-model` cannot replace the pass command's own
+ * model with a different one while a context window is declared.
+ */
+function assertContextWindow(
+  harness: AgentHarness | null,
+  model: string | null | undefined,
+  provider: string | undefined,
+  override?: { flag: string | undefined; own: string | undefined },
+): void {
+  if (!declaresContextWindow(harness)) return;
+  const declared = process.env[PROVIDER_MODEL_VARIABLE];
+  if (provider !== undefined || declared !== undefined) {
+    if (declared !== model)
+      throw new RoutingError(
+        `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
+      );
+    return;
+  }
+  if (override?.flag !== undefined && !sameNamedModel(override.own, model))
+    throw new RoutingError(
+      "--pass-model cannot replace the model of a pass with a declared context window",
+    );
+}
+
+/** Whether both name a Claude Code model, and the same one. */
+function sameNamedModel(
+  own: string | undefined,
+  model: string | null | undefined,
+): boolean {
+  return (
+    own !== undefined &&
+    typeof model === "string" &&
+    sameModel(PASS_RUNTIME, own, model)
+  );
+}
+
+/** Keep a command model pinned when a provider route is possible. */
+function keepProviderPin(
+  harness: AgentHarness,
+  model: string | undefined,
+  provider: string | undefined,
+  argv: readonly string[],
+): boolean {
+  const possibleClaudeProvider =
+    harness.runtime === PASS_RUNTIME &&
+    claudeProviderRouted(process.env, process.cwd(), argv);
+  if (
+    model === undefined ||
+    !PASS_MODEL_PATTERN.test(model) ||
+    harness.parseProviderModel !== undefined ||
+    (provider === undefined && !possibleClaudeProvider)
+  )
+    return false;
+
+  console.error(
+    `  CI repair pass model: ${model} (the pass command's own model, kept for the account's route).`,
+  );
+  return true;
+}
+
+/**
+ * Apply an explicit CI-repair role to a registered pass command.
+ * `commandNamesModel` identifies a model in the original command before
+ * the driver fills in a default. A profiled account with a declared
+ * context window requires the command model to match the profile's model,
+ * including when `--pass-model` (`passModelOverride`) keeps the pass model.
  */
 export function ciRepairPassModel(
   argv: string[],
@@ -367,10 +463,14 @@ export function ciRepairPassModel(
   stage?: Stage,
   provider = pinnedProvider(),
   commandNamesModel = true,
+  modelIds = provider === undefined,
+  passModelOverride = false,
 ): string[] {
   const harness = harnessOfProgram(argv[0]);
   if (harness === null) return argv;
   const own = modelOption(argv);
+  assertContextWindow(harness, own?.value, provider);
+  if (passModelOverride) return argv;
   // Read the trusted routing table before any early return, so a malformed
   // `routing.subagents` entry is still refused while the pin stands
   // (`subagentModelCell` validates the whole table). The cell itself is only
@@ -381,35 +481,13 @@ export function ciRepairPassModel(
     "ci_repair",
     stage,
   );
-  // A provider account pins its launch's model on the pass command (the
-  // dispatcher's `driveCommand()` passes it to `withHarnessModel`), and a
-  // harness that cannot name a model on a provider has no way to check a
-  // consumer's routing alias against that account: the pin stands, rather
-  // than being replaced by the repository's subscription-oriented `ci_repair`
-  // alias or refused for a declared context window. A provider-aware harness
-  // still validates the role's model against the account below.
-  if (
-    commandNamesModel &&
-    own !== null &&
-    PASS_MODEL_PATTERN.test(own.value) &&
-    provider !== undefined &&
-    harness.parseProviderModel === undefined
-  ) {
-    const declared = process.env[PROVIDER_MODEL_VARIABLE];
-    if (
-      process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-      declared !== own.value
-    )
-      throw new RoutingError(
-        `the pass command's model cannot be kept with a declared context window unless ${PROVIDER_MODEL_VARIABLE} names the same model`,
-      );
-    console.error(
-      `  CI repair pass model: ${own.value} (the pass command's own model, kept on a provider account).`,
-    );
+  // The dispatcher pins the account's model in argv. A custom Claude
+  // endpoint or provider can also be selected outside a profiled account, in
+  // the environment or in the account's or checkout's settings.
+  if (commandNamesModel && keepProviderPin(harness, own?.value, provider, argv))
     return argv;
-  }
   if (cell === undefined) return argv;
-  const model = runtimeModel(harness.runtime, cell.model);
+  const model = modelForPass(harness.runtime, cell.model, modelIds);
   if (harness.parseProviderModel !== undefined) {
     const qualified = harness.parseProviderModel(model);
     if (qualified === null)
@@ -422,14 +500,17 @@ export function ciRepairPassModel(
       );
   }
   const pinned = own?.value;
-  if (
-    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== undefined &&
-    pinned !== model
-  )
-    throw new RoutingError(
-      `${cell.field} cannot replace the model of a pass with a declared context window`,
+  if (declaresContextWindow(harness)) {
+    if (pinned === undefined || !sameModel(harness.runtime, pinned, model))
+      throw new RoutingError(
+        `${cell.field} cannot replace the model of a pass with a declared context window`,
+      );
+    console.error(
+      `  CI repair pass model: ${pinned} (kept with the declared context window).`,
     );
-  console.error(`  CI repair pass model: ${model} (${cell.field}).`);
+    return argv;
+  }
+  console.error(`  CI repair pass model: ${model} (${cell.source}).`);
   return withHarnessModel(argv, model);
 }
 
@@ -482,6 +563,7 @@ function ownModel(
   argv: readonly string[],
   value: string,
   configured: () => PassModel,
+  modelIds = true,
 ): EffectivePass {
   if (!PASS_MODEL_PATTERN.test(value))
     return {
@@ -490,13 +572,29 @@ function ownModel(
       source: `the pass command's own --model ${formatDisplayValue(value)}, which names no model`,
     };
   const config = configuredOrNull(configured);
+  if (
+    config !== null &&
+    (value === config.model ||
+      (modelIds && sameModel(PASS_RUNTIME, value, config.model)))
+  ) {
+    const resolved = modelForPass(PASS_RUNTIME, config.model, modelIds);
+    // An explicit model id stays as written: an alias in its place lets the
+    // launcher or provider pick another release.
+    const model =
+      familyOf(PASS_RUNTIME, resolved) !== undefined &&
+      familyOf(PASS_RUNTIME, value) === undefined
+        ? value
+        : resolved;
+    return {
+      argv: model === value ? [...argv] : withModel(argv, model),
+      model,
+      source: `${config.source}, as the pass command's --model`,
+    };
+  }
   return {
     argv: [...argv],
     model: value,
-    source:
-      config?.model === value
-        ? `${config.source}, as the pass command's --model`
-        : "the pass command's own --model",
+    source: "the pass command's own --model",
   };
 }
 
@@ -526,7 +624,9 @@ function codexPass(
       argv: [...argv],
       model: own.value,
       source:
-        config?.model === own.value
+        config !== null &&
+        config.model !== null &&
+        sameModel(CODEX_RUNTIME, own.value, config.model)
           ? `${config.source}, as the pass command's -m`
           : "the pass command's own model",
     };
@@ -545,6 +645,7 @@ interface ProviderPassContext {
   stage?: Stage | undefined;
   provider?: string | undefined;
   overlay?: () => Record<string, unknown>;
+  modelIds?: boolean | undefined;
 }
 
 /** The account's pinned provider when this drive was launched under one. */
@@ -569,7 +670,7 @@ function configuredProviderModel(
         `${cell.field} must name a provider-qualified model for ${runtime}`,
       );
     if (context.provider === undefined || model.provider === context.provider)
-      return { model: cell.model, source: cell.field };
+      return { model: cell.model, source: cell.source };
   }
   return null;
 }
@@ -627,6 +728,58 @@ function registeredPass(
   };
 }
 
+/** A Claude Code pass on the `--pass-model` choice, naming the own `--model` it replaces. */
+function flaggedPass(
+  argv: readonly string[],
+  own: string | undefined,
+  chosen: PassModel,
+): EffectivePass {
+  const replaces =
+    own !== undefined && !sameModel(PASS_RUNTIME, own, chosen.model);
+  return {
+    argv: withModel(argv, chosen.model),
+    model: chosen.model,
+    source: replaces
+      ? `${chosen.source}, replacing the pass command's --model ${formatDisplayValue(own)}`
+      : chosen.source,
+  };
+}
+
+/** The model readers `effectivePass` uses where its caller gives none. */
+function passReaders(
+  context: ProviderPassContext | undefined,
+  configured: (() => PassModel) | undefined,
+  resolve:
+    | ((value: string, where: string, runtime?: string) => PassModel)
+    | undefined,
+) {
+  const modelIds = context?.modelIds ?? true;
+  const overlay = context?.overlay ?? readOptionalOverlay;
+  return {
+    modelIds,
+    choose:
+      configured ??
+      (() =>
+        configuredPassModel(
+          context?.stage,
+          overlay,
+          passModelSetting,
+          modelIds,
+        )),
+    chooseValue:
+      resolve ??
+      ((value: string, where: string, runtime = PASS_RUNTIME) =>
+        resolveModelValue(
+          value,
+          where,
+          overlay,
+          runtime,
+          context?.stage,
+          modelIds,
+        )),
+  };
+}
+
 /**
  * The pass command with its model decided (see the module header), from the
  * command as given, the `--pass-model` flag and the configured model.
@@ -634,15 +787,17 @@ function registeredPass(
 export function effectivePass(
   argv: readonly string[],
   flag: string | undefined,
-  configured: () => PassModel = configuredPassModel,
-  codex: () => CodexPassModel = configuredCodexModel,
-  resolve: (value: string, where: string, runtime?: string) => PassModel = (
-    value,
-    where,
-    runtime = PASS_RUNTIME,
-  ) => resolveModelValue(value, where, readOptionalOverlay, runtime),
+  configured?: () => PassModel,
+  codex?: () => CodexPassModel,
+  resolve?: (value: string, where: string, runtime?: string) => PassModel,
   context?: ProviderPassContext,
 ): EffectivePass {
+  const { modelIds, choose, chooseValue } = passReaders(
+    context,
+    configured,
+    resolve,
+  );
+  const chooseCodex = codex ?? configuredCodexModel;
   const first = argv[0];
   if (first === undefined)
     return { argv: [], model: null, source: "no pass command given" };
@@ -652,32 +807,22 @@ export function effectivePass(
       `--pass-model applies to a Claude Code pass command or a Codex pass command; '${basename(first)}' chooses its own model`,
     );
   if (vendor === "codex") {
-    if (flag === undefined) return codexPass(argv, codex);
-    const chosen = resolve(flag, "--pass-model", CODEX_RUNTIME);
+    if (flag === undefined) return codexPass(argv, chooseCodex);
+    const chosen = chooseValue(flag, "--pass-model", CODEX_RUNTIME);
     return { argv: withCodexModel(argv, chosen.model), ...chosen };
   }
   if (vendor !== "claude")
     return registeredPass(
       argv,
       flag,
-      resolve,
+      chooseValue,
       context ?? { provider: pinnedProvider() },
     );
   const own = modelOption(argv);
-  if (flag !== undefined) {
-    const chosen = resolve(flag, "--pass-model");
-    const replaced = own === null || own.value === chosen.model ? null : own;
-    return {
-      argv: withModel(argv, chosen.model),
-      model: chosen.model,
-      source:
-        replaced === null
-          ? chosen.source
-          : `${chosen.source}, replacing the pass command's --model ${formatDisplayValue(replaced.value)}`,
-    };
-  }
-  if (own !== null) return ownModel(argv, own.value, configured);
-  const chosen = configured();
+  if (flag !== undefined)
+    return flaggedPass(argv, own?.value, chooseValue(flag, "--pass-model"));
+  if (own !== null) return ownModel(argv, own.value, choose, modelIds);
+  const chosen = choose();
   return {
     argv: withModel(argv, chosen.model),
     model: chosen.model,
@@ -696,14 +841,22 @@ export function effectivePassAt(
   stage: Stage | undefined,
   provider = pinnedProvider(),
   overlay = readOptionalOverlay,
+  modelIds = provider === undefined
+    ? claudeModelIds(argv[0], process.env, process.cwd(), argv)
+    : false,
 ): EffectivePass {
-  return effectivePass(
+  const pass = effectivePass(
     argv,
     flag,
-    () => configuredPassModel(stage, overlay),
+    () => configuredPassModel(stage, overlay, passModelSetting, modelIds),
     () => configuredCodexModel(overlay, stage),
     (value, where, runtime = PASS_RUNTIME) =>
-      resolveModelValue(value, where, overlay, runtime, stage),
-    { stage, provider, overlay },
+      resolveModelValue(value, where, overlay, runtime, stage, modelIds),
+    { stage, provider, overlay, modelIds },
   );
+  assertContextWindow(harnessOfProgram(argv[0]), pass.model, provider, {
+    flag,
+    own: modelOption(argv)?.value,
+  });
+  return pass;
 }

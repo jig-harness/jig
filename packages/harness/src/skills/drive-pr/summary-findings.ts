@@ -4,8 +4,7 @@ import {
   printCliOut,
   runMain,
 } from "../../../../../plugin/shared/drive/cli.ts";
-import { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
-export { MARKER_SAFE_FINGERPRINT } from "./lib/summary-answer.ts";
+export { MARKER_SAFE_FINGERPRINT } from "../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { definedFields } from "../../../../../plugin/shared/defined-fields.ts";
 import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
@@ -83,7 +82,7 @@ import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
  */
 
 import { categoryOf } from "./lib/finding-category.ts";
-import { fingerprintOf } from "./lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { cachedRepoView } from "./lib/gh-conditional.ts";
 import {
   DEFAULT_REVIEWED_SHA_MARKER,
@@ -105,7 +104,7 @@ import {
   decodeBacklog,
   parseBodyFindings,
   partitionBacklog,
-} from "./lib/backlog.ts";
+} from "../../../../../plugin/shared/review-summary/backlog.ts";
 import {
   backlogEvidence,
   carriedForwardFingerprints,
@@ -124,10 +123,9 @@ import {
   reviewerStickyBody,
   reviewedShaIn,
 } from "./lib/status/reviewer-sticky.ts";
-import {
-  parseDeclaredUnanchored,
-  selectReviewerSticky,
-} from "./lib/status/summary-sticky.ts";
+import { printAddressProbe } from "./lib/summary-probe.ts";
+import { selectReviewerSticky } from "./lib/status/summary-sticky.ts";
+import { parseDeclaredUnanchored } from "../../../../../plugin/shared/review-summary/unanchored.ts";
 
 export { parseDeclaredUnanchored };
 import {
@@ -145,15 +143,14 @@ import {
   collectAddressed,
   collectAddressedOutcomes,
   findExactMarkers,
-  outcomeOf,
 } from "./lib/summary-addressed.ts";
+import { outcomeOf } from "../../../../../plugin/shared/review-summary/answer-markers.ts";
 
+export { collectAddressed, findExactMarkers };
 export {
-  collectAddressed,
-  findExactMarkers,
   outcomeOf,
   parseMarkerPayload,
-} from "./lib/summary-addressed.ts";
+} from "../../../../../plugin/shared/review-summary/answer-markers.ts";
 
 // ── Pure parsing (unit-tested directly; no network) ─────────────────────────
 
@@ -182,7 +179,7 @@ export interface SummaryReport {
   ignoredBacklog: BacklogEntry[];
   /**
    * Fingerprints of the backlog entries still counted as open work that the
-   * reviewer renders in its not-blocking section (`renderedNotBlocking` in `lib/backlog.ts`). The
+   * reviewer renders in its not-blocking section (`renderedNotBlocking` in `review-summary/backlog.ts`). The
    * divergence stop leaves them out of its count; convergence still counts
    * them.
    */
@@ -644,7 +641,6 @@ export function reviewerSticky(
 function structuralStickyEvidence(sticky: IssueComment | undefined): {
   body: string | null;
   round: number | null;
-  winddownDeferred: Set<string>;
 } {
   const body = sticky
     ? reviewerStickyBody(sticky, isReviewerLogin, stickyMarker())
@@ -652,7 +648,6 @@ function structuralStickyEvidence(sticky: IssueComment | undefined): {
   return {
     body,
     round: body ? parseReviewRound(body) : null,
-    winddownDeferred: body ? winddownFingerprintsOf(body) : new Set<string>(),
   };
 }
 
@@ -955,42 +950,6 @@ export async function readSummaryReport(
   }
 }
 
-function printAddressProbe(
-  pr: number,
-  issueComments: IssueComment[],
-  primaryArg: string,
-  durableArg: string | undefined,
-  markerSha: string | undefined,
-  sticky: IssueComment | undefined,
-): number {
-  const round = sticky ? parseReviewRound(sticky.body) : null;
-  const primary = primaryArg.split(",").filter(Boolean);
-  const durable = durableArg?.split(",").filter(Boolean) ?? [];
-  const requested = [...primary, ...durable];
-  for (const fp of requested) {
-    if (!MARKER_SAFE_FINGERPRINT.test(fp)) {
-      printCliErr(
-        `summary-findings: --check-addressed fingerprint '${fp}' is not MARKER_SAFE_FINGERPRINT-shaped`,
-      );
-      return 1;
-    }
-  }
-  const sources = markerSourcesOf(issueComments);
-  const found = findExactMarkers(sources, new Set(primary), markerSha);
-  if (durable.length > 0) {
-    for (const fp of findExactMarkers(sources, new Set(durable), undefined))
-      found.add(fp);
-  }
-  printCliOut(
-    JSON.stringify({
-      pr,
-      unaddressed: requested.filter((fp) => !found.has(fp)),
-      round,
-    }),
-  );
-  return 0;
-}
-
 export async function executeSummaryFindings(
   inputArgv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
@@ -1080,14 +1039,17 @@ export async function executeSummaryFindings(
 
   // Preserve the legacy round-qualified marker behavior for manual retries.
   if (checkFingerprintsArg !== undefined) {
-    return printAddressProbe(
-      prNumber,
-      issueComments,
-      checkFingerprintsArg,
-      durableFingerprintsArg,
-      markerShaArg,
-      reviewerSticky(issueComments, configuredReviewerOnly),
-    );
+    return printAddressProbe({
+      pr: prNumber,
+      sources: markerSourcesOf(issueComments),
+      primaryArg: checkFingerprintsArg,
+      durableArg: durableFingerprintsArg,
+      markerSha: markerShaArg,
+      sticky: reviewerSticky(issueComments, configuredReviewerOnly),
+      reviewedShaOf: reviewedShaFrom,
+      backlogOf: backlogFingerprintsOf,
+      winddownOf: winddownFingerprintsOf,
+    });
   }
 
   const summary = await readSummaryReport(

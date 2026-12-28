@@ -108,7 +108,6 @@ export async function versionsOf(
   initialText: string | null = null,
 ): Promise<Version[]> {
   const versions: Version[] = [];
-  let current: string | null = initialText;
   for (const oid of chain) {
     const text = await read(
       pass,
@@ -117,30 +116,36 @@ export async function versionsOf(
       isTextOrNull,
       "history-unreadable",
     );
-    if (text === current) continue;
-    if (text === null)
-      refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
-    versions.push({ text, digest: await sha256Hex(text) });
-    current = text;
+    await appendVersion(versions, path, oid, text, initialText);
   }
   return versions;
 }
 
-/** Each version must carry the digest of the one before it (or `initialDigest` for the first). */
-function checkLinks(
+/** Records the distinct text of a subject or declaration in the next commit. */
+async function appendVersion(
+  versions: Version[],
   path: string,
-  versions: readonly Version[],
-  priorDigests: readonly (string | null)[],
-  initialDigest: string | null,
+  oid: string,
+  text: string | null,
+  initialText: string | null,
+): Promise<void> {
+  if (text === (versions.at(-1)?.text ?? initialText)) return;
+  if (text === null)
+    refuse(`history-disputed: ${path} was deleted at commit ${oid}`);
+  versions.push({ text, digest: await sha256Hex(text) });
+}
+
+/** A version must carry the digest of the one before it. */
+function checkLink(
+  path: string,
+  number: number,
+  prior: string | null,
+  expected: string | null,
 ): void {
-  priorDigests.forEach((prior, index) => {
-    const expected =
-      index === 0 ? initialDigest : (versions[index - 1]?.digest ?? null);
-    if (prior !== expected)
-      refuse(
-        `history-disputed: version ${index + 1} of ${path} does not carry the digest of the version before it`,
-      );
-  });
+  if (prior !== expected)
+    refuse(
+      `history-disputed: version ${number} of ${path} does not carry the digest of the version before it`,
+    );
 }
 
 interface Rule {
@@ -212,6 +217,48 @@ export function modeTransitionProblem(
   );
 }
 
+function modeVersionRecord(
+  path: string,
+  number: number,
+  version: Version,
+): ModeRecord {
+  const parsed = parseModeRecord(version.text);
+  if (!parsed.ok)
+    refuse(`record-corrupt: version ${number} of ${path} ${parsed.problem}`);
+  return parsed.value;
+}
+
+function checkModeTransition(
+  path: string,
+  number: number,
+  previous: ModeRecord | undefined,
+  next: ModeRecord,
+): void {
+  if (previous === undefined) {
+    if (next.drainedRemoval !== undefined)
+      refuse(
+        `history-disputed: version ${number} of ${path} records a drained removal without a prior managed binding`,
+      );
+    return;
+  }
+  const problem = modeTransitionProblem(previous, next);
+  if (problem !== null)
+    refuse(`history-disputed: version ${number} of ${path} ${problem}`);
+}
+
+/** Verifies one record against the immediately preceding verified state. */
+export function verifyModeVersion(
+  path: string,
+  number: number,
+  version: Version,
+  previous: Pick<ModeBaseline, "digest" | "record"> | null,
+): ModeRecord {
+  const next = modeVersionRecord(path, number, version);
+  checkLink(path, number, next.priorDigest, previous?.digest ?? null);
+  checkModeTransition(path, number, previous?.record, next);
+  return next;
+}
+
 /**
  * Verifies post-baseline versions of a subject's record against `baseline`
  * (null when verifying from root) and returns the resulting latest state.
@@ -226,41 +273,25 @@ export function verifyModeHistoryFrom(
   digest: string | null;
   everManaged: boolean;
 } {
-  const records = versions.map((version, index) => {
-    const parsed = parseModeRecord(version.text);
-    if (!parsed.ok)
-      refuse(
-        `record-corrupt: version ${index + 1} of ${path} ${parsed.problem}`,
-      );
-    return parsed.value;
-  });
-  checkLinks(
-    path,
-    versions,
-    records.map((record) => record.priorDigest),
-    baseline?.digest ?? null,
+  const records = versions.map((version, index) =>
+    modeVersionRecord(path, index + 1, version),
   );
   records.forEach((next, index) => {
-    const previous = index === 0 ? baseline?.record : records[index - 1];
-    if (previous === undefined) {
-      if (next.drainedRemoval !== undefined)
-        refuse(
-          `history-disputed: version ${index + 1} of ${path} records a drained removal without a prior managed binding`,
-        );
-      return;
-    }
-    const problem = modeTransitionProblem(previous, next);
-    if (problem !== null)
-      refuse(`history-disputed: version ${index + 1} of ${path} ${problem}`);
+    const expected =
+      index === 0 ? baseline?.digest : versions[index - 1]?.digest;
+    checkLink(path, index + 1, next.priorDigest, expected ?? null);
   });
-  const everManaged =
-    (baseline?.everManaged ?? false) ||
-    records.some((record) => record.mode === "managed");
+  records.forEach((next, index) => {
+    const previous = index === 0 ? baseline?.record : records[index - 1];
+    checkModeTransition(path, index + 1, previous, next);
+  });
   return {
     records,
     latest: records.at(-1) ?? baseline?.record ?? null,
     digest: versions.at(-1)?.digest ?? baseline?.digest ?? null,
-    everManaged,
+    everManaged:
+      (baseline?.everManaged ?? false) ||
+      records.some((record) => record.mode === "managed"),
   };
 }
 
@@ -280,12 +311,11 @@ export function verifyDeclarationHistoryFrom(
       );
     return parsed.value;
   });
-  checkLinks(
-    ORG_DEFAULT_PATH,
-    versions,
-    declarations.map((declaration) => declaration.priorDigest),
-    baseline?.digest ?? null,
-  );
+  declarations.forEach((next, index) => {
+    const expected =
+      index === 0 ? baseline?.digest : versions[index - 1]?.digest;
+    checkLink(ORG_DEFAULT_PATH, index + 1, next.priorDigest, expected ?? null);
+  });
   declarations.forEach((next, index) => {
     const previous = index === 0 ? baseline?.record : declarations[index - 1];
     if (previous !== undefined && next.updatedAtMs < previous.updatedAtMs)

@@ -11,11 +11,16 @@ import {
   openSqliteRecoveryLog,
   RecoveryLogFault,
 } from "../recovery-log/sqlite.ts";
+import { sameFileSystem } from "../recovery-log/sqlite-place.ts";
 import type { BoundedLogger } from "../core/logger.ts";
 import type { RecoverySource } from "./config.ts";
 import { checked, Refusal } from "./failure.ts";
 
 export type Logger = Pick<BoundedLogger, "log">;
+
+/** Told of each problem that a command met, as the server or its driver names
+ * it. It decides nothing. */
+export type Meet = (problem: unknown) => void;
 
 /** The open recovery log of one command, whichever adapter keeps it. */
 export interface RecoveryConnection extends AsyncDisposable {
@@ -38,9 +43,20 @@ export function openLogFile<T>(open: () => T): T {
   }
 }
 
-function connectFile(logPath: string, logger: Logger): RecoveryConnection {
+function connectFile(
+  logPath: string,
+  copyPath: string | undefined,
+  logger: Logger,
+): RecoveryConnection {
   let last: RecoveryLogFault | undefined;
+  if (copyPath !== undefined && sameFileSystem(logPath, copyPath))
+    logger.log({
+      level: "warn",
+      event: "hub.recovery-copy",
+      fields: { state: "same-filesystem" },
+    });
   const options = {
+    ...(copyPath === undefined ? {} : { copyPath }),
     onFault(fault: RecoveryLogFault) {
       last = fault;
       logger.log({
@@ -76,10 +92,22 @@ function connectPostgres(
   url: string,
   readOperatorUrl: () => string,
   logger: Logger,
+  meet: Meet | undefined,
 ): RecoveryConnection {
+  let isClosed = false;
   const options = {
-    onDiagnostic: ({ kind }: { kind: "deadline" | "database-error" }) =>
-      logger.log({ level: "error", event: "hub.recovery", fields: { kind } }),
+    onDiagnostic({
+      kind,
+      code,
+    }: {
+      kind: "deadline" | "database-error";
+      code?: string;
+    }) {
+      logger.log({ level: "error", event: "hub.recovery", fields: { kind } });
+      // The clean-up of a session can fail after this was closed. By then the
+      // next try has begun, and it did not meet that.
+      if (!isClosed) meet?.({ code: code ?? kind });
+    },
   };
   const log = checked("recovery-unavailable", () =>
     openPostgresRecoveryLog(url, options),
@@ -96,11 +124,14 @@ function connectPostgres(
       };
     },
     fault: () => undefined,
-    [Symbol.asyncDispose]: () => log.close(),
+    [Symbol.asyncDispose]() {
+      isClosed = true;
+      return log.close();
+    },
   };
 }
 
-export const connect = (source: RecoverySource, logger: Logger) =>
+export const connect = (source: RecoverySource, logger: Logger, meet?: Meet) =>
   "logPath" in source
-    ? connectFile(source.logPath, logger)
-    : connectPostgres(source.url, source.readOperatorUrl, logger);
+    ? connectFile(source.logPath, source.copyPath, logger)
+    : connectPostgres(source.url, source.readOperatorUrl, logger, meet);

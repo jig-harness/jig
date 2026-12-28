@@ -109,6 +109,16 @@
       "description": "Scoped hub read probe and hold requiring operator action"
     },
     {
+      "path": "rejected/worker-snapshot-unknown-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "reject",
+      "description": "A snapshot names no level of trust but the four",
+      "expectedKeywords": [
+        "enum"
+      ],
+      "expectedInstancePath": "/threads/0/comments/0/authorTrust"
+    },
+    {
       "path": "rejected/health-private-lease.json",
       "schemaRef": "identity.schema.json#/$defs/healthCheckReply",
       "expect": "reject",
@@ -1862,7 +1872,9 @@
       "path": "rejected/publication-decide-without-digest.json",
       "schemaRef": "viewer.schema.json#/$defs/publicationDecideRequest",
       "expect": "reject",
-      "expectedKeywords": ["required"],
+      "expectedKeywords": [
+        "required"
+      ],
       "expectedInstancePath": "/payload",
       "description": "Approval cannot omit the preview digest"
     },
@@ -1894,7 +1906,9 @@
       "path": "rejected/repo-icon-data-url-external.json",
       "schemaRef": "viewer.schema.json#/$defs/viewerSnapshotReply",
       "expect": "reject",
-      "expectedKeywords": ["pattern"],
+      "expectedKeywords": [
+        "pattern"
+      ],
       "expectedInstancePath": "/payload/repoIcons/acme~1app",
       "description": "viewer.snapshot repoIcons rejects external URLs"
     },
@@ -1913,6 +1927,22 @@
         "maximum"
       ],
       "expectedInstancePath": "/payload/usableSlots"
+    },
+    {
+      "path": "accepted/host-status-stage-slots.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "accept",
+      "description": "A host reports usable slots for each stage"
+    },
+    {
+      "path": "rejected/host-status-stage-slots-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostStatusRequest",
+      "expect": "reject",
+      "description": "Rejects a stage slot count above 200",
+      "expectedKeywords": [
+        "maximum"
+      ],
+      "expectedInstancePath": "/payload/stageSlots/pickup"
     },
     {
       "path": "accepted/host-status-limit-reason.json",
@@ -2079,6 +2109,166 @@
         "pattern"
       ],
       "expectedInstancePath": "/payload/accountBudgets/1/noReading"
+    },
+    {
+      "path": "accepted/work-result-question.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "An attempt ends with a question for a person"
+    },
+    {
+      "path": "rejected/work-result-question-missing.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects an attempt that asked without its question",
+      "expectedKeywords": [
+        "oneOf"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/host-feed-questions.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A host says that it carries its agents' questions"
+    },
+    {
+      "path": "rejected/host-feed-questions-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects a host that states that it carries no questions",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/questions"
+    },
+    {
+      "path": "accepted/work-offered-answered.json",
+      "schemaRef": "host.schema.json#/$defs/workOfferedEvent",
+      "expect": "accept",
+      "description": "An offer carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/work-answer.json",
+      "schemaRef": "viewer.schema.json#/$defs/workAnswerRequest",
+      "expect": "accept",
+      "description": "A dashboard answer names the work, the occurrence, the digest and an option"
+    },
+    {
+      "path": "rejected/work-answer-without-digest.json",
+      "schemaRef": "viewer.schema.json#/$defs/workAnswerRequest",
+      "expect": "reject",
+      "description": "Rejects an answer that does not say which question was read",
+      "expectedKeywords": [
+        "required"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/harness-handshake-questions.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness lets an agent ask a person"
+    },
+    {
+      "path": "accepted/pickup-order-answered.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "accept",
+      "description": "A pickup order carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/pickup-order-test-postgres.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "accept",
+      "description": "A pickup order names the PostgreSQL major and connection variables its tests need"
+    },
+    {
+      "path": "accepted/pickup-asked.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "accept",
+      "description": "A pickup ends with a question for a person"
+    },
+    {
+      "path": "rejected/pickup-order-answered-by-agent.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupExecuteOrder",
+      "expect": "reject",
+      "description": "Rejects an answer that no person gave",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/answers/0/decidedBy"
+    },
+    {
+      "path": "rejected/pickup-asked-with-patch.json",
+      "schemaRef": "worker.schema.json#/$defs/pickupAskedReply",
+      "expect": "reject",
+      "description": "Rejects a question that comes with a patch",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/harness-handshake-followup-questions.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness lets the agent of a follow-up ask a person"
+    },
+    {
+      "path": "accepted/harness-handshake-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/harnessHandshakeRequest",
+      "expect": "accept",
+      "description": "A dispatcher asks whether the harness takes a snapshot that says how far each author is trusted"
+    },
+    {
+      "path": "accepted/world-read-author-trust.json",
+      "schemaRef": "host.schema.json#/$defs/worldReadRequest",
+      "expect": "accept",
+      "description": "A host asks for the threads of a merge with the level of trust of each author"
+    },
+    {
+      "path": "accepted/worker-snapshot-author-trust.json",
+      "schemaRef": "worker.schema.json#/$defs/workerSnapshotFile",
+      "expect": "accept",
+      "description": "A snapshot with levels of trust, a summary, a path of another form and what an earlier follow-up filed"
+    },
+    {
+      "path": "accepted/host-feed-followup-questions.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A feed request says that the host carries the questions of follow-ups"
+    },
+    {
+      "path": "accepted/followup-order-answered.json",
+      "schemaRef": "worker.schema.json#/$defs/followupExecuteOrder",
+      "expect": "accept",
+      "description": "A follow-up order carries a person's answer and lets the agent ask again"
+    },
+    {
+      "path": "accepted/followup-asked.json",
+      "schemaRef": "worker.schema.json#/$defs/followupAskedReply",
+      "expect": "accept",
+      "description": "A follow-up ends with a question for a person"
+    },
+    {
+      "path": "rejected/followup-order-answered-by-agent.json",
+      "schemaRef": "worker.schema.json#/$defs/followupExecuteOrder",
+      "expect": "reject",
+      "description": "Rejects an answer to a follow-up that no person gave",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/answers/0/decidedBy"
+    },
+    {
+      "path": "rejected/followup-asked-with-verdict.json",
+      "schemaRef": "worker.schema.json#/$defs/followupAskedReply",
+      "expect": "reject",
+      "description": "Rejects a question that comes with a verdict",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload"
     }
   ]
 }

@@ -43,7 +43,12 @@ export async function workOffers(running: TestHub, { clock }: Scratch) {
     {
       item = 12,
       ...edit
-    }: { item?: number; offerId?: string; evaluation?: number } = {},
+    }: {
+      item?: number;
+      offerId?: string;
+      evaluation?: number;
+      remaining?: number;
+    } = {},
   ) => {
     const { hostId, incarnation, grantRevision } = host.state.current();
     const targets =

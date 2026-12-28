@@ -25,7 +25,7 @@
  * The transport keeps nothing itself: the platform's `fetch`, the token,
  * the budget's store, the held bodies and the ledger are all injected.
  */
-import { isRecord } from "../guards.ts";
+import { isRecord, valueAt } from "../guards.ts";
 import { Defect, ok } from "../outcome.ts";
 import { currentMs } from "../time.ts";
 import type { BudgetGovernor } from "./budget-governor.ts";
@@ -87,8 +87,8 @@ export interface GitHubFetchOptions {
   token: (signal: AbortSignal) => Promise<string | null> | string | null;
   /** The opaque key the credential's ledger rows and held bodies are kept under, never the token. */
   credential: string;
-  /** The opaque key of the quota's owner (the user or installation the forge counts spending against), which the `gh` transport's budget record is kept under too; the credential's when left out. */
-  quotaOwner?: string;
+  /** The opaque key of the quota's owner (the user or installation the forge counts spending against), which the `gh` transport's budget record is kept under too; asked before each attempt when a function, within the call's deadline and cancellation; the credential's when left out. */
+  quotaOwner?: string | ((call: GitHubCall) => Promise<string>);
   /** Tells each attempt to the cost ledger. */
   record: (call: CallRecord) => void;
   /** The shared budget; left out, requests are admitted without one. */
@@ -138,6 +138,12 @@ export interface GraphQLRequest extends GitHubCall {
   beforeSend?: () => OutboundFailure | null;
 }
 
+/** A query for one connection using `after: $endCursor` and selecting `pageInfo { hasNextPage endCursor }`. */
+export interface GraphQLPagesRequest extends GraphQLRequest {
+  /** Response keys from `data` to the connection, including any aliases. */
+  connectionPath: readonly string[];
+}
+
 /** A REST answer that succeeded. */
 export interface GitHubAnswer {
   status: number;
@@ -153,6 +159,32 @@ export type Called<T> =
   | { ok: true; value: T }
   | { ok: false; failure: OutboundFailure };
 
+/** Read the selected connection's continuation. A missing cursor cannot end a listing. */
+function nextGraphQLCursor(
+  data: unknown,
+  connectionPath: readonly string[],
+): Called<string | null> {
+  const info = valueAt(data, ...connectionPath, "pageInfo");
+  if (!isRecord(info) || typeof info.hasNextPage !== "boolean")
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "invalid",
+        "the GraphQL connection has no valid pageInfo",
+      ),
+    };
+  if (!info.hasNextPage) return ok(null);
+  if (typeof info.endCursor === "string" && info.endCursor !== "")
+    return ok(info.endCursor);
+  return {
+    ok: false,
+    failure: outboundFailure(
+      "invalid",
+      "the GraphQL connection has no endCursor for its next page",
+    ),
+  };
+}
+
 /** One request as the transport sends it. */
 interface Sending {
   method: string;
@@ -164,6 +196,8 @@ interface Sending {
   repository: string | null;
   unit: "requests" | "points";
   held: ValidatedBody | null;
+  /** The key of the budget record it is admitted against. */
+  owner: string;
   call: GitHubCall;
   beforeSend?: GraphQLRequest["beforeSend"];
   /** What a write publishes, for the guard asked before it is sent; `null` for a read. */
@@ -262,6 +296,12 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     return `${baseUrl}/${path.replace(/^\/+/, "")}`;
   }
 
+  /** The quota's owner before it is asked for: the one given, else the credential. */
+  const givenOwner =
+    typeof options.quotaOwner === "string"
+      ? options.quotaOwner
+      : options.credential;
+
   /** Tell the ledger what one attempt cost. */
   function recordAttempt(
     sending: Sending,
@@ -278,7 +318,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     options.record({
       system: "github",
       credential: options.credential,
-      owner: options.quotaOwner ?? options.credential,
+      owner: sending.owner,
       window: outcome.window,
       operation: sending.operation,
       ...(options.caller === undefined ? {} : { caller: options.caller }),
@@ -314,7 +354,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
       return { governed: null, sentAt: now() };
     const governed = governedRequest(
       governor,
-      options.quotaOwner ?? options.credential,
+      sending.owner,
       admissionOf(sending.limits, {
         conditional: sending.held !== null,
         readable: true,
@@ -439,8 +479,11 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     };
   }
 
-  /** The token, within the call's deadline and cancellation: the provider is handed the signal, and an acquisition that outlasts either gives no token (the caller then finds the call spent). */
-  async function acquireToken(call: GitHubCall): Promise<string | null> {
+  /** Bound a provider by the call's deadline and cancellation, even if it ignores its signal. */
+  async function acquire<T>(
+    call: GitHubCall,
+    provide: (signal: AbortSignal) => T | Promise<T>,
+  ): Promise<T | null> {
     const signal = AbortSignal.any([
       call.signal,
       AbortSignal.timeout(Math.max(1, call.deadlineAt - now())),
@@ -454,7 +497,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
       signal.addEventListener("abort", onAbort, { once: true });
     });
     try {
-      const asked = Promise.resolve(options.token(signal));
+      const asked = Promise.resolve(provide(signal));
       // A provider that settles after the race ended has nobody to tell.
       asked.catch(() => undefined);
       return await Promise.race([asked, ended]);
@@ -484,7 +527,9 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
   ): Promise<{ token: string } | { failure: OutboundFailure }> {
     const before = spent(sending);
     if (before !== null) return { failure: before };
-    const acquired = await acquireToken(sending.call);
+    const acquired = await acquire(sending.call, (signal) =>
+      options.token(signal),
+    );
     // Acquisition takes time of its own: the call may have ended meanwhile.
     const after = spent(sending);
     if (after !== null) return { failure: after };
@@ -497,6 +542,14 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         ),
       };
     return { token };
+  }
+
+  /** Read the owner for this attempt with the same bound as token acquisition. */
+  async function ownerFor(sending: Sending): Promise<string | null> {
+    const provider = options.quotaOwner;
+    return typeof provider === "function"
+      ? acquire(sending.call, (signal) => provider({ ...sending.call, signal }))
+      : sending.owner;
   }
 
   function revalidationHeaders(
@@ -598,8 +651,9 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
   }
 
   /** One attempt: admitted, sent, observed into the budget and recorded. */
-  async function attempt(sending: Sending): Promise<Called<GitHubAnswer>> {
+  async function attempt(asked: Sending): Promise<Called<GitHubAnswer>> {
     const began = now();
+    let sending = asked;
     const local = (failure: OutboundFailure): Called<GitHubAnswer> => {
       recordAttempt(sending, began, {
         requests: 0,
@@ -613,6 +667,17 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     };
     const ready = await readyToSend(sending);
     if ("failure" in ready) return local(ready.failure);
+    const owner = await ownerFor(asked);
+    const ended = spent(sending);
+    if (ended !== null) return local(ended);
+    if (owner === null)
+      return local(
+        outboundFailure(
+          "unreachable",
+          "the quota lookup timed out; nothing was sent",
+        ),
+      );
+    sending = { ...asked, owner };
     const admitted = admit(sending);
     if ("refused" in admitted) return local(admitted.refused);
     const { governed, sentAt } = admitted;
@@ -725,6 +790,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
             : request.repository,
         unit: "requests",
         held,
+        owner: givenOwner,
         call: request,
         publishes:
           method === "GET" || method === "HEAD"
@@ -756,6 +822,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
         repository: request.repository ?? null,
         unit: "points",
         held: null,
+        owner: givenOwner,
         call: request,
         publishes: graphqlPublication(request.query, request.variables, {
           system: "github",
@@ -829,5 +896,58 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     return ok(items);
   }
 
-  return { rest, graphql, pages };
+  /**
+   * The `data` from each page, in order. A failure ends the whole read
+   * with its failure class. All pages share the original call's deadline.
+   */
+  async function graphqlPages(
+    request: GraphQLPagesRequest,
+  ): Promise<Called<unknown[]>> {
+    if (writesOrStreams(request.query))
+      return {
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          "only GraphQL queries can be paged",
+        ),
+      };
+
+    const results: unknown[] = [];
+    let next = request;
+    const seen = new Set<unknown>([request.variables?.endCursor]);
+    for (let page = 0; page < MOST_PAGES; page += 1) {
+      const answered = await graphql(next);
+      if (!answered.ok) return answered;
+      const continuation = nextGraphQLCursor(
+        answered.value,
+        request.connectionPath,
+      );
+      if (!continuation.ok) return continuation;
+      const cursor = continuation.value;
+      results.push(answered.value);
+      if (cursor === null) return ok(results);
+      if (seen.has(cursor))
+        return {
+          ok: false,
+          failure: outboundFailure(
+            "invalid",
+            "the GraphQL connection repeated an endCursor",
+          ),
+        };
+      seen.add(cursor);
+      next = {
+        ...request,
+        variables: { ...request.variables, endCursor: cursor },
+      };
+    }
+    return {
+      ok: false,
+      failure: outboundFailure(
+        "too-costly",
+        `the GraphQL connection has more than ${MOST_PAGES} pages`,
+      ),
+    };
+  }
+
+  return { rest, graphql, pages, graphqlPages };
 }

@@ -539,6 +539,7 @@ const windowsOf = (usage: UsageWindows): readonly LimitsWindow[] =>
     name: name === "rolling" ? "short" : name,
     usedPercent: usage[name].percent,
     resetsAtMs: parseMs(usage[name].resetsAt),
+    ...(name === "weekly" ? { durationMs: 7 * 86_400_000 } : {}),
   }));
 
 /** Queries OpenCode Go's usage endpoint via the governed outbound transport. */

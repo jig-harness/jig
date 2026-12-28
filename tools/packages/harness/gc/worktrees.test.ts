@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   classifyWorktree,
+  historyVeto,
   type WorktreeEvidence,
 } from "../../../../packages/harness/src/gc/kinds/worktree-evidence.ts";
 
@@ -17,9 +18,33 @@ function evidence(overrides: Partial<WorktreeEvidence> = {}): WorktreeEvidence {
     aheadOfBase: 0,
     held: false,
     idleMs: guard + 1,
+    detachedHead: false,
     ...overrides,
   };
 }
+test("an open pull request is described by branch or detached HEAD as the tree is", () => {
+  const open = [{ state: "OPEN" as const, head: "b".repeat(40) }];
+  expect(classifyWorktree(evidence({ requests: open }), guard)).toEqual({
+    state: "live",
+    reason: "branch has an open pull request",
+  });
+  expect(
+    classifyWorktree(evidence({ requests: open, detachedHead: true }), guard),
+  ).toEqual({
+    state: "live",
+    reason: "detached HEAD has an open pull request",
+  });
+  expect(historyVeto(evidence({ requests: open }))).toEqual({
+    state: "live",
+    reason: "branch has an open pull request",
+  });
+  expect(historyVeto(evidence({ requests: open, detachedHead: true }))).toEqual(
+    {
+      state: "live",
+      reason: "detached HEAD has an open pull request",
+    },
+  );
+});
 test("a merged branch with an open pull request stays live", () => {
   expect(
     classifyWorktree(

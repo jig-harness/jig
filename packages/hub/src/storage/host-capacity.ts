@@ -13,12 +13,14 @@ import {
   insertEvent,
   latestEvent,
   readEnrollment,
+  type StoredEnrollment,
 } from "./enrollment-records.ts";
 import {
   cleanHostName,
   currentHostLabel,
   takenHostNames,
 } from "./host-names.ts";
+import { lastReports } from "./host-reports.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   decidedNow,
@@ -32,9 +34,8 @@ type Report = HostStatusRequest["payload"];
 function evidence(read: Queries, hostId: string) {
   const row = first<{ details: string; observed_ms: bigint; event_id: string }>(
     read,
-    sql`SELECT details,observed_ms,event_id FROM observation
-      WHERE p=${hostPartition(hostId)} AND source='host-status'
-      ORDER BY observed_ms DESC,rowid DESC LIMIT 1`,
+    sql`SELECT o.details,o.observed_ms,o.event_id FROM ${lastReports(hostId)}
+      ORDER BY o.observed_ms DESC,o.rowid DESC LIMIT 1`,
   );
   return (
     row && {
@@ -77,6 +78,22 @@ export function hostCapacityStorage(
         )?.record.label,
         ...workload(read, hostId, nowMs),
       }));
+    },
+    /** When the host's present process last reported. It reads no report, so
+     * it can be asked of every host of a large fleet. */
+    hostReportedAt({
+      hostId,
+      boot,
+    }: Pick<StoredEnrollment, "hostId" | "boot">): number | undefined {
+      return readQuery(() => {
+        const row = first<{ observed_ms: bigint }>(
+          read,
+          sql`SELECT observed_ms FROM observation
+            WHERE p=${hostPartition(hostId)} AND source='host-status' AND event_id=${boot}
+            ORDER BY revision DESC LIMIT 1`,
+        );
+        return row && storedInteger(row.observed_ms, "host report time");
+      });
     },
     hostRecord(hostId: string) {
       return readQuery(() => {

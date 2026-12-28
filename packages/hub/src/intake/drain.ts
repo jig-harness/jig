@@ -2,6 +2,7 @@
 // partition. Recording, applying and confirming are separate transactions, so
 // a stop between any two leaves the obligation for the next drain: after a
 // delivery, after a read or when the Hub starts.
+import { setImmediate } from "node:timers/promises";
 import type {
   Decision,
   SourcePosition,
@@ -70,7 +71,13 @@ export async function drainSourceInvalidations(
   const limit = options.limit ?? DRAIN_LIMIT;
   let confirmed = 0;
   let refused: SourcePosition | undefined;
+  let deadline = performance.now() + 8;
   for (let step = 0; step < limit; step += 1) {
+    // A recovered backlog may have many immediately runnable decisions.
+    if (performance.now() >= deadline) {
+      await setImmediate();
+      deadline = performance.now() + 8;
+    }
     if (options.signal?.aborted) break;
     const position = await storage.nextSourceInvalidation(partition);
     if (position === undefined) return { confirmed, end: "drained" };

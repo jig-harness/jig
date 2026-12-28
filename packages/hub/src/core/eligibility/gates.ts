@@ -529,7 +529,9 @@ function pickupPreconditionReasons(
   repo: RepoState | undefined,
 ): WaitReason[] {
   if (item.actionKind !== "pickup") return [];
-  const reasons: WaitReason[] = [];
+  const reasons: WaitReason[] = item.notForPickup
+    ? [{ code: "not-for-pickup", ...item.notForPickup }]
+    : [];
   if (repo?.redBase === true && !isExpeditedPickup(item, repo)) {
     reasons.push({ code: "red-base" });
   }

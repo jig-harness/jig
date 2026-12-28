@@ -67,3 +67,12 @@ describe("drivenBranch", () => {
     expect(parseDrivenTree("not json")).toBeNull();
   });
 });
+
+test("the launch a drive began in is absent or a launch's ID", () => {
+  const usable = (admittedLaunch: unknown) =>
+    isUsableState({ ...freshState(7), admittedLaunch }, 7);
+  expect(usable(undefined)).toBe(true);
+  expect(usable("0b8f6c1e-53a4-4c1b-9d57-2f0a6f4f3c11")).toBe(true);
+  expect(usable("0b8f6c1e")).toBe(false);
+  expect(usable(null)).toBe(false);
+});

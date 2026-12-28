@@ -175,11 +175,50 @@ if (first === "app-server") {
   await appServer(process.env.CODEX_HOME ?? "");
   process.exit(0);
 }
-// Antigravity's probes, run outside the isolation with the runner's directory as the home.
-if (first === "--version") {
-  process.stdout.write("1.6.0\n");
-  process.exit(0);
+function usageReply(): string | undefined {
+  const home = process.env.HOME ?? "";
+  if (
+    home !== "/run/jig/home" ||
+    !process.env.HTTPS_PROXY ||
+    !existsSync(join(home, ANTIGRAVITY_SIGN_IN))
+  )
+    return undefined;
+  const reset = Temporal.Now.instant().add({ hours: 2 }).toString();
+  return (
+    JSON.stringify({
+      status: "SUCCESS",
+      command: {
+        name: "usage",
+        data: {
+          groups: [
+            {
+              buckets: [
+                {
+                  id: "gemini-weekly",
+                  reset_time: reset,
+                  remaining_fraction: 0.75,
+                },
+              ],
+            },
+            {
+              buckets: [
+                { id: "3p-5h", reset_time: reset, remaining_fraction: 0.5 },
+              ],
+            },
+          ],
+        },
+      },
+    }) + "\n"
+  );
 }
+
+// Native queries complete without running an agent.
+if (first === "--version" || (first === "usage" && rest[0] === "--json")) {
+  const reply = first === "--version" ? "1.6.0\n" : usageReply();
+  if (reply !== undefined) process.stdout.write(reply);
+  process.exit(reply === undefined ? 1 : 0);
+}
+// The sign-in probe uses the runner's directory as its home.
 if (first === "login" && rest[0] === "--status") {
   const signIn = join(process.env.HOME ?? "", ANTIGRAVITY_SIGN_IN);
   const slow = join(process.env.HOME ?? "", SLOW_ONCE);

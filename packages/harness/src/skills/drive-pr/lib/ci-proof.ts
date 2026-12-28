@@ -9,6 +9,7 @@ import {
   commitStatusesFor,
   hasNonReviewerCi,
 } from "./status/evidence.ts";
+import { skipPreservedOptions } from "./skip-evidence.ts";
 import { workflowRunsBehind } from "./status/workflow-runs.ts";
 
 /** A proof read that held, or that did not and says whether its listing was cut short. */
@@ -80,6 +81,7 @@ async function readHeadCi(head: string): Promise<
 /** Strict success requires both check runs and attributed legacy statuses to be green. */
 export async function requiredCiAggregateIsGreen(
   head: string,
+  pr?: string,
 ): Promise<ProofRead> {
   const read = await readHeadCi(head);
   if ("ok" in read) return read;
@@ -90,7 +92,19 @@ export async function requiredCiAggregateIsGreen(
     head,
     allRuns,
   );
-  const verdict = ciVerdictOf(allRuns, statuses, false, head, workflowRuns);
+  const supersededOpts = await skipPreservedOptions(allRuns, workflowRuns, {
+    ...(pr === undefined ? {} : { pr }),
+    head,
+  });
+  const verdict = ciVerdictOf(
+    allRuns,
+    statuses,
+    false,
+    head,
+    workflowRuns,
+    new Set(),
+    supersededOpts,
+  );
   return verdict === "green"
     ? { ok: true }
     : { ok: false, pending: verdict.startsWith("pending:") };

@@ -1,5 +1,6 @@
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
 import { h } from "./dom.ts";
+import { revealProse } from "./prose.ts";
 import { randomHex } from "./protocol.ts";
 
 export type Confirmation = MergeControl & {
@@ -28,6 +29,8 @@ export function confirmation(item: MergeControl): Confirmation | undefined {
   };
 }
 
+/** Whether a person who confirms `b` confirms what they saw in `a`. The same
+ * commit on newer evidence is another question. */
 export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
   const snapshot = ({
     repoId,
@@ -39,6 +42,8 @@ export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
     button,
     comparison,
     protectedPaths,
+    evidenceRevision,
+    occurrenceId,
   }: Confirmation) =>
     JSON.stringify([
       repoId,
@@ -50,9 +55,16 @@ export function sameConfirmation(a: Confirmation, b: Confirmation): boolean {
       button,
       comparison,
       protectedPaths,
+      evidenceRevision,
+      occurrenceId,
     ]);
   return snapshot(a) === snapshot(b);
 }
+
+/** Names the item the Hub showed, where it gave one: an older Hub takes no such
+ * field. */
+export const occurrenceOf = ({ occurrenceId }: MergeControl) =>
+  occurrenceId === undefined ? {} : { expectedOccurrenceId: occurrenceId };
 
 export async function confirmedWish(
   item: Confirmation,
@@ -68,6 +80,7 @@ export async function confirmedWish(
     if (digest !== protectedPaths.digest) return undefined;
   }
   return {
+    ...occurrenceOf(item),
     workId: item.workId,
     prNumber: item.prNumber,
     mode: "merge",
@@ -86,7 +99,7 @@ export function evidence(item: Confirmation): HTMLElement[] {
       ? item.protectedPaths.paths
       : [];
   return [
-    h("strong", "", item.title),
+    h("strong", "", revealProse(item.title)),
     h(
       "p",
       "",
@@ -109,7 +122,11 @@ export function evidence(item: Confirmation): HTMLElement[] {
           h(
             "li",
             "",
-            h("code", "", previousPath ? `${previousPath} → ${path}` : path),
+            h(
+              "code",
+              "",
+              revealProse(previousPath ? `${previousPath} → ${path}` : path),
+            ),
           ),
         ),
       ),
@@ -126,7 +143,7 @@ export function evidence(item: Confirmation): HTMLElement[] {
               h(
                 "li",
                 "",
-                `${name} · ${status}${required ? " · required" : ""}`,
+                `${revealProse(name)} · ${status}${required ? " · required" : ""}`,
               ),
             ),
           )
@@ -135,7 +152,13 @@ export function evidence(item: Confirmation): HTMLElement[] {
     ...(paths.length
       ? [
           h("h3", "", "Protected files"),
-          h("ul", "", ...paths.map((path) => h("li", "", h("code", "", path)))),
+          h(
+            "ul",
+            "",
+            ...paths.map((path) =>
+              h("li", "", h("code", "", revealProse(path))),
+            ),
+          ),
         ]
       : []),
   ];

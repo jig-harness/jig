@@ -3,20 +3,24 @@
 // branch, the organization's properties and memberships, and forks. The
 // repositories and the registry are the source-binding suite's strict fake;
 // this adds only the routes the search for a registry reads.
+import type { OperatorStatement } from "../../../packages/harness/src/local/registries.ts";
 import {
   type GitHub,
   githubAs,
   type Transport,
 } from "../../../packages/harness/src/local/github.ts";
+import { parseRegistryConfiguration } from "../../../packages/hub/src/adapters/source-bindings/registry-configuration.ts";
 import type { ModeRecord } from "../../../packages/hub/src/core/source-bindings/mode-record.ts";
 import { sha256Hex } from "../../../packages/hub/src/core/source-bindings/digest.ts";
 import { recordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
+import { Defect } from "../../../plugin/shared/outcome.ts";
 import type { CallRecord } from "../../../plugin/shared/outbound/ledger.ts";
 import {
   FakeGitHub,
   type FakeRequest,
 } from "../source-bindings/fake-github.ts";
 import {
+  type FakeFile,
   FakeRepository,
   type Role,
 } from "../source-bindings/fake-repository.ts";
@@ -36,6 +40,44 @@ const NOT_FOUND = { message: "Not Found", status: "404" };
 /** Whether a writer asks which repositories the nodes it writes to are in. */
 const asksHomes = ({ route, body }: FakeRequest): boolean =>
   route === "graphql" && JSON.stringify(body).includes("JigNodeHomes");
+
+/** The file's text of an operator who keeps the owner's registry at `repository`. */
+export const NAMED = (repository = REGISTRY, repositoryId = 4004) => ({
+  registries: [
+    {
+      forgeId: "github.com",
+      owner: OWNER.login,
+      ownerId: String(OWNER.id),
+      repository,
+      repositoryId: String(repositoryId),
+      branch: "main",
+    },
+  ],
+});
+
+/** The entry of an owner who has no registry, whom the operator says so of. */
+export const NO_REGISTRY = {
+  forgeId: "github.com" as const,
+  owner: OWNER.login,
+  ownerId: String(OWNER.id),
+};
+
+/** What an operator said, as the harness reads it from their file. */
+export function said({
+  registries = [],
+  ownersWithoutRegistry = [],
+}: {
+  registries?: readonly unknown[];
+  ownersWithoutRegistry?: OperatorStatement["ownersWithoutRegistry"];
+}): OperatorStatement {
+  const read = parseRegistryConfiguration({ registries });
+  if (!read.ok) throw new Defect(read.problem);
+  return {
+    file: "registries.json",
+    registries: read.value,
+    ownersWithoutRegistry,
+  };
+}
 
 /** A change of the record of `APP`: its new fields, or null for a deletion of the file. */
 export type Edit = Partial<ModeRecord> | null;
@@ -57,6 +99,13 @@ export class Estate {
   readonly absent = new Set<number>();
   /** The head repository of each pull request of `APP`, `APP` itself unless set: its slug, or null for a deleted fork. */
   readonly heads = new Map<number, string | null>();
+  /** The files at each pull request's head commit, empty unless set. */
+  readonly headFiles = new Map<
+    number,
+    Readonly<Record<string, string | FakeFile>>
+  >();
+  /** An explicit `head.sha` for a pull request, for tests of missing or broken commits. */
+  readonly headShas = new Map<number, string | null>();
   /** The nodes GitHub shows a writer who asks where what it names is, or what answers for the IDs asked about. */
   nodes: unknown[] | ((ids: readonly string[]) => unknown[]) = [];
   /** The open pull requests GitHub lists of every repository. */
@@ -105,6 +154,13 @@ export class Estate {
     return made;
   }
 
+  /** An operator's true statement: the conventional registry when the owner keeps one, else that there is none. */
+  stated(): OperatorStatement {
+    return this.repositories.some(({ name }) => name === REGISTRY)
+      ? said(NAMED())
+      : said({ ownersWithoutRegistry: [NO_REGISTRY] });
+  }
+
   #nodeHomes(request: FakeRequest): Response {
     const { variables } = request.body as { variables: { ids: string[] } };
     const { nodes } = this;
@@ -148,9 +204,40 @@ export class Estate {
     if (this.absent.has(number)) return json(404, NOT_FOUND);
     if (isIssue) return json(200, { number });
     const head = this.heads.has(number) ? this.heads.get(number) : "acme/app";
+    if (head === null) return json(200, { head: { sha: null, repo: null } });
     const [login = "", name = ""] = (head ?? "").split("/");
+    const sha = this.headShas.has(number)
+      ? this.headShas.get(number)
+      : this.#headCommit(head ?? "", number);
     return json(200, {
-      head: { repo: head === null ? null : { name, owner: { login } } },
+      head: { sha, repo: { name, owner: { login } } },
+    });
+  }
+
+  /** The head commit of pull request `number` in `slug`, seeded on demand from `headFiles`. */
+  #headCommit(slug: string, number: number): string {
+    const repo = this.repositories.find(
+      (candidate) =>
+        `${candidate.owner.login}/${candidate.name}`.toLowerCase() ===
+        slug.toLowerCase(),
+    );
+    if (repo === undefined) return "a".repeat(40);
+    const files = new Map<string, FakeFile>(
+      Object.entries(this.headFiles.get(number) ?? {}).map(([path, file]) => [
+        path,
+        typeof file === "string" ? { mode: "100644", text: file } : file,
+      ]),
+    );
+    const tree = repo.addTree(files);
+    return repo.addCommit({
+      tree,
+      parents: [],
+      message: `head of pull request ${number}`,
+      signature: {
+        name: "t",
+        email: "t@example.com",
+        date: "2026-01-01T00:00:00Z",
+      },
     });
   }
 

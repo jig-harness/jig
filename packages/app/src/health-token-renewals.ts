@@ -15,17 +15,34 @@ const LABELS: Record<Entry["state"], string> = {
   expired: "Expired",
 };
 
-export function tokenRenewalAlerts(health: ViewerHealthSummary): string[] {
+export function tokenRenewalAlerts(
+  health: ViewerHealthSummary,
+  live: boolean,
+): string[] {
   const alarmed = (health.tokenRenewals ?? []).filter(
     ({ state }) => state !== "ok",
   );
   return alarmed.map(
     ({ owner, reason }) =>
-      `GitHub token renewal needs attention for ${owner}${reason ? `: ${reason}` : "."}`,
+      `${live ? "GitHub token renewal needs" : "At the last report GitHub token renewal needed"} attention for ${owner}${reason ? `: ${reason}` : "."}`,
   );
 }
 
-export function tokenRenewalFacts(health: ViewerHealthSummary): HTMLElement[] {
+function summary(alarmed: number, live: boolean): string {
+  const owners = `${reported(alarmed)} ${alarmed === 1 ? "owner" : "owners"}`;
+  if (!live)
+    return alarmed
+      ? `${owners} needed attention at the last report`
+      : "All configured GitHub owners were renewed at the last report.";
+  return alarmed
+    ? `${owners} ${alarmed === 1 ? "needs" : "need"} attention`
+    : "All configured GitHub owners are renewed.";
+}
+
+export function tokenRenewalFacts(
+  health: ViewerHealthSummary,
+  live: boolean,
+): HTMLElement[] {
   const renewals = health.tokenRenewals;
   if (!renewals?.length) return [];
   const alarmed = renewals.filter(({ state }) => state !== "ok").length;
@@ -39,13 +56,7 @@ export function tokenRenewalFacts(health: ViewerHealthSummary): HTMLElement[] {
         icon(alarmed ? "warning" : "clock", 17),
         "GitHub token renewal",
       ),
-      h(
-        "p",
-        "muted",
-        alarmed
-          ? `${reported(alarmed)} ${alarmed === 1 ? "owner needs" : "owners need"} attention`
-          : "All configured GitHub owners are renewed.",
-      ),
+      h("p", "muted", summary(alarmed, live)),
       h(
         "strong",
         `health-figure${alarmed ? " checking-text" : ""}`,

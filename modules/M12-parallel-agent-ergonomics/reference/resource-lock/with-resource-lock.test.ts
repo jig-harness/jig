@@ -261,12 +261,17 @@ test("the holder's identity stands beside the lock while it runs, and goes with 
       "-e",
       `console.log(require("node:fs").readFileSync(${JSON.stringify(`${lock}.holder`)}, "utf8"))`,
     ],
-    { LOCK_NAME: "recorded" },
+    { LOCK_NAME: "recorded", LOCK_RUN_COST: "0.25" },
   );
   expectRunExit(r, 0);
-  const holder = JSON.parse(r.out) as { pid: number; hostId: string };
+  const holder = JSON.parse(r.out) as {
+    pid: number;
+    hostId: string;
+    runCost: number;
+  };
   expect(holder.pid).toBeGreaterThan(0);
   expect(typeof holder.hostId).toBe("string");
+  expect(holder.runCost).toBe(0.25);
   expect(existsSync(lock)).toBe(false);
   expect(existsSync(`${lock}.holder`)).toBe(false);
 });

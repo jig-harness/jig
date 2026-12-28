@@ -1,3 +1,4 @@
+import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: ending, every half minute, the attempts whose host went away, so that
 // another host may take their work (storage/lapse.ts decides which). Each one
 // ended is told, so the journal says which host left which work.
@@ -29,7 +30,7 @@ export function startLapses(options: LapseOptions): AsyncDisposable {
     await clock.sleep(START_MS, signal);
     while (!signal.aborted) {
       try {
-        const ended = await storage.lapseAttempts();
+        const ended = await observeLoopPass("lapses", storage.lapseAttempts);
         if (ended.ok) ended.value.forEach(onLapse);
         else onDefect();
       } catch {

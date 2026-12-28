@@ -20,19 +20,29 @@ import type {
   CommentFact,
   FoundComment,
   IssueFact,
+  IssueRelation,
   LabelledIssueState,
   LedgerIssue,
   PoolQuery,
   StartedIssueActivity,
   WindowSpec,
 } from "../../../../../../plugin/shared/tracker/port.ts";
-import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
+import type {
+  CorePoolIssue,
+  CoreRelatedIssue,
+  CoreTracker,
+} from "../facets/tracker.ts";
 import { TrackerRequestError } from "../../../../../../plugin/shared/tracker/port.ts";
+import {
+  readSignal,
+  refuseStopped,
+} from "../../../../../../plugin/shared/tracker/facets/bounds.ts";
 import { checkPoolQuery, inWindow } from "../requests.ts";
 import { epicTypesOfLabel } from "../../../../../../plugin/shared/tracker-labels.ts";
 import type { Client, IssueListing } from "./client.ts";
 import { dispatchSource } from "./dispatch-source.ts";
 import { changeProbe } from "./dispatch-reads.ts";
+import { issueNodes } from "./epic-reads.ts";
 import { STATE_TYPES } from "../../../../../../plugin/shared/tracker/github/model.ts";
 import {
   ancestorFields,
@@ -70,6 +80,7 @@ type ReportOps = Pick<
   | "facetReport"
   | "dispatchSource"
   | "changedSince"
+  | "relatedIssues"
 >;
 
 /** What the reports borrow from the pickup operations. */
@@ -84,7 +95,15 @@ export interface Readers {
     extra?: string,
     signal?: AbortSignal,
   ): Promise<Array<{ issue: GhIssue; raw: Record<string, unknown> }>>;
+  /** An issue's relations read beside its own fields; `null` when they were not read whole. */
+  relations: {
+    fields: string;
+    of(raw: Record<string, unknown>, issue: GhIssue): IssueRelation[] | null;
+  };
 }
+
+/** Issues per request with their relations and comments: each holds up to about 1,000 objects. */
+const RELATED_BATCH = 10;
 
 /** Ancestors read past the attribution walk's depth, to detect a longer chain. */
 const PARENT_DEPTH = 5;
@@ -618,6 +637,29 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       return found === null
         ? null
         : pool(found.issue, found.raw, signal, verifySize);
+    },
+
+    async relatedIssues(keys, options) {
+      const signal = readSignal(options);
+      refuseStopped(signal);
+      const nodes = await issueNodes(
+        client,
+        keys,
+        {
+          name: "TrackerRelatedIssues",
+          selection: `${client.fields} ${OPEN_CHILDREN} ${readers.relations.fields}`,
+          cap: RELATED_BATCH,
+        },
+        signal,
+      );
+      const out = new Map<string, CoreRelatedIssue>();
+      for (const [key, raw] of nodes) {
+        const issue = parseIssue(raw, ctx);
+        const relations = readers.relations.of(raw, issue);
+        if (relations !== null)
+          out.set(key, { ...(await pool(issue, raw, signal)), relations });
+      }
+      return out;
     },
 
     async openPopulation(signal) {

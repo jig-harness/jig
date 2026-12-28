@@ -219,13 +219,17 @@ function formatPerConfirmed(
     c.sharedExcludedEventCount > 0
       ? ` (+ ${c.sharedExcludedEventCount} cross-severity shared excluded: ${fmt(c.sharedExcludedTotal)}${sharedMissingPart})`
       : "";
+  const missingEventsPart =
+    c.missingEventCount > 0
+      ? `, ${c.missingEventCount} missing lifecycle event(s)`
+      : "";
   if (c.status === "defined" && c.costPerConfirmed !== null) {
     return `${fmt(c.costPerConfirmed)}/confirmed (${fmt(c.observedTotal)} / ${c.denominator} confirmed)${sharedNote}`;
   }
   if (c.status === "zero-confirmations") {
     return `totals only: ${fmt(c.observedTotal)} (0 independently confirmed findings — ratio undefined)${sharedNote}`;
   }
-  return `totals only: ${fmt(c.observedTotal)} (${c.measuredCount}/${c.totalCount} measured, ${c.missingCount} missing; ${c.denominator} confirmed)${sharedNote}`;
+  return `totals only: ${fmt(c.observedTotal)} (${c.measuredCount}/${c.totalCount} measured, ${c.missingCount} missing${missingEventsPart}; ${c.denominator} confirmed)${sharedNote}`;
 }
 
 function formatHeader(report: StudyReport): string[] {

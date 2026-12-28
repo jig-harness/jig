@@ -227,6 +227,10 @@ const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
   checking: "Checking",
 };
 
+function workflowLabel(row: ViewerRowUpdate): string | undefined {
+  return row.trackerState ?? (row.workflowState && words(row.workflowState));
+}
+
 /** `listed` rows come from a Hub without feeds. It judges no merge, so their
  * own state says where the work is. */
 export function statusBadges(
@@ -240,11 +244,12 @@ export function statusBadges(
   // state more than its tracker's.
   const own =
     listed || (!merge && !row.driveState && row.state !== row.workflowState);
+  const workflow = workflowLabel(row);
   const tags = h(
     "div",
     "badges",
     own && h("span", `tag ${style ?? ""}`.trimEnd(), text),
-    row.workflowState && h("span", "tag", words(row.workflowState)),
+    workflow && h("span", "tag", workflow),
     row.driveState && h("span", "tag execution", words(row.driveState)),
     merge &&
       h(
@@ -285,6 +290,8 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   function fact(text: string, style = "") {
     list.append(h("li", style, text));
   }
+  const counted = (value: number, one: string, many: string) =>
+    `${value} ${value === 1 ? one : many}`;
   if (row.isDraft) fact("Draft");
   if (row.author) fact(`By ${row.author}`);
   if (row.requestedReviewers?.length)
@@ -292,14 +299,16 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   if (row.mergeableState) fact(`Mergeability ${row.mergeableState}`);
   if (row.ciStatus)
     fact(`Checks ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
-  if (row.commentCount !== undefined) fact(`${row.commentCount} comments`);
+  if (row.commentCount !== undefined)
+    fact(counted(row.commentCount, "comment", "comments"));
   if (row.unresolvedThreadCount !== undefined)
     fact(`${row.unresolvedThreadCount} unresolved`);
   if (size && row.additions !== undefined)
     fact(`+${row.additions}`, "good mono");
   if (size && row.deletions !== undefined)
     fact(`−${row.deletions}`, "bad mono");
-  if (row.changedFiles !== undefined) fact(`${row.changedFiles} files`);
+  if (row.changedFiles !== undefined)
+    fact(counted(row.changedFiles, "file", "files"));
   list.hidden = list.childElementCount === 0;
   return list;
 }

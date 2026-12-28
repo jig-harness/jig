@@ -1,4 +1,6 @@
-// The runner's kind of work, pickup tier and share are independent of its sign-in.
+// The runner's kind of work, tier and share are independent of its sign-in.
+import type { AllowedProviders } from "@jig/protocol/contract";
+import { dispatchProvider } from "./dispatch-provider.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
 import { clip } from "./issue.ts";
@@ -10,6 +12,9 @@ export const REASON_LIMIT = 180;
 export interface Route {
   readonly stage: RunnerStage;
   readonly tier?: RunnerTier;
+  /** The repository of the work, as `owner/name`. */
+  readonly repo?: string;
+  readonly allowedProviders?: AllowedProviders;
 }
 
 export function stageOf(targetKind: string, actionKind: string): RunnerStage {
@@ -23,10 +28,10 @@ export function choiceReason(
   decision: string,
   passed: readonly string[],
 ): string {
-  const work = route.tier ? `${route.tier} pickup` : route.stage;
+  const work = route.tier ? `${route.tier} ${route.stage}` : route.stage;
   if (!runner)
     return clip(
-      `No runner is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
+      `No agent is available for ${work}${passed.length ? ` because ${passed.join(", ")}` : ""}.`,
       REASON_LIMIT,
       "….",
     );
@@ -39,19 +44,42 @@ export function choiceReason(
 export function routingEnabled(runner: Runner): boolean {
   return (
     runnerModelTier(runner) === "scout" ||
-    [runner.stages, runner.tiers, runner.stageCaps, runner.weight].some(
-      (field) => field !== undefined,
-    )
+    [
+      runner.stages,
+      runner.tiers,
+      runner.stageCaps,
+      runner.weight,
+      runner.repositories,
+      runner.repositoryStages,
+    ].some((field) => field !== undefined)
   );
 }
 
-export function outsideRoute(runner: Runner, { stage, tier }: Route) {
-  if (runner.stages && !runner.stages.includes(stage))
-    return `${runner.name} does not serve ${stage}`;
+function providerDenial(runner: Runner, allowedProviders?: AllowedProviders) {
+  if (!allowedProviders) return undefined;
+  const provider = dispatchProvider(runner);
+  return allowedProviders.includes(provider)
+    ? undefined
+    : `dispatch.allowed_providers excludes ${provider} for ${runner.name}`;
+}
+
+export function outsideRoute(
+  runner: Runner,
+  { stage, tier, repo, allowedProviders }: Route,
+) {
+  const denial = providerDenial(runner, allowedProviders);
+  if (denial) return denial;
+  if (repo !== undefined && runner.repositories?.includes(repo) === false)
+    return `${runner.name} does not serve ${repo}`;
+  const inRepo =
+    repo === undefined ? undefined : runner.repositoryStages?.[repo];
+  const stages = inRepo ?? runner.stages;
+  if (stages && !stages.includes(stage))
+    return `${runner.name} does not serve ${stage}${inRepo ? ` in ${repo}` : ""}`;
   if (stage === "pickup" && runnerModelTier(runner) === "scout")
     return scoutPickupRefusal(runner);
   if (tier && runner.tiers && !runner.tiers.includes(tier))
-    return `${runner.name} does not serve ${tier} pickups`;
+    return `${runner.name} does not serve ${tier} ${stage}s`;
   if (runner.weight === 0) return `${runner.name} has weight 0`;
   return undefined;
 }
@@ -78,14 +106,14 @@ function savedCredits(file: string | undefined): Map<string, number> {
  * chosen runner spends the total. An unavailable runner earns nothing. */
 export function runnerTurn(file?: string) {
   const credits = savedCredits(file);
-  const pending = new Map<Runner, number>();
+  const pending = new Map<string, number>();
   const weight = (runner: Runner) => runner.weight ?? 1;
   const totalOf = (eligible: readonly Runner[]) =>
     eligible.reduce((sum, runner) => sum + weight(runner), 0);
   const credit = (runner: Runner) => credits.get(runner.name) ?? 0;
   return {
     reserve(runner: Runner, change: 1 | -1) {
-      pending.set(runner, (pending.get(runner) ?? 0) + change);
+      pending.set(runner.name, (pending.get(runner.name) ?? 0) + change);
     },
     started(chosen: Runner, eligible: readonly Runner[]) {
       const total = totalOf(eligible);
@@ -99,7 +127,9 @@ export function runnerTurn(file?: string) {
     choose(eligible: readonly Runner[]) {
       const total = totalOf(eligible);
       const score = (runner: Runner) =>
-        credit(runner) + weight(runner) - (pending.get(runner) ?? 0) * total;
+        credit(runner) +
+        weight(runner) -
+        (pending.get(runner.name) ?? 0) * total;
       return eligible.reduce<Runner | undefined>(
         (best, runner) =>
           !best || score(runner) > score(best) ? runner : best,

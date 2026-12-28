@@ -222,8 +222,8 @@ export const FORGE_CLAIMS_CHAPTER: Chapter = {
   summary:
     "The claims a driver posts on a pull request: its takeover of another clone's drive, and its announcement that a head is safe to merge.",
   version: 1,
-  status: "provisional",
-  planItems: [{ item: 49, epic: 865 }],
+  status: "stable",
+  planItems: [],
   module: "tools/protocol/chapters/forge-claims.ts",
   sections: [
     { source: `${REGISTRY}#RECORD_KINDS`, render: kindsTable },

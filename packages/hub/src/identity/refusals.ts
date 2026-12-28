@@ -36,13 +36,24 @@ export function accepted<Result extends Decision>(
 }
 
 /** A viewer decision's refusal as the listener answers it. */
-export function viewerRefusal({ code, reason, retryMs }: ViewerFailure) {
+export function viewerRefusal({
+  code,
+  reason,
+  retryMs,
+  choices,
+}: ViewerFailure) {
   if (!isRefusalCode(code)) return new RequestRefusal("internal-defect");
   return new RequestRefusal(
     code,
     code === "hub-busy" ? 1_000 : retryMs,
     undefined,
-    code === "budget-exhausted" || code === "work-stopped" ? reason : undefined,
+    code === "budget-exhausted" ||
+      code === "work-stopped" ||
+      code === "hub-busy" ||
+      code === "payload-too-large" ||
+      choices
+      ? reason
+      : undefined,
   );
 }
 

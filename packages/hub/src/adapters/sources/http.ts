@@ -1,3 +1,4 @@
+import { countLoopRead, measureLoopWork } from "../loop-stalls.ts";
 // Scope: one HTTP request to a source and what its answer means to the
 // governed call (ADR-0021). A credential goes to the one address the Hub was
 // built with: no redirect is followed and certificates are always checked.
@@ -17,6 +18,10 @@ import type { GithubBudget, GithubResource } from "./github-budget.ts";
 
 export type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
+/** What one answer says about the credential it was sent with: the source
+ * refused it, or took it. Most failures say neither. */
+export type CredentialVerdict = "refused" | "accepted";
+
 export interface HttpOptions {
   readonly fetch: Fetch;
   readonly clock: HubClock;
@@ -34,9 +39,29 @@ export interface HttpOptions {
     resource: GithubResource,
     retryAtMs: number,
   ) => void;
+  /** Told what each answer says about the credential, with the
+   * authorization that was sent. */
+  readonly onCredential?: (verdict: CredentialVerdict, sent: string) => void;
+}
+
+/** Keep only the verdicts of requests sent with the credential in use now: a
+ * late answer to a replaced token says nothing about its successor. */
+export function onCurrentCredential<
+  Options extends Pick<HttpOptions, "onCredential">,
+>(options: Options, current: () => string | undefined): Options {
+  const { onCredential } = options;
+  return onCredential === undefined
+    ? options
+    : {
+        ...options,
+        onCredential: (verdict, sent) => {
+          if (sent === current()) onCredential(verdict, sent);
+        },
+      };
 }
 
 export interface HttpRequest {
+  readonly onSend?: ((atMs: number) => void) | undefined;
   readonly key: string;
   readonly budgetKey?: string | undefined;
   readonly priority?: boolean | undefined;
@@ -53,13 +78,21 @@ export interface HttpRequest {
   readonly acceptedPost?: true;
   /** Keep a whole number that JavaScript would round as its text. */
   readonly exactNumbers?: true;
+  /** Byte bound for a raw text response, returned as a prefix if larger. */
+  readonly rawBytes?: number;
   readonly deadline: Deadline;
-  readonly linearBackoffMs?: number;
+  /** How this kind of source names the end of a spent quota. Without it,
+   * GitHub's way. */
+  readonly quotaReset?: QuotaReset | undefined;
 }
+
+/** When a spent quota returns, or null when the headers do not say. */
+export type QuotaReset = (headers: Headers, nowMs: number) => number | null;
 
 export interface HttpAnswer {
   readonly headers: Headers;
   readonly body: unknown;
+  readonly truncated?: boolean;
 }
 
 /** The pause before the one repeat of a request that met an outage. */
@@ -132,24 +165,35 @@ function windowResetOf(headers: Headers): number | null {
   return reset === null ? null : reset * 1_000;
 }
 
-/** Retry-After governs the wait. Linear refills during the window, and a wait of
- * zero would let its readers ask without a pause. */
-function resetOf(headers: Headers, nowMs: number, linearBackoffMs?: number) {
+/** The end that Retry-After names, which governs the wait of every source. */
+function retryAfter(headers: Headers, nowMs: number): number | null {
   const after = wholeNumber(headers, "retry-after");
   const named = nowMs + (after ?? 0) * 1_000;
-  if (
-    after !== null &&
-    Number.isSafeInteger(named) &&
-    (after > 0 || linearBackoffMs === undefined)
-  )
-    return named;
-  const reset = windowResetOf(headers);
-  if (linearBackoffMs === undefined) return reset;
-  return Math.min(
-    nowMs + linearBackoffMs,
-    reset !== null && reset > nowMs ? reset : Infinity,
-  );
+  return after !== null && Number.isSafeInteger(named) ? named : null;
 }
+
+/** The same end, unless it is now: a wait of zero would let the readers of a
+ * shared quota ask without a pause. */
+export const namedQuotaReset: QuotaReset = (headers, nowMs) => {
+  const named = retryAfter(headers, nowMs);
+  return named !== null && named > nowMs ? named : null;
+};
+
+const githubQuotaReset: QuotaReset = (headers, nowMs) =>
+  retryAfter(headers, nowMs) ?? windowResetOf(headers);
+
+/** Linear refills during the window, so its end is only the longest wait. */
+export const linearQuotaReset =
+  (backoffMs: number): QuotaReset =>
+  (headers, nowMs) => {
+    const named = namedQuotaReset(headers, nowMs);
+    if (named !== null) return named;
+    const reset = windowResetOf(headers);
+    return Math.min(
+      nowMs + backoffMs,
+      reset !== null && reset > nowMs ? reset : Infinity,
+    );
+  };
 
 function isSpent({ status, headers }: Response): boolean {
   return (
@@ -164,30 +208,35 @@ function isSpent({ status, headers }: Response): boolean {
 function statusFailure(
   response: Response,
   nowMs: number,
-  linearBackoffMs?: number,
+  quotaReset: QuotaReset,
 ): SendResult<never> | undefined {
-  if (isSpent(response))
-    return quotaWait(resetOf(response.headers, nowMs, linearBackoffMs));
+  if (isSpent(response)) return quotaWait(quotaReset(response.headers, nowMs));
   if (response.status >= 500) return outage("server-fault");
   return [401, 404].includes(response.status)
     ? refused("access-missing")
     : undefined;
 }
 
-/** The text of an answer, or undefined when it is larger than any the Hub
- * asks for. The rest of such an answer is not read. */
-async function textOf({ body }: Response): Promise<string | undefined> {
-  if (body === null) return "";
+/** Consume a bounded prefix. Leaving the loop cancels the rest of the body. */
+async function textPrefix({ body }: Response, limit: number) {
   const decoder = new TextDecoder();
   let bytes = 0;
   let text = "";
-  // Leaving the loop cancels what is left of the body.
-  for await (const chunk of body) {
-    bytes += chunk.byteLength;
-    if (bytes > MAX_ANSWER_BYTES) return undefined;
-    text += decoder.decode(chunk, { stream: true });
+  for await (const chunk of body ?? []) {
+    const kept = chunk.subarray(0, limit - bytes);
+    bytes += kept.byteLength;
+    text += measureLoopWork(() => {
+      countLoopRead(0, kept.byteLength);
+      return decoder.decode(kept, { stream: true });
+    });
+    if (kept.byteLength < chunk.byteLength) return { text, truncated: true };
   }
-  return text + decoder.decode();
+  return { text: text + decoder.decode(), truncated: false };
+}
+
+async function textOf(response: Response, limit = MAX_ANSWER_BYTES) {
+  const { text, truncated } = await textPrefix(response, limit);
+  return truncated ? undefined : text;
 }
 
 const exactNumber = (
@@ -201,8 +250,12 @@ const exactNumber = (
     ? context?.source
     : value;
 
-async function forbiddenAnswer(response: Response, nowMs: number) {
-  const text = await textOf(response);
+async function forbiddenAnswer(
+  response: Response,
+  nowMs: number,
+  limit?: number,
+) {
+  const text = await textOf(response, limit);
   try {
     const body = text === undefined ? undefined : JSON.parse(text);
     if (secondaryMessage(fieldsOf(body)?.message))
@@ -219,35 +272,56 @@ async function readAnswer(
   nowMs: number,
 ): Promise<SendResult<HttpAnswer>> {
   const { headers } = response;
-  const failure = statusFailure(response, nowMs, request.linearBackoffMs);
+  const { quotaReset = githubQuotaReset } = request;
+  const failure = statusFailure(response, nowMs, quotaReset);
   if (failure !== undefined) {
     await response.body?.cancel();
     return failure;
   }
-  if (response.status === 403) return await forbiddenAnswer(response, nowMs);
+  if (response.status === 403)
+    return await forbiddenAnswer(response, nowMs, request.rawBytes);
   if (request.acceptedPost) {
     await response.body?.cancel();
     return response.status === 202
       ? { kind: "success", value: { headers, body: null } }
       : refused("invalid-reply");
   }
+  if (request.rawBytes !== undefined)
+    return await rawAnswer(response, request.headers.Accept, request.rawBytes);
   const text = await textOf(response);
   if (text === undefined) return refused("invalid-reply");
   let body: unknown;
   try {
-    body = JSON.parse(text, request.exactNumbers && exactNumber);
+    body = measureLoopWork(() =>
+      JSON.parse(text, request.exactNumbers && exactNumber),
+    );
   } catch {
     return refused("invalid-reply");
   }
   // Linear refuses a query with 400 and a GraphQL body that says why.
   const answer = { headers, body };
   if (request.graphql !== undefined) {
-    const failed = graphqlFailure(answer, nowMs, request.linearBackoffMs);
+    const failed = graphqlFailure(answer, nowMs, quotaReset);
     if (failed !== undefined) return failed;
   }
   return response.ok
     ? { kind: "success", value: answer }
     : refused("invalid-reply");
+}
+
+async function rawAnswer(
+  response: Response,
+  accept: string | undefined,
+  limit: number,
+): Promise<SendResult<HttpAnswer>> {
+  const { headers } = response;
+  const type = headers.get("content-type")?.split(";", 1)[0];
+  if (response.status !== 200 || type !== accept) {
+    await response.body?.cancel();
+    return refused("invalid-reply");
+  }
+  const { text, truncated } = await textPrefix(response, limit);
+  return { kind: "success", value: { headers, body: text, truncated } };
 }
 
 const secondaryMessage = (message: unknown) =>
@@ -256,8 +330,46 @@ const secondaryMessage = (message: unknown) =>
 
 type SendOptions = Pick<
   HttpOptions,
-  "fetch" | "clock" | "stopping" | "githubBudget" | "onGithubWait"
+  | "fetch"
+  | "clock"
+  | "stopping"
+  | "githubBudget"
+  | "onGithubWait"
+  | "onCredential"
 >;
+
+/** A 401 refuses the credential, and so does an authentication error inside a
+ * GraphQL answer. A 403 or 404 names one item this credential may not see. */
+function credentialVerdict(
+  status: number,
+  answer: SendResult<HttpAnswer>,
+): CredentialVerdict | undefined {
+  if (status === 401) return "refused";
+  if (answer.kind === "success") return "accepted";
+  return answer.kind === "refused" &&
+    answer.code === "access-missing" &&
+    status !== 403 &&
+    status !== 404
+    ? "refused"
+    : undefined;
+}
+
+/** Tell the transport what one answer says about its credential. */
+function toldCredential(
+  { onCredential }: SendOptions,
+  sent: string,
+  status: number,
+  answer: SendResult<HttpAnswer>,
+): SendResult<HttpAnswer> {
+  const verdict = credentialVerdict(status, answer);
+  try {
+    if (verdict !== undefined) onCredential?.(verdict, sent);
+  } catch {
+    // A token file that cannot be read now tells nothing, and the answer the
+    // source gave stays what it was.
+  }
+  return answer;
+}
 
 async function githubAnswer(
   options: SendOptions,
@@ -297,6 +409,7 @@ export async function sendOnce(
         kind: "refused",
         code: "access-missing",
         resetAtMs: options.clock.wallMs() + RENEWED_MS,
+        unsent: true,
       }
     : await sendAs(authorization, options, request);
 }
@@ -344,6 +457,7 @@ async function sendAs(
   );
   const finish = githubBudget?.begin(resource, cost);
   try {
+    request.onSend?.(clock.wallMs());
     const response = await fetch(url, {
       method,
       headers: {
@@ -361,9 +475,14 @@ async function sendAs(
         ),
       ),
     } as BunFetchRequestInit);
-    return githubBudget
-      ? await githubAnswer(options, request, response, resource)
-      : await readAnswer(response, request, clock.wallMs());
+    return toldCredential(
+      options,
+      authorization,
+      response.status,
+      githubBudget
+        ? await githubAnswer(options, request, response, resource)
+        : await readAnswer(response, request, clock.wallMs()),
+    );
   } catch {
     // The request got no answer. Its own error can name an address, and the
     // class is all a caller may learn.
@@ -465,17 +584,39 @@ async function repeat(
 }
 
 /** Send a read, and once more when the first met an outage. A failure that
- * remains has spent every attempt, which is what opens the circuit breaker. */
+ * remains has spent every attempt, which is what opens the circuit breaker.
+ * A server fault of one query can be told apart: "split" leaves the repeat to
+ * smaller queries, and "isolate" repeats without opening the breaker. With
+ * "isolate-all" no failure opens it, also when no answer came. "once" and
+ * "isolate-once" send a single attempt without repeating: "once" exhausts on
+ * any remote failure, while "isolate-once" never opens the breaker. */
 export async function sendRead(
   options: HttpOptions,
   request: HttpRequest,
+  faults:
+    | "retry"
+    | "split"
+    | "isolate"
+    | "isolate-all"
+    | "once"
+    | "isolate-once" = "retry",
 ): Promise<SendResult<HttpAnswer>> {
+  const isolated = (answer: SendResult<HttpAnswer>) =>
+    faults !== "retry" &&
+    faults !== "once" &&
+    answer.kind === "remote-failure" &&
+    (faults === "isolate-all" ||
+      faults === "isolate-once" ||
+      answer.cause === "server-fault");
   const first = await sendOnce(options, request);
   if (first.kind !== "remote-failure") return first;
+  if (faults === "once") return { ...first, exhausted: true };
+  if (faults === "isolate-once" || (faults === "split" && isolated(first)))
+    return first;
   const last = await repeat(options, request);
   if (last === "held") return first;
   const final = last ?? first;
-  return final.kind === "remote-failure"
+  return final.kind === "remote-failure" && !isolated(final)
     ? { ...final, exhausted: true }
     : final;
 }
@@ -497,7 +638,7 @@ export function errorsOf(body: unknown): readonly string[] {
 function graphqlFailure(
   { headers, body }: HttpAnswer,
   nowMs: number,
-  linearBackoffMs?: number,
+  quotaReset: QuotaReset,
 ): SendResult<never> | undefined {
   const errors = errorsOf(body);
   if (errors.length === 0) return undefined;
@@ -512,7 +653,7 @@ function graphqlFailure(
   const is = (...types: readonly string[]) =>
     errors.some((type) => types.includes(type));
   if (is("RATE_LIMITED", "RATELIMITED"))
-    return quotaWait(resetOf(headers, nowMs, linearBackoffMs));
+    return quotaWait(quotaReset(headers, nowMs));
   if (is("AUTHENTICATION_ERROR")) return refused("access-missing");
   const data = fieldsOf(body)?.data;
   if (data !== undefined && data !== null) return undefined;

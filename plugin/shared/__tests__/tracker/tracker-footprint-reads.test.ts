@@ -232,6 +232,97 @@ test("offset comment pages charge the footprint page bound once per page", async
     ),
   ).rejects.toThrow("exceeds ten pages");
 });
+function shiftedOffsetListing(deletions: number) {
+  const ids = ["a", "b", "c", "d", "e", "f", "g"];
+  let live = ids;
+  const requests: (readonly [number, number])[] = [];
+  const t: JiraTransport = async (req) => {
+    const startAt = Number(req.query?.startAt ?? 0);
+    const maxResults = Number(req.query?.maxResults ?? 100);
+    requests.push([startAt, maxResults]);
+    const values = live
+      .slice(startAt, startAt + maxResults)
+      .map((id) => ({ id }));
+    const answer = { values, isLast: startAt + maxResults >= live.length };
+    if (startAt === 4 && maxResults === 2 && live === ids)
+      live = ids.slice(deletions);
+    return answer;
+  };
+  return {
+    requests,
+    read: () =>
+      offsetPages(
+        t,
+        { method: "GET", path: "label" },
+        {
+          items: "values",
+          idOf: (v) => v.id,
+          where: "labels",
+          pageSize: 2,
+        },
+      ),
+  };
+}
+
+test.each([
+  {
+    deletions: 1,
+    retryAt: 3,
+    nextAt: 5,
+    probes: [
+      [3, 1],
+      [2, 1],
+    ],
+  },
+  {
+    deletions: 2,
+    retryAt: 2,
+    nextAt: 4,
+    probes: [
+      [3, 1],
+      [2, 1],
+      [1, 1],
+    ],
+  },
+])(
+  "offset listing recovers a later page after $deletions earlier items are deleted",
+  async ({ deletions, retryAt, nextAt, probes }) => {
+    const { read, requests } = shiftedOffsetListing(deletions);
+    expect((await read()).map((value) => value.id)).toEqual([
+      "a",
+      "b",
+      "c",
+      "d",
+      "e",
+      "f",
+      "g",
+    ]);
+    expect(requests).toEqual([
+      [0, 2],
+      [2, 2],
+      [1, 1],
+      [4, 2],
+      ...probes,
+      [retryAt, 2],
+      [nextAt, 2],
+      [nextAt - 1, 1],
+    ]);
+  },
+);
+
+test("offset listing fails after confirming a shift beyond one page", async () => {
+  const { read, requests } = shiftedOffsetListing(3);
+  await expect(read()).rejects.toThrow("moved further than one page");
+  expect(requests).toEqual([
+    [0, 2],
+    [2, 2],
+    [1, 1],
+    [4, 2],
+    [3, 1],
+    [2, 1],
+    [1, 1],
+  ]);
+});
 test("writes record every governed call under footprint and reject malformed paths before sending", async () => {
   const { t, calls } = harness();
   const operations: string[] = [];

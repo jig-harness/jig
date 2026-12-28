@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { FULL_MEMBER } from "../../../core/chat/__tests__/full-member.ts";
 import { createScriptedWorkStore } from "../../../core/chat/__tests__/scripted-work-store.ts";
 import { describe, expect, test } from "bun:test";
+import { openRecoveredChatFixture } from "./recovered-chat-fixture.ts";
 import { createMemoryBreakerStore } from "../../memory-breaker-store.ts";
 import { createMemoryBudget } from "../../memory-budget.ts";
 import { createMemoryActorDirectory } from "../memory-chat-links.ts";
@@ -11,6 +12,7 @@ import {
 } from "../sqlite-chat-links.ts";
 import { createSqliteDeliveryStore } from "../sqlite-delivery-store.ts";
 import {
+  parseSlashCommandAction,
   parseSocketModeEnvelope,
   startSlackSocketModeClient,
 } from "../slack-socket-mode.ts";
@@ -216,14 +218,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     });
     socketServerPort = fakeSlack.port ?? 0;
 
-    using db = new Database(":memory:");
-    migrateHub(db);
-    db.run(
-      "INSERT INTO instance_root VALUES (1, 'hub-socket-1', 1, 'manifest', 0)",
-    );
-    db.run(
-      "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
-    );
+    const fx = await openRecoveredChatFixture("hub-socket-1");
 
     const clock = createScriptedClock({ wallMs: 1_800_000_000_000 });
     const works = new Map<string, ScopedWork>([
@@ -233,6 +228,8 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
           repoId: "sample/widgets",
           evidenceRevision: 5,
           activeAttempt: 1,
+          newestAttempt: 1,
+          holds: [],
           held: false,
           humanStopped: false,
         },
@@ -241,7 +238,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     const { store, entries } = createScriptedWorkStore(works, () =>
       clock.wallMs(),
     );
-    const linkStore = createSqliteChatLinkStore(db);
+    const linkStore = createSqliteChatLinkStore(fx.storage);
     await linkStore.upsertLink(
       {
         workspaceId: "T0123456789",
@@ -278,7 +275,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
       linkStore,
       directory,
       workRequests: createWorkRequests(store),
-      journal: createSqliteInteractionJournal(db),
+      journal: createSqliteInteractionJournal(fx.storage),
     });
 
     const clientResult = await startSlackSocketModeClient({
@@ -299,6 +296,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         repoId: "sample/widgets",
         workId: "work-9",
         expectedEvidenceRevision: 5,
+        attempt: 1,
         reason: "Retry from Slack",
       });
 
@@ -382,7 +380,63 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     } finally {
       await client.stop();
       await fakeSlack.stop(true);
+      fx.close();
     }
+  });
+
+  test("a slash command tells the name of a hold or an attempt from its reason", () => {
+    const on = { repoId: "sample/widgets", workId: "work-9" };
+    const at = { ...on, expectedEvidenceRevision: 5 };
+    const cases: readonly (readonly [string, object | null])[] = [
+      ["release sample/widgets work-9 5", { ...at, kind: "work.release" }],
+      [
+        "release sample/widgets work-9 5 freeze is over",
+        { ...at, kind: "work.release", reason: "freeze is over" },
+      ],
+      [
+        "release sample/widgets work-9 5 hold:3f9a1c0b77de freeze is over",
+        {
+          ...at,
+          kind: "work.release",
+          holdId: "hold:3f9a1c0b77de",
+          reason: "freeze is over",
+        },
+      ],
+      [
+        "release sample/widgets work-9 5 question:op-1 no answer needed",
+        {
+          ...at,
+          kind: "work.release",
+          holdId: "question:op-1",
+          reason: "no answer needed",
+        },
+      ],
+      [
+        "retry sample/widgets work-9 5 3 times failed",
+        { ...at, kind: "work.retry", reason: "3 times failed" },
+      ],
+      [
+        "retry sample/widgets work-9 5 attempt:3 again",
+        { ...at, kind: "work.retry", attempt: 3, reason: "again" },
+      ],
+      [
+        "stop sample/widgets work-9 attempt:3 wrong branch",
+        {
+          ...on,
+          kind: "work.stop",
+          scope: "attempt",
+          attempt: 3,
+          reason: "wrong branch",
+        },
+      ],
+      [
+        "stop sample/widgets work-9 attempt wrong branch",
+        { ...on, kind: "work.stop", scope: "attempt", reason: "wrong branch" },
+      ],
+      ["stop sample/widgets work-9 attempt:3", null],
+    ];
+    for (const [text, action] of cases)
+      expect(parseSlashCommandAction(text)).toEqual(action as never);
   });
 
   test("pins response_url against arbitrary HTTPS SSRF and enforces /jig slash command validation", async () => {
@@ -437,16 +491,9 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     });
     ssrfPort = fakeSlack.port ?? 0;
 
-    const db = new Database(":memory:");
-    migrateHub(db);
-    db.run(
-      "INSERT INTO instance_root VALUES (1, 'hub-ssrf-1', 1, 'manifest', 0)",
-    );
-    db.run(
-      "INSERT INTO partition_head VALUES ('directory', 'directory', 0, NULL, NULL), ('work', 'work', 0, NULL, NULL)",
-    );
+    const fx = await openRecoveredChatFixture("hub-ssrf-1");
     const clock = createScriptedClock({ wallMs: 1_700_000_000_000 });
-    const linkStore = createSqliteChatLinkStore(db);
+    const linkStore = createSqliteChatLinkStore(fx.storage);
     await linkStore.upsertLink(
       {
         workspaceId: "T0123456789",
@@ -466,6 +513,8 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
             repoId: "sample/widgets",
             evidenceRevision: 5,
             activeAttempt: null,
+            newestAttempt: 1,
+            holds: [],
             held: false,
             humanStopped: false,
           },
@@ -497,7 +546,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
         },
       ]),
       workRequests: createWorkRequests(store),
-      journal: createSqliteInteractionJournal(db),
+      journal: createSqliteInteractionJournal(fx.storage),
     });
 
     const wrappedFetch = Object.assign(
@@ -578,6 +627,7 @@ describe("Fake Slack end-to-end (OP-EXT-01 webhook + OP-EXT-02 Socket Mode)", ()
     } finally {
       await clientResult.value.stop();
       await fakeSlack.stop(true);
+      fx.close();
     }
   });
 });

@@ -123,12 +123,25 @@ const WORK = {
     kind: "ci.repair",
     own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
     files: { "a.patch": ["patch", PATCH] },
-    reports: { checksPassed: false },
+    reports: { checksPassed: false, unrelatedChecks: [] },
     reply: "ci.proposed",
     payload: {
       expectedHeadSha: HEAD,
       localChecksPassed: false,
+      unrelatedChecks: [],
       patchDigest: digestOf(PATCH),
+    },
+  },
+  unrelated: {
+    kind: "ci.repair",
+    own: { ...PULL, branch: "jig/feat-7", failedChecks: ["test"] },
+    files: { "why.txt": ["log-summary", "The base fails too."] },
+    reports: { checksPassed: false, unrelatedChecks: ["test"] },
+    reply: "ci.proposed",
+    payload: {
+      expectedHeadSha: HEAD,
+      localChecksPassed: false,
+      unrelatedChecks: ["test"],
     },
   },
   followup: {

@@ -21,7 +21,7 @@ import {
 import { ledgerBody } from "./ledger-body.ts";
 
 import { scopedStateDir } from "./scoped-state-dir.ts";
-import { putLock } from "./state-rows.ts";
+import { putLock, writeState } from "./state-rows.ts";
 
 export interface Stage {
   forge: FakeForge;
@@ -62,6 +62,25 @@ export function stage(
     JSON.stringify([forgeComment(40, ledgerBody(ledger)), ...extra]),
   );
   return { forge, leaf, actor, started };
+}
+
+/** The head and label transition of the CI hold `holdCi` records. */
+export const HELD_CI = { head: "a".repeat(40), transition: "LE_1" };
+
+/** Record in the drive state a CI hold the drive added and has not released. */
+export function holdCi(s: Stage): void {
+  writeState(s.leaf, "999", {
+    ...freshState(999),
+    rounds: 2,
+    ciHold: {
+      phase: "held",
+      eventId: HELD_CI.transition,
+      addedAtHead: HELD_CI.head,
+      actor: "drive-bot",
+      createdAt: "2026-09-10T09:59:00Z",
+      checkRunWatermark: 1,
+    },
+  });
 }
 
 export function plantLock(s: Stage, pid: number, diagnosticPr = "999"): void {

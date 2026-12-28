@@ -22,7 +22,8 @@
  * typed a command into stays, and the closer gives up as soon as it sees a
  * process that was not there when the run was ending: the ending process
  * lists the shell's children as it ends, and hands that list to the closer. A
- * process table that cannot be read counts as busy. A tab Jig did not record
+ * process table that cannot be read leaves the tab alone and says so apart
+ * from a busy tab. A tab Jig did not record
  * is never touched, and nothing here fails a run: every step reports what it
  * did and the run goes on.
  *
@@ -44,9 +45,12 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { runningCompiled } from "../../../../plugin/shared/bun-child.ts";
+import {
+  guardRealStatePath,
+  jigStateDir,
+} from "../../../../plugin/shared/jig-home.ts";
 import { skillArgv } from "../../../../plugin/shared/skill-program.ts";
 import { runMain } from "../../../../plugin/shared/cli.ts";
 import { errnoCode, swallow } from "../../../../plugin/shared/errors.ts";
@@ -99,8 +103,10 @@ export interface RunTabDeps {
 
 /** Where run tabs are recorded: `JIG_ORCA_TABS_DIR`, else under the machine's Jig state. */
 function tabsRoot(env: Env = process.env): string {
-  const dir = env.JIG_ORCA_TABS_DIR?.trim();
-  return dir || join(homedir(), ".local", "state", "jig", "orca-tabs");
+  const path =
+    env.JIG_ORCA_TABS_DIR?.trim() || join(jigStateDir(env), "orca-tabs");
+  guardRealStatePath(path, env);
+  return path;
 }
 
 export function defaultRunTabDeps(env: Env = process.env): RunTabDeps {
@@ -306,6 +312,8 @@ export function tabState(
   return child ? "busy" : "idle";
 }
 
+const UNREADABLE_TABLE = "the process table could not be read";
+
 /** How closing one tab ended. */
 export type CloseOutcome =
   | "closed"
@@ -314,6 +322,7 @@ export type CloseOutcome =
   | "gone"
   | "shell gone"
   | "out of time"
+  | typeof UNREADABLE_TABLE
   | { failed: string };
 
 /** A busy tab is "reused" when a child lies outside the ending run's `known` set. */
@@ -370,7 +379,7 @@ export async function closeRunTab(
   const tableBudget = within(until, TABLE_CALL_SEC);
   if (tableBudget === null) return "out of time";
   const rows = await deps.table(tableBudget);
-  if (rows === null) return "busy";
+  if (rows === null) return UNREADABLE_TABLE;
   const state = tabState(tab, rows);
   if (state === "gone") {
     // The terminal can outlive its shell: only Orca's own answer drops it.
@@ -607,7 +616,7 @@ function childPids(tab: RunTab, rows: ProcessRow[]): number[] {
  * a child of the shell outside it is a person's new work: the closer stops
  * there and leaves the tab.
  */
-async function closeAfterExit(
+export async function closeAfterExit(
   handle: string,
   pid: number,
   known: ReadonlySet<number>,
@@ -621,7 +630,11 @@ async function closeAfterExit(
   for (;;) {
     const outcome = await closeRunTab(tab, deps, undefined, known);
     if (outcome === "reused") return "busy";
-    if (outcome !== "busy" || deps.now() >= deadline) return outcome;
+    if (
+      (outcome !== "busy" && outcome !== UNREADABLE_TABLE) ||
+      deps.now() >= deadline
+    )
+      return outcome;
     await deps.sleep(POLL_MS);
   }
 }

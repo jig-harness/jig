@@ -51,7 +51,7 @@ function noteOf(id: string, profileIndex: number): string {
   if (target) return `${prof.name} aims for ${LEVEL_NAME[target]}`;
   if (cond)
     return `${prof.name}: ${LEVEL_NAME[cond.level]}, only if ${cond.when}`;
-  return `Not in ${prof.name}: skip until it hurts`;
+  return `Not in ${prof.name}: not needed yet`;
 }
 
 export async function mapRows() {
@@ -97,7 +97,10 @@ export function mapSummary() {
       const count = Object.keys(prof.targets).length;
       const conds = Object.keys(prof.conditional).length;
       const more = conds ? `, ${conds} more if a condition holds` : "";
-      const rest = i === 0 ? " Everything else: skip until it hurts." : "";
+      const rest =
+        i === 0
+          ? " Leave the others until you notice the problem they solve."
+          : "";
       return `${prof.name}: ${count} of ${total} modules${more}.${rest}`;
     }),
   };

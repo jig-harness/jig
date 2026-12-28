@@ -1,6 +1,7 @@
 // Scope: one issue on its way to a host (OP-HOST-01): the administrator's
 // dispatch decision over the real governed read, storage and refusals, and the
 // feed that serves the offer to its host through the Hub's own listener.
+import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { createHmac, randomBytes } from "node:crypto";
 import { join } from "node:path";
@@ -26,9 +27,11 @@ import {
   TARGET,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
-import { openHost, request } from "./hub-enrollment-fixture.ts";
+import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import {
+  launch,
+  launched,
   opened,
   openLedger,
   PATCH,
@@ -668,6 +671,7 @@ test("a second command for the issue does not end the first one's offer", async 
     return baseAnswer();
   });
   const both = [dispatch(), dispatch()];
+  // Room to overtake; no write precedes a base read, so no slow disk takes it.
   await Bun.sleep(50);
   late.resolve();
   const [first, second] = await Promise.allSettled(both);
@@ -728,16 +732,98 @@ test("an offer does not leave under a grant that ended before its reply was sign
   expect((await feed.poll(null)).events).toEqual([]);
 });
 
+test("the claim checks the stored offer repository against the live grant", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch();
+  const served = await offers.feed.poll(null);
+  using db = new Database(offers.hub.config.databasePath);
+  db.run(
+    `UPDATE stream_delta SET delta=json_set(delta,'$.repo','sample/other')
+      WHERE p='work' AND json_extract(delta,'$.offerId')=?`,
+    [offerId],
+  );
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "outside-scope",
+  });
+  db.run(
+    `UPDATE stream_delta SET delta=json_set(delta,'$.repo',?)
+      WHERE p='work' AND json_extract(delta,'$.offerId')=?`,
+    [REPO, offerId],
+  );
+  expect(
+    db.run(
+      `UPDATE offer SET payload=json_set(payload,'$.targets[0].id',?)
+        WHERE p='work' AND offer_id=? AND json_extract(payload,'$.targets[0].kind')='branch'`,
+      [JSON.stringify([FORGE, "9999", "refs/heads/topic"]), offerId],
+    ).changes,
+  ).toBe(1);
+  expect(await claim(offers, served)).toEqual({
+    ok: false,
+    code: "outside-scope",
+  });
+  expect(db.query("SELECT COUNT(*) FROM attempt").values()).toEqual([[0]]);
+});
+
+test("a feed checkpoint is bound to the host and the position in its cursor", async () => {
+  await using offers = await openOffers();
+  const { feed, host, hub, scratch } = offers;
+  await offers.join();
+  const { cursor: start } = await feed.poll(null);
+  await offers.dispatch();
+  const { cursor, events } = await feed.poll(null);
+  const event = events.find(({ kind }) => kind === "work.offered");
+  if (event?.kind !== "work.offered" || !cursor || !start)
+    throw new Error("expected an offered work cursor");
+  const { streamSeq } = event.payload;
+  const ack = (cursor: string, streamSeq: number, from = host) =>
+    signedBy(from.state.current(), hub.pin, scratch.clock, "/v1/ack", {
+      kind: "host.ack",
+      v: 1,
+      id: crypto.randomUUID(),
+      payload: { cursor, streamSeq },
+    })();
+
+  const other = openHost(scratch, hub, "other");
+  await other.join({ ...request, scope: SCOPE });
+  for (const result of [
+    await ack(cursor, streamSeq + 1),
+    await ack(cursor, streamSeq, other),
+  ])
+    expect(result.payload).toMatchObject({ code: "invalid-cursor" });
+  expect(
+    await feed.ask(cursor, { ackedStreamSeq: streamSeq + 1 }),
+  ).toMatchObject({
+    payload: { code: "invalid-cursor" },
+  });
+  expect(await feed.ask(cursor, { ackedStreamSeq: streamSeq })).toMatchObject({
+    status: 200,
+  });
+  const forged = `${start.startsWith("A") ? "B" : "A"}${start.slice(1)}`;
+  for (const at of [null, cursor, forged])
+    expect(await feed.ask(at, { ackedStreamSeq: 0 })).toMatchObject({
+      payload: { code: "invalid-cursor" },
+    });
+  expect((await feed.ask(start, { ackedStreamSeq: 0 })).status).toBe(200);
+  expect(await ack(cursor, streamSeq)).toMatchObject({
+    status: 200,
+    payload: { ackedStreamSeq: streamSeq },
+  });
+  await host.restart();
+  expect(await ack(cursor, streamSeq)).toMatchObject({
+    payload: { code: "invalid-cursor" },
+  });
+});
+
 test("a held poll answers when an offer comes, when the Hub stops, and when the host is revoked", async () => {
   await using offers = await openOffers();
   const { hub, feed, dispatch } = offers;
   const { hostId } = await offers.join();
   const { cursor } = await feed.poll(null);
-  const held = () => feed.ask(cursor, { waitMs: 30_000 });
-
-  const offered = held();
+  const offered = await feed.hold(cursor);
   await dispatch();
-  expect((await offered).payload).toMatchObject({ events: [{}] });
+  expect((await offered.answer).payload).toMatchObject({ events: [{}] });
 
   const began = performance.now();
   const { cursor: after } = await feed.poll(cursor);
@@ -745,15 +831,16 @@ test("a held poll answers when an offer comes, when the Hub stops, and when the 
   expect(waited.events).toEqual([]);
   expect(performance.now() - began).toBeGreaterThan(690);
 
-  const stopped = feed.ask(after, { waitMs: 30_000 });
-  await Bun.sleep(100);
+  const stopped = await feed.hold(after);
   await hub.restart(Number(new URL(hub.pin.hubUrl).port));
-  expect(await stopped).toMatchObject({ status: 200, payload: { events: [] } });
+  expect(await stopped.answer).toMatchObject({
+    status: 200,
+    payload: { events: [] },
+  });
 
-  const revoked = feed.ask(after, { waitMs: 30_000 });
-  await Bun.sleep(100);
+  const revoked = await feed.hold(after);
   await hub.admin.revokeHost({ hostId, actor: "operator" });
-  expect(await revoked).toMatchObject({
+  expect(await revoked.answer).toMatchObject({
     status: 401,
     payload: { code: "credential-revoked" },
   });
@@ -828,4 +915,86 @@ test("a cursor is worth something only to its own host and grant", async () => {
     resetReason: "restore-resync",
     events: [],
   });
+});
+
+test("an unclaimed offer cannot start after the repository restricts its providers", async () => {
+  await using offers = await openOffers({ checkProviderPolicy: true });
+  const { hub, host, feed, scratch, reads } = offers;
+  await offers.join();
+  await offers.dispatch(ISSUE);
+  const [event] = (await feed.poll(null)).events;
+  if (event?.kind !== "work.offered") throw new Error("no offer");
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "dispatch: {allowed_providers: [openai]}",
+    }),
+  );
+  const {
+    offerId,
+    workId,
+    evidenceRevision,
+    evaluationGeneration,
+    grantRevision,
+  } = event.payload;
+  const send = signedBy(
+    host.state.current(),
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id: "provider-change",
+      payload: {
+        offerId,
+        workId,
+        expectedEvidenceRevision: evidenceRevision,
+        evaluationGeneration,
+        grantRevision,
+        idempotencyKey: "claim-provider-change",
+      },
+    },
+  );
+  expect(await send()).toMatchObject({
+    kind: "error",
+    payload: { code: "offer-expired" },
+  });
+  expect((await feed.poll(null)).events).toEqual([]);
+  expect(hub.hub.declinedDispatches()).toHaveLength(1);
+});
+
+test("a claimed attempt cannot launch if its provider policy changes before admission", async () => {
+  await using offers = await openOffers({ checkProviderPolicy: true });
+  const { feed, scratch, reads } = offers;
+  await offers.join();
+  await offers.dispatch(ISSUE);
+  const served = await feed.poll(null);
+  const [event] = served.events;
+  if (event?.kind !== "work.offered") throw new Error("no offer");
+  expect(await claim(offers, served, LEASE)).toMatchObject({ ok: true });
+
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: "dispatch: {allowed_providers: []}",
+    }),
+  );
+  using ledger = openLedger(
+    join(scratch.directory, "host"),
+    INSTANCE_ID,
+    scratch.clock.now,
+  );
+  let starts = 0;
+  const { workId, grantRevision, evidenceRevision } = event.payload;
+  const result = await ledger.perform(
+    { workId, attempt: 1, leaseId: LEASE, grantRevision, evidenceRevision },
+    launch,
+    async () => {
+      starts += 1;
+      return { applied: launched };
+    },
+  );
+  expect(result.state).toBe("not-started");
+  expect(starts).toBe(0);
 });

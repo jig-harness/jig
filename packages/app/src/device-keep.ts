@@ -23,16 +23,22 @@ function mark(storage: Flags): void {
   }
 }
 
-/** Whether this page may keep the list: the person lets it, and nobody has
- * signed out in any tab since the page opened. Without a mark whose change
- * would tell it so, it keeps nothing. */
-export function keepingHere(storage: Flags): () => boolean {
+/** The sign-in this page may keep the list of, while the person lets it and
+ * nobody has signed out in any tab since the page opened. Without a mark whose
+ * change would tell it so, it keeps nothing. */
+export function keepingHere(storage: Flags): () => string | undefined {
   if (storage.getItem(ENDED_KEY) === null) mark(storage);
   const ended = storage.getItem(ENDED_KEY);
   return () =>
-    ended !== null &&
-    keepsView(storage) &&
-    storage.getItem(ENDED_KEY) === ended;
+    ended !== null && keepsView(storage) && storage.getItem(ENDED_KEY) === ended
+      ? ended
+      : undefined;
+}
+
+/** Whether a change of `key` in another tab is a sign-out there. Without a key
+ * the site's whole storage went. */
+export function endedBy(key: string | null): boolean {
+  return key === ENDED_KEY || key === null;
 }
 
 /** A sign-out: no open tab keeps the list from now on. */
@@ -88,8 +94,8 @@ export class DeviceKeep {
   update(): void {
     const keeps = keepsView(this.#storage);
     const text = keeps
-      ? "This device keeps the last list it was shown, so Relay opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until the Hub answers."
-      : "This device keeps nothing. Relay reads the whole list each time it opens.";
+      ? "This device keeps the last list it was shown, so Jig opens at once. It holds the titles of your work, private repositories too, and no token. Nothing in it can be acted on until Jig answers."
+      : "This device keeps nothing. Jig reads the whole list each time it opens.";
     const action = keeps
       ? button("Forget this device")
       : button("Keep the list on this device");

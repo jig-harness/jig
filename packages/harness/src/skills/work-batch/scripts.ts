@@ -6,4 +6,8 @@ export const SCRIPTS: Scripts = {
     label: "work-batch",
     run: given((await import("./candidates.ts")).main),
   }),
+  "branch-check": async () => ({
+    label: "work-batch",
+    run: given((await import("./branch-check.ts")).main),
+  }),
 };

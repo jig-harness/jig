@@ -10,6 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { gitIdentityEnv } from "../../../plugin/shared/drive/proc.ts";
+import { publishReadiness } from "./driver-readiness.ts";
 import { readState } from "./state-rows.ts";
 
 const root = mkdtempSync(join(tmpdir(), "live-drivers-"));
@@ -72,6 +73,7 @@ function driver(cwd: string, marker: string, pr = "161") {
     const {resolveActor} = await import(${JSON.stringify(join(scripts, "lib/state/actor.ts"))});
     const {acquire, release} = await import(${JSON.stringify(join(scripts, "lib/driver/locks.ts"))});
     const {runMain} = await import(${JSON.stringify(join(import.meta.dir, "../../../plugin/shared/drive/cli.ts"))});
+    const {publishReadiness} = await import(${JSON.stringify(join(import.meta.dir, "driver-readiness.ts"))});
     await runMain("driver-probe", async () => {
       const s = await openStore(${JSON.stringify(pr)});
       const locks = [ {stateDir:s.stateDir, name:"pr-drive-${pr}", what:"PR"}, {stateDir:s.stateDir, name:await worktreeLockName(), what:"worktree"} ];
@@ -85,7 +87,7 @@ function driver(cwd: string, marker: string, pr = "161") {
             held:[{key:${JSON.stringify(cwd)},kind:"finding",outcome:"accepted",reason:"fixture",round:1,actor}],
             ciHold:{phase:"acquiring",previousEventId:${JSON.stringify(cwd)},head:"a".repeat(40),actor:"probe",createdAt:new Date().toISOString(),checkRunWatermark:0}
           }));
-          await Bun.write(${JSON.stringify(marker)}, JSON.stringify({dir:s.stateDir, rounds:s.read().state.rounds}));
+          await publishReadiness(${JSON.stringify(marker)}, JSON.stringify({dir:s.stateDir, rounds:s.read().state.rounds}));
           await new Response(Bun.stdin.stream()).text();
         } finally { release(locks[1]); }
       } finally { release(locks[0]); }
@@ -107,10 +109,6 @@ function driver(cwd: string, marker: string, pr = "161") {
 async function ready(path: string, child: ReturnType<typeof driver>) {
   const deadline = Date.now() + 10000;
   for (;;) {
-    // The marker's existence is not readiness: the child publishes it with a
-    // plain `Bun.write`, so a reader that saw it appear can still catch the
-    // file empty or half-written. Wait for content that parses, polling
-    // within the deadline.
     if (existsSync(path)) {
       try {
         return JSON.parse(readFileSync(path, "utf8")) as {
@@ -118,7 +116,7 @@ async function ready(path: string, child: ReturnType<typeof driver>) {
           rounds: number;
         };
       } catch {
-        // still being written; the deadline below bounds the retry
+        // Retry unreadable markers within the deadline.
       }
     }
     if (child.exitCode !== null)
@@ -130,6 +128,17 @@ async function ready(path: string, child: ReturnType<typeof driver>) {
     await Bun.sleep(10);
   }
 }
+
+test("publishes the readiness marker only after the payload is complete", async () => {
+  const marker = join(root, "partial.ready");
+  const payload = JSON.stringify({ dir: root, rounds: 1 });
+  await publishReadiness(marker, payload, async (path, content) => {
+    await Bun.write(path, "{");
+    expect(() => readFileSync(marker, "utf8")).toThrow("ENOENT");
+    await Bun.write(path, content);
+  });
+  expect(readFileSync(marker, "utf8")).toBe(payload);
+});
 
 test("live drivers in different repositories share a root without sharing state or locks", async () => {
   const a = repo("a");

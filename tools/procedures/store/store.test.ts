@@ -498,7 +498,7 @@ describe("report files and expiry together", () => {
         .missingEvidence.find((item) => item.digest === snapshot.digest);
     expect(missing()).toBeUndefined();
     const db = new Database(join(store.directory, "state.sqlite"));
-    db.run("UPDATE bundles SET content = 'altered'");
+    db.run("UPDATE bundle_contents SET content = 'altered'");
     db.close();
     expect(missing()?.state).toBe("damaged");
     // The same bundle again puts the right bytes back, once.

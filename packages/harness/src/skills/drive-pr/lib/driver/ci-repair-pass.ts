@@ -3,6 +3,8 @@ import {
   ok,
   type Outcome,
 } from "../../../../../../../plugin/shared/outcome.ts";
+import { redactReportText } from "../../../../shared/closing-report.ts";
+import { readPrSnapshot } from "../ci-hold-state.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
 import {
   type CiAttempts,
@@ -16,6 +18,7 @@ import {
   ciRepairSkillSetting,
 } from "../ci-repair-overlay.ts";
 import { ciRepairPassModel } from "../pass-model.ts";
+import { claudeModelIds } from "../../../../../../../plugin/shared/agent-harness/claude-code.ts";
 import { repairRound } from "./pass-round.ts";
 import { type RepairCi, runRepairPass } from "./repair.ts";
 import type { RepairDispatch } from "./settings.ts";
@@ -23,9 +26,11 @@ import type { ProviderTransportReset } from "../../../../shared/outbound/provide
 import { restartAfterTransportReset } from "./transport-restart.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { driverRuntime } from "./runtime.ts";
+import { rearmPass } from "./rearm.ts";
 import { handleRepairProviderWall } from "./review-quota.ts";
 import { stopFinalCi } from "./failure-stop.ts";
 import { namedThreads, readStandDown } from "./stand-down-read.ts";
+import { waitOutPushHold } from "./push-hold.ts";
 
 /**
  * What a CI-repair pass is told beside its detail: the failed runs, the
@@ -68,7 +73,6 @@ export async function afterTakeover(
 }
 
 export function repairCommand(context: DriveRoundContext): string[] | number {
-  if (context.passModelOverride) return context.agent;
   try {
     return ciRepairPassModel(
       context.agent,
@@ -76,6 +80,13 @@ export function repairCommand(context: DriveRoundContext): string[] | number {
       context.routingStage,
       undefined,
       context.passCommandNamesModel,
+      claudeModelIds(
+        context.agent[0],
+        process.env,
+        process.cwd(),
+        context.agent,
+      ),
+      context.passModelOverride,
     );
   } catch (error) {
     return stopFinalCi(
@@ -160,6 +171,95 @@ async function restartChargedTransportReset(
     : stopFinalCi("CI repair pass", decision.detail, "tool");
 }
 
+/** End the drive on a pull request that merged or closed during the pass. */
+function stoppedBeingOpen(context: DriveRoundContext): number {
+  console.error(
+    `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
+  );
+  return 5;
+}
+
+/**
+ * The step after a charged pass that ended with a non-zero exit, a deadline
+ * kill included. A pull request that is no longer open ends the drive as
+ * such, wherever its head is. The pass may have pushed its fix before it
+ * ended: a head that moved away from `head` goes back to the top of the loop,
+ * as after an exit 0. An unmoved head stops for a person, and so does one that
+ * could not be read, which is never taken as moved. A pass whose termination
+ * could not be witnessed stops whatever the head says: its locks are dropped
+ * and a descendant may still be writing to the tree. `readHead` reads the pull
+ * request.
+ */
+export async function settleFailedRepair(
+  context: DriveRoundContext,
+  head: string,
+  repair: Pick<DispatchedRepair, "code" | "unwitnessed">,
+  readHead: typeof readPrSnapshot = readPrSnapshot,
+): Promise<number | "continue"> {
+  const stop = (why: string): number =>
+    stopFinalCi(
+      "CI repair pass",
+      `the CI-repair pass failed with exit ${repair.code}${why}; stopping for /fix-ci by hand.`,
+      "tool",
+    );
+  if (repair.unwitnessed === true) return stop("");
+  const current = await readHead(context.pr, null);
+  // The read is an await a takeover can land during.
+  if (driverRuntime.compromised !== "") return await afterTakeover(context);
+  if (!current.ok)
+    return stop(
+      ` and the pull request's head could not be read (${redactReportText(current.failure.reason)})`,
+    );
+  if (current.value.state !== "OPEN") return stoppedBeingOpen(context);
+  if (current.value.head === head) return stop("");
+  console.error(
+    `  The CI-repair pass ended with exit ${repair.code}, but the pull request moved from ${head} to ${current.value.head}; gating the new head.`,
+  );
+  return "continue";
+}
+
+/**
+ * What outranks a dispatched CI-repair pass's own result, or `null`. A lock
+ * takeover outranks any exit the mailbox reports, and a directive seen right
+ * after the pass outranks the pass's result. `guarded-push.ts` exits 5 inside
+ * the pass when the pull request merged or closed: that is reported, not a CI
+ * stop nobody can push a fix to. A provider wall comes next.
+ */
+async function outrankingRepairOutcome(
+  context: DriveRoundContext,
+  repair: DispatchedRepair,
+): Promise<number | "continue" | null> {
+  if (driverRuntime.compromised !== "") return await afterTakeover(context);
+  if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
+  if (repair.code === 5) return stoppedBeingOpen(context);
+  if (repair.providerWall != null)
+    return await handleRepairProviderWall(
+      repair.providerWall,
+      context,
+      repair.providerIdentity,
+    );
+  return null;
+}
+
+/**
+ * A push refused by a mailbox `hold-push` directive is an interruption too,
+ * not a failed repair: spend no charge, wait out the hold within its bound,
+ * and let the loop re-run the CI repair on the same head — unless an outcome
+ * that outranks the pass's own result answers first.
+ */
+async function retryHeldRepair(
+  context: DriveRoundContext,
+  repair: DispatchedRepair,
+): Promise<number | "continue"> {
+  const outranked = await outrankingRepairOutcome(context, repair);
+  if (outranked !== null) return outranked;
+  return await waitOutPushHold(
+    context,
+    driverRuntime.passRound ?? 0,
+    "CI-repair pass's push",
+  );
+}
+
 /**
  * Run the repair pass for `failing` and charge it once it dispatched: a
  * charge is committed only after `runRepairPass` confirms the dispatch, so no
@@ -183,6 +283,9 @@ export async function runChargedRepair(
     failingNames,
     context.mailboxCheckpoint,
     told,
+    undefined,
+    undefined,
+    rearmPass(context),
   );
   // The pass's own pre-spawn checkpoint resumed a pause (re-gate from the
   // top) or ended the drive (stop, pause timeout, unreadable, a takeover):
@@ -192,6 +295,7 @@ export async function runChargedRepair(
   // for a re-arm, so it spends no repair charge and the next drive continues
   // the same head instead of falling through to diagnosis.
   if (repair.postPassStop !== undefined) return repair.postPassStop;
+  if (repair.pushHeld === true) return await retryHeldRepair(context, repair);
   if (await stoodDownForReview(context, head, repair)) return "continue";
   // A CI-repair pass that failed solely on a confirmed transient provider
   // transport reset is retried within its own durable budget, without
@@ -206,25 +310,9 @@ export async function runChargedRepair(
   const charged = `head ${head}: ${charges.map((charge) => `${charge}/${context.ciRepairBudget}`).join(", ")}`;
   console.error(`  Charged CI repair for ${charged}.`);
   await recordCiAttempt(context.pr, "repair", charged);
-  // A lock takeover outranks any exit the mailbox reports, and a directive
-  // seen right after the pass outranks the pass's own result; the charge
-  // stands either way, since the pass ran.
-  if (driverRuntime.compromised !== "") return await afterTakeover(context);
-  if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
-  // `guarded-push.ts` exits 5 inside the pass when the pull request merged or
-  // closed: report that, not a CI stop nobody can push a fix to.
-  if (repair.code === 5) {
-    console.error(
-      `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
-    );
-    return 5;
-  }
-  if (repair.providerWall != null)
-    return await handleRepairProviderWall(
-      repair.providerWall,
-      context,
-      repair.providerIdentity,
-    );
+  // The charge stands whatever outranks the pass's own result, since it ran.
+  const outranked = await outrankingRepairOutcome(context, repair);
+  if (outranked !== null) return outranked;
   if (repair.code !== 0) {
     if (
       context.held.length > 0 &&
@@ -232,11 +320,7 @@ export async function runChargedRepair(
         .length === 0
     )
       return "continue";
-    return stopFinalCi(
-      "CI repair pass",
-      `the CI-repair pass failed with exit ${repair.code}; stopping for /fix-ci by hand.`,
-      "tool",
-    );
+    return await settleFailedRepair(context, head, repair);
   }
   // Re-gate rather than re-check CI here: a repair that pushed moved the head,
   // which makes every piece of evidence gathered under `reviewedHead` stale,

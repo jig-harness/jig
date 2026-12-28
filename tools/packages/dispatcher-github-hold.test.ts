@@ -66,6 +66,16 @@ const REPO_ID = "1001";
 const WORK_ID = `issue:${GITHUB_FORGE}:${REPO_ID}:12`;
 const PARTITION = trackerPartition(GITHUB_FORGE);
 
+/** A response of the scripted gh that fails, as gh does: what it printed
+ * (the answer's headers with `--include`) and its error output. */
+const GH_FAILS = "ghFails";
+type GhFailure = { readonly stdout: string; readonly stderr: string };
+const isGhFailure = (value: unknown): value is GhFailure =>
+  typeof value === "object" && value !== null && "stderr" in value;
+const ghFailing = (stderr: string, stdout = ""): Record<string, unknown> => ({
+  [GH_FAILS]: { stdout, stderr },
+});
+
 const baseIssue = {
   number: 12,
   state: "open",
@@ -302,10 +312,10 @@ describe("GitHub pre-launch issue read", () => {
       "ops:hold",
     ],
     [
-      "configured CI hold",
-      { labels: [{ name: "ready-for-hub" }, { name: "checks:held" }] },
+      "configured CI hold in another case",
+      { labels: [{ name: "ready-for-hub" }, { name: "Checks:Held" }] },
       ["jig:hold", "ops:hold", "checks:held"],
-      "checks:held",
+      "Checks:Held",
     ],
   ])(
     "refuses an issue carrying %s with IssueIneligible",
@@ -323,8 +333,6 @@ describe("GitHub pre-launch issue read", () => {
       "a label the repository does not hold on",
       { labels: [{ name: "ops:hold" }, { name: "holder" }] },
     ],
-    // GitHub's labels are compared as the Hub compares them.
-    ["a hold label in another case", { labels: [{ name: "Jig:Hold" }] }],
   ])("may start on an open issue with %s", async (_case, edit) => {
     expect(await readWith(edit)).toMatchObject({ state: "open" });
   });
@@ -397,20 +405,26 @@ describe("GitHub pickup refusal lifecycle with real Hub storage", () => {
       repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
     });
     expect((await hub.hub.addPartition(PARTITION)).ok).toBe(true);
-    const observed = await hub.hub.recordSourceObservation({
-      kind: "tracker",
-      trust: "trusted",
+    const own = issueWork(GITHUB_FORGE, REPO_ID, "12");
+    const observed = await hub.hub.recordTrustedRead({
+      captured: hub.hub.captureSourceTarget(own.source),
+      sourceUpdatedAtMs: hubScratch.clock.now(),
       coverage: "complete",
-      observation: {
-        sourceInstanceId: GITHUB_FORGE,
-        namespace: REPO_ID,
-        itemId: "12",
-        sourceRevision: 1,
-        observedAtMs: hubScratch.clock.now(),
-        state: "open",
-        title: "Fix bug",
-        issueLabels: ["ready-for-hub"],
-      },
+      reads: [
+        {
+          kind: "tracker",
+          verifiedRepositoryId: REPO_ID,
+          observation: {
+            sourceInstanceId: GITHUB_FORGE,
+            namespace: REPO_ID,
+            itemId: "12",
+            observedAtMs: hubScratch.clock.now(),
+            state: "open",
+            title: "Fix bug",
+            issueLabels: ["ready-for-hub"],
+          },
+        },
+      ],
     });
     expect(observed.ok).toBe(true);
     const position = hub.hub.nextSourceInvalidation(PARTITION);
@@ -446,14 +460,19 @@ describe("GitHub pickup refusal lifecycle with real Hub storage", () => {
     const countFile = join(workDir, "gh-calls");
     writeFileSync(countFile, "0");
     responses.forEach((resp, idx) => {
-      writeFileSync(join(queueDir, `${idx}.json`), JSON.stringify(resp));
+      const failed = resp[GH_FAILS];
+      if (isGhFailure(failed)) {
+        writeFileSync(join(queueDir, `${idx}.json`), failed.stdout);
+        writeFileSync(join(queueDir, `${idx}.err`), failed.stderr);
+      } else writeFileSync(join(queueDir, `${idx}.json`), JSON.stringify(resp));
     });
     const ghBin = makeScript(
       "gh-seq",
       `n=$(cat '${countFile}')
 echo $((n + 1)) > '${countFile}'
+if [ ! -f '${queueDir}/'$n'.json' ]; then n=${Math.max(0, responses.length - 1)}; fi
 f='${queueDir}/'$n'.json'
-if [ ! -f "$f" ]; then f='${queueDir}/${Math.max(0, responses.length - 1)}.json'; fi
+if [ -f '${queueDir}/'$n'.err' ]; then cat "$f"; cat '${queueDir}/'$n'.err' >&2; exit 1; fi
 exec cat "$f"`,
     );
 
@@ -489,6 +508,22 @@ exec cat "$f"`,
       });
     };
     const hubClient = hostHub(host.state, clock);
+    /** Told once the next renewal's answer has been acted on. */
+    let renewalHeard: (() => void) | undefined;
+    const hostHubClient: typeof hubClient = {
+      ...hubClient,
+      async renew(grant) {
+        try {
+          return await hubClient.renew(grant);
+        } finally {
+          const heard = renewalHeard;
+          renewalHeard = undefined;
+          if (heard) setImmediate(heard);
+        }
+      },
+    };
+    /** Runs while the host reports the agent's end, before the Hub answers. */
+    let exiting: (() => Promise<void>) | undefined;
     const slots = openSlots(
       join(stateDir, "slots"),
       join(stateDir, "slot.json"),
@@ -521,6 +556,7 @@ exec cat "$f"`,
           : { state: "refused" };
       },
       async exited() {
+        await exiting?.();
         return {};
       },
       async recover() {
@@ -532,9 +568,10 @@ exec cat "$f"`,
     const attempts = hostAttempts(
       {
         config,
-        hub: hubClient,
+        hub: hostHubClient,
         slots,
         ledger,
+        ownIssues: async () => new Set(),
         async finish({ answer }) {
           finished += 1;
           answers.push(answer);
@@ -547,7 +584,6 @@ exec cat "$f"`,
       shutdown,
     );
 
-    const own = issueWork(GITHUB_FORGE, REPO_ID, "12");
     const offerWork = async () => {
       const { hostId, incarnation: boot, grantRevision } = host.state.current();
       const offerId = randomBytes(16).toString("hex");
@@ -620,6 +656,15 @@ exec cat "$f"`,
       terminalsOf,
       launches: () => launches,
       finished: () => finished,
+      whileExiting(run: () => Promise<void>) {
+        exiting = run;
+      },
+      /** Resolves once the next renewal's answer has been acted on. */
+      renewal() {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        renewalHeard = resolve;
+        return promise;
+      },
       answers,
       async [Symbol.asyncDispose]() {
         await hub[Symbol.asyncDispose]();
@@ -758,6 +803,34 @@ exec cat "$f"`,
     expect(world.terminalsOf()).toEqual(["released:completed"]);
   });
 
+  test("an agent that ended keeps its result while its end waits for a Hub that was away past its lease", async () => {
+    await using world = await openHostWorld({}, [baseIssue, baseIssue]);
+    let taken: Awaited<ReturnType<typeof world.attempts.take>> | undefined;
+    world.whileExiting(async () => {
+      // The Hub is away for ten minutes as the agent ends. The lease is asked
+      // about again before the report of the end gets its answer.
+      world.hubScratch.advance(10 * 60_000);
+      if (typeof taken !== "object" || !("renewNow" in taken))
+        throw new Error("expected a taken attempt");
+      const renewed = world.renewal();
+      taken.renewNow();
+      await renewed;
+    });
+    taken = await world.attempts.take(await world.nextOffer());
+    expect(typeof taken).toBe("object");
+    if (typeof taken === "object" && "ended" in taken) await taken.ended;
+    expect(world.launches()).toBe(1);
+    expect(world.events).not.toContainEqual(
+      expect.objectContaining({ event: "stopping" }),
+    );
+    expect(world.finished()).toBe(1);
+    // The stub's answer is handed on as it came.
+    expect(world.answers).toMatchObject([
+      { reason: "stub-ran: worker.evidence.updated" },
+    ]);
+    expect(world.terminalsOf()).toEqual(["released:completed"]);
+  });
+
   test("a broken workspace setup still releases with refused-before-launch and spends the attempt", async () => {
     await using world = await openHostWorld(
       { ".config/jig.yaml": "workspace:\n  setup:\n    - exit 4\n" },
@@ -784,73 +857,142 @@ exec cat "$f"`,
     });
   });
 
-  test("releaseLease with source-ineligible does not restore budget after a launch effect was reserved", async () => {
-    await using world = await openHostWorld({}, [baseIssue]);
-    const offer = await world.nextOffer();
+  test.each<[string, string, string]>([
+    [
+      "a rate limit",
+      "gh: API rate limit exceeded for user ID 1. (HTTP 429)",
+      "HTTP/2.0 429 Too Many Requests\r\nRetry-After: 1\r\n\r\n{}",
+    ],
+    [
+      "a secondary rate limit",
+      "gh: You have exceeded a secondary rate limit. (HTTP 403)",
+      "",
+    ],
+    ["a fault of GitHub's", "gh: Bad Gateway (HTTP 502)", ""],
+    [
+      "a lost connection",
+      'Get "https://api.github.com/repos/o/r/issues/12": read tcp: connection reset by peer',
+      "",
+    ],
+  ])(
+    "a pickup whose GitHub read after the claim meets %s waits, and launches on its one attempt",
+    async (_what, stderr, stdout) => {
+      await using world = await openHostWorld({}, [
+        baseIssue,
+        ghFailing(stderr, stdout),
+        baseIssue,
+        baseIssue,
+      ]);
+      const taken = await world.attempts.take(await world.nextOffer());
+      expect({ taken: typeof taken, events: world.events }).toMatchObject({
+        taken: "object",
+      });
+      if (typeof taken === "object" && "ended" in taken) await taken.ended;
+      // Reads: the claim's, the refused one, again, and the running agent's.
+      expect(world.ghCalls()).toBe(4);
+      expect(world.launches()).toBe(1);
+      expect(world.terminalsOf()).toEqual(["released:completed"]);
+    },
+    30_000,
+  );
+
+  test("any other refusal of the read after the claim still spends the attempt", async () => {
+    await using world = await openHostWorld({}, [
+      baseIssue,
+      ghFailing("gh: Not Found (HTTP 404)"),
+    ]);
+    const taken = await world.attempts.take(await world.nextOffer());
+    if (typeof taken === "object" && "ended" in taken) await taken.ended;
+    expect(world.ghCalls()).toBe(2);
+    expect(world.launches()).toBe(0);
+    expect(world.terminalsOf()).toEqual(["released:refused-before-launch"]);
+    expect(world.remainingOf()).toBe(0);
+  });
+
+  /** Claim the offered pickup from the Hub as a host would, reserve its
+   * launch when asked to, and release it before any launch for `reason`. */
+  async function releasedBeforeLaunch(
+    world: Awaited<ReturnType<typeof openHostWorld>>,
+    reason: "tracker-rate-limited" | "source-ineligible",
+    reserveLaunch: boolean,
+  ) {
+    const { offerId } = await world.nextOffer();
     const {
       hostId,
       incarnation: boot,
       grantRevision,
     } = world.host.state.current();
+    const nowMs = world.hubScratch.clock.now();
+    const authority = { hostId, boot, grantRevision, authorityGeneration: 1 };
     const claimed = await world.hub.hub.claimWork({
+      ...authority,
       id: "c1",
-      idempotencyKey: "claim-guard",
-      hostId,
-      boot,
-      grantRevision,
-      authorityGeneration: 1,
+      idempotencyKey: `claim-${reason}`,
       workId: WORK_ID,
-      offerId: offer.offerId,
+      offerId,
       expectedEvidenceRevision: 1,
       evaluationGeneration: 1,
       leaseId: "1".repeat(32),
-      expiresAtMs: world.hubScratch.clock.now() + 300_000,
-      nowMs: world.hubScratch.clock.now(),
+      expiresAtMs: nowMs + 300_000,
+      nowMs,
     });
-    expect(claimed.ok).toBe(true);
-    if (!claimed.ok) return;
-    const target = {
-      workflow: "pickup" as const,
-      model: "claude-sonnet-5-5",
-      workspaceDigest: `sha256:${"a".repeat(64)}`,
-      bindingAuthorityGeneration: 1,
-    };
-    const reserved = await world.hub.hub.reserveEffect({
-      id: "r1",
-      idempotencyKey: "res-guard",
-      hostId,
-      boot,
-      grantRevision,
-      authorityGeneration: 1,
-      workId: WORK_ID,
-      attempt: claimed.value.attempt,
-      leaseId: claimed.value.leaseId,
-      reservationId: "2".repeat(32),
-      expectedEvidenceRevision: 1,
-      effectKind: "launch",
-      effectDigest: effectDigest({
-        effectKind: "launch",
+    if (!claimed.ok) throw new Error("expected a claim");
+    const { attempt, leaseId } = claimed.value;
+    expect(world.remainingOf()).toBe(0);
+    if (reserveLaunch) {
+      const target = {
+        workflow: "pickup" as const,
+        model: "claude-sonnet-5-5",
+        workspaceDigest: `sha256:${"a".repeat(64)}`,
+        bindingAuthorityGeneration: 1,
+      };
+      const reserved = await world.hub.hub.reserveEffect({
+        ...authority,
+        id: "r1",
+        idempotencyKey: "res-guard",
         workId: WORK_ID,
-        attempt: claimed.value.attempt,
+        attempt,
+        leaseId,
+        reservationId: "2".repeat(32),
+        expectedEvidenceRevision: 1,
+        effectKind: "launch",
+        effectDigest: effectDigest({
+          effectKind: "launch",
+          workId: WORK_ID,
+          attempt,
+          target,
+        }),
         target,
-      }),
-      target,
-      evidenceDeadlineAtMs: world.hubScratch.clock.now() + 300_000,
-      nowMs: world.hubScratch.clock.now(),
-    });
-    expect(reserved.ok).toBe(true);
+        evidenceDeadlineAtMs: nowMs + 300_000,
+        nowMs,
+      });
+      expect(reserved.ok).toBe(true);
+    }
     const released = await world.hub.hub.releaseLease({
       id: "rel1",
-      idempotencyKey: "rel-guard",
+      idempotencyKey: `rel-${reason}`,
       hostId,
       authorityGeneration: 1,
-      leaseId: claimed.value.leaseId,
+      leaseId,
       workId: WORK_ID,
-      attempt: claimed.value.attempt,
-      reason: "source-ineligible",
+      attempt,
+      reason,
       nowMs: world.hubScratch.clock.now(),
     });
     expect(released.ok).toBe(true);
+  }
+
+  test("a GitHub pickup given back for the tracker's request limit before its launch keeps its attempt", async () => {
+    await using world = await openHostWorld({}, [baseIssue]);
+    await releasedBeforeLaunch(world, "tracker-rate-limited", false);
+    expect(world.remainingOf()).toBe(1);
+    expect(world.terminalsOf()).toEqual(["released:tracker-rate-limited"]);
+    expect((await world.offerWork()).decision).toMatchObject({ ok: true });
+  });
+
+  test("releaseLease with source-ineligible does not restore budget after a launch effect was reserved", async () => {
+    await using world = await openHostWorld({}, [baseIssue]);
+    await releasedBeforeLaunch(world, "source-ineligible", true);
     expect(world.remainingOf()).toBe(0);
   });
 });

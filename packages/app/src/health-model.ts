@@ -188,7 +188,7 @@ export function tallyText(tally: Tally, hosts: number): string {
   const sum = count.format(tally.sum);
   return tally.hosts === hosts
     ? sum
-    : `${sum} from ${tally.hosts} of ${hosts} hosts`;
+    : `${sum} from ${tally.hosts} of ${hosts} machines`;
 }
 
 /** A host that reported and then stopped calling. A paused host still calls,

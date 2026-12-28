@@ -44,6 +44,8 @@ export interface PrSnapshot {
   /** `MERGEABLE`, `CONFLICTING`, `UNKNOWN`; `''` when absent, `UNRECOGNISED <json>` when not a mergeability. */
   mergeable: string;
   mergeStateStatus: string;
+  /** PR creation timestamp from the REST pull document, when present. */
+  createdAt?: string;
 }
 
 export type PrSnapshotRead =
@@ -58,6 +60,7 @@ interface PullDocument {
   base?: { sha?: unknown; ref?: unknown } | null;
   mergeable?: unknown;
   mergeable_state?: unknown;
+  created_at?: unknown;
 }
 
 function text(v: unknown): string {
@@ -101,6 +104,9 @@ function snapshotOf(doc: PullDocument): PrSnapshot {
     baseRefName: text(doc.base?.ref),
     mergeable: mergeableOf(doc),
     mergeStateStatus: text(doc.mergeable_state).toUpperCase(),
+    ...(typeof doc.created_at === "string" && doc.created_at !== ""
+      ? { createdAt: doc.created_at }
+      : {}),
   };
 }
 

@@ -37,7 +37,8 @@ A study states these before it reads a figure, and its report keeps them:
   pause. The study informs that decision; it makes none.
 - **Question.** Would a start limit on new pickups, keyed to the review
   queue, have held work while the queue was deep and old, and does the queue's
-  depth go with lost readiness and longer waits per merged pull request?
+  depth go with [lost readiness](../GLOSSARY.md#lost-readiness) and longer
+  waits per merged pull request?
 - **Inputs.** The log's monthly text copies covering the window, the
   baseline window and the stretch before the release that began logging
   needs (0.314.0); optionally the forge's record of each pull request's

@@ -65,6 +65,10 @@ export interface PublicationClaim {
     readonly prNumber: number;
     /** The issue of the merge. Absent when the branch names one of GitHub. */
     readonly issueWorkId?: string;
+    /** The Hub supports GitHub state-label cleanup. */
+    readonly clearStateLabels?: true;
+    /** The Hub's GitHub pickup label. Closing the issue never removes it. */
+    readonly pickupLabel?: string;
     /** An owner handed the pull request over. */
     readonly takenOver?: true;
   };
@@ -200,7 +204,8 @@ export function readFollowup(
 }
 
 /** What a round hands over: a patch, replies to threads it was assigned, or
- * both. Whatever the agent wrote to a thread is posted, also when it leaves
+ * both. A repair whose failed checks are all outside the change hands over
+ * neither. Whatever the agent wrote to a thread is posted, also when it leaves
  * the decision to a person. */
 export function readRound(
   claim: PublicationClaim,
@@ -209,7 +214,12 @@ export function readRound(
 ) {
   const patch = readPatch(claim, proposal, directory);
   if (!("threadOutcomes" in proposal)) {
-    if (!patch) throw unusable("The round has no patch");
+    // A round may find that none of the failed checks is the change's own.
+    if (
+      !patch &&
+      !("unrelatedChecks" in proposal && proposal.unrelatedChecks?.length)
+    )
+      throw unusable("The round has no patch");
     return { patch, replies: [] };
   }
   const outcomes = new Map(

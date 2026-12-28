@@ -1,3 +1,5 @@
+import { epicWorkDelivery } from "./source-epic-work.ts";
+import { addInvalidation } from "./source-fence.ts";
 import {
   type CiObservation,
   type ForgeObservation,
@@ -30,9 +32,11 @@ import {
   trackerPartition,
 } from "./records.ts";
 import { checkReported } from "./measurement/checks.ts";
+import { reviewDigest } from "./approval-receipt.ts";
 import { recordProvenance } from "./source-events.ts";
-import { reportedFamilies } from "./source-facts.ts";
+import { holds, readsClosed, reportedFamilies } from "./source-facts.ts";
 import type { SourceCoverage, SourceTrust } from "./source-model.ts";
+import { type BaseMove, invalidateBase } from "./base-mergeability.ts";
 import { projectObservation, retireJudgments } from "./source-projection.ts";
 
 interface SourceObservationFields {
@@ -79,6 +83,8 @@ function sourceCoverage(coverage: unknown): SourceCoverage {
 }
 
 /** One observation accepted at a new source revision. */
+export { addInvalidation } from "./source-fence.ts";
+
 export interface RecordedObservation {
   readonly partition: string;
   readonly target: string;
@@ -98,6 +104,8 @@ export interface WebhookDelivery {
   readonly bodyDigest: string;
   readonly providerDeliveryId?: string;
   readonly receivedAtMs: number;
+  readonly baseMove?: BaseMove;
+  readonly baseOnly?: boolean;
 }
 
 function ciEntities(observation: CiObservation) {
@@ -149,27 +157,6 @@ export function sourceKeys(input: SourceObservation): {
       };
     }
   }
-}
-
-export function addInvalidation(
-  tx: Queries,
-  partition: string,
-  target: string,
-  delta: string,
-) {
-  const prior = first<{ latest: bigint }>(
-    tx,
-    sql`SELECT latest FROM source_fence WHERE p=${partition} AND target=${target}`,
-  );
-  const previous = prior
-    ? storedInteger(prior.latest, "source_fence.latest", 1)
-    : 0;
-  const watermark = storedInteger(previous + 1, "next source watermark", 1);
-  tx.run(sql`INSERT INTO source_fence (p,target,latest) VALUES (${partition},${target},${watermark})
-    ON CONFLICT(p,target) DO UPDATE SET latest=excluded.latest`);
-  tx.run(
-    sql`INSERT INTO invalidation (p,target,watermark,delta) VALUES (${partition},${target},${watermark},${delta})`,
-  );
 }
 
 export function checkSourcePartition(partition: string): string {
@@ -225,7 +212,7 @@ function decodeDelivery(body: string) {
   return value;
 }
 
-function appliedSource(tx: Queries, p: string, target: string) {
+export function appliedSource(tx: Queries, p: string, target: string) {
   const work = first<{ applied: bigint; value_body: string }>(
     tx,
     sql`SELECT applied,value_body FROM work_input
@@ -346,7 +333,7 @@ function observationMatchesDelta(
 }
 
 /** One claim write, and the issue's update time that Linear gave it. */
-interface ClaimedField {
+export interface ClaimedField {
   readonly value: string;
   readonly revision: number;
 }
@@ -360,7 +347,7 @@ export interface ClaimedTrackerFields {
 
 /** The facts of the trusted, complete read committed at this watermark,
  * without the time and revision at which it was read, and without one label. */
-function trackerFacts(
+export function trackerFacts(
   tx: Queries,
   p: string,
   target: string,
@@ -380,24 +367,29 @@ function trackerFacts(
     !backedByTrustedObservation(tx, p, target, delta)
   )
     return undefined;
-  const labels = sql`'$.observation.issueLabels'`;
-  const details =
-    withoutLabel === undefined
-      ? sql`details`
-      : sql`json_replace(details,${labels},json((SELECT json_group_array(value)
-        FROM (SELECT value FROM json_each(details,${labels}) WHERE value<>${withoutLabel} ORDER BY key))))`;
+  const from = sql`FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
+      AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
+      AND revision=${delta.sourceRevision}
+    ORDER BY (event_id=${delta.entity}) LIMIT 1`;
+  let details = sql`details`;
+  if (withoutLabel !== undefined) {
+    // `holds` compares, not SQL: SQLite's lower() folds ASCII letters only.
+    const stored = first<{ details: string }>(tx, sql`SELECT details ${from}`);
+    const labels = stored && observed(stored.details)?.issueLabels;
+    if (Array.isArray(labels))
+      details = sql`json_replace(details,'$.observation.issueLabels',json(${JSON.stringify(
+        labels.filter((one) => !holds([one], withoutLabel)),
+      )}))`;
+  }
   const read = first<{ facts: string }>(
     tx,
     sql`SELECT json_remove(${details},'$.observation.observedAtMs','$.observation.sourceRevision') AS facts
-    FROM observation WHERE p=${p} AND source='tracker' AND binding=${target}
-      AND event_id IN (${observationEntity("trusted", delta.entity)},${delta.entity})
-      AND revision=${delta.sourceRevision}
-    ORDER BY (event_id=${delta.entity}) LIMIT 1`,
+    ${from}`,
   );
   return read && { ...read, revision: delta.sourceRevision };
 }
 
-const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
+export const OPEN_WORKFLOWS = new Set(["backlogged", "queued", "in-progress"]);
 
 function sameAfterClaim(
   admittedRaw: string,
@@ -452,6 +444,29 @@ function sameAfterClaim(
   );
 }
 
+/** The latest confirmed source position if it has passed this admission. */
+export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
+  const { partition, target, watermark } = input;
+  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
+  return current > watermark &&
+    sourceEvidenceMatches(tx, { partition, target, watermark: current })
+    ? current
+    : undefined;
+}
+
+export function matchesTrackerEvidence(
+  tx: Queries,
+  input: SourcePosition,
+  compare: (admitted: string, current: number) => boolean,
+): boolean {
+  if (sourceEvidenceMatches(tx, input)) return true;
+  const current = newerTrustedWatermark(tx, input);
+  if (current === undefined) return false;
+  const { partition, target, watermark } = input;
+  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
+  return admitted !== undefined && compare(admitted, current);
+}
+
 /**
  * Whether work that has started may go on. The source must be as fully read as
  * for an offer, but a newer read of the same tracker item that states the same
@@ -470,168 +485,46 @@ export function startedEvidenceMatches(
     readonly addedLabel?: string | undefined;
   } = {},
 ): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  if (admitted === undefined) return false;
-  // After a claim write, the facts of the admission are a person's undoing of it.
-  const same = (latest: ReturnType<typeof trackerFacts>) =>
-    latest !== undefined &&
-    (claimed === undefined
-      ? admitted === latest.facts
-      : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
-  return (
-    same(trackerFacts(tx, partition, target, current)) ||
-    (addedLabel !== undefined &&
-      same(trackerFacts(tx, partition, target, current, addedLabel)))
-  );
+  const { partition, target } = input;
+  return matchesTrackerEvidence(tx, input, (admitted, current) => {
+    // After a claim write, the facts of the admission are a person's undoing of it.
+    const same = (latest: ReturnType<typeof trackerFacts>) =>
+      latest !== undefined &&
+      (claimed === undefined
+        ? admitted === latest.facts
+        : sameAfterClaim(admitted, latest.facts, claimed, latest.revision));
+    return (
+      same(trackerFacts(tx, partition, target, current)) ||
+      (addedLabel !== undefined &&
+        same(trackerFacts(tx, partition, target, current, addedLabel)))
+    );
+  });
 }
 
-/** Whether a later read showed `label`, which a dispatch from the dashboard put
- * on the issue, and the latest one no longer does: somebody took it off. The
- * facts can then be those of the admission again. */
-export function addedLabelTakenOff(
+/** Whether a later read of the issue found it closed. Closing an issue ends
+ * the dispatch that was offered on it, however it looks when a person reopens
+ * it later. Without the trusted, complete read the dispatch was admitted on,
+ * no later read counts and the dispatch goes on waiting; its offer then stands
+ * or falls on the source evidence alone. */
+export function closedSinceDispatch(
   tx: Queries,
   { partition, target, watermark }: SourcePosition,
-  label: string,
 ): boolean {
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
   const admitted = trackerFacts(tx, partition, target, watermark);
-  const latest = trackerFacts(tx, partition, target, current);
-  if (!admitted || !latest) return false;
-  const labels = observed(latest.facts)?.issueLabels;
-  if (Array.isArray(labels) && labels.includes(label)) return false;
+  if (!admitted) return false;
   return !!first(
     tx,
-    sql`SELECT 1 FROM observation AS o,
-      json_each(o.details,'$.observation.issueLabels') AS label
+    sql`SELECT 1 FROM observation AS o
     WHERE o.p=${partition} AND o.source='tracker' AND o.binding=${target}
-      AND o.revision>${admitted.revision} AND o.revision<${latest.revision}
-      AND substr(o.event_id,1,10)<>'connector:' AND label.value=${label} LIMIT 1`,
+      AND o.revision>${admitted.revision} AND substr(o.event_id,1,10)<>'connector:'
+      AND ${readsClosed(sql`o.details`)} LIMIT 1`,
   );
 }
 
-/** What a person may change in an issue while its agent works. None of it says
- * that the work is no longer wanted. */
-const EDITABLE = [
-  "title",
-  "issueLabels",
-  "priority",
-  "assignee",
-  "assigneeId",
-  "parentIssueId",
-  "epicId",
-] as const;
+export type Observed = Record<string, unknown>;
 
-type Observed = Record<string, unknown>;
-
-const observed = (raw: string) =>
+export const observed = (raw: string) =>
   (parseStoredJson(raw) as { observation?: Observed } | undefined)?.observation;
-
-/** Whether the latest read of an issue still lets a finished result publish.
- * The issue must be stated open, with all its labels and no hold label among
- * them, and say what it said at the admission apart from what a person may
- * edit and what the claim wrote. An edited fact still counts as stated or not:
- * a fact the read no longer states is not known to be unchanged. */
-function stillAdmits(
-  admittedRaw: string,
-  currentRaw: string,
-  claims: ClaimedTrackerFields | undefined,
-  readRevision: number,
-  holdLabels: readonly string[],
-  pickupLabels: readonly string[],
-): boolean {
-  // A read older than a write of the claim shows the field before it.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const stateMoved = shown(claims?.stateMoved);
-  const assignedTo = shown(claims?.assignedTo);
-  const admitted = observed(admittedRaw);
-  const current = observed(currentRaw);
-  if (!admitted || !current) return false;
-  // Labels and the close must be stated: an omitted one is unknown.
-  const labels = current.issueLabels;
-  const before = admitted.issueLabels;
-  if (
-    !Array.isArray(labels) ||
-    !Array.isArray(before) ||
-    // A pickup label taken off withdraws the start.
-    pickupLabels.some((one) => before.includes(one) && !labels.includes(one)) ||
-    // The claim gave the issue to the Hub, and a person took it back.
-    (assignedTo !== undefined && current.assigneeId !== assignedTo) ||
-    current.closedAtMs !== null ||
-    (current.workflowState !== undefined &&
-      !OPEN_WORKFLOWS.has(String(current.workflowState))) ||
-    labels.some((label) => holdLabels.includes(String(label))) ||
-    (stateMoved !== undefined && current.state !== stateMoved)
-  )
-    return false;
-  const kept = (raw: string, observation: Observed) => {
-    const copy: Observed = { ...observation };
-    for (const fact of EDITABLE) if (fact in copy) copy[fact] = true;
-    if (stateMoved !== undefined) {
-      delete copy.state;
-      delete copy.workflowState;
-    }
-    return canonicalJson({
-      ...(parseStoredJson(raw) as object),
-      observation: copy,
-    });
-  };
-  return kept(admittedRaw, admitted) === kept(currentRaw, current);
-}
-
-/**
- * Whether a finished result may still be published although its issue was
- * read again since the admission. The newer read must be as complete as for an
- * offer. It may differ in the title, the labels, the priority, the assignee and
- * the parent, which a person sorts while the agent works, and in what this
- * attempt's claim wrote. A closed issue, one of `holdLabels`, one of
- * `pickupLabels` taken off, an assignee other than the claim's, or any other
- * change stops the result.
- */
-export function editedEvidenceMatches(
-  tx: Queries,
-  input: SourcePosition,
-  {
-    claimed,
-    holdLabels,
-    pickupLabels,
-  }: {
-    readonly claimed?: ClaimedTrackerFields | undefined;
-    readonly holdLabels: readonly string[];
-    readonly pickupLabels: readonly string[];
-  },
-): boolean {
-  if (sourceEvidenceMatches(tx, input)) return true;
-  const { partition, target, watermark } = input;
-  const current = appliedSource(tx, partition, target)?.watermark ?? 0;
-  if (
-    current <= watermark ||
-    !sourceEvidenceMatches(tx, { partition, target, watermark: current })
-  )
-    return false;
-  const admitted = trackerFacts(tx, partition, target, watermark)?.facts;
-  const latest = trackerFacts(tx, partition, target, current);
-  return (
-    admitted !== undefined &&
-    latest !== undefined &&
-    stillAdmits(
-      admitted,
-      latest.facts,
-      claimed,
-      latest.revision,
-      holdLabels,
-      pickupLabels,
-    )
-  );
-}
 
 export function sourceEvidenceMatches(
   tx: Queries,
@@ -753,12 +646,14 @@ function commitObservation(
   addInvalidation(tx, partition, target, delta);
 }
 
-/** `commit` settles a recorded observation in the same decision. A trusted
- * read replaces it to commit several answers under one obligation. */
+/** `commit` settles a recorded observation in the same decision, and `count`
+ * its check run. A trusted read replaces both, to commit and count several
+ * answers at once. */
 export function sourceOperations<Result>(
   db: Queries,
   mutate: Mutate<Result>,
   commit = commitObservation,
+  count = checkReported,
 ) {
   return {
     /** Every repository and tracker this Hub keeps, whoever reports it now. */
@@ -834,7 +729,7 @@ export function sourceOperations<Result>(
             : {
                 requirementsDigest: approval.evidence.requirementsDigest,
               }),
-          events: approval.evidence.events,
+          reviewDigest: reviewDigest(approval.evidence.events),
         });
       const delta = {
         version: 1,
@@ -850,8 +745,7 @@ export function sourceOperations<Result>(
         if (prior !== "none") return unchanged;
         tx.run(sql`INSERT INTO observation (p,source,event_id,revision,binding,observed_ms,coverage,details)
           VALUES (${partition},${input.kind},${key},${sourceRevision},${target},${observedAtMs},${coverage},${body})`);
-        if (input.kind === "ci")
-          checkReported(tx, partition, key, observedAtMs);
+        if (input.kind === "ci") count(tx, partition, key, observedAtMs);
         if (approvalBody)
           tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
             VALUES (${partition},'approval',${key},${sourceRevision},${target},${observedAtMs},${approvalBody})`);
@@ -894,13 +788,18 @@ export function sourceOperations<Result>(
         }
         tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
           VALUES (${partition},'delivery',${identity},1,${target},${input.receivedAtMs},${body})`);
-        retireJudgments(tx, partition, target);
-        addInvalidation(
-          tx,
-          partition,
-          target,
-          canonicalJson({ version: 1, kind: "delivery", entity: identity }),
-        );
+        if (input.baseMove)
+          invalidateBase(tx, partition, input.baseMove, input.receivedAtMs);
+        if (!input.baseOnly) {
+          const delta = canonicalJson({
+            version: 1,
+            kind: "delivery",
+            entity: identity,
+            ...epicWorkDelivery(tx, { partition, target }),
+          });
+          for (const due of [target, ...retireJudgments(tx, partition, target)])
+            addInvalidation(tx, partition, due, delta);
+        }
         return changed;
       });
     },

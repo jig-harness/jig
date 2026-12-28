@@ -533,6 +533,20 @@ describe("ignored links to tracked content", () => {
     ).toMatchObject({ value: { setAside: [], other: ["link"] } });
   });
 
+  test.each(["README.md/", "README.md/."])(
+    "keeps an ignored link to %s named",
+    (target) => {
+      const root = linked();
+      symlinkSync(target, join(root, "link"));
+      expect(
+        classifyIgnored(root, ["link"], undefined, undefined, TRACKED),
+      ).toEqual({
+        ok: true,
+        value: { rebuildable: [], setAside: [], other: ["link"] },
+      });
+    },
+  );
+
   test("without the tracked paths no link is set aside", () => {
     const root = linked();
     symlinkSync("README.md", join(root, "readme-link"));

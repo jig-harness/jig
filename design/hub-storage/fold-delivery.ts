@@ -128,6 +128,19 @@ export interface Fold {
   attributed: ReadonlyMap<string, string>;
 }
 
+const historySummary = (
+  events: readonly { eventId: string; revision: number }[],
+) =>
+  events
+    .map(({ eventId, revision }) => ({ eventId, revision }))
+    .sort((a, b) =>
+      a.eventId < b.eventId
+        ? -1
+        : a.eventId > b.eventId
+          ? 1
+          : a.revision - b.revision,
+    );
+
 export function foldTracker(db: Database, o: Tracker, observe: Observe) {
   const p = `tracker:${o.sourceInstanceId}`;
   db.query(`INSERT INTO source_item(p,item,source_kind,source_state,family_revision,evidence_rev,presence,closed_ms)
@@ -150,7 +163,10 @@ export function foldTracker(db: Database, o: Tracker, observe: Observe) {
     binding: o.itemId,
     observed: o.observedAtMs,
     coverage: o.deliveryHistory?.coverage ?? "unknown",
-    details: { coverage: o.deliveryHistory?.coverage ?? "unknown" },
+    details: {
+      coverage: o.deliveryHistory?.coverage ?? "unknown",
+      events: historySummary(o.deliveryHistory?.events ?? []),
+    },
   });
   for (const event of o.deliveryHistory?.events ?? [])
     observe({
@@ -211,19 +227,37 @@ export function foldForge(db: Database, o: Forge, observe: Observe) {
       actor: event.actorId,
       details: event,
     });
+  // Every observation reports its approval coverage. One without approval
+  // evidence says nothing of the lifecycle, so it records unknown coverage
+  // rather than leaving an older complete report in force.
+  const coverage = o.approvalEvidence?.coverage ?? "unknown";
+  observe({
+    ...row,
+    event: tuple("approvalcov", o.sourceInstanceId, o.repo, o.prNumber),
+    revision: o.sourceRevision,
+    coverage,
+    details: {
+      coverage,
+      events: historySummary(o.approvalEvidence?.events ?? []),
+    },
+  });
 }
 
 export function foldCi(o: Ci, observe: Observe) {
-  observe({
+  const identity = [o.provider, o.runId, o.checkName, o.runAttempt];
+  const row: Row = {
     p: `repo:${o.sourceInstanceId}:${o.repo}`,
     source: tuple("ci", o.sourceInstanceId, o.repo),
-    event: tuple(o.provider, o.runId, o.checkName, o.runAttempt),
+    event: tuple(...identity),
     revision: o.sourceRevision,
     binding: o.repo,
     observed: o.observedAtMs,
     coverage: "unknown",
     details: { headSha: o.headSha, status: o.status },
-  });
+  };
+  observe(row);
+  // Keep each distinct report's own time and head for as-of reads.
+  observe({ ...row, event: tuple(...identity, o.headSha, o.status) });
 }
 
 type Evidence = Partial<NonNullable<Result["runEvidence"]>>;

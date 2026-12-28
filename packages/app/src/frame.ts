@@ -1,8 +1,8 @@
 // Scope: the bar at the top of every page: the tabs with what waits behind
 // them, the connection, and the controls that are not a page of work.
+import type { Said } from "./connection-word.ts";
 import { choice, h, link, nameMenu } from "./dom.ts";
 import { icon, type IconName, logo } from "./icons.ts";
-import type { LiveState } from "./live-viewer.ts";
 import { relayHref, type Section } from "./routes.ts";
 
 const tabs = [
@@ -14,20 +14,11 @@ const tabs = [
 ] as const satisfies readonly (readonly [Section & IconName, string])[];
 type Tab = (typeof tabs)[number][0];
 
-const phaseText: Record<LiveState["phase"], string> = {
-  connecting: "Connecting",
-  "catching-up": "Syncing",
-  live: "Live",
-  busy: "Hub busy",
-  offline: "Offline",
-  unavailable: "Access unavailable",
-};
-
 export interface FrameState {
   readonly section: Section;
   /** The record that Work and Merge both open. */
   readonly workId: string | undefined;
-  readonly phase: LiveState["phase"];
+  readonly connection: Said;
   /** A Hub without feeds serves Work alone. */
   readonly listed: boolean;
   readonly ready: number;
@@ -45,7 +36,7 @@ function setCurrent(node: HTMLAnchorElement, current: boolean): void {
 
 /** Why Health carries its sign. */
 const healthSays = ({ hostSilent, capacityWaiting }: FrameState) => [
-  ...(hostSilent ? ["A host is silent"] : []),
+  ...(hostSilent ? ["A machine is silent"] : []),
   ...(capacityWaiting ? ["Work waits for account capacity"] : []),
 ];
 
@@ -79,6 +70,18 @@ function showCount(
     count.replaceChildren(label, h("span", "sr-only", description));
 }
 
+/** Reveal the newly selected tab without scrolling the page or moving focus. */
+function revealTab(tab: HTMLAnchorElement): void {
+  const nav = tab.parentElement;
+  if (!nav || nav.scrollWidth <= nav.clientWidth) return;
+  const link = tab.getBoundingClientRect();
+  const bar = nav.getBoundingClientRect();
+  nav.scrollBy(
+    Math.min(0, link.left - bar.left) || Math.max(0, link.right - bar.right),
+    0,
+  );
+}
+
 export class Frame {
   readonly root: HTMLElement;
   readonly find = h("button", "app-tool search-button", icon("search", 19));
@@ -87,18 +90,20 @@ export class Frame {
     { node: HTMLAnchorElement; count: HTMLElement }
   >();
   readonly #phase = h("span", "connection");
+  /** A wait was read out, so its end is too. */
+  #waited = false;
 
   constructor(profile: HTMLElement, shortcut: string) {
     const brand = h("a", "brand", logo());
     brand.href = "#work";
-    brand.setAttribute("aria-label", "Jig Relay home");
+    brand.setAttribute("aria-label", "Jig home");
     const nav = h("nav", "relay-nav");
-    nav.setAttribute("aria-label", "Relay");
+    nav.setAttribute("aria-label", "Jig");
     for (const [section, label] of tabs) {
       const count = h("b", `count ${section}`);
       if (section === "health") count.hidden = true;
       const node = link("", relayHref(section));
-      node.append(icon(section, 19), label, count);
+      node.append(icon(section, 19), h("span", "tab-label", label), count);
       nav.append(node);
       this.#tabs.set(section, { node, count });
     }
@@ -124,7 +129,7 @@ export class Frame {
   }
 
   update(state: FrameState): void {
-    const { section, workId, phase, listed } = state;
+    const { section, workId, connection, listed } = state;
     const shown = section === "epic" ? "work" : section;
     const waiting: Partial<Record<Tab, readonly [number, string]>> = {
       merge: [state.ready, " ready to merge"],
@@ -133,8 +138,16 @@ export class Frame {
         state.decisions === 1 ? " item waiting" : " items waiting",
       ],
     };
+    let reveal: HTMLAnchorElement | undefined;
     for (const [name, { node, count }] of this.#tabs) {
-      node.hidden = listed && name !== "work";
+      const hidden = listed && name !== "work";
+      if (
+        name === shown &&
+        !hidden &&
+        (node.hidden || !node.hasAttribute("aria-current"))
+      )
+        reveal = node;
+      node.hidden = hidden;
       setCurrent(node, name === shown);
       if (name === "health") {
         showHealthSign(count, healthSays(state));
@@ -148,11 +161,21 @@ export class Frame {
         name === "inbox" && state.decisionsPartial,
       );
     }
+    if (reveal) revealTab(reveal);
     this.#linkLists(shown, workId);
     this.find.hidden = listed;
-    const text = phaseText[phase];
-    if (this.#phase.textContent !== text) this.#phase.textContent = text;
-    this.#phase.dataset.phase = phase;
+    this.#say(connection);
+  }
+
+  #say({ text, mark }: Said): void {
+    this.#phase.dataset.phase = mark;
+    if (this.#phase.textContent === text) return;
+    // A short wait and its end can be read, and are not read out each time.
+    const waits = mark !== "live" && mark !== "quiet";
+    const loud = waits || (mark === "live" && this.#waited);
+    this.#phase.setAttribute("aria-live", loud ? "polite" : "off");
+    if (loud) this.#waited = waits;
+    this.#phase.textContent = text;
   }
 
   /** Each list opens the item that stands open in the other one. The tab of the
@@ -196,9 +219,14 @@ export class QuickLinks {
     this.root.append(merge, this.#decide);
   }
 
-  update(ready: number, decisions: number, decideAt: string): void {
+  update(
+    ready: number,
+    decisions: number,
+    decideAt: string,
+    partial = false,
+  ): void {
     this.#ready.textContent = String(ready);
-    this.#decisions.textContent = String(decisions);
+    this.#decisions.textContent = partial ? `${decisions}+` : String(decisions);
     this.#decide.href = decideAt;
   }
 }

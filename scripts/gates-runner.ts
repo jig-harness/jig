@@ -6,11 +6,13 @@
 // (`check-generated-files`), and synchronous repository checks sharing one
 // memoized `repoFiles()` snapshot. Test stages always run alone with inherited
 // stdio so live output streams cleanly without CPU contention.
+import { realpathSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { timeoutSec } from "../lib/bounded-shell.ts";
 import { withRepoFilesCache } from "../lib/files.ts";
 import { couldNotCheck } from "../lib/findings.ts";
-import { readBounded, spawnRooted } from "../lib/tree-root.ts";
+import { readBounded, settleRooted, spawnRooted } from "../lib/tree-root.ts";
+import { PREPARED_ENV } from "./generate-protocol.ts";
 import { withImportGraphCache } from "./import-graph.ts";
 
 export interface StageContext {
@@ -18,6 +20,8 @@ export interface StageContext {
   withSlot: <T>(fn: () => Promise<T>) => Promise<T>;
   /** Maximum concurrent workers this run allows across commands and checks. */
   concurrency: number;
+  /** The environment the runner spawns this batch's commands with. */
+  env: Record<string, string | undefined>;
 }
 
 export type RunnableStage = { name: string } & (
@@ -47,7 +51,7 @@ const ASYNC_HEAVY_CHECKS = new Set([
   "bun scripts/check-plugin.ts",
 ]);
 
-/** A concurrency override that is not a positive finite number. */
+/** A concurrency override that is not finite or is less than 1. */
 class ConcurrencyOverrideError extends RangeError {}
 
 /**
@@ -61,7 +65,7 @@ export function runnerConcurrency(
   const safeCores = Math.max(1, Math.floor(cores));
   if (override !== undefined && (!Number.isFinite(override) || override < 1))
     throw new ConcurrencyOverrideError(
-      `maxConcurrency must be a positive finite number, not ${override}`,
+      `maxConcurrency must be a finite number at least 1, not ${override}`,
     );
   const cap = override === undefined ? Math.min(4, safeCores) : override;
   return Math.max(1, Math.min(Math.floor(cap), safeCores));
@@ -156,26 +160,23 @@ async function spawnCommandStage(
     stderr: buffered ? "pipe" : "inherit",
     timeoutSec: timeoutSec(),
   });
+  // Start reading from spawn to avoid pipe backpressure, and start the drain
+  // grace only after bounded cleanup has had its chance to close the pipes.
+  const settled = settleRooted(tree);
   // `buffered` is what chose the pipes; the union of the two spawns' types
   // does not carry that into `child`.
   const piped = tree.child as Bun.Subprocess<"ignore", "pipe", "pipe">;
   const output = buffered
     ? Promise.all([
-        readBounded(piped.stdout, tree.ended),
-        readBounded(piped.stderr, tree.ended),
+        readBounded(piped.stdout, settled),
+        readBounded(piped.stderr, settled),
       ])
     : Promise.resolve([
         { text: "", complete: true },
         { text: "", complete: true },
       ] as const);
-  // The stage's end, not its output's: a descendant it left running can hold
-  // the pipes open, and ending the tree is what closes them. The deadline
-  // bounds the stage, which has ended; the read has its own bound.
-  const end = await tree.ended;
-  tree.end("SIGKILL");
-  const [stdout, stderr] = await output;
-  const rootGone = await tree.rootExited();
-  const cleanupError = tree.cleanupError();
+  const [{ end, rootGone, cleanupError, timedOut }, [stdout, stderr]] =
+    await Promise.all([settled, output]);
   tree.release();
   // Tree cleanup failure is reported separately from shim exit so a failed
   // whole-tree termination cannot pass even if the root shim exited.
@@ -183,7 +184,7 @@ async function spawnCommandStage(
     stage.name,
     rootGone,
     cleanupError,
-    tree.timedOut(),
+    timedOut,
     stdout.complete && stderr.complete,
     end.reported,
   );
@@ -310,6 +311,7 @@ async function runCommandBatch(
   statuses: number[],
   semaphore: Semaphore,
   concurrency: number,
+  extraEnv?: Record<string, string>,
 ): Promise<void> {
   const workers = Math.min(concurrency, plan.commandIndices.length);
   if (workers === 0) return;
@@ -323,7 +325,7 @@ async function runCommandBatch(
         { command: string[] }
       >;
       const res = await semaphore.run(() =>
-        runSingleCommandSafe(stage, root, true),
+        runSingleCommandSafe(stage, root, true, extraEnv),
       );
       statuses[index] = res.status;
       if (res.status !== 0) reportFailure(stage, res.status, res);
@@ -338,6 +340,7 @@ async function runConcurrentBatch(
   stages: RunnableStage[],
   root: string,
   options: RunStagesOptions,
+  extraEnv?: Record<string, string>,
 ): Promise<StageOutcome[]> {
   const concurrency = runnerConcurrency(
     availableParallelism(),
@@ -347,12 +350,13 @@ async function runConcurrentBatch(
   const ctx: StageContext = {
     withSlot: (fn) => semaphore.run(fn),
     concurrency,
+    env: { ...process.env, ...extraEnv },
   };
   if (stages.length === 1) {
     const only = stages[0] as RunnableStage;
     const status =
       "command" in only
-        ? (await runSingleCommandSafe(only, root, false)).status
+        ? (await runSingleCommandSafe(only, root, false, extraEnv)).status
         : await runSingleCheck(only, root, ctx);
     if (status !== 0) reportFailure(only, status);
     return [{ name: only.name, status }];
@@ -374,6 +378,7 @@ async function runConcurrentBatch(
       statuses,
       semaphore,
       concurrency,
+      extraEnv,
     ),
     Promise.all(
       plan.asyncCheckIndices.map((index) =>
@@ -398,7 +403,12 @@ async function runConcurrentBatch(
  * Split `stages` around any test or prepare stage, running each concurrent
  * batch under one shared `repoFiles()` snapshot and one shared import graph,
  * and bounded CPU slot budget, and each test or prepare stage alone with
- * inherited stdio.
+ * inherited stdio. Every stage after a passed prepare stage runs with
+ * `root` named prepared (`PREPARED_ENV`), so the root scripts that prepare
+ * the protocol when run alone (`typecheck`, `build`, `test` and the scanners)
+ * leave the files they and the stages beside them read as that stage wrote
+ * them. Stages before it, or after a failed one, run with no mark, whatever
+ * this process inherited, and prepare for themselves.
  */
 export async function runStagesConcurrent(
   stages: RunnableStage[],
@@ -409,15 +419,25 @@ export async function runStagesConcurrent(
     withImportGraphCache(async () => {
       const outcomes: StageOutcome[] = [];
       let batch: RunnableStage[] = [];
+      let extraEnv: Record<string, string> = { [PREPARED_ENV]: "" };
       const flush = async () => {
         if (batch.length === 0) return;
-        outcomes.push(...(await runConcurrentBatch(batch, root, options)));
+        outcomes.push(
+          ...(await runConcurrentBatch(batch, root, options, extraEnv)),
+        );
         batch = [];
       };
       for (const stage of stages) {
         if (isTestStage(stage) || isPrepareStage(stage)) {
           await flush();
-          outcomes.push(...(await runConcurrentBatch([stage], root, options)));
+          outcomes.push(
+            ...(await runConcurrentBatch([stage], root, options, extraEnv)),
+          );
+          if (isPrepareStage(stage))
+            extraEnv = {
+              [PREPARED_ENV]:
+                outcomes.at(-1)?.status === 0 ? realpathSync(root) : "",
+            };
         } else {
           batch.push(stage);
         }

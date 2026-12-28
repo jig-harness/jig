@@ -7,6 +7,7 @@
  * fix, and a historical replay settles no live obligation.
  */
 import { describe, expect, it } from "bun:test";
+import { renderStudy } from "./report.ts";
 import { SCENARIOS, scenario } from "./scenarios.ts";
 import { studyOf } from "./study.ts";
 
@@ -24,8 +25,12 @@ describe("outcome check study demonstrations", () => {
     expect(report.link?.replayCreated).toBe(false);
     expect(report.link?.records).toBe(1);
     expect(report.verdict?.status).toBe("improved");
+    expect(report.review?.independence).toBe("unverified");
     expect(report.review?.recommendation).toBe("retain");
     expect(report.automaticReversal).toBe(false);
+    const rendered = renderStudy(report);
+    expect(rendered).toContain("independence unverified");
+    expect(rendered).not.toContain("independent reviewer");
   });
 
   it("shows a passing deployment with a worse outcome and no automatic reversal", () => {

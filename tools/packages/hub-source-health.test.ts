@@ -3,8 +3,14 @@
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { configuredSource } from "../../packages/hub/src/intake/index.ts";
+import { initialRecord } from "../../packages/hub/src/core/breaker.ts";
+import type { ViewerHealthSummary } from "../../packages/protocol/src/contract/entry.ts";
 import { createRegistry } from "../../packages/hub/src/core/breaker-registry.ts";
 import { sourceHealth } from "../../packages/hub/src/program/source-health.ts";
+import {
+  createWebhookLedger,
+  withWebhookRefusals,
+} from "../../packages/hub/src/program/webhook-ledger.ts";
 import {
   type RecoveredHubStorage,
   repoPartition,
@@ -69,7 +75,10 @@ const scanned = new Set<string>();
 const scanOf = (partition: string, scope: unknown) =>
   JSON.stringify([partition, scope]);
 
-function healthOf(storage: RecoveredHubStorage) {
+function healthOf(
+  storage: RecoveredHubStorage,
+  reads?: Parameters<typeof sourceHealth>[0]["reads"],
+) {
   const registry = createRegistry([WIDGET_READS, SECRET_READS, LINEAR_READS]);
   assert(registry.ok);
   return sourceHealth({
@@ -90,11 +99,14 @@ function healthOf(storage: RecoveredHubStorage) {
     short: () => [],
     perOwner: ["github-reads"],
     linear: LINEAR_READS.key,
+    ...(reads ? { reads } : {}),
   });
 }
 
 async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
-  const hub = await openWork(scratch, { sourceHealth: healthOf });
+  const hub = await openWork(scratch, {
+    sourceHealth: (storage) => healthOf(storage),
+  });
   expect(await hub.hub.addPartition(trackerPartition(LINEAR))).toMatchObject({
     ok: true,
   });
@@ -151,7 +163,18 @@ async function openHealth(scratch: ReturnType<typeof enrollmentScratch>) {
         }),
       ),
     ).toMatchObject({ ok: true });
-  return { hub, allow, health, missing, hold };
+  const end = async ({ key, destination }: typeof WIDGET_READS) =>
+    expect(
+      await hub.hub.decideBreaker(
+        { key, destination },
+        scratch.clock.now,
+        () => ({
+          next: { ...initialRecord(key, 0), revision: 2 },
+          answer: true,
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+  return { hub, allow, health, missing, hold, end };
 }
 
 test("Health says that nothing is held and no source is short, once somebody looked", async () => {
@@ -217,4 +240,362 @@ test("Health names the held calls and the sources short of facts, and none of a 
     complete: false,
     holds: [],
   });
+});
+
+test("a hold that opens and ends reaches the feed of its own viewers and of nobody else", async () => {
+  using scratch = enrollmentScratch();
+  const { hub, hold, end } = await openHealth(scratch);
+  await using _hub = hub;
+  const viewers = [
+    [asAlice, WIDGETS.repoId],
+    [{ ...asAlice, "x-jig-viewer": "bob@example.com" }, SECRETS.repoId],
+  ] as const;
+  for (const [headers, repository] of viewers)
+    await hub.admin.allowViewer({
+      ...terms,
+      viewer: `front:${headers["x-jig-viewer"].toLowerCase()}`,
+      capabilities: ["work.read", "health.read"],
+      repositories: [repository],
+    });
+  const cursors = new Map<object, string>();
+  /** The holds each viewer's next poll tells, or "silent" when it tells nothing
+   * at all. No poll here may reset the feed or name a row. */
+  async function told(path: "snapshot" | "changes") {
+    const answers: unknown[] = [];
+    for (const [headers] of viewers) {
+      const reply = await ask(
+        hub,
+        "feed",
+        `/feed/${path}`,
+        headers,
+        path === "snapshot"
+          ? frame("viewer.snapshot", { views: ["health"] })
+          : frame("viewer.changes", { cursor: cursors.get(headers) }),
+      );
+      expect(reply.status).toBe(200);
+      if (path === "changes") {
+        expect(reply.payload).toMatchObject({
+          cursor: expect.any(String),
+          updates: [],
+          removals: [],
+        });
+        expect(reply.payload).not.toHaveProperty("reset");
+      }
+      const { cursor, health, healthDelta } = reply.payload as unknown as {
+        cursor: string;
+        health?: ViewerHealthSummary;
+        healthDelta?: ViewerHealthSummary;
+      };
+      cursors.set(headers, cursor);
+      const told = health ?? healthDelta;
+      answers.push(
+        told
+          ? told.hubCircuitBreakers?.holds.map(({ scopeId }) => scopeId)
+          : "silent",
+      );
+    }
+    return answers;
+  }
+
+  expect(await told("snapshot")).toEqual([[], []]);
+  await hold(WIDGET_READS);
+  expect(await told("changes")).toEqual([[WIDGET_READS.scopeId], "silent"]);
+  await hold(SECRET_READS);
+  expect(await told("changes")).toEqual(["silent", [SECRET_READS.scopeId]]);
+  // A viewer who connects during the holds reads the same.
+  expect(await told("snapshot")).toEqual([
+    [WIDGET_READS.scopeId],
+    [SECRET_READS.scopeId],
+  ]);
+  await end(WIDGET_READS);
+  expect(await told("changes")).toEqual([[], "silent"]);
+});
+
+test("Health shows webhook refusals when the Hub reads no sources", async () => {
+  using scratch = enrollmentScratch();
+  const atMs = scratch.clock.now();
+  const ledger = createWebhookLedger({
+    nowMs: scratch.clock.now,
+    log: () => undefined,
+  });
+  const refusal = {
+    code: "unauthorized",
+    status: 401,
+    source: "github",
+    event: "pull_request",
+    check: "signature",
+  } as const;
+  ledger.refused(refusal);
+  await using hub = await openWork(scratch, {
+    sourceHealth: () =>
+      withWebhookRefusals(undefined, [WIDGETS, SECRETS], ledger),
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets", "sample/secrets"],
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer: "front:bob@example.com",
+    capabilities: ["work.read", "health.read"],
+    repositories: ["sample/widgets"],
+  });
+  const displayed = async (headers: Record<string, string>, optIn = true) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      {
+        ...headers,
+        ...(optIn ? { "X-Jig-Webhook-Refusals": "1" } : {}),
+      },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: Record<string, unknown> })
+      .health;
+  };
+  const health = await displayed(asAlice);
+  expect(health.webhookRefusals).toEqual({
+    total: 1,
+    groups: [{ ...refusal, count: 1, lastAtMs: atMs }],
+  });
+  expect(health.hubCircuitBreakers).toBeUndefined();
+  // An older dashboard asks for none of the field and still accepts the reply.
+  expect(await displayed(asAlice, false)).not.toHaveProperty("webhookRefusals");
+  // A viewer who does not see every repository is told of no refusal.
+  const narrower = await displayed({
+    ...asAlice,
+    "x-jig-viewer": "bob@example.com",
+  });
+  expect(narrower).not.toHaveProperty("webhookRefusals");
+});
+
+test("only a dashboard that asks is told of the reads of each source", async () => {
+  using scratch = enrollmentScratch();
+  const entry = {
+    source: "github",
+    name: WIDGETS.repoId,
+    state: "ok",
+    readAtMs: scratch.clock.now(),
+    reason: null,
+    deliveries: { count: 1, averageMs: 5, slowestMs: 5 },
+  } as const;
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) =>
+      healthOf(storage, (seen) =>
+        seen.has(WIDGETS.repositoryId) ? [entry] : [],
+      ),
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const displayed = async (headers: Record<string, string>) => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      { ...asAlice, ...headers },
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: Record<string, unknown> })
+      .health;
+  };
+  expect((await displayed({ "x-jig-source-reads": "1" })).sourceReads).toEqual([
+    entry,
+  ]);
+  // The closed schema of an older dashboard has no such field.
+  expect(await displayed({})).not.toHaveProperty("sourceReads");
+});
+
+test("Health names both Jira and Linear when one issue of each in the same repository cannot be read", async () => {
+  using scratch = enrollmentScratch();
+  const jiraInstance = "jira.site-widgets";
+  const jiraProject = "10001";
+  const secretTeam = "team-secrets";
+  const secretProject = "10002";
+  const sharedNamespace = "shared-ns";
+  const dualSources = [
+    ...SOURCES,
+    configuredSource({
+      kind: "tracker",
+      trackerInstanceId: jiraInstance,
+      trackerNamespace: jiraProject,
+    }),
+  ];
+  const jiraReads = key("jira-reads", "https://api.atlassian.com/ex/jira/site");
+  const registry = createRegistry([
+    WIDGET_READS,
+    SECRET_READS,
+    LINEAR_READS,
+    jiraReads,
+  ]);
+  assert(registry.ok);
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) =>
+      sourceHealth({
+        config: {
+          registryTokenFile: undefined,
+          github: {
+            repositories: [
+              repository(WIDGETS, "10"),
+              repository(SECRETS, "20"),
+            ],
+          },
+          linear: {
+            teamRepositories: {
+              [TEAM]: WIDGETS.repositoryId,
+              [secretTeam]: SECRETS.repositoryId,
+              [sharedNamespace]: WIDGETS.repositoryId,
+            },
+          },
+          jira: {
+            projects: [
+              { projectId: jiraProject, repositoryId: WIDGETS.repositoryId },
+              { projectId: secretProject, repositoryId: SECRETS.repositoryId },
+              {
+                projectId: sharedNamespace,
+                repositoryId: WIDGETS.repositoryId,
+              },
+            ],
+          },
+        } as unknown as Parameters<typeof sourceHealth>[0]["config"],
+        registry: registry.value,
+        storage: {
+          breakerRecord: storage.breakerRecord,
+          gappedSources: storage.gappedSources,
+          everScanned: () => true,
+        },
+        sources: dualSources,
+        short: () => [],
+        perOwner: ["github-reads"],
+        linear: LINEAR_READS.key,
+        jira: jiraReads.key,
+      }),
+  });
+  const linearPart = trackerPartition(LINEAR);
+  const jiraPart = trackerPartition(jiraInstance);
+  expect(await hub.hub.addPartition(linearPart)).toMatchObject({ ok: true });
+  expect(await hub.hub.addPartition(jiraPart)).toMatchObject({ ok: true });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const health = async () => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: ViewerHealthSummary }).health;
+  };
+  const readIssue = async (
+    partition: string,
+    sourceInstanceId: string,
+    namespace: string,
+    itemId: string,
+    verifiedRepositoryId: string,
+  ) => {
+    const target = JSON.stringify([namespace, itemId]);
+    const captured = hub.hub.captureSourceTarget({ partition, target });
+    expect(
+      await hub.hub.recordTrustedRead({
+        captured,
+        coverage: "complete",
+        sourceUpdatedAtMs: scratch.clock.now(),
+        reads: [
+          {
+            kind: "tracker",
+            verifiedRepositoryId,
+            observation: {
+              sourceInstanceId,
+              namespace,
+              itemId,
+              observedAtMs: scratch.clock.now(),
+              state: "Todo",
+            },
+          },
+        ],
+      }),
+    ).toMatchObject({ ok: true });
+    return target;
+  };
+  const gap = async (partition: string, target: string) =>
+    expect(
+      await hub.hub.recordCoverageGap({
+        partition,
+        target,
+        reason: "budget-exhausted",
+        holdUntilAtMs: scratch.clock.now() + MINUTE,
+        observedAtMs: scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+
+  // Both issues were already read into the same repository, then fail to refresh.
+  const linearTarget = await readIssue(
+    linearPart,
+    LINEAR,
+    TEAM,
+    "lin-1",
+    WIDGETS.repositoryId,
+  );
+  const jiraTarget = await readIssue(
+    jiraPart,
+    jiraInstance,
+    jiraProject,
+    "20001",
+    WIDGETS.repositoryId,
+  );
+  const hiddenLinear = await readIssue(
+    linearPart,
+    LINEAR,
+    secretTeam,
+    "lin-hidden",
+    SECRETS.repositoryId,
+  );
+  const hiddenJira = await readIssue(
+    jiraPart,
+    jiraInstance,
+    secretProject,
+    "20002",
+    SECRETS.repositoryId,
+  );
+  expect((await health()).degradedSources).toEqual([]);
+
+  await gap(jiraPart, jiraTarget);
+  expect((await health()).degradedSources).toEqual(["jira:sample/widgets"]);
+  await gap(linearPart, linearTarget);
+  await gap(jiraPart, hiddenJira);
+  await gap(linearPart, hiddenLinear);
+  expect((await health()).degradedSources).toEqual([
+    "jira:sample/widgets",
+    "linear:sample/widgets",
+  ]);
+
+  // Repairing one tracker leaves only the other in Health.
+  await readIssue(
+    jiraPart,
+    jiraInstance,
+    jiraProject,
+    "20001",
+    WIDGETS.repositoryId,
+  );
+  expect((await health()).degradedSources).toEqual(["linear:sample/widgets"]);
+
+  await readIssue(linearPart, LINEAR, TEAM, "lin-1", WIDGETS.repositoryId);
+  expect((await health()).degradedSources).toEqual([]);
+
+  // Never-read issues in both trackers also stay separate, even with the same namespace ID.
+  await gap(jiraPart, JSON.stringify([sharedNamespace, "20099"]));
+  await gap(linearPart, JSON.stringify([sharedNamespace, "lin-99"]));
+  expect((await health()).degradedSources).toEqual([
+    "jira:sample/widgets",
+    "linear:sample/widgets",
+  ]);
 });

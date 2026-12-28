@@ -14,6 +14,11 @@ import {
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
 import { ghRunFailure } from "../../../../../../../plugin/shared/outbound/github.ts";
+import {
+  type OutboundFailure,
+  outboundFailure,
+} from "../../../../../../../plugin/shared/outbound/failure.ts";
+import { ok } from "../../../../../../../plugin/shared/outcome.ts";
 import type { ParkedItem } from "../state/schema.ts";
 import type { PendingAnswer, PendingVerdict } from "../state/pass-handoff.ts";
 import {
@@ -32,7 +37,7 @@ export {
 } from "../thread-comments.ts";
 import {
   threadComments,
-  type ThreadComments,
+  type ThreadRead,
   verifyParkComments,
 } from "../thread-comments.ts";
 
@@ -53,16 +58,21 @@ function conversationTrust(repo: string): RepositoryAuthorTrust {
     : repositoryAuthorTrust(repo);
 }
 
+/** The pull request's conversation, or why it did not read. */
+export type ConversationRead =
+  | { ok: true; value: CommentLike[] }
+  | { ok: false; failure: OutboundFailure };
+
 /**
  * The pull request's conversation, read as a guarding read
  * (`paged-read.ts`): what it says re-arms a drive on a person's answer or
  * reverses a provisional ruling.
  */
-export async function prComments(
+export async function prCommentsRead(
   pr: string,
   repo = "{owner}/{repo}",
   trust = conversationTrust(repo),
-): Promise<CommentLike[] | null> {
+): Promise<ConversationRead> {
   const res = await ghObservedSlurp(
     `repos/${repo}/issues/${pr}/comments?per_page=100`,
     {
@@ -71,11 +81,30 @@ export async function prComments(
       env: ghRepoEnvFor(repo === "{owner}/{repo}" ? null : repo),
     },
   );
-  if (res.code !== 0) return null;
+  const failure = ghRunFailure(res);
+  if (failure !== null) return { ok: false, failure };
   const pages = json(res.stdout);
   return Array.isArray(pages)
-    ? await verifyParkConversation(conversationOf(pages.flat()), repo, trust)
-    : null;
+    ? ok(
+        await verifyParkConversation(conversationOf(pages.flat()), repo, trust),
+      )
+    : {
+        ok: false,
+        failure: outboundFailure(
+          "invalid",
+          "the conversation's listing is not a list of pages",
+        ),
+      };
+}
+
+/** {@link prCommentsRead}, `null` when the conversation did not read. */
+export async function prComments(
+  pr: string,
+  repo = "{owner}/{repo}",
+  trust = conversationTrust(repo),
+): Promise<CommentLike[] | null> {
+  const read = await prCommentsRead(pr, repo, trust);
+  return read.ok ? read.value : null;
 }
 
 function conversationOf(listing: readonly unknown[]): CommentLike[] {
@@ -182,6 +211,8 @@ export type ParkAnswersResult =
       partial: PendingVerdict[];
       waiting: ParkedItem[];
       unread: ParkedItem[];
+      /** Why each `unread` item could not be read in full, by the item's key. */
+      unreadReasons: Map<string, string>;
       disputed: ParkDispute[];
       stale: ParkDispute[];
       responded: ParkedItem[];
@@ -189,9 +220,13 @@ export type ParkAnswersResult =
       responses: ParkDispute[];
       notes: ParkNote[];
     }
-  | { unreadable: string };
+  | {
+      unreadable: string;
+      failure: OutboundFailure;
+      conversationFailure: OutboundFailure;
+    };
 
-type ReadParkAnswers = Exclude<ParkAnswersResult, { unreadable: string }>;
+type ReadParkAnswers = Extract<ParkAnswersResult, { answered: unknown }>;
 
 /** The same parser serves each source, without dropping a person's whole comment. */
 function sourceAnswers(
@@ -303,18 +338,16 @@ function classifyPark(
   else result.waiting.push(item);
 }
 
-type ThreadLoader = (
-  key: string,
-) => Promise<ThreadComments | CommentLike[] | null>;
+type ThreadLoader = (key: string) => Promise<ThreadRead | CommentLike[]>;
 
 async function loadParkThread(
   item: ParkedItem,
   loader: ThreadLoader,
-): Promise<ThreadComments | null> {
-  if (item.kind !== "thread") return { comments: [], isResolved: false };
+): Promise<ThreadRead> {
+  if (item.kind !== "thread") return ok({ comments: [], isResolved: false });
   const loaded = await loader(item.key);
   return Array.isArray(loaded)
-    ? { comments: loaded, isResolved: false }
+    ? ok({ comments: loaded, isResolved: false })
     : loaded;
 }
 
@@ -325,16 +358,39 @@ async function readConversation(
   listing: readonly unknown[] | undefined,
   trust: RepositoryAuthorTrust,
   login: string | null | undefined,
-): Promise<CommentLike[] | null> {
+): Promise<ConversationRead> {
   if (listing === undefined) {
-    const comments = await prComments(String(pr), repo, trust);
+    const comments = await prCommentsRead(String(pr), repo, trust);
     return comments;
   }
-  return verifyParkConversation(conversationOf(listing), repo, trust, {
-    ...(login === undefined ? {} : { self: login }),
-    shouldVerify: (comment) =>
-      candidateParkComment(parked, comment, "conversation"),
-  });
+  return ok(
+    await verifyParkConversation(conversationOf(listing), repo, trust, {
+      ...(login === undefined ? {} : { self: login }),
+      shouldVerify: (comment) =>
+        candidateParkComment(parked, comment, "conversation"),
+    }),
+  );
+}
+
+/** Why an item could not be read in full, each cause named. */
+function unreadReason(
+  item: ParkedItem,
+  thread: ThreadRead,
+  conversation: ConversationRead,
+  unverified: boolean,
+): string {
+  return [
+    ...(item.at === undefined ? ["its park time is unknown"] : []),
+    ...(thread.ok ? [] : [thread.failure.reason]),
+    ...(conversation.ok
+      ? []
+      : [
+          `the pull request's conversation did not read: ${conversation.failure.reason}`,
+        ]),
+    ...(unverified
+      ? ["an answer's author could not be verified as a repository writer"]
+      : []),
+  ].join("; ");
 }
 
 /** The optional loader lets read-only commands keep their deadline/cache policy. */
@@ -366,6 +422,7 @@ export async function parkAnswers(
     partial: [],
     waiting: [],
     unread: [],
+    unreadReasons: new Map(),
     disputed: [],
     stale: [],
     responded: [],
@@ -378,16 +435,19 @@ export async function parkAnswers(
       threadComments(
         key,
         undefined,
-        undefined,
         repo,
         repo === undefined ? undefined : trust,
       ));
-  const pullComments = conversation ?? [];
+  const pullComments = conversation.ok ? conversation.value : [];
   for (const item of parked) {
     const thread = await loadParkThread(item, loadThread);
-    if (thread === null && conversation === null)
-      return { unreadable: `${item.kind} ${item.key}` };
-    const threadHistory = thread?.comments ?? [];
+    if (!thread.ok && !conversation.ok)
+      return {
+        unreadable: `${item.kind} ${item.key}`,
+        failure: thread.failure,
+        conversationFailure: conversation.failure,
+      };
+    const threadHistory = thread.ok ? thread.value.comments : [];
     const answers = latestAnswers([
       ...sourceAnswers(item, threadHistory, "thread"),
       ...sourceAnswers(item, pullComments, "conversation"),
@@ -397,16 +457,15 @@ export async function parkAnswers(
       answers,
     );
     result.notes.push(...notes);
-    classifyPark(
-      result,
-      item,
-      answers,
-      item.at === undefined ||
-        thread === null ||
-        conversation === null ||
-        unverifiedFor(item, threadHistory, pullComments),
-      notes.length > 0,
-    );
+    const unverified = unverifiedFor(item, threadHistory, pullComments);
+    const incomplete =
+      item.at === undefined || !thread.ok || !conversation.ok || unverified;
+    if (incomplete)
+      result.unreadReasons.set(
+        item.key,
+        unreadReason(item, thread, conversation, unverified),
+      );
+    classifyPark(result, item, answers, incomplete, notes.length > 0);
   }
   return result;
 }

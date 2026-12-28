@@ -9,7 +9,7 @@
 
 import type {
   CanonicalState,
-  IssueComment,
+  IssueComments,
   IssueRelation,
   IssueSummary,
   PoolIssue,
@@ -23,6 +23,9 @@ import type {
 } from "../../../../plugin/shared/tracker/port.ts";
 import type { PlanTracker } from "../../../../packages/harness/src/skills/plan-epic/lib/tracker-read.ts";
 import { Defect } from "../../../../plugin/shared/outcome.ts";
+import { isoFromMs, parseMs } from "../../../../plugin/shared/time.ts";
+
+const COMMENT_EPOCH_MS = parseMs("2026-12-01T00:00:00.000Z");
 
 export interface MemIssue {
   identifier: string;
@@ -89,7 +92,7 @@ export class MemoryTracker implements PlanTracker {
   duplicates: Array<[string, string]> = [];
   related: Array<[string, string]> = [];
   readonly comments = new Map<string, string[]>();
-  /** Comments another author wrote: no `self` flag and no association. */
+  /** Comments another author wrote, which the tracker reads as an untrusted non-writer. */
   readonly foreignComments = new Map<string, string[]>();
   /** Every write, in order, as `operation key …`. */
   readonly writes: string[] = [];
@@ -102,6 +105,9 @@ export class MemoryTracker implements PlanTracker {
   rewriteMarkdown: (text: string) => string = (text) => text;
   /** Absent `poolIssues` makes the planner read one key at a time. */
   poolIssues?: NonNullable<PlanTracker["poolIssues"]>;
+  /** Absent, as `relatedIssues` is, a sweep reads one key at a time. */
+  epicOutlines?: NonNullable<PlanTracker["epicOutlines"]>;
+  relatedIssues?: NonNullable<PlanTracker["relatedIssues"]>;
 
   constructor(issues: MemIssue[] = []) {
     for (const issue of issues) this.issues.set(issue.identifier, issue);
@@ -248,12 +254,24 @@ export class MemoryTracker implements PlanTracker {
     );
   }
 
-  async listComments(key: string): Promise<IssueComment[]> {
-    this.guard("listComments", key, false);
-    return [
-      ...this.commentsOn(key).map((body) => ({ body, self: true })),
-      ...(this.foreignComments.get(key) ?? []).map((body) => ({ body })),
-    ];
+  async issueComments(key: string): Promise<IssueComments> {
+    this.guard("issueComments", key, false);
+    return {
+      uuid: key,
+      comments: [
+        ...this.commentsOn(key).map((body, i) => ({
+          body,
+          trusted: true,
+          self: true,
+          createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+        })),
+        ...(this.foreignComments.get(key) ?? []).map((body, i) => ({
+          body,
+          trusted: false,
+          createdAt: isoFromMs(COMMENT_EPOCH_MS + i * 1000),
+        })),
+      ],
+    };
   }
 
   async listRelations(key: string): Promise<IssueRelation[]> {

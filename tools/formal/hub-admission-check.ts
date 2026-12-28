@@ -38,6 +38,7 @@ export type SafetyRule =
   | "open-reservation-retained"
   | "no-bare-read-settlement"
   | "absent-settlement-backed"
+  | "settlement-requires-handoff"
   | "settled-outcome-immutable"
   | "settled-state-matches"
   | "one-receipt-one-handoff"
@@ -425,6 +426,19 @@ const checkBareRead: StepCheck = ({ step }) =>
     ? [["no-bare-read-settlement", step.decision.kind]]
     : [];
 
+const checkSettlementHandoff: StepCheck = ({ step, priorTallies }) => {
+  const decision = step.decision;
+  const r = step.event.reservation;
+  if (decision.kind !== "settled" || r === undefined) return [];
+  const needsHandoff =
+    decision.state === "confirmed-applied" ||
+    decision.state === "definite-refusal" ||
+    decision.evidence === "applied-evidence";
+  return needsHandoff && (priorTallies.get(r)?.handoffs ?? 0) === 0
+    ? [["settlement-requires-handoff", `reservation ${r}`]]
+    : [];
+};
+
 const checkAbsent: StepCheck = ({ step, tallies }) => {
   const decision = step.decision;
   if (decision.kind !== "settled") return [];
@@ -756,6 +770,7 @@ const STEP_CHECKS: readonly StepCheck[] = [
   checkReserve,
   checkRefusal,
   checkBareRead,
+  checkSettlementHandoff,
   checkAbsent,
   checkSettledState,
   checkSettled,

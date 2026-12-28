@@ -92,8 +92,7 @@ export const STATE_LABELS = {
     writers: ["drive", "tick"],
     problem: false,
     color: STATE_COLOR,
-    meaning:
-      "A drive runs on this pull request, or the dispatcher re-arms the one that stopped",
+    meaning: "A drive runs on this pull request",
   },
   converged: {
     writers: ["drive", "tick"],
@@ -238,12 +237,16 @@ export function commandLabel(
   return labelName(config, command);
 }
 
-export function hasCommand(
-  config: LabelConfig,
+/**
+ * The label `name` as `labels` carries it, compared as the forge compares
+ * label names, without regard to case; `undefined` when it is not there.
+ */
+export function carriedLabel(
   labels: readonly string[] | undefined,
-  command: CommandName,
-): boolean {
-  return (labels ?? []).includes(labelName(config, command));
+  name: string,
+): string | undefined {
+  const wanted = name.toLowerCase();
+  return (labels ?? []).find((l) => l.toLowerCase() === wanted);
 }
 
 /**
@@ -271,6 +274,13 @@ export type LedgerClass =
  */
 export type Projected = { state: StateName | null } | "unknown";
 
+/**
+ * How each non-`done` ledger class projects to a state label: `driving` is
+ * reserved for an active drive (`driven`, or `refused` while another driver
+ * holds the pull request); a stopped ledger eligible for re-arm
+ * (`re-armable`) projects to `stale`, never `driving`, until a drive runs
+ * again and publishes a running (`driven`) ledger.
+ */
 const BY_CLASS: Record<
   Exclude<LedgerClass, "done">,
   StateName | null | "unknown"
@@ -393,18 +403,17 @@ export function labelChange(
   );
   if (facts.ready === "ready")
     for (const s of ACTING) {
-      const name = labelName(config, s);
-      if (labels.includes(name) && !remove.includes(name)) remove.push(name);
+      const name = carriedLabel(labels, labelName(config, s));
+      if (name !== undefined && !remove.includes(name)) remove.push(name);
     }
   const ready = labelName(config, "ready");
-  if (facts.ready === "ready" && !labels.includes(ready)) add.push(ready);
-  if (facts.ready === "not-ready" && labels.includes(ready)) remove.push(ready);
-  if (
-    consumeDrive &&
-    projected !== "unknown" &&
-    hasCommand(config, labels, "drive")
-  )
-    remove.push(labelName(config, "drive"));
+  const carriedReady = carriedLabel(labels, ready);
+  if (facts.ready === "ready" && carriedReady === undefined) add.push(ready);
+  if (facts.ready === "not-ready" && carriedReady !== undefined)
+    remove.push(carriedReady);
+  const drive = carriedLabel(labels, labelName(config, "drive"));
+  if (consumeDrive && projected !== "unknown" && drive !== undefined)
+    remove.push(drive);
   return add.length === 0 && remove.length === 0 ? null : { pr, add, remove };
 }
 
@@ -417,9 +426,10 @@ function stateChange(
   if (projected === "unknown") return { add: [], remove: [] };
   const want =
     projected.state === null ? null : labelName(config, projected.state);
-  const remove = PROJECTED_STATES.map((s) => labelName(config, s)).filter(
-    (name) => name !== want && labels.includes(name),
-  );
-  const add = want === null || labels.includes(want) ? [] : [want];
+  const remove = PROJECTED_STATES.map((s) => labelName(config, s))
+    .filter((name) => name !== want)
+    .flatMap((name) => carriedLabel(labels, name) ?? []);
+  const add =
+    want === null || carriedLabel(labels, want) !== undefined ? [] : [want];
   return { add, remove };
 }

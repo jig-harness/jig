@@ -4,17 +4,23 @@
 // wait for the hub as long as it takes.
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { HostClock } from "@jig/protocol/hub-client";
+import { IssueIneligible } from "./issue.ts";
 import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
   isDisowned,
   mayAnswerLater,
+  refusesWork,
   type Renewal,
+  signatureRetries,
 } from "./hub.ts";
+import { ProgramFailed } from "./process.ts";
 
 const RENEW_MS = 60_000;
 const RETRY_MS = 5_000;
+/** Time for the evidence read, even when the Hub keeps renewing the lease. */
+const HUB_READ_MS = 180_000;
 /** The longest a timer can wait. */
 const UNTIL_WOKEN_MS = 2 ** 31 - 1;
 /** The end of a harness that has to be killed still fits in this. */
@@ -53,13 +59,77 @@ export async function untilAnswered<T>(
   ask: () => Promise<T>,
   signal: AbortSignal,
 ): Promise<T> {
+  const signatures = signatureRetries();
   for (;;)
     try {
       return await ask();
     } catch (error) {
-      if (!mayAnswerLater(error) || signal.aborted) throw error;
+      if (
+        signal.aborted ||
+        (!mayAnswerLater(error) && !signatures.allows(error))
+      )
+        throw error;
       await pause(RETRY_MS, signal);
     }
+}
+
+/** How a cancelled lease ends that has started nothing. */
+const endOfUnstarted = (reason: unknown) =>
+  reason === "host-shutdown"
+    ? "host-shutdown"
+    : reason === "work-stopped"
+      ? "stopped"
+      : "lease-lapsed";
+
+export class HubReadCancelled extends ProgramFailed {
+  readonly releaseReason: ReturnType<typeof endOfUnstarted>;
+
+  constructor(
+    reason: unknown,
+    message = "The attempt ended before the Hub evidence arrived",
+  ) {
+    super(message);
+    this.releaseReason = endOfUnstarted(reason);
+  }
+}
+
+/** Call `lapsed` as soon as `lease` lapses, until disposed. */
+export function onLapse(lease: AbortSignal, lapsed: () => void): Disposable {
+  const ended = () => {
+    if (endOfUnstarted(lease.reason) === "lease-lapsed") lapsed();
+  };
+  lease.addEventListener("abort", ended, { once: true });
+  return {
+    [Symbol.dispose]: () => lease.removeEventListener("abort", ended),
+  };
+}
+
+/** Read the evidence for launch again with a fresh request deadline while the
+ * Hub may still answer, bounded by both the evidence read's own deadline and
+ * the attempt's lease cutoff. */
+export async function untilHubRead<T>(
+  read: (signal: AbortSignal) => Promise<T>,
+  lease: AbortSignal,
+  deadline = AbortSignal.timeout(HUB_READ_MS),
+): Promise<T> {
+  const signal = AbortSignal.any([lease, deadline]);
+  const signatures = signatureRetries();
+  while (!signal.aborted) {
+    try {
+      const evidence = await read(signal);
+      if (!signal.aborted) return evidence;
+    } catch (error) {
+      if (
+        signal.aborted &&
+        (error instanceof ProgramFailed || refusesWork(error))
+      )
+        break;
+      if (!mayAnswerLater(error) && !signatures.allows(error)) throw error;
+      await pause(RETRY_MS, signal);
+    }
+  }
+  if (lease.aborted) throw new HubReadCancelled(lease.reason);
+  throw new ProgramFailed("The Hub evidence read timed out");
 }
 
 /** How often a report that nothing waits for may fail in the hub itself. */
@@ -96,7 +166,8 @@ export async function untilSettled(
     if (
       !(error instanceof HubRefusal) ||
       mayAnswerLater(error) ||
-      isDisowned(error)
+      isDisowned(error) ||
+      error.code === "signature-expired"
     )
       throw error;
     refused(error.code);
@@ -132,36 +203,63 @@ const NOT_NOW = new Set([
 export const mayStartLater = ({ state, code }: Asked) =>
   state === "not-started" && NOT_NOW.has(code ?? "");
 
+/** An unanswered reservation can be looked up again before the lease ends. */
+const RESERVATION_PENDING = new Set([
+  "reserving",
+  "never-reserved",
+  "never-consumed",
+]);
+
+export class ReservationWaitEnded extends IssueIneligible {}
+
 /** How long an effect waits for the Hub to read a change of its issue. */
 const READ_WAIT_MS = 120_000;
 const READ_RETRY_MS = 2_000;
 const LONGEST_READ_RETRY_MS = 10_000;
 
-/** Ask for an effect until the Hub has read what was announced of its issue.
- * That may be this attempt's own write, or a person's change that ends it: the
- * Hub decides once it has read it, so nothing is assumed here. `again` runs
- * before each further try, for what may have changed meanwhile. */
+function retryCode(
+  { state, code }: Asked,
+  readUntil: number,
+  pickup: boolean,
+): string | undefined {
+  if (state !== "not-started" || !code) return undefined;
+  if (code === "hub-busy" && performance.now() < readUntil) return code;
+  return pickup && RESERVATION_PENDING.has(code) ? code : undefined;
+}
+
+function endReservationWait({ state, code = "" }: Asked, signal: AbortSignal) {
+  if (
+    signal.reason === "lease-expired" &&
+    state === "not-started" &&
+    (RESERVATION_PENDING.has(code) ||
+      code === "reserved" ||
+      code === "deadline-passed")
+  )
+    throw new ReservationWaitEnded(`The launch was not admitted: ${code}`);
+}
+
+/** Ask again while the Hub reads a change of the issue. `again` refreshes
+ * the issue for that retry. An unanswered pickup reservation can also be
+ * retried within the lease, using the claim and issue already read. */
 export async function untilRead<Outcome extends Asked>(
   ask: () => Promise<Outcome>,
   signal: AbortSignal,
   again?: () => Promise<void>,
+  retryReservation?: (code: string) => void,
 ): Promise<Outcome> {
-  const until = performance.now() + READ_WAIT_MS;
+  const readUntil = performance.now() + READ_WAIT_MS;
   for (
     let waitMs = READ_RETRY_MS;
     ;
     waitMs = Math.min(waitMs * 2, LONGEST_READ_RETRY_MS)
   ) {
     const outcome = await ask();
-    if (
-      outcome.state !== "not-started" ||
-      outcome.code !== "hub-busy" ||
-      signal.aborted ||
-      performance.now() >= until
-    )
-      return outcome;
-    await pause(waitMs, signal);
-    if (!signal.aborted) await again?.();
+    const code = retryCode(outcome, readUntil, retryReservation !== undefined);
+    if (code) await pause(waitMs, signal);
+    if (signal.aborted && retryReservation) endReservationWait(outcome, signal);
+    if (signal.aborted || !code) return outcome;
+    retryReservation?.(code);
+    if (code === "hub-busy") await again?.();
   }
 }
 
@@ -183,9 +281,11 @@ export function keepLease(
   let isHeld = false;
   let { endsAtMs } = grant;
   let retryMs = RETRY_MS;
+  const signatures = signatureRetries();
 
+  const live = () => confirmed && clock.now() < endsAtMs;
   const obstacle = (): "hold" | "hub" | undefined =>
-    isHeld ? "hold" : !confirmed || clock.now() >= endsAtMs ? "hub" : undefined;
+    isHeld ? "hold" : !live() ? "hub" : undefined;
 
   /** End the worker in time for its cleanup, also while the hub is asked. */
   function runsUntil(atMs: number) {
@@ -208,30 +308,34 @@ export function keepLease(
     return waitMs;
   }
 
+  function refused(status: Exclude<Renewal["status"], "renewed">) {
+    if (
+      !hasWorker &&
+      PASSING.includes(status) &&
+      (!recovering || status !== "lease-expired")
+    )
+      return later();
+    if (status === "lease-expired") confirmed = false;
+    stop(CANCELS[status]);
+    return undefined;
+  }
+
   /** How long until the next renewal, or undefined when the work must stop. */
   async function renew(): Promise<number | undefined> {
     let renewal: Renewal;
     try {
       renewal = await hub.renew(grant);
     } catch (error) {
-      if (mayAnswerLater(error)) return later();
+      if (mayAnswerLater(error) || signatures.allows(error)) return later();
       stop("lease-lost");
       return undefined;
     }
+    signatures.reset();
     if (over.signal.aborted) return undefined;
     const wasObstructed = obstacle();
     const { status, stopReason } = renewal;
     isHeld = status === "work-stopped" && stopReason === "hold";
-    if (status !== "renewed" && !isHeld) {
-      if (
-        !hasWorker &&
-        PASSING.includes(status) &&
-        (!recovering || status !== "lease-expired")
-      )
-        return later();
-      stop(CANCELS[status]);
-      return undefined;
-    }
+    if (status !== "renewed" && !isHeld) return refused(status);
     confirmed = true;
     retryMs = RETRY_MS;
     runsUntil(renewal.endsAtMs);
@@ -262,13 +366,17 @@ export function keepLease(
     renewNow: () => wake.abort(),
     /** Aborts when a lease state change unblocks a waiting publication. */
     wakeSignal: () => unblocked.signal,
-    /** The worker has ended. Only the hub's word ends the attempt from now. */
+    /** The worker has ended. From now its lease runs out without stopping the
+     * attempt, and the hub's lease-expired and quarantine answers let it wait,
+     * so this is said before the hub is told, which may wait while it is away. */
     workerEnded() {
       hasWorker = false;
       clearTimeout(cutoff);
     },
     /** Why the attempt may not act now, although it is not over. */
     obstacle,
+    /** Whether the lease still has time left, even while the work is held. */
+    live,
     async [Symbol.asyncDispose]() {
       over.abort();
       unblocked.abort();

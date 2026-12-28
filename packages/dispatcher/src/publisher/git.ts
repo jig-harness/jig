@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { isSourceHookExemption } from "@jig/protocol/protected-paths";
-import { PublicationProblem, Unanswered } from "./problem.ts";
+import { person, PublicationProblem, Unanswered } from "./problem.ts";
 import type { PublisherSettings } from "./settings.ts";
 
 const run = promisify(execFile);
@@ -15,6 +15,7 @@ const LOCAL_MS = 60_000;
 const REMOTE_MS = 300_000;
 const OUTPUT_BYTES = 64 << 20;
 const BASE = "refs/jig/base";
+const CONFIG = ".config/jig.yaml";
 /** Where a branch is read to find a push in it. Never a source of policy. */
 const PUSHED = "refs/jig/pushed";
 /** Why a round publishes nothing once somebody else pushed. */
@@ -169,8 +170,8 @@ export function gitRepository(
   ) {
     const { code, stdout } = await git(args, extra);
     if (code !== 0)
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "git-command-failed",
         `This host's git could not ${args[0]} (exit code ${code})`,
       );
     return stdout.trim();
@@ -239,11 +240,7 @@ export function gitRepository(
       LOCAL_MS,
       [...paths].map((path) => `${path}\0`).join(""),
     );
-    if (code !== 0)
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not read the attributes of the files in conflict",
-      );
+    if (code !== 0) throw person("git-attributes-failed");
     const widths = stdout
       .split("\0")
       .filter((_, at) => at % 3 === 2)
@@ -260,11 +257,7 @@ export function gitRepository(
     const { code, stdout } = await git([
       ...["grep", "-I", "-z", "--full-name", "-E", "-e", pattern, tree],
     ]);
-    if (code > 1)
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not look for conflict markers",
-      );
+    if (code > 1) throw person("git-conflict-markers-failed");
     return stdout
       .split("\n")
       .filter(Boolean)
@@ -312,11 +305,7 @@ export function gitRepository(
       ...[head, base],
     ]);
     const { tree: own, conflicts } = readMerge(merged.stdout);
-    if (merged.code > 1 || !SHA.test(own))
-      throw new PublicationProblem(
-        "person",
-        "This host's git could not merge the base branch itself",
-      );
+    if (merged.code > 1 || !SHA.test(own)) throw person("git-merge-failed");
     await requireResolved([head, base, tree], conflicts);
     const changed = await changes(own, tree);
     const [headChanges, baseChanges] = [
@@ -377,10 +366,7 @@ export function gitRepository(
     await done(["init", "--quiet", "--bare", directory]);
     const ref = `refs/heads/${baseBranch}`;
     if ((await git(["check-ref-format", ref])).code !== 0)
-      throw new PublicationProblem(
-        "person",
-        "The base branch has no valid name",
-      );
+      throw person("base-branch-invalid");
     const fetched = await remote([
       "fetch",
       "--quiet",
@@ -397,6 +383,37 @@ export function gitRepository(
   async function parents(sha: string): Promise<readonly string[]> {
     const line = await done(["rev-list", "--parents", "-n", "1", sha]);
     return line.split(" ").slice(1);
+  }
+
+  /** Read policy from the fetched base or a round's verified comparison.
+   * Distinguishes an absent `.config/jig.yaml` from a non-regular file, a
+   * non-directory `.config`, or a failed Git read so callers fail closed. */
+  async function readPublicationPolicy(
+    at = BASE,
+  ): Promise<
+    | { readonly status: "absent" }
+    | { readonly status: "ok"; readonly text: string }
+    | { readonly status: "unreadable" }
+  > {
+    const dir = await git(["ls-tree", "-z", at, "--", ".config"]);
+    if (dir.code !== 0) return { status: "unreadable" };
+    if (!dir.stdout) return { status: "absent" };
+    if (!/^040000 tree /.test(dir.stdout)) return { status: "unreadable" };
+    const file = await git([
+      "ls-tree",
+      "-z",
+      `${at}:.config`,
+      "--",
+      "jig.yaml",
+    ]);
+    if (file.code !== 0) return { status: "unreadable" };
+    if (!file.stdout) return { status: "absent" };
+    if (!/^100(644|755) blob /.test(file.stdout))
+      return { status: "unreadable" };
+    const config = await git(["show", `${at}:${CONFIG}`]);
+    return config.code === 0
+      ? { status: "ok", text: config.stdout }
+      : { status: "unreadable" };
   }
 
   return {
@@ -417,11 +434,7 @@ export function gitRepository(
         return;
       }
       const within = await git(["merge-base", "--is-ancestor", baseSha, BASE]);
-      if (within.code !== 0)
-        throw new PublicationProblem(
-          "person",
-          "The base branch does not contain the commit the attempt started from",
-        );
+      if (within.code !== 0) throw person("base-missing-commit");
     },
 
     /** Fetch a private snapshot so another round cannot change its policy ref. */
@@ -550,15 +563,28 @@ export function gitRepository(
 
     parents,
 
+    readPublicationPolicy,
+
     /** Read policy from the fetched base or a round's verified comparison.
      * Only a regular file blob counts: a symlink or submodule at the policy
      * path returns undefined so protection fails closed. */
     async publicationPolicy(at = BASE) {
-      const entry = await git(["ls-tree", "-z", at, "--", ".config/jig.yaml"]);
-      if (entry.code !== 0 || !/^100(644|755) blob /.test(entry.stdout))
-        return undefined;
-      const config = await git(["show", `${at}:.config/jig.yaml`]);
-      return config.code === 0 ? config.stdout : undefined;
+      const policy = await readPublicationPolicy(at);
+      return policy.status === "ok" ? policy.text : undefined;
+    },
+
+    /** The fetched base commit and the repository's configuration in it:
+     * undefined where it has none, null for one that is no regular file. */
+    async baseConfiguration() {
+      const listed = await done(["ls-tree", "-z", BASE, "--", CONFIG]);
+      return {
+        sha: await done(["rev-parse", BASE]),
+        text: !listed
+          ? undefined
+          : /^100(644|755) blob /.test(listed)
+            ? await done(["show", `${BASE}:${CONFIG}`])
+            : null,
+      };
     },
 
     /** The paths changed from the head the person is reviewing. */

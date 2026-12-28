@@ -2,9 +2,11 @@
 // binding service over the GitHub adapter, configured by the file the hub and
 // the harness both read. The registry is the fake GitHub's, which the
 // installed harness then reads for itself.
-import { createSystemClock } from "../../../packages/hub/src/adapters/system-clock.ts";
+
 import { GitHubRefStore } from "../../../packages/hub/src/adapters/source-bindings/github-ref-store.ts";
 import { parseRegistryConfiguration } from "../../../packages/hub/src/adapters/source-bindings/registry-configuration.ts";
+import { createSystemClock } from "../../../packages/hub/src/adapters/system-clock.ts";
+import { unmanagedRecordText } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
 import {
   isRefusal,
   type Refusal,
@@ -73,12 +75,17 @@ export class BoundRepository {
   readonly #bindings: SourceBindings;
   readonly #ref: string;
 
-  /** A protected registry that has never named the repository. */
+  /** A protected registry that explicitly leaves the repository unmanaged. */
   constructor(kept: Kept = {}) {
     const { ownerType = "Organization", repository, branch = "main" } = kept;
     this.estate = new Estate({ ownerType });
     this.registry = this.estate.registry(
-      [{ "README.md": "Records.\n" }],
+      [
+        {
+          "README.md": "Records.\n",
+          [`repos/${SUBJECT.repoId}.json`]: unmanagedRecordText(),
+        },
+      ],
       repository === undefined ? {} : { name: repository },
     );
     this.#ref = `refs/heads/${branch}`;

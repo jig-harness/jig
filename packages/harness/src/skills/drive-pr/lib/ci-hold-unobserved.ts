@@ -2,20 +2,21 @@
  * What `ci-hold.ts ensure` does about a required check that already failed on
  * the head, and what it does while the checks the hold waits for have not
  * completed: push the repair unheld, recover a cancelled run, park a required
- * check no workflow run ever reported, or tell the caller to wait.
+ * check no workflow run ever reported or every run skipped, or tell the caller to wait.
  *
  * `ensure` prints the hold's outcome on stdout: `added`, `owned`, `adopted`,
  * or one of the outcomes that push unheld: `disabled`, `conflicting`,
- * `workflow-change` (a required check never ran on the head and the push
- * changes the workflows) and `timed-out` (a required check's job stopped at
- * its time limit) or `required-check-failed` (the push replaces a head on
- * which a required check run or commit status already failed). The failure
- * is read before the hold is acquired, whether or not the other required
+ * `workflow-change` (a required check never ran on the head, or only skipped
+ * there, and the push changes the workflows), `timed-out` (a required check's
+ * job stopped at its time limit) or `required-check-failed` (the push replaces
+ * a head on which a required check run or commit status already failed). The
+ * failure is read before the hold is acquired, whether or not the other required
  * checks have finished: a completed failure meets the hold precondition, and
  * a hold over that head could never converge. At exit 8 it prints
  * `missing-required-run` when it parked a required check with no run on the
- * head past the grace, and nothing when the cancelled-run recovery parked
- * `cancelled-ci`.
+ * head past the grace, `skipped-required-run` when it parked a required check
+ * whose runs that count on the head are all completed skips, and nothing when
+ * the cancelled-run recovery parked `cancelled-ci`.
  */
 import { recoverCancelledOnHead } from "./cancelled-recovery-live.ts";
 import { isTimedOut, recoveryExit } from "./cancelled-recovery-reads.ts";
@@ -34,6 +35,11 @@ import {
   type MissingRunAnswer,
 } from "./missing-required-run-live.ts";
 import { MISSING_RUN_PARK_KEY } from "./missing-required-run.ts";
+import {
+  type ReleaseFloor,
+  SKIPPED_RUN_PARK_KEY,
+} from "./skipped-required-run.ts";
+import { stopOnSkippedRequiredRun } from "./skipped-required-run-live.ts";
 import { readCommitStatuses } from "./status/evidence.ts";
 import { DRIVE_EXIT } from "./status/terminal-states.ts";
 
@@ -57,13 +63,15 @@ interface UnobservedHold {
   runs: readonly CheckRunLite[];
   /** The hold's newest transition, `null` when it was never added. */
   latest: LabelTransition | null;
+  /** After a release, the runs that count: those after it and its watermark. */
+  floor?: ReleaseFloor;
 }
 
 /** Decide whether a round can push while the hold precondition is unmet. */
 export async function resolveUnobservedHold(
   pr: string,
   head: string,
-  { required, apps, runs, latest }: UnobservedHold,
+  { required, apps, runs, latest, floor }: UnobservedHold,
 ): Promise<number> {
   // A conflicting pull request needs a push before its workflows can run.
   if (
@@ -74,8 +82,12 @@ export async function resolveUnobservedHold(
     return 0;
   }
   const released = latest?.event === "unlabeled";
-  return waitOnUnobserved(pr, head, required, runs, released, (current) =>
-    requiredFailurePush(current, required, head, apps),
+  return waitOnUnobserved(
+    pr,
+    head,
+    { required, apps, runs, ...(floor === undefined ? {} : { floor }) },
+    released,
+    (current) => requiredFailurePush(current, required, head, apps),
   );
 }
 
@@ -126,8 +138,12 @@ async function failedOnHead(
 async function waitOnUnobserved(
   pr: string,
   head: string,
-  required: readonly string[],
-  runs: readonly CheckRunLite[],
+  {
+    required,
+    apps,
+    runs,
+    floor,
+  }: Pick<UnobservedHold, "required" | "apps" | "runs" | "floor">,
   released: boolean,
   failureAllowsPush: (
     current: readonly CheckRunLite[],
@@ -165,6 +181,26 @@ async function waitOnUnobserved(
       failureAllowsPush,
     );
     if (push !== null) return push;
+    // A required check whose runs that count are all completed skips never
+    // completes either: no event starts a real run on this head.
+    const skipped =
+      missing === "none"
+        ? await stopOnSkippedRequiredRun(pr, head, {
+            required,
+            runs: currentRuns,
+            apps,
+            floor,
+            beforePush: true,
+          })
+        : "none";
+    if (skipped === "parked") {
+      process.stdout.write(`${SKIPPED_RUN_PARK_KEY}\n`);
+      return DRIVE_EXIT.HITL_PARKED;
+    }
+    if (skipped === "workflow-change") {
+      process.stdout.write("workflow-change\n");
+      return 0;
+    }
   }
   console.error(
     released

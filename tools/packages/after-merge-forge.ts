@@ -13,6 +13,7 @@ interface Written {
 }
 interface Issue extends Written {
   readonly number: number;
+  readonly node_id: string;
   readonly title: string;
   readonly repository_url: string;
   readonly labels: readonly string[];
@@ -37,6 +38,7 @@ export function openTracker(forge: Forge, repo: string) {
     const at = now();
     const issue: Issue = {
       number,
+      node_id: `issue-node-${number}`,
       title,
       body,
       state: "open",
@@ -130,6 +132,20 @@ export function openTracker(forge: Forge, repo: string) {
     );
   };
 
+  /** Whom GitHub names as the author of an issue. A follow-up files from 200. */
+  forge.graphql = async (request) => {
+    const asked: unknown = await request.json();
+    const variables = isRecord(asked) ? asked.variables : undefined;
+    const ids = isRecord(variables) ? variables.ids : undefined;
+    const nodes = Array.isArray(ids)
+      ? ids.map((id) => {
+          const issue = issues.find(({ node_id }) => node_id === id);
+          return issue ? { id, viewerDidAuthor: issue.number >= 200 } : null;
+        })
+      : [];
+    return Response.json({ data: { nodes } });
+  };
+
   return Object.assign(state, {
     open: (number: number) => open(number, "Sample issue", "Say more."),
     merge(number: number, how: "merge" | "squash") {
@@ -176,10 +192,13 @@ export function openTracker(forge: Forge, repo: string) {
     },
     /** Every comment on an issue or a pull request, with its hidden marks. */
     comments: (number: number) =>
-      (comments.get(number) ?? []).map(({ body, author_association }) => ({
-        body,
-        authorAssociation: author_association,
-      })),
+      (comments.get(number) ?? []).map(
+        ({ body, author_association, created_at }) => ({
+          body,
+          authorAssociation: author_association,
+          createdAt: created_at,
+        }),
+      ),
     openPulls: () =>
       forge.pulls.map(({ number }) => number).filter((one) => !ends.has(one)),
 

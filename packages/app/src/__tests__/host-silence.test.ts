@@ -55,7 +55,7 @@ test("a silent host's card says since when and which waiting results it holds", 
     expect(text).toContain("No report since");
     expect(text).toContain("(40m ago)");
     expect(text).toContain(
-      "Item held can't be published until the host is back",
+      "Item held can't be published until the machine is back",
     );
     expect(text).not.toContain("Item running");
     expect(text).not.toContain("Item elsewhere");
@@ -99,7 +99,7 @@ test("Health carries one sign while a host is silent, and none when it is back",
   const at = {
     section: "work",
     workId: undefined,
-    phase: "live",
+    connection: { text: "Live", mark: "live" },
     listed: false,
     ready: 0,
     decisions: 0,
@@ -110,12 +110,34 @@ test("Health carries one sign while a host is silent, and none when it is back",
   expect(sign()?.hidden).toBe(true);
   frame.update({ ...at, hostSilent: true });
   expect(sign()?.hidden).toBe(false);
-  expect(sign()?.textContent).toBe("! A host is silent");
+  expect(sign()?.textContent).toBe("! A machine is silent");
   frame.update({ ...at, hostSilent: true, capacityWaiting: true });
   expect(sign()?.textContent).toBe(
-    "! A host is silent. Work waits for account capacity",
+    "! A machine is silent. Work waits for account capacity",
   );
   frame.update(at);
   expect(sign()?.hidden).toBe(true);
   expect(sign()?.textContent).toBe("");
+});
+
+test("the bar reads out a wait and its end, not every short return", () => {
+  const frame = new Frame(h("label"), "Ctrl K");
+  const bar = frame.root.querySelector(".connection");
+  const say = (mark: "live" | "quiet" | "offline", text: string) => {
+    frame.update({
+      section: "work",
+      workId: undefined,
+      connection: { text, mark },
+      listed: false,
+      ready: 0,
+      decisions: 0,
+    });
+    expect(bar?.textContent).toBe(text);
+    return bar?.getAttribute("aria-live");
+  };
+  expect(say("quiet", "as of 04:31")).toBe("off");
+  expect(say("live", "Live")).toBe("off");
+  expect(say("offline", "Offline · as of 04:31")).toBe("polite");
+  expect(say("quiet", "as of 04:31")).toBe("off");
+  expect(say("live", "Live")).toBe("polite");
 });

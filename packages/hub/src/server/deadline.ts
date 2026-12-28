@@ -1,11 +1,20 @@
 import type { Socket } from "node:net";
-import { type RefusalCode, RequestRefusal } from "./refusal.ts";
+import { failedCheck, RequestRefusal } from "./refusal.ts";
 import type { HubRequestDeadline } from "./types.ts";
 
 export interface RequestScope {
   readonly deadline: HubRequestDeadline;
   readonly check: () => void;
   readonly expire: () => void;
+  /** From here on the work goes on when the sender leaves, who is still
+   * reported as gone.
+   *
+   * So a complete delivery keeps its place in the queue on purpose, also
+   * before its work starts: a forge sends it only once, and doing it saves the
+   * retry. But only until its deadline. After that nobody would do it, and
+   * while the disk hangs it would hold the queue's room against senders that
+   * still wait. */
+  readonly outlive: () => void;
 }
 
 function expectedCancellation(error: unknown): boolean {
@@ -28,14 +37,24 @@ export async function withinRequestDeadline<T>(
   const signal = controller.signal;
   const deadlineAt = performance.now() + timeoutMs;
   const deadlineAtMs = Math.min(now + timeoutMs, Number.MAX_SAFE_INTEGER);
-  function cancel(code: RefusalCode): void {
+  function cancel(error: RequestRefusal): void {
     if (signal.aborted) return;
-    const error = new RequestRefusal(code);
     controller.abort(error);
     reject(error);
   }
-  const expire = () => cancel("deadline-passed");
-  const disconnected = () => cancel("invalid-request");
+  const expire = () => cancel(new RequestRefusal("deadline-passed"));
+  // The sender hung up before the reply: it learns nothing, whatever is framed.
+  let outlives = false;
+  let left = false;
+  const disconnected = () => {
+    const gone = failedCheck("sender-left", "invalid-request");
+    if (!outlives) return cancel(gone);
+    left = true;
+    // It still ends the wait of a delivery that has not started, but it does
+    // not keep a stopping Hub alive.
+    timer.unref();
+    reject(gone);
+  };
   function check(): void {
     if (performance.now() >= deadlineAt) expire();
     signal.throwIfAborted();
@@ -49,11 +68,14 @@ export async function withinRequestDeadline<T>(
       deadline: { signal, deadlineAtMs },
       check,
       expire,
+      outlive: () => (outlives = true),
     }).catch((cause) => {
-      if (signal.aborted && !expectedCancellation(cause))
+      if ((signal.aborted || left) && !expectedCancellation(cause))
         reportLateDefect(cause);
       throw cause;
     });
+    const settled = () => clearTimeout(timer);
+    void work.then(settled, settled);
     const result = await Promise.race([work, cancelled]);
     check();
     return result;
@@ -69,6 +91,6 @@ export async function withinRequestDeadline<T>(
     throw error;
   } finally {
     socket.off("close", disconnected);
-    clearTimeout(timer);
+    if (!left) clearTimeout(timer);
   }
 }

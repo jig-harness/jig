@@ -34,6 +34,11 @@ import {
   ledgerFromState,
 } from "../state/ledger.ts";
 import { freshState } from "../state/schema.ts";
+import {
+  admitLocalLoop,
+  publishLocalLoop,
+  retireLocalLoop,
+} from "../state/local-loops.ts";
 import { currentIso } from "../../../../../../../plugin/shared/time.ts";
 
 const LOCAL_COMMAND = "drive-local.ts";
@@ -67,6 +72,8 @@ export interface LocalRecords {
   generation: number;
   /** Take the lease through the kept admission (`claimLease`), as a driver session is admitted. */
   claim(): Promise<{ ok: true } | Refused>;
+  /** Record that this run was admitted on the pull request's ledger. */
+  admitted(): void;
   /** Renew the lease at a round boundary; a refusal when another session took it over. */
   renew(): Promise<{ ok: true } | Refused>;
   release(): Promise<void>;
@@ -151,8 +158,13 @@ export function localRecords(ctx: RecordsContext): LocalRecords {
       if (!admitted.ok) return admitted;
       held = admitted;
       records.generation = nextDriverGeneration(driveDb(ctx.stateDir), pr);
+      publishLocalLoop(ctx.stateDir, pr, admitted.lease, {
+        generation: records.generation,
+        mailbox: ctx.mailboxDir,
+      });
       return { ok: true };
     },
+    admitted: () => admitLocalLoop(ctx.stateDir, pr, records.generation),
     async renew() {
       if (held?.ok !== true || !owns(held)) return lost;
       const renewed = await admit(ctx.stateDir, pr);
@@ -173,6 +185,7 @@ export function localRecords(ctx: RecordsContext): LocalRecords {
           if (!owns(admitted)) return;
           removeLease(ref(admitted.lease));
           removeTreeLease(treeRef(admitted.treeLease));
+          retireLocalLoop(ctx.stateDir, pr, records.generation);
         });
       held = null;
     },

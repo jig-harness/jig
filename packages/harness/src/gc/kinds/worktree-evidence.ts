@@ -21,12 +21,16 @@ export interface WorktreeEvidence {
    */
   archive?: { paths: string[]; bytes: number } | null;
   requests: WorktreeRequest[] | null;
+  /** Whether HEAD is detached rather than on a branch. */
+  detachedHead?: boolean;
   localOnlyCommits: boolean | null;
   mergedHeadCovers: boolean | null;
   aheadOfBase: number | null;
   held: boolean | null;
   /** Why `held` is null: what made the holder reading unknown. */
   heldUnknown?: string;
+  /** The holders by name, when all are Orca login shells that may be idle. */
+  heldByShells?: string[];
   idleMs: number | null;
   emptyHeadReflog?: boolean;
   /**
@@ -43,6 +47,8 @@ export interface WorktreeEvidence {
    * and the idle guard past stand in for session admission.
    */
   agentTool?: boolean;
+  /** The machine confirmed that the opener cannot start sessions in this root. */
+  inactive?: boolean;
 }
 const unknown = (reason: string): Proof => ({ state: "unverified", reason });
 const live = (reason: string): Proof => ({ state: "live", reason });
@@ -74,7 +80,8 @@ export function localWorktreeVeto(
 function coordination(facts: WorktreeEvidence): Coordination {
   if (facts.processOwned === true) return "process";
   if (facts.coordinated === true) return "runtime";
-  return facts.agentTool === true ? "agent-tool" : null;
+  if (facts.agentTool === true) return "agent-tool";
+  return facts.inactive === true ? "inactive" : null;
 }
 function lifecycle(facts: WorktreeEvidence): Proof {
   const coordinated = coordination(facts);
@@ -102,9 +109,11 @@ function withoutRequest(
     return unknown("base ancestry could not be verified");
   if (aheadOfBase > 0)
     return live("branch without a pull request is ahead of the base");
-  // An agent tool's subagent ends with its session, so a clean tree with no
-  // commit of its own past the idle guard holds nothing the base lacks.
-  if (coordinated === "agent-tool" || coordinated === "process")
+  if (
+    coordinated === "agent-tool" ||
+    coordinated === "process" ||
+    coordinated === "inactive"
+  )
     return candidate(
       "worktree without a pull request holds no commit the base lacks",
       coordinated,
@@ -128,7 +137,7 @@ function mergedCoverage(
     : live("commits are outside remote branches and merged pull request heads");
 }
 /** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
-type Coordination = "runtime" | "agent-tool" | "process" | null;
+type Coordination = "runtime" | "agent-tool" | "process" | "inactive" | null;
 function candidate(reason: string, coordinated: Coordination): Proof {
   if (coordinated === "process")
     return {
@@ -145,12 +154,23 @@ function candidate(reason: string, coordinated: Coordination): Proof {
       state: "dead",
       reason: `${reason}; an agent tool's worktree with no process in it, idle past the guard`,
     };
+  if (coordinated === "inactive")
+    return {
+      state: "dead",
+      reason: `${reason}; the worktree root declares its opener inactive`,
+    };
   return {
     state: "dead",
     reason,
     reportOnly:
       "workspace opener does not hold shared session admission; report only",
   };
+}
+/** Names the Orca login shells that hold the worktree; empty when none are named. */
+function shellsNote(shells: string[] = []): string {
+  if (shells.length === 0) return "";
+  const one = shells.length === 1;
+  return `: Orca login ${one ? "shell" : "shells"} ${namedPaths(shells)}, with no child process; gc cannot tell an idle prompt from a shell builtin waiting for input, so close ${one ? "its terminal if it is" : "their terminals if they are"} idle`;
 }
 function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   if (facts.held === null)
@@ -161,7 +181,7 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
     );
   if (facts.held)
     return live(
-      "a process has a working directory or open file inside the worktree",
+      `a process has a working directory or open file inside the worktree${shellsNote(facts.heldByShells)}`,
     );
   if (facts.idleMs === null)
     return unknown("worktree idleness could not be verified");
@@ -169,16 +189,39 @@ function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
     return live("worktree idle guard has not elapsed");
   return null;
 }
+/**
+ * The open pull request kept by the tree, worded for a branch or a detached
+ * HEAD; an unreadable inventory is unknown, and null when none is open.
+ */
+function openRequest(facts: WorktreeEvidence): Proof | null {
+  if (facts.requests === null)
+    return unknown("pull request inventory could not be verified");
+  if (!facts.requests.some((request) => request.state === "OPEN")) return null;
+  return live(
+    facts.detachedHead
+      ? "detached HEAD has an open pull request"
+      : "branch has an open pull request",
+  );
+}
+/**
+ * What keeps a tree whatever its ignored content and idleness: an open pull
+ * request, or history that is live or cannot be read. Null when history
+ * alone would let the tree go.
+ */
+export function historyVeto(facts: WorktreeEvidence): Proof | null {
+  const open = openRequest(facts);
+  if (open) return open;
+  const proof = lifecycle(facts);
+  return proof.state === "live" || proof.state === "unverified" ? proof : null;
+}
 export function classifyWorktree(
   facts: WorktreeEvidence,
   guardMs: number,
 ): Proof {
   const veto = localWorktreeVeto(facts);
   if (veto) return veto;
-  if (facts.requests === null)
-    return unknown("pull request inventory could not be verified");
-  if (facts.requests.some((request) => request.state === "OPEN"))
-    return live("branch has an open pull request");
+  const open = openRequest(facts);
+  if (open) return open;
   const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
   return facts.emptyHeadReflog
     ? {

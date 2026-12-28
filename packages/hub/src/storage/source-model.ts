@@ -4,6 +4,7 @@
 import type {
   CiObservation,
   ForgeObservation,
+  IssueDependencyRef,
   TrackerObservation,
 } from "@jig/protocol/contract";
 
@@ -21,6 +22,9 @@ export interface SourceTarget {
 /** A target with the fence it had before a read started; 0 before any fence. */
 export interface CapturedTarget extends SourceTarget {
   readonly watermark: number;
+  readonly baseRevision?: number;
+  /** Source partition position taken before a tracker read. */
+  readonly trackerRevision?: number;
 }
 
 /** One item, as its own partition and item key name it. */
@@ -63,6 +67,31 @@ export type TrustedRead =
       readonly observation: Omit<CiObservation, "sourceRevision">;
     };
 
+/** One review thread as a pull's read shows it. No text of it is kept. */
+export interface ReadThread {
+  readonly threadId: string;
+  readonly resolved: boolean;
+  /** Oldest first. The first one opened the thread. */
+  readonly comments: readonly {
+    readonly commentId: string;
+    readonly author: string;
+    readonly createdAtMs: number;
+    /** The head it was written on, by its review. Null when GitHub names none. */
+    readonly headSha: string | null;
+  }[];
+}
+
+/** Read-only census from the trusted tracker. An unread list has no children field. */
+export interface EpicWorkEvidence {
+  readonly summary: string;
+  readonly complete: boolean;
+  readonly retryAtMs?: number;
+  readonly children?: readonly {
+    readonly namespace: string;
+    readonly issueId: string;
+  }[];
+}
+
 /** Every answer about one target, committed together. */
 export interface TrustedReadCommit {
   readonly captured: CapturedTarget;
@@ -76,9 +105,19 @@ export interface TrustedReadCommit {
   readonly reads: readonly TrustedRead[];
   readonly links?: readonly LinkAssertion[];
   readonly pullReadiness?: PullReadinessFacts;
+  readonly readinessRequestAtMs?: number | null;
+  /** Every review thread of the pull, or null when the read missed a part or
+   * a review is still being written. */
+  readonly reviewThreads?: readonly ReadThread[] | null;
   /** When the first thing this read rests on expires. An approval it confirms
    * lives no longer than that, nor than ten minutes from its observation. */
   readonly evidenceExpiresAtMs?: number;
+  readonly epicWork?: EpicWorkEvidence;
+  /** The tracker's own issue type, null when the issue has none; left out
+   * when the read did not ask for it. */
+  readonly issueType?: string | null;
+  /** The read asked for the native type and could not see it. */
+  readonly issueTypeUnread?: true;
 }
 
 /** A direct read that proved an item absent of which no row is kept. */
@@ -122,6 +161,20 @@ export const COVERAGE_GAP_REASONS = [
 ] as const;
 export type CoverageGapReason = (typeof COVERAGE_GAP_REASONS)[number];
 
+/** Failures that happen before any request leaves the Hub, unless the read
+ * says otherwise. */
+export const UNSENT_READ_REASONS: ReadonlySet<CoverageGapReason> = new Set([
+  "budget-exhausted",
+  "budget-unavailable",
+  "breaker-open",
+  "key-unregistered",
+  "local-contention",
+  "outside-scope",
+  "reservation-unknown",
+  "scope-unverified",
+  "store-unavailable",
+]);
+
 /** A target nobody could read, or a whole scope (`inventoryTarget`) whose scan
  * failed. */
 export interface CoverageGap extends SourceTarget {
@@ -134,6 +187,11 @@ export interface CoverageGap extends SourceTarget {
  * moved the target's fence past it. */
 export interface CoverageGapWrite extends CoverageGap {
   readonly watermark?: number;
+  /** The last full readiness send, null if unsent, or false for an ordinary pull read. */
+  readonly readinessRequestAtMs?: number | null | false;
+  /** Whether the failed read actually sent a request. False when the budget
+   * refused it before sending. */
+  readonly sent?: boolean;
 }
 
 export type FieldPresence = "absent" | "null" | "empty" | "value";
@@ -198,8 +256,19 @@ export interface SourceItemView extends SourceItemRef {
   readonly closedAtMs: number | null;
   readonly priority: number | null;
   readonly epicId: string | null;
+  /** The tracker's own issue type, when the last read that asked found one. */
+  readonly issueType?: string;
+  /** The last read that asked for the native type could not see it. */
+  readonly issueTypeUnread?: true;
+  readonly epicWorkSummary?: string;
+  readonly epicWorkRetryAtMs?: number;
+  /** All stable repositories whose child facts prove the epic's work complete. */
+  readonly epicWorkCompleteIn?: readonly string[];
   readonly parentId: string | null;
+  readonly parentIssueRef?: IssueDependencyRef;
   readonly assignee: string | null;
+  readonly assigneeId: string | null;
+  readonly assignees: readonly string[];
   readonly author: string | null;
   readonly isDraft: boolean | null;
   readonly commentCount: number | null;
@@ -260,6 +329,25 @@ export interface InventoryScanStart {
   readonly scanBoundaryId: string;
   readonly grantRevision: number;
   readonly nowMs: number;
+  /** Whether a later part may go on with it after an interruption. */
+  readonly resumable?: boolean;
+}
+
+/** What a resumable scan still has to do. In the step `scope` it lists the
+ * scope and asks about the rows it missed, from the item after `after` on. In
+ * the step `open` it reads the open items, from the page at `cursor` and there
+ * from the item after `after` on. */
+export interface InventoryRest {
+  readonly step: "scope" | "open";
+  readonly cursor: string | null;
+  readonly after: string | null;
+}
+
+/** An interrupted scan, and the cursor of the page that it did not get yet. */
+export interface UnfinishedInventoryScan {
+  readonly scan: InventoryScan;
+  readonly rest: InventoryRest;
+  readonly next: string | null;
 }
 
 export interface InventoryScan {
@@ -280,6 +368,8 @@ export interface InventoryScan {
   /** What is left to do to the rows a complete scan missed. One write takes a
    * bounded part, and `settleInventoryScan` does the rest. */
   readonly settling: InventorySettling | null;
+  /** Null for a scan that is done, and for one that no other part goes on with. */
+  readonly rest: InventoryRest | null;
 }
 
 /** Mark the missed rows, or remove them as a signed snapshot says. */
@@ -297,10 +387,13 @@ export interface InventoryPage {
   /** At most 500 of the source's own IDs inside the scope: the `itemId` of an
    * issue, or the decimal number of a pull. */
   readonly presentIds: readonly string[];
+  /** The source's cursor of the page after this one, for a resumable scan. */
+  readonly next?: string | null;
   readonly nowMs: number;
 }
 
-export interface ConnectorScanStart extends Omit<InventoryScanStart, "nowMs"> {
+export interface ConnectorScanStart
+  extends Omit<InventoryScanStart, "nowMs" | "resumable"> {
   /** The source and scope as the grant names them, for the reply. */
   readonly source: {
     readonly sourceInstanceId: string;
@@ -308,7 +401,8 @@ export interface ConnectorScanStart extends Omit<InventoryScanStart, "nowMs"> {
   };
 }
 
-export interface ConnectorInventoryPage extends Omit<InventoryPage, "nowMs"> {
+export interface ConnectorInventoryPage
+  extends Omit<InventoryPage, "nowMs" | "next"> {
   /** What the provider signed about the whole enumeration. The caller has
    * verified the signature, so the rows it leaves out are gone. */
   readonly snapshot?: {

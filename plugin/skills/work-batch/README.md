@@ -30,9 +30,9 @@ particular members, include their exact tracker keys in the question, so the
 dispatcher places it on those members. Members the question does
 not name, and that the pass never claimed, are picked up again by the usual
 rules; a claimed member is not restarted automatically. Leave keys out for a
-batch-wide question, which is shown once on the batch anchor; the siblings
-wait on it with no need of their own, and answering it releases those the
-pass never claimed.
+batch-wide question, which is shown once on the first item in the dispatched
+batch; the siblings wait on it with no need of their own, and answering it
+releases those the pass never claimed.
 
 Contents: [the procedure](#the-procedure) · [anchors](#anchors) ·
 [solo-only issues](#solo-only-issues) · [batch size](#batch-size) ·
@@ -233,7 +233,16 @@ its epic forward (`do-item reconcile_parent_status`). The batch's own
 not once for the pull request. Each issue stops where `do-item`'s
 post-merge rule says, `do_item.post_merge_state` included, and where the
 repository names a `pr_open` state each issue moves there when the batch's
-pull request opens.
+pull request opens. A parent the integration closed at the merge while its
+sub-issues remain open (through an issue key in the branch name, for
+example) is reverted to `in_progress` with a comment, rather than left
+completed.
+
+The working branch may name only issues that are rows of the batch's `Closes`
+table; a branch named after another issue would close that issue on merge. The
+skill checks the name before the first commit, after every trim and before it
+opens the pull request
+([the working branch](references/working-branch.md)).
 
 ## Evidence
 

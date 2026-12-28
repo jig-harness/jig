@@ -118,3 +118,34 @@ test("snapshot and batch assembly keep validated repoIcons and drop unsafe entri
   if (!("rows" in cleared)) throw new Error("batch did not commit");
   expect(cleared.repoIcons?.size).toBe(0);
 });
+
+test("a whole Inbox takes the place of the one here, and nothing old stays", () => {
+  const item = (inboxId: string) => ({
+    inboxId,
+    workId: ready.workId,
+    repoId: ready.repoId,
+    category: "needs-decision" as const,
+    summary: inboxId,
+    createdAtMs: NOW,
+  });
+  const base = new SnapshotAssembly().add({
+    ...snapshot,
+    inbox: [item("withdrawn"), item("open")],
+  });
+  if (typeof base === "string") throw new Error("snapshot did not commit");
+  const whole = { ...heartbeat, streamSeq: 21, cursor: "feed-next" };
+  const next = new BatchAssembly(base).add({
+    ...whole,
+    inboxReplaced: true,
+    inboxUpdates: [item("open"), item("new")],
+  });
+  if (!("rows" in next)) throw new Error("batch did not commit");
+  expect([...next.inbox.keys()]).toEqual(["open", "new"]);
+  expect(next.rows).toBe(base.rows);
+  const emptied = new BatchAssembly(base).add({
+    ...whole,
+    inboxReplaced: true,
+  });
+  if (!("rows" in emptied)) throw new Error("batch did not commit");
+  expect(emptied.inbox.size).toBe(0);
+});

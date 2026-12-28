@@ -50,12 +50,14 @@ function parseMessage(message: unknown): IntakeMessage {
 function hasTrackerLinks({
   epicId,
   parentIssueId,
+  parentIssueRef,
   blockedBy,
   deliveryHistory,
 }: TrackerObservation): boolean {
   return (
     epicId !== undefined ||
     parentIssueId !== undefined ||
+    parentIssueRef !== undefined ||
     blockedBy !== undefined ||
     (deliveryHistory?.events.some((event) => event.eventKind === "scope") ??
       false)

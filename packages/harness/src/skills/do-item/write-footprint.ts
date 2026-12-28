@@ -14,8 +14,8 @@
  * commit is recorded. The areas are the catalog areas the paths' files match
  * directly. A changed file whose name a footprint cannot carry (a glob
  * character) stands as its nearest parent directory that it can. A `pickup`
- * record names the session it runs in, as the claim
- * marker does. `--dry-run` prints the payload and writes nothing; the
+ * record includes the harness, session or process id when available, and
+ * workspace digest. `--dry-run` prints the payload and writes nothing. The
  * payload is also valid input to `tracker.ts footprint <KEY> --input`.
  *
  * Exits: 0 written (or printed); 2 usage, or a path or base it cannot use,
@@ -35,7 +35,8 @@ import {
 } from "../../../../../plugin/shared/drive/overlay.ts";
 import { defaultGitRunner } from "../../../../../plugin/shared/change-areas/resolve.ts";
 import { parseArgs } from "../../../../../plugin/shared/pickup/cli.ts";
-import { claimSession } from "../../shared/pickup/claim-marker.ts";
+import { pickupObservation } from "../../shared/pickup/pickup-holder.ts";
+import type { PickupHolder } from "../../../../../plugin/shared/records/pickup-holder-shape.ts";
 import {
   boundedInput,
   ownCatalog,
@@ -135,21 +136,26 @@ function parseRequest(argv: string[]): WriteRequest | number {
 async function predictRequest(
   request: WriteRequest,
   deps: WriteDeps,
-): Promise<Prediction> {
+): Promise<Prediction & { holder?: PickupHolder }> {
   const baseRef = request.baseFlag ?? (await deps.defaultBase());
   const paths =
     request.pathsFile === undefined
       ? ("diff" as const)
       : { list: await deps.readPaths(request.pathsFile) };
-  return deps.predict(
+  const root = deps.root();
+  const observed =
+    request.source === "pickup" ? await pickupObservation(root) : undefined;
+  const holder = observed?.holder;
+  const prediction = deps.predict(
     { key: request.key, source: request.source, baseRef, paths },
     {
       git: defaultGitRunner,
       catalog: ownCatalog,
-      session: () => claimSession(),
-      root: deps.root(),
+      session: () => observed?.session ?? "unknown",
+      root,
     },
   );
+  return holder === undefined ? prediction : { ...prediction, holder };
 }
 
 export async function main(
@@ -159,7 +165,7 @@ export async function main(
   const request = parseRequest(argv);
   if (typeof request === "number") return request;
   const { key } = request;
-  let prediction: Prediction;
+  let prediction: Awaited<ReturnType<typeof predictRequest>>;
   try {
     prediction = await predictRequest(request, deps);
   } catch (error) {

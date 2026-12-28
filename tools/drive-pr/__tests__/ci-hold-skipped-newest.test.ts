@@ -373,6 +373,7 @@ describe("finish-round on a head whose newest required run is a label event's sk
         expect(r.report).toMatchObject({
           pushed: true,
           ciHoldOutcome: "required-check-failed",
+          ciRepairRecorded: true,
         });
         expect(r.pushed).not.toBe("");
         expect(readState(r.stateDir, "999")).toMatchObject({

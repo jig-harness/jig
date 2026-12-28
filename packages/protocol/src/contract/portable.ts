@@ -15,6 +15,11 @@ export function OneOf(schemas: TSchema[]): TSchema {
 }
 
 /** An extensible lower-case code shared by the host and viewer contracts. */
+export const AssigneeNames = Type.Array(
+  Type.String({ minLength: 1, maxLength: 128 }),
+  { maxItems: 64 },
+);
+
 export const BoundedCode = Type.String({
   minLength: 2,
   maxLength: 64,

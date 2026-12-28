@@ -55,7 +55,7 @@ export {
  * `$JIG_REVIEW_TRIAGE_CONFIG` trial never gets attributed to the
  * canonical source it did not use.
  */
-const LADDER_CONFIG_RELPATH = ".config/review-triage.yaml";
+export const LADDER_CONFIG_RELPATH = ".config/review-triage.yaml";
 
 export const CATEGORY_UNKNOWN = "unknown";
 

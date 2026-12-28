@@ -1,12 +1,7 @@
 // Scope: `jig limits <tool>`: what the dispatcher asks before it claims work
 // for a runner, so that no attempt is spent on an account that cannot answer.
 // One JSON line, exit 0 whatever the state; it starts no agent.
-import { agentEnv } from "./agent-env.ts";
-import {
-  ANTIGRAVITY_PROFILE_ENV,
-  probeAntigravityCli,
-  validateProfileDir,
-} from "./antigravity.ts";
+import { antigravityLimits } from "./antigravity-limits.ts";
 import { claudeLimits } from "./claude-limits.ts";
 import { lookAtCodex } from "./codex-sign-in.ts";
 import { type Installed, toolSetDrift } from "./installed.ts";
@@ -18,45 +13,22 @@ const SCHEMA = "jig-runner-limits/v1";
 
 export interface LimitsWindow {
   readonly name: string;
+  readonly group?: "gemini" | "claude-gpt";
   readonly usedPercent: number;
   readonly resetsAtMs: number;
+  readonly durationMs?: number;
 }
 
-interface Limits {
+export interface Limits {
   readonly state: "ok" | "rate-limited" | "credential-revoked" | "unknown";
   readonly resetsAtMs?: number | undefined;
   readonly reason: string;
   readonly windows?: readonly LimitsWindow[] | undefined;
+  readonly idleWindows?: readonly Pick<LimitsWindow, "name" | "usedPercent">[];
+  /** When the provider read started, if the harness can reuse readings. */
+  readonly readAtMs?: number;
   /** Set when the provider refuses to show this sign-in its usage. */
   readonly cause?: "not-permitted" | undefined;
-}
-
-/** How long the native Antigravity client may take to say whether it is signed in. */
-const ANTIGRAVITY_LOOK_MS = 15_000;
-
-/** Whether Antigravity's own sign-in serves; it names no limit beforehand. */
-async function antigravityLimits(
-  program: string,
-  env: Readonly<Record<string, string | undefined>>,
-): Promise<Limits> {
-  const problem =
-    validateProfileDir(env[ANTIGRAVITY_PROFILE_ENV]) ??
-    (await probeAntigravityCli({
-      program,
-      probeEnv: agentEnv(env, "antigravity"),
-      deadlineAtMs: now() + ANTIGRAVITY_LOOK_MS,
-    }));
-  if (problem === undefined)
-    return {
-      state: "unknown",
-      reason: "signed in; antigravity names no limit beforehand",
-    };
-  return "code" in problem && problem.code === "credential-revoked"
-    ? { state: "credential-revoked", reason: problem.reason }
-    : {
-        state: "unknown",
-        reason: "reason" in problem ? problem.reason : "the look ended",
-      };
 }
 
 async function limitsOf(
@@ -75,7 +47,8 @@ async function limitsOf(
   const drift = toolSetDrift(installed.manifest, tool);
   if (drift !== undefined) return { state: "unknown", reason: drift.reason };
   try {
-    if (id === "antigravity") return await antigravityLimits(tool.program, env);
+    if (id === "antigravity")
+      return await antigravityLimits(tool, installed.record, env);
     if (id === "opencode") return await lookAtOpencode(env);
     const look = await lookAtCodex(tool.program, env);
     return look.state === "ok"
@@ -100,11 +73,14 @@ export async function limitsLine(
   env: Readonly<Record<string, string | undefined>>,
   fetchImpl?: typeof fetch,
 ): Promise<string> {
+  const startedAtMs = now();
   const {
     state,
     resetsAtMs = null,
     reason,
     windows = [],
+    idleWindows,
+    readAtMs,
     cause,
   } = await limitsOf(id, installed, env, fetchImpl);
   return JSON.stringify({
@@ -113,6 +89,8 @@ export async function limitsLine(
     resetsAtMs,
     reason,
     windows,
+    ...(idleWindows === undefined ? {} : { idleWindows }),
+    readAtMs: readAtMs ?? startedAtMs,
     ...(cause ? { cause } : {}),
   });
 }

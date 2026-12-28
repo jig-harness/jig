@@ -10,17 +10,17 @@ and what changed is recorded in [CHANGELOG.md](CHANGELOG.md).
 ## Now
 
 First comes what lets a team's pull requests reach merge-ready with nobody
-watching. The dispatcher leaves no work stranded. A person sees and steers
+watching. No work is left stranded. A person sees and steers
 the work from one place, with each piece of work and its correspondence
-together. Every run the dispatcher starts says what it concluded. Last, a
-host can run the line on its own model-provider accounts and on a choice of
+together. Every run says what it concluded. Last, a
+machine can run the line on its own model-provider accounts and on a choice of
 agent programs.
 
-### 56. The epic planner: every epic planned, and its plan kept current
+### 56. The epic planner
 
 `/jig:plan-epic` reads an epic and its children on GitHub Issues, Linear or
 Jira. It records each real dependency as the tracker's own relation, and
-writes the plan the pickup and the dispatcher read. Children start side by
+writes the plan the pickup and the hub read. Children start side by
 side where nothing orders them. Run again when the epic changes, it applies
 the mechanical changes on its own. One approval covers the rest. A child added
 after the plan waits until someone has read it.
@@ -36,44 +36,44 @@ Once an epic's children finish, a fresh agent checks the merged code, tests,
 documents and open follow-up items against the epic's scope. It records a
 sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
 `/jig:accept-epic`. A later verdict that was edited or cannot be trusted
-blocks every older one. The [dispatcher](GLOSSARY.md) spots finished epics,
+blocks every older one. Jig spots finished epics,
 runs that review once per child state, and sends a person a clear choice to
 close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
 `ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
 removes the epic's plan and roadmap entries, then a fresh review must
 `ACCEPT`. A re-run a person asks for is recorded before its review starts,
-so a host crash repeats only a review that never finished. Opt-in automatic
+so a machine crash repeats only a review that never finished. Opt-in automatic
 closure on a clean `ACCEPT` waits for separate pass credentials or attested
 human confirmation, the shared-login risk recorded in the
 [mechanism map](plugin/MECHANISMS.md#where-the-boundary-rests-on-instructions). Next,
 one view combines one epic's tracker and line state. `/jig:do-epic`
-then lets a person steer one epic from planning to closure, on a dispatch
-host or locally without one.
+then lets a person steer one epic from planning to closure, with a hub or
+in their own session.
 
 ### 50. What the line hands a person: each class of need settled at its source
 
-Most waits the dispatcher hands a person are not decisions. A flaky check
+Most waits the line hands a person are not decisions. A flaky check
 spends the drive's repair passes. A session ends without recording what it
 did. Finished work sits in a pull request nobody linked to its item. One
-host fault arrives once for every repository it touches. Each kind of wait
+machine fault arrives once for every repository it touches. Each kind of wait
 gets one place where it is settled. A mechanism stops most of them before
-they start. The dispatcher settles the mechanical rest by fixed rules, and
-the [steward](GLOSSARY.md) settles what needs reading, where a host allows
+they start. The hub settles the mechanical rest by fixed rules, and
+the [steward](GLOSSARY.md) settles what needs reading, where a machine allows
 it. What reaches a person arrives as a decision with options, answered in a
-word. A host fault arrives once, saying what to fix. Decisions that are a
+word. A machine fault arrives once, saying what to fix. Decisions that are a
 person's stay a person's.
 
 ### 55. Staying inside the limits of the systems Jig calls
 
 The systems Jig calls limit their callers. A forge counts requests an hour,
 a tracker charges each query a cost, and each ends a request that takes too
-long. Every agent and timer on a machine shares one login's allowance. Jig
+long. Every agent on a machine shares one login's allowance. Jig
 gets one way to make these calls. It reuses an answer it holds, asks a
 budget the whole machine shares, and keeps each request small enough to be
 answered. Next are gates that enforce the transport boundary and query cost
-ceilings, and checking the spending on a running dispatch host.
+ceilings, and checking the spending on a running machine.
 
-### 57. Verifying overlap-aware admission on a live host
+### 57. Verifying overlap-aware admission on a live machine
 
 Jig orders pickups by the files they share with work already in flight. The
 remaining work measures whether those Hub eligibility rules reduce conflict
@@ -81,9 +81,9 @@ resolution and verifies the reasons Jig shows for waiting items.
 
 ### 36. The dispatch board: what is driven and what is ready to merge
 
-The dispatch dashboard leads with a Ready to merge list of the converged
-pull requests a person can merge now. Each has a merge command that refuses
-a pull request changed since its review. A pull request with a known approval
+Jig's dashboard has a Merge view. It leads with the pull requests a person
+can merge now, and it refuses a merge when the pull request changed since its
+review. A pull request with a known approval
 need stands beside them, naming requested reviewers or saying nobody was asked.
 Its card says other merge rules remain unread and the forge may require more.
 A pull request is ready only when the forge itself confirms its review, and an outside contributor's always needs a person's approval. Every
@@ -92,7 +92,7 @@ failing ones named, unresolved review threads, and whether it is ready, with
 the reason when not. Every card says whether it settles by waiting or waits
 on a person. A person is told once when a pull request becomes ready, and
 the history shows how long ready work waited and how much was lost to
-waiting. Then the page places every piece of work the dispatcher knows,
+waiting. Then the page places every piece of work the hub knows,
 whoever drives it: coming, picking up, driven, needs you, ready to merge,
 or merged. Work moves in any direction, and a pull request
 that was ready and moved back says why. Merging stays a person's unless
@@ -111,60 +111,49 @@ the peripheral goals moving. The
 same inputs always give the same ranked list. A person picks from that
 list, and Jig reports the list before it lets the list decide what starts.
 
-A scheduled review reads what the dispatcher and its sessions did, and
+A scheduled review reads what the line and its sessions did, and
 proposes fixes for problems that repeat. It never acts on its own.
 
 [The design](design/priorities-and-overview.md) says how it works. The goals file and the ranking
-come first, as a report. Then a host can opt in to let the ranking decide
+come first, as a report. Then a machine can opt in to let the ranking decide
 what starts. The review runs as a trial on Jig and one other repository.
 Done when the same inputs always give the same list, and every review lists
 every Urgent issue.
 
-### 42. The dispatch dashboard: one place to watch and steer the line
+### 42. The dispatch dashboard
 
 One page shows a person every piece of work in flight, across the machines
 that run it. A piece of work is a tracker item, the pull request it opens
-and that pull request's follow-up, on one card. The page, the
-[dispatch dashboard](GLOSSARY.md), opens on what is safe to merge, else on what waits for
-that person. It shows what runs and what is queued, and opens any piece of
-work end to end, with its correspondence. A card shows the drive's round and how long it has run, and
-which review threads wait on a person rather than a bot. A pull request held
-back from CI on purpose reads held, never failing. A pickup shows its
-progress before its pull request exists. The dashboard reads the records the line
-keeps and stores no copy of them. On a host, the dashboard only reads. A laptop serves the page to any browser, and shows every
-host when the team runs the hub (item 49). Every view works without Orca. A team that uses
-Orca opens the dashboard in Orca's own browser. A phone reaches a host's page
-through a front on a private network. Phone access is required, with read-only
-views, visible copy controls and links to pull requests and issues. Tailscale
-Serve is the first such front. The front names who is looking and shows each person only their
-own repositories. A chat with an agent a
-person asks about the line explains why work is stuck and drafts what to
-do. A person confirms every action, and the words of an answer are always
-theirs. A person answers a parked decision from the page with Send, which
-posts from their own browser with their own GitHub token; the host never
-writes. Every other write from the dashboard waits until it can show that a
-person made it. The first stage puts each pull request's status on the dispatch
-dashboard a team already runs. A person decides on the rest once that stage
-is in use.
+and that pull request's follow-up, on one card. On `main`, the
+[hub](GLOSSARY.md#hub) serves this page to a computer or a phone, so it does
+not depend on a machine that runs agents. That hub has no public release. The
+dashboard of the version a team can install is retired with that version's
+timer.
 
-The [hosted dashboard proposal](design/hub-data.md) would move the page
-to the hub. A new pull request could then appear on a phone even with
-every dispatcher offline.
+The page opens on the work in flight. It shows what waits for a person, what
+can merge and what starts next. A person answers a question there, and the
+words of an answer are always theirs. Each person sees only the repositories
+they were granted.
+
+Next, a card opens its work end to end, with its correspondence. A pull
+request held back from CI on purpose reads held, never failing. A pickup shows
+its progress before its pull request exists. A chat with an agent explains why
+work is stuck and drafts what to do. A person confirms every action.
 
 ### 34. Jig in the Orca ecosystem
 
 [Orca](https://www.onorca.dev) is one of the workspace runtimes Jig's
 tooling supports, beside Herdr, the runtime it targets first. On an Orca
-host the plugin refuses to start an agent in a worktree `jig gc` removes,
+machine the plugin refuses to start an agent in a worktree `jig gc` removes,
 for every launch Orca makes through its launchers. A launch that slips past
 gc's last check is turned away. The protection is best-effort: a restored
 session, a hook that fails and a plugin that is down are not covered. The
 guard tells apart repositories that share a worktree folder, and worktrees
 recreated at the same path. Next, a person picks a parked decision's answer
-in the Orca panel, and a command opens Relay in Orca's browser. Hosted Hub
-runner limits and Relay's Merge view replace the retired local dispatcher's
-Orca quota reader and panel merge button. Once Orca lets a launch name its
-account, a host can bind Orca launches directly to a chosen account. The
+in the Orca panel, and a command opens Jig's dashboard in Orca's browser.
+The limits the hub sets for each machine's agents and the dashboard's Merge
+view replace the old release's Orca quota reader and panel merge button. Once Orca lets a launch name its
+account, a machine can bind Orca launches directly to a chosen account. The
 plugin is Orca-bound.
 
 ### 59. Provider accounts and an agent-harness interface
@@ -189,16 +178,15 @@ metered use.
 
 ## Next
 
-Next comes delegated merge. Then come what lets a second team adopt Jig: one
-control plane for a team on several machines and a reference reviewer for
-pull requests. Then come work that arrives complete and the features for
-teams, after which the control plane brings the line to a team's chat. Then
-come reviews that catch what checks cannot, practices the modules and skills
-lack, measurement and tooling for the developer machine.
+Next comes delegated merge. Then comes what lets a second team adopt Jig: a
+reference reviewer for pull requests. Then come work that arrives complete
+and the features for teams, after which the hub brings the line to a team's
+chat. Then come reviews that catch what checks cannot, practices the modules
+and skills lack, measurement and tooling for the developer machine.
 
 ### 9. Delegated merge (`pull_requests.merge: auto-on-converged`)
 
-An opt-in setting that lets the dispatcher merge the exact commit a drive
+An opt-in setting that lets Jig merge the exact commit a drive
 certified, for a repository that chooses to delegate the merge. Hooks and
 command shims enforce direct push and merge limits for unattended passes
 (the [pass trust boundary](GLOSSARY.md#pass-trust-boundary)), with residual
@@ -213,36 +201,13 @@ The reviewer lives in its own repository, planned as jig-harness/ai-review under
 
 Done when a repository that uses Jig and has no reviewer of its own adds the published Action with its own key, and a drive converges on its reviews. The cost per pull request and the rates of accepted and rejected findings are published against the reviewer's Codex engine.
 
-### 49. The hub: one control plane for many dispatchers
-
-The [hosted hub proposal](design/hosted-hub.md) gives teams a choice.
-People run skills directly on their machines or use the hub for
-automation. The simplest setup runs the hub and a dispatcher together.
-A team can add more machines as it grows. One [hub instance](GLOSSARY.md#hub-instance)
-can serve many teams. The proposed [database design](design/hub-data.md#database-design)
-starts with embedded SQLite and prioritizes PostgreSQL after the switch.
-
-The [agent plugin](design/hosted-hub.md#what-each-installation-includes)
-would carry only the extensions each agent tool needs. Tools on the
-same machine would share a local harness. The hub and its dashboard
-could then ship updates independently of agent installations.
-
-The hub learns of changes from the forge and tracker and checks for
-anything it missed. A private installation can read those changes on
-a schedule. The hub shows what needs attention and offers work to
-machines with room to run it. Each machine keeps its own credentials.
-
-The switch requires a planned outage. It retires independent dispatch.
-If the hub goes offline, it can grant no new permission to start work
-or publish changes. The team must account for writes already approved.
-
 ### 62. Event-driven reactive remediation
 
 Periodic checks and branch builds can fail without opening a pull request. A
 repository names its [watched workflows](GLOSSARY.md#watched-workflow) on its
 default branch, and the
 [hub](GLOSSARY.md) tracks them through read-only [webhooks](GLOSSARY.md),
-storing run links and never raw logs. The repository's owner host confirms each
+storing run links and never raw logs. The repository's owner machine confirms each
 failure on the forge and scrubs every log excerpt before any model or tracker
 reads it, keeping stored evidence only until it expires. It keeps one tracker
 item for each distinct cause, using a
@@ -251,15 +216,15 @@ rerun within a cap, repeated failures mute noisy comments, and a later complete
 pass covering the failing job brings
 [recovery closure](GLOSSARY.md#recovery-closure).
 
-An enrolled [dispatcher](GLOSSARY.md) host with a free slot claims that item
+An enrolled [machine](GLOSSARY.md#machine) with a free slot claims that item
 and runs a bounded debugging pass. A code regression opens a draft pull request
 with a failing-first test, and a person merges it. An environment or operations
 fault opens no pull request and posts a [framed decision](GLOSSARY.md) with the
 manual steps for a person. A flake records evidence and escalates only past a
 rate cap. An unclear cause stops at the budget and posts its
 [hypothesis ledger](GLOSSARY.md) for a person. Later, the same framing turns
-[host health](GLOSSARY.md#host-health) signals from silent hosts into
-operations cards for a person, with no remote host changes.
+[host health](GLOSSARY.md#host-health) signals from silent machines into
+operations cards for a person, with no remote machine changes.
 
 ### 63. Enterprise hub authentication and per-contributor dispatch
 
@@ -272,22 +237,22 @@ Okta, Microsoft Entra ID and Google Workspace. The design keeps the hub
 portable for a possible future serverless deployment.
 
 Contributors enroll their own workstations after signing in, without waiting on
-an administrator. The hub verifies repository write access, limits each host's
+an administrator. The hub verifies repository write access, limits each machine's
 scope to those repositories, pins the hub's identity and records every
 enrollment in its audit trail. Each workstation dispatches only its engineer's own work, running as a
 [contributor-only dispatcher](GLOSSARY.md#contributor-only-dispatcher).
-Always-on owner hosts hold the renewable grants for shared notices, labels,
+Always-on owner machines hold the renewable grants for shared notices, labels,
 reviews and reactive remediation, the repository's
 [owner leases](GLOSSARY.md#owner-lease), so sleeping laptops never interrupt
 them. On the
 dashboard, each contributor sees shared repository work beside their own
-workstation's capacity and health, never a teammate's private machine. Hosts
+workstation's capacity and health, never a teammate's private machine. Machines
 keep their own credentials, webhooks stay isolated on their own listener, and
 simultaneous hub outages back off with divided fallback budgets.
 
 ### 54. The line in a team's chat
 
-After the features for teams, the dispatcher posts to the team's chat.
+After the features for teams, the hub posts to the team's chat.
 Slack comes first, and other chat tools fit behind the same seams. A pull request ready to merge arrives with
 its link, a decision with its options, and each stop only a person can
 settle. Each piece of work gets one thread, kept current when the work
@@ -332,18 +297,17 @@ and the audit results a team marks as wrong reaching the
 [reflection store](plugin/skills/reflect/README.md), so the audit learns
 from them.
 
-### 52. Present Jig through its delivery line, told in three layers
+### 52. A website that follows a change from issue to merge
 
-The home page will say what Jig does for a team through one work-item
-loop: an agent builds the change and works through review. A person merges.
-The rest of the site will explain what runs by itself, what a team gets
-and what it is built from. Each capability will say whether it ships or is
-planned. A design round comes before the pages change. The audit stays one
-step from home for a team that adopts one module at a time.
+The site follows a change from its issue to the merge, in your own session and
+with a hub. Next come a page on the architecture, one on the dashboard, and one
+on security for the people who must approve Jig.
+Each capability says whether it ships or is planned. The audit stays one step
+from home for a team that adopts one module at a time.
 
-### 38. One look for Jig's pages
+### 38. The same look for all of Jig's pages
 
-The pages Jig's tooling draws will share one look: the dispatch dashboard,
+The pages Jig's tooling draws will look alike: Jig's dashboard,
 the decision, explainer and audit sheets, and the code-stats report. Each
 will follow the reader's light or dark setting and carry Jig's mark as its
 icon. Every text colour will meet WCAG AA, the Web Content Accessibility
@@ -370,7 +334,7 @@ A Jig release can ask something of the repositories that use it: a runbook
 that describes old behaviour, a configuration key to change, a plugin source
 on a machine. A repository records the Jig version it last took. One
 command, `jig reconcile`, checks the repository against every change since
-that a release note says it must or should act on. It checks each host against
+that a release note says it must or should act on. It checks each machine against
 the changes that concern it. It reports what the repository must do, what it is
 advised to do, what needs a person's look and what does not apply. Each line
 names the file and line that show why. It files items in the repository's own
@@ -523,9 +487,8 @@ See the [distribution design](design/distribution.md).
 - **Windows for `drive-pr` and `do-item`.** Complete the authenticated
   pickup, draft pull request, drive round and stop acceptance run under
   Claude Code and Codex with PowerShell.
-- **Drive loop follow-ups.** A drive's CI-repair round running `fix-ci`,
-  through a `fix-ci` mode that stops before pushing so the drive does the
-  push itself.
+- **Drive loop follow-ups.** A `fix-ci` mode that stops before pushing, so a
+  drive's CI-repair round can run it while the drive does the push itself.
 - **Gates and workspace infrastructure.** Locks shared across
   worktrees, remote gates, and a runnable form of
   [M12](modules/M12-parallel-agent-ergonomics/README.md)'s workspace
@@ -534,12 +497,12 @@ See the [distribution design](design/distribution.md).
   opens and removes worktrees and the launcher opens issues in Orca, on a
   machine or on a paired Orca server. Still open: an agent's start recorded
   on the server rather than on the launching machine, so two machines never
-  start it twice; reflection findings parked on a server's host before a
+  start it twice; reflection findings parked on a server's machine before a
   removal, which today refuses while unsent ones are there; hooks on a
-  server's host supervised as they are on a machine; the drive, pickup and
+  server's machine supervised as they are on a local machine; the drive, pickup and
   review skills checked inside Orca worktrees on a server; and the tool and
-  the launcher's Orca provider on Windows, where the tool's host steps
-  (`sh`, `test`, `mkdir`) need the host's own shell first.
+  the launcher's Orca provider on Windows, where the tool's machine steps
+  (`sh`, `test`, `mkdir`) need the machine's own shell first.
 - **The mailbox as every session's inbox.** Open the drive mailbox to every
   session the execution line starts once a second mechanical nudge needs it.
 - **Change-area consumer lint.** The

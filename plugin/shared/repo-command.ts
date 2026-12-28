@@ -22,8 +22,14 @@
  * The caller reads the exit code and the output; what they mean is the
  * caller's contract (a preflight's exit 3, a facet store's JSON).
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { registerCleanup } from "./cleanup.ts";
 import { OVERLAY_RELPATH, isMapping, jigHome } from "./config-layers.ts";
 import { remoteName } from "./consumer.ts";
@@ -107,6 +113,12 @@ export interface RepoCommand {
   timeoutSec: number;
   /** How a reason names it, such as `do_item.preflight_command`. */
   name: string;
+  /**
+   * `cwd` is a `withPolicyTree` copy of the base branch's files, which the
+   * repository already trusts: the command trusts the copy's mise
+   * configuration on its behalf, as the repository's own checkout does.
+   */
+  policyTree?: boolean;
 }
 
 /** The environment a repository's command runs in. */
@@ -121,22 +133,118 @@ export function scrubbedEnv(
   return out;
 }
 
+/** The mise setting naming the directories whose configuration is trusted. */
+const MISE_TRUSTED = "MISE_TRUSTED_CONFIG_PATHS";
+/** How long asking mise which directories it trusts may take. */
+const MISE_ASK_TIMEOUT_SEC = 10;
+
+/**
+ * The directories mise trusts for a command run with `env`, as mise itself
+ * reports them from `cwd`: its global and system `trusted_config_paths`,
+ * or `MISE_TRUSTED` when `env` sets it, since that replaces them rather
+ * than adding to them. `env`'s own list when mise is not installed (no
+ * configuration of its then applies); `null` when mise ran and could not
+ * say.
+ */
+async function miseTrusted(
+  env: Record<string, string | undefined>,
+  cwd: string,
+  timeoutSec: number,
+): Promise<string[] | null> {
+  const result = await run(["mise", "settings", "get", MISE_TRUSTED_SETTING], {
+    cwd,
+    env,
+    timeoutSec: Math.min(MISE_ASK_TIMEOUT_SEC, timeoutSec),
+    maxBufferBytes: MAX_OUTPUT_BYTES,
+  });
+  if (result.spawnFailed)
+    return (env[MISE_TRUSTED] ?? "").split(delimiter).filter((p) => p !== "");
+  if (result.code !== 0 || result.timedOut) return null;
+  return parseMiseList(result.stdout);
+}
+
+/** The setting `MISE_TRUSTED` sets, as `mise settings get` names it. */
+const MISE_TRUSTED_SETTING = "trusted_config_paths";
+
+/** A list `mise settings get` printed (a TOML array; empty when unset); `null` when it is not one. */
+export function parseMiseList(text: string): string[] | null {
+  const value = text.trim();
+  if (value === "") return [];
+  const parsed = attempt("unreadable", "mise's answer", () =>
+    Bun.TOML.parse(`list = ${value}`),
+  );
+  if (!parsed.ok) return null;
+  const list = (parsed.value as { list?: unknown }).list;
+  return Array.isArray(list) && list.every((p) => typeof p === "string")
+    ? list.filter((p) => p !== "")
+    : null;
+}
+
+/**
+ * The `MISE_TRUSTED` value that trusts `tree` beside `trusted`, the
+ * directories mise already trusts; `null` when the list cannot hold them,
+ * since mise reads a path holding the list's separator as several paths and
+ * would trust each, not the directory named.
+ */
+export function miseTrustedWith(
+  trusted: readonly string[],
+  tree: string,
+): string | null {
+  const paths = [...trusted, tree];
+  return paths.some((path) => path.includes(delimiter))
+    ? null
+    : paths.join(delimiter);
+}
+
+/**
+ * The environment `spec` runs in: `scrubbedEnv`, and for a command in a
+ * policy tree the tree added to `MISE_TRUSTED` beside every directory mise
+ * already trusts, so setting it takes no trust away. mise compares a
+ * configuration file's resolved path, so the tree is named resolved too.
+ * Where that list cannot be read or written, the environment is left as
+ * it is and the copy is not trusted.
+ */
+async function commandEnv(
+  spec: RepoCommand,
+): Promise<Record<string, string | undefined>> {
+  const env = scrubbedEnv();
+  if (spec.policyTree !== true) return env;
+  const real = attempt("unreadable", "the copy's directory", () =>
+    realpathSync(spec.cwd),
+  );
+  const tree = real.ok ? real.value : resolve(spec.cwd);
+  // Asked from beside the copy: the same parents' configuration applies,
+  // and the copy's own, not yet trusted, does not.
+  const trusted = await miseTrusted(env, dirname(tree), spec.timeoutSec);
+  const value = trusted === null ? null : miseTrustedWith(trusted, tree);
+  return value === null ? env : { ...env, [MISE_TRUSTED]: value };
+}
+
 /** Run a repository's command and read how it ended. */
 export async function runRepoCommand(
   spec: RepoCommand,
 ): Promise<RepoCommandResult> {
+  const started = performance.now();
+  const env = await commandEnv(spec);
+  const timeoutSec =
+    spec.policyTree === true
+      ? spec.timeoutSec - (performance.now() - started) / 1_000
+      : spec.timeoutSec;
   const argv =
     process.platform === "win32"
       ? ["cmd.exe", "/d", "/s", "/c", spec.command]
       : ["sh", "-c", spec.command];
-  const result = await run(argv, {
-    cwd: spec.cwd,
-    env: scrubbedEnv(),
-    timeoutSec: spec.timeoutSec,
-    maxBufferBytes: MAX_OUTPUT_BYTES,
-    ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
-  });
-  if (result.timedOut)
+  const result =
+    timeoutSec <= 0
+      ? null
+      : await run(argv, {
+          cwd: spec.cwd,
+          env,
+          timeoutSec,
+          maxBufferBytes: MAX_OUTPUT_BYTES,
+          ...(spec.stdin === undefined ? {} : { stdin: spec.stdin }),
+        });
+  if (result === null || result.timedOut)
     return {
       kind: "failed",
       reason: `${spec.name} was still running after ${spec.timeoutSec}s and was stopped`,
@@ -211,14 +319,14 @@ export interface BranchConfig {
 /**
  * `.config/jig.yaml` as the default branch holds it, parsed; `null` when
  * that branch has no such file. The branch is fetched first, within a
- * deadline. Writes that require a successful refresh opt in with `fresh`;
- * the default is to read this clone's last fetched copy when offline.
+ * deadline. The caller can supply its policy remote. `fresh` requires a
+ * successful fetch even when the clone holds a previously fetched copy.
  */
 export async function defaultBranchConfig(
   root: string,
-  { fresh = false }: { fresh?: boolean } = {},
+  { fresh = false, remote: name }: { fresh?: boolean; remote?: string } = {},
 ): Promise<Outcome<BranchConfig, "unreadable">> {
-  const remote = remoteOf(root);
+  const remote = name === undefined ? remoteOf(root) : ok(name);
   if (!remote.ok) return remote;
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return noDefaultBranch(remote.value);
@@ -238,13 +346,17 @@ function noDefaultBranch(remote: string): Outcome<never, "unreadable"> {
  * answers only when no base is known.
  */
 export interface MergeTarget {
+  /** A policy remote the caller resolved independently of the checkout's overlay. */
+  remote?: { name: string; cachedOnly?: boolean };
   /** The branch the work merges into (a pull request's base), without the remote's prefix. */
   base?: string;
   /**
-   * The labels of the item the work is for, asked only when the default
-   * branch routes items to bases by label (`pull_requests.base_rules`).
+   * The labels of the item the work is for, asked only when `routing`, the
+   * default branch, routes items by label (`pull_requests.base_rules`).
    */
-  itemLabels?: () => Promise<Outcome<readonly string[], "unreadable">>;
+  itemLabels?: (
+    routing: BranchConfig,
+  ) => Promise<Outcome<readonly string[], PolicyFailure>>;
   /**
    * Whether the forge requires a pull request for changes into `branch`,
    * asked of every base other than the default branch: only such a base's
@@ -274,7 +386,7 @@ const BASE_VARIABLE = "DRIVE_PR_BASE_BRANCH";
 
 /** `read`, its failure counted as a known base's. */
 function ofBase<T>(
-  read: Outcome<T, "unreadable">,
+  read: Outcome<T, PolicyFailure>,
 ): Outcome<T, "base-unreadable"> {
   return read.ok
     ? read
@@ -299,7 +411,7 @@ function ofBase<T>(
  */
 export async function policySnapshot(
   root: string,
-  { base, itemLabels, reviewed }: MergeTarget = {},
+  { base, itemLabels, reviewed, remote: trustedRemote }: MergeTarget = {},
 ): Promise<Outcome<PolicySnapshot, PolicyFailure>> {
   const named = base ?? nonEmpty(process.env[BASE_VARIABLE]);
   if (named !== undefined && !isBranchName(named))
@@ -313,10 +425,13 @@ export async function policySnapshot(
     failure: Outcome<never, "unreadable">,
   ): Outcome<never, PolicyFailure> =>
     named === undefined ? failure : ofBase(failure);
-  const remote = remoteOf(root);
+  const remote =
+    trustedRemote === undefined ? remoteOf(root) : ok(trustedRemote.name);
   if (!remote.ok) return known(remote);
   const ref = await defaultBranchRef(root, remote.value);
   if (ref === null) return known(noDefaultBranch(remote.value));
+  const readBranch = (branch: string, fresh: boolean) =>
+    branchConfig(root, remote.value, branch, fresh, trustedRemote?.cachedOnly);
   // A base's own policy where the forge reviews the base; else, and for the
   // default branch itself, the default branch's.
   const atBase = async (
@@ -328,15 +443,12 @@ export async function policySnapshot(
       own === ref ? ok(false) : await baseReviewed(branch, reviewed);
     if (!trusted.ok) return trusted;
     const read = ofBase(
-      trusted.value
-        ? await branchConfig(root, remote.value, own, true)
-        : await atDefault(),
+      trusted.value ? await readBranch(own, true) : await atDefault(),
     );
     return read.ok ? ok({ ...read.value, fromBase: true }) : read;
   };
-  if (named !== undefined)
-    return atBase(named, () => branchConfig(root, remote.value, ref, true));
-  const read = await branchConfig(root, remote.value, ref, false);
+  if (named !== undefined) return atBase(named, () => readBranch(ref, true));
+  const read = await readBranch(ref, false);
   if (!read.ok) return read;
   const chosen = ofBase(await routedBase(read.value, itemLabels));
   if (!chosen.ok) return chosen;
@@ -373,9 +485,10 @@ function nonEmpty(value: string | undefined): string | undefined {
  * entry the item's labels match, else `repository.base_branch`.
  */
 async function routedBase(
-  { ref, config }: BranchConfig,
+  routing: BranchConfig,
   itemLabels: MergeTarget["itemLabels"],
-): Promise<Outcome<string | null, "unreadable">> {
+): Promise<Outcome<string | null, PolicyFailure>> {
+  const { ref, config } = routing;
   if (!isMapping(config)) return ok(null);
   const repository = config.repository;
   const declared = isMapping(repository) ? repository.base_branch : undefined;
@@ -398,25 +511,19 @@ async function routedBase(
   );
   if (!rules.ok) return rules;
   if (rules.value.length === 0 || itemLabels === undefined) return ok(fallback);
-  const labels = await itemLabels();
+  const labels = await itemLabels(routing);
   if (!labels.ok) return labels;
   const chosen = chooseBase(rules.value, labels.value, fallback ?? "");
   return ok(chosen.base === "" ? null : chosen.base);
 }
 
-/**
- * `.config/jig.yaml` at `ref` (`<remote>/<branch>`), fetched first within a
- * deadline. `fresh` refuses when that fetch fails, a branch the remote does
- * not have included; without it the clone's last copy is read and marked
- * `stale`.
- */
-async function branchConfig(
+async function refreshBranch(
   root: string,
   remote: string,
   ref: string,
-  fresh: boolean,
-): Promise<Outcome<BranchConfig, "unreadable">> {
-  const source = `refs/heads/${ref.slice(remote.length + 1)}`;
+  cachedOnly: boolean,
+): Promise<string | null> {
+  if (cachedOnly) return "the clone has no configured policy remote";
   const fetched = await git(
     [
       "-C",
@@ -426,15 +533,30 @@ async function branchConfig(
       "--quiet",
       remote,
       // A clone's fetch refspec may track only other branches.
-      `+${source}:refs/remotes/${ref}`,
+      `+refs/heads/${ref.slice(remote.length + 1)}:refs/remotes/${ref}`,
     ],
     readOptions(),
   );
-  if (fresh && fetched.code !== 0)
-    return failed(
-      "unreadable",
-      `${ref} could not be fetched: ${oneLine(fetched.stderrTail || fetched.stderr)}`,
-    );
+  return fetched.code === 0
+    ? null
+    : oneLine(fetched.stderrTail || fetched.stderr);
+}
+
+/**
+ * `.config/jig.yaml` at the remote-tracking ref. A failed refresh leaves
+ * the clone's last copy marked `stale`, and refuses when `fresh` is set.
+ */
+async function branchConfig(
+  root: string,
+  remote: string,
+  ref: string,
+  fresh: boolean,
+  cachedOnly = false,
+): Promise<Outcome<BranchConfig, "unreadable">> {
+  const fetchFailure = await refreshBranch(root, remote, ref, cachedOnly);
+  const stale = fetchFailure !== null;
+  if (fresh && stale)
+    return failed("unreadable", `${ref} could not be fetched: ${fetchFailure}`);
   const resolved = await git(
     [
       "-C",
@@ -449,7 +571,6 @@ async function branchConfig(
     readOptions(),
   );
   const commit = resolved.stdout.trim();
-  const stale = fetched.code !== 0;
   if (resolved.code !== 0 || commit === "")
     return failed("unreadable", `${ref} names no commit in this clone`);
   const show = await git(
@@ -475,6 +596,54 @@ async function branchConfig(
       `${OVERLAY_RELPATH} on ${ref} does not parse: ${oneLine(error instanceof Error ? error.message : String(error))}`,
     );
   }
+}
+
+/**
+ * The repository file `path` as `commit` holds it in the clone at `root`,
+ * `null` when the commit has no such file; a failure when the commit or the
+ * file cannot be read. The read refuses replacement refs, hooks and
+ * file-system monitors, as every read of the clone here does.
+ */
+export async function readFileAtCommit(
+  root: string,
+  commit: string,
+  path: string,
+): Promise<Outcome<string | null, "unreadable">> {
+  if (!COMMIT_ID.test(commit))
+    return failed(
+      "unreadable",
+      `${oneLine(commit, 80)} is not a full commit id`,
+    );
+  const listed = await git(
+    [
+      "-C",
+      root,
+      ...GIT_READ_FLAGS,
+      "ls-tree",
+      "--full-tree",
+      "--name-only",
+      commit,
+      "--",
+      path,
+    ],
+    readOptions(),
+  );
+  if (listed.code !== 0)
+    return failed(
+      "unreadable",
+      `${path} at ${commit.slice(0, 12)} could not be listed: ${oneLine(listed.stderrTail || listed.stderr)}`,
+    );
+  if (listed.stdout.trim() === "") return ok(null);
+  const read = await git(
+    ["-C", root, ...GIT_READ_FLAGS, "cat-file", "blob", `${commit}:${path}`],
+    readOptions(),
+  );
+  if (read.code !== 0)
+    return failed(
+      "unreadable",
+      `${path} at ${commit.slice(0, 12)} could not be read: ${oneLine(read.stderrTail || read.stderr)}`,
+    );
+  return ok(read.stdout);
 }
 
 /**

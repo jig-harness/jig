@@ -1,0 +1,114 @@
+---
+// The stage several changes cross at once: the queue at the left, a line from
+// it to each lane, and the lanes (Lane.astro) in the slot. Inside a
+// `data-play` element the lines are drawn from the queue outward, one after
+// the other. Put a ReplayButton in the same element.
+interface Props {
+  /** How many lanes the slot holds, for the lines from the queue. */
+  lanes: number;
+  /** What waits at the left. */
+  queue?: string;
+  class?: string;
+}
+const { lanes, queue = "Queue", class: cls } = Astro.props;
+const TONES = ["accent", "amber", "blue", "blue"] as const;
+const height = lanes * 102;
+const feeds = Array.from({ length: lanes }, (_, i) => {
+  const y = i * 102 + 51;
+  const from = height / 2;
+  return {
+    tone: TONES[i % TONES.length],
+    d: y === from ? `M66 ${from}H220` : `M66 ${from}H95C147 ${from} 126 ${y} 185 ${y}H220`,
+  };
+});
+---
+
+<div class:list={["stage", cls]}>
+  <div class="feed" aria-hidden="true">
+    <svg viewBox={`0 0 220 ${height}`} preserveAspectRatio="none">
+      {feeds.map((f, i) => <path class={f.tone} d={f.d} pathLength="1" style={`animation-delay:${i * 0.5}s`} />)}
+    </svg>
+    <div class="papers">
+      <svg viewBox="0 0 76 74">
+        <rect x="4" y="6" width="46" height="48" rx="8" opacity=".48"></rect>
+        <rect x="12" y="14" width="46" height="48" rx="8" opacity=".8"></rect>
+        <rect x="20" y="22" width="46" height="48" rx="8"></rect>
+        <path d="M30 35H55M30 44H55M30 53H45"></path>
+      </svg>{queue}
+    </div>
+  </div>
+  <div class="lanes"><slot /></div>
+</div>
+
+<style>
+  .stage {
+    display: grid;
+    grid-template-columns: 18% minmax(0, 1fr);
+    padding: 16px 3% 16px 0;
+    background:
+      radial-gradient(ellipse at 24% 40%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 71%),
+      radial-gradient(color-mix(in srgb, var(--muted) 14%, transparent) 1px, transparent 1px) center / 19px 19px,
+      color-mix(in srgb, var(--bg) 60%, var(--card));
+  }
+  .feed {
+    position: relative;
+  }
+  .feed > svg {
+    display: block;
+    width: 100%;
+    height: 100%;
+    fill: none;
+    stroke-width: 2.3;
+    stroke-linecap: round;
+  }
+  .feed > svg path {
+    stroke: var(--accent);
+    animation: draw 1s both;
+  }
+  .feed > svg .amber {
+    stroke: var(--amber);
+  }
+  .feed > svg .blue {
+    stroke: var(--blue);
+  }
+  .papers {
+    position: absolute;
+    top: 50%;
+    left: 30%;
+    transform: translate(-50%, -40%);
+    text-align: center;
+    color: var(--accent);
+    font: 13px var(--mono);
+  }
+  .papers svg {
+    display: block;
+    width: clamp(54px, 5vw, 83px);
+    margin-bottom: 8px;
+    fill: var(--card);
+    stroke: currentColor;
+    stroke-width: 1.5;
+    filter: drop-shadow(0 0 11px color-mix(in srgb, currentColor 30%, transparent));
+  }
+  @media (max-width: 980px) {
+    .stage {
+      grid-template-columns: 11% minmax(0, 1fr);
+      padding-right: 2%;
+    }
+    .papers {
+      left: 40%;
+      font-size: 11px;
+    }
+    .papers svg {
+      width: 39px;
+    }
+  }
+  @media (max-width: 780px) {
+    .stage {
+      grid-template-columns: minmax(0, 1fr);
+      padding: 12px;
+    }
+    .feed {
+      display: none;
+    }
+  }
+</style>

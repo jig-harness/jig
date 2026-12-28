@@ -481,6 +481,31 @@ describe.skipIf(
       writeFileSync(program, before);
     }
   });
+
+  test("a missing installed program identifies the tool that blocks managed work", () => {
+    const home = newHome();
+    expect(reasonOf(home.install(release(3)))).toBe("accepted");
+    const installed = home.read();
+    expect(reasonOf(installed)).toBe("accepted");
+    if (!installed.ok) return;
+    const { record } = installed.value;
+    expect(
+      managedProblem({
+        ...installed.value,
+        record: {
+          ...record,
+          tools: record.tools.map((tool) => ({
+            ...tool,
+            program: join(scratch, "missing-program"),
+          })),
+        },
+      }),
+    ).toMatchObject({
+      code: "version-incompatible",
+      toolUnavailable: true,
+      installationTool: "claude-code",
+    });
+  });
 });
 
 describe("the arguments of an install", () => {

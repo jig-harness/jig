@@ -87,8 +87,8 @@ import type {
   Tracker,
 } from "../../../../../plugin/shared/tracker/port.ts";
 import type { Taxonomy } from "../../../../../plugin/shared/taxonomy/taxonomy.ts";
-import { validateLabels } from "../../shared/taxonomy/validate.ts";
 import {
+  batchLabelConflict,
   type CatalogSource,
   configuredCatalog,
   entryLabels,
@@ -472,6 +472,9 @@ async function issueOf(
           defaultedSize: entry.size === undefined,
           sizeRefusal: context.plan?.sizeRefusal,
           labels: draft.labels,
+          ...(context.plan?.labelConflict === undefined
+            ? {}
+            : { labelConflict: context.plan.labelConflict }),
           originating: context.originating,
         }),
         reused: false,
@@ -659,14 +662,7 @@ function planner(
       ...(taxonomy === null
         ? {}
         : {
-            labelConflict: (all: string[]) => {
-              const conflict = validateLabels(all, taxonomy).errors.find((e) =>
-                e.startsWith("more than one label of group"),
-              );
-              return conflict === undefined
-                ? undefined
-                : `Batch labels contradict the taxonomy: ${conflict}`;
-            },
+            labelConflict: (all: string[]) => batchLabelConflict(all, taxonomy),
           }),
     };
   };

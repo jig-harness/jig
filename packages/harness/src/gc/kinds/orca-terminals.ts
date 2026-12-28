@@ -8,7 +8,7 @@
  * the tab is the run's), while the shell has any child process (someone typed
  * a command into it), and while its last output or its opening falls inside
  * the guard. A process table that cannot be read collects nothing: every tab
- * counts as busy. The record of a tab Orca no longer lists is deleted, and
+ * is reported as unverified. The record of a tab Orca no longer lists is deleted, and
  * Orca is not called for it.
  *
  * Removal closes the recorded terminal (`orca terminal close --terminal`),
@@ -185,8 +185,8 @@ function runTabProof(
     };
   if (rows === null)
     return {
-      state: "live",
-      reason: "the process table could not be read: the tab counts as busy",
+      state: "unverified",
+      reason: "the process table could not be read",
     };
   const state = tabState(tab, rows);
   if (state === "gone")

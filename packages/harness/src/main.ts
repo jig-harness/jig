@@ -45,7 +45,7 @@ import {
   MERGE_ISOLATION_INSIDE,
   mergeReachable,
 } from "./merge-isolation-inside.ts";
-import { ORDER_KINDS, verdictProblem } from "./orders.ts";
+import { ORDER_KINDS, repairProblem, verdictProblem } from "./orders.ts";
 import { cwdGitCommonDir, isCommitSha } from "./patch-check.ts";
 import { handInPatchProblem, readHandIn } from "./proposal.ts";
 import type { OrderName } from "./protocol.ts";
@@ -279,11 +279,18 @@ function validHandInExtra(
   );
 }
 
+/** Ends the arguments of `check-handin` when the order lets its agent ask. */
+const MAY_ASK = "--may-ask";
+
 const COMMANDS: Readonly<
   Record<string, (args: readonly string[]) => number | Promise<number>>
 > = {
   stdio: () => stdio(place()),
-  "check-handin": ([kind, directory, commitOrMerge, ...owedArms]) => {
+  "check-handin": (args) => {
+    const asks = args.at(-1) === MAY_ASK;
+    const [kind, directory, commitOrMerge, ...owedArms] = asks
+      ? args.slice(0, -1)
+      : args;
     if (
       !kind ||
       !directory ||
@@ -293,19 +300,20 @@ const COMMANDS: Readonly<
       return refused(
         refuse(
           "invalid-request",
-          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...]",
+          "usage: jig check-handin <order-kind> <output-directory> [<commit> | <merge-sha> <owed-arm>...] [--may-ask]",
         ),
       );
     const orderKind = kind as OrderName;
-    const checked = readHandIn(orderKind, directory);
+    const checked = readHandIn(orderKind, directory, [], asks);
     if (!checked.ok) return refused(checked);
-    const problem = checkHandInExtra(
-      orderKind,
-      directory,
-      checked.value.made,
-      commitOrMerge,
-      owedArms,
-    );
+    if ("question" in checked.value) {
+      print("The question's format is valid.");
+      return EXIT.done;
+    }
+    const { proposal, made } = checked.value;
+    const problem =
+      (orderKind === "ci.repair" ? repairProblem(proposal, made) : undefined) ??
+      checkHandInExtra(orderKind, directory, made, commitOrMerge, owedArms);
     if (problem !== undefined)
       return refused(refuse("proposal-mismatch", problem));
     print("Hand-in format is valid.");
@@ -319,6 +327,10 @@ const COMMANDS: Readonly<
   models: async (args) => {
     const { runModels } = await import("./models/command.ts");
     return runModels(args, jigHome(process.env.JIG_HOME));
+  },
+  "model-check": async (args) => {
+    const { modelUpkeepCommand } = await import("./models/upkeep/command.ts");
+    return modelUpkeepCommand(args, jigHome(process.env.JIG_HOME));
   },
   // Host-managed agent client updates, verification, rollback, pruning and timer units.
   clients: async (args) => {
@@ -342,6 +354,11 @@ const COMMANDS: Readonly<
   "reap-state": (args) => runHostCommand("reap-state", args),
   // Internal: stands by one attempt, and ends what is left of it when its harness is killed.
   [GUARD_COMMAND]: guardAttempt,
+  // Internal: what `jig doctor` starts to ask which private places open.
+  "probe-places": async () => {
+    const { printPlaces } = await import("./place-probe.ts");
+    return printPlaces();
+  },
   gc: (args) => runHostCommand("gc", args),
   budget: (args) => runHostCommand("budget", args),
   // Internal: what an install or an upgrade has the program it installed do.

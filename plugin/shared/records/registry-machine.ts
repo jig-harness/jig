@@ -18,7 +18,7 @@ const STATE = `${DRIVE}lib/state/`;
 const STATE_DIR = "~/.local/state/jig/drive-pr/<clone>/";
 const DRIVE_DB_FILE = "~/.local/state/jig/drive-pr/state.sqlite";
 /** The drive's database schema version (`harness:skills/drive-pr/lib/state/db.ts`'s `DRIVE_DB_VERSION`). */
-const DRIVE_DB = 12;
+const DRIVE_DB = 14;
 const REFLECT = "harness:skills/reflect/";
 
 /** A file in a drive's per-clone state directory, of one state family. */
@@ -145,6 +145,12 @@ export const DRIVE_STATE: RecordKind[] = [
     "The heads of a pull request that have had their one carried-backlog verification pass, so a re-arm does not dispatch another.",
   ),
   driveTable(
+    "drive-local-loop",
+    `${STATE}local-loops.ts`,
+    "local_loops",
+    "A level-1 loop's mailbox and ledger admission, addressable by driver generation, and any pending recovery of its ledger. Recovery evidence survives the process and retires when the ledger settles.",
+  ),
+  driveTable(
     "review-round-counter",
     `${STATE}review-rounds.ts`,
     "review_rounds",
@@ -159,9 +165,9 @@ export const DRIVE_STATE: RecordKind[] = [
   ),
   driveFile(
     "drive-arm-output",
-    `${STATE}artifacts.ts`,
+    `${DRIVE}lib/detached-drive.ts`,
     "drive-arm-<PR>.out",
-    "What a drive armed in the background printed while it started, for a person to read when an arm did not come up.",
+    "Console output from a drive or local loop launched in its own session, including failures before the driver log opens.",
     "arm-output",
   ),
   driveFile(
@@ -275,6 +281,16 @@ export const DISPATCHER: RecordKind[] = [
     version: 1,
     meaning:
       "The idempotency key of each cost-ledger record written once (a provider pass's launch) and when it was written, kept seven days. The ledger writes the key with the record's totals and adds nothing for a key it holds.",
+  },
+  {
+    name: "outbound-cost-once-row",
+    medium: "machine",
+    owner: "shared/outbound/schema.ts",
+    at: "~/.local/state/jig/tracker/budget.sqlite",
+    table: "outbound_cost_once_row",
+    version: 1,
+    meaning:
+      "The hourly aggregate key and normalized repository each idempotent cost-ledger record counted in, kept beside outbound-cost-once so a reconciliation can prove it corrects the same row before mutating totals.",
   },
   {
     name: "provider-pass",
@@ -468,6 +484,14 @@ export const MACHINE: RecordKind[] = [
     "<tmp>/jig-turn-budget/<session>/state.json",
     0,
     "How many turns an agent session has taken since its last prompt, so the turn-budget hook warns the agent before the runtime's turn cap aborts it.",
+  ),
+  plain(
+    "machine",
+    "agent-comment-receipt",
+    "harness:shared/review-threads/agent-receipts.ts",
+    "~/.jig/agent-comments/<digest of the comment's ID>.json",
+    1,
+    "One review comment an agent on this machine posted: its node ID, a digest of its text and, for an answer, the fixing commit and the test. A comment without one, or changed since, counts as a person's.",
   ),
   plain(
     "machine",

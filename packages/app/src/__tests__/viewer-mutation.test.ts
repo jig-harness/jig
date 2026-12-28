@@ -113,7 +113,7 @@ test("a session without a CSRF token sends no change", async () => {
 test("a refused change names its reason and keeps the session", async () => {
   const { viewer } = await live(() => [
     "error",
-    { code: "outside-scope", message: "refused", retryable: false },
+    { code: "outside-scope", reason: "refused" },
     403,
   ]);
   expect(await codeOf(viewer.change("work.hold", hold, signal))).toBe(
@@ -124,7 +124,7 @@ test("a refused change names its reason and keeps the session", async () => {
 });
 
 test("only the Hub's no, or never asking it, counts as a refusal", async () => {
-  const no = { code: "outside-scope", message: "refused", retryable: false };
+  const no = { code: "outside-scope", reason: "refused" };
   const refusing = await live(() => ["error", no, 403]);
   const hub = refusing.viewer;
   expect(await refused(hub.change("work.hold", hold, signal))).toBe(true);

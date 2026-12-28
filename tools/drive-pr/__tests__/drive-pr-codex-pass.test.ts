@@ -141,7 +141,7 @@ describe("the documented Codex pass command", () => {
     );
     expect(wouldRun(r.stderr)).not.toContain("opus");
     expect(r.stderr).toContain(
-      "pass model: gpt-6.1-terra (routing.models.codex.standard (terra))",
+      "pass model: gpt-6.1-terra (the default for codex (terra))",
     );
   });
 

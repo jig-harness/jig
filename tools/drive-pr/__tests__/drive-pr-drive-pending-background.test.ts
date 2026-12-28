@@ -17,6 +17,7 @@ import { join, basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  DORMANT_ARM,
   SCRIPTS,
   tmpRoot,
   useDrivePrSuite,
@@ -26,12 +27,14 @@ import {
   lockDirs,
   lockHeld,
   pollUntil,
+  refuseWrites,
   state,
   runDrive,
   runDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
 import { parseLedger } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
+import { lockRow } from "./state-rows.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -770,14 +773,71 @@ describe("a successful pass that left a background task running", () => {
     },
   );
 
-  // The session of its own is found by the token in its environment, which
-  // only `/proc` shows; elsewhere the pass's process group alone answers.
-  for (const ownSession of process.platform === "linux"
-    ? [true, false]
-    : [false])
-    it(`is restarted once rather than stopped over its unshipped fix${ownSession ? " (the task in a session of its own)" : ""}`, async () => {
-      const name = `pending-bg-once-${String(ownSession)}`;
-      const script = passScript(name, 1, ownSession);
+  // A task is shown to be the pass's by the token in its environment, which
+  // only `/proc` shows; elsewhere the driver keeps the locks beside it.
+  for (const ownSession of [true, false])
+    it.skipIf(process.platform !== "linux")(
+      `is restarted once rather than stopped over its unshipped fix${ownSession ? " (the task in a session of its own)" : ""}`,
+      async () => {
+        const name = `pending-bg-once-${String(ownSession)}`;
+        const script = passScript(name, 1, ownSession);
+        const r = await runDrive(
+          work,
+          [
+            "--no-head-sync",
+            "--max-rounds",
+            "2",
+            "--",
+            process.execPath,
+            script,
+          ],
+          trackedTree(name),
+        );
+        expectSpawnExit({ ...r, stdout: null }, 6);
+        expect(r.stderr).toContain("still running in the background");
+        expect(r.stderr).toContain("Stopped them.");
+        expect(r.stderr).toContain("pass restart 1 of 2");
+        expect(r.stderr).toContain("unfinished.txt");
+        expect(r.stderr).toContain("RESTART_NOTICE_2");
+        expect(r.stderr).not.toContain("WORKTREE_UNCLEAN");
+        expect(await backgroundGone(name, 1)).toBe(true);
+      },
+      120_000,
+    );
+
+  it.skipIf(process.platform !== "linux")(
+    "restarts only within drive.pass_deadline_retries, then stops as before",
+    async () => {
+      const name = "pending-bg-budget";
+      const script = passScript(name, 2, false);
+      const r = await runDrive(
+        work,
+        ["--no-head-sync", "--max-rounds", "3", "--", process.execPath, script],
+        trackedTree(name),
+        { env: { JIG__DRIVE__PASS_DEADLINE_RETRIES: "1" } },
+      );
+      // The second pass leaves a task as well, past the budget: its task is
+      // still stopped, and the drive stops over the unshipped fix.
+      expectSpawnExit({ ...r, stdout: null }, 12);
+      expect(r.stderr).toContain("pass restart 1 of 1");
+      expect(r.stderr).toContain("restart budget is spent (1");
+      expect(r.stderr.match(/still running in the background/g)?.length).toBe(
+        2,
+      );
+      expect(r.stderr).toContain("WORKTREE_UNCLEAN");
+      expect(r.stderr).toContain("RESTART_NOTICE_2");
+      expect(r.stderr).not.toContain("RESTART_NOTICE_3");
+      expect(await backgroundGone(name, 1)).toBe(true);
+      expect(await backgroundGone(name, 2)).toBe(true);
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "is restarted even when it left no work in the tree, since the stopped task may have been validation",
+    async () => {
+      const name = "pending-bg-no-work";
+      const script = passScript(name, 1, false, false);
       const r = await runDrive(
         work,
         ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
@@ -787,47 +847,165 @@ describe("a successful pass that left a background task running", () => {
       expect(r.stderr).toContain("still running in the background");
       expect(r.stderr).toContain("Stopped them.");
       expect(r.stderr).toContain("pass restart 1 of 2");
-      expect(r.stderr).toContain("unfinished.txt");
       expect(r.stderr).toContain("RESTART_NOTICE_2");
-      expect(r.stderr).not.toContain("WORKTREE_UNCLEAN");
       expect(await backgroundGone(name, 1)).toBe(true);
-    }, 120_000);
-
-  it("restarts only within drive.pass_deadline_retries, then stops as before", async () => {
-    const name = "pending-bg-budget";
-    const script = passScript(name, 2, false);
-    const r = await runDrive(
-      work,
-      ["--no-head-sync", "--max-rounds", "3", "--", process.execPath, script],
-      trackedTree(name),
-      { env: { JIG__DRIVE__PASS_DEADLINE_RETRIES: "1" } },
-    );
-    // The second pass leaves a task as well, past the budget: its task is
-    // still stopped, and the drive stops over the unshipped fix.
-    expectSpawnExit({ ...r, stdout: null }, 12);
-    expect(r.stderr).toContain("pass restart 1 of 1");
-    expect(r.stderr).toContain("restart budget is spent (1");
-    expect(r.stderr.match(/still running in the background/g)?.length).toBe(2);
-    expect(r.stderr).toContain("WORKTREE_UNCLEAN");
-    expect(r.stderr).toContain("RESTART_NOTICE_2");
-    expect(r.stderr).not.toContain("RESTART_NOTICE_3");
-    expect(await backgroundGone(name, 1)).toBe(true);
-    expect(await backgroundGone(name, 2)).toBe(true);
-  }, 120_000);
-
-  it("is restarted even when it left no work in the tree, since the stopped task may have been validation", async () => {
-    const name = "pending-bg-no-work";
-    const script = passScript(name, 1, false, false);
-    const r = await runDrive(
-      work,
-      ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
-      trackedTree(name),
-    );
-    expectSpawnExit({ ...r, stdout: null }, 6);
-    expect(r.stderr).toContain("still running in the background");
-    expect(r.stderr).toContain("Stopped them.");
-    expect(r.stderr).toContain("pass restart 1 of 2");
-    expect(r.stderr).toContain("RESTART_NOTICE_2");
-    expect(await backgroundGone(name, 1)).toBe(true);
-  }, 120_000);
+    },
+    120_000,
+  );
 });
+
+it.skipIf(process.platform !== "linux").each([0, 17])(
+  "stops a held repair that exits %i with an unreadable process scan and refuses a re-arm",
+  async (exit) => {
+    const name = `held-repair-unreadable-${exit}`;
+    const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        checkRuns: [DORMANT_ARM],
+        mergeable: "CONFLICTING",
+        mergeStateStatus: "DIRTY",
+      },
+      tree,
+    );
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      `: pass for 999; '${process.execPath}' '${writer}' || exit 70; exit ${exit}`,
+    ];
+    const settings = {
+      env: {
+        DRIVE_PR_PROC_ROOT: procRoot,
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "2",
+      },
+    };
+    const stopped = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...stopped, stdout: null }, 9);
+    expect(stopped.stderr).toMatch(
+      /could NOT be witnessed gone.*confined-helper/i,
+    );
+    expect(stopped.stderr).not.toContain(
+      "Running conflict-resolution pass 2/2",
+    );
+
+    const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...rearmed, stdout: null }, 11);
+    expect(rearmed.stderr).toMatch(
+      /retains an unwitnessed pass.*confined-helper/,
+    );
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    expect(lockHeld(locks.worktree)).toBe(true);
+    expect(lockHeld(locks.pr)).toBe(true);
+  },
+  120_000,
+);
+
+it
+  .skipIf(process.platform !== "linux")
+  .each(["storage recovers", "processes end", "driver is stopped"] as const)(
+  "keeps a held repair's driver alive while its pass can be neither recorded nor witnessed gone, until %s",
+  async (ending) => {
+    const name = `held-repair-unrecorded-${ending.replaceAll(" ", "-")}`;
+    const procRoot = unreadableProc(name, Number.MAX_SAFE_INTEGER);
+    const tree = trackedTree(name);
+    const { dir, stateDir } = writeFixture(
+      {
+        threads: [],
+        checkRuns: [DORMANT_ARM],
+        mergeable: "CONFLICTING",
+        mergeStateStatus: "DIRTY",
+      },
+      tree,
+    );
+    const writer = join(
+      import.meta.dir,
+      "drive-pr-push-held-finish-fixtures.ts",
+    );
+    const ready = join(tmpRoot, `${name}-ready`);
+    const args = [
+      "--no-head-sync",
+      "--",
+      "sh",
+      "-c",
+      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
+    ];
+    const settings = {
+      env: {
+        DRIVE_PR_PROC_ROOT: procRoot,
+        DRIVE_PR_CONFLICT_REPAIR_ROUNDS: "2",
+      },
+    };
+    const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
+    const allowWrites = refuseWrites(
+      stateDir,
+      "locks",
+      { name: locks.pr.name },
+      ["detail"],
+    );
+    const running = runDriveIn(dir, stateDir, args, tree, settings);
+    const row = await pollUntil(
+      () => lockRow(stateDir, locks.pr.name) ?? undefined,
+      1200,
+    );
+    if (row === undefined) throw new Error("the drive never took its lock");
+    // A directory where the fallback record is staged makes its write fail
+    // while the record itself still reads as absent.
+    const staged = join(
+      stateDir,
+      `pending-pass-${row.token}.json.${row.pid}.tmp`,
+    );
+    mkdirSync(staged);
+    writeFileSync(ready, "");
+    const log = join(stateDir, "drive-pr-999.log");
+    const waiting = await pollUntil(
+      () =>
+        existsSync(log) &&
+        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8")),
+      1600,
+    );
+    expect(waiting).toBe(true);
+    expect(readFileSync(log, "utf8")).toContain(
+      "Staying alive and keeping the locks",
+    );
+
+    if (ending === "processes end") {
+      rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
+      const ended = await running;
+      expectSpawnExit({ ...ended, stdout: null }, 9);
+      const { stderr } = ended;
+      expect(stderr).toContain("They are gone now.");
+      expect(stderr).toContain("Running conflict-resolution pass");
+      expect(stderr).toContain("re-running the round");
+      expect(stderr).not.toContain("NOT releasing this drive's locks");
+      allowWrites();
+      return;
+    }
+    if (ending === "driver is stopped") {
+      process.kill(row.pid, "SIGTERM");
+      const ended = await running;
+      expectSpawnExit({ ...ended, stdout: null }, 143);
+      const { stderr } = ended;
+      expect(stderr).toContain("NOT releasing the locks");
+      expect(lockHeld(locks.worktree)).toBe(true);
+      expect(lockHeld(locks.pr)).toBe(true);
+      allowWrites();
+      return;
+    }
+    allowWrites();
+    const stopped = await running;
+    expectSpawnExit({ ...stopped, stdout: null }, 9);
+    const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
+    expectSpawnExit({ ...rearmed, stdout: null }, 11);
+    expect(rearmed.stderr).toMatch(
+      /retains an unwitnessed pass.*confined-helper/,
+    );
+  },
+  120_000,
+);

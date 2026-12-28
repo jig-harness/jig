@@ -1,5 +1,6 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { REPO_ID } from "./hub-intake-fixture.ts";
+import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import {
   accountWallReason,
@@ -11,8 +12,14 @@ import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { hostChoice } from "../../packages/hub/src/program/host-choice.ts";
-import { startPickups } from "../../packages/hub/src/program/pickups.ts";
+import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
+import { PASSING_DECLINE_MS } from "../../packages/hub/src/storage/offer-declines.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
@@ -33,6 +40,7 @@ function decline(
   { hub, host, scratch }: Offers,
   offerId: string,
   reason: Reason = "policy-refused",
+  toolRetryInMs?: number,
 ) {
   return signedBy(
     host.state.current(),
@@ -47,6 +55,7 @@ function decline(
         offerId,
         workId: WORK_ID,
         reason,
+        toolRetryInMs,
         idempotencyKey: `decline:${offerId}`,
       },
     },
@@ -201,6 +210,7 @@ function status(
   usableSlots: number,
   accountWalls: NonNullable<HostStatusRequest["payload"]["accountWalls"]> = [],
   accounts?: readonly string[],
+  extra: Partial<HostStatusRequest["payload"]> = {},
 ) {
   return signedBy(host.state.current(), hub.pin, scratch.clock, "/v1/status", {
     kind: "host.status",
@@ -228,6 +238,7 @@ function status(
             ],
           }
         : {}),
+      ...extra,
     },
   })();
 }
@@ -309,6 +320,188 @@ test("a new host process with room releases an earlier capacity decline", async 
   expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
 });
 
+test("a pickup decline is not lifted by a review or follow-up ending, even once the host has total room, and is lifted when a pickup ends", async () => {
+  await using offers = await openOffers();
+  const { hub, host, scratch } = offers;
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  const enrollment = host.state.current();
+  const nowMs = scratch.clock.now();
+  const pickupWork = `issue:github.com:${REPO_ID}:13`;
+  const pullWorks = [
+    `pull:github.com:${REPO_ID}:41`,
+    `pull:github.com:${REPO_ID}:42`,
+  ];
+  const pullOffers = [
+    { round: { task: "review.respond" } },
+    { followup: { merged: "1".repeat(40) } },
+  ];
+  storeWork(hub, (db) => {
+    for (const [workId, item] of [
+      [pickupWork, "13"],
+      ...pullWorks.map((workId, index) => [workId, String(41 + index)]),
+    ] as const)
+      db.run(
+        "INSERT INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility) VALUES ('work',?,?,1,1,1,'{}')",
+        [workId, JSON.stringify([String(REPO_ID), item])],
+      );
+    for (const [index, workId] of [pickupWork, ...pullWorks].entries())
+      db.run(
+        "INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,granted_ms) VALUES ('work',?,1,?,?,1,?,?,?)",
+        [
+          workId,
+          enrollment.hostId,
+          enrollment.incarnation,
+          String(index + 1).padStart(32, "a"),
+          nowMs + 60_000,
+          nowMs,
+        ],
+      );
+    for (const [index, workId] of pullWorks.entries()) {
+      const pullOffer = `stage-offer-${index}`;
+      db.run(
+        "INSERT INTO offer(p,offer_id,host_id,boot,work_id,grant_rev,evaluation,status,expires_ms,payload) VALUES ('work',?,?,?,?,1,1,'claimed',?,?)",
+        [
+          pullOffer,
+          enrollment.hostId,
+          enrollment.incarnation,
+          workId,
+          nowMs + 60_000,
+          JSON.stringify(pullOffers[index]),
+        ],
+      );
+      db.run(
+        "INSERT INTO attempt_recovery(p,work_id,attempt_no,offer_id,grant_rev) VALUES ('work',?,1,?,1)",
+        [workId, pullOffer],
+      );
+    }
+  });
+  // Every slot runs work, so the decline is recorded without total room. The
+  // pickup stage still has room for one more, so ending a review or a
+  // follow-up gives the host total room for a pickup and nothing else.
+  expect(
+    await status(offers, 1, 3, [], undefined, {
+      stageSlots: { pickup: 2, repair: 0, followup: 1, review: 1 },
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(await decline(offers, offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  const pick = () =>
+    hostChoice(hub.hub, scratch.clock.now()).pick(
+      ISSUE.repo,
+      undefined,
+      WORK_ID,
+    );
+  expect(pick()).toEqual({ why: "no-capacity" });
+  for (const pullWork of pullWorks) {
+    storeWork(hub, (db) =>
+      db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
+        pullWork,
+      ]),
+    );
+    expect(pick()).toEqual({ why: "no-capacity" });
+  }
+  storeWork(hub, (db) =>
+    db.run("UPDATE attempt SET terminal='completed' WHERE work_id=?", [
+      pickupWork,
+    ]),
+  );
+  expect(pick()).toMatchObject({ host: { hostId: enrollment.hostId } });
+});
+
+test("a harness that missed its handshake gets the issue again from the same host process", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const id = offers.host.state.current().hostId;
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const first = await offers.dispatch(ISSUE);
+  expect(await decline(offers, first.offerId, "tool-mismatch")).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  const second = await offers.dispatch(ISSUE);
+  expect(second).toMatchObject({ hostId: id });
+
+  // A second decline in a row waits out the bound, whatever the host reports.
+  expect(await decline(offers, second.offerId, "tool-mismatch")).toMatchObject({
+    status: 200,
+  });
+  expect(await status(offers, 3, 1)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(PASSING_DECLINE_MS).toBe(300_000);
+  offers.scratch.advance(PASSING_DECLINE_MS - 1);
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId: id });
+});
+
+test("a tool decline measures the retry delay on the Hub clock", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  const delayMs = 12_000;
+  expect(
+    await decline(offers, offerId, "tool-mismatch", delayMs),
+  ).toMatchObject({ status: 200 });
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  offers.scratch.advance(delayMs - 1);
+  expect(await decline(offers, offerId, "tool-mismatch", 1)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  offers.scratch.advance(1);
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("a timed tool decline gives way to reloaded runner settings", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(
+    await status(offers, 1, 1, [], undefined, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "tool-mismatch", 0)).toMatchObject({
+    status: 200,
+  });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("tool-mismatch"),
+  );
+  expect(
+    await status(offers, 2, 1, [], undefined, { runnerSettingsRevision: 2 }),
+  ).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({
+    hostId: offers.host.state.current().hostId,
+  });
+});
+
+test("a lasting decline outlives the passing bound and later samples", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId, "workspace-unavailable")).toMatchObject(
+    { status: 200 },
+  );
+  offers.scratch.advance(PASSING_DECLINE_MS);
+  expect(await status(offers, 2, 1)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("workspace-unavailable"),
+  );
+});
+
 test("one eligible account can clear the wall while another remains exhausted", async () => {
   await using offers = await openOffers();
   await offers.join();
@@ -377,6 +570,161 @@ test("an explicit dispatch is offered again when its issue changes", async () =>
   });
 });
 
+const LABEL = "ready";
+
+/** The issue is read closed, then read open again. */
+async function closeAndReopen(
+  { reads }: Offers,
+  reopened: Record<string, unknown> = {},
+  closed: Record<string, unknown> = {
+    stateReason: "COMPLETED",
+    closedAt: "2026-12-16T11:00:00Z",
+  },
+) {
+  reads.answer("JigIssue", () =>
+    issueAnswer({
+      state: "CLOSED",
+      updatedAt: "2026-12-16T11:00:00Z",
+      ...closed,
+    }),
+  );
+  await reads.refresher.refresh({ partition: PARTITION, target: TARGET });
+  reads.answer("JigIssue", () =>
+    issueAnswer({ updatedAt: "2026-12-16T12:00:00Z", ...reopened }),
+  );
+  await reads.refresher.refresh({ partition: PARTITION, target: TARGET });
+}
+
+test("a dispatch whose issue was closed is not offered again after a reopen", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers);
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+  await reofferDispatches(
+    {
+      storage: offers.hub.hub,
+      inTurn: offers.inTurn,
+      random: randomBytes,
+      clock: { wallMs: offers.scratch.clock.now },
+    },
+    offers.source,
+    new AbortController().signal,
+  );
+  expect((await offers.feed.poll(null)).events).toEqual([]);
+});
+
+test("a read that states the issue closed only by its state ends the dispatch", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers, {}, { stateReason: null, closedAt: null });
+  expect(offers.hub.hub.declinedDispatches()).toEqual([]);
+});
+
+test("a dispatch whose issue closes after it was listed is not renewed", async () => {
+  await using offers = await openOffers();
+  const { hub, scratch } = offers;
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  const [waiting] = hub.hub.declinedDispatches();
+  const { host } = hostChoice(hub.hub, scratch.clock.now()).pick(
+    ISSUE.repo,
+    undefined,
+    WORK_ID,
+  );
+  if (!waiting || !host) throw new Error("No waiting dispatch to offer");
+  await closeAndReopen(offers);
+  // Stale evidence would rebuild the offer from the reopened issue.
+  expect(
+    await hub.hub.reofferDispatch({
+      ...host,
+      previous: waiting.offer,
+      offerId: randomBytes(16).toString("hex"),
+      lifetimeMs: 60_000,
+    }),
+  ).toMatchObject({ ok: false, code: "work-unavailable" });
+});
+
+test("a declined dispatch whose issue stays open is offered again", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  // The first offer was stored while its key named the source instance.
+  using db = new Database(offers.hub.config.databasePath);
+  const keys = () =>
+    db
+      .query(
+        `SELECT json_extract(t.value,'$.id') FROM offer, json_each(offer.payload,'$.targets') AS t
+          WHERE json_extract(t.value,'$.kind')='tracker-assignment' ORDER BY offer.evaluation`,
+      )
+      .values()
+      .flat();
+  const named = JSON.stringify([FORGE, ...JSON.parse(TARGET)]);
+  db.run("UPDATE offer SET payload=replace(payload,?,?)", [
+    JSON.stringify(TARGET),
+    JSON.stringify(named),
+  ]);
+  expect(keys()).toEqual([named]);
+  await offers.host.restart();
+  expect(await status(offers, 1, 1)).toMatchObject({ status: 200 });
+  await reofferDispatches(
+    {
+      storage: offers.hub.hub,
+      inTurn: offers.inTurn,
+      random: randomBytes,
+      clock: { wallMs: offers.scratch.clock.now },
+    },
+    offers.source,
+    new AbortController().signal,
+  );
+  const next = await eventually(
+    "a re-offer for the open issue",
+    async () => (await offers.feed.poll(null)).events[0],
+  );
+  expect(next.payload).toMatchObject({
+    workId: WORK_ID,
+    offerId: expect.not.stringMatching(offerId),
+  });
+  expect(keys()).toEqual([named, TARGET]);
+});
+
+test("a pickup label offers an issue again after it was closed and reopened", async () => {
+  await using offers = await openOffers();
+  await offers.join();
+  const { offerId } = await offers.dispatch(ISSUE);
+  expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  await closeAndReopen(offers, { labels: list([{ name: LABEL }]) });
+  const pickups = createPickups({
+    storage: offers.hub.hub,
+    clock: {
+      wallMs: offers.scratch.clock.now,
+      async sleep() {
+        await Bun.sleep(10);
+        return "elapsed";
+      },
+    },
+    random: randomBytes,
+    source: offers.source,
+    label: LABEL,
+    inTurn: offers.inTurn,
+  });
+  await pickups.evaluate(new AbortController().signal);
+  const next = await eventually(
+    "a pickup offer for the reopened issue",
+    async () => (await offers.feed.poll(null)).events[0],
+  );
+  expect(next.payload).toMatchObject({ workId: WORK_ID });
+});
+
 test("a dispatcher speaking to a Hub without the route can leave work to expire", async () => {
   await using offers = await openOffers({ withoutDeclines: true });
   await offers.join();
@@ -422,4 +770,112 @@ test("an older dispatcher can let a replacement expire while the explicit dispat
     workId: WORK_ID,
     evaluationGeneration: 3,
   });
+});
+
+test("a runner settings revision change lifts route-dependent declines without changing boot or aggregate counts", async () => {
+  await using offers = await openOffers();
+  const { hub, host, scratch } = offers;
+  await offers.join();
+  const hostId = host.state.current().hostId;
+  const sendSample = (
+    seq: number,
+    stageSlots: {
+      pickup: number;
+      repair: number;
+      followup: number;
+      review: number;
+    },
+    extra: Record<string, unknown> = {},
+  ) =>
+    signedBy(host.state.current(), hub.pin, scratch.clock, "/v1/status", {
+      kind: "host.status",
+      v: 1,
+      id: `settings-${seq}`,
+      payload: {
+        hostSampleSeq: seq,
+        sampledAtMs: scratch.clock.now(),
+        usableSlots: 2,
+        availableSlots: 2,
+        activeAttempts: 0,
+        degraded: false,
+        stageSlots,
+        accountWalls: [],
+        ...extra,
+      },
+    })();
+
+  // 1. no-capacity with unchanged aggregate pickup room (stageSlots.pickup stays 2).
+  const initialSlots = { pickup: 2, repair: 0, followup: 0, review: 0 };
+  expect(await sendSample(1, initialSlots)).toMatchObject({ status: 200 });
+  const cap = await offers.dispatch(ISSUE);
+  expect(await decline(offers, cap.offerId, "no-capacity")).toMatchObject({
+    status: 200,
+  });
+  // Without a settings revision change, the same aggregate room stays declined.
+  expect(await sendSample(2, initialSlots)).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("no-capacity"));
+  // Changing runnerSettingsRevision lifts the route-dependent no-capacity decline.
+  expect(
+    await sendSample(3, initialSlots, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  const redispatchedCap = await offers.dispatch(ISSUE);
+  expect(redispatchedCap).toMatchObject({ hostId });
+
+  // 2. policy-refused stays declined on the same revision, lifts on the next.
+  expect(
+    await decline(offers, redispatchedCap.offerId, "policy-refused"),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await sendSample(4, initialSlots, { runnerSettingsRevision: 1 }),
+  ).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(
+    refusal("policy-refused"),
+  );
+  expect(
+    await sendSample(5, initialSlots, { runnerSettingsRevision: 2 }),
+  ).toMatchObject({ status: 200 });
+  const redispatchedPolicy = await offers.dispatch(ISSUE);
+  expect(redispatchedPolicy).toMatchObject({ hostId });
+
+  // 3. account-wall stays declined on the same revision even if wall remains,
+  //    and lifts once runnerSettingsRevision advances.
+  const wall = [
+    {
+      provider: "claude",
+      state: "exhausted",
+      resetsAtMs: scratch.clock.now() + 60_000,
+    },
+  ] as const;
+  const unplacedWork = [
+    {
+      workId: WORK_ID,
+      reason: accountWallReason("Account unavailable", [...wall], ["claude"]),
+    },
+  ];
+  expect(
+    await sendSample(6, initialSlots, {
+      runnerSettingsRevision: 2,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await decline(offers, redispatchedPolicy.offerId, "account-wall"),
+  ).toMatchObject({ status: 200 });
+  expect(
+    await sendSample(7, initialSlots, {
+      runnerSettingsRevision: 2,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  await expect(offers.dispatch(ISSUE)).rejects.toEqual(refusal("account-wall"));
+  expect(
+    await sendSample(8, initialSlots, {
+      runnerSettingsRevision: 3,
+      accountWalls: wall,
+      unplacedWork,
+    }),
+  ).toMatchObject({ status: 200 });
+  expect(await offers.dispatch(ISSUE)).toMatchObject({ hostId });
 });

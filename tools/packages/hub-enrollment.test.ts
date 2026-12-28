@@ -12,7 +12,9 @@ import {
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import { observation } from "../design/hub-storage-fixture.ts";
+import { attemptOnHub } from "./hub-effects-fixture.ts";
 import { reserveLaunch } from "./hub-enrollment-effects.ts";
 import { isHostHelloReply } from "../../packages/protocol/src/contract/entry.ts";
 import traces from "../formal/fixtures/hub-storage-quint-traces.json";
@@ -26,10 +28,74 @@ import {
   scope,
   signedBy,
 } from "./hub-enrollment-fixture.ts";
+import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const DAY = 86_400_000;
 
 const refused = (code: string) => expect.objectContaining({ code });
+
+test("a host that attemptOnHub enrolls joins although the Hub stalled past the deadline", async () => {
+  using stalled = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
+  using anchor = openLocalRecoveryAnchor(
+    join(stalled.directory, "recovery.sqlite"),
+    { instanceId: "hub", partitions: ["directory", "work"] },
+  );
+  let stalls = 0;
+  const log: HostedRecoveryLog = {
+    ...anchor,
+    append(entry) {
+      // The Hub gives a join 2 s. A slow sync holds its thread like this.
+      if (stalls === 0) {
+        stalls += 1;
+        Bun.sleepSync(2_100);
+      }
+      return anchor.append(entry);
+    },
+  };
+  await using on = await attemptOnHub({
+    realTime: true,
+    recovery: { log, coordinator: anchor },
+  });
+  expect(stalls).toBe(1);
+  expect(on.hub.admin.hosts()).toHaveLength(1);
+  expect(on.hub.admin.hosts()[0]?.hostId).toBe(on.enrollment.hostId);
+}, 60_000);
+
+test("attemptOnHub asks no second join once the Hub enrolled its host too late", async () => {
+  using stalled = enrollmentScratch({
+    realTime: true,
+    parent: memoryScratchRoot(),
+  });
+  using anchor = openLocalRecoveryAnchor(
+    join(stalled.directory, "recovery.sqlite"),
+    { instanceId: "hub", partitions: ["directory", "work"] },
+  );
+  let commits = 0;
+  const log: HostedRecoveryLog = {
+    ...anchor,
+    append(entry) {
+      // The join, its approval, then the redemption, which the Hub gives 5 s
+      // and answers late after it enrolled the host.
+      if (commits++ === 2) Bun.sleepSync(5_200);
+      return anchor.append(entry);
+    },
+  };
+  const outcome = await attemptOnHub({
+    realTime: true,
+    recovery: { log, coordinator: anchor },
+  }).then(
+    async (on) => {
+      const hosts = on.hub.admin.hosts().length;
+      await on[Symbol.asyncDispose]();
+      return `enrolled ${hosts} hosts`;
+    },
+    (error: unknown) => String(error),
+  );
+  expect(outcome).toMatch(/enrolled \w+ but answered too late/);
+}, 60_000);
 
 test("a host joins, inspects its status and leaves", async () => {
   using scratch = enrollmentScratch();
@@ -51,29 +117,137 @@ test("a host joins, inspects its status and leaves", async () => {
   expect(hub.admin.hosts()).toMatchObject([{ status: "revoked" }]);
 });
 
-test("a hello reports a restored Hub's quarantine, which refuses a leave until its deadline", async () => {
+async function holdWithRestoredEffect(
+  hub: Awaited<ReturnType<typeof openHub>>,
+  scratch: ReturnType<typeof enrollmentScratch>,
+  enrollment: { hostId: string; incarnation: string; grantRevision: number },
+  id: string,
+) {
+  await hub.hub.addPartition(trackerPartition(observation.sourceInstanceId));
+  const launch = await reserveLaunch(
+    hub.hub,
+    {
+      hostId: enrollment.hostId,
+      boot: enrollment.incarnation,
+      grantRevision: enrollment.grantRevision,
+    },
+    scratch.clock.now(),
+    id,
+  );
+  expect(await hub.hub.consumeEffect(launch)).toMatchObject({ ok: true });
+}
+
+function claimDuringHold(
+  enrollment: Parameters<typeof signedBy>[0],
+  hub: Awaited<ReturnType<typeof openHub>>,
+  scratch: ReturnType<typeof enrollmentScratch>,
+  id: string,
+) {
+  return signedBy(
+    enrollment,
+    hub.pin,
+    scratch.clock,
+    "/v1/work/claim",
+    {
+      kind: "work.claim",
+      v: 1,
+      id,
+      payload: {
+        idempotencyKey: id,
+        offerId: "a".repeat(32),
+        workId: "test-work",
+        expectedEvidenceRevision: 1,
+        evaluationGeneration: 1,
+        grantRevision: enrollment.grantRevision,
+      },
+    },
+    { "x-jig-recovery-epoch": String(hub.hub.fence.recoveryEpoch) },
+  )();
+}
+
+test.each([359_999, 360_000])("allows leave after %i ms", async (elapsed) => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
+  const holder = openHost(scratch, hub, "holder");
+  const held = await holder.join();
   const host = openHost(scratch, hub);
   const { hostId } = await host.join();
   const other = openHost(scratch, hub, "other");
-  await other.join();
+  const otherEnrollment = await other.join();
+  await holdWithRestoredEffect(hub, scratch, held, "leave-hold");
   await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
   expect(await host.status()).toMatchObject({
     quarantineActive: true,
     recoveryEpoch: 1,
   });
-  scratch.advance(359_999);
-  expect(await host.status()).toMatchObject({ quarantineActive: true });
-  await expect(host.leave("operator-leave")).rejects.toEqual(
-    refused("quarantine-active"),
-  );
-  scratch.advance(1);
-  expect(await other.status()).toMatchObject({ quarantineActive: false });
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
+  expect(
+    await claimDuringHold(otherEnrollment, hub, scratch, "claim-leave"),
+  ).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
   expect(await host.leave("operator-leave")).toMatchObject({
     hostId,
     alreadyRevoked: false,
   });
+  expect(hub.admin.hosts()).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ hostId, status: "revoked" }),
+    ]),
+  );
+  expect(hub.hub.quarantine()).toEqual(quarantine);
+  expect(await other.status()).toMatchObject({ quarantineActive: true });
+});
+
+test("a restored Hub without outstanding effects reopens at the deadline", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  await host.join();
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  scratch.advance(359_999);
+  expect(await host.status()).toMatchObject({ quarantineActive: true });
+  scratch.advance(1);
+  expect(await host.status()).toMatchObject({ quarantineActive: false });
+});
+
+test.each([0, 360_000])("allows refresh after %i ms", async (elapsed) => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  const host = openHost(scratch, hub);
+  const enrollment = await host.join();
+  scratch.advance(77 * DAY);
+  await holdWithRestoredEffect(hub, scratch, enrollment, "refresh-hold");
+  await hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore");
+  const deadline = scratch.clock.now() + 360_000;
+  scratch.advance(elapsed);
+  const quarantine = {
+    active: true,
+    endsAtMs: elapsed < 360_000 ? deadline : null,
+  };
+  expect(hub.hub.quarantine()).toEqual(quarantine);
+  expect(await host.status()).toMatchObject({ quarantineActive: true });
+  expect(
+    await claimDuringHold(enrollment, hub, scratch, "claim-refresh"),
+  ).toMatchObject({
+    status: 503,
+    kind: "error",
+    payload: { code: "quarantine-active" },
+  });
+  expect(await host.rotate()).toMatchObject({
+    quarantineActive: true,
+    grantRevision: 2,
+  });
+  expect(host.state.read()?.privateKey).not.toBe(enrollment.privateKey);
+  expect(hub.hub.quarantine()).toEqual(quarantine);
 });
 
 test("an approval needs both fingerprints and grants at most what was asked", async () => {

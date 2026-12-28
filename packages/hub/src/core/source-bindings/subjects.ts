@@ -27,6 +27,9 @@ export const ORG_DEFAULT_PATH = "org-default.json";
 /** The root path where the latest signed registry checkpoint lives. */
 export const CHECKPOINT_PATH = "checkpoint.json";
 
+/** Root files holding a split checkpoint's numbered fragments. */
+export const CHECKPOINT_PART_PREFIX = "checkpoint-part-";
+
 /** The directories that hold the subjects' records. */
 export const RECORD_DIRECTORIES = ["repos", "trackers"] as const;
 
@@ -35,6 +38,7 @@ export function isRegistryPath(path: string): boolean {
   return (
     path === ORG_DEFAULT_PATH ||
     path === CHECKPOINT_PATH ||
+    path.startsWith(CHECKPOINT_PART_PREFIX) ||
     RECORD_DIRECTORIES.some(
       (directory) => path === directory || path.startsWith(`${directory}/`),
     )

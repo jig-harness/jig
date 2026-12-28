@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://jig-harness.dev/protocol/comment-markers/v6/schemas/tracker-claim-marker.json",
+  "$id": "https://jig-harness.dev/protocol/comment-markers/v7/schemas/tracker-claim-marker.json",
   "allOf": [
     {
       "type": "object",
@@ -69,7 +69,49 @@
         "claimant": {
           "type": "string"
         },
-        "override": true
+        "holder": true,
+        "override": {
+          "type": "object",
+          "properties": {
+            "attempt": {
+              "type": "string"
+            },
+            "reason": {
+              "type": "string"
+            },
+            "person": {
+              "type": "string"
+            },
+            "blockers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "key": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["key", "state"],
+                "additionalProperties": true
+              }
+            },
+            "preflight": {
+              "const": "blockers"
+            }
+          },
+          "required": ["reason", "person", "blockers"],
+          "additionalProperties": true
+        }
       },
       "required": ["session", "branch", "claimant"],
       "additionalProperties": true

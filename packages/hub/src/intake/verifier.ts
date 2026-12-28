@@ -18,12 +18,28 @@ export interface WebhookVerifierOptions {
   readonly skewMs?: number;
 }
 
-const SIGNATURE: Readonly<
-  Record<WebhookSource, { readonly header: string; readonly form: RegExp }>
-> = {
-  github: { header: "x-hub-signature-256", form: /^sha256=([0-9a-f]{64})$/ },
-  linear: { header: "linear-signature", form: /^([0-9a-f]{64})$/ },
-};
+interface Signature {
+  readonly header: string;
+  readonly form: RegExp;
+  /** Whether the signed body must carry a recent `webhookTimestamp`. */
+  readonly timed: boolean;
+}
+
+/** How each kind of source signs. A kind that is not here is always refused. */
+const SIGNATURES: ReadonlyMap<string, Signature> = new Map([
+  [
+    "github",
+    {
+      header: "x-hub-signature-256",
+      form: /^sha256=([0-9a-f]{64})$/,
+      timed: false,
+    },
+  ],
+  [
+    "linear",
+    { header: "linear-signature", form: /^([0-9a-f]{64})$/, timed: true },
+  ],
+]);
 
 function signedWithAny(
   secrets: readonly string[],
@@ -68,14 +84,13 @@ export function createWebhookVerifier(
 ): NonNullable<HubAuth["webhook"]> {
   const skewMs = options.skewMs ?? DEFAULT_WEBHOOK_SKEW_MS;
   return ({ source, headers, body }) => {
-    const { header, form } = SIGNATURE[source];
+    const signature = SIGNATURES.get(source);
+    if (signature === undefined) return false;
+    const { header, form, timed } = signature;
     const hex = form.exec(headers.get(header) ?? "")?.[1];
     if (hex === undefined) return false;
     const secrets = options.secrets[source] ?? [];
     if (!signedWithAny(secrets, body, Buffer.from(hex, "hex"))) return false;
-    return (
-      source !== "linear" ||
-      fresh(signedTimestamp(body), options.nowMs(), skewMs)
-    );
+    return !timed || fresh(signedTimestamp(body), options.nowMs(), skewMs);
   };
 }

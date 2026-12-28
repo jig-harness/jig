@@ -2,10 +2,11 @@
 // belongs to the harness and not to the dispatcher, because the program that
 // starts the agent is the only one that can check what it starts it in: a
 // dispatcher that forgot a step could not be told from one that did not.
-// The agent sees the system's programs, the attempt's own directories, a home
-// of its own and a git directory of its own, and reaches its model's hosts
-// through the harness alone. Linux with bubblewrap is the one way there is;
-// anywhere else managed work on such a tool is refused.
+// The agent sees the system's programs, the repository's mise-pinned tools that
+// the host has, the attempt's own directories, a home of its own and a git
+// directory of its own, and reaches its model's hosts through the harness
+// alone. Linux with bubblewrap is the one way there is; anywhere else managed
+// work on such a tool is refused.
 import {
   existsSync,
   lstatSync,
@@ -15,8 +16,20 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, sep } from "node:path";
+import type { TestPostgres } from "@jig/protocol/contract";
+import {
+  describePinnedTools,
+  type PinnedToolInstall,
+  resolvePinnedTools,
+} from "@jig/protocol/pinned-tools";
 import type { AgentEnd } from "./agent.ts";
-import { AGENT_HOME, type Environment, isolatedEnv } from "./agent-env.ts";
+import { basePinnedTools } from "./base-pinned-tools.ts";
+import {
+  AGENT_HOME,
+  type Environment,
+  isolatedEnv,
+  isolatedPath,
+} from "./agent-env.ts";
 import {
   GATEWAY_CERTIFICATE,
   HOST_PORT,
@@ -42,6 +55,7 @@ import {
   namespacesHere,
   OBJECTS,
   type Place,
+  UNRELATED,
   VERIFIED,
 } from "./isolation-check.ts";
 import { isCodexTool } from "./clients/types.ts";
@@ -63,6 +77,7 @@ import {
 } from "./opencode.ts";
 import { openOpencodeGateway } from "./opencode-gateway.ts";
 import type { Prepared } from "./prepare.ts";
+import { PRIVATE_IN_HOME } from "./private-places.ts";
 import type { InstallationRecord, InstalledTool } from "./record.ts";
 import {
   errorName,
@@ -90,26 +105,6 @@ const SYSTEM_FILES = [
 ];
 const SYSTEM_TOPS = ["/bin", "/lib", "/lib32", "/lib64", "/sbin"];
 
-const PRIVATE_IN_HOME = [
-  ".aws",
-  ".claude",
-  ".claude.json",
-  ".codex",
-  ".config/gh",
-  ".config/git",
-  ".config/opencode",
-  ".docker",
-  ".git-credentials",
-  ".gitconfig",
-  ".gnupg",
-  ".jig/dispatcher",
-  ".jig/harness/installation.json",
-  ".kube",
-  ".local/share/opencode",
-  ".netrc",
-  ".npmrc",
-  ".ssh",
-];
 const PRIVATE_ON_HOST = [
   "/run/containerd",
   "/run/dbus",
@@ -154,8 +149,6 @@ export interface Isolation {
   readonly settingsFile?: string | undefined;
   /** Secrets read outside isolation that must still be redacted from stderr and rejected in output. */
   readonly secrets?: readonly string[] | undefined;
-  /** The git directory the agent sees in place of the real one: all of the repository it can change. */
-  readonly gitView: string;
   /** Closes the way to the model. The directory it was built in is the attempt's to remove. */
   end(): void;
 }
@@ -211,12 +204,19 @@ const helpersOf = ({ id, program }: InstalledTool): string[] =>
   (isolatedTool(id)?.helpers ?? []).map((name) => join(dirname(program), name));
 
 /** Where everything of the attempt is found inside, each at the path it has outside. */
+type IsolationInputs = Pick<Prepared, "tool" | "workspace" | "outputDir"> & {
+  readonly testPostgres?: TestPostgres;
+  /** The commit whose mise files name the pinned tools, when not the checked-out one. */
+  readonly baseCommit?: string;
+};
+
 function shownFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   harness: string,
   scratch: string,
+  pinned: readonly PinnedToolInstall[],
 ): Shown[] {
   const { workspace, outputDir, tool } = prepared;
   const readOnly = (at: string, from = at): Shown => ({
@@ -249,6 +249,7 @@ function shownFor(
     readOnly(OBJECTS, join(binding.commonDir, "objects")),
     readOnly(tool.program),
     ...helpersOf(tool).map((at) => readOnly(at)),
+    ...pinned.map((one) => readOnly(one.at, one.installDir)),
     readOnly(tool.pluginRoot),
     readOnly(snapshotPath),
     { at: workspace, access: "writable", from: workspace },
@@ -369,19 +370,27 @@ export function isolationRefusal(
 
 /** What is started, and what the check inside is told to expect. */
 function entered(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
   env: Environment,
   scratch: string,
   way: Way,
+  pinned: readonly PinnedToolInstall[],
 ): Outcome<Isolation> {
-  const { tool, workspace } = prepared;
+  const { tool, workspace, testPostgres } = prepared;
   const { links, shown: tops } = systemTops();
   const shown = [
     ...tops,
-    ...shownFor(prepared, snapshotPath, binding, record.harness.path, scratch),
+    ...shownFor(
+      prepared,
+      snapshotPath,
+      binding,
+      record.harness.path,
+      scratch,
+      pinned,
+    ),
   ];
   const sources = shown.flatMap(({ from }) => (from ? [from] : []));
   const exposed = exposedPrivate(env, sources);
@@ -389,6 +398,7 @@ function entered(
     return unavailable(
       `${tool.id} was not started: a managed mount exposes ${exposed}`,
     );
+  const path = isolatedPath(pinned.flatMap((one) => one.pathDirs));
   const expected: Expected = {
     tool: tool.id,
     places: [
@@ -405,15 +415,16 @@ function entered(
     ...(way.opencodeConfig === undefined
       ? {}
       : { opencodeConfig: way.opencodeConfig }),
+    path,
   };
   return ok({
-    env: isolatedEnv(env, tool.id, way.opencodeConfig),
+    env: isolatedEnv(env, tool.id, way.opencodeConfig, path),
     enter: (program, args, merge) => ({
       program: BUBBLEWRAP,
       args: [
         ...bubblewrapArgs(links, shown, workspace),
         ...["--", HARNESS, ISOLATED_COMMAND],
-        JSON.stringify({ expected, program, args, merge }),
+        JSON.stringify({ expected, program, args, merge, testPostgres }),
       ],
     }),
     refusal: () => way.refusal?.(),
@@ -421,7 +432,6 @@ function entered(
     refusedHosts: () => way.refusedHosts?.() ?? [],
     settingsFile: way.settingsFile,
     secrets: way.secrets,
-    gitView: join(scratch, "git"),
     end: way.close,
   });
 }
@@ -455,7 +465,7 @@ function unusable(look: Exclude<CodexLook, { state: "ok" }>): Refusal {
 
 /** Opens the OpenCode gateway after checking key file, base URL, extra hosts, and OpenCode Go limits. */
 async function wayForOpencode(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   model: string,
@@ -507,7 +517,7 @@ async function wayForOpencode(
 
 /** How the tool's agent will reach its model, with a sign-in that lasts until the deadline, or why it cannot. */
 async function wayFor(
-  prepared: Prepared,
+  prepared: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   deadlineAtMs: number,
@@ -533,10 +543,11 @@ async function wayFor(
       const refused = new Set<string>();
       let isSignedIn = false;
       const note = (target: string): void => {
-        // The check inside asks for every forge, to see it refused.
+        // The check inside asks for these, to see them refused.
         if (
           HOST_PORT.test(target) &&
           !forges.includes(target) &&
+          target !== UNRELATED &&
           refused.size < MOST_REFUSED
         )
           refused.add(target);
@@ -569,11 +580,10 @@ async function wayFor(
 
 /** What a tool finds of its own in the isolation: Antigravity's home/settings or OpenCode's policy dir. */
 function ownFiles(
-  { tool, workspace, outputDir }: Prepared,
+  { tool, workspace, outputDir }: IsolationInputs,
   snapshotPath: string,
   from: Environment,
   scratch: string,
-  readOnly: boolean,
   model: string,
 ): Outcome<string | undefined> {
   if (tool.id === "opencode") {
@@ -593,7 +603,7 @@ function ownFiles(
   return createAntigravitySettingsFile(
     join(scratch, "agy"),
     { workspace, outputDir, snapshotPath, pluginRoot: tool.pluginRoot },
-    readOnly,
+    false,
   );
 }
 
@@ -602,15 +612,14 @@ function ownFiles(
  * cannot. The directory must not exist yet; the attempt that named it removes
  * it, however this ends (attempts.ts).
  */
-export async function isolate(
-  prepared: Prepared,
+export async function isolate<Inputs extends IsolationInputs>(
+  prepared: Inputs,
   snapshotPath: string,
   binding: CheckedOut,
   record: InstallationRecord,
   from: Environment,
   scratch: string,
   deadlineAtMs: number,
-  readOnly = false,
   model = "",
   onAnswer?: (answer: PassedAnswer) => void,
 ): Promise<Outcome<Isolation>> {
@@ -621,6 +630,21 @@ export async function isolate(
   const missing = helpersOf(tool).find((path) => !existsSync(path));
   if (missing !== undefined)
     return unavailable(`${tool.id} needs ${missing}, which is not there`);
+  const repositoryTools = basePinnedTools(
+    binding.commonDir,
+    prepared.baseCommit ?? binding.commit,
+  );
+  if (!repositoryTools.ok)
+    return unavailable(
+      `the repository's pinned tools cannot be read: ${repositoryTools.reason}`,
+    );
+  const resolvedTools = resolvePinnedTools(repositoryTools.tools, from);
+  if (resolvedTools.missing.length > 0)
+    return unavailable(
+      `the repository pins ${describePinnedTools(resolvedTools.missing)}, which ${
+        resolvedTools.missing.length === 1 ? "is" : "are"
+      } not installed on this host under mise`,
+    );
   const open = await wayFor(
     prepared,
     snapshotPath,
@@ -642,7 +666,7 @@ export async function isolate(
       OBJECTS,
     );
     const own = view.ok
-      ? ownFiles(prepared, snapshotPath, from, scratch, readOnly, model)
+      ? ownFiles(prepared, snapshotPath, from, scratch, model)
       : view;
     if (!own.ok) return own;
     const way = await open.value(join(scratch, "model.sock"));
@@ -656,6 +680,7 @@ export async function isolate(
       from,
       scratch,
       { ...way.value, settingsFile: own.value },
+      resolvedTools.provided,
     );
     if (!isolation.ok) close();
     return isolation;

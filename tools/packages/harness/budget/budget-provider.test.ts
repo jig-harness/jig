@@ -10,13 +10,23 @@ import {
 } from "../../../../packages/harness/src/budget/provider-accounts.ts";
 import type { MachineAccount } from "../../../../packages/harness/src/shared/machine-file/config.ts";
 import { providerIdentity } from "../../../../packages/harness/src/shared/machine-file/provider-account.ts";
-import { closeDatabase } from "../../../../plugin/shared/records/db.ts";
+import { BUDGET_MIGRATIONS } from "../../../../plugin/shared/outbound/schema.ts";
 import {
+  closeDatabase,
+  openDatabase,
+} from "../../../../plugin/shared/records/db.ts";
+import {
+  ACCOUNT_DAY_ROWS,
+  dayStages,
   reservePass,
   settlePass,
 } from "../../../../packages/harness/src/shared/outbound/provider-budget.ts";
 import { keepUsageReading } from "../../../../packages/harness/src/shared/machine-file/usage-windows.ts";
-import { currentMs, isoFromMs } from "../../../../plugin/shared/time.ts";
+import {
+  currentMs,
+  isoFromMs,
+  parseMs,
+} from "../../../../plugin/shared/time.ts";
 import { dump } from "../../../../plugin/shared/yaml.ts";
 
 const roots: string[] = [];
@@ -124,6 +134,105 @@ test("each provider account's day totals against its cap, an unknown cost counte
   expect(providerLine(row as NonNullable<typeof row>)).toContain(
     "$7.30 of its $20.00 daily cap (3 passes, 2 priced from configuration, 1 cost unknown, counted at its reservation, 1 past the per-run ceiling); costliest stages Rearm $4.80, Pickup $2.50",
   );
+});
+
+test("the budget includes an overnight reservation in used spend and its stage", () => {
+  const path = join(temp(), "budget.sqlite");
+  paths.push(path);
+  const started = parseMs("2026-11-29T23:50:00Z");
+  const now = parseMs("2026-11-30T00:10:00Z");
+  const row = {
+    launch: "overnight",
+    account: IDENTITY,
+    provider: "openrouter",
+    stage: "Rearm",
+    item: null,
+    repository: null,
+    reservedMicros: 2_500_000,
+  };
+  expect(reservePass({ ...row, zone: "UTC", at: started }, path)).toBe(true);
+  expect(providerAccountSpend([ROUTER], now, path)[0]).toMatchObject({
+    usedMicros: 2_500_000,
+    spentMicros: 0,
+    passes: 0,
+    running: 1,
+    stages: [{ stage: "Rearm", passes: 1, micros: 2_500_000 }],
+  });
+
+  expect(
+    settlePass(
+      {
+        launch: row.launch,
+        costMicros: 1_000_000,
+        source: "reported",
+        model: null,
+        inputTokens: null,
+        outputTokens: null,
+        zone: "UTC",
+        at: now,
+      },
+      row,
+      path,
+    ),
+  ).toBe(true);
+  expect(providerAccountSpend([ROUTER], started, path)[0]).toMatchObject({
+    usedMicros: 0,
+    passes: 0,
+    running: 0,
+    stages: [],
+  });
+});
+
+test("a day's rows and the open reservations are each found by an index", () => {
+  const path = join(temp(), "budget.sqlite");
+  paths.push(path);
+  const opened = openDatabase({
+    path,
+    migrations: BUDGET_MIGRATIONS,
+  });
+  if (!opened.ok) throw new Error(opened.failure.reason);
+  const plan = opened.value
+    .query(`EXPLAIN QUERY PLAN SELECT COUNT(*) FROM ${ACCOUNT_DAY_ROWS}`)
+    .all(IDENTITY, "2026-11-30") as { detail: string }[];
+  expect(
+    plan.map((step) => step.detail).filter((d) => /provider_pass/.test(d)),
+  ).toEqual([
+    "SEARCH provider_pass USING INDEX provider_pass_account_day (account=? AND day=?)",
+    "SEARCH provider_pass USING INDEX provider_pass_account_open (account=?)",
+  ]);
+});
+
+test("the report's rows stay one per stage and cost source however many reservations are open", () => {
+  const path = join(temp(), "budget.sqlite");
+  paths.push(path);
+  const at = parseMs("2026-11-30T00:10:00Z");
+  for (let i = 0; i < 30; i++)
+    reservePass(
+      {
+        launch: `open-${i}`,
+        account: IDENTITY,
+        provider: "openrouter",
+        stage: i % 2 === 0 ? "Procedure" : "Rearm",
+        item: null,
+        repository: null,
+        reservedMicros: 100_000,
+        zone: "UTC",
+        at,
+      },
+      path,
+    );
+  expect(dayStages(IDENTITY, "2026-12-01", null, path)).toHaveLength(2);
+  expect(
+    providerAccountSpend([ROUTER], parseMs("2026-12-01T00:10:00Z"), path)[0],
+  ).toMatchObject({
+    usedMicros: 3_000_000,
+    passes: 0,
+    running: 30,
+    stages: [
+      { stage: "Procedure", passes: 15, micros: 1_500_000 },
+      { stage: "Rearm", passes: 15, micros: 1_500_000 },
+    ],
+  });
 });
 
 test("a partly priced pass of unknown cost counts what it reported beside its reservation", () => {

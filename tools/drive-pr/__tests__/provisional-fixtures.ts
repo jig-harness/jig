@@ -10,6 +10,8 @@
  * - `comments-<N>.json`: pull request N's conversation comments.
  * - `pr-<N>.json`: `gh pr view N` (title, url, state, body, author).
  *   `login`: the signed-in login.
+ * - `fail-repo-view` makes `gh repo view` fail; `repo-view.txt` is what its
+ *   `--jq` form prints instead of the checkout's owner/name.
  * - Writes `replies.jsonl` (each posted reply), `resolved.txt` (each resolved
  *   thread) and `calls.log`.
  *
@@ -51,6 +53,8 @@ const read = (name) => fs.readFileSync(file(name), "utf8");
 const out = (text) => { process.stdout.write(text); process.exit(0); };
 const value = (prefix) => (args.find((a) => a.startsWith(prefix)) ?? "").slice(prefix.length);
 if (args[0] === "repo" && args[1] === "view") {
+  if (has("fail-repo-view")) { process.stderr.write("repo view failed\\n"); process.exit(1); }
+  if (has("repo-view.txt") && args.includes("--jq")) out(read("repo-view.txt"));
   if (args.includes("-q")) out("example-org example-repo\\n");
   if (args.includes("--jq")) out("example-org/example-repo\\n");
   out(JSON.stringify({ owner: { login: "example-org" }, name: "example-repo", nameWithOwner: "example-org/example-repo" }));
@@ -74,6 +78,7 @@ if (permissionPath !== undefined) {
 }
 if (joined.includes("pullRequest{number repository")) {
   const id = value("id=") || value("threadId=");
+  if (has("answer-" + id + ".json")) out(read("answer-" + id + ".json"));
   const target = has("thread-" + id + "-pr.json")
     ? JSON.parse(read("thread-" + id + "-pr.json"))
     : { number: 12, repository: { nameWithOwner: "example-org/example-repo" } };

@@ -458,17 +458,16 @@ It fails (exit 1), listing each problem with its file and line, when:
    other path is;
 6. a staged path is outside the operation's changed-file set, or its staged
    content does not match git's automatic result and has no recorded decision;
-7. **a change is dropped.** For every text path it takes the lines each side
-   added relative to the merge base, across the whole file, and looks for each
-   in the staged result (trimmed, exact match; blank and punctuation-only
-   lines are ignored). A missing line is allowed only when the decision says
-   so: the other side's lines under `ours` or `theirs`; anything under
-   `rewritten` or `deleted` (reported, not failed; a deleted path reports
-   every line either side added); and under `combined`, only lines
-   acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
-   records the lines missing at that moment. An acknowledgement edited by
-   hand counts only with a nonempty `why`. A side's own lines under
-   its own decision always fail.
+7. **a change is dropped or a deletion is restored.** For every text path it takes the lines each side
+   added relative to the merge base, across the whole file, and looks for each in the staged result
+   (trimmed, exact match; blank and punctuation-only lines are ignored). A missing line is allowed only when the decision says so:
+   the other side's lines under `ours` or `theirs`; anything under `rewritten` or `deleted` (reported, not failed; a deleted path reports
+   every line either side added); and under `combined`, only lines acknowledged with `bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts record "<path>" combined --dropped "<why>"`, which
+   records the lines missing then. An acknowledgement edited by hand counts only with a nonempty `why`; a side's own lines under its own decision fail.
+   It also takes the lines one side deleted in a hunk that adds nothing while the other side left them unchanged, across the whole file,
+   and counts each in the staged result: a line that recurs is restored only when the result holds more copies than the merge leaves. A restored line is allowed only when the decision says so: under `rewritten` or `deleted` (reported,
+   not failed) or when the other side deleted it under `ours` or `theirs` (reported, not failed); never under `combined`, and a line deleted by
+   the decision's own side fails. A replacement adds lines, so it is not a deletion.
 
 The check also verifies every sequenced migration added on either side.
 The staged SQL and file mode must match the committed input at the required
@@ -525,20 +524,20 @@ again.
 
 ## Step 7: Conclude
 
-For a merge, a cherry-pick or a revert, commit with git's prepared message
-plus the recorded section. `--commit-message` runs the check again and prints
-nothing unless it passes:
+For a merge, a cherry-pick or a revert, commit with git's prepared message plus
+the recorded section; `--commit-message` checks first and prints nothing unless
+it passes (it adds no `Repair-Origin` trailer):
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-message.txt -- bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts check-resolution --commit-message
+# For a revert, append one Repair-Origin trailer as the final trailer block before committing.
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts events
 ```
 
-When Step 6 ran a dependency install, append its directory and command to
-the prepared commit message after `--commit-message` succeeds and before
-committing, so the resolution record carries the same evidence as the round.
+When Step 6 ran a dependency install, append its directory and command to `conflict-message.txt` after `--commit-message` succeeds and before committing.
+For a revert, append a blank line and one `Repair-Origin` trailer naming the reverted change (or `unknown`) as the final paragraph, after any install note ([repair-origin.md](references/repair-origin.md)).
 
 Run these commands in order, starting the next only after the preceding
 command exits `0`; a commit that exits `124` is finished as
@@ -926,7 +925,7 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-c
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --since 2026-01-01 --until 2026-03-31
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --all --json
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --propose-serialize  # areas to serialize
-bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --rates --out <file>  # conflict rates per path
+bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-conflicts history --rates --out conflict-rates.json --cohort-cache conflict-cohort.json  # conflict rates per path
 ```
 
 `--propose-serialize` prints, instead of the report, each area of the
@@ -939,17 +938,16 @@ apart. It writes nothing: show the lines to the person, who decides.
 `merge-conflict-rates/v1` JSON: for each path, `merged`, the merged pull
 requests that changed it and whose conflicts were observed, `conflicted`, how
 many of those met a conflict before they merged, and `unknown`, those that
-were not observed. The merged pull requests come from the forge, one listing
-of the range through its governed transport; `--cohort-cache <file>` keeps
-that listing, so the next run lists only what changed since. A pull request
-counts as conflicted when a replayed merge or the live record names it or
-lies in its own history, and as clean only when the replay reached its head,
-replayed every merge of that history and the forge records no force-push of
-its branch. `--out <file>` writes the rates there whole instead of printing
-them. When the listing fails or reaches its bound of 1,000 pull requests, it
-writes nothing, keeps a file already at `--out`, says why, and exits 3. The
-dispatcher refreshes these rates itself once a day; run it by hand to see
-which files conflict most often per pull request.
+were not observed. The merged pull requests come from the forge through its
+governed transport. A pull request counts as conflicted when a replayed
+merge or the live record names it or lies in its history. It counts as clean
+when the replay reached its head, replayed every merge in its history, and
+the forge records no force-push. Use `--out` to write the rates to a file.
+A complete cache lets the next run list only updates. If the listing fails
+or needs more than 1,000 pull requests in a run, it keeps any previous
+`--out` file and exits 3.
+Reuse the same `--cohort-cache` file to continue a cut listing and check for
+updates before writing rates. Without a cache file, each run starts over.
 
 A bare date (`YYYY-MM-DD`) is a day in UTC: `--since` starts at its
 midnight, and `--until` ends after it. A time carries its offset from UTC

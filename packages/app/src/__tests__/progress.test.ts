@@ -8,6 +8,7 @@ import { ViewerError } from "../protocol.ts";
 import {
   approvalSummary,
   progress,
+  pullFacts,
   reasonText,
   statusBadges,
 } from "../record-presentation.ts";
@@ -116,6 +117,44 @@ test("the steps show how far an issue is, and link the pull request", () => {
   expect(progress(ready)).toBeUndefined();
 });
 
+test("pull facts say one comment and one file in the singular", () => {
+  const facts = (row: Parameters<typeof pullFacts>[0]) =>
+    [...pullFacts(row).querySelectorAll("li")].map((item) => item.textContent);
+  expect(
+    facts({
+      author: "example",
+      isDraft: true,
+      requestedReviewers: ["reviewer"],
+      mergeableState: "clean",
+      ciStatus: "passed",
+      commentCount: 1,
+      unresolvedThreadCount: 2,
+      additions: 10,
+      deletions: 3,
+      changedFiles: 1,
+    }),
+  ).toEqual([
+    "Draft",
+    "By example",
+    "Review requested from reviewer",
+    "Mergeability clean",
+    "Checks passed",
+    "1 comment",
+    "2 unresolved",
+    "+10",
+    "−3",
+    "1 file",
+  ]);
+  expect(facts({ commentCount: 3, changedFiles: 12 })).toEqual([
+    "3 comments",
+    "12 files",
+  ]);
+  expect(facts({ commentCount: 0, changedFiles: 0 })).toEqual([
+    "0 comments",
+    "0 files",
+  ]);
+});
+
 test("a reason keeps its commands whole and reads its times as local ones", () => {
   const text = reasonText(
     "Ends at 2026-12-20T09:55:54.24Z. `proposals` shows it: `bun main.js approve 1`",
@@ -199,10 +238,22 @@ test("Stop asks first, sends once, and leaves the rest to the row", async () => 
     },
   });
   const actions = new HubActions(fixture.viewer);
+  // An older Hub does not say which attempt runs, so none can be named.
   actions.update(fixture.state, running);
+  expect(find(actions.root, "Stop attempt")).toBeUndefined();
+  expect(find(actions.root, "Hold")).toBeDefined();
+
+  // The question was about attempt 1, which has made room for another.
+  actions.update(fixture.state, { ...running, attempt: 1 });
+  find(actions.root, "Stop attempt")?.click();
+  const late = find(actions.root, "Stop it");
+  actions.update(fixture.state, { ...running, attempt: 2 });
+  late?.click();
+  expect(find(actions.root, "Stop it")).toBeUndefined();
   find(actions.root, "Stop attempt")?.click();
   expect(sent).toEqual([]);
   const question = actions.root.querySelector(".quick-actions")?.textContent;
+  expect(question).toContain("Stop attempt 2?");
   expect(question).toContain("when it next renews its lease");
   find(actions.root, "Cancel")?.click();
   expect(find(actions.root, "Hold")).toBeDefined();
@@ -214,6 +265,7 @@ test("Stop asks first, sends once, and leaves the rest to the row", async () => 
       "work.stop",
       {
         scope: "attempt",
+        attempt: 2,
         workId: running.workId,
         idempotencyKey: expect.any(String),
         reason: "Asked from the dashboard",
@@ -222,11 +274,20 @@ test("Stop asks first, sends once, and leaves the rest to the row", async () => 
   ]);
   // A Hub that does not serve a request's outcome is asked once, without an error.
   for (let version = 0; version < 2; version += 1) {
-    actions.update(fixture.set({}), running);
+    actions.update(fixture.set({}), { ...running, attempt: 2 });
     await until(() => asked === 1 && !find(actions.root, "Check outcome"));
   }
   expect(actions.root.querySelector(".form-error")).toBeNull();
-  actions.update(fixture.set({}), { ...running, blockerKinds: ["stopped"] });
+  const stop = {
+    holdId: "hold:1",
+    kind: "stop",
+    placedBy: "viewer",
+  } as const;
+  actions.update(fixture.set({}), {
+    ...running,
+    blockerKinds: ["stopped"],
+    holds: [stop],
+  });
   expect(actions.root.textContent).not.toContain("Stop: recorded");
   expect(find(actions.root, "Stop attempt")).toBeUndefined();
   expect(find(actions.root, "Release")).toBeDefined();
@@ -249,7 +310,8 @@ test("a failed follow-up offers a revision-bound retry", async () => {
     blockerKinds: [],
   };
   actions.update(fixture.state, failed);
-  expect(find(actions.root, "Retry follow-up")).toBeDefined();
+  expect(find(actions.root, "Retry follow-up")).toBeUndefined();
+  actions.update(fixture.state, { ...failed, attempt: 1 });
   find(actions.root, "Retry follow-up")?.click();
   find(actions.root, "Retry it")?.click();
   await until(() => sent.length === 1);
@@ -258,6 +320,7 @@ test("a failed follow-up offers a revision-bound retry", async () => {
       "work.retry",
       {
         workId: failed.workId,
+        attempt: 1,
         expectedEvidenceRevision: failed.evidenceRevision,
         idempotencyKey: expect.any(String),
         reason: "Asked from the dashboard",

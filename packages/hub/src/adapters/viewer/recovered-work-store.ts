@@ -23,6 +23,19 @@ import {
   type ViewerWorkDecision,
   type ViewerWorkRows,
 } from "../../storage/index.ts";
+import {
+  CARRY_OVER_LATE,
+  carryClosedPulls,
+} from "../../viewer/closed-pulls.ts";
+import {
+  asSentence,
+  forViewer,
+  pullOpenReason,
+  type PullReader,
+  type PullsInTheWay,
+  pullsAfterReading,
+  type RefusalReader,
+} from "../../viewer/linked-pulls.ts";
 
 export interface RecoveredViewerWorkOptions {
   /** The Hub's storage after `recoverHubStorage`: one writer, one recovery log. */
@@ -31,6 +44,10 @@ export interface RecoveredViewerWorkOptions {
   verifyAccess(access: ViewerAccess): ViewerResult<undefined>;
   /** The repository a work item belongs to, or undefined when none is known. */
   repositoryOf(workId: string): string | undefined;
+  /** Reads a pull request in the way of a retry again when its state may be
+   * out of date, and names it to a viewer who may see it. Without it a retry
+   * is refused on what the Hub last read, and the refusal names nothing. */
+  pullReader?: PullReader | undefined;
 }
 
 const verbs = {
@@ -56,6 +73,11 @@ function failure(code: StorageRefusal): ViewerFailure {
         "budget-exhausted",
         "A prior attempt's pull request is open, merged, or its state is unknown.",
       );
+    case "pull-open":
+      return refuse(
+        "budget-exhausted",
+        "A pull request that says it closes the issue is open, or its state is unknown.",
+      );
     case "retry-issue-closed":
       return refuse("budget-exhausted", "The issue is closed.");
     case "retry-no-attempt":
@@ -71,10 +93,22 @@ function failure(code: StorageRefusal): ViewerFailure {
     case "attempts-exhausted":
       return refuse(
         "budget-exhausted",
-        "The Hub itself decides on the repair rounds of a pull request.",
+        "The Hub itself decides on the repair rounds of a pull request. Once they stopped, a person can ask for one more on its Inbox card.",
       );
+    case "hold-ended":
+      return refuse(
+        "stale-revision",
+        "This hold or stop is not in force any more. Read the work again.",
+      );
+    case "hold-unnamed":
+      return refuse("work-stopped", "This release names no hold.");
+    case "attempt-unnamed":
+      return refuse("invalid-request", "This retry names no attempt.");
     case "work-held":
-      return refuse("work-stopped", "The work is held or stopped.");
+      return refuse(
+        "work-stopped",
+        "Check the issue for a hold label and have it removed, or ask the repository administrator to correct an unreadable hold-label policy. Then reread the work and use jig hub work retry --attempt with the current attempt and evidence revision.",
+      );
     case "busy":
       return refuse("hub-busy", "The Hub work database is locked.");
     case "recovery-paused":
@@ -89,6 +123,14 @@ function failure(code: StorageRefusal): ViewerFailure {
       );
   }
 }
+
+const NO_PULL_READER: PullReader = { nameOf: () => undefined };
+
+const pullOpenRefusal = (
+  inTheWay: PullsInTheWay,
+  reader: RefusalReader,
+): ViewerFailure =>
+  refuse("budget-exhausted", asSentence(pullOpenReason(inTheWay, reader)));
 
 function isRecordedReceipt(value: unknown): value is RequestReceipt {
   return (
@@ -121,6 +163,7 @@ export function createRecoveredViewerWorkStore(
   options: RecoveredViewerWorkOptions,
 ): ViewerWorkStore {
   const { storage, verifyAccess, repositoryOf } = options;
+  const pullReader = options.pullReader ?? NO_PULL_READER;
   return {
     async write<T>(
       access: ViewerAccess,
@@ -128,6 +171,10 @@ export function createRecoveredViewerWorkStore(
       signal: AbortSignal,
       decide: (transaction: WorkRequestTransaction) => ViewerResult<T>,
     ): Promise<ViewerResult<T>> {
+      /** The work whose retry a pull request in the way refused. */
+      let pullOpen: string | undefined;
+      /** The same, where an earlier attempt of the Hub opened it. */
+      let published: string | undefined;
       const decision = (
         rows: ViewerWorkRows,
       ): ViewerWorkDecision<ViewerResult<T>> => {
@@ -168,6 +215,8 @@ export function createRecoveredViewerWorkStore(
                   repoId,
                   evidenceRevision: state.evidenceRevision,
                   activeAttempt: state.activeAttempt,
+                  newestAttempt: state.newestAttempt,
+                  holds: state.holds,
                   held: state.held,
                   humanStopped: state.stopped,
                 });
@@ -207,8 +256,14 @@ export function createRecoveredViewerWorkStore(
               ),
               reason: reason ?? null,
               outcome: { receipt, repoId },
+              ...(decision.attribution === undefined
+                ? {}
+                : { attribution: decision.attribution }),
             });
             if (refusal === undefined) return succeed(undefined);
+            if (refusal.code === "pull-open") pullOpen = request.payload.workId;
+            if (refusal.code === "already-published")
+              published = request.payload.workId;
             return refusal.code === "person-required"
               ? refuse(
                   "outside-scope",
@@ -219,8 +274,32 @@ export function createRecoveredViewerWorkStore(
         });
         return { value, keep: value.ok };
       };
-      const outcome = await storage.decideViewerWork(identity.key, decision);
-      return outcome.ok ? outcome.value : failure(outcome.code);
+      const attempt = async () => {
+        pullOpen = undefined;
+        published = undefined;
+        const outcome = await storage.decideViewerWork(identity.key, decision);
+        return outcome.ok ? outcome.value : failure(outcome.code);
+      };
+      const refusal = await attempt();
+      const refusedWork = published ?? pullOpen;
+      if (refusedWork === undefined) return refusal;
+      // One that closed a moment ago may not be carried over yet.
+      if (!(await carryClosedPulls(storage, refusedWork, "retry", signal)))
+        return refuse("hub-busy", asSentence(CARRY_OVER_LATE));
+      const first = await attempt();
+      const workId = pullOpen;
+      if (workId === undefined) return first;
+      const reader = forViewer(pullReader, access, verifyAccess);
+      // A pull request read before its last change may have closed since.
+      const inTheWay = await pullsAfterReading(storage, reader, workId, signal);
+      if (inTheWay.pulls.length > 0) return pullOpenRefusal(inTheWay, reader);
+      const second = await attempt();
+      return pullOpen === undefined
+        ? second
+        : pullOpenRefusal(
+            { pulls: storage.linkedPullsInTheWay(pullOpen), unread: [] },
+            reader,
+          );
     },
     findRequest(requestId: string, signal: AbortSignal) {
       if (signal.aborted)

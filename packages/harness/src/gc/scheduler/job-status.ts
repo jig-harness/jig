@@ -27,6 +27,12 @@ export interface LastRun {
   /** Why the run failed, for a person; absent when it passed or its receipt does not say. */
   reason?: string;
   /**
+   * The failed runs in a row that this one ends: how many, and when the
+   * first of them started; `capped` when the read stopped at its limit, so
+   * there were at least that many. Absent when the run passed.
+   */
+  failing?: { runs: number; since: string; capped: boolean };
+  /**
    * Set when the read spent its limit on receipts that are no evidence of a
    * run, so the last run is unknown rather than absent: the count read. The
    * run's own fields are then empty.
@@ -236,7 +242,7 @@ export function formatStatus(status: ComponentStatus): string {
     run === null
       ? "  last run: none"
       : run.unread !== undefined
-        ? `  last run: unknown, the newest ${run.unread} receipts hold no run that completed (${run.path})`
+        ? `  last run: unknown, could not read any of the newest ${run.unread} receipts (${run.path})`
         : `  last run: ${run.runId}, started ${localMinute(run.startedAt)}, ${run.completed ? `exit ${run.exitStatus}` : "incomplete"} (${run.path})`,
   );
   return lines.join("\n");

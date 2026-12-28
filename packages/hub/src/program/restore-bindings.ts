@@ -7,7 +7,7 @@ import { createRegistryApi } from "../adapters/sources/registry-api.ts";
 import type { HubClock } from "../core/clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import {
-  sameTargetRepository,
+  confirmsRepository,
   type TargetRepository,
 } from "../core/source-bindings/mode-record.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
@@ -19,7 +19,7 @@ import {
   configuredSubjects,
   inNamedRegistry,
   type SourcesConfig,
-  targetRepositoryOf,
+  targetRepositoriesOf,
 } from "./sources-config.ts";
 
 export interface RestoreBindingsOptions {
@@ -51,12 +51,12 @@ function nameOf({ github }: SourcesConfig, subject: SourceSubject): string {
 /** Why a source stays out, or undefined for one that this Hub may work. */
 function refusalOf(
   answer: ScopeAnswer,
-  target: TargetRepository | undefined,
+  targets: readonly TargetRepository[] | undefined,
 ): string | undefined {
   if (answer.kind === "outside") return "not-bound-to-this-hub";
   if (answer.kind === "unavailable") return answer.cause;
-  return target === undefined ||
-    sameTargetRepository(answer.trackerBinding?.targetRepository, target)
+  return targets === undefined ||
+    targets.some((target) => confirmsRepository(answer.trackerBinding, target))
     ? undefined
     : "target-repository-mismatch";
 }
@@ -100,7 +100,7 @@ export async function verifyBindings({
   for (const subject of configuredSubjects(config)) {
     if (!inNamedRegistry(config, subject) && keptHere(subject)) continue;
     const answer = await scope.check(subject);
-    const cause = refusalOf(answer, targetRepositoryOf(config, subject));
+    const cause = refusalOf(answer, targetRepositoriesOf(config, subject));
     if (cause === undefined) continue;
     const source = nameOf(config, subject);
     log({

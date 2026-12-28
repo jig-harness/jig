@@ -19,7 +19,7 @@ import type {
   WorkResultRequest,
 } from "@jig/protocol/contract";
 import type { ChangedFile } from "./git.ts";
-import { PublicationProblem } from "./problem.ts";
+import { person, PublicationProblem } from "./problem.ts";
 import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import type { PublisherSettings } from "./settings.ts";
 
@@ -54,16 +54,41 @@ export type TrackerWrite =
       readonly body: string;
       /** Hidden in the body. It finds the write again after a crash. */
       readonly mark: string;
+      /** The issue exists already and only lacks its relation to the source
+       * issue. When it is gone, nothing is filed in its place. */
+      readonly relatesOnly?: true;
     }
   | {
       readonly action: "comment";
       readonly body: string;
       readonly mark: string;
+      readonly operatorSteps?: true;
+      /** On Linear, the left-over block in `body` that becomes a link to the
+       * filed issue, or stays when filing is refused. The link is known
+       * only after the issue is filed. */
+      readonly filedLink?: {
+        readonly block: string;
+        readonly title: string;
+      };
     }
-  | { readonly action: "state-transition"; readonly state: string };
+  | {
+      readonly action: "state-transition";
+      readonly state: string;
+      /** The issue stays open in `state`, because an operator step is owed.
+       * The names are those of the tracker's other open states, which it
+       * leaves. Absent when the issue closes. */
+      readonly parks?: readonly string[];
+      /** Workflow state labels to clear when closing a GitHub issue. */
+      readonly clearLabels?: readonly string[];
+      /** The issue was already closed by the forge; only clear leftover state
+       * labels without patching state or re-closing if reopened. */
+      readonly alreadyClosed?: true;
+    };
 
 export interface FollowupReceipt {
   readonly action: TrackerWrite["action"];
+  /** The state that an issue was left open in. */
+  readonly parkedIn?: string;
   readonly url?: string;
 }
 
@@ -126,6 +151,17 @@ export interface Prepared {
   readonly preview?: PublicationPreview;
 }
 
+type Report = WorkResultRequest["payload"];
+
+/** An attempt that ended with a question for a person. It published nothing.
+ * What is told of the run is kept with it, so that every process of this host
+ * reports it in the same words. */
+export interface Asked
+  extends Pick<Report, "executionMeta" | "usage" | "runEvidence"> {
+  readonly state: "asked";
+  readonly question: Extract<Report, { outcome: "asked" }>["question"];
+}
+
 export type Ended = (
   | {
       readonly state: "published";
@@ -137,6 +173,7 @@ export type Ended = (
     }
   | { readonly state: "failed" | "person"; readonly reason: string }
   | { readonly state: "stopped"; readonly reason: string }
+  | Asked
 ) & { readonly written?: readonly FollowupReceipt[] };
 
 export interface EndedAt {
@@ -251,7 +288,8 @@ const isFollowupReceipt = (value: unknown): value is FollowupReceipt =>
   (value.action === "create-followup" ||
     value.action === "comment" ||
     value.action === "state-transition") &&
-  (!has(value, "url") || typeof value.url === "string");
+  (!has(value, "url") || typeof value.url === "string") &&
+  (!has(value, "parkedIn") || typeof value.parkedIn === "string");
 
 const isEnded = (value: unknown): value is EndedAt =>
   has(value, "end", "endedAtMs") &&
@@ -297,8 +335,8 @@ export function openPublications(root: string) {
       // Cut short, so it is damaged as well.
     }
     if (!valid(value))
-      throw new PublicationProblem(
-        "person",
+      throw person(
+        "record-damaged",
         `This host's record of the publication is damaged at ${path}`,
       );
     return value;
@@ -334,6 +372,8 @@ export function openPublications(root: string) {
       },
       /** Whether the Hub has answered that it holds the proposal. */
       proposed: (id: string) => read(folder, "proposed", isApproval)?.id === id,
+      /** Whether the Hub has answered that of any proposal of the attempt. */
+      toldEarlier: () => read(folder, "proposed", isApproval) !== undefined,
       propose: (id: string) => write(folder, "proposed", { id }),
       approved(id: string) {
         const approval = read(folder, "approval", isApproval);
@@ -375,8 +415,11 @@ export function openPublications(root: string) {
       return undefined;
     const finished = publication.prepared();
     if (finished) return finished;
-    throw new PublicationProblem(
-      "person",
+    // An attempt can end with nothing to publish, as with a question, and the
+    // result of a round or a follow-up is kept before it is prepared.
+    if (publication.ended() || publication.kept()) return undefined;
+    throw person(
+      "record-missing",
       `This host's record of the publication is missing at ${join(publication.folder, "prepared.json")}`,
     );
   }

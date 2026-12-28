@@ -4,7 +4,7 @@
 // maps HTTP 429 `Retry-After` to `quota-wait` (deferring the occurrence in
 // `pending_delivery` without tripping the circuit breaker), and never returns
 // the secret webhook URL in any result, diagnostic, or error.
-import { LOOPBACK_HOSTS, SLACK_HOOK_HOSTS } from "./slack-hosts.ts";
+import { parseCheckedHookUrl, redactedErrorCode } from "./slack-hosts.ts";
 import { assertReadOnlyPayload } from "../../core/chat/notify-render.ts";
 import type {
   SlackWebhookSendResult,
@@ -37,37 +37,12 @@ function reportDiagnostic(
   }
 }
 
-function redactedErrorCode(error: unknown): string {
-  if (error instanceof Error) {
-    const code = "code" in error ? error.code : undefined;
-    if (typeof code === "string" && /^[A-Za-z0-9_.-]{1,64}$/.test(code)) {
-      return code;
-    }
-    if (/^[A-Za-z0-9_.-]{1,64}$/.test(error.name)) {
-      return error.name;
-    }
-  }
-  return "transport-error";
-}
-
 function parseWebhookUrl(
   raw: string,
   allowLoopbackHttp: boolean,
 ): { readonly url: string; readonly host: string } | null {
-  if (!URL.canParse(raw)) return null;
-  const parsed = new URL(raw);
-  if (parsed.username !== "" || parsed.password !== "") return null;
-  if (parsed.protocol === "https:" && SLACK_HOOK_HOSTS.has(parsed.hostname)) {
-    return { url: parsed.toString(), host: parsed.host };
-  }
-  if (
-    allowLoopbackHttp &&
-    parsed.protocol === "http:" &&
-    LOOPBACK_HOSTS.has(parsed.hostname)
-  ) {
-    return { url: parsed.toString(), host: parsed.host };
-  }
-  return null;
+  const parsed = parseCheckedHookUrl(raw, allowLoopbackHttp);
+  return parsed === null ? null : { url: parsed.toString(), host: parsed.host };
 }
 
 function parseRetryAfterMs(
@@ -174,7 +149,7 @@ export function createSlackWebhookTransport(
         reportDiagnostic(
           options.onDiagnostic,
           "fetch",
-          redactedErrorCode(error),
+          redactedErrorCode(error, "transport-error"),
         );
         return {
           kind: "remote-failure",
@@ -188,7 +163,7 @@ export function createSlackWebhookTransport(
         reportDiagnostic(
           options.onDiagnostic,
           "drain",
-          redactedErrorCode(error),
+          redactedErrorCode(error, "transport-error"),
         );
       } finally {
         clearTimeout(timer);

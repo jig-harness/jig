@@ -1,8 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { withLedgerPath } from "../../../../plugin/shared/outbound/ledger.ts";
+import { digestOf } from "../digest.ts";
 import type { Installed } from "../installed.ts";
 import { limitsLine } from "../limits-command.ts";
 import { now } from "../time.ts";
@@ -10,6 +18,68 @@ import recorded from "./fixtures/claude-usage.json";
 
 const token = "synthetic-claude-sign-in";
 const installed = { record: { tools: [] } } as unknown as Installed;
+
+test.skipIf(process.platform !== "linux").each([
+  [
+    "login wrote only the unified file",
+    "antigravity-oauth-token-unified",
+    0o600,
+    " (ENOENT)",
+  ],
+  [
+    "the expected file is not private",
+    "antigravity-oauth-token",
+    0o644,
+    " must be a private file",
+  ],
+] as const)(
+  "Antigravity limits names the expected sign-in file when %s",
+  async (_case, file, mode, detail) => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "jig-agy-limits-")));
+    try {
+      const profile = join(dir, "profile");
+      const tokenDir = join(profile, ".gemini", "antigravity-cli");
+      const pluginRoot = join(dir, "plugin");
+      const program = join(dir, "agy");
+      const signIn = "synthetic-antigravity-sign-in";
+      const script = "#!/bin/sh\nexit 1\n";
+      mkdirSync(tokenDir, { recursive: true, mode: 0o700 });
+      mkdirSync(pluginRoot);
+      const signInPath = join(tokenDir, file);
+      writeFileSync(signInPath, signIn, { mode: 0o600 });
+      chmodSync(signInPath, mode);
+      writeFileSync(program, script, { mode: 0o700 });
+      const agy = {
+        record: {
+          forges: [],
+          tools: [
+            {
+              id: "antigravity",
+              program,
+              pluginRoot,
+              programDigest: digestOf(script),
+            },
+          ],
+        },
+        manifest: {
+          tools: [{ id: "antigravity", pluginDigest: digestOf("") }],
+        },
+      } as unknown as Installed;
+      const line = await limitsLine("antigravity", agy, {
+        JIG_ANTIGRAVITY_HOME: profile,
+      });
+      expect(JSON.parse(line)).toMatchObject({
+        state: "credential-revoked",
+        reason: expect.stringContaining(
+          `JIG_ANTIGRAVITY_HOME/.gemini/antigravity-cli/antigravity-oauth-token${detail}`,
+        ),
+      });
+      expect(line).not.toContain(signIn);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
 
 function lookup(
   fetchImpl: typeof fetch,
@@ -59,8 +129,18 @@ test("Claude limits reuses the recorded subscription windows without running a m
         state: "ok",
         resetsAtMs: null,
         windows: [
-          { name: "short", usedPercent: 18.5, resetsAtMs: short },
-          { name: "weekly", usedPercent: 61, resetsAtMs: weekly },
+          {
+            name: "short",
+            usedPercent: 18.5,
+            resetsAtMs: short,
+            durationMs: 18_000_000,
+          },
+          {
+            name: "weekly",
+            usedPercent: 61,
+            resetsAtMs: weekly,
+            durationMs: 604_800_000,
+          },
         ],
       });
       expect(await lookup(fetchImpl)).toBe(first);
@@ -163,6 +243,7 @@ test.each([
       );
       expect(JSON.parse(line)).toMatchObject({
         state,
+        idleWindows: [{ name: "short", usedPercent: 0 }],
         windows: [
           { name: "weekly", usedPercent: utilization, resetsAtMs: weekly },
         ],

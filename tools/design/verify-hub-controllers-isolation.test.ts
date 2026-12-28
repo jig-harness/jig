@@ -212,15 +212,80 @@ describe("the isolation scan", () => {
         unprefixed: 'import { register } from "module";\n',
         vm: 'import "node:vm";\n',
         threads: 'import "node:worker_threads";\n',
-        worker: `new Worker(new URL(${HELPER}, import.meta.url));\n`,
       }),
     ).toEqual({
       module: refused("node:module"),
       unprefixed: refused("module"),
       vm: refused("node:vm"),
       threads: refused("node:worker_threads"),
-      worker: "starts a worker, which the gate cannot inspect",
     });
+  });
+
+  test("follows a worker whose file it can read, and refuses every other one", () => {
+    const from = 'from "node:worker_threads";\n';
+    const file = 'new URL("./ok.ts", import.meta.url)';
+    const named = `import { Worker } ${from}`;
+    const good = {
+      global: `new Worker(${file});\n`,
+      named: `import { MessageChannel, Worker, type MessagePort } ${from}export const start = (workerData: MessagePort): Worker =>\n  new Worker(${file}, { workerData, transferList: [workerData] });\n`,
+      inside: `import { workerData } ${from}export const got = workerData;\n`,
+    };
+    expect(issuesOf(good)).toEqual({
+      global: undefined,
+      named: undefined,
+      inside: undefined,
+    });
+    const reaching = {
+      direct: `new Worker(new URL(${HELPER}, import.meta.url));\n`,
+      imported: `${named}new Worker(new URL(${HELPER}, import.meta.url));\n`,
+    };
+    expect(issuesOf(reaching)).toEqual(all(reaching, IMPORTS));
+    const workers = {
+      text: 'new Worker("./ok.ts");\n',
+      none: "new Worker();\n",
+      computed:
+        "export const f = (path: string) => new Worker(new URL(path, import.meta.url));\n",
+      base: 'export const f = (base: string) => new Worker(new URL("./ok.ts", base));\n',
+      remote:
+        'new Worker(new URL("https://example.com/a.js", import.meta.url));\n',
+      missing: 'new Worker(new URL("./gone.ts", import.meta.url));\n',
+      eval: `new Worker(${file}, { eval: true });\n`,
+      preload: `new Worker(${file}, { preload: [${HELPER}] });\n`,
+      quoted: `new Worker(${file}, { "preload": [${HELPER}] });\n`,
+      key: `export const f = (key: string) => new Worker(${file}, { [key]: true });\n`,
+      spread: `export const f = (more: object) => new Worker(${file}, { ...more });\n`,
+      options: `export const f = (more: object) => new Worker(${file}, more);\n`,
+      alias: `${named}const Start = Worker;\nnew Start("./ok.ts");\n`,
+      passed: `${named}export const f = (g: (w: unknown) => void) => g(Worker);\n`,
+      exported: `${named}export { Worker };\n`,
+      derived: `${named}export class Mine extends Worker {}\n`,
+      "own-url": `class URL {}\nnew Worker(${file});\n`,
+      "taken-url": `export const f = (URL: any) => new Worker(${file});\n`,
+      "unpacked-url": `export const f = ({ URL }: any) => new Worker(${file});\n`,
+      "imported-url": `import { URL } from "./ok.ts";\nnew Worker(${file});\n`,
+      "replaced-url": `(globalThis as any).URL = null;\nnew Worker(${file});\n`,
+      "assigned-url": `URL = null as any;\nnew Worker(${file});\n`,
+      "named-url": `(globalThis as any)["URL"] = null;\nnew Worker(${file});\n`,
+      "assigned-base": `(import.meta as any).url = "file:///a/";\nnew Worker(${file});\n`,
+      "changed-base": `import.meta.url = "file:///a/";\nnew Worker(${file});\n`,
+      "given-base": `Object.assign(import.meta, { url: "file:///a/" });\nnew Worker(${file});\n`,
+      "own-worker": `class Worker {}\nnew Worker(${file});\n`,
+      "global-alias": 'const Start = Worker;\nnew Start("./ok.ts");\n',
+    };
+    expect(issuesOf(workers)).toEqual(
+      all(workers, "starts a worker, which the gate cannot inspect"),
+    );
+    const modules = {
+      renamed: `import { Worker as Start } ${from}new Start("./ok.ts");\n`,
+      namespace: `import * as threads ${from}new threads.Worker("./ok.ts");\n`,
+      whole: `import threads ${from}new threads.Worker("./ok.ts");\n`,
+      other: `import { setEnvironmentData } ${from}`,
+      "re-exported": `export { Worker } ${from}`,
+      dynamic: 'export const f = () => import("node:worker_threads");\n',
+    };
+    expect(issuesOf(modules)).toEqual(
+      all(modules, refused("node:worker_threads")),
+    );
   });
 
   test("refuses a string that names a test-only module, whatever it is passed to", () => {

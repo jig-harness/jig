@@ -16,16 +16,16 @@ import {
   refusedHostRefusal,
 } from "./antigravity.ts";
 import { type Agent, type AgentEnd, startAgent } from "./agent.ts";
-import { checkoutRules, verifyCheckout } from "./checkout.ts";
 import {
   appendAttemptClientVersion,
   resolveToolClientVersion,
 } from "./clients/state.ts";
+import { baseCommitOf } from "./checkout.ts";
 import { confirm } from "./confirm.ts";
-import { gitViewDigest } from "./git-metadata.ts";
 import { GitObjects } from "./git-objects.ts";
 import { type GuardedAttempt, guardedAttempt } from "./guard.ts";
 import { type Isolation, isolate, signInsOf, VERDICT } from "./isolation.ts";
+import { TOOL_START_FAILED } from "./isolated-agent.ts";
 import {
   createOpencodeUsageStream,
   opencodeStdoutRefusal,
@@ -39,8 +39,10 @@ import { prepare, type Prepared, type Session } from "./prepare.ts";
 import { correctionPrompt, orderPrompt } from "./prompt.ts";
 import { proposalOf } from "./proposal.ts";
 import { newId, type Order, readIncoming, replyBody } from "./protocol.ts";
+import { askedReply } from "./question.ts";
 import { keepRefusedHandIn, type RefusedHandIn } from "./refused-handin.ts";
 import { resetText } from "./codex-sign-in.ts";
+import type { ClaudeAccountRefusal } from "./claude-refusal.ts";
 import {
   errorName,
   EXIT,
@@ -49,11 +51,12 @@ import {
   ok,
   type Refusal,
   refuse,
+  unavailableTool,
 } from "./refusal.ts";
 import { now, type Checkpoint, Stopped, yieldInput } from "./time.ts";
 import {
   isolatedTool,
-  readsOnly,
+  orderArgs,
   TOOLS,
   type ToolId,
   type ModelUsage,
@@ -98,7 +101,6 @@ function promptPlacesFor(
     snapshot: join(root, order.payload.snapshot.snapshotRef),
     outputDir: prepared.outputDir,
     pluginRoot: prepared.tool.pluginRoot,
-    readOnly: readsOnly(prepared.tool.id, order.kind),
     isIsolated,
     ...(process.env.JIG_NO_WORKFLOW_PUSH === "1"
       ? { noWorkflowPush: true }
@@ -112,16 +114,11 @@ function promptPlacesFor(
 
 function pickupPrGuidance(
   order: Order,
-  prepared: Prepared,
   verified: VerifiedLaunch,
   session: Session,
   checkpoint: Checkpoint,
 ): { readonly ok: true; readonly value: BasePrGuidance | undefined } | Ending {
-  if (
-    order.kind !== "pickup.execute" ||
-    readsOnly(prepared.tool.id, order.kind)
-  )
-    return { ok: true, value: undefined };
+  if (order.kind !== "pickup.execute") return { ok: true, value: undefined };
   try {
     const guidance = readBasePrGuidance(
       new GitObjects(verified.binding.commonDir),
@@ -166,16 +163,21 @@ function launch(
       ? brief
       : correctionPrompt(brief, order, correction);
   const remainingSec = Math.max(1, Math.ceil((deadlineAtMs - now()) / 1_000));
-  const args = spec.order({
-    model,
-    effort,
-    workspace,
-    outputDir,
-    pluginRoot: tool.pluginRoot,
-    prompt: spec.promptOnStdin === false ? prompt : undefined,
-    settingsFile: isolation?.settingsFile,
-    timeoutSeconds: remainingSec,
-  });
+  const args = orderArgs(
+    tool.id,
+    {
+      model,
+      effort,
+      workspace,
+      outputDir,
+      pluginRoot: tool.pluginRoot,
+      prompt: spec.promptOnStdin === false ? prompt : undefined,
+      settingsFile: isolation?.settingsFile,
+      timeoutSeconds: remainingSec,
+      clientVersion: resolveToolClientVersion(tool),
+    },
+    process.env,
+  );
   const merge =
     order.kind === "conflict.resolve" && correction === undefined
       ? order.payload.baseSha
@@ -208,11 +210,11 @@ function launch(
   return agent;
 }
 
-/** The longest wait a reply can name; the reason names the time itself. */
+/** The retry hint is bounded independently of the provider's reset time. */
 const LONGEST_RETRY_MS = 24 * 3_600_000;
 
 /** A reached limit, as a reply carries it: how long until it starts again, from when it was written. */
-function limitMeta({ resetsAtMs }: NonNullable<Refusal["limit"]>) {
+function limitMeta(resetsAtMs: number | undefined) {
   const serverTimeMs = now();
   return {
     serverTimeMs,
@@ -231,12 +233,23 @@ async function sendRefusal(
 ): Promise<number> {
   session.say(`${refusal.code}: ${refusal.reason}`);
   const { workId, attempt } = order.payload;
+  const resetsAtMs = refusal.limit?.resetsAtMs;
   const body = replyBody(
     order.kind,
     "worker.refused",
     order.id,
-    { workId, attempt, code: refusal.code, reason: refusal.reason },
-    refusal.limit === undefined ? undefined : limitMeta(refusal.limit),
+    {
+      workId,
+      attempt,
+      code: refusal.code,
+      reason: refusal.reason,
+      ...(resetsAtMs === undefined ? {} : { resetsAtMs }),
+      ...(refusal.toolUnavailable ? { toolUnavailable: true } : {}),
+      ...(refusal.installationTool
+        ? { installationTool: refusal.installationTool }
+        : {}),
+    },
+    refusal.limit === undefined ? undefined : limitMeta(resetsAtMs),
   );
   const sent = body.ok
     ? await session.write("worker.refused", body.value)
@@ -283,60 +296,6 @@ async function runWatchedAgent(
   return "stdout" in end ? startFailureOf(end) : end;
 }
 
-/** What a read-only run is compared with. */
-interface WorkspaceBefore {
-  /** The fingerprint of the git metadata the agent can change, when the run only reads. */
-  readonly metadata: string | undefined;
-  /** The digest of what was accepted below the installed dependency directories. */
-  readonly dependencies: string;
-}
-
-/** Ensures a read-only run left the checked-out worktree untouched. */
-async function verifyReadOnlyWorkspace(
-  order: Order,
-  prepared: Prepared,
-  session: Session,
-  checkpoint: Checkpoint,
-  hadFailure: boolean,
-  before: WorkspaceBefore,
-  gitView: string | undefined,
-): Promise<Ending | undefined> {
-  if (!readsOnly(prepared.tool.id, order.kind) || hadFailure) return undefined;
-  const checked = await verifyCheckout(
-    prepared.workspace,
-    order,
-    prepared.snapshot,
-    checkoutRules(session.installed.record),
-    checkpoint,
-  );
-  if (!("ok" in checked)) return checked;
-  if (!checked.ok)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (${checked.reason})`,
-    );
-  // A fresh scan accepts whatever an installed dependency directory holds, so
-  // what it accepted is compared with what the run began with.
-  if (checked.value.dependencies !== before.dependencies)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (an installed dependency directory changed)`,
-    );
-  const metadataBefore = before.metadata;
-  if (metadataBefore === undefined || gitView === undefined) return undefined;
-  // The worktree scan skips `.git`: the git directory the agent was given is
-  // compared as a whole. Other worktrees of the repository may change the
-  // shared one meanwhile, which the agent could not reach.
-  const after = await gitViewDigest(prepared.workspace, gitView, checkpoint);
-  if (!("ok" in after)) return after;
-  if (!after.ok || after.value !== metadataBefore)
-    return refuse(
-      "effect-forbidden",
-      `read-only ${prepared.tool.id} attempt modified the workspace (git metadata ${after.ok ? "changed" : "could not be verified"})`,
-    );
-  return undefined;
-}
-
 /** What an agent without a usable result tells of its model's account, when that is why it has none. */
 function accountRefusal(
   tool: ToolId,
@@ -352,25 +311,33 @@ function accountRefusal(
     const reported = opencodeStdoutRefusal(stdout);
     if (reported !== undefined) return reported;
   }
-  switch (TOOLS[tool].refusedWith?.(stdout)) {
-    case 401:
-      return refuse(
-        "unauthorized",
-        `the model's service refused the sign-in of ${tool} while the agent ran`,
-      );
-    case 402:
-    case 429:
-      return limitReached(
-        "budget-exhausted",
-        `the usage limit of ${tool} was reached while the agent ran; ${resetText(undefined)}`,
-        undefined,
-      );
-    default:
-      return undefined;
-  }
+  const account = TOOLS[tool].refusedWith?.(stdout, now());
+  return account === undefined ? undefined : refusalOfAccount(tool, account);
 }
 
-/** The finished reply for what the agent left, once the dispatcher confirms the evidence still stands. */
+/** The refusal for what the model's account did to a run, in fixed words. */
+function refusalOfAccount(
+  tool: ToolId,
+  account: ClaudeAccountRefusal,
+): Refusal {
+  if (account.kind === "sign-in")
+    return refuse(
+      "unauthorized",
+      `the model's service refused the sign-in of ${tool} while the agent ran`,
+    );
+  return limitReached(
+    "budget-exhausted",
+    `the usage limit of ${tool} was reached while the agent ran; ${resetText(account.resetsAtMs)}`,
+    account.resetsAtMs,
+  );
+}
+
+/** An answer to the order, written and not yet sent. */
+interface Finished {
+  readonly reply: { readonly kind: string; readonly body: string };
+}
+
+/** The finished reply for what the agent left, once the dispatcher confirms the evidence of a proposal still stands. */
 async function answerOf(
   order: Order,
   prepared: Prepared,
@@ -381,7 +348,7 @@ async function answerOf(
   models: readonly ModelUsage[] | undefined,
   gitCommonDir: string,
   original?: RefusedHandIn,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const payload = proposalOf(
     order,
     prepared,
@@ -398,25 +365,27 @@ async function answerOf(
       accountRefusal(prepared.tool.id, end, isolation, payload) ??
       payload
     );
-  const body = replyBody(
-    order.kind,
-    ORDER_KINDS[order.kind].reply,
-    order.id,
-    payload.value,
-  );
+  const asks = "question" in payload.value;
+  const kind =
+    (asks ? askedReply(order) : undefined) ?? ORDER_KINDS[order.kind].reply;
+  const body = replyBody(order.kind, kind, order.id, payload.value);
   if (!body.ok) return body;
-  const ending = await confirm(order, prepared, session);
+  // A question changes nothing, and the Hub checks whether its work still
+  // stands, also when a person answers.
+  const ending = asks
+    ? undefined
+    : await confirm(order, prepared, session, gitCommonDir);
   if (ending !== undefined) return ending;
   return order.payload.execution.deadlineAtMs <= now()
     ? LATE
-    : { reply: body.value };
+    : { reply: { kind, body: body.value } };
 }
 
 /** Does the work and returns the finished reply, or how the attempt ended without one. */
 async function attemptOrder(
   order: Order,
   session: Session,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const checkpoint: Checkpoint = () => prelaunchEnding(order, session);
   await yieldInput();
   const early = checkpoint();
@@ -485,25 +454,36 @@ async function runGuarded(
   session: Session,
   attempt: GuardedAttempt,
   checkpoint: Checkpoint,
-): Promise<{ readonly reply: string } | Ending> {
+): Promise<Finished | Ending> {
   const usage = attemptUsage(
     order,
     prepared.tool.id,
     process.env[USAGE_FILE],
     session.say,
   );
+  const testPostgres =
+    order.kind === "pickup.execute" ? order.payload.testPostgres : undefined;
+  if (testPostgres && isolatedTool(prepared.tool.id) === undefined)
+    return refuse(
+      "dependency-unavailable",
+      "PostgreSQL pickup tests need agent isolation.",
+    );
+  const baseCommit = baseCommitOf(order, prepared.snapshot);
   const isolation =
     isolatedTool(prepared.tool.id) === undefined
       ? ok(undefined)
       : await isolate(
-          prepared,
+          {
+            ...prepared,
+            ...(testPostgres ? { testPostgres } : {}),
+            ...(baseCommit === undefined ? {} : { baseCommit }),
+          },
           join(session.root, order.payload.snapshot.snapshotRef),
           verified.binding,
           session.installed.record,
           process.env,
           attempt.directory,
           order.payload.execution.deadlineAtMs,
-          readsOnly(prepared.tool.id, order.kind),
           order.payload.execution.model,
           usage.passed,
         );
@@ -514,13 +494,7 @@ async function runGuarded(
     ...(isolation.value?.secrets ?? []),
   ]);
   try {
-    const guidanceRead = pickupPrGuidance(
-      order,
-      prepared,
-      verified,
-      session,
-      checkpoint,
-    );
+    const guidanceRead = pickupPrGuidance(order, verified, session, checkpoint);
     if (!("ok" in guidanceRead && guidanceRead.ok)) return guidanceRead;
     return await runVerified(
       order,
@@ -549,30 +523,16 @@ async function runVerified(
   usage: AttemptUsage,
   checkpoint: Checkpoint,
   prGuidance: BasePrGuidance | undefined,
-): Promise<{ readonly reply: string } | Ending> {
-  // The git metadata of a run that only reads is fingerprinted before the
-  // handoff, so that the run can be compared with it.
-  const metadataBefore =
-    readsOnly(prepared.tool.id, order.kind) && isolation !== undefined
-      ? await gitViewDigest(prepared.workspace, isolation.gitView, checkpoint)
-      : undefined;
-  if (
-    metadataBefore !== undefined &&
-    !("ok" in metadataBefore && metadataBefore.ok)
-  )
-    return metadataBefore;
+): Promise<Finished | Ending> {
   // The handoff revalidates what the scan captured after the last yield and
   // starts the agent in the same turn, with no await in between.
   const drift = verified.confirm(checkpoint);
   if (drift !== undefined) return drift;
   const startedAtMs = now();
-  const before = {
-    metadata: metadataBefore?.value,
-    dependencies: verified.dependencies,
-  };
   const secrets = isolation?.secrets ?? [];
   const allModels: ModelUsage[] = [];
   let usageComplete = true;
+  let launches = 0;
   const run = async (correction?: {
     reason: Refusal;
     original: RefusedHandIn;
@@ -582,8 +542,9 @@ async function runVerified(
     const usageStream =
       id === "opencode" ? createOpencodeUsageStream(model) : undefined;
     const end = await untilSignedIn(
-      () =>
-        runWatchedAgent(
+      () => {
+        launches += 1;
+        return runWatchedAgent(
           order,
           prepared,
           session,
@@ -593,7 +554,8 @@ async function runVerified(
           usage,
           prGuidance,
           correction?.reason,
-        ),
+        );
+      },
       (came) =>
         id === "antigravity" &&
         "stdout" in came &&
@@ -609,16 +571,17 @@ async function runVerified(
       if (refused.length > 0)
         session.say(`the isolation refused ${id} ${refused.join(", ")}`);
     }
-    const workspaceEnding = await verifyReadOnlyWorkspace(
-      order,
-      prepared,
-      session,
-      checkpoint,
-      end.failure !== undefined,
-      before,
-      isolation?.gitView,
-    );
-    if (workspaceEnding !== undefined) return workspaceEnding;
+    if (
+      launches === 1 &&
+      isolation !== undefined &&
+      end.code === TOOL_START_FAILED
+    )
+      return unavailableTool(
+        refuse(
+          "dependency-unavailable",
+          `${id} could not be started inside the isolation`,
+        ),
+      );
     const models = usageStream
       ? usageStream.finish()
       : TOOLS[id].usage(end.stdout, model);
@@ -723,8 +686,8 @@ export async function runOrder(
   if (ending !== undefined) return "exit" in ending ? ending.exit : ending;
   session.inbox.seal();
   const sent = await session.write(
-    ORDER_KINDS[order.kind].reply,
-    outcome.reply,
+    outcome.reply.kind,
+    outcome.reply.body,
     order.payload.execution.deadlineAtMs,
   );
   return sent.ok ? EXIT.done : sendRefusal(order, sent, session);

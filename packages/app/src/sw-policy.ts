@@ -4,8 +4,8 @@
 // Invariants:
 // - Only the explicit icon allowlist and immutable content-hashed static files
 //   under `/assets/` may enter Cache Storage.
-// - Pages (`/`, `/relay.html`), unhashed bundles (`/relay.js`, `/styles.css`),
-//   manifests, `/sw.js`, feeds, API calls, credentials, query-bearing URLs,
+// - The dashboard build is installed as a unit by sw-shell.ts. Ordinary
+//   navigations, unhashed bundles, `/sw.js`, feeds, API calls, credentials, query-bearing URLs,
 //   cross-origin URLs, non-GET requests, `no-store` responses and `Set-Cookie`
 //   responses are never cached.
 // - Only responses marked with the server-controlled `X-Jig-Cacheable: static`
@@ -30,6 +30,11 @@ export function isRelayCacheName(name: string): boolean {
   return name.startsWith(CACHE_PREFIX);
 }
 
+/** A bucket populated only by the verified public build installer. */
+export function isRelayBuildCache(name: string): boolean {
+  return /^jig-relay-[a-f0-9]{24}$/.test(name);
+}
+
 /** Static non-sensitive icons that may be cached by build digest. */
 export const STATIC_ICON_PATHS = [
   "/apple-touch-icon.png",
@@ -48,8 +53,33 @@ const HASHED_ASSET_PATH =
 /** Message sent from the page to purge all Cache Storage buckets on sign-out or revocation. */
 export const CLEAR_CACHE_MESSAGE = "JIG_SW_CLEAR_CACHE";
 
+/** Message sent from the page to nudge a waiting worker to activate immediately. */
+export const SKIP_WAITING_MESSAGE = "JIG_SW_SKIP_WAITING";
+
+/** Message sent from a device-built page to read the active worker's build name. */
+export const BUILD_QUERY_MESSAGE = "JIG_SW_BUILD";
+
+/** Announces that the page can handle the reload or, after Live, the off check too. */
+export const RECOVERY_READY_MESSAGE = "JIG_SW_RECOVERY_READY";
+
+/** Sent by the worker after it verified off and removed the saved worker state. */
+export const WORKER_OFF_MESSAGE = "JIG_SW_OFF";
+
 /** Response header sent on `/sw.js` when the Hub switches the worker off. */
 export const SERVICE_WORKER_OFF_HEADER = "x-jig-service-worker";
+
+/** Response header sent on `viewer.hello` naming the served build or `"off"`. */
+export const RELAY_BUILD_HEADER = "x-jig-dashboard-build";
+
+/** Parses `X-Jig-Dashboard-Build` into a validated build name or `"off"`. */
+export function parseServedRelayBuild(
+  value: string | null | undefined,
+): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.toLowerCase() === "off") return "off";
+  return isRelayBuildCache(trimmed) ? trimmed : undefined;
+}
 
 /** Minimal static HTML returned only when a navigation request cannot reach the Hub. */
 export const OFFLINE_NAVIGATION_HTML = [
@@ -59,7 +89,8 @@ export const OFFLINE_NAVIGATION_HTML = [
   '<meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">',
   '<meta name="referrer" content="no-referrer">',
-  "<title>Relay · Offline</title>",
+  '<meta http-equiv="refresh" content="3">',
+  "<title>Jig · Offline</title>",
   "<style>",
   ":root{color-scheme:light dark}",
   "body{margin:0;min-height:100dvh;display:grid;place-items:center;padding:calc(24px + env(safe-area-inset-top,0px)) max(24px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(24px,env(safe-area-inset-left,0px));font:400 16px/1.5 system-ui,-apple-system,sans-serif;background:Canvas;color:CanvasText}",
@@ -71,12 +102,17 @@ export const OFFLINE_NAVIGATION_HTML = [
   "</head>",
   "<body><main>",
   "<h1>Can&#39;t reach Jig</h1>",
-  "<p>Check your network or private front connection, then reload this page.</p>",
+  "<p>No connection right now. This page will try again automatically.</p>",
   '<a href="">Reload</a>',
   "</main></body>",
   "</html>",
   "",
 ].join("\n");
+
+export const HUB_UNREACHABLE_HTML = OFFLINE_NAVIGATION_HTML.replace(
+  "No connection right now.",
+  "Jig is slow or unavailable.",
+);
 
 /** Whether `pathname` is a content-hashed immutable static asset path. */
 function isHashedStaticAsset(pathname: string): boolean {

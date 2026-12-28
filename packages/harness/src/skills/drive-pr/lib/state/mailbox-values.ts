@@ -44,7 +44,7 @@ export const MAILBOX_DIRECTIVES = {
   "hold-push": {
     resumable: true,
     meaning:
-      "Holds every push the drive makes through `guarded-push.ts`: the push is refused with exit 17 (`PUSH_HELD`) until a `resume` with target `hold-push`. The drive goes on with its rounds.",
+      "Holds every push the drive makes through `guarded-push.ts`: the push is refused with exit 17 (`PUSH_HELD`) until a `resume` with target `hold-push`. After a pass's push is refused the driver waits for the resume, bounded by `DRIVE_PR_PAUSE_MAX_SEC` like a pause, then re-runs the round; a wait that outlasts it ends the drive with exit 27 (`PUSH_HOLD_TIMEOUT`).",
   },
   pause: {
     resumable: true,
@@ -104,7 +104,7 @@ export const OUTBOX_STATUSES = {
   ack: {
     writer: "driver",
     meaning:
-      "The driver of the record's `generation` acted on the `stop` or `pause` directive the record's `id` names, so a sender sees the directive took effect.",
+      "The driver of the record's `generation` acted on the `stop`, `pause` or `hold-push` directive the record's `id` names, so a sender sees the directive took effect.",
   },
 } as const satisfies Readonly<Record<string, OutboxStatusValue>>;
 

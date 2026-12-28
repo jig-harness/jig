@@ -5,7 +5,20 @@ import { expect } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { keyFingerprint } from "../../packages/protocol/src/host-proof.ts";
+import {
+  randomId,
+  randomToken,
+} from "../../packages/protocol/src/hub-client.ts";
+import {
+  exportKey,
+  freshKeys,
+  type JoinRequest,
+} from "../../packages/dispatcher/src/enrollment/join.ts";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import { secretHash } from "../../packages/hub/src/identity/context.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
 import {
   readSources,
@@ -16,19 +29,21 @@ import {
   repoPartition,
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
-import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
+import { hostPartition } from "../../packages/hub/src/storage/records.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { openTracker } from "./after-merge-forge.ts";
 import { openForge } from "./first-run-forge.ts";
 import {
   enrollmentScratch,
-  openHost,
   openHub,
   request as joinRequest,
+  type Scratch,
+  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { SCOPE } from "./hub-offers-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openSources, sourcesConfig } from "./hub-sources-fixture.ts";
+import { openTrace, type Trace } from "./hub-linear-e2e-trace.ts";
 import {
   LINEAR_WRITE_KEY_A,
   ORG_A,
@@ -57,12 +72,99 @@ exec curl -fsS -H "Authorization: Bearer ${GH_TOKEN}" "$url"
   return path;
 }
 
-export async function openE2eWorld(approval: boolean) {
+/** Enroll a host directly through Hub storage so test setup does not race
+ * the HTTP challenge lane's 2 s real-time deadline on a loaded runner. */
+async function enrollHostDirect(
+  scratch: Scratch,
+  hub: TestHub,
+  asked: JoinRequest,
+) {
+  const keys = freshKeys();
+  const fingerprints = {
+    keyFingerprint: keyFingerprint(keys.publicKey),
+    encryptionKeyFingerprint: keyFingerprint(keys.encryptionPublicKey),
+  };
+  const started = await hub.hub.startJoin({
+    joinId: randomId(),
+    pollTokenHash: secretHash(randomToken()),
+    userCode: "ABCDEFGH",
+    role: asked.role,
+    hostKind: asked.hostKind,
+    totalSlots: asked.totalSlots,
+    label: asked.label,
+    requestedScope: asked.scope,
+    publicKey: keys.publicKey,
+    encryptionPublicKey: keys.encryptionPublicKey,
+    ...fingerprints,
+    challenge: randomToken(),
+  });
+  if (!started.ok)
+    throw new HubFixtureError(`startJoin refused: ${started.code}`);
+  const approval = await hub.admin.approve({
+    userCode: started.join.userCode,
+    ...fingerprints,
+    ownerEligible: true,
+    actor: "operator",
+  });
+  const { hostId } = approval;
+  if (!hostId) throw new HubFixtureError("join approval returned no hostId");
+  const part = await hub.hub.addPartition(hostPartition(hostId));
+  if (!part.ok) throw new HubFixtureError(`addPartition refused: ${part.code}`);
+  const incarnation = randomId();
+  const credentialId = randomId();
+  const credentialSecret = randomToken();
+  const redeemed = await hub.hub.redeemJoin({
+    joinId: started.join.joinId,
+    boot: incarnation,
+    credentialId,
+    credentialHash: secretHash(credentialSecret),
+  });
+  if (!redeemed.ok)
+    throw new HubFixtureError(`redeemJoin refused: ${redeemed.code}`);
+  const propagated = await hub.hub.propagateGrant(hostId);
+  if (!propagated.ok)
+    throw new HubFixtureError(`propagateGrant refused: ${propagated.code}`);
+  const state = openEnrollmentState(
+    join(scratch.directory, "host"),
+    hub.pin.instanceId,
+  );
+  state.write({
+    version: 1,
+    hubUrl: hub.pin.hubUrl,
+    instanceId: hub.pin.instanceId,
+    hubKeyFingerprint: hub.pin.hubKeyFingerprint,
+    recoveryEpoch: hub.hub.fence.recoveryEpoch,
+    hostId,
+    role: asked.role,
+    credentialId,
+    credentialSecret,
+    privateKey: exportKey(keys.signing),
+    incarnation,
+    authorityGeneration: 1,
+    grantRevision: redeemed.enrollment.grantRevision,
+    grantExpiresAtMs: redeemed.enrollment.grantExpiresAtMs,
+    scope: redeemed.enrollment.scope,
+  });
+}
+
+/** `tellAtMs`: when to tell where the test stands, counted from here. */
+export async function openE2eWorld(
+  approval: boolean,
+  tellAtMs: readonly number[] = [],
+) {
+  await using setup = new AsyncDisposableStack();
+  const scratch = setup.use(enrollmentScratch({ realTime: true }));
+  const stateDir = join(scratch.directory, "host");
+  const trace = openTrace(stateDir);
+  using reportsDuringSetup = new DisposableStack();
+  reportsDuringSetup.use(trace.tellAt(...tellAtMs));
   const dir = mkdtempSync(join(tmpdir(), "jig-linear-full-"));
-  const linear = startStandInLinearServer();
+  setup.defer(() => rmSync(dir, { recursive: true, force: true }));
+  const linear = setup.use(startStandInLinearServer());
   const forge = openForge(join(dir, "forge"), REPO, GH_TOKEN);
+  setup.defer(() => forge.stop());
   const tracker = openTracker(forge, REPO);
-  const apis = await openSources(INSTANCE);
+  const apis = setup.use(await openSources(INSTANCE));
   apis.showPulls(tracker.read, tracker.openPulls);
   apis.state.base = forge.baseSha;
   apis.state.branches = { main: forge.baseSha };
@@ -83,11 +185,13 @@ export async function openE2eWorld(approval: boolean) {
   });
   const secrets = readSourceSecrets(parsedSources);
 
-  const scratch = enrollmentScratch({ realTime: true });
-  const hub = await openHub(scratch, INSTANCE, {
-    repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
-    pickupLabels: ["ready-for-hub"],
-  });
+  const hub = setup.use(
+    await openHub(scratch, INSTANCE, {
+      watched: trace.watched,
+      repositories: [{ repositoryId: REPO_ID, repoId: REPO }],
+      pickupLabels: ["ready-for-hub"],
+    }),
+  );
   const storage = hub.hub as unknown as RecoveredHubStorage;
   const clock = createScriptedClock({ wallMs: scratch.clock.now() });
 
@@ -114,13 +218,11 @@ export async function openE2eWorld(approval: boolean) {
     onDefect: () => undefined,
   });
 
-  const enrolled = openHost(scratch, hub);
-  await enrolled.join({ ...joinRequest, scope: SCOPE });
+  await enrollHostDirect(scratch, hub, { ...joinRequest, scope: SCOPE });
   await hub.hub.addPartition(repoPartition("github.com", REPO_ID));
   await hub.hub.addPartition(trackerPartition("github.com"));
   await hub.hub.addPartition(trackerPartition(ORG_A));
 
-  const stateDir = join(scratch.directory, "host");
   const ghTokenFile = join(stateDir, "gh.token");
   const linearTokenFile = join(stateDir, "linear-a.token");
   writeFileSync(ghTokenFile, `${GH_TOKEN}\n`, { mode: 0o600 });
@@ -205,7 +307,7 @@ export async function openE2eWorld(approval: boolean) {
       partition,
       repositoryIds: [TEAM_A],
       label: "ready-for-hub",
-      workIdOf: () => workId,
+      workIdOf: (item) => `issue:${ORG_A}:${TEAM_A}:${JSON.parse(item)[1]}`,
       host,
     });
     const found = watermarks.issues.find((i) => i.workId === workId);
@@ -267,8 +369,13 @@ export async function openE2eWorld(approval: boolean) {
       throw new HubFixtureError(`offerFollowup refused: ${res.code}`);
   }
 
-  async function grantRetry(workId: string) {
-    const requestId = `retry-${crypto.randomUUID()}`;
+  /** Decide on the work as its owner does on the dashboard. */
+  async function decide(
+    action: "retry" | "release",
+    workId: string,
+    holdId?: string,
+  ) {
+    const requestId = `${action}-${crypto.randomUUID()}`;
     const res = await storage.decideViewerWork(requestId, (rows) => {
       const err = rows.record({
         requestId,
@@ -277,22 +384,36 @@ export async function openE2eWorld(approval: boolean) {
         principalKind: "human",
         workId,
         attempt: null,
-        action: "retry",
+        action,
         requestRevision: 1,
         repoId: REPO,
-        arguments: {},
+        arguments: holdId
+          ? { holdId }
+          : { attempt: rows.workState(workId)?.newestAttempt },
         reason: null,
         payloadDigest: `sha256:${"0".repeat(64)}`,
         outcome: { ok: true },
       });
       if (err)
-        throw new HubFixtureError(`retry refused: ${JSON.stringify(err)}`);
+        throw new HubFixtureError(`${action} refused: ${JSON.stringify(err)}`);
       return { keep: true, value: true };
     });
     if (!res.ok)
       throw new HubFixtureError(`decideViewerWork refused: ${res.code}`);
   }
 
+  const grantRetry = (workId: string) => decide("retry", workId);
+
+  /** Lift the hold that an agent's refusal left on the work. */
+  async function releaseRefusal(workId: string) {
+    const hold = storage.workItem(workId, [REPO_ID])?.refusalHold;
+    if (!hold) throw new HubFixtureError(`No refusal holds ${workId}`);
+    await decide("release", workId, hold.requestId);
+  }
+
+  trace.enter("the test starts");
+  const reports = reportsDuringSetup.move();
+  const resources = setup.move();
   return {
     dir,
     linear,
@@ -303,12 +424,14 @@ export async function openE2eWorld(approval: boolean) {
     intake,
     hostConfigFile,
     stateDir,
+    trace,
     patchFile,
     pollLinear,
     recordMergedPr,
     offerPickup,
     offerFollowup,
     grantRetry,
+    releaseRefusal,
     /** Both reports of an attempt name what it used, whichever process sent them. */
     expectMeasured(attempt: number) {
       using db = new Database(hub.config.databasePath, { readonly: true });
@@ -325,17 +448,17 @@ export async function openE2eWorld(approval: boolean) {
       ]);
     },
     async [Symbol.asyncDispose]() {
-      await linear[Symbol.asyncDispose]();
-      forge.stop();
-      await apis[Symbol.asyncDispose]();
-      await hub[Symbol.asyncDispose]();
-      scratch[Symbol.dispose]();
-      rmSync(dir, { recursive: true, force: true });
+      reports.dispose();
+      await resources.disposeAsync();
     },
   };
 }
 
-function approveWaitingLine(line: string, approveIn: string) {
+export function approveWaitingLine(
+  line: string,
+  approveIn: string,
+  trace?: Trace,
+) {
   try {
     const raw: unknown = JSON.parse(line);
     const parsed = isRecord(raw) ? raw : {};
@@ -350,8 +473,11 @@ function approveWaitingLine(line: string, approveIn: string) {
     const pubs = openPublications(join(approveIn, "publisher"));
     const target = pubs.waiting().find(({ prepared }) => prepared.id === id);
     target?.publication.approve(id, Temporal.Now.instant().epochMilliseconds);
-  } catch {
-    // Non-JSON line.
+    trace?.note(target ? "the test approved it" : "the test found it nowhere");
+  } catch (error) {
+    // Non-JSON line, or an approval that failed: the host waits on for it.
+    if (!(error instanceof SyntaxError))
+      trace?.note(`the test could not approve it: ${String(error)}`);
   }
 }
 
@@ -360,6 +486,7 @@ export async function runChildHost(
   options: {
     readonly onSpawn?: (child: Bun.Subprocess) => void;
     readonly approveIn?: string;
+    readonly trace?: Trace;
   } = {},
 ) {
   const inputFile = join(
@@ -373,6 +500,9 @@ export async function runChildHost(
     stderr: "pipe",
   });
   options.onSpawn?.(child);
+  const { trace } = options;
+  const name = `the host process ${child.pid} (${String(input.mode)})`;
+  trace?.enter(`${name} runs`);
   const stdoutLines: string[] = [];
   const reader = (async () => {
     const decoder = new TextDecoder();
@@ -384,14 +514,18 @@ export async function runChildHost(
         buf = buf.slice(nl + 1);
         if (!line) continue;
         stdoutLines.push(line);
-        if (options.approveIn) approveWaitingLine(line, options.approveIn);
+        trace?.host(line);
+        if (options.approveIn)
+          approveWaitingLine(line, options.approveIn, trace);
       }
     }
   })();
   const stderrPromise = new Response(child.stderr).text();
   const exitCode = await child.exited;
+  trace?.enter(`${name} ended with ${exitCode}, its output is still read`);
   await reader;
   const stderr = await stderrPromise;
+  trace?.enter(`the test goes on after ${name}`);
   rmSync(join(inputFile, ".."), { recursive: true, force: true });
   return {
     exitCode,

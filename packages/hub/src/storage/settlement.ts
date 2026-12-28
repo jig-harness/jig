@@ -25,6 +25,7 @@ import {
   unchanged,
 } from "./connection.ts";
 import { storedEffect } from "./effects.ts";
+import { holdsWork } from "./lapse.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   canonicalJson,
@@ -74,7 +75,10 @@ export function bindingPayload(input: EffectSettlement) {
 /** The host's current incarnation owns the effects of its earlier ones. The
  * grant check fences retired incarnations, and each proof stays bound to the
  * incarnation that consumed the effect. */
-export function matchingEffect(tx: Queries, input: EffectSettlement) {
+export function matchingEffect(
+  tx: Queries,
+  input: Omit<EffectSettlement, "id" | "idempotencyKey">,
+) {
   const effect = storedEffect(tx, input.reservationId);
   return effect &&
     effect.work_id === input.workId &&
@@ -145,7 +149,9 @@ function keepLaunchStart(body: string | undefined, outcome: object) {
 }
 
 /** Close an effect whose outcome is known, so the attempt's next effect can
- * take its targets. `evidence` is what proved the outcome. */
+ * take its targets. An attempt that is over gives them up with its last effect
+ * that holds the work, which the launch of a lapsed one does not.
+ * `evidence` is what proved the outcome. */
 export function releaseSettledEffect(
   tx: Queries,
   input: Pick<EffectSettlement, "workId" | "attempt" | "reservationId">,
@@ -171,7 +177,7 @@ export function releaseSettledEffect(
   tx.run(sql`DELETE FROM exclusive_target WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
     AND EXISTS (SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND terminal IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt}
-      AND status IN ('possibly-started','running','possibly-sent','escalated'))`);
+      AND ${holdsWork})`);
   tx.run(sql`UPDATE work_order SET evaluation=evaluation+1 WHERE p='work' AND work_id=${workId}
     AND EXISTS (SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND attempt_no=${attempt} AND terminal IS NULL)`);
   tx.run(sql`UPDATE offer SET status='invalidated' WHERE p='work' AND work_id=${workId} AND status='pending'

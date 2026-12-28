@@ -3,6 +3,7 @@
 ## Contents
 
 - [3. Triage and act](#3-triage-and-act)
+  - [The growth advisory](#the-growth-advisory)
   - [The structural-churn park](#the-structural-churn-park)
 - [4. Park what needs a human](#4-park-what-needs-a-human)
 
@@ -75,7 +76,15 @@ The command records its verdict in the drive state. The `hold` operation of
 `drive-state.ts` refuses an accepted hold without that key's accepting verdict for the current
 round (exit 2). A `--round` calculation records nothing. Crash recovery may
 record an existing reply with `--unconfirmed` at round -1; it cannot be
-stamped or released until a live re-hold passes the ladder check.
+stamped or released until a live re-hold passes the ladder check. The ladder
+reads `.config/review-triage.yaml` from a trusted policy branch, never from the
+checkout under review: the driver's snapshot (`$DRIVE_PR_POLICY_BOUND` for a
+stacked pull request, else `$DRIVE_PR_POLICY_BASE`), or outside a driver
+snapshot the forge's tip (the pull request's base branch when it is the default
+branch or requires a pull request for changes, otherwise the default branch).
+A driver pass never reads the working tree (`--local` is refused there); an
+unidentified pull request or unreadable policy source leaves it off and reports
+the anomaly.
 
 `--tier` is the finding's rank in the rubric's
 [Priorities](../../resolve-review-comments/references/triage-rubric.md#priorities):
@@ -531,6 +540,36 @@ can end `HITL_PARKED` instead of `CONVERGED` purely because of it. The grace
 is exactly one head wide: any later push moves the
 reviewed SHA off the marked one, so a reverted or regressed fix is re-asked.
 
+**No third identical answer: verify, then park.** Drive state records each
+posted fix-dependent summary answer (`accepted` or `moot`) per fingerprint with
+the head it was posted on and whether its fix was verified against the tree
+(`summaryAnswers`; `answer-summary-finding.ts` records `verified: true` for
+newly posted answers and refuses `--unverified` or `verified: false` in
+`--batch` so unverified findings stay actionable, while a caller can invoke
+`drive-state.ts`'s `record-summary-answer` operation for explicit status
+updates). On a retry at the same head, the trusted comment's explicit verification
+marker can fill a missing history entry. The history also travels through the
+takeover ledger. Once a truncated ledger marks `summaryAnswersLost`, the drive
+refuses new fix-dependent posts pending inspection of prior PR comments.
+Because fix-dependent markers expire once the reviewer advances past their
+head — and a body-sourced finding's answer never counts at the reviewed head —
+a re-emitted finding that the reviewer refuses to drop needs a terminal path
+instead of endless identical answers:
+
+- When a re-emitted fingerprint already has verified answers at **two distinct
+  heads**, or is **body-sourced** with a verified answer that cannot count at
+  its reviewed head, verify its fix against the current tree before acting.
+- **If the fix still verifies on the current tree**, park the finding with that
+  verification history as its reason instead of posting another identical
+  answer. `answer-summary-finding.ts` routes qualifying verified answers to
+  `drive-state.ts`'s `park-verified-finding` operation automatically (recording a framed
+  `human-decision` park with the verified head history without adding the
+  skipped head to `summaryAnswers` and skipping the PR comment), so the next
+  gate reaches `HITL_PARKED` instead of looping.
+- **If verification fails on the current tree**, do not park or post — the
+  finding stays actionable so this round fixes it (`answer-summary-finding.ts`
+  and `park-verified-finding` both refuse failed verification with exit `2`).
+
 And one limit to plan around, stated rather than gated: a fix applied **only**
 to the PR description (`gh pr edit`) produces no commit, so its
 `accepted`/`moot` marker can only name a head that already exists — one the
@@ -569,6 +608,74 @@ pushed head, and a fix that did not hold comes back as fresh unresolved work
 that `CONVERGED` cannot be declared over. That is a reviewer pass over the fix,
 not proof of one — silence has other causes — so the announcement says pass, not
 proof.
+
+#### The growth advisory
+
+**If step 1's report says `growthEscalationDue: true`, step back before
+patching.** State what the issue asked for, list what the change added
+since review began, and keep an addition only when a finding with stated
+grounds requires it. Remove or defer the rest through the deferral protocol
+(`/jig:resolve-review-comments`). The direct change that settles the issue
+is the fix; anything larger is a follow-up. The exception is a reachable
+crash, a security hole or data loss, which keeps its ordinary handling.
+The signal is advisory: it changes no drive state and no exit code, and the
+thresholds it uses live in the configuration (`drive.growth_rounds`,
+`drive.growth_ratio`, `drive.growth_floor_lines`), never restated here.
+Test lines are reported apart: a repair that adds its test is the wanted
+behaviour, and a change that only adds tests is no growth to step back
+from.
+
+**If step 1's report carries `sizeBudget.action: "return-under-or-park"`,
+bring the change back under the budget or park it.** Remove or defer the
+excess, so the change returns under `pull_requests.size_budget`, or park
+for a person under the `scope` class (falling back to `human-decision` when
+a custom `autonomy.park_classes` omits `scope`) with the framed choice the
+structural-churn park offers — **Ship as is and defer the rest**, **Constrain
+the scope** (recommended), or **Continue driving**:
+
+**exact** — Use this command/template; substitute only the documented inputs and explicitly supported options.
+
+```bash
+bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state park-budget [PR] --round N --head <apiHead> --changed-lines <changedLines> --budget <budget>
+```
+
+`park-budget` builds the canonical `sizeBudgetDecision` `parked-decision/v1`
+record (`harness:skills/drive-pr/lib/state/budget-decision.ts`) itself from
+those arguments after confirming on the forge that the pull request is still
+`OPEN` on `<apiHead>`, checking `--budget` against `pull_requests.size_budget`
+and validating `--changed-lines` against the local diff when the commits are
+present. No separate decision file is needed. While the resulting
+`size-budget-r<N>` park stands, every gate exits `8` (`HITL_PARKED`, or `9`
+`PR_CONFLICTING` when conflicting) even with live findings, until a person
+answers and re-arms the drive.
+
+Once answered and unparked, the resolution receipt in `resolvedParks`
+persists what the answer authorizes:
+
+- **Ship as is and defer the rest** (`defer`): clears the obligation and
+  allows convergence over budget while the change stays at or below the
+  answered changed-line count (and the configured budget does not tighten);
+  further growth on a later head re-arms `return-under-or-park`.
+- **Continue driving** (`continue`): clears the obligation for the answered
+  head so that round runs without immediately re-parking; any later head that
+  is still over budget re-arms `return-under-or-park`.
+- **Constrain the scope** (`narrow`): clears the obligation on the answered
+  head so the pass can narrow the change, continues to withhold `CONVERGED`
+  while over budget, and re-arms `return-under-or-park` on any later head
+  that remains over budget.
+- **Free-form answer** (`other`): carries the note to a pass on the answered
+  head without immediately re-parking, does not authorize convergence while
+  over budget (routing `CONVERGED` to `ROUND_READY`), and re-arms on any
+  later head that remains over budget.
+
+When the current head is over budget and opening evidence could not be
+measured (`sizeBudget.action: "unresolved"`), the gate withholds `CONVERGED`
+(`INDETERMINATE`) instead of treating the head as under budget. Reduce the
+change under the budget or park with `drive-state park-budget` for explicit
+human authorization: `defer` (within the authorized size and budget) and
+`continue` (on the answered head) clear `unresolved`, while `narrow` and
+free-form answers carry to a pass and keep withholding `CONVERGED` while
+over budget. With no budget configured, nothing changes.
 
 #### The structural-churn park
 

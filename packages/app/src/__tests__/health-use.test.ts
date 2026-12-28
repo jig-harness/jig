@@ -90,11 +90,59 @@ test("empty slots are explained by limits, approvals and missing work", () => {
   ]);
   expect(
     emptyReasons({ ...payload, waitingForApproval: 0, waitingForHost: 4 }),
-  ).toContain("2 slots free while 4 items wait for a host");
+  ).toContain("2 slots free while 4 items wait for a machine");
+  const [studio] = payload.hosts;
+  if (!studio) throw new Error("Missing test host");
+  expect(
+    emptyReasons({
+      ...payload,
+      hosts: [studio],
+      waitingForApproval: 0,
+      waitingForHost: 1,
+    }),
+  ).toContain("1 slot free while 1 item waits for a machine");
+});
+
+test("unmeasured runs are counted in the singular and plural", async () => {
+  const [studio, spare] = payload.hosts;
+  if (!studio || !spare) throw new Error("Missing test hosts");
+  const longWeek = period(12 * HOUR, 2, 7);
+  using view = setup({
+    fleetScope: "all",
+    healthUse: async () => ({
+      ...payload,
+      hosts: [
+        {
+          ...studio,
+          models: [{ ...model, week: { ...longWeek, unmeasured: 1 } }],
+        },
+        {
+          ...spare,
+          models: [
+            {
+              ...model,
+              model: "second-model",
+              week: { ...longWeek, unmeasured: 3 },
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  await view.settled();
+  view.change({});
+  await view.settled();
+  const section = view.fleet.root.querySelector(".health-use");
+  expect(section?.textContent).toContain(
+    "1 run ended without a recorded end, so its time is not counted.",
+  );
+  expect(section?.textContent).toContain(
+    "3 runs ended without a recorded end, so their time is not counted.",
+  );
 });
 
 test("Health opens with slot use for the whole fleet, by host and model", async () => {
-  const view = setup({ fleetScope: "all", healthUse: async () => payload });
+  using view = setup({ fleetScope: "all", healthUse: async () => payload });
   await view.settled();
   view.change({});
   await view.settled();
@@ -119,12 +167,12 @@ test("Health opens with slot use for the whole fleet, by host and model", async 
 });
 
 test("a narrower scope and an older Hub show no slot use", async () => {
-  const narrow = setup({ fleetScope: "owned", healthUse: async () => payload });
+  using narrow = setup({ fleetScope: "owned", healthUse: async () => payload });
   await narrow.settled();
   expect(
     narrow.fleet.root.querySelector<HTMLElement>(".health-use")?.hidden,
   ).toBe(true);
-  const partial = setup({
+  using partial = setup({
     fleetScope: "all",
     healthUse: async () => ({ ...payload, hosts: [], withheld: true }),
   });
@@ -134,7 +182,7 @@ test("a narrower scope and an older Hub show no slot use", async () => {
   expect(
     partial.fleet.root.querySelector<HTMLElement>(".health-use")?.hidden,
   ).toBe(true);
-  const older = setup({ fleetScope: "all" });
+  using older = setup({ fleetScope: "all" });
   await older.settled();
   older.change({});
   await older.settled();
@@ -146,7 +194,7 @@ test("a narrower scope and an older Hub show no slot use", async () => {
 test("a host without a recent report is left out of the slots busy now", async () => {
   const [studio, spare] = payload.hosts;
   if (!studio || !spare) throw new Error("Missing test hosts");
-  const view = setup({
+  using view = setup({
     fleetScope: "all",
     healthUse: async () => ({
       ...payload,
@@ -164,11 +212,11 @@ test("a host without a recent report is left out of the slots busy now", async (
   expect(section?.textContent).toContain(
     "spare: no report in the last 5 minutes, so its slots are not counted",
   );
-  expect(section?.textContent).toContain("3 smaller hosts not listed.");
+  expect(section?.textContent).toContain("3 smaller machines not listed.");
 });
 
 test("when every host is silent the current number is unknown", async () => {
-  const view = setup({
+  using view = setup({
     fleetScope: "all",
     healthUse: async () => ({
       ...payload,

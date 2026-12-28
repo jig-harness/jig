@@ -72,6 +72,7 @@ export type { RoundTaskResult } from "./reply.ts";
 
 export interface RoundTaskDeps {
   agent: AgentRunner;
+  signal?: AbortSignal;
   /** The directory every order's relative `execution.outputDir` is under. */
   outputRoot: string;
   nowMs: () => number;
@@ -276,6 +277,8 @@ async function runProcedure(
     if (merge !== null) return merge;
   }
   const agent = await deps.agent(req);
+  if (deps.signal?.aborted)
+    return mismatch("the procedure was canceled; its workspace is retained");
   const failed = failedRun(agent, order, deps.nowMs());
   if (failed !== null) {
     const reset = await resetTo(workspace, order.payload.headSha);

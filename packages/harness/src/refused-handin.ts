@@ -190,6 +190,23 @@ function keepsDecision(
   );
 }
 
+const changed = (field: string) =>
+  refuse(
+    "proposal-mismatch",
+    `the correction changed a readable decision in ${field}`,
+  );
+
+/** A correction may repair a question, and make none of what was proposed or
+ * declined. */
+export const questionCorrectionProblem = (
+  original: RefusedHandIn | undefined,
+): Refusal | undefined =>
+  original !== undefined &&
+  original.envelope.question === undefined &&
+  Object.keys(original.envelope).length > 0
+    ? changed("question")
+    : undefined;
+
 /** Reject a format correction that also changes a readable proposal decision. */
 export function correctionProblem(
   orderKind: Order["kind"],
@@ -197,11 +214,7 @@ export function correctionProblem(
   proposal: Proposal,
   made: Collected,
 ): Refusal | undefined {
-  const changed = (field: string) =>
-    refuse(
-      "proposal-mismatch",
-      `the correction changed a readable decision in ${field}`,
-    );
+  if (original.envelope.question !== undefined) return changed("question");
   // An agent that declined, in whatever form, did not propose anything.
   if (original.envelope.refused !== undefined) return changed("refused");
   const { fields, artifacts } = ORDER_KINDS[orderKind];

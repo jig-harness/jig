@@ -1,4 +1,3 @@
-import { isJsonObject } from "@jig/protocol/bindings/cli";
 import { sql } from "drizzle-orm/sql";
 import { validDigest } from "../recovery-log/integrity.ts";
 import {
@@ -21,10 +20,30 @@ import type { RecoveryMutation } from "./recovered.ts";
 import { canonicalJson, decidedNow, parseStoredJson } from "./records.ts";
 import { checkReplay, saveReplay } from "./replay.ts";
 import { reasonEvidence } from "./request-reason.ts";
+import { asksOneMoreRound, endStoppedRounds } from "./one-more-round.ts";
 import { grantRetrySlot } from "./retry.ts";
-import { blockingControls, controlInForce } from "./work.ts";
+import {
+  admitOneMoreRound,
+  openPullOrder,
+  unofferedPull,
+} from "./round-requests.ts";
+import {
+  liftHold,
+  type ReleasableHold,
+  releasableHolds,
+} from "./controls-in-force.ts";
+import {
+  decodeRequest,
+  invalid,
+  isStoredAttribution,
+  type StoredControl,
+  type StoredViewerRequest,
+  type StoredWorkAttribution,
+  type ViewerWorkAction,
+} from "./viewer-request.ts";
+import { blockingControls } from "./work.ts";
 
-export type ViewerWorkAction = "retry" | "hold" | "release" | "stop";
+export type { StoredViewerRequest, StoredWorkAttribution, ViewerWorkAction };
 
 const operations = {
   retry: "OP-VIEW-09",
@@ -33,16 +52,17 @@ const operations = {
   stop: "OP-VIEW-12",
 } as const satisfies Record<ViewerWorkAction, string>;
 
-const actions = new Set<string>(Object.keys(operations));
-const dispositions = new Set(["applied", "superseded", "rejected", "expired"]);
-
 /** What a decision may read of the work a request names. */
 export interface ViewerWorkState {
   readonly evidenceRevision: number;
   /** The attempt that has no terminal state yet. */
   readonly activeAttempt: number | null;
+  /** The latest attempt, whether it still runs or has ended. */
+  readonly newestAttempt: number | null;
   readonly held: boolean;
   readonly stopped: boolean;
+  /** What a release of this work can name. */
+  readonly holds: readonly ReleasableHold[];
 }
 
 export interface ViewerReplayRecord {
@@ -68,6 +88,8 @@ export interface ViewerWorkRecord {
   readonly reason: string | null;
   /** The receipt a repeat of this request returns. */
   readonly outcome: unknown;
+  /** Durable bridge attribution when the request entered via chat (ADR-0022). */
+  readonly attribution?: StoredWorkAttribution;
 }
 
 export interface ViewerWorkRows {
@@ -92,56 +114,48 @@ export interface ViewerWorkDecision<T> {
   readonly keep: boolean;
 }
 
-export interface StoredViewerRequest {
-  readonly requestId: string;
-  readonly action: ViewerWorkAction;
-  readonly workId: string;
-  readonly requestRevision: number;
-  readonly state:
-    | "recorded"
-    | "applied"
-    | "superseded"
-    | "rejected"
-    | "expired";
-  readonly repoId: string;
-  readonly recordedAtMs: number;
-  readonly updatedAtMs: number;
-  readonly reasonDigest: string | null;
-}
-
-function invalid(message: string): never {
-  throw new HubStorageError("invalid-database", message);
-}
-
 function readState(
   tx: Queries,
   workId: string,
   nowMs: number,
 ): ViewerWorkState | undefined {
-  const order = first<{
+  const stored = first<{
     target: string;
     evidence_rev: bigint;
   }>(
     tx,
     sql`SELECT target,evidence_rev FROM work_order WHERE p='work' AND work_id=${workId}`,
   );
+  const order = stored
+    ? {
+        target: stored.target,
+        evidenceRevision: storedInteger(
+          stored.evidence_rev,
+          "work_order.evidence_rev",
+          1,
+        ),
+      }
+    : unofferedPull(tx, workId, nowMs);
   if (!order) return undefined;
-  const attempt = first<{ attempt_no: bigint }>(
+  const newest = first<{ attempt_no: bigint }>(
+    tx,
+    sql`SELECT attempt_no FROM attempt WHERE p='work' AND work_id=${workId}
+      ORDER BY attempt_no DESC LIMIT 1`,
+  );
+  const active = first<{ attempt_no: bigint }>(
     tx,
     sql`SELECT attempt_no FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
   );
+  const numberOf = (attempt: { attempt_no: bigint } | undefined) =>
+    attempt ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1) : null;
   const blocking = blockingControls(tx, workId, order.target, nowMs);
   return {
-    evidenceRevision: storedInteger(
-      order.evidence_rev,
-      "work_order.evidence_rev",
-      1,
-    ),
-    activeAttempt: attempt
-      ? storedInteger(attempt.attempt_no, "attempt.attempt_no", 1)
-      : null,
+    evidenceRevision: order.evidenceRevision,
+    activeAttempt: numberOf(active),
+    newestAttempt: numberOf(newest),
     held: blocking.includes("hold"),
     stopped: blocking.includes("stop"),
+    holds: releasableHolds(tx, workId, nowMs),
   };
 }
 
@@ -180,6 +194,75 @@ function readReplay(
   return { payloadDigest: stored.payload_digest, outcome };
 }
 
+/** What a request stands on when it is taken. */
+interface Standing {
+  readonly attempt: number | null;
+  /** The available attempt's predecessor, where a retry grants nothing and only
+   * says that a person wants the rest of the issue. */
+  readonly restAfterAttempt?: number;
+}
+
+function encodeControlBody(
+  request: ViewerWorkRecord,
+  { attempt, restAfterAttempt }: Standing,
+  reasonDigest: string | null,
+  nowMs: number,
+): string {
+  if (
+    request.attribution !== undefined &&
+    (!isStoredAttribution(request.attribution) ||
+      request.attribution.principalId !== request.principalId)
+  ) {
+    throw new HubStorageError(
+      "invalid-input",
+      "invalid work request attribution",
+    );
+  }
+  return canonicalJson({
+    args: request.arguments,
+    attempt,
+    ...(request.attribution === undefined
+      ? {}
+      : { attribution: request.attribution }),
+    ...(request.action === "retry" && request.principalKind === "human"
+      ? { byPerson: true }
+      : {}),
+    ...(restAfterAttempt === undefined ? {} : { restAfterAttempt }),
+    reasonDigest,
+    recordedAtMs: nowMs,
+    repoId: request.repoId,
+    updatedAtMs: nowMs,
+  });
+}
+
+/** The round that a person's "One more round" names, if this request is one. */
+function roundAsked({
+  action,
+  arguments: { expectedInboxId },
+}: ViewerWorkRecord): string | undefined {
+  return action === "retry" && asksOneMoreRound(expectedInboxId)
+    ? expectedInboxId
+    : undefined;
+}
+
+/** The attempt a request stands on, or why it cannot be taken. */
+function attemptFor(
+  tx: Queries,
+  request: ViewerWorkRecord,
+  moreRound: string | undefined,
+  nowMs: number,
+): Extract<Decision, { ok: false }> | ({ readonly ok: true } & Standing) {
+  const { action, workId, attempt } = request;
+  if (moreRound !== undefined)
+    return admitOneMoreRound(tx, workId, moreRound, nowMs);
+  return action === "retry"
+    ? grantRetrySlot(tx, workId, request.arguments, {
+        isPerson: request.principalKind === "human",
+        nowMs,
+      })
+    : ({ ok: true, attempt } as const);
+}
+
 function recordRequest(
   tx: Queries,
   opId: string,
@@ -193,54 +276,38 @@ function recordRequest(
       "invalid-input",
       "a request's reason is no stored argument",
     );
-  if (
-    (action === "stop" || action === "release") &&
-    request.principalKind !== "human"
-  )
+  const moreRound = roundAsked(request);
+  const forPeople = action === "stop" || action === "release" || moreRound;
+  if (forPeople && request.principalKind !== "human")
     return refuse("person-required");
   identifier(requestId);
   safeInteger(request.requestRevision, "request revision", 1);
+  if (action === "hold" || action === "stop" || moreRound)
+    openPullOrder(tx, workId, nowMs);
   const order = first<{ target: string }>(
     tx,
     sql`SELECT target FROM work_order WHERE p='work' AND work_id=${identifier(workId)}`,
   );
   if (!order) return refuse("not-found");
-  if (action === "release")
-    // A release clears the controls aimed at this work and nothing wider.
-    // An administrator's control keeps its empty body. The empty prefix keeps
-    // the JSON function's subtype out of the row capture.
-    tx.run(sql`UPDATE control_request SET disposition='superseded',revision=revision+1,
-      arguments=CASE arguments WHEN '{}' THEN '{}'
-        ELSE '' || json_set(arguments,'$.updatedAtMs',${nowMs}) END
-      WHERE p='work' AND target=${workId} AND ${controlInForce(nowMs)}`);
-  let attempt = request.attempt;
-  if (action === "retry") {
-    const { expectedInboxId } = request.arguments;
-    const granted = grantRetrySlot(
-      tx,
-      workId,
-      typeof expectedInboxId === "string" ? expectedInboxId : undefined,
-    );
-    if (!granted.ok) return granted;
-    attempt = granted.attempt;
-  }
-  const body = canonicalJson({
-    args: request.arguments,
-    attempt,
-    reasonDigest,
-    recordedAtMs: nowMs,
-    repoId: request.repoId,
-    updatedAtMs: nowMs,
-  });
+  const kept =
+    action === "release" ? liftHold(tx, workId, nowMs, request) : undefined;
+  if (kept) return kept;
+  const granted = attemptFor(tx, request, moreRound, nowMs);
+  if (!granted.ok) return granted;
+  const body = encodeControlBody(request, granted, reasonDigest, nowMs);
   tx.run(sql`INSERT INTO control_request(p,request_id,target,action,actor,revision,arguments,disposition)
     VALUES ('work',${requestId},${workId},${action},${request.principalId},${request.requestRevision},${body},NULL)`);
   if (action === "hold" || action === "stop") endHeldWishes(tx, workId, action);
-  tx.run(
-    sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
-      AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
-  );
-  tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
-    WHERE p='work' AND work_id=${workId}`);
+  if (action === "stop") endStoppedRounds(tx);
+  // A wish for the rest changes nothing that is offered or waits to be.
+  if (granted.restAfterAttempt === undefined) {
+    tx.run(
+      sql`UPDATE offer SET status='invalidated' WHERE p='work' AND status='pending'
+        AND (work_id=${workId} OR json_extract(payload,'$.followup.issue')=${workId})`,
+    );
+    tx.run(sql`UPDATE work_order SET evaluation=evaluation+1,next_due=${nowMs}
+      WHERE p='work' AND work_id=${workId}`);
+  }
   saveReplay(
     tx,
     {
@@ -258,84 +325,6 @@ function recordRequest(
   return undefined;
 }
 
-function isTime(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-/** A reason's text is never stored here, only its digest or null for none. */
-function isArguments(value: unknown): value is Record<string, unknown> {
-  return isJsonObject(value) && !("reason" in value);
-}
-
-function isReasonDigest(value: unknown): value is string | null {
-  return value === null || (typeof value === "string" && validDigest(value));
-}
-
-interface StoredControl {
-  request_id: string;
-  target: string;
-  action: string;
-  revision: bigint;
-  disposition: string | null;
-  arguments: string;
-}
-
-/** When a hold that is still in force as recorded reached its deadline. */
-function passedDeadline(
-  row: StoredControl,
-  deadline: unknown,
-  nowMs: number,
-): number | undefined {
-  return row.action === "hold" &&
-    row.disposition === null &&
-    typeof deadline === "number" &&
-    Number.isSafeInteger(deadline) &&
-    deadline <= nowMs
-    ? deadline
-    : undefined;
-}
-
-function decodeRequest(
-  row: StoredControl,
-  nowMs: number,
-): StoredViewerRequest | undefined {
-  const body = parseStoredJson(row.arguments);
-  if (!isJsonObject(body)) invalid("invalid stored viewer request");
-  // An administrator's hold or stop carries an empty body, not a viewer request.
-  if (
-    Object.keys(body).length === 0 &&
-    (row.action === "hold" || row.action === "stop")
-  )
-    return undefined;
-  const { args, reasonDigest, repoId, recordedAtMs, updatedAtMs } = body;
-  if (
-    !actions.has(row.action) ||
-    !isArguments(args) ||
-    !isReasonDigest(reasonDigest) ||
-    typeof repoId !== "string" ||
-    !isIdentifier(repoId) ||
-    (row.disposition !== null && !dispositions.has(row.disposition)) ||
-    !isTime(recordedAtMs) ||
-    !isTime(updatedAtMs)
-  )
-    invalid("invalid stored viewer request");
-  const expiredAtMs = passedDeadline(row, args.holdUntilAtMs, nowMs);
-  return {
-    requestId: row.request_id,
-    action: row.action as ViewerWorkAction,
-    workId: row.target,
-    requestRevision: storedInteger(row.revision, "control_request.revision", 1),
-    state:
-      expiredAtMs === undefined
-        ? ((row.disposition ?? "recorded") as StoredViewerRequest["state"])
-        : "expired",
-    repoId,
-    recordedAtMs,
-    updatedAtMs: expiredAtMs ?? updatedAtMs,
-    reasonDigest,
-  };
-}
-
 /** A viewer request by ID, or undefined when none is stored under it. */
 export function storedViewerRequest(
   db: Queries,
@@ -345,7 +334,7 @@ export function storedViewerRequest(
   const row = first<StoredControl>(
     db,
     sql`SELECT request_id,target,action,revision,disposition,arguments FROM control_request
-      WHERE p='work' AND request_id=${requestId}`,
+      WHERE p='work' AND request_id=${requestId} AND actor<>'hub'`,
   );
   return row && decodeRequest(row, safeInteger(nowMs, "Hub clock"));
 }

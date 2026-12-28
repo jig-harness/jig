@@ -373,7 +373,9 @@ That is the whole of step 6. It performs, in this exact order:
    absent, those checks incomplete and the PR reading `CONFLICTING`, where
    they cannot run, prints `conflicting` and holds nothing; with a required
    check that never ran on the head, parks `missing-required-run`, or prints
-   `workflow-change` and holds nothing when this push changes the workflows).
+   `workflow-change` and holds nothing when this push changes the workflows;
+   with one whose runs there that count are all skips, parks
+   `skipped-required-run`, or prints `workflow-change` the same way).
    A required check that already failed on the head permits an unheld repair
    push (`required-check-failed`), with or without an earlier release and
    whether or not the other required checks have finished: its newest run
@@ -419,7 +421,7 @@ returned, which is the case this rule covers.
 | `0` | Pushed, stamped, head-synced, batch drained | Continue to step 7 |
 | `3` | Refused *before* pushing: dirty tree, unconcluded git operation, unreadable tree | Commit or discard the leftovers, resolve or abort the reported Git operation, then re-run |
 | `4` | Refused *before* pushing, in a repository with a CI hold (`bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr ci-hold ensure`): the required checks the hold waits for have not completed on a PR not read as conflicting with its base (an unreadable mergeability included), the head moved, an interrupted hold release is still waiting for its full CI, the timeline does not yet show a label change, or a read of the cancelled-run recovery kept failing | Read the `ci-hold:` or `cancelled CI recovery:` line, wait for what it names, then re-run |
-| `8` | Refused *before* pushing (`HITL_PARKED`): a decision is parked for a person, `missing-required-run` (a required check has no run on the head past the grace; the reason names it and its workflow) or `cancelled-ci` (the cancelled-run recovery) | Stop: the drive stops parked, and the park's decision says what the person decides |
+| `8` | Refused *before* pushing (`HITL_PARKED`): a decision is parked for a person, `missing-required-run` (a required check has no run on the head past the grace; the reason names it and its workflow), `skipped-required-run` (a required check's runs on the head that count are all skips; the park names it, its skipped run and the event) or `cancelled-ci` (the cancelled-run recovery) | Stop: the drive stops parked, and the park's decision says what the person decides |
 | `5` | The PR is no longer open | Two cases, both terminal: `guarded-push.ts` itself refused because the PR was already closed/merged (nothing was pushed), or the push succeeded and the PR closed/merged during the head-sync wait that follows it (`report.pushed` is `true`). Either way, stop — do not resolve anything against it. See [terminal-states.md](terminal-states.md) |
 | `2` | Usage error: an unknown flag, an extra argument, or no PR could be resolved | Fix the invocation and re-run; nothing ran |
 | `6` | Pushed and stamped, but at least one held item was **refused** | Each refusal is named with the refusing script's own exit code and diagnostic. Reconcile it via § 3 — re-hold if the reply still stands, resolve under whatever outcome actually applies if it does not — then re-run |
@@ -502,6 +504,14 @@ bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/
 or when the repository marks Ready only at convergence or never, it prints
 `not-due` and does nothing.
 
+Before the transition and when confirming a prior Ready record, the script
+reads GitHub's closing references (`closingIssuesReferences`). It compares them
+with the issues named by the branch, top-level closing lines and work-batch
+inventory rows. A bare issue reference in the description belongs to the pull
+request's repository. If the merge would close any extra issues, the script
+names them and refuses. Remove the unintended closing references on GitHub
+before retrying.
+
 A standalone successful transition gives back the session leases it acquired, so
 a drive can start immediately in that tree. A call inside a running drive keeps
 its driver's leases; a claim held by another caller and an unconfirmed remote
@@ -573,11 +583,19 @@ reverse it, in one line each. A provisional reply is recorded by
 bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/decision.json -- bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr drive-state record-decision [PR]
 ```
 
-If the base policy is unreadable, `record-decision` returns exit 3 with
-`POLICY_UNREADABLE`. Park a new decision under `human-decision`. Recovery of
-an already-recorded provisional decision passes `recovered: true` with its
-record URL and key; `provisional-reply.ts` supplies that only after it has
-found the standing reply.
+For a new decision, an unreadable base policy makes `record-decision` return
+exit 3 with `POLICY_UNREADABLE`. Park that decision under `human-decision`. Recovery
+(`recovered: true`) is supported only for `provisional-reply`, to finish
+recording an existing trusted provisional reply already posted on a thread of
+this pull request in this repository (`decide-provisional` must be recorded
+under the policy in force). Pass the thread's `key` and the reply's `record`
+URL; any `outcome` supplied must match the posted reply, whose verified
+outcome is recorded idempotently (reconciling any mismatched stored outcome
+while preserving reversal state). When `provisional-reply.ts` records or
+reconciles an existing trusted provisional reply, it passes `recovered: true`
+even if the reply no longer stands. It skips resolving the thread in that
+case, and the boundary sweep can record a person's later comment as a
+reversal.
 
 The level is recorded with it: the level in force when the command runs, or
 the one the object's optional `level` names. Capture the effective level at

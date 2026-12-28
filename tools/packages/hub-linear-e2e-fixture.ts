@@ -1,5 +1,6 @@
 // Scope: stand-in Linear GraphQL server (reads + claim/settlement writes +
 // mutation hooks for kill tests) for end-to-end Hub host Linear tests.
+import { linearListingFilter } from "./hub-linear-fixture.ts";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { LOCATION } from "./source-bindings/github-registry.ts";
 
@@ -72,6 +73,68 @@ export interface StandInLinearIssue {
   attachments: StandInLinearAttachment[];
   relations: StandInLinearRelation[];
   inverseRelations: StandInLinearRelation[];
+  /** Changes of the state and assignee, oldest first. */
+  history?: StandInHistoryEntry[];
+  /** The account that filed it, where it isn't the host's own. */
+  creatorId?: string;
+}
+
+/** One change of an issue's state or assignee, and who made it. */
+export interface StandInHistoryEntry {
+  readonly createdAt: string;
+  readonly actorId: string | null;
+  readonly fromStateId?: string | null;
+  readonly toStateId?: string | null;
+  readonly fromAssigneeId?: string | null;
+  readonly toAssigneeId?: string | null;
+}
+
+/** Add an update's change of the state or assignee, made as `actorId`, to the
+ * issue's history. */
+function recordUpdate(
+  before: { readonly stateId: string; readonly assigneeId: string | null },
+  after: StandInLinearIssue,
+  actorId: string,
+) {
+  const stateId = after.state.id;
+  const assigneeId = after.assignee?.id ?? null;
+  const entry: StandInHistoryEntry = {
+    createdAt: after.updatedAt,
+    actorId,
+    ...(stateId !== before.stateId && {
+      fromStateId: before.stateId,
+      toStateId: stateId,
+    }),
+    ...(assigneeId !== before.assigneeId && {
+      fromAssigneeId: before.assigneeId,
+      toAssigneeId: assigneeId,
+    }),
+  };
+  after.history = [...(after.history ?? []), entry];
+}
+
+/** A person changes the state or assignee at `at`, and the issue's history
+ * says so. */
+export function personEdit(
+  issue: StandInLinearIssue,
+  change: Partial<Pick<StandInLinearIssue, "state" | "assignee">>,
+  at: string,
+  actorId: string | null = "user-p",
+) {
+  const entry: StandInHistoryEntry = {
+    createdAt: at,
+    actorId,
+    ...(change.state && {
+      fromStateId: issue.state.id,
+      toStateId: change.state.id,
+    }),
+    ...(change.assignee !== undefined && {
+      fromAssigneeId: issue.assignee?.id ?? null,
+      toAssigneeId: change.assignee?.id ?? null,
+    }),
+  };
+  issue.history = [...(issue.history ?? []), entry];
+  Object.assign(issue, change, { updatedAt: at });
 }
 
 export type LinearMutationKind =
@@ -85,7 +148,17 @@ export const DEFAULT_STATES: readonly StandInLinearState[] = [
   { id: "st-progress", name: "In Progress", type: "started" },
   { id: "st-done", name: "Done", type: "completed" },
   { id: "st-canceled", name: "Canceled", type: "canceled" },
+  { id: "st-triage", name: "Triage", type: "triage" },
+  { id: "st-backlog", name: "Backlog", type: "backlog" },
 ];
+
+/** A description without the follow-up mark that ends it. */
+function withoutFollowupMark(description: string): string {
+  const at = description.lastIndexOf("\n\n<!-- jig:followup ");
+  return at >= 0 && description.endsWith(" -->")
+    ? description.slice(0, at)
+    : description;
+}
 
 export function makeLinearIssue(
   id: string,
@@ -204,10 +277,21 @@ export function startStandInLinearServer(
     stateUpdates: 0,
     assignUpdates: 0,
     commentCreates: 0,
+    createIssues: 0,
+    relationCreates: 0,
     claimStateUpdates: 0,
     settleStateUpdates: 0,
   };
   let onAfterMutation = options.onAfterMutation;
+  let onAfterFollowupFile:
+    | ((details: { readonly issueId: string }) => Promise<void> | void)
+    | undefined;
+  let onAfterIssueCreate:
+    | ((details: { readonly issueId: string }) => Promise<void> | void)
+    | undefined;
+  let afterRelationResponse:
+    | ((details: { readonly issueId: string }) => Response | undefined)
+    | undefined;
   let keepsHiddenText = true;
   let onBeforeRead: (() => void) | undefined;
 
@@ -251,8 +335,8 @@ export function startStandInLinearServer(
       assignee: found.assignee,
       parent: null,
       labels: {
-        nodes: found.labels.map((name) => ({ name })),
-        pageInfo: { hasNextPage: false },
+        nodes: found.labels.slice(0, 64).map((name) => ({ name })),
+        pageInfo: { hasNextPage: found.labels.length > 64 },
       },
       comments: pagedComments(found.comments, commentAfter),
       attachments: {
@@ -339,6 +423,10 @@ export function startStandInLinearServer(
         data: { issueUpdate: { success: false, issue: null } },
       });
     const states = org.teams[found.teamId] ?? [];
+    const before = {
+      stateId: found.state.id,
+      assigneeId: found.assignee?.id ?? null,
+    };
     let kind: LinearMutationKind | undefined;
     if (typeof input.stateId === "string") {
       const outcome = applyStateUpdate(found, states, input.stateId);
@@ -352,7 +440,10 @@ export function startStandInLinearServer(
       kind = "claim-assign";
     }
     const { updatedAt } = found;
-    if (kind) await onAfterMutation?.(kind, { issueId: id });
+    if (kind) {
+      recordUpdate(before, found, org.viewer.id);
+      await onAfterMutation?.(kind, { issueId: id });
+    }
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -410,11 +501,137 @@ export function startStandInLinearServer(
     });
   }
 
+  async function handleIssueCreate(
+    org: OrgConfig,
+    variables: Record<string, unknown>,
+  ): Promise<Response> {
+    const input = isRecord(variables.input) ? variables.input : variables;
+    const teamId = String(input.teamId ?? "");
+    const states = org.teams[teamId];
+    if (!states)
+      return Response.json({
+        data: { issueCreate: { success: false, issue: null } },
+      });
+    const stateId = typeof input.stateId === "string" ? input.stateId : "";
+    const state = states.find((candidate) => candidate.id === stateId);
+    if (!state)
+      return Response.json({
+        data: { issueCreate: { success: false, issue: null } },
+      });
+    let number = 1000;
+    while (
+      [...issues.values()].some((one) => one.identifier === `ENG-${number}`)
+    )
+      number += 1;
+    const id =
+      typeof input.id === "string" && input.id.length > 0
+        ? input.id
+        : `lin-${number}`;
+    if (issues.has(id))
+      return Response.json({ errors: [{ message: "The ID is taken" }] });
+    const rawDescription = String(input.description ?? "");
+    const at = nextIso();
+    const found: StandInLinearIssue = {
+      id,
+      orgId: org.orgId,
+      teamId,
+      identifier: `ENG-${number}`,
+      title: String(input.title ?? ""),
+      description: keepsHiddenText
+        ? rawDescription
+        : withoutFollowupMark(rawDescription),
+      url: `https://linear.example/issue/ENG-${number}`,
+      priority: 0,
+      trashed: false,
+      updatedAt: at,
+      completedAt: null,
+      canceledAt: null,
+      state,
+      assignee:
+        typeof input.assigneeId === "string" || input.assigneeId === null
+          ? assigneeOf(org, input.assigneeId)
+          : null,
+      labels: Array.isArray(input.labelIds) ? input.labelIds.map(String) : [],
+      comments: [],
+      attachments: [],
+      relations: [],
+      inverseRelations: [],
+    };
+    issues.set(id, found);
+    mutations.createIssues += 1;
+    await onAfterIssueCreate?.({ issueId: found.id });
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        issueCreate: {
+          success: true,
+          issue: {
+            id: found.id,
+            identifier: found.identifier,
+            url: found.url,
+            updatedAt: found.updatedAt,
+          },
+        },
+      },
+    });
+  }
+
+  async function handleRelationCreate(
+    org: OrgConfig,
+    variables: Record<string, unknown>,
+  ): Promise<Response> {
+    const input = isRecord(variables.input) ? variables.input : variables;
+    const source = issues.get(String(input.issueId ?? ""));
+    const target = issues.get(String(input.relatedIssueId ?? ""));
+    if (
+      !source ||
+      !target ||
+      source.orgId !== org.orgId ||
+      target.orgId !== org.orgId ||
+      typeof input.type !== "string"
+    )
+      return Response.json({
+        data: { issueRelationCreate: { success: false } },
+      });
+    const type = input.type;
+    source.relations.push({
+      type,
+      issueId: target.id,
+      identifier: target.identifier,
+      title: target.title,
+      url: target.url,
+      teamId: target.teamId,
+    });
+    target.inverseRelations.push({
+      type,
+      issueId: source.id,
+      identifier: source.identifier,
+      title: source.title,
+      url: source.url,
+      teamId: source.teamId,
+    });
+    source.updatedAt = nextIso();
+    mutations.relationCreates += 1;
+    await onAfterFollowupFile?.({ issueId: source.id });
+    const override = afterRelationResponse?.({ issueId: source.id });
+    if (override) return override;
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        issueRelationCreate: { success: true },
+      },
+    });
+  }
+
   async function handleMutation(
     org: OrgConfig,
     query: string,
     variables: Record<string, unknown>,
   ): Promise<Response> {
+    if (query.includes("issueCreate"))
+      return await handleIssueCreate(org, variables);
+    if (query.includes("issueRelationCreate"))
+      return await handleRelationCreate(org, variables);
     if (query.includes("issueUpdate"))
       return await handleIssueUpdate(org, variables);
     if (query.includes("commentCreate"))
@@ -429,19 +646,19 @@ export function startStandInLinearServer(
     org: OrgConfig,
     teamId: string,
     states: readonly StandInLinearState[] | undefined,
+    variables: Record<string, unknown>,
+    operation: string,
   ): Response {
     if (!states)
       return Response.json({
         data: { organization: { id: org.orgId }, team: null },
       });
-    const open = [...issues.values()].filter(
-      (i) =>
-        i.orgId === org.orgId &&
-        i.teamId === teamId &&
-        !i.trashed &&
-        i.state.type !== "completed" &&
-        i.state.type !== "canceled",
-    );
+    const matches = linearListingFilter(operation, variables);
+    if (!matches)
+      return Response.json({ errors: [{ message: "Invalid issue filter" }] });
+    const open = [...issues.values()]
+      .filter((i) => i.orgId === org.orgId && i.teamId === teamId && matches(i))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
     return Response.json({
       data: {
         organization: { id: org.orgId },
@@ -449,13 +666,8 @@ export function startStandInLinearServer(
           id: teamId,
           issues: {
             nodes: open.map((i) => ({
-              id: i.id,
-              trashed: i.trashed,
-              updatedAt: i.updatedAt,
-              labels: {
-                nodes: i.labels.map((name) => ({ name })),
-                pageInfo: { hasNextPage: false },
-              },
+              ...issueNode(i),
+              team: { id: i.teamId },
             })),
             pageInfo: { hasNextPage: false, endCursor: null },
           },
@@ -535,6 +747,106 @@ export function startStandInLinearServer(
     });
   }
 
+  function filedReply(
+    org: OrgConfig,
+    teamId: string,
+    states: readonly StandInLinearState[] | undefined,
+    variables: Record<string, unknown>,
+  ): Response {
+    if (!states)
+      return Response.json({
+        data: { organization: { id: org.orgId }, team: null },
+      });
+    const toFiledNode = (issue: StandInLinearIssue) => ({
+      id: issue.id,
+      identifier: issue.identifier,
+      title: issue.title,
+      url: issue.url,
+      description: issue.description,
+      updatedAt: issue.updatedAt,
+      creator: { id: issue.creatorId ?? org.viewer.id },
+      relations: {
+        nodes: issue.relations.map((r) => ({
+          type: r.type,
+          relatedIssue: { id: r.issueId },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+      inverseRelations: {
+        nodes: issue.inverseRelations.map((r) => ({
+          type: r.type,
+          issue: { id: r.issueId },
+        })),
+        pageInfo: { hasNextPage: false },
+      },
+    });
+    const id = typeof variables.id === "string" ? variables.id : "";
+    const idFound = id ? issues.get(id) : undefined;
+    const idMatches =
+      idFound && idFound.orgId === org.orgId && idFound.teamId === teamId
+        ? [idFound]
+        : [];
+    const mark =
+      typeof variables.mark === "string" ? variables.mark.toLowerCase() : "";
+    const markMatches = mark
+      ? [...issues.values()].filter(
+          (issue) =>
+            issue.orgId === org.orgId &&
+            issue.teamId === teamId &&
+            issue.description.toLowerCase().includes(mark),
+        )
+      : [];
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        viewer: { id: org.viewer.id },
+        team: {
+          id: teamId,
+          byId: { nodes: idMatches.map(toFiledNode) },
+          byMark: {
+            nodes: markMatches.map(toFiledNode),
+            pageInfo: { hasNextPage: false },
+          },
+        },
+      },
+    });
+  }
+
+  /** The newest changes first, one page of them. */
+  function claimHistoryReply(org: OrgConfig, teamId: string, issueId: string) {
+    const found = issues.get(issueId);
+    const entries = [...(found?.history ?? [])].reverse();
+    const nodes = entries.slice(0, 50).map((entry) => ({
+      fromStateId: null,
+      toStateId: null,
+      fromAssigneeId: null,
+      toAssigneeId: null,
+      ...entry,
+    }));
+    return Response.json({
+      data: {
+        organization: { id: org.orgId },
+        team: {
+          id: teamId,
+          issues: {
+            nodes: found
+              ? [
+                  {
+                    id: found.id,
+                    updatedAt: found.updatedAt,
+                    history: {
+                      nodes,
+                      pageInfo: { hasNextPage: entries.length > 50 },
+                    },
+                  },
+                ]
+              : [],
+          },
+        },
+      },
+    });
+  }
+
   function handleQuery(
     org: OrgConfig,
     query: string,
@@ -549,11 +861,18 @@ export function startStandInLinearServer(
         org,
         typeof variables.id === "string" ? variables.id : "",
       );
-    if (query.includes("JigLinearOpenIssues"))
-      return openIssuesReply(org, teamId, states);
+    if (query.includes("JigHostLinearFiled"))
+      return filedReply(org, teamId, states, variables);
+    const listing = /^query (JigLinear(?:Open|Marked|Changed)Issues)\(/.exec(
+      query,
+    )?.[1];
+    if (listing)
+      return openIssuesReply(org, teamId, states, variables, listing);
     if (query.includes("JigLinearIssues"))
       return allIssuesReply(org, teamId, states);
     const issueId = typeof variables.issue === "string" ? variables.issue : "";
+    if (query.includes("JigHostLinearClaimHistory"))
+      return claimHistoryReply(org, teamId, issueId);
     if (query.includes("JigHostLinearIssue")) onBeforeRead?.();
     const commentAfter =
       typeof variables.after === "string" ? variables.after : undefined;
@@ -563,6 +882,7 @@ export function startStandInLinearServer(
   let answerEarly:
     | ((query: string) => Response | undefined | Promise<undefined>)
     | undefined;
+  let dropAnswer: ((query: string) => boolean) | undefined;
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
@@ -583,8 +903,12 @@ export function startStandInLinearServer(
       const early = await answerEarly?.(query);
       if (early) return early;
       const variables = raw.variables ?? {};
-      if (query.trimStart().startsWith("mutation"))
-        return await handleMutation(org, query, variables);
+      if (query.trimStart().startsWith("mutation")) {
+        const answer = await handleMutation(org, query, variables);
+        return dropAnswer?.(query)
+          ? new Response(null, { status: 502 })
+          : answer;
+      }
       return handleQuery(org, query, variables);
     },
   });
@@ -596,7 +920,17 @@ export function startStandInLinearServer(
     answerEarly(fn: typeof answerEarly) {
       answerEarly = fn;
     },
-    /** Drop HTML comments from what is posted from now on. */
+    /** Make the write, and then answer 502 when `fn` says so. */
+    dropAnswer(fn: typeof dropAnswer) {
+      dropAnswer = fn;
+    },
+    /** From now on, `orgId`'s token acts as `viewer`, as after a rotation. */
+    actAs(orgId: string, viewer: OrgConfig["viewer"]) {
+      const org = orgs.find((entry) => entry.orgId === orgId);
+      if (org) Object.assign(org, { viewer });
+    },
+    /** From now on, drop HTML comments from posted comments and the follow-up
+     * mark from filed issues. */
     dropHiddenText() {
       keepsHiddenText = false;
     },
@@ -606,6 +940,15 @@ export function startStandInLinearServer(
     },
     setOnAfterMutation(fn: typeof onAfterMutation) {
       onAfterMutation = fn;
+    },
+    setOnAfterFollowupFile(fn: typeof onAfterFollowupFile) {
+      onAfterFollowupFile = fn;
+    },
+    setOnAfterIssueCreate(fn: typeof onAfterIssueCreate) {
+      onAfterIssueCreate = fn;
+    },
+    setAfterRelationResponse(fn: typeof afterRelationResponse) {
+      afterRelationResponse = fn;
     },
     async [Symbol.asyncDispose]() {
       await server.stop(true);

@@ -2,6 +2,8 @@ import {
   fail,
   isDigits,
   isGitSha,
+  printCliErr,
+  printCliOut,
   readStdinAll,
 } from "../../../../../../../plugin/shared/drive/cli.ts";
 import {
@@ -11,6 +13,7 @@ import {
 import { summaryAnswerProblem } from "../summary-answer.ts";
 import { isActorId, resolveActor } from "./actor.ts";
 import type { Args } from "./args.ts";
+import { applyUnheldCiRepair } from "./ci-actions.ts";
 import {
   breakStaleClaimLocked,
   claimExists,
@@ -39,20 +42,36 @@ export async function stampHeldCommand(
     );
   }
   const me = await resolveActor();
-  await store.update((s) => ({
-    ...withProgress(s, "push-landed", Temporal.Now.instant()),
-    held: s.held.map((h) => {
-      if (h.actor !== me) return h;
-      if (
-        h.kind === "finding" &&
-        h.verifiedSha !== undefined &&
-        claimExists(claimRefFor(store.stateDir, pr, h.key))
-      ) {
-        return h;
-      }
-      return { ...h, verifiedSha: a.sha };
-    }),
-  }));
+  let ciRepairRecorded: boolean | undefined;
+  await store.update((s) => {
+    const repair = a.unheldCiRepair
+      ? applyUnheldCiRepair(s.ciActions, s.rounds, a.sha)
+      : undefined;
+    ciRepairRecorded = repair?.recorded;
+    return {
+      ...withProgress(s, "push-landed", Temporal.Now.instant()),
+      ...(repair === undefined ? {} : { ciActions: repair.ciActions }),
+      held: s.held.map((h) => {
+        if (h.actor !== me) return h;
+        if (
+          h.kind === "finding" &&
+          h.verifiedSha !== undefined &&
+          claimExists(claimRefFor(store.stateDir, pr, h.key))
+        ) {
+          return h;
+        }
+        return { ...h, verifiedSha: a.sha };
+      }),
+    };
+  });
+  if (ciRepairRecorded !== undefined) {
+    if (!ciRepairRecorded) {
+      printCliErr(
+        `stamp-held: could not retain the unheld CI repair entry for ${a.sha}: all ciActions slots are held by diagnosis receipts`,
+      );
+    }
+    printCliOut(`ciRepairRecorded=${ciRepairRecorded}`);
+  }
   return 0;
 }
 

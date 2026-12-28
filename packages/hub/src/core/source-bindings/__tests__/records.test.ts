@@ -18,7 +18,7 @@ import {
 import {
   REPO,
   recordText,
-  seededStore,
+  seededTrackerStore,
   service,
   START_MS,
   TRACKER,
@@ -102,7 +102,7 @@ describe("mode records", () => {
     ).toContain("without a higher generation");
 
     // Activating a repository subject with trackerBinding is refused; tracker subject succeeds and reads back.
-    const store = await seededStore();
+    const store = await seededTrackerStore();
     const svc = service(store);
     const repoRejected = await svc.activate(REPO, {
       instanceId: "hub-a",

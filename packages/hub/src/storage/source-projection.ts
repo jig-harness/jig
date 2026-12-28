@@ -2,6 +2,7 @@
 // family keeps the revision that decided it; a trusted value yields only to a
 // newer trusted one, and a connector fills what no trusted read has settled.
 import type { ForgeObservation } from "@jig/protocol/contract";
+import { compactApprovalReceipt } from "./approval-receipt.ts";
 import { sql } from "drizzle-orm/sql";
 import type { Queries } from "./connection.ts";
 import { reconcileDisputes } from "./connector-disputes.ts";
@@ -20,7 +21,7 @@ import {
   type ItemFacet,
   presenceOf,
   REPOSITORY_FAMILY,
-  trackerFacts,
+  trackerFactFamilies,
 } from "./source-facts.ts";
 import { keepRepository } from "./measurement/boundary.ts";
 import { itemMoved } from "./measurement/item-moved.ts";
@@ -107,7 +108,11 @@ function keepsOmitted(row: ItemRow, facts: FactFamily, next: Decided): boolean {
   );
 }
 
-function mergeFamily(row: ItemRow, facts: FactFamily, next: Decided): boolean {
+export function mergeFamily(
+  row: ItemRow,
+  facts: FactFamily,
+  next: Decided,
+): boolean {
   if (!supersedes(next, row.families[facts.family])) return false;
   const keep = keepsOmitted(row, facts, next);
   for (const { field, column, value } of facts.fields) {
@@ -142,7 +147,7 @@ function doubtOmitted(
       row.families[name] = { ...family, coverage: "unknown" };
 }
 
-function forgetFamily(
+export function forgetFamily(
   row: ItemRow,
   family: string,
   columns: readonly FactColumn[],
@@ -152,7 +157,7 @@ function forgetFamily(
   delete row.presence[family];
 }
 
-function replaceFacet(
+export function replaceFacet(
   tx: Queries,
   { partition, item }: SourceItemRef,
   name: ItemFacet,
@@ -324,7 +329,12 @@ function approvalChanged(
       WHERE p=${partition} AND family='approval' AND entity=${`trusted:${target}`}
       ORDER BY revision DESC LIMIT 2`,
   );
-  return latest?.body !== prior?.body;
+  return (
+    !!latest &&
+    (!prior ||
+      compactApprovalReceipt(latest.body) !==
+        compactApprovalReceipt(prior.body))
+  );
 }
 
 /** Fold the families one observation reported, and return those it decided. */
@@ -348,7 +358,7 @@ function mergeObservation(
   };
   if (input.kind === "tracker") {
     if (binding) bindRepository(row, next, binding);
-    const stated = trackerFacts(input.observation, source);
+    const stated = trackerFactFamilies(input.observation, source);
     doubtOmitted(row, stated, source);
     return stated.filter((facts) => mergeFamily(row, facts, next));
   }
@@ -490,19 +500,27 @@ export function projectDisputedHistory(
   writeRow(tx, row, decidingRevision(tx, partition));
 }
 
-/** A signed change ends what was judged from it until the reread: a pull's own
- * approval and readiness, or the readiness of every pull a commit heads. */
+/** A signed change retires the judgment. For a commit, return the open pulls
+ * with readiness evidence so the delivery also moves each one's read fence.
+ * The others are not polled, and one without a read yet is already due. */
 export function retireJudgments(
   tx: Queries,
   partition: string,
   target: string,
-) {
+): readonly string[] {
   const headSha = commitOf(target);
-  if (headSha)
+  if (headSha) {
     tx.run(sql`UPDATE source_item SET readiness_expires=NULL
       WHERE p=${partition} AND head_sha=${headSha} AND readiness_expires IS NOT NULL`);
-  else
-    tx.run(sql`UPDATE source_item SET readiness_expires=NULL,approval_expires=NULL
-      WHERE p=${partition} AND item=${target}
-        AND (readiness_expires IS NOT NULL OR approval_expires IS NOT NULL)`);
+    return tx
+      .all<{ item: string }>(sql`SELECT item FROM source_item
+      WHERE p=${partition} AND head_sha=${headSha} AND source_state='open'
+      AND EXISTS (SELECT 1 FROM event_record AS r
+        WHERE r.p=${partition} AND r.entity=source_item.item AND r.family='pull-readiness')`)
+      .map(({ item }) => item);
+  }
+  tx.run(sql`UPDATE source_item SET readiness_expires=NULL,approval_expires=NULL
+    WHERE p=${partition} AND item=${target}
+      AND (readiness_expires IS NOT NULL OR approval_expires IS NOT NULL)`);
+  return [];
 }

@@ -1,12 +1,24 @@
 // Scope: idempotent Linear pickup claim (state move and/or assignee) through
-// the host's shared effect ledger, taking a claim back that ends before an agent
-// starts, plus recovery observation without a prepared publication record.
+// the host's shared effect ledger, taking a claim back when an attempt ends
+// before an agent starts or is refused after it, plus recovery observation
+// without a prepared publication record.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import type { EffectTry, Step } from "../effects/journal.ts";
-import { type EffectLedger, linearRateRefusal } from "../effects/ledger.ts";
+import {
+  type EffectLedger,
+  type HandedOver,
+  rateRefusal,
+  TRACKER_WRITE_RECEIPT,
+} from "../effects/ledger.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
+import {
+  type ClaimIntent,
+  claimVerdict,
+} from "../publisher/linear-claim-history.ts";
 import {
   type ClaimedFields,
   claimRefusal,
+  type LinearClaimWrite,
   linearClient,
   linearRoute,
   parseLinearWorkId,
@@ -18,9 +30,14 @@ import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
 import { IssueIneligible } from "./issue.ts";
 import { pause, untilRead } from "./lease.ts";
-import type { Written } from "../publisher/tracker.ts";
 import { isPausedBy } from "./pause.ts";
 import { ProgramFailed } from "./process.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  RequestLimited,
+  SpendCapped,
+} from "./request-limit.ts";
 import type { Offer } from "./slot.ts";
 
 const RETRY_MS = 2_000;
@@ -48,6 +65,31 @@ type ClaimEffect = {
     { action: "state-transition" | "assign" }
   >;
 };
+
+/** The trackers whose issues this build can work on. */
+const SUPPORTED = new Set(["github", "linear"]);
+
+/** Why this build can't work on an issue of this source. */
+export function unsupportedSource(workId: string): string | undefined {
+  const kind = issueSourceKind(workId);
+  return kind === undefined || SUPPORTED.has(kind)
+    ? undefined
+    : `Unsupported source: this host has no tracker of kind ${kind}`;
+}
+
+/** The kind of the issue's tracker. An issue of a source this build has no
+ * tracker for never reaches another tracker's path. */
+export function trackerKind(workId: string): "github" | "linear" | undefined {
+  const unsupported = unsupportedSource(workId);
+  if (unsupported) throw new ProgramFailed(unsupported);
+  return issueSourceKind(workId) as "github" | "linear" | undefined;
+}
+
+/** The Linear issue that this work is, unless it is GitHub's. */
+export const linearWorkOf = (workId: string | undefined) =>
+  workId !== undefined && trackerKind(workId) === "linear"
+    ? parseLinearWorkId(workId)
+    : undefined;
 
 /** Observe a pickup claim `tracker.write` directly on Linear (before any
  * publication exists on disk), so a crash right after the write settles cleanly. */
@@ -112,7 +154,10 @@ export async function observeLinearClaim(
 }
 
 /** Make a claim write and say how it ended. */
-async function handedOver(write: () => Promise<Written>, now: () => number) {
+async function handedOver(
+  write: () => Promise<LinearClaimWrite>,
+  now: () => number,
+): Promise<HandedOver> {
   // Thrown only before the write is sent: the issue may not be claimed.
   const result = await write().catch((error: unknown) => {
     if (!(error instanceof ProgramFailed)) throw error;
@@ -125,6 +170,7 @@ async function handedOver(write: () => Promise<Written>, now: () => number) {
         trackerRevision: result.revision,
         observedAtMs: now(),
       },
+      ...(!result.alreadySet && { code: TRACKER_WRITE_RECEIPT }),
     };
   const { refused } = result;
   return {
@@ -159,7 +205,7 @@ async function performClaimWrite(
   grant: Grant,
   effect: ClaimEffect,
   token: ReturnType<typeof tokenUse.of>,
-  handOver: () => Promise<Written>,
+  handOver: () => Promise<LinearClaimWrite>,
   now: () => number,
   signal: AbortSignal,
 ): Promise<void> {
@@ -200,7 +246,7 @@ async function performClaimWrite(
         ),
       signal,
     );
-    if (outcome.state === "refused" && linearRateRefusal(outcome.proof))
+    if (outcome.state === "refused" && rateRefusal(outcome.proof))
       throw new LinearRateLimited(retryAfterMs);
     // It has waited for the read already, and does not start to wait anew.
     if (outcome.state === "not-started" && outcome.code === "hub-busy")
@@ -214,10 +260,12 @@ async function performClaimWrite(
 
 export class LinearClaimDeferred extends ProgramFailed {}
 
-/** How a pickup ends that costs no attempt, because its source kept it from
+/** How an attempt ends that costs no attempt, because its source kept it from
  * starting an agent. */
 export function freeEnd(error: ProgramFailed) {
-  if (error instanceof LinearClaimDeferred) return "tracker-rate-limited";
+  if (error instanceof LinearClaimDeferred || error instanceof RequestLimited)
+    return "tracker-rate-limited";
+  if (error instanceof SpendCapped) return "runner-budget-exhausted";
   return error instanceof IssueIneligible ? "source-ineligible" : undefined;
 }
 
@@ -228,50 +276,205 @@ export interface ClaimRecord {
   claimed?: Partial<ClaimedFields>;
   /** The state it moved the issue to. */
   state?: string;
-  /** The issue's update time after the claim's last write. */
+  /** Revisions from mutation responses, saved before the ledger reports them. */
+  receipts?: Partial<Record<keyof ClaimedFields, number>>;
+  /** The issue changed after the state write, before the assignment. */
+  stateChangedSinceReceipt?: true;
+  /** What each write asked for, saved before it was sent. */
+  intents?: Partial<Record<keyof ClaimedFields, ClaimIntent>>;
+  /** The last revision in older slots, which did not distinguish reads. */
   revision?: number;
 }
 
-/** What the claim is known to have written. The journal keeps it too, also of
- * a write whose answer a killed host never saved: recovery observes such a
- * write on Linear and records the issue's update time then, which may be that
- * of a person's change. So a field that no write set is not the claim's. */
+/** Read the claim's field and revision from each applied tracker effect. */
+function* claimRevisions(tries: readonly EffectTry[]) {
+  for (const { request, proof, code } of tries) {
+    if (
+      request.effectKind !== "tracker.write" ||
+      proof?.kind !== "tracker-write-applied"
+    )
+      continue;
+    const revision = proof.trackerRevision;
+    const receipt = code === TRACKER_WRITE_RECEIPT;
+    if (request.target.action === "state-transition")
+      yield { field: "stateId" as const, revision, receipt };
+    if (request.target.action === "assign")
+      yield { field: "assigneeId" as const, revision, receipt };
+  }
+}
+
+/** Use mutation receipts to decide which fields the claim may take back.
+ * A matching read is enough to settle the effect ledger. */
 export function writtenClaim(
   record: ClaimRecord,
   tries: readonly EffectTry[],
-): ClaimRecord {
-  const written = tries.flatMap(({ request, proof }) =>
-    request.effectKind === "tracker.write" &&
-    proof?.kind === "tracker-write-applied"
-      ? [{ action: request.target.action, revision: proof.trackerRevision }]
-      : [],
-  );
-  if (written.length === 0) return record;
+  historyDecides = false,
+): (ClaimRecord & { revision: number }) | "unconfirmed" | undefined {
+  const receipts = { ...record.receipts };
+  let observed = record.revision !== undefined;
+  for (const { field, revision, receipt } of claimRevisions(tries)) {
+    observed ||= record.claimed?.[field] !== record.before?.[field];
+    if (receipt) receipts[field] = Math.max(receipts[field] ?? 0, revision);
+  }
+  // Without the issue's history, any change between the writes may have been a
+  // person's to the state; with it, the history says whose it was.
+  if (record.stateChangedSinceReceipt && !historyDecides)
+    delete receipts.stateId;
+  const { stateId: stateRevision, assigneeId: assigneeRevision } = receipts;
+  if (stateRevision === undefined && assigneeRevision === undefined)
+    return observed ? "unconfirmed" : undefined;
   const { stateId, assigneeId } = record.claimed ?? {};
-  const has = (action: string) =>
-    written.some((made) => made.action === action);
   return {
     ...record,
     claimed: {
-      ...(stateId && has("state-transition") ? { stateId } : {}),
-      ...(assigneeId && has("assign") ? { assigneeId } : {}),
+      ...(stateRevision !== undefined && stateId !== undefined && { stateId }),
+      ...(assigneeRevision !== undefined &&
+        assigneeId !== undefined && { assigneeId }),
     },
-    revision: Math.max(
-      record.revision ?? 0,
-      ...written.map(({ revision }) => revision),
-    ),
+    revision: Math.max(stateRevision ?? 0, assigneeRevision ?? 0),
   };
 }
 
-/** How a launch ends that started no worker. */
-const NO_WORKER = new Set<Step>(["refused", "absent", "not-started"]);
+/** The fields that the journal shows written with no mutation answer to prove
+ * that the claim wrote them. */
+function unansweredFields(
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+): (keyof ClaimedFields)[] {
+  const answered = new Set(Object.keys(record.receipts ?? {}));
+  const open = new Set<keyof ClaimedFields>();
+  for (const { field, receipt } of claimRevisions(tries)) {
+    if (receipt) answered.add(field);
+    else if (record.claimed?.[field] !== record.before?.[field])
+      open.add(field);
+  }
+  return [...open].filter((field) => !answered.has(field));
+}
 
-/** Whether a worker of the attempt may have started, so that its claim stays:
- * a launch that a killed host left is settled by the ledger's recovery. */
-export const workerMayHaveStarted = (tries: readonly EffectTry[]) =>
+const NO_RECEIPT = "The Linear claim has no mutation receipt";
+
+/** Read the issue's history for the claim's verdicts. */
+async function claimHistory(settings: PublisherSettings, workId: string) {
+  const work = parseLinearWorkId(workId);
+  const org = work && settings.linear?.[work.organizationId];
+  if (!work || !org)
+    throw new ProgramFailed("The Linear organization is not configured");
+  const client = linearClient(
+    work.organizationId,
+    org.endpoint,
+    tokenUse.of(org.tokenFile),
+  );
+  return await client.claimHistory(work.teamId, work.itemId);
+}
+
+/** The fields a claim wrote, and those that mutation answers settle alone. */
+function writtenFields(record: ClaimRecord, tries: readonly EffectTry[]) {
+  const unanswered = unansweredFields(record, tries);
+  const answered = (historyDecides: boolean) => {
+    const written = writtenClaim(record, tries, historyDecides);
+    return typeof written === "object" ? written : undefined;
+  };
+  // The history decides only for writes that acted as one Linear user.
+  const users = new Set(
+    Object.values(record.intents ?? {}).map((intent) => intent?.viewerId),
+  );
+  const oneUser = users.size === 1;
+  const confirmed = answered(oneUser);
+  const fields = [
+    ...new Set([
+      ...(Object.keys(confirmed?.claimed ?? {}) as (keyof ClaimedFields)[]),
+      ...unanswered,
+    ]),
+  ];
+  const open = unanswered.length > 0;
+  return {
+    fields,
+    unanswered,
+    oneUser,
+    settled: open ? undefined : answered(false),
+    traced: open ? undefined : confirmed,
+  };
+}
+
+/** The claim narrowed to `mine`, at `revision`. */
+function narrowed(
+  record: ClaimRecord,
+  mine: readonly (keyof ClaimedFields)[],
+  revision: number,
+) {
+  const { stateId, assigneeId } = record.claimed ?? {};
+  return {
+    ...record,
+    claimed: {
+      ...(mine.includes("stateId") && stateId !== undefined && { stateId }),
+      ...(mine.includes("assigneeId") &&
+        assigneeId !== undefined && { assigneeId }),
+    },
+    revision,
+  };
+}
+
+/** What recovery may take back of a claim that wrote something, or why it
+ * stays. Mutation answers prove a field written; the issue's history proves one
+ * without an answer, and keeps any field that somebody else changed since. */
+export async function claimToUndo(
+  settings: PublisherSettings,
+  { workId }: Pick<Grant, "workId">,
+  record: ClaimRecord,
+  tries: readonly EffectTry[],
+  afterShutdown = false,
+): Promise<(ClaimRecord & { revision: number }) | { readonly reason: string }> {
+  const { fields, unanswered, oneUser, settled, traced } = writtenFields(
+    record,
+    tries,
+  );
+  if (!record.intents || fields.length === 0)
+    return settled ?? { reason: NO_RECEIPT };
+  const history = await claimHistory(settings, workId).catch(
+    (error: unknown) => ({
+      reason: error instanceof Error ? error.message : String(error),
+    }),
+  );
+  if ("reason" in history) return settled ?? history;
+  const verdicts = claimVerdict(history, record.intents, fields, unanswered);
+  if (fields.some((field) => verdicts[field] === "unknown"))
+    return { reason: "The issue's history does not show who made the change" };
+  const mine = fields.filter((field) => verdicts[field] === "mine");
+  if (mine.length === 0)
+    return { reason: "Somebody else changed the issue since the claim" };
+  // Past a launch, other fields may have changed since the claim. Use that
+  // revision only when the history covers it and one identity wrote the claim.
+  const coversLatest =
+    afterShutdown &&
+    oneUser &&
+    history.entries.some(
+      ({ createdAtMs }) => createdAtMs === history.updatedAtMs,
+    );
+  const whole = traced && mine.length === fields.length && !coversLatest;
+  return narrowed(record, mine, whole ? traced.revision : history.updatedAtMs);
+}
+
+/** Journal steps that prove a launch has handed over no live worker. */
+const NO_WORKER = new Set<Step>([
+  "reserving",
+  "reserved",
+  "refused",
+  "absent",
+  "not-started",
+]);
+
+/** A refusal gives back its own claim. A shutdown can give back the claim
+ * after launch only when the ledger proves the worker exited. */
+export const launchBlocksClaimUndo = (
+  tries: readonly EffectTry[],
+  afterLaunch: ClaimUndoLease["afterLaunch"],
+) =>
+  afterLaunch !== "refusal" &&
   tries.some(
-    ({ request, step }) =>
-      request.effectKind === "launch" && !NO_WORKER.has(step),
+    ({ request, step, proof }) =>
+      request.effectKind === "launch" &&
+      !NO_WORKER.has(step) &&
+      !(afterLaunch === "shutdown" && proof?.kind === "launch-exited"),
   );
 
 /** Claim the issue, or say why no agent may start on it. */
@@ -292,6 +495,36 @@ export async function claimLinearIssue(options: ClaimOptions): Promise<void> {
  * other end another attempt may already work on the issue. */
 const STILL_HELD = new Set<unknown>(["work-stopped", "host-shutdown"]);
 
+/** Whether an attempt still has its lease. Asked right before a write. */
+export type Holds = () => boolean | Promise<boolean>;
+
+/** Lease checks before rollback. After the last issue read, only a local
+ * check can guard the write without leaving another wait for a human edit. */
+export interface ClaimUndoLease {
+  readonly holds?: Holds;
+  readonly live: () => boolean;
+  readonly afterLaunch?: "refusal" | "shutdown" | undefined;
+}
+
+/** Whether an attempt may still write to its issue after `ended`, and not
+ * wait for an answer. */
+const mayWriteNow = (ended: AbortSignal) =>
+  !ended.aborted || STILL_HELD.has(ended.reason);
+
+/** Whether an attempt may still write to its issue after its last read of the
+ * issue. `live` answers from the last lease check and the clock, without
+ * waiting, so the check does not open a window for a person's change. */
+const mayStillWrite = (ended: AbortSignal, live: () => boolean = () => true) =>
+  mayWriteNow(ended) && live();
+
+/** Whether an attempt may still write to its issue. `holds` can wait, and
+ * `ended` is read after it, because it may come while the lease is asked
+ * about. */
+const mayWrite =
+  (ended: AbortSignal, holds: Holds = () => true) =>
+  async () =>
+    (await holds()) && mayWriteNow(ended);
+
 /** Take back what a claim wrote, unless somebody has changed the issue since.
  * The attempt still holds the issue, and its ledger admits one write of each
  * kind, so this one asks for no admission. It repeats nothing: whatever stops
@@ -301,7 +534,8 @@ export async function undoLinearClaim(
   { workId }: Pick<Grant, "workId">,
   { before, claimed = {}, state, revision }: ClaimRecord,
   ended: AbortSignal,
-  _why?: unknown,
+  holds?: Holds,
+  live?: () => boolean,
 ): Promise<{ readonly state: string; readonly reason: string } | undefined> {
   const work = parseLinearWorkId(workId);
   const org = work && settings.linear?.[work.organizationId];
@@ -323,7 +557,8 @@ export async function undoLinearClaim(
       before,
       claimed,
       revision,
-      () => !ended.aborted || STILL_HELD.has(ended.reason),
+      mayWrite(ended, holds),
+      () => mayStillWrite(ended, live),
     );
     return shown === "undone"
       ? undefined
@@ -344,9 +579,19 @@ async function waited(ms: number, signal: AbortSignal, pauseFile?: string) {
   return mayGoOn();
 }
 
+/** How long a refusal that passes by itself asks to wait, or undefined for
+ * one that does not pass: Linear's or GitHub's request limit, and a GitHub read
+ * that got no answer or a fault of GitHub's own. */
+function passingWait(error: unknown): { readonly waitMs: number } | undefined {
+  if (error instanceof LinearRateLimited)
+    return { waitMs: error.retryAfterMs ?? 0 };
+  if (error instanceof GitHubLimited) return { waitMs: error.waitMs ?? 0 };
+  return error instanceof GitHubUnanswered ? { waitMs: 0 } : undefined;
+}
+
 /** A throttled pickup spends at most its original lease window waiting. Each
  * try reads the issue again before it writes, so it needs several requests, and
- * Linear may name the wait for one. The pauses grow until enough are free. */
+ * the source may name the wait for one. The pauses grow until enough are free. */
 export async function retryLinearClaim<T>(
   options: Pick<ClaimOptions, "grant" | "now" | "signal" | "pauseFile">,
   ask: (retried: boolean) => Promise<T>,
@@ -356,13 +601,14 @@ export async function retryLinearClaim<T>(
     try {
       return await ask(backoff > 0);
     } catch (error) {
-      if (!(error instanceof LinearRateLimited)) throw error;
+      const passing = passingWait(error);
+      if (!passing) throw error;
       backoff ||= FIRST_BACKOFF_MS;
       const left = Math.max(0, grant.endsAtMs - now());
-      const wait = Math.max(backoff, error.retryAfterMs ?? 0);
+      const wait = Math.max(backoff, passing.waitMs);
       const mayGoOn = await waited(Math.min(wait, left), signal, pauseFile);
       if (!mayGoOn || wait >= left || now() >= grant.endsAtMs)
-        throw new LinearClaimDeferred(error.message);
+        throw new LinearClaimDeferred((error as Error).message);
     }
   }
 }
@@ -381,13 +627,38 @@ interface ClaimOptions {
   readonly save?: () => void;
 }
 
+/** Save what a write asks for before it is sent, unless the issue `shown`
+ * right before it has the value already. */
+const intend =
+  (
+    record: ClaimRecord,
+    save: () => void,
+    field: keyof ClaimedFields,
+    toId: string,
+  ) =>
+  (shown: ClaimedFields & { viewerId: string | null; updatedAtMs: number }) => {
+    if (shown[field] === toId || !shown.viewerId) return;
+    const { viewerId, updatedAtMs: sinceMs, stateId, assigneeId } = shown;
+    const seen = { stateId, assigneeId };
+    record.intents = {
+      ...record.intents,
+      [field]: { toId, viewerId, sinceMs, seen },
+    };
+    save();
+  };
+
 async function tryClaim(options: ClaimOptions): Promise<void> {
   const { settings, offer, grant, ledger, now, signal } = options;
   const { record = {}, save = () => undefined } = options;
-  const recorded = async (write: Promise<Written>) => {
+  const recorded = async (
+    field: keyof ClaimedFields,
+    write: Promise<LinearClaimWrite>,
+  ) => {
     const written = await write;
-    if ("revision" in written) record.revision = written.revision;
-    save();
+    if ("revision" in written && !written.alreadySet) {
+      record.receipts = { ...record.receipts, [field]: written.revision };
+      save();
+    }
     return written;
   };
   if (signal.aborted)
@@ -421,8 +692,9 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         isMoved,
       });
       // The last read before the first write shows what there is to give back.
+      // A write is handed over once its intent is saved.
       const { stateId, assigneeId } = shown;
-      if (!reason && record.revision === undefined) {
+      if (!reason && !record.receipts && !record.intents) {
         record.before = { stateId, assigneeId };
         save();
       }
@@ -455,11 +727,17 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         token,
         () =>
           recorded(
+            "stateId",
             client.applyState(
               work.teamId,
               work.itemId,
               resolved.name,
-              refusal,
+              (shown) => {
+                const refused = refusal(shown);
+                if (!refused)
+                  intend(record, save, "stateId", resolved.id)(shown);
+                return refused;
+              },
               signal,
             ),
           ),
@@ -485,11 +763,25 @@ async function tryClaim(options: ClaimOptions): Promise<void> {
         token,
         () =>
           recorded(
+            "assigneeId",
             client.applyAssign(
               work.teamId,
               work.itemId,
-              assignee.id,
-              (shown) => refusal(shown, true),
+              assignee,
+              (shown) => {
+                const stateRevision = record.receipts?.stateId;
+                if (
+                  stateRevision !== undefined &&
+                  shown.updatedAtMs !== stateRevision
+                ) {
+                  record.stateChangedSinceReceipt = true;
+                  save();
+                }
+                const refused = refusal(shown, true);
+                if (!refused)
+                  intend(record, save, "assigneeId", assignee.id)(shown);
+                return refused;
+              },
               signal,
             ),
           ),

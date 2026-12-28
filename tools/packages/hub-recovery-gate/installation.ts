@@ -120,20 +120,13 @@ async function open(program: Program, kind: StoreKind) {
       databasePath: string,
       walk: (hostUrl: string) => Promise<void>,
     ) {
-      const own = { ...config.listeners };
       const free = { hostname: "127.0.0.1", port: 0 };
       const other = { webhooks: free, host: free, feed: free, auth: free };
-      await serve(
-        async ({ host }) => {
-          Object.assign(config.listeners, own);
-          await walk(host);
-        },
-        {
-          ...start,
-          overrides: { ...log, databasePath, listeners: other },
-          crash: true,
-        },
-      );
+      await serve(({ host }) => walk(host), {
+        ...start,
+        overrides: { ...log, databasePath, listeners: other },
+        crash: true,
+      });
     },
     /** Run one command of the Hub to its end. */
     command: (

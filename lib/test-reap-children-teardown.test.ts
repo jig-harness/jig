@@ -1,12 +1,24 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expectSpawnExit } from "./test-helpers/expect-spawn-exit.ts";
+import { skipsOnWindows } from "./test-helpers/windows-skip.ts";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const PRELOAD = join(ROOT, "lib/test-reap-children-bun-preload.ts");
+const TARGETED_SUITES = [
+  "plugin/shared/__tests__",
+  "tools/drive-pr/__tests__",
+] as const;
 
 interface ReapStats {
   hasSpawned: boolean;
@@ -15,23 +27,41 @@ interface ReapStats {
   liveAsyncChildren: number;
   captureCalls: number;
   reapCalls: number;
+  reapSucceeded: boolean | null;
 }
 
-function runProbe(name: string, body: (dir: string) => string): ReapStats {
+interface ProbeResult {
+  stats: ReapStats;
+  stderr: string;
+}
+
+function runProbe(
+  name: string,
+  body: (dir: string) => string,
+  cwd = ROOT,
+  envOverrides: Record<string, string> = {},
+): ProbeResult {
   const dir = mkdtempSync(join(tmpdir(), `jig-test-reap-${name}-`));
   const statsFile = join(dir, "stats.json");
   const probe = join(dir, "probe.test.ts");
   writeFileSync(probe, body(dir));
   try {
     const run = Bun.spawnSync([process.execPath, "test", probe], {
-      cwd: ROOT,
-      env: { ...process.env, JIG_TEST_REAP_STATS: statsFile },
+      cwd,
+      env: { ...process.env, ...envOverrides, JIG_TEST_REAP_STATS: statsFile },
       stdout: "pipe",
       stderr: "pipe",
       timeout: 30_000,
     });
     expectSpawnExit(run, 0, name);
-    return JSON.parse(readFileSync(statsFile, "utf8")) as ReapStats;
+    if (!existsSync(statsFile))
+      throw new Error(
+        `test-reap preload did not write telemetry for ${name} in ${cwd}`,
+      );
+    return {
+      stats: JSON.parse(readFileSync(statsFile, "utf8")) as ReapStats,
+      stderr: run.stderr.toString(),
+    };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -92,7 +122,11 @@ test("teardown read still runs when a preload ahead of the observer starts a chi
   );
   // The child started before the observer ran: no launch was observed, but
   // the startup coverage is unknown, so the teardown read runs.
-  expect(stats).toMatchObject({ hasSpawned: false, reapCalls: 1 });
+  expect(stats).toMatchObject({
+    hasSpawned: false,
+    reapCalls: 1,
+    reapSucceeded: true,
+  });
 });
 
 test("teardown read still runs when an explicit config loads a preload ahead of the observer", () => {
@@ -113,7 +147,11 @@ test("teardown read still runs when an explicit config loads a preload ahead of 
   );
   // The working directory's config lists the observer first, but the run
   // loaded another: what ran first is read from the run, not from that file.
-  expect(stats).toMatchObject({ hasSpawned: false, reapCalls: 1 });
+  expect(stats).toMatchObject({
+    hasSpawned: false,
+    reapCalls: 1,
+    reapSucceeded: true,
+  });
 });
 
 test("a wrapper that cannot be installed keeps observation incomplete and the teardown read", () => {
@@ -127,11 +165,15 @@ test("a wrapper that cannot be installed keeps observation incomplete and the te
       );
     },
   );
-  expect(stats).toMatchObject({ hasSpawned: false, reapCalls: 1 });
+  expect(stats).toMatchObject({
+    hasSpawned: false,
+    reapCalls: 1,
+    reapSucceeded: true,
+  });
 });
 
 test("teardown read is skipped when a file runs no spawn, shell or worker", () => {
-  const stats = runProbe(
+  const { stats } = runProbe(
     "idle",
     () => `import { expect, test } from "bun:test";
 test("pure js", () => {
@@ -145,11 +187,12 @@ test("pure js", () => {
     workerStarted: false,
     captureCalls: 0,
     reapCalls: 0,
+    reapSucceeded: null,
   });
 });
 
 test("teardown read runs after a spawn", () => {
-  const stats = runProbe(
+  const { stats, stderr } = runProbe(
     "spawn",
     () => `import { test } from "bun:test";
 test("spawns a child", () => {
@@ -157,14 +200,18 @@ test("spawns a child", () => {
 });
 `,
   );
+  expect(stderr).not.toContain(
+    "test-reap: the process table could not be read",
+  );
   expect(stats).toMatchObject({
     hasSpawned: true,
     reapCalls: 1,
+    reapSucceeded: true,
   });
 });
 
 test("teardown read runs after a shell command", () => {
-  const stats = runProbe(
+  const { stats } = runProbe(
     "shell",
     () => `import { test } from "bun:test";
 test("uses Bun.$", async () => {
@@ -176,11 +223,12 @@ test("uses Bun.$", async () => {
     hasSpawned: true,
     shellApplied: true,
     reapCalls: 1,
+    reapSucceeded: true,
   });
 });
 
 test("teardown read runs after a node:worker_threads worker even once it has exited", () => {
-  const stats = runProbe("node-worker", (dir) => {
+  const { stats } = runProbe("node-worker", (dir) => {
     const workerFile = join(dir, "worker.js");
     writeFileSync(workerFile, "process.exit(0);\n");
     return `import { test } from "bun:test";
@@ -198,11 +246,12 @@ test("starts a node worker", async () => {
     hasSpawned: true,
     workerStarted: true,
     reapCalls: 1,
+    reapSucceeded: true,
   });
 });
 
 test("teardown read runs after a global Worker even once it has exited", () => {
-  const stats = runProbe("web-worker", (dir) => {
+  const { stats } = runProbe("web-worker", (dir) => {
     const workerFile = join(dir, "worker.js");
     writeFileSync(workerFile, "self.postMessage('done');\n");
     return `import { test } from "bun:test";
@@ -221,5 +270,82 @@ test("starts a web worker", async () => {
     hasSpawned: true,
     workerStarted: true,
     reapCalls: 1,
+    reapSucceeded: true,
   });
 });
+
+test.skipIf(
+  skipsOnWindows(
+    "process-lifecycle",
+    "replaces ps on PATH to simulate an unreadable process table",
+  ),
+)("teardown telemetry records a failed process-table read", () => {
+  const binDir = mkdtempSync(join(tmpdir(), "jig-test-reap-fail-ps-"));
+  const fakePs = join(binDir, "ps");
+  writeFileSync(fakePs, "#!/bin/sh\nexit 1\n");
+  chmodSync(fakePs, 0o755);
+  try {
+    const { stats, stderr } = runProbe(
+      "failed-ps",
+      () => `import { test } from "bun:test";
+test("spawns a child", () => {
+  Bun.spawnSync([process.execPath, "-e", ""]);
+});
+`,
+      ROOT,
+      { PATH: `${binDir}${delimiter}${process.env.PATH ?? ""}` },
+    );
+    expect(stderr).toContain(
+      "test-reap: the process table could not be read; processes a test left running were not reaped",
+    );
+    expect(stats).toMatchObject({
+      hasSpawned: true,
+      reapCalls: 1,
+      reapSucceeded: false,
+    });
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
+});
+
+for (const suite of TARGETED_SUITES) {
+  test(`${suite} loads the reap preload first and skips idle teardown reads`, () => {
+    const { stats } = runProbe(
+      `idle-${suite.replaceAll("/", "-")}`,
+      () => `import { expect, test } from "bun:test";
+test("pure js", () => {
+  expect(1 + 1).toBe(2);
+});
+`,
+      join(ROOT, suite),
+    );
+    expect(stats).toMatchObject({
+      hasSpawned: false,
+      shellApplied: false,
+      workerStarted: false,
+      captureCalls: 0,
+      reapCalls: 0,
+      reapSucceeded: null,
+    });
+  });
+
+  test(`${suite} runs the teardown reap read after a spawn`, () => {
+    const { stats, stderr } = runProbe(
+      `spawn-${suite.replaceAll("/", "-")}`,
+      () => `import { test } from "bun:test";
+test("spawns a child", () => {
+  Bun.spawnSync([process.execPath, "-e", ""]);
+});
+`,
+      join(ROOT, suite),
+    );
+    expect(stderr).not.toContain(
+      "test-reap: the process table could not be read",
+    );
+    expect(stats).toMatchObject({
+      hasSpawned: true,
+      reapCalls: 1,
+      reapSucceeded: true,
+    });
+  });
+}

@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { withoutLeakyGitEnv } from "../../plugin/shared/guarded-git-spawn.ts";
 import { expectSpawnExit } from "./expect-spawn-exit.ts";
 
 export function git(root: string, ...args: string[]): string {
@@ -16,7 +17,7 @@ export function git(root: string, ...args: string[]): string {
       root,
       ...args,
     ],
-    { stdout: "pipe", stderr: "pipe" },
+    { env: withoutLeakyGitEnv(), stdout: "pipe", stderr: "pipe" },
   );
   expectSpawnExit(child, 0, `git ${args.join(" ")}`);
   return child.stdout.toString();

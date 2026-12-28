@@ -183,6 +183,33 @@ for (const place of PLACES)
   }, 60_000);
 
 for (const place of PLACES)
+  test(`a give-back that a kill leaves ${place} goes on where it stopped`, () => {
+    using hub = installation();
+    const landed = place !== "unlogged";
+    hub.start("bind");
+    hub.start("give-back", place);
+    expect(hub.start().found.giveBack).toBe(landed ? "giving-back" : undefined);
+    expect(hub.start("give-back").outcome).toEqual({
+      ok: true,
+      changed: !landed,
+    });
+    hub.start("call-off", place);
+    expect(hub.start().found.giveBack).toBe(landed ? undefined : "giving-back");
+    hub.start("give-back");
+    hub.start("remove", place);
+    expect(hub.start().found.giveBack).toBe(
+      landed ? "given-back" : "giving-back",
+    );
+    if (!landed) hub.start("remove");
+    expect(hub.restoreFrom(hub.copy()).found.giveBack).toBe("given-back");
+    hub.start("confirm");
+    hub.start("bind", place);
+    expect(hub.start().found.giveBack).toBe(landed ? undefined : "given-back");
+    // The mark adds no version to what a registry would take over.
+    expect(hub.records()).toHaveLength(landed ? 3 : 2);
+  }, 60_000);
+
+for (const place of PLACES)
   test(`another Hub's pull request that a kill leaves ${place} stops the source once it is known`, () => {
     using hub = installation();
     const landed = place !== "unlogged";

@@ -107,47 +107,62 @@ function putStudy(
   return created("study", id, inserted(db));
 }
 
+interface HeldBundle {
+  at: string;
+  first_at: string;
+  content: string | null;
+  expired_at: string | null;
+  content_first_at: string | null;
+}
+
+interface ExpiryHorizon {
+  expired_through: string | null;
+  expired_at: string | null;
+}
+
+type BundleText = Pick<BundleRecord, "study" | "digest" | "at" | "content">;
+
+function isStaleAt(horizon: ExpiryHorizon, instant: string): boolean {
+  return horizon.expired_through !== null && instant <= horizon.expired_through;
+}
+
 /**
- * Keep one text of a study. Records that share a text share its row, retained
- * for the latest of them whichever arrived first and known from the earliest.
- * A record dated at or before an expiry's cutoff never brings bytes with it,
- * however late it arrives; a later one does. A replay repairs a damaged copy.
+ * Earliest instant at which a live bundle's bytes count as present, or null
+ * when the resulting row is expired. A pre-cutoff arrival never lowers an
+ * existing post-cutoff availability instant.
  */
-function keepText(
+function nextContentFirstAt(
+  held: HeldBundle | null,
+  horizon: ExpiryHorizon,
+  textAt: string,
+  resultAt: string,
+): string | null {
+  if (isStaleAt(horizon, resultAt)) return null;
+  const current =
+    held === null || held.content === null ? null : held.content_first_at;
+  if (current === null) return resultAt;
+  return !isStaleAt(horizon, textAt) && textAt < current ? textAt : current;
+}
+
+function writeFreshBundle(
   db: Database,
-  text: Pick<BundleRecord, "study" | "digest" | "at" | "content">,
-): boolean {
-  const held = db
-    .query(
-      "SELECT at, first_at, content FROM bundles WHERE study = ? AND digest = ?",
-    )
-    .get(text.study, text.digest) as {
-    at: string;
-    first_at: string;
-    content: string | null;
-  } | null;
-  const damaged =
-    held?.content != null && sha256Hex(held.content) !== text.digest;
+  text: BundleText,
+  held: HeldBundle | null,
+  horizon: ExpiryHorizon,
+  damaged: boolean,
+): true {
   if (damaged)
-    db.query("DELETE FROM bundles WHERE study = ? AND digest = ?").run(
+    db.query("DELETE FROM bundle_contents WHERE study = ? AND digest = ?").run(
       text.study,
       text.digest,
     );
-  const at = damaged && held.at > text.at ? held.at : text.at;
+  const at = damaged && held !== null && held.at > text.at ? held.at : text.at;
   const firstAt =
     held !== null && held.first_at < text.at ? held.first_at : text.at;
-  const horizon = db
-    .query("SELECT expired_through, expired_at FROM store_meta")
-    .get() as { expired_through: string | null; expired_at: string | null };
-  const stale =
-    horizon.expired_through !== null && at <= horizon.expired_through;
+  const stale = isStaleAt(horizon, at);
   db.query(
-    `INSERT INTO bundles (study, digest, at, first_at, size, content, expired_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT (study, digest) DO UPDATE
-     SET at = excluded.at, content = excluded.content,
-         expired_at = excluded.expired_at
-     WHERE excluded.at > bundles.at`,
+    `INSERT INTO bundle_contents (study, digest, at, first_at, size, content, expired_at, content_first_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     text.study,
     text.digest,
@@ -156,14 +171,99 @@ function keepText(
     Buffer.byteLength(text.content),
     stale ? null : text.content,
     stale ? horizon.expired_at : null,
+    nextContentFirstAt(held, horizon, text.at, at),
   );
-  const written = inserted(db);
-  const earlier = db
+  return true;
+}
+
+function updatedContentFirstAt(
+  held: HeldBundle,
+  horizon: ExpiryHorizon,
+  textAt: string,
+  at: string,
+  newer: boolean,
+  content: string | null,
+): string | null {
+  if (content === null) return null;
+  if (newer) return nextContentFirstAt(held, horizon, textAt, at);
+  if (
+    held.content_first_at !== null &&
+    !isStaleAt(horizon, textAt) &&
+    textAt < held.content_first_at
+  )
+    return textAt;
+  return held.content_first_at;
+}
+
+function updateHeldBundle(
+  db: Database,
+  text: BundleText,
+  held: HeldBundle,
+  horizon: ExpiryHorizon,
+): boolean {
+  const newer = text.at > held.at;
+  const at = newer ? text.at : held.at;
+  let firstAt = held.first_at;
+  if (text.at < firstAt) firstAt = text.at;
+  const stale = isStaleAt(horizon, at);
+  let content = held.content;
+  let expiredAt = held.expired_at;
+  if (newer) {
+    content = stale ? null : text.content;
+    expiredAt = stale ? horizon.expired_at : null;
+  }
+  const contentFirstAt = updatedContentFirstAt(
+    held,
+    horizon,
+    text.at,
+    at,
+    newer,
+    content,
+  );
+  if (
+    at === held.at &&
+    firstAt === held.first_at &&
+    contentFirstAt === held.content_first_at
+  )
+    return false;
+  db.query(
+    `UPDATE bundle_contents
+     SET at = ?, first_at = ?, content = ?, expired_at = ?, content_first_at = ?
+     WHERE study = ? AND digest = ?`,
+  ).run(
+    at,
+    firstAt,
+    content,
+    expiredAt,
+    contentFirstAt,
+    text.study,
+    text.digest,
+  );
+  return true;
+}
+
+/**
+ * Keep one text of a study. Records that share a text share its row, retained
+ * for the latest of them whichever arrived first and known from the earliest.
+ * A record dated at or before an expiry's cutoff never brings bytes with it,
+ * however late it arrives; a later one does, live only from its own time so
+ * views before it still see the expired copy as expired. A replay repairs a
+ * damaged copy.
+ */
+function keepText(db: Database, text: BundleText): boolean {
+  const held = db
     .query(
-      "UPDATE bundles SET first_at = ? WHERE study = ? AND digest = ? AND first_at > ?",
+      "SELECT at, first_at, content, expired_at, content_first_at FROM bundle_contents WHERE study = ? AND digest = ?",
     )
-    .run(firstAt, text.study, text.digest, firstAt).changes;
-  return written || earlier > 0;
+    .get(text.study, text.digest) as HeldBundle | null;
+  const horizon = db
+    .query("SELECT expired_through, expired_at FROM store_meta")
+    .get() as ExpiryHorizon;
+  const damaged =
+    held?.content != null && sha256Hex(held.content) !== text.digest;
+  if (held === null || damaged)
+    return writeFreshBundle(db, text, held, horizon, damaged);
+  return updateHeldBundle(db, text, held, horizon);
 }
 
 function putBundle(db: Database, record: BundleRecord): Result {

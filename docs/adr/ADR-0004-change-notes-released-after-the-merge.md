@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "A release step on main turns change notes into a version and tags the commit once its gates pass. After the hosted hub cutover each product releases independently."
 lifecycle: permanent
-version: "1.6"
-last_updated: 2026-12-16
+version: "1.7"
+last_updated: 2026-12-24
 owner: maintainers
 decision_date: 2026-10-15
 supersedes: ~
@@ -58,8 +58,8 @@ holds. main's rules (a pull request with `gates` green and its threads
 resolved, no force push, no deletion) live in a repository ruleset, because
 only a ruleset can let one named actor past every rule: branch protection
 exempts only administrators from the required checks. The ruleset names the
-`jig-release` GitHub App, limited to this repository's contents, and
-repository administrators, as before. The workflow mints the App's token for
+`jig-release` GitHub App, limited to this repository's contents, and nobody
+else. The workflow mints the App's token for
 the run, after the release step has written its commit, from a key held by
 the `release` environment, which only main may use; no workflow on another
 branch can mint one.
@@ -268,3 +268,10 @@ Keep operator instructions for migration and recovery with the affected
 release. A hub upgrade leaves the consumer repository's
 [`jig.reconciled`](ADR-0017-a-repository-records-the-jig-version-it-reconciled.md)
 unchanged. That field tracks plugin releases.
+
+### 2026-12-24 — administrators no longer pass main's rules (v1.7)
+
+Touches the Decision section. The ruleset of `main` named repository
+administrators beside the `jig-release` App. It now names the App alone, so an
+administrator's merge needs every required check green and every thread
+resolved, as anyone's does. The release step is unchanged.

@@ -25,6 +25,41 @@ const resultDetails = {
 };
 
 export const hostPart2 = {
+  hostStatusReply: Type.Object(
+    {
+      kind: Type.Literal("host.status.recorded"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      replyTo: Type.Ref("common.schema.json#/$defs/idToken"),
+      meta: Type.Optional(Type.Ref("common.schema.json#/$defs/replyMeta")),
+      payload: Type.Object(
+        {
+          acceptedSampleSeq: Type.Ref("common.schema.json#/$defs/posSeq"),
+          serverTimeMs: Type.Ref("common.schema.json#/$defs/epochMs"),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
+  hostHeldStateRequest: Type.Object(
+    {
+      kind: Type.Literal("host.held-state"),
+      v: Type.Literal(1),
+      id: Type.Ref("common.schema.json#/$defs/idToken"),
+      payload: Type.Object(
+        {
+          includePriorIncarnations: Type.Optional(Type.Boolean()),
+          pageCursor: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/cursorToken"),
+          ),
+          limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 200 })),
+        },
+        { additionalProperties: false },
+      ),
+    },
+    { additionalProperties: false },
+  ),
   hostHeldStateReply: Type.Object(
     {
       kind: Type.Literal("host.held-state"),
@@ -175,6 +210,9 @@ export const hostPart2 = {
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
           offerId: Type.Ref("common.schema.json#/$defs/hex128"),
           workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+          toolRetryInMs: Type.Optional(
+            Type.Ref("common.schema.json#/$defs/durationMs"),
+          ),
           reason: Type.Enum(
             [
               "no-capacity",
@@ -339,8 +377,13 @@ export const hostPart2 = {
                 "refused-before-launch",
                 "tracker-rate-limited",
                 "source-ineligible",
+                "runner-budget-exhausted",
+                "runner-tool-unavailable",
               ],
               { type: "string" },
+            ),
+            retryAtMs: Type.Optional(
+              Type.Ref("common.schema.json#/$defs/epochMs"),
             ),
           },
           { additionalProperties: false },
@@ -507,6 +550,11 @@ export const hostPart2 = {
       publicationPreview: Type.Optional(
         Type.Ref("common.schema.json#/$defs/publicationPreview"),
       ),
+      unrelatedChecks: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 128 }), {
+          maxItems: 64,
+        }),
+      ),
       ...resultDetails,
     },
     { additionalProperties: false },
@@ -530,6 +578,20 @@ export const hostPart2 = {
     },
     { additionalProperties: false },
   ),
+  workResultQuestionPayload: Type.Object(
+    {
+      idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+      workId: Type.Ref("common.schema.json#/$defs/subjectId"),
+      attempt: Type.Ref("common.schema.json#/$defs/posSeq"),
+      leaseId: Type.Ref("common.schema.json#/$defs/hex128"),
+      resultKind: Type.Literal("terminal"),
+      outcome: Type.Literal("asked"),
+      evidenceRevision: Type.Ref("common.schema.json#/$defs/posSeq"),
+      question: Type.Ref("common.schema.json#/$defs/parkedDecision"),
+      ...resultDetails,
+    },
+    { additionalProperties: false },
+  ),
   workResultRequest: Type.Object(
     {
       kind: Type.Literal("work.result"),
@@ -538,6 +600,7 @@ export const hostPart2 = {
       payload: OneOf([
         Type.Ref("#/$defs/workResultProposalPayload"),
         Type.Ref("#/$defs/workResultTerminalPayload"),
+        Type.Ref("#/$defs/workResultQuestionPayload"),
       ]),
     },
     { additionalProperties: false },
@@ -590,6 +653,7 @@ export const hostPart2 = {
             ),
             { minItems: 1, maxItems: 8 },
           ),
+          authorTrust: Type.Optional(Type.Literal(true)),
         },
         { additionalProperties: false },
       ),

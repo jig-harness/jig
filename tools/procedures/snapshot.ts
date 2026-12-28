@@ -23,6 +23,7 @@ import { swallow } from "../../plugin/shared/errors.ts";
 import {
   attempt,
   Defect,
+  type Failure,
   failed,
   JigError,
   ok,
@@ -54,6 +55,8 @@ const MOST_READERS = 32;
 const MOST_GAP = 200;
 /** Longer than any way to write an instant, its offset included. */
 const MOST_INSTANT = 64;
+/** The most time evidence collection for one case may take across all readers and Git commands. */
+const COLLECTION_DEADLINE_MS = 5 * 60_000;
 
 const COMMIT: TextRule = {
   fits: COMMIT_ID,
@@ -185,8 +188,11 @@ interface Work {
   input: CaseInput;
   history: History;
   policy: SanitizePolicy;
-  /** Ends the evidence collection early. */
-  signal?: AbortSignal;
+  /** Ends evidence collection early on cancellation or the total deadline. */
+  signal: AbortSignal;
+  /** Aborts when the total collection deadline passes. */
+  deadline: AbortSignal;
+  deadlineMs: number;
 }
 
 /** What a reader answered: its facts as canonical JSON, null when there are none, and what it says is lacking. */
@@ -210,12 +216,54 @@ function gapText(gap: string, policy: SanitizePolicy): string {
   return clean(line.slice(0, MOST_GAP)) || "no reason given";
 }
 
-/** Ask one reader. It throws what the reader throws, and for an answer of no known form. */
+/** Race `pending` against `stop`; a reader that stalls past `stop` is left behind without leaking a listener or an unhandled rejection. */
+function raceStop<T>(
+  pending: Promise<T>,
+  stop: AbortSignal,
+): Promise<{ stopped: true } | { stopped: false; value: T }> {
+  if (stop.aborted) {
+    pending.catch(() => undefined);
+    return Promise.resolve({ stopped: true });
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      pending.catch(() => undefined);
+      resolve({ stopped: true });
+    };
+    stop.addEventListener("abort", onAbort, { once: true });
+    pending.then(
+      (value) => {
+        stop.removeEventListener("abort", onAbort);
+        resolve({ stopped: false, value });
+      },
+      (error) => {
+        stop.removeEventListener("abort", onAbort);
+        reject(error);
+      },
+    );
+  });
+}
+
+function stoppedFailure(
+  repository: string,
+  deadline: AbortSignal,
+  deadlineMs: number,
+): { ok: false; failure: Failure<"unreadable"> } {
+  const what = deadline.aborted
+    ? `evidence collection ran past ${deadlineMs} ms`
+    : "evidence collection was cancelled";
+  return failed("unreadable", `${repository}: ${what}`);
+}
+
+/** Ask one reader. It throws what the reader throws, and for an answer of no known form; `null` when collection stopped first. */
 async function ask(
   reader: EvidenceReader,
   { input, history, policy, signal }: Work,
-): Promise<Answer> {
-  const result = await reader.read(history, input, signal);
+): Promise<Answer | null> {
+  const pending = (async () => reader.read(history, input, signal))();
+  const raced = await raceStop(pending, signal);
+  if (raced.stopped) return null;
+  const result = raced.value;
   if (result.coverage === "unavailable")
     return { facts: null, gap: gapText(result.gap, policy) };
   if (beyondJson(result.facts)) return BEYOND_JSON;
@@ -239,11 +287,11 @@ function logFailure(reader: EvidenceReader, error: unknown, work: Work): void {
   );
 }
 
-/** The answer of `reader`, or that it failed. A defect, such as facts JSON cannot hold, is thrown on: no manifest may pass it off as a gap. */
+/** The answer of `reader`, or that it failed; `null` when collection stopped. A defect, such as facts JSON cannot hold, is thrown on: no manifest may pass it off as a gap. */
 async function answerOf(
   reader: EvidenceReader | undefined,
   work: Work,
-): Promise<Answer> {
+): Promise<Answer | null> {
   if (reader === undefined) return NOT_INSTALLED;
   try {
     return await ask(reader, work);
@@ -301,6 +349,12 @@ async function gather(
 ): Promise<Outcome<Evidence, "unreadable" | "unsafe-evidence">> {
   const reader = readers.find((one) => one.name === id);
   const answer = await answerOf(reader, work);
+  if (answer === null || work.signal.aborted)
+    return stoppedFailure(
+      work.input.repository,
+      work.deadline,
+      work.deadlineMs,
+    );
   const failure = work.history.gitFailure();
   if (failure !== null) return { ok: false, failure };
   const kept = keep(answer, work.policy);
@@ -335,6 +389,12 @@ async function freeze(
   const evidence: EvidenceRecord[] = [];
   const contents = new Map<string, string>();
   for (const id of required) {
+    if (work.signal.aborted)
+      return stoppedFailure(
+        work.input.repository,
+        work.deadline,
+        work.deadlineMs,
+      );
     const got = await gather(id, readers, work);
     if (!got.ok) return got;
     const { record, content } = got.value;
@@ -370,6 +430,7 @@ export async function buildSnapshot(
   readers: readonly EvidenceReader[],
   policy: SanitizePolicy,
   signal?: AbortSignal,
+  deadlineMs: number = COLLECTION_DEADLINE_MS,
 ): Promise<
   Outcome<CaseSnapshot, "invalid" | "unreadable" | "unsafe-evidence">
 > {
@@ -382,18 +443,45 @@ export async function buildSnapshot(
   const { repository, base, head } = input.value;
   if (repository !== source.repository)
     return failed("invalid", "$.repository is not the source's repository");
+  if (signal?.aborted)
+    return failed(
+      "unreadable",
+      `${repository}: evidence collection was cancelled`,
+    );
   const { gitDir } = source;
-  const history = await openHistory({ gitDir, repository, base, head });
-  if (!history.ok) return history;
-  const work: Work = {
-    input: input.value,
-    history: history.value,
-    policy,
-    ...(signal === undefined ? {} : { signal }),
-  };
+  const deadline = new AbortController();
+  const timer = setTimeout(() => deadline.abort(), Math.max(1, deadlineMs));
+  const stop =
+    signal === undefined
+      ? deadline.signal
+      : AbortSignal.any([deadline.signal, signal]);
   try {
-    return await freeze(work, readers);
+    const history = await openHistory({
+      gitDir,
+      repository,
+      base,
+      head,
+      signal: stop,
+    });
+    if (!history.ok) {
+      return stop.aborted
+        ? stoppedFailure(repository, deadline.signal, deadlineMs)
+        : history;
+    }
+    const work: Work = {
+      input: input.value,
+      history: history.value,
+      policy,
+      signal: stop,
+      deadline: deadline.signal,
+      deadlineMs,
+    };
+    try {
+      return await freeze(work, readers);
+    } finally {
+      history.value.close();
+    }
   } finally {
-    history.value.close();
+    clearTimeout(timer);
   }
 }

@@ -20,7 +20,23 @@ afterAll(() => {
   for (const path of temporary) rmSync(path, { recursive: true, force: true });
 });
 
-const SUITE = `import { describe, expect, test } from "bun:test";
+const SUITE = `import { afterAll, describe, expect, test } from "bun:test";
+describe("hooked", () => {
+  afterAll(() => { throw new Error("EBUSY: resource busy"); });
+  test("runs", () => expect(1).toBe(1));
+});
+describe("recovered", () => {
+  afterAll(() => {});
+  test("runs", () => expect(1).toBe(1));
+});
+describe("teardown", () => {
+  afterAll(() => { throw new Error("first teardown failure"); });
+  afterAll(() => {
+    console.log("the second teardown ran");
+    throw new Error("recorded teardown failure");
+  });
+  test("runs", () => expect(1).toBe(1));
+});
 describe("outer", () => {
   test("known to fail", () => expect(1).toBe(2));
   test("recorded, now passing", () => expect(1).toBe(1));
@@ -38,10 +54,18 @@ groups:
       suite.test.ts:
         - "outer > known to fail"
         - "outer > recorded, now passing"
+        - { name: "hooked > (unnamed)", failure: "resource busy" }
+        - { name: "recovered > (unnamed)", failure: "ENOENT: no such file" }
+        - { name: "teardown > (unnamed)", failure: "first teardown failure" }
+        - { name: "teardown > (unnamed)", failure: "recorded teardown failure" }
 `;
 
 /** A fixture suite with `extra` files, run through scripts/test.ts with the nightly's variables unless `nightly` is false. */
-function run(extra: Record<string, string>, nightly = true) {
+function run(
+  extra: Record<string, string>,
+  nightly = true,
+  more: Record<string, string> = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "jig-nightly-run-"));
   temporary.push(root);
   writeFileSync(join(root, "suite.test.ts"), SUITE);
@@ -53,6 +77,7 @@ function run(extra: Record<string, string>, nightly = true) {
   const env: Record<string, string | undefined> = {
     ...process.env,
     RESOURCE_LOCK_BYPASS: "1",
+    ...more,
   };
   if (nightly)
     Object.assign(env, {
@@ -79,26 +104,83 @@ function run(extra: Record<string, string>, nightly = true) {
 }
 
 describe("bun run test on the nightly run", () => {
-  test("a suite that fails only on recorded tests passes, and reports the recorded test that passed", () => {
-    const { child, result, summary } = run({});
+  test("a suite that fails only on recorded tests passes and reports stale tests and hooks", () => {
+    const { child, result, summary } = run({}, true, {
+      GITHUB_ACTIONS: "true",
+    });
     expectSpawnExit(child, 0);
     expect(result).toMatchObject({
       job: "gates (fixture)",
       verdict: "known",
       status: 0,
-      knownFailures: [{ file: "suite.test.ts", name: "outer > known to fail" }],
-      stale: [
-        {
-          file: "suite.test.ts",
-          name: "outer > recorded, now passing",
-          issue: "#7",
-        },
+      knownFailures: [
+        { file: "suite.test.ts", name: "hooked > (unnamed)" },
+        { file: "suite.test.ts", name: "teardown > (unnamed)" },
+        { file: "suite.test.ts", name: "outer > known to fail" },
       ],
     });
-    expect(child.stderr.toString()).toContain(
+    expect(result.stale).toEqual([
+      {
+        file: "suite.test.ts",
+        name: "outer > recorded, now passing",
+        issue: "#7",
+      },
+      {
+        file: "suite.test.ts",
+        name: "recovered > (unnamed)",
+        issue: "#7",
+        failure: "ENOENT: no such file",
+      },
+    ]);
+    expect(result.unconfirmed).toEqual([
+      {
+        file: "suite.test.ts",
+        name: "teardown > (unnamed)",
+        issue: "#7",
+        failure: "recorded teardown failure",
+      },
+    ]);
+    const stderr = child.stderr.toString();
+    const stdout = child.stdout.toString();
+    expect(stderr).toContain(
       "stale: suite.test.ts: outer > recorded, now passing passed",
     );
-    expect(summary).toContain("Recorded failures that passed");
+    expect(stderr).toContain(
+      'recovered > (unnamed) did not report a failure containing "ENOENT: no such file"',
+    );
+    expect(stdout).toMatch(/::warning .*ENOENT: no such file/);
+    expect(summary).toContain(
+      'recovered > (unnamed) with `"ENOENT: no such file"`',
+    );
+    // Bun skips the second teardown once the first throws: its absent text is
+    // surfaced to verify, and nothing says to remove its entry.
+    expect(stdout + stderr).not.toContain("the second teardown ran");
+    const about = (output: string, start: string) =>
+      output
+        .split("\n")
+        .filter(
+          (l) =>
+            l.startsWith(start) && l.includes('"recorded teardown failure"'),
+        );
+    for (const lines of [
+      about(stderr, "nightly baseline: "),
+      about(stdout, "::warning "),
+    ]) {
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("may have been skipped; verify");
+      expect(lines[0]).not.toContain("remove its entry");
+    }
+    const [removable, toVerify] = summary.split(
+      "Recorded hook failures not seen",
+    );
+    expect(removable).not.toContain("recorded teardown failure");
+    expect(toVerify).toContain(
+      'teardown > (unnamed) with `"recorded teardown failure"`',
+    );
+    // The entry whose text the hook's failure holds stays in every output.
+    expect(summary).not.toContain('`"resource busy"`');
+    expect(stderr).not.toContain('containing "resource busy"');
+    expect(stdout).not.toMatch(/::warning .*resource busy/);
   });
 
   test("a failure the baseline does not record fails the run and is named", () => {

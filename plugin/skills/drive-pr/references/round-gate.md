@@ -36,8 +36,9 @@ in place of `--bump-attempt`. Proceed only on `ROUND_READY` when
 verification procedure for the fingerprints in
 `$DRIVE_PR_BACKLOG_VERIFY_KEYS` (separated by spaces), the set the driver
 dispatched; `answer-summary-finding.ts` refuses any other. A head gets one such
-pass in a clone, across re-arms; one that reaches its deadline stops the drive
-with [`PASS_DEADLINE`](../../../protocol/drive-exits.md).
+pass in a clone, across re-arms. A provider wall leaves the pass available on
+re-arm. A pass that reaches its deadline stops the drive with
+[`PASS_DEADLINE`](../../../protocol/drive-exits.md).
 Limit the pass to reading committed content and posting supported answers.
 End the pass after verification. The driver reads status again to decide
 whether there is work left.
@@ -311,11 +312,66 @@ PR-global claim about what it closed, verbatim, if one was recorded
 armed signal obliges, and what to do with its echoed claim, is in § 3; all
 three fields are advisory and none changes an exit code.
 
+The same report always carries `growth`, `growthEscalationDue`, and
+`sizeBudget`, each explicitly `null` when not measured (a `--no-count`
+re-read without a configured size budget, a non-`ROUND_READY` exit, a head
+that is not a local commit, an unreadable or uncorroborated timeline, a
+failed diff, or an exhausted gate deadline). On a counting `ROUND_READY`
+report, `growth` measures the change's authored changed lines and files at
+this round's head against the head at which the pull request became ready
+for review, by the size budget's own counting rule, with `other` and `test`
+lines reported apart. `growthEscalationDue` raises when grown non-test lines
+cross the configured ratio and floor after the configured number of rounds;
+like `structuralEscalationDue` it is advisory and changes no state and no
+exit code. `sizeBudget` carries the each-round recheck of
+`pull_requests.size_budget` (`budget`, `changedLines`, `openingLines`,
+`over`, `crossedSinceOpen`, `action`: `"none"` | `"return-under-or-park"` |
+`"unresolved"`, `authorized`), measured independently of the Ready baseline,
+or `null` when no budget is set or it is not measured. When
+`pull_requests.size_budget` is configured, `drive-status` also checks
+`sizeBudget` at the `CONVERGED` boundary (including `--no-count` re-reads
+such as Step 2 and merge-readiness checks): an unapproved crossing, an
+unfulfilled `narrow` directive, or a free-form `other` answer routes to
+`ROUND_READY` instead of converging; an over-budget head with missing
+opening evidence and no active human authorization (recoverable by reducing
+under the budget or parking with `drive-state park-budget`) or a readable
+policy with an invalid `pull_requests.size_budget` withholds convergence as
+`INDETERMINATE`; an unreadable base-branch policy leaves `sizeBudget`
+unmeasured without withholding convergence.
+What each obliges is in § 3.
+
 `work.summaryHeldUndispatchedKeys` lists unaddressed summary findings whose
 holds carry no `verifiedSha` push stamp (`null` when not measured or unreadable).
 The reason names these as "held but not dispatched: re-hold to dispatch".
 Verify the promised fix before re-holding, then push and finish the round so
 the answer is posted. The diagnostic does not certify that the code is fixed.
+
+`staleHolds` lists every thread hold whose recorded `round` is not the current
+round — an earlier round's hold, or an unconfirmed hold still at `-1` — as
+`{ key, kind: "thread", round, currentRound }`, or `null` when held state
+was not measured. The report uses the stored round after any counting by
+this gate. Finding holds are not listed here:
+`claim-held --kind finding` checks `verifiedSha` rather than `round`,
+`hold --kind finding` forbids `--unconfirmed`, and undispatched finding holds
+are reported in `work.summaryHeldUndispatchedKeys` above.
+`finish-round.ts`'s `claim-held --kind thread` refuses a stale thread hold
+("was held in round N, but the current round is M") only after the round's push
+has landed. Before triaging (§ 3), re-confirm each one: `drive-state.ts`'s
+`held` verb returns the stored hold record (including `outcome` and
+`commentUrl`), while the reply body itself lives on GitHub (read it from the
+thread's comments in § 2 or at `commentUrl`) and check it against the thread
+and current tree. When it still stands, record a fresh accepting decline-ladder
+verdict for this round if the outcome is `accepted` (`triage-ladder --pr <PR>
+--key <threadId>`, which `hold` requires via `assertLadderAccepted`), then
+re-run `drive-state.ts`'s `hold` verb with `--key <threadId> --kind thread
+--outcome <accepted|moot> --comment-url <commentUrl>` so it records the current
+round; re-holding builds a fresh record without `verifiedSha`, so the round's
+push (`finish-round.ts`) must stamp it before `claim-held` accepts it. When it
+no longer stands, reconcile the thread per § 3 (supersede the reply on GitHub
+and run `triage-thread`). For a thread already resolved on GitHub, follow
+§ 3's stale-hold cleanup, which requires a confirmed superseding verdict.
+A thread hold that goes stale after this gate is still refused by
+`finish-round.ts` as before.
 
 Run this command as shown even inside a pass `drive.ts` spawned — always pass
 `--bump-attempt`, never conditionally. `drive.ts` already recorded this exact
@@ -401,10 +457,10 @@ read it as what to expect after the push rather than as permission to start.
 double the spacing up to `review.reviewer_poll_max_seconds` (default 300
 seconds). A completed neutral check titled `Review did not complete…`, or
 one that says the reviewer will not retry (in its title, or in its summary
-under a failure title), with no review of the current head ends the wait
-with `REVIEWER_FAILED`; the stop records that the reviewer gave up, and the
-dispatcher then waits for a review of that head or a new head instead of
-re-arming it.
+under a [failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+with no review of the current head ends the wait with `REVIEWER_FAILED`;
+when the check says it will not retry, the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 **Unchanged waiting polls use conditional REST detectors.**
 `evaluate()` reuses only an `AWAITING_REVIEWER` observation with a reviewer
@@ -564,6 +620,11 @@ evidence that it addresses the claim. Post through `answer-summary-finding.ts`
 with that head as `--pushed-sha`. These answers require no commit or push.
 Use § 3's held-finding protocol for an entry that already has a hold.
 Leave the finding open if verification is inconclusive or shows the issue persists.
+For a re-emitted finding that already carries verified answers at two distinct
+heads — or a body-sourced finding whose verified answer cannot count at its
+reviewed head — follow § 3's verify-then-park rule (no third identical answer):
+verify against the current tree and park with that history if the fix holds, or
+keep it actionable if verification fails.
 In an ordinary round, after posting, re-read § 1's gate with `--no-count` in
 place of `--bump-attempt`. On `CONVERGED`, go to § 7. On `ROUND_READY`,
 continue with the remaining work. Follow § 1 for any other verdict.

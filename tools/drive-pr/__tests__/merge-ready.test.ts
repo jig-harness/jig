@@ -40,6 +40,7 @@ function facts(over: Partial<MergeFacts> = {}): MergeFacts {
     mergeQueue: false,
     reviewDecision: null,
     authorAssociation: "MEMBER",
+    authorRepositoryWriter: true,
     labels: [],
     unresolvedThreads: 0,
     checks: [
@@ -750,7 +751,9 @@ describe("condition 8 for trusted automation", () => {
           verified: true,
         },
       ],
-      files: [{ path: "pnpm-lock.yaml", previous: null, patch: null }],
+      files: [
+        { path: "pnpm-lock.yaml", previous: null, before: null, after: null },
+      ],
     }),
     ...over,
   });

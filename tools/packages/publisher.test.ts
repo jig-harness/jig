@@ -558,7 +558,9 @@ test("GitHub's refusal of the pull request goes to a person", async () => {
       .publish(host.request(host.propose(host.patch()))),
   ).toEqual({
     state: "person",
-    reason: `Opening the pull request of ${BRANCH} was refused: GitHub answered 422`,
+    reason: expect.stringContaining(
+      `Opening the pull request of ${BRANCH} was refused: GitHub answered 422`,
+    ),
   });
   expect(host.reports.at(-1)).toMatchObject({ outcome: "refused" });
 });
@@ -684,7 +686,7 @@ test("a passing refusal is asked again, and changed evidence ends with a person"
       .publish(changed.request(changed.propose(changed.patch()))),
   ).toEqual({
     state: "person",
-    reason: "The issue changed while the attempt worked on it",
+    reason: "The issue changed while the attempt worked on it.",
   });
   nothingPublished(changed);
 });

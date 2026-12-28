@@ -131,7 +131,12 @@ describe("drives.ts --stop marks the stopped driver's ledger", () => {
       const forgeGh = Bun.which("gh", { PATH: s.forge.env.PATH ?? "" });
       if (forgeGh === null)
         throw new Error("the fake forge's gh is not on PATH");
-      const labels = labelForge(s.forge.dir, forgeGh, ["jig:driving"], "");
+      const labels = labelForge(
+        s.forge.dir,
+        forgeGh,
+        ["jig:driving"],
+        "a".repeat(40),
+      );
       const owner = Bun.spawn(
         [
           process.execPath,
@@ -459,7 +464,12 @@ describe("recovering a stopped ledger's pending state-label projection", () => {
   async function labelsFor(s: Stage) {
     const forgeGh = Bun.which("gh", { PATH: s.forge.env.PATH ?? "" });
     if (forgeGh === null) throw new Error("the fake forge's gh is not on PATH");
-    const labels = labelForge(s.forge.dir, forgeGh, ["jig:converged"], "");
+    const labels = labelForge(
+      s.forge.dir,
+      forgeGh,
+      ["jig:converged"],
+      "a".repeat(40),
+    );
     const env = { PATH: `${labels.bin}${delimiter}${s.forge.env.PATH ?? ""}` };
     await plantReleasedRecord(s);
     recordPendingExit(s.leaf, "999", s.started, 8);

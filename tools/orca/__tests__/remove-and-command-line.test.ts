@@ -58,7 +58,7 @@ describe("remove", () => {
     ]),
     [gitDir]: ok(`${GIT_DIR}\n`),
     [commonDir(WT)]: ok("/repo/.git\n"),
-    [list]: answer({ worktrees: [row(B)] }),
+    [list]: answer({ worktrees: [row(B)], truncated: false }),
     [`test -x ${WT}/.config/worktree-hooks/remove`]: fail(1),
     // The host's configuration names no journal, so the default is looked at.
     [hostEnv]: hostEnvOf(),
@@ -532,7 +532,7 @@ describe("Orca's command", () => {
           ]),
           [gitDir]: ok(`${GIT_DIR}\n`),
           [commonDir(WT)]: ok("/repo/.git\n"),
-          [list]: answer({ worktrees: [row(B)] }),
+          [list]: answer({ worktrees: [row(B)], truncated: false }),
           [`test -x ${WT}/.config/worktree-hooks/remove`]: fail(1),
           [hostEnv]: hostEnvOf(),
           [inspect(USER_CONFIG)]: absent,

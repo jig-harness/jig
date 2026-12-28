@@ -4,6 +4,7 @@
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { WebhookSource } from "../server/types.ts";
 import { canonicalJson } from "../storage/records.ts";
+import type { BaseMove } from "../storage/base-mergeability.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import { stableId, text } from "./values.ts";
 
@@ -12,6 +13,8 @@ export interface DeliveredItem {
   readonly subject: SourceSubject;
   readonly target: SourceTarget;
   readonly identity: string;
+  readonly baseMove?: BaseMove;
+  readonly baseOnly?: boolean;
 }
 
 export type DeliveryMapping =

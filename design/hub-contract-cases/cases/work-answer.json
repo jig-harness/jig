@@ -1,0 +1,133 @@
+{
+  "given": {
+    "viewers": {
+      "v1": {
+        "grantRevision": 11,
+        "grantExpiresAtMs": 1765910000000,
+        "read": ["sandbox/app"],
+        "operate": ["sandbox/app"]
+      }
+    },
+    "work": {
+      "issue:github.com:1001:12": {
+        "repo": "sandbox/app",
+        "occurrenceId": "question:0123456789abcdef",
+        "questionDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+      }
+    }
+  },
+  "cases": [
+    {
+      "id": "answer-cli-cannot-answer",
+      "title": "A CLI credential cannot answer an agent's question even when it speaks for an operator.",
+      "operation": {
+        "opId": "OP-VIEW-22",
+        "kind": "work.answer",
+        "version": 1,
+        "audience": "feed"
+      },
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-22--workanswer-v-1",
+      "workflows": ["skill:operator"],
+      "catches": ["grant"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "cli"
+      },
+      "request": {
+        "body": {
+          "kind": "work.answer",
+          "v": 1,
+          "id": "answer-cli-cannot-answer",
+          "payload": {
+            "workId": "issue:github.com:1001:12",
+            "expectedOccurrenceId": "question:0123456789abcdef",
+            "questionDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "option": "B",
+            "note": "Typed rows, please.",
+            "idempotencyKey": "answer-12"
+          }
+        }
+      },
+      "expect": {
+        "status": 403,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "answer-cli-cannot-answer",
+          "payload": {
+            "code": "outside-scope",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    },
+    {
+      "id": "answer-earlier-question",
+      "title": "An answer to an earlier question is refused.",
+      "operation": {
+        "opId": "OP-VIEW-22",
+        "kind": "work.answer",
+        "version": 1,
+        "audience": "feed"
+      },
+      "source": "design/hub-protocol/catalog-identity-and-sources.md#op-view-22--workanswer-v-1",
+      "workflows": ["skill:operator"],
+      "catches": ["transaction"],
+      "clockMs": 1765900500000,
+      "given": {},
+      "caller": {
+        "viewerId": "v1",
+        "principalKind": "human",
+        "grantRevision": 11,
+        "via": "browser"
+      },
+      "request": {
+        "body": {
+          "kind": "work.answer",
+          "v": 1,
+          "id": "answer-earlier-question",
+          "payload": {
+            "workId": "issue:github.com:1001:12",
+            "expectedOccurrenceId": "question:earlier",
+            "questionDigest": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "option": "B",
+            "note": "Typed rows, please.",
+            "idempotencyKey": "answer-12"
+          }
+        }
+      },
+      "expect": {
+        "status": 409,
+        "reply": {
+          "kind": "error",
+          "v": 1,
+          "id": {
+            "$type": "string"
+          },
+          "replyTo": "answer-earlier-question",
+          "payload": {
+            "code": "stale-revision",
+            "reason": {
+              "$type": "string"
+            }
+          }
+        },
+        "state": {},
+        "effects": [],
+        "forbidden": []
+      }
+    }
+  ]
+}

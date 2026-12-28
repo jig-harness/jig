@@ -71,7 +71,17 @@ describe("scope", () => {
 describe("tokens", () => {
   test.each([
     ['const API = "https://api.linear.app/graphql";'],
-    ['import { LinearClient } from "@linear/sdk";'],
+    ['import { LinearError } from "@linear/sdk";'],
+    ['export type { LinearClient } from "./client.ts";'],
+    ["const client: LinearClient = handedTo();"],
+    ['import { deferralClient } from "./shared/tracker/linear-deferral.ts";'],
+    [
+      'import { defaultTransport } from "./shared/tracker/linear-transport.ts";',
+    ],
+    ['export * from "../shared/tracker/linear-routed-transport";'],
+    ['import { httpTransport } from "../../shared/tracker/linear.ts";'],
+    ['const { cliTransport } = await import("./tracker/linear-transport.ts");'],
+    ["const t = require( /* raw */ './tracker/linear-transport.js');"],
     ["call `mcp__linear__save_issue` with the id"],
     ["call `mcp__claude_ai_Linear__save_issue` with the id"],
     ["call `mcp__plugin_linear_linear__list_issues`"],
@@ -267,6 +277,19 @@ describe("tokens", () => {
   });
   test.each([
     ['type Linear = ResolutionJson["linear"];'],
+    ["type LinearClientLike = string;"],
+    ["type LinearClient$Factory = string;"],
+    ["type $LinearClient = string;"],
+    ["type LinearClient\u00e9 = string;"],
+    ['const migration = "linear-deferral-migration";'],
+    ['import { migrate } from "./linear-deferral-migration.ts";'],
+    ['import { move } from "./linear-deferral/move.ts";'],
+    ['import { x } from "./nonlinear-transport.ts";'],
+    ['const owner = "harness:shared/tracker/linear-transport.ts";'],
+    ['import { checkLinearFacets } from "./shared/tracker/linear-facets.ts";'],
+    [
+      'import { defaultTransport } from "./shared/tracker/github/transport.ts";',
+    ],
     ['export const DEFAULT_ADAPTER = "linear";'],
     ['sides.add("linear");'],
     ['Object.hasOwn(area, "linear");'],
@@ -275,6 +298,23 @@ describe("tokens", () => {
     ["call `mcp__github__create_issue`"],
   ])("a mention that calls nothing is not: %s", (line) => {
     expect(violations("plugin/x.ts", line)).toEqual([]);
+  });
+});
+
+describe("raw adapter modules", () => {
+  test("every Linear adapter module exporting a transport is caught when imported", async () => {
+    const raw: string[] = [];
+    for (const path of repoFiles(root)) {
+      if (!path.startsWith(`${ADAPTERS}linear`) || !path.endsWith(".ts"))
+        continue;
+      const exported = Object.keys(await import(join(root, path)));
+      if (exported.some((name) => /Transport$/.test(name))) raw.push(path);
+    }
+    expect(raw).toContain(`${ADAPTERS}linear-transport.ts`);
+    for (const path of raw)
+      expect(
+        violations("plugin/x.ts", `import * as raw from "../${path}";`),
+      ).toMatchObject([{ rule: "tracker-boundary", file: "plugin/x.ts" }]);
   });
 });
 
@@ -328,6 +368,33 @@ describe("the gate", () => {
       expect(checkTrackerBoundary(dir)).toBe(1);
     }
   });
+  const reaches = [
+    ["the client type", "export type C = LinearClient;\n"],
+    [
+      "a deferral client",
+      'import { deferralClient } from "../../shared/tracker/linear-deferral.ts";\n',
+    ],
+    [
+      "a raw transport",
+      'import { defaultTransport } from "../../shared/tracker/linear-transport.ts";\n',
+    ],
+  ] as const;
+  test.each(reaches)(
+    "fails %s in a harness skill or shared library, not in the adapters",
+    (_what, text) => {
+      const gate = (path: string) =>
+        checkTrackerBoundary(
+          scratch({
+            "plugin/shared/ok.ts": "export {};",
+            [path]: text,
+            [ALLOW]: "",
+          }),
+        );
+      expect(gate("packages/harness/src/skills/x/defer.ts")).toBe(1);
+      expect(gate("packages/harness/src/shared/x/defer.ts")).toBe(1);
+      expect(gate(`${ADAPTERS}linear-x.ts`)).toBe(0);
+    },
+  );
   test("fails a direct call and a stale entry", () => {
     const dir = scratch({
       "plugin/skills/work-batch/SKILL.md": "Use `mcp__linear__save_issue`.",

@@ -21,7 +21,6 @@ import { snapshotBaseHooks } from "../../../../packages/harness/src/gc/kinds/wor
 import {
   ancestry,
   holderReading,
-  onlyUnrelatedMountWarnings,
   worktreeActivity,
 } from "../../../../packages/harness/src/gc/kinds/worktree-git.ts";
 import {
@@ -29,6 +28,7 @@ import {
   detachedSource,
   worktreeProof,
 } from "../../../../packages/harness/src/gc/kinds/worktree-proof.ts";
+import { onlyUnrelatedMountWarnings } from "../../../../packages/harness/src/shared/lsof-mounts.ts";
 import { HOOKS_DIR } from "../../../../packages/harness/src/shared/worktree-hooks.ts";
 import * as guardedSpawn from "../../../../plugin/shared/guarded-git-spawn.ts";
 
@@ -326,7 +326,7 @@ test("a detached worktree is proven by the pull request a drive attached it to, 
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; pull request #7 is named by the drive's tree record",
+        "detached HEAD has an open pull request; HEAD is detached; pull request #7 is named by the drive's tree record",
     },
   });
   expect(ghCalls(f)).toContain("pr view 7 --repo github.com/team/repo");
@@ -350,7 +350,7 @@ test("a detached worktree no drive recorded is judged by the pull requests the f
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; the forge lists pull requests #9, #10 as holding its commit",
+        "detached HEAD has an open pull request; HEAD is detached; the forge lists pull requests #9, #10 as holding its commit",
     },
   });
   expect(ghCalls(f)).toContain(
@@ -498,7 +498,7 @@ test("a detached worktree moved onto a stacked branch's work is not proven by th
     value: {
       state: "live",
       reason:
-        "branch has an open pull request; HEAD is detached; the forge lists pull request #8 as holding its commit",
+        "detached HEAD has an open pull request; HEAD is detached; the forge lists pull request #8 as holding its commit",
     },
   });
   // The record's own branch holding the head makes it the drive's work again
@@ -813,6 +813,11 @@ test("lsof's warnings set aside only mounts that neither hold the worktree nor l
     ),
   ).toBe(true);
   expect(unrelated(warning("/home/dev/trees/application"))).toBe(true);
+  // The line lsof adds where the mount table supplies a device number.
+  const assumed = '      assuming "dev=1000006" from mount table\n';
+  expect(unrelated(warning("/Volumes/Backups") + assumed)).toBe(true);
+  expect(unrelated(warning("/home/dev") + assumed)).toBe(false);
+  expect(unrelated(assumed)).toBe(false);
   // The worktree's own mount, as given or as resolved, or a mount inside it.
   expect(unrelated(warning("/home/dev"))).toBe(false);
   expect(unrelated(warning("/"))).toBe(false);
@@ -928,3 +933,61 @@ describe("the holder reading of one lsof run", () => {
     });
   });
 });
+
+test.skipIf(process.platform !== "linux")(
+  "a container's hidden process lsof passes over leaves the holder unknown only when it mounts the worktree",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "gc-hidden-holder-"));
+    const bin = join(root, "bin");
+    const tree = join(root, "tree");
+    mkdirSync(bin);
+    mkdirSync(tree);
+    writeFakeProgram(join(bin, "lsof"), "#!/bin/sh\nexit 1\n");
+    // The working-directory probe finds process 4242 hidden, its links not its
+    // user's, and in a nested namespace, with `source` of the host's one file system among its mounts.
+    const reading = (source: string): unknown => {
+      writeFakeProgram(
+        join(bin, "sh"),
+        `#!/bin/sh
+case "$2:$3" in
+  *"exec find"*) printf '/proc/1\\t/\\nhidden /proc/4242\\n' ;;
+  *:sh) printf '==self==\\nNStgid:\\t9\\n==rc:0==\\n==pid:4242==\\nNStgid:\\t4242\\t1\\n==rc:0==\\n' ;;
+  *:mounts) printf '==self==\\n2 1 8:1 / /\\n==rc:0==\\n==pid:4242==\\n9 8 0:50 / /\\n10 9 8:1 %s /w\\n==rc:0==\\n' '${source}' ;;
+  *) exit 9 ;;
+esac
+`,
+      );
+      const module = resolve(
+        import.meta.dir,
+        "../../../../packages/harness/src/gc/kinds/worktree-git.ts",
+      );
+      const read = Bun.spawnSync(
+        [
+          process.execPath,
+          "-e",
+          `const { holderOf } = await import(${JSON.stringify(module)});
+console.log(JSON.stringify(await holderOf(${JSON.stringify(tree)})));`,
+        ],
+        {
+          env: {
+            ...process.env,
+            PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: 30_000,
+        },
+      );
+      expectSpawnExit(read, 0);
+      return JSON.parse(read.stdout.toString());
+    };
+    expect(reading(join(root, "elsewhere"))).toEqual({ held: false });
+    expect(reading(tree)).toEqual({
+      held: null,
+      unknown: expect.stringContaining(
+        "process 4242 runs in a nested PID namespace that mounts",
+      ),
+    });
+  },
+  60_000,
+);

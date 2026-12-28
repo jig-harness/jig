@@ -148,6 +148,29 @@ describe("GitHub write-verified comment trust", () => {
     ]);
   });
 
+  it("rejects a present non-string lastEditedAt instead of treating the comment as unedited", async () => {
+    const { t } = gitHub(() => ({
+      repository: {
+        issue: {
+          id: "I_42",
+          comments: conn([
+            {
+              id: "C1",
+              body: "<!-- epic-acceptance-verdict: ACCEPT -->",
+              createdAt: "2026-12-01T00:00:00Z",
+              lastEditedAt: 12345,
+              authorAssociation: "MEMBER",
+              author: { login: "dana", id: "U_dana" },
+            },
+          ]),
+        },
+      },
+    }));
+    await expect(t.issueComments("#42")).rejects.toThrow(
+      /unreadable comment node/,
+    );
+  });
+
   it("reuses cached write permissions through permission-cache.ts", async () => {
     const store = memoryStore();
     let collaboratorCalls = 0;

@@ -10,6 +10,7 @@ interface DriverOptions {
   maxRounds: string | undefined;
   /** `--pass-model`: the model each pass runs on, for this run (`pass-model.ts`). */
   passModel: string | undefined;
+  routingStage: string | undefined;
   /** `--pass-args`: extra words for a `claude` pass, for this run (`pass-args.ts`). */
   passArgs: string | undefined;
   dryRun: boolean;
@@ -48,6 +49,7 @@ function flagValue(argv: string[], index: number): string {
 const DRIVER_FLAGS = new Set([
   "--max-rounds",
   "--pass-model",
+  "--routing-stage",
   "--pass-args",
   "--handoff-at",
   "--pass-timeout",
@@ -121,6 +123,9 @@ function parseFlag(
     case "--pass-model":
       options.passModel = flagValue(argv, index);
       return index + 1;
+    case "--routing-stage":
+      options.routingStage = flagValue(argv, index);
+      return index + 1;
     case "--pass-args":
       options.passArgs = passArgsValue(argv, index);
       return index + 1;
@@ -154,6 +159,7 @@ export function parseDriverOptions(argv: string[]): DriverOptions {
     pr: "",
     maxRounds: undefined,
     passModel: undefined,
+    routingStage: undefined,
     passArgs: undefined,
     dryRun: false,
     botsOnly: false,

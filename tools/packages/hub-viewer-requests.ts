@@ -1,5 +1,6 @@
 // Scope: what the viewer tests send a whole Hub over its real listeners: Alice
 // behind the trusted front, in a signed-in browser, or with a scoped token.
+import { createHash } from "node:crypto";
 import { expect } from "bun:test";
 import {
   FRONT_SECRET,
@@ -134,3 +135,7 @@ export const refreshOf = (tokenId: string, key: string) =>
   frame("viewer.token.refresh", { idempotencyKey: key, tokenId });
 export const revokeOf = (tokenId: string) =>
   frame("viewer.token.revoke", { idempotencyKey: "revoke", tokenId });
+
+/** The name a viewer reads a hold or stop by: a digest of its request ID. */
+export const holdNamed = (requestId: string): string =>
+  `hold:${createHash("sha256").update(requestId).digest("hex").slice(0, 32)}`;

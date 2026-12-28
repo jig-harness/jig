@@ -34,11 +34,15 @@ export function readSignal(
   return parts.length === 1 ? parts[0] : AbortSignal.any(parts);
 }
 
-/** Throw before a read starts when its signal has already aborted. */
-export function refuseStopped(signal: AbortSignal | undefined): void {
-  if (signal?.aborted !== true) return;
+/** The error of a read its aborted `signal` stopped, naming the signal's reason. */
+export function stoppedRead(signal: AbortSignal): FacetReadStopped {
   const reason: unknown = signal.reason;
-  throw reason instanceof Error
+  return reason instanceof Error
     ? new FacetReadStopped(`the facet read was stopped: ${reason.message}`)
     : new FacetReadStopped("the facet read was stopped");
+}
+
+/** Throw before a read starts when its signal has already aborted. */
+export function refuseStopped(signal: AbortSignal | undefined): void {
+  if (signal?.aborted === true) throw stoppedRead(signal);
 }

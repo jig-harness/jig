@@ -18,6 +18,7 @@
 
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -26,6 +27,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 
 const SCRIPT = join(
   import.meta.dir,
@@ -165,7 +167,7 @@ function plan(overrides: Record<string, unknown> = {}): string {
 async function runScript(
   args: string[],
   stdin: string,
-  opts: { cwd?: string } = {},
+  opts: { cwd?: string; env?: Record<string, string> } = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const proc = Bun.spawn(["bun", SCRIPT, ...args], {
     stdin: new TextEncoder().encode(stdin),
@@ -187,6 +189,7 @@ async function runScript(
       // Point drive-state at an empty dir so `rounds` resolves without touching
       // any real per-clone drive state.
       DRIVE_PR_STATE_DIR: workDir,
+      ...opts.env,
     },
   });
   const [stdout, stderr, exitCode] = await Promise.all([
@@ -589,6 +592,33 @@ describe("verification-fit.ts record", () => {
     expect(record.plan).not.toHaveProperty("localChecks");
     // Echoed to stdout so the round report can quote it verbatim.
     expect(JSON.parse(r.stdout).verdict).toBe("over-strict");
+  });
+
+  it("refuses a log inside the real state directory while the test state guard is on, and writes nothing there", async () => {
+    const real = join(workDir, "real-state");
+    const log = join(real, "verification-fit.jsonl");
+    const r = await runScript(
+      [
+        "4032",
+        "--verdict",
+        "proportionate",
+        "--area",
+        REAL_AREA,
+        "--evidence",
+        "box caught a CI-only env bug",
+      ],
+      PLAN,
+      {
+        env: {
+          JIG_VERIFICATION_FIT_LOG: log,
+          JIG_TEST_STATE_GUARD: join(workDir, "fit-guard.log"),
+          JIG_TEST_STATE_REAL_DIR: real,
+        },
+      },
+    );
+    expectSpawnExitNot(r, 0, "verification-fit into the real state directory");
+    expect(r.stderr).toContain("real state directory");
+    expect(existsSync(log)).toBe(false);
   });
 
   it("accumulates — a second record appends rather than overwrites", async () => {

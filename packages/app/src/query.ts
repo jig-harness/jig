@@ -91,11 +91,13 @@ export const namedOrders = [
 ] as const satisfies readonly [string, readonly WorkListSortSpec[]][];
 
 /** The repositories of the work this viewer can see now. */
-export function visibleRepositories(state: LiveState): string[] {
-  const rows = [...(state.view?.rows.values() ?? [])];
-  return [...new Set(rows.map(({ repoId }) => repoId))].sort((a, b) =>
-    a.localeCompare(b),
-  );
+export function visibleRepositories(
+  state: Pick<LiveState, "authority" | "view">,
+): string[] {
+  const repositories =
+    state.authority?.repositories ??
+    Array.from(state.view?.rows.values() ?? [], ({ repoId }) => repoId);
+  return [...new Set(repositories)].sort((a, b) => a.localeCompare(b));
 }
 
 export function withTieBreak(

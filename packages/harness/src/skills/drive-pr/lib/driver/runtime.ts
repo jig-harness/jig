@@ -46,6 +46,11 @@ interface DriverRuntime {
    */
   stopLimitedUntil: string | null;
   /**
+   * Why this stop kept an active CI hold, and what its guarded release must
+   * name (`stop-ci-hold.ts`); `null` when no hold was kept.
+   */
+  stopCiHold: import("../state/stop-ci-hold-record.ts").StopCiHold | null;
+  /**
    * The vendors whose usage-limit scan of the last failed pass was cut short
    * before it found a wall (`DetectOpts.onScanTruncated`); empty when every
    * scan finished, or before a pass failed. A stop on that failure says so
@@ -122,7 +127,8 @@ interface DriverRuntime {
    * sleeping through a wall previously went unnoticed until the sleep's OWN
    * up-to-six-hour timer elapsed, holding the compromised lock's refresh
    * going the entire time. `touchLock` aborts this the moment it
-   * notices, the same way `stopActivePass` already ends a live pass.
+   * notices, the same way `stopActivePass` already ends a live pass. The
+   * zero-run check (`zero-run-witness.ts`) sets it for its forge reads too.
    */
   quotaSleepAbort: AbortController | null;
 
@@ -170,6 +176,7 @@ export const driverRuntime: DriverRuntime = {
   stallFinish: null,
   stallReasons: null,
   stopLimitedUntil: null,
+  stopCiHold: null,
   forgeLimitWaits: 0,
   quotaScanTruncated: [],
   passRound: null,

@@ -225,18 +225,76 @@ describe("the nightly run's report", () => {
     for (const row of rows) expect(row.match(/`/g)?.length ?? 0).toBe(4);
   });
 
-  test("a stale entry names the platform it recovered on", () => {
+  test("a stale hook entry names its platform and failure text", () => {
     const { text } = buildReport({
       ...base,
       jobs: [job("gates (windows, 1/2)", "success")],
       results: [
         result({
           verdict: "passed",
-          stale: [{ file: "a.test.ts", name: "recovers", issue: "#1" }],
+          stale: [
+            {
+              file: "a.test.ts",
+              name: "(unnamed)",
+              issue: "#1",
+              failure: "resource busy",
+            },
+          ],
         }),
       ],
     });
-    expect(text).toContain("`recovers` on windows (#1)");
+    expect(text).toContain(
+      '`(unnamed)` with `"resource busy"` on windows (#1)',
+    );
+  });
+
+  test("an unconfirmed hook entry is listed to verify, never to remove", () => {
+    const { red, text } = buildReport({
+      ...base,
+      jobs: [job("gates (windows, 1/2)", "success")],
+      results: [
+        result({
+          unconfirmed: [
+            {
+              file: "a.test.ts",
+              name: "(unnamed)",
+              issue: "#1",
+              failure: "resource busy",
+            },
+          ],
+        }),
+      ],
+    });
+    expect(red).toBe(false);
+    expect(text).toContain("### Recorded hook failures to verify");
+    expect(text).toContain(
+      '`(unnamed)` with `"resource busy"` on windows (#1)',
+    );
+    expect(text).not.toContain("Remove these entries");
+  });
+
+  test("stale hook entries that differ only in spacing or late in their text stay apart", () => {
+    const long = "x".repeat(320);
+    const stale = [
+      "resource busy",
+      "resource  busy",
+      `${long} first`,
+      `${long} second`,
+    ].map((failure) => ({
+      file: "a.test.ts",
+      name: "(unnamed)",
+      issue: "#1",
+      failure,
+    }));
+    const { text } = buildReport({
+      ...base,
+      jobs: [job("gates (windows, 1/2)", "success")],
+      results: [result({ verdict: "passed", stale })],
+    });
+    expect(text).toContain('`"resource busy"`');
+    expect(text).toContain('`"resource\\u0020\\u0020busy"`');
+    expect(text).toContain(`${long} first`);
+    expect(text).toContain(`${long} second`);
   });
 
   test("an unreadable result or a failed download turns the run red and says so", () => {
@@ -259,12 +317,23 @@ describe("the nightly run's report", () => {
   test("reads every result file, and names one it cannot read", () => {
     const dir = mkdtempSync(join(tmpdir(), "jig-nightly-results-"));
     temporary.push(dir);
-    writeFileSync(join(dir, "result-a.json"), JSON.stringify(result({})));
+    const hookEntry = {
+      file: "a.test.ts",
+      name: "(unnamed)",
+      issue: "#1",
+      failure: "resource busy",
+    };
+    writeFileSync(
+      join(dir, "result-a.json"),
+      JSON.stringify(result({ stale: [hookEntry], unconfirmed: [hookEntry] })),
+    );
     writeFileSync(join(dir, "result-b.json"), "{");
     writeFileSync(join(dir, "result-c.json"), JSON.stringify({ job: "x" }));
     writeFileSync(join(dir, "notes.txt"), "ignored");
     const { results, unreadable } = readResults(dir);
     expect(results).toHaveLength(1);
+    expect(results[0]?.stale).toEqual([hookEntry]);
+    expect(results[0]?.unconfirmed).toEqual([hookEntry]);
     expect(unreadable).toEqual(["result-b.json", "result-c.json"]);
     const whole = result({});
     for (const [name, broken] of [
@@ -273,9 +342,14 @@ describe("the nightly run's report", () => {
       ["bad-platform", { ...whole, platform: "plan9" }],
       ["bad-failure", { ...whole, newFailures: [{}] }],
       ["bad-stale", { ...whole, stale: [{ file: "a", name: "b" }] }],
+      [
+        "bad-stale-failure",
+        { ...whole, stale: [{ ...hookEntry, failure: 3 }] },
+      ],
+      ["bad-unconfirmed", { ...whole, unconfirmed: [{}] }],
     ] as const)
       writeFileSync(join(dir, `${name}.json`), JSON.stringify(broken));
-    expect(readResults(dir).unreadable).toHaveLength(7);
+    expect(readResults(dir).unreadable).toHaveLength(9);
     expect(readResults(join(dir, "missing"))).toEqual({
       results: [],
       unreadable: [],

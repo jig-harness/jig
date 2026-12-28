@@ -45,14 +45,17 @@ function highest(drive: DriveDb, pr: string): number {
   return row.round ?? 0;
 }
 
-function hasRow(drive: DriveDb, pr: string, head: string): boolean {
-  return (
-    drive.db
-      .query(
-        "SELECT 1 FROM review_rounds WHERE clone = ? AND pr = ? AND head = ?",
-      )
-      .get(drive.clone, canonicalPr(pr), head) !== null
-  );
+function roundForHead(
+  drive: DriveDb,
+  pr: string,
+  head: string,
+): number | undefined {
+  const row = drive.db
+    .query(
+      "SELECT round FROM review_rounds WHERE clone = ? AND pr = ? AND head = ?",
+    )
+    .get(drive.clone, canonicalPr(pr), head) as { round: number } | null;
+  return row?.round;
 }
 
 /**
@@ -67,25 +70,31 @@ function countHead(
   head: string,
   floor: number,
   knownHead = "",
-): { round: number; counted: boolean } {
+): { round: number; headRound: number; counted: boolean } {
   return inTransaction(drive.db, () => {
     // The state's own counted head carries rounds no row records (a state
     // kept from before the table, or seeded from a ledger): record it at the
     // ordinal the state holds, whichever head is being counted, so it is
     // never counted again.
-    if (knownHead !== "" && floor > 0 && !hasRow(drive, pr, knownHead))
+    if (
+      knownHead !== "" &&
+      floor > 0 &&
+      roundForHead(drive, pr, knownHead) === undefined
+    )
       drive.db.run(
         "INSERT OR IGNORE INTO review_rounds (clone, pr, head, round, settled, at) VALUES (?, ?, ?, ?, 0, ?)",
         [drive.clone, canonicalPr(pr), knownHead, floor, currentIso()],
       );
     const top = Math.max(highest(drive, pr), floor);
-    if (head === knownHead && floor > 0) return { round: top, counted: false };
-    const inserted = drive.db.run(
-      "INSERT OR IGNORE INTO review_rounds (clone, pr, head, round, settled, at) VALUES (?, ?, ?, ?, 0, ?)",
-      [drive.clone, canonicalPr(pr), head, top + 1, currentIso()],
+    const existing = roundForHead(drive, pr, head);
+    if (existing !== undefined)
+      return { round: top, headRound: existing, counted: false };
+    const next = top + 1;
+    drive.db.run(
+      "INSERT INTO review_rounds (clone, pr, head, round, settled, at) VALUES (?, ?, ?, ?, 0, ?)",
+      [drive.clone, canonicalPr(pr), head, next, currentIso()],
     );
-    const counted = inserted.changes === 1;
-    return { round: counted ? top + 1 : top, counted };
+    return { round: next, headRound: next, counted: true };
   });
 }
 
@@ -125,7 +134,7 @@ export function reviewRound(store: StateStore, pr: string): number {
 }
 
 /**
- * The ordinal a reviewed head has now, or would receive if counted next.
+ * The shared round count after a head would be counted.
  *
  * This is the read-only counterpart of `countHead`. Consumers that need to
  * compare evidence before `bump-round` must use the head history, rather than
@@ -141,14 +150,15 @@ export function prospectiveReviewRound(
   const drive = driveDb(store.stateDir);
   const top = Math.max(highest(drive, pr), state.rounds);
   if (head === state.lastCountedHead && state.rounds > 0) return top;
-  return hasRow(drive, pr, head) ? top : top + 1;
+  return roundForHead(drive, pr, head) === undefined ? top + 1 : top;
 }
 
 /**
  * `bump-round`: count `head` as the drive's round, and set the drive state's
  * `rounds` and `lastCountedHead` from the record in the same transaction
- * and the same hold of the state lock. A head the state already counted is
- * left as it is.
+ * and the same hold of the state lock. The ordinal is returned only when
+ * this head owns the current round, so an earlier head cannot file evidence
+ * against a later head's round.
  */
 export async function bumpDriveRound(
   store: StateStore,
@@ -158,37 +168,30 @@ export async function bumpDriveRound(
   return store.locked(async () => {
     const { state } = store.read();
     const drive = driveDb(store.stateDir);
-    if (state.lastCountedHead === head) {
-      // Other loops may have counted past this head since: take their count.
-      const shared = Math.max(highest(drive, pr), state.rounds);
-      if (shared === state.rounds) return state.rounds;
-      const synced = inTransaction(drive.db, (): DriveState => {
-        const moved = { ...state, rounds: shared };
-        store.write(moved);
-        return moved;
-      });
-      await store.renderHandoff(synced);
-      return synced.rounds;
-    }
     const next = inTransaction(drive.db, (): DriveState => {
-      const { round } = countHead(
+      const { round, headRound } = countHead(
         drive,
         pr,
         head,
         state.rounds,
-        state.lastCountedHead ?? "",
+        state.lastCountedHead,
       );
+      if (headRound !== round)
+        fail(
+          3,
+          `bump-round: ${head} belongs to round ${headRound}, but #${pr} is at round ${round}`,
+        );
+      if (round === state.rounds && head === state.lastCountedHead)
+        return state;
       const base = { ...state, rounds: round, lastCountedHead: head };
-      // Progress only on a round that advanced: a head another loop already
-      // counted moves the pointer, not the count.
-      const counted =
+      const updated =
         round > state.rounds
           ? withProgress(base, "round-advanced", Temporal.Now.instant())
           : base;
-      store.write(counted);
-      return counted;
+      store.write(updated);
+      return updated;
     });
-    await store.renderHandoff(next);
+    if (next !== state) await store.renderHandoff(next);
     return next.rounds;
   });
 }

@@ -23,7 +23,8 @@
  *               name is the category's `prefix` and its id. A category lists
  *               its `labels`, accepts any slug `open` matches (a regular
  *               expression matched against the whole slug), or both; it
- *               may set `max` and `recommended` (warnings) and `requires`
+ *               may set `max` (rejected above it) and `recommended` (a
+ *               warning when absent) and `requires`
  *               (labels that must all be present whenever one of its labels is).
  *               A category that is `required` needs at least one of its labels
  *               on every issue, except one carrying a flag or type its
@@ -124,8 +125,9 @@ export interface LabelCategory {
   requires: string[];
   requiresOneOf: string[];
   /**
-   * Its values live in a tracker field the adapter reads as labels and
-   * never writes: set on the field after filing, never filed as labels.
+   * Its values live in a tracker field the adapter reads as labels and does
+   * not write through labels: kept out of label writes, and values not written
+   * through another filing field are set on the field after filing.
    */
   fieldOnly: boolean;
 }

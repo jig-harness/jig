@@ -177,7 +177,7 @@ function denied(reason: string): Denied<never> {
 }
 
 /** The first directory at or above `dir` that a Git working tree starts in. */
-function treeAbove(dir: string): string | null {
+export function treeAbove(dir: string): string | null {
   for (let at = resolve(dir); ; at = dirname(at)) {
     if (existsSync(join(at, ".git"))) return at;
     if (dirname(at) === at) return null;

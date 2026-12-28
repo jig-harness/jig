@@ -27,7 +27,7 @@ const config = readHostConfig(file);
 const { state, instance: instanceId } = config;
 const { hostId } = openEnrollmentState(state, instanceId).current();
 
-await follow(config, (hub, { now }) => {
+const written: Parameters<typeof follow>[1] = (hub, { now }) => {
   /** When the loop recovers, nothing of an earlier process runs any more. The
    * ledger asks of this process's own launch too, and that one may run. In the
    * unit the ledger proves the end itself, so it is told nothing here. */
@@ -72,6 +72,7 @@ await follow(config, (hub, { now }) => {
     observe,
   });
   const ledger: LaunchLedger = {
+    launchEnded: effects.launchEnded,
     async perform(lease, effect, handOver, beforeHandOver, beforeReserve) {
       note("perform", { lease, effect });
       const { workId, attempt, leaseId } = lease;
@@ -84,6 +85,16 @@ await follow(config, (hub, { now }) => {
         async () => {
           note("handed-over", { workId, attempt });
           const handed = await handOver();
+          const target = effect.target as unknown as {
+            route?: { runner?: string };
+          };
+          const runner = target.route?.runner;
+          const hold = runner && join(dirname(file), `hold-${runner}`);
+          if (hold && existsSync(hold)) {
+            note("held", { workId, attempt, runner });
+            while (existsSync(hold)) await Bun.sleep(20);
+            note("hold-released", { workId, attempt, runner });
+          }
           // A process beside the harness, in the attempt's control group.
           if (existsSync(join(dirname(file), "unit-leftover"))) {
             const [, unit] = readFileSync("/proc/self/cgroup", "utf8")
@@ -117,6 +128,10 @@ await follow(config, (hub, { now }) => {
       return outcome;
     },
     async exited(workId, attempt, proof) {
+      // While this file exists, stop before recording the worker's exit.
+      const busy = join(dirname(file), "exit-busy");
+      if (existsSync(busy)) note("exit-waiting", { workId, attempt });
+      while (existsSync(busy)) await Bun.sleep(20);
       const outcome = await effects.exited(workId, attempt, proof);
       note("exited", { attempt, ...outcome });
     },
@@ -126,6 +141,7 @@ await follow(config, (hub, { now }) => {
   };
   return {
     ledger,
+    ownIssues: async () => new Set(),
     async measure({ workId, attempt }: Grant, measured: Measured) {
       note("measure", { workId, attempt, measured });
       // While this file exists, the Hub fails on every such report.
@@ -142,6 +158,12 @@ await follow(config, (hub, { now }) => {
         executionMeta,
         measured,
       });
+      // The Hub refuses the result of the work that this file names.
+      const refused = join(dirname(file), "finish-refused");
+      if (existsSync(refused) && readFileSync(refused, "utf8") === workId)
+        throw new HubRefusal("stale-evidence", "the result was refused");
     },
   };
-});
+};
+
+await follow(config, written, file);

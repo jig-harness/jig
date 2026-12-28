@@ -385,33 +385,34 @@ siblings the question omits keep their batch hold and wait on the named
 members' question without a need of their own. The last named member's
 release, by an answer or by leaving the dispatch states, releases those
 siblings from the batch record. A question that names no member is about the whole
-batch: it is one need, on the batch's anchor, the other members wait on it
+batch: it is one need, on the first item in the dispatched batch (the item
+its launch record is kept on), the other members wait on it
 with no need of their own, and its answer releases every member the record
 still holds that the pass never claimed. When an open pull request carries
-the anchor, or the anchor rests in `pr_open`, the anchor's claim stays with
+that first item, or it rests in `pr_open`, its claim stays with
 that pull request, and the members the pass never claimed wait on the
-question like any other; the question is raised on the anchor all the same.
-Its answer goes to a continuation rather than to the anchor. The scope is the
+question like any other; the question is raised on that first item all the same.
+Its answer goes to a continuation rather than to that first item. The scope is the
 members the pass never claimed that the record still holds, that no session
 holds and that the tracker reads unclaimed; the tick releases them in the
-batch's launch record, reading the anchor and each member once, and leaves
-the anchor, its claim and its pull request untouched. The answer's carry
-names the scope, the anchor and what carries it; the next pickup of any
-member in the scope, a batch's included, takes it once, and a launch the
-anchor is part of never does. That session is handed the chosen option with
-its bounds: no claim on the anchor and nothing changed on its branch or pull
+batch's launch record, reading the first item and each member once, and leaves
+that first item, its claim and its pull request untouched. The answer's carry
+names the scope, the first item and what carries it; the next pickup of any
+member in the scope, a batch's included, takes it once, and a launch that
+first item is part of never does. That session is handed the chosen option with
+its bounds: no claim on the first item and nothing changed on its branch or pull
 request, the answer acted on only for the scope, and a member another session
 holds left to it. While it lives, its launch record holds the whole scope, so
 no other launch takes a member it may act on; once it ends, a member it did
 not claim is an ordinary unclaimed item. A launch that does not start gives
 the carry back for the next one. The answer reads done because the release
-carried it out, its detail names the members released and the anchor kept,
+carried it out, its detail names the members released and the first item kept,
 and, once a pickup takes the carry, which launch was handed it. Once the
 answer released every member the pass never claimed, the question is not
-raised again while the anchor keeps its claim. With no
-member left to act on, or when what carries the anchor cannot be read that
+raised again while that first item keeps its claim. With no
+member left to act on, or when what carries the first item cannot be read that
 tick, the answer is refused with why, and the person answers again once that
-changes. The anchor's release any other way, as when its pull request merges
+changes. Releasing that first item any other way, as when its pull request merges
 and it leaves the dispatch states, frees the members as for any whole-batch
 question.
 

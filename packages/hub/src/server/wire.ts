@@ -1,5 +1,5 @@
 import type { IncomingMessage } from "node:http";
-import { RequestRefusal } from "./refusal.ts";
+import { failedCheck, RequestRefusal } from "./refusal.ts";
 
 const SINGLETON_HEADERS = new Set([
   "authorization",
@@ -126,8 +126,9 @@ export async function readBody(
       cleanUp();
       resolve(Buffer.concat(chunks, length));
     }
+    // The sender went away before its whole body came.
     function close() {
-      refuse(new RequestRefusal("invalid-request"));
+      refuse(failedCheck("sender-left", "invalid-request"));
     }
     function abort() {
       refuse(signal.reason);

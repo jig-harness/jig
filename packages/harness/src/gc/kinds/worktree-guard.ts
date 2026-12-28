@@ -348,17 +348,20 @@ export function proveUnreadable(resource: Resource): Proof {
 
 /**
  * The dead collectors' claims standing on worktrees that are still on the
- * disk, by path: a worktree that is active, dirty or locked is never
- * collected, so its claim would otherwise go unreported. A claim on an
- * earlier incarnation of the worktree is not standing on it.
+ * disk, keyed by their checkout identity. An active, dirty or locked
+ * worktree is never collected, so its claim would otherwise go unreported.
+ * Ignore claims superseded by a new incarnation of the worktree.
  */
-export function standingClaims(root = guardRoot()): Map<string, string | null> {
+export function standingClaims(
+  identity: (path: string) => string,
+  root = guardRoot(),
+): Map<string, string | null> {
   return new Map(
     staleAdmissions(root)
       .filter(
         (admission) => admission.submitted !== null && !superseded(admission),
       )
-      .map(({ path, submitted }) => [path, submitted]),
+      .map(({ path, submitted }) => [identity(path), submitted]),
   );
 }
 

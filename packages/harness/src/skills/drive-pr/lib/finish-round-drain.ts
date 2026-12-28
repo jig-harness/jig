@@ -222,6 +222,26 @@ async function claimFinding(
   return { item, token };
 }
 
+function unreadableAnswerOutcome(
+  item: HeldRecord,
+  answerRes: Awaited<ReturnType<typeof run>>,
+): ItemOutcome {
+  // Stored state became unreadable while reading history before posting or
+  // recording `summaryAnswers` after posting. Mirror claim/release/thread
+  // exit-3 handling instead of attempting `unclaim-held` on unreadable state
+  // or downgrading a batch-wide failure to a per-key PARTIAL/6 refusal.
+  const postedNote =
+    answerRes.stdout.trim() !== "" ? " (the answer comment posted)" : "";
+  return {
+    ...refused(item, 3, answerRes.stderr),
+    abort: {
+      code: 1,
+      state: "BATCH_UNREADABLE",
+      why: `answer-summary-finding.ts could not read this PR's state while handling '${item.key}'${postedNote} — stopping the drain rather than operating on unreadable state`,
+    },
+  };
+}
+
 async function settleFinding(
   pr: string,
   { item, token }: FindingClaim,
@@ -231,6 +251,7 @@ async function settleFinding(
   const refusal = (code: number, diagnostic: string) =>
     refused(item, code, diagnostic);
   if (answerRes.code !== 0) {
+    if (answerRes.code === 3) return unreadableAnswerOutcome(item, answerRes);
     // Give the claim back immediately rather than leaving it to expire, so a
     // retry — this round or the next — is not blocked behind the staleness
     // window. The retry must still start with a fresh `claim-held`: this

@@ -97,7 +97,11 @@ interface Judged {
  * judged dead, never for one that cannot be read or judged. `null` when the
  * file is gone.
  */
-function judged(path: string, namedPid: number | null): Judged | null {
+function judged(
+  path: string,
+  namedPid: number | null,
+  deadline?: number,
+): Judged | null {
   let content: string;
   try {
     content = readFileSync(path, "utf8");
@@ -119,7 +123,7 @@ function judged(path: string, namedPid: number | null): Judged | null {
       proven: false,
       text: `${path}: it names no holder to judge`,
     };
-  const verdict = isAliveSync(identity);
+  const verdict = isAliveSync(identity, undefined, deadline);
   const reason = verdict.ok ? verdict.value.reason : verdict.failure.reason;
   const holder: Holder = !verdict.ok ? "unknown" : verdict.value.state;
   // Proof needs a positive match: the record's host ID is this host's own.
@@ -143,6 +147,10 @@ function namedPid(name: string): number | null {
 /** A Worker has its own set even when its process id matches this isolate's. */
 const heldReaderTokens = new Set<string>();
 class GcAdmissionBusy extends GcError {}
+/** Whether scratch admission was refused only because another process held it. */
+export function gcAdmissionBusy(error: unknown): boolean {
+  return error instanceof GcAdmissionBusy;
+}
 class StaleScratchCollector extends GcError {}
 
 export function sharedGcLock(kind: string, root = gcLockRoot()): () => void {
@@ -204,11 +212,13 @@ function reapProvenDeadTokens(
   kind: string,
   dir: string,
   names: string[],
+  deadline = Infinity,
 ): string[] {
   return names.filter((name) => {
+    if (performance.now() >= deadline) return true;
     const path = join(dir, name);
     if (heldReaderTokens.has(path)) return true;
-    const token = judged(path, namedPid(name));
+    const token = judged(path, namedPid(name), deadline);
     if (token === null) return false;
     if (!token.proven) return true;
     rmSync(path, { force: true });
@@ -444,8 +454,9 @@ const FIXTURE_ADMISSION_POLL_MS = 20;
 /** Retry a fixture admission only after its attempt has released every lock. */
 export function retryFixtureGcAdmission<T>(
   admit: () => Outcome<T>,
+  waitMs = FIXTURE_ADMISSION_WAIT_MS,
 ): Outcome<T> {
-  const deadline = performance.now() + FIXTURE_ADMISSION_WAIT_MS;
+  const deadline = performance.now() + waitMs;
   for (;;) {
     const result = admit();
     if (result.ok) return result;
@@ -518,11 +529,33 @@ function refusal(
     : `gc ${kind}: another collection holds ${held?.text ?? writer}`;
 }
 
+function checkCollectorAdmission(
+  kind: string,
+  dir: string,
+  deadline?: number,
+): void {
+  const tokens = reapProvenDeadTokens(
+    kind,
+    dir,
+    readdirSync(dir).filter((name) => name.startsWith("reader-")),
+    deadline,
+  );
+  if (deadline !== undefined && performance.now() >= deadline)
+    throw new GcError(`gc ${kind}: admission deadline elapsed`);
+  if (tokens.length === 0) return;
+  // A bounded startup sweep can leave busy scratch for a later pass.
+  const reason =
+    deadline === undefined
+      ? admissionRefusal(kind, dir, tokens)
+      : `gc ${kind}: a creator holds admission; retry collection`;
+  throw new GcError(reason);
+}
+
 export async function exclusiveGcLock<T>(
   kind: string,
   body: () => Promise<T>,
   root = gcLockRoot(),
-  options: { takeOverDead?: boolean } = {},
+  options: { takeOverDead?: boolean; admissionDeadline?: number } = {},
 ): Promise<T> {
   const dir = join(root, kind);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -548,13 +581,7 @@ export async function exclusiveGcLock<T>(
     );
   }
   try {
-    const tokens = reapProvenDeadTokens(
-      kind,
-      dir,
-      readdirSync(dir).filter((name) => name.startsWith("reader-")),
-    );
-    if (tokens.length > 0)
-      throw new GcError(admissionRefusal(kind, dir, tokens));
+    checkCollectorAdmission(kind, dir, options.admissionDeadline);
     return await body();
   } finally {
     rmSync(writer);

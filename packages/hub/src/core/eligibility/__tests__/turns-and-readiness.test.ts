@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { evaluatePrReadiness, isPrDriveSettled } from "../readiness.ts";
 import {
   launchGroupOrder,
+  MAX_STARTS_WAITED,
   orderAcrossRepositories,
   rotateRepositories,
   type TurnOffer,
@@ -181,6 +182,103 @@ describe("fair cross-repository turn-sharing", () => {
     ]);
   });
 
+  test("with one free slot a repository with ready work starts within five starts, whatever the others hold", () => {
+    expect(MAX_STARTS_WAITED).toBe(4);
+    // One slot at a time; the busy repository always has urgent and core work.
+    const run = (quiet: readonly string[], carried: boolean) => {
+      const repos = ["org/busy", ...quiet];
+      const waited = Object.fromEntries(repos.map((repo) => [repo, 0]));
+      const started: string[] = [];
+      for (let n = 0; n < 60; n++) {
+        const [first] = orderAcrossRepositories({
+          offers: [
+            offer("org/busy", `u${n}`, { lane: "urgent", expedited: true }),
+            offer("org/busy", `c${n}`, { objectiveId: "busy" }),
+            ...quiet.map((repo) => offer(repo, "1", { lane: "unallocated" })),
+          ],
+          repoOrder: repos,
+          turnState: { turnIndex: n },
+          hostRanking: {
+            enforce: true,
+            weights: DEFAULT_WEIGHTS,
+            week: { d0: 0, charges: [] },
+            epochs: { startN: {} },
+            objectives: [{ id: "busy", lane: "core" }],
+            ...(carried ? { startsWaited: { ...waited } } : {}),
+          },
+        }).ordered;
+        const repo = first?.repo ?? "";
+        started.push(repo);
+        for (const other of repos)
+          waited[other] = other === repo ? 0 : (waited[other] ?? 0) + 1;
+      }
+      // The most starts of others between two of each quiet repository's.
+      return quiet.map((repo) =>
+        Math.max(
+          ...started
+            .join(",")
+            .split(repo)
+            .slice(0, -1)
+            .map((gap) => gap.split(",").filter(Boolean).length),
+        ),
+      );
+    };
+    expect(run(["org/quiet"], false)).toEqual([-Infinity]);
+    expect(run(["org/quiet"], true)).toEqual([4]);
+    // Two that wait as long take the next two starts, the longer one first:
+    // each waits at most one start more.
+    for (const gap of run(["org/quiet", "org/still"], true))
+      expect(gap).toBeOneOf([MAX_STARTS_WAITED, MAX_STARTS_WAITED + 1]);
+  });
+
+  test("tracker-priority fallback serves the repository whose turn is due", () => {
+    const { ordered } = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "1", { lane: "urgent" }),
+        offer("org/b", "1", { lane: "unallocated" }),
+      ],
+      repoOrder: ["org/a", "org/b"],
+      hostRanking: {
+        enforce: false,
+        weights: DEFAULT_WEIGHTS,
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+        objectives: [],
+        startsWaited: { "org/a": 0, "org/b": MAX_STARTS_WAITED },
+      },
+    });
+    expect(ordered.map((entry) => entry.repo)).toEqual(["org/b", "org/a"]);
+  });
+
+  test("hostRanking gives each objective its share over all repositories", () => {
+    const offers = ["1", "2", "3"].flatMap((id) => [
+      offer("org/a", id, { objectiveId: "a" }),
+      offer("org/b", id, { objectiveId: "b" }),
+    ]);
+    const { ordered } = orderAcrossRepositories({
+      offers,
+      repoOrder: ["org/a", "org/b"],
+      hostRanking: {
+        enforce: true,
+        weights: DEFAULT_WEIGHTS,
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+        objectives: [
+          { id: "a", lane: "core", share: 2 / 3 },
+          { id: "b", lane: "core", share: 1 / 3 },
+        ],
+      },
+    });
+    expect(ordered.map((o) => o.workId)).toEqual([
+      "org/a#1",
+      "org/b#1",
+      "org/a#2",
+      "org/a#3",
+      "org/b#2",
+      "org/b#3",
+    ]);
+  });
+
   test("hostRanking surfaces paused lanes and held unallocated offers in withheld and honors expedited", () => {
     const res = orderAcrossRepositories({
       offers: [
@@ -219,6 +317,37 @@ describe("fair cross-repository turn-sharing", () => {
         lane: "tactical",
         offer: expect.objectContaining({ workId: "org/a#p-tactical" }),
       }),
+      expect.objectContaining({
+        code: "unallocated-held",
+        offer: expect.objectContaining({ workId: "org/a#p-unalloc" }),
+      }),
+    ]);
+  });
+
+  test("hostRanking does not hold dispatched work outside the objectives", () => {
+    const res = orderAcrossRepositories({
+      offers: [
+        offer("org/a", "p-dispatched", {
+          actionKind: "pickup",
+          lane: "unallocated",
+          dispatched: true,
+        }),
+        offer("org/a", "p-unalloc", {
+          actionKind: "pickup",
+          lane: "unallocated",
+        }),
+      ],
+      repoOrder: ["org/a"],
+      hostRanking: {
+        enforce: true,
+        weights: { core: 100, tactical: 0, peripheral: 0, "bug-other": 0 },
+        unallocatedPolicy: "hold",
+        week: { d0: 0, charges: [] },
+        epochs: { startN: {} },
+      },
+    });
+    expect(res.ordered.map((o) => o.workId)).toEqual(["org/a#p-dispatched"]);
+    expect(res.withheld).toEqual([
       expect.objectContaining({
         code: "unallocated-held",
         offer: expect.objectContaining({ workId: "org/a#p-unalloc" }),

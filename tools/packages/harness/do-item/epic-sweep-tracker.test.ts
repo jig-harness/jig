@@ -430,4 +430,32 @@ describe("sweep tracker integration", () => {
     expect(actions).toContain("parent #3 null");
     expect(actions).not.toContain("state #1 done");
   });
+
+  const rejected = fact("Rejected\n<!-- epic-acceptance-verdict: REJECT -->");
+  const invalidVerdict = fact(
+    "Rejected\n<!-- epic-acceptance-verdict: REJECT -->",
+    { trusted: false, unverifiedAuthority: true },
+  );
+
+  for (const [name, verdict, expected] of [
+    ["a REJECT", rejected, "rejecting"],
+    ["an ACCEPT", accepted, "--close-accepted"],
+    ["an ACCEPT-WITH-FOLLOWUPS", followups, "ACCEPT-WITH-FOLLOWUPS"],
+    ["an invalid", invalidVerdict, "invalid newest acceptance verdict"],
+  ] as const) {
+    test(`${name} verdict posted while recording the waiver stops closure before transition`, async () => {
+      const { tracker, epic, notes, actions } = fixture();
+      const postComment = tracker.postComment;
+      tracker.postComment = async (key, body) => {
+        await postComment(key, body);
+        if (key === epic.identifier)
+          notes.set(key, [...(notes.get(key) ?? []), verdict]);
+      };
+      const apply = await prepareSweepTracker(tracker, sweep(epic));
+      await expect(apply()).rejects.toThrow(expected);
+      expect(actions).toContain("comment #1");
+      expect(actions).not.toContain("state #1 done");
+      expect(epic.state).toEqual(open);
+    });
+  }
 });

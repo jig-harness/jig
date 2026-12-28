@@ -29,6 +29,16 @@ import {
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 
 export function createFindingsPostFenceFixtures() {
+  // Each spawned script runs from a scratch working directory, and writes any
+  // handoff or mailbox beside its own state directory rather than into the
+  // checkout's `.context/`. The worktree pin keeps the actor id the leases are
+  // keyed by identical to the suite's own `ACTOR`.
+  const cwd = mkdtempSync(join(tmpdir(), "fence-cwd-"));
+  const contextEnv = (stateDir: string): Record<string, string> => ({
+    DRIVE_PR_WORKTREE: process.cwd(),
+    DRIVE_PR_HANDOFF_DIR: join(stateDir, "handoff"),
+    DRIVE_PR_MAILBOX_DIR: join(stateDir, "mailbox"),
+  });
   // The CLI surface `/resolve-review-comments` reaches across the skill
   // boundary for. Its refusal semantics are exercised end-to-end through
   // `reply-to-thread.ts` in that skill's own suite; what is unique here is how
@@ -66,8 +76,10 @@ export function createFindingsPostFenceFixtures() {
         "triage",
       ),
       {
+        cwd,
         env: {
           ...gitCleanEnv(),
+          ...contextEnv(stateDir),
           DRIVE_PR_STATE_DIR: stateDir,
           DRIVE_PR_SESSION: String(pid),
         },
@@ -87,8 +99,10 @@ export function createFindingsPostFenceFixtures() {
     const proc = Bun.spawn(
       scriptArgv(join(SCRIPTS, "assert-post-allowed.ts"), ...args),
       {
+        cwd,
         env: {
           ...gitCleanEnv(),
+          ...contextEnv(stateDir),
           DRIVE_PR_STATE_DIR: stateDir,
           DRIVE_PR_SESSION: String(process.pid),
           // PINNED to this test's own directory, never inherited. `gitCleanEnv()`

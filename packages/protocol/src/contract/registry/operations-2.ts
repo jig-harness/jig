@@ -394,6 +394,10 @@ export const operationsPart2: readonly OperationEntry[] = [
     replySchemaRef: "worker.schema.json#/$defs/pickupProposedReply",
     alternateReplies: [
       {
+        kind: "pickup.asked",
+        schemaRef: "worker.schema.json#/$defs/pickupAskedReply",
+      },
+      {
         kind: "worker.refused",
         schemaRef: "worker.schema.json#/$defs/workerRefusedReply",
       },
@@ -473,6 +477,10 @@ export const operationsPart2: readonly OperationEntry[] = [
     replyKind: "followup.proposed",
     replySchemaRef: "worker.schema.json#/$defs/followupProposedReply",
     alternateReplies: [
+      {
+        kind: "followup.asked",
+        schemaRef: "worker.schema.json#/$defs/followupAskedReply",
+      },
       {
         kind: "worker.refused",
         schemaRef: "worker.schema.json#/$defs/workerRefusedReply",

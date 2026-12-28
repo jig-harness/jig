@@ -31,6 +31,7 @@ test("feed and MCP share one durable keyed request across concurrent calls and r
         tool("hub_work_retry", {
           idempotencyKey: retry.idempotencyKey,
           expectedEvidenceRevision: 42,
+          attempt: retry.attempt,
           workId: retry.workId,
         }),
         tokens.mcp,

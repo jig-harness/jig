@@ -1,11 +1,16 @@
+import { reviewerHold } from "./reviewer-health.ts";
 // Scope: offers of ordinary work to one host: the decision that records one
 // with its place in the host's feed, and the read that serves those still open.
+import type { HostStage } from "./host-stages.ts";
+import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
+import { linkedPullOpen } from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import type { OverlapWait, WaitingItem } from "../core/eligibility/index.ts";
 import {
+  type ClaimKeyConfig,
   type Decision,
   first,
   HubStorageError,
@@ -25,6 +30,7 @@ import {
   hostGrantMatches,
   parseStoredJson,
   quarantined,
+  repoPartition,
 } from "./records.ts";
 import {
   type DeclineInput,
@@ -38,14 +44,13 @@ import {
   offeredSources,
   sourceIds,
 } from "./source-bindings.ts";
-import {
-  hasRetrySlot,
-  retryPublicationObstacle,
-  retrySlotObstacle,
-} from "./retry.ts";
+import { hasRetrySlot } from "./retry-slot.ts";
+import { retryPublicationObstacle, retrySlotObstacle } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
-import { coveredByTakeover } from "./pull-takeover.ts";
+import { takeoverInTheWay } from "./merged-rest.ts";
+import { closedSinceDispatch } from "./source.ts";
 import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import { targetHeld, targetKey } from "./exclusive-target.ts";
 import {
   blockingControls,
   decodeOffer,
@@ -54,9 +59,10 @@ import {
   offerBody,
   offeredEventRow,
   offerStands,
-  targetKey,
   type WorkOffer,
 } from "./work.ts";
+import { isolationVerified } from "./publication-record.ts";
+import { questionsForOffer } from "./questions.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
   checkIssueReady,
@@ -69,6 +75,7 @@ export type OfferedWork = WorkOfferedEvent["payload"];
 /** What the last evaluation left for the next one, kept as
  * `work_order.eligibility`. An open offer or attempt has a row of its own. */
 export interface PickupRecord {
+  readonly pickupPosition?: number;
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
@@ -76,6 +83,8 @@ export interface PickupRecord {
   readonly offerId?: string;
   /** Work could be offered except that no serving host could take it. */
   readonly waitingForHost?: true;
+  /** The stage no serving host had room for. */
+  readonly waitingStage?: HostStage;
   /** Why the issue is not offered. */
   readonly waiting?: Pick<WaitingItem, "status" | "reasons" | "nextDeadlineMs">;
 }
@@ -88,7 +97,7 @@ export interface OfferTerms
     >,
     Pick<WorkOffer, "targets">,
     Omit<CheckedHost, "nowMs">,
-    Pick<OfferedWork, "repo" | "actionKind"> {
+    Pick<OfferedWork, "repo" | "actionKind" | "allowedProviders"> {
   readonly lifetimeMs: number;
   readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
@@ -104,6 +113,7 @@ export interface OfferTerms
    * be the newest one, and what it keeps for its next evaluation. */
   readonly evaluated?: {
     readonly generation: number;
+    readonly pickupPosition?: number;
     readonly wait?: OverlapWait;
   };
 }
@@ -116,11 +126,25 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
+  /** The host reads the GitHub pickup label in a follow-up target. */
+  readonly readsPickupLabel?: boolean;
+  /** Set for a host that carries its agents' questions to the Hub. */
+  readonly questions?: {
+    /** The hosts whose agents cannot answer their own questions. */
+    readonly verifiedHosts: readonly string[];
+    /** Whose questions the host said that it carries. */
+    readonly pickup: boolean;
+    readonly followup: boolean;
+  };
 }
 
 const AUDIENCE = "dispatcher";
 // A cursor fits in 4096 characters even with this many full-width positions.
 const MAX_DEFERRED = 160;
+
+/** The questions that one reply of the feed may carry. The rest of its offers
+ * wait for the next one. */
+const MAX_ANSWER_BYTES = 512 * 1024;
 
 type OfferPage = {
   readonly ready: readonly OfferedWork[];
@@ -130,6 +154,7 @@ type OfferPage = {
 
 export interface PendingOffer {
   readonly work_id: string;
+  readonly offer_id?: string;
   readonly host_id: string;
   readonly boot: string;
   readonly grant_rev: bigint;
@@ -150,7 +175,14 @@ export function claimable(
   };
   return (
     hostGrantMatches(tx, "work", host) &&
-    offerStands(tx, offer.work_id, decodeOffer(offer.payload), nowMs)
+    offerStands(
+      tx,
+      offer.work_id,
+      decodeOffer(offer.payload),
+      nowMs,
+      true,
+      offer.offer_id,
+    )
   );
 }
 
@@ -161,7 +193,7 @@ function standingOf(
   offer: PendingOffer,
   nowMs: number,
 ): "ready" | "passed" | "waits" {
-  const publication = retrySlotObstacle(tx, offer.work_id);
+  const publication = retrySlotObstacle(tx, offer.work_id, nowMs);
   if (publication?.merged) return "passed";
   if (!publication && claimable(tx, offer, nowMs)) return "ready";
   const { followup } = decodeOffer(offer.payload);
@@ -177,7 +209,8 @@ function obstacle(
     workId,
     target,
     targets,
-  }: Pick<OfferTerms, "workId" | "target" | "targets">,
+    evaluated,
+  }: Pick<OfferTerms, "workId" | "target" | "targets" | "evaluated">,
   nowMs: number,
   keys = targets.map(targetKey),
 ): Decision {
@@ -187,16 +220,12 @@ function obstacle(
     tx,
     sql`SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND terminal IS NULL`,
   );
-  const held = keys.some(({ kind, id }) =>
-    first(
-      tx,
-      sql`SELECT 1 FROM exclusive_target WHERE p='work' AND resource_kind=${kind} AND resource_id=${id}`,
-    ),
-  );
+  const held = keys.some((key) => targetHeld(tx, key));
   if (open || held) return refuse("already-claimed");
-  if (coveredByTakeover(tx, workId)) return refuse("already-published");
+  if (takeoverInTheWay(tx, workId, nowMs, evaluated !== undefined))
+    return refuse("already-published");
   if (hasRetrySlot(tx, workId)) {
-    const publication = retryPublicationObstacle(tx, workId);
+    const publication = retryPublicationObstacle(tx, workId, nowMs);
     if (publication) return refuse(publication.code);
   } else {
     if (
@@ -217,6 +246,7 @@ function obstacle(
     )
       return refuse("already-published");
   }
+  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
   if (
     first(
       tx,
@@ -226,7 +256,7 @@ function obstacle(
   )
     return refuse("attempts-exhausted");
   const pending = tx.all<PendingOffer>(
-    sql`SELECT work_id,host_id,boot,grant_rev,payload FROM offer
+    sql`SELECT offer_id,work_id,host_id,boot,grant_rev,payload FROM offer
       WHERE p='work' AND work_id=${workId} AND status='pending' AND expires_ms>${nowMs}`,
   );
   return pending.some((offer) => claimable(tx, offer, nowMs))
@@ -255,8 +285,19 @@ export function nextEvaluation(
 export function announce(
   tx: Queries,
   { hostId }: Pick<OfferTerms, "hostId">,
-  event: Omit<OfferedWork, "streamSeq">,
+  {
+    offeredAtMs,
+    ...event
+  }: Omit<OfferedWork, "streamSeq"> & {
+    readonly offeredAtMs?: number;
+  },
 ) {
+  if (offeredAtMs !== undefined) {
+    tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},'{"version":1}')
+      ON CONFLICT(p,family,entity,revision) DO UPDATE SET
+        binding=excluded.binding, occurred_ms=excluded.occurred_ms`);
+  }
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
     SELECT p,${AUDIENCE},applied_seq+1,0,${event.evaluationGeneration},${hostId},${canonicalJson(event)}
     FROM partition_head WHERE p='work'`);
@@ -276,11 +317,19 @@ const heldTargets = (
   },
 ];
 
+function clearBaseRefusal(tx: Queries, workId: string) {
+  // The prefix makes the value text again, which is all a row may hold.
+  tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
+    WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
+      OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
+}
+
 function recordOffer(
   tx: Queries,
   terms: OfferTerms,
   targets: WorkOffer["targets"],
   nowMs: number,
+  namesSource?: boolean,
 ): Decision {
   const { workId, offerId, grantRevision, evidenceRevision } = terms;
   const evaluation = nextEvaluation(tx, terms);
@@ -295,36 +344,39 @@ function recordOffer(
   const stored = insertOffer(
     tx,
     { ...terms, targets, evaluation, expiresAtMs, remaining: 1 },
-    canonicalJson(
-      offerBody({
-        ...terms,
-        targets,
-        ...(terms.evaluated ? { automatic: true } : {}),
-      }),
-    ),
+    offerBody({
+      ...terms,
+      targets,
+      ...(terms.evaluated ? { automatic: true } : {}),
+    }),
+    namesSource,
   );
   if (!stored.ok) return stored;
   if (terms.evaluated) {
     const { wait } = terms.evaluated;
-    const record: PickupRecord = { ...(wait ? { wait } : {}), offerId };
+    const { pickupPosition } = terms.evaluated;
+    const record: PickupRecord = {
+      ...(wait ? { wait } : {}),
+      ...(pickupPosition === undefined ? {} : { pickupPosition }),
+      offerId,
+    };
     tx.run(sql`UPDATE work_order SET eligibility=${canonicalJson(record)}
       WHERE p='work' AND work_id=${workId}`);
-  } else {
-    // The prefix makes the value text again, which is all a row may hold.
-    tx.run(sql`UPDATE work_order SET eligibility='' || json_remove(eligibility,'$.dispatchBaseRefusal','$.baseRefusal')
-      WHERE p='work' AND work_id=${workId} AND (json_type(eligibility,'$.dispatchBaseRefusal') IS NOT NULL
-        OR json_type(eligibility,'$.baseRefusal') IS NOT NULL)`);
-  }
+  } else clearBaseRefusal(tx, workId);
   announce(tx, terms, {
     offerId,
     workId,
     repo: terms.repo,
     actionKind: terms.actionKind,
+    ...(terms.allowedProviders
+      ? { allowedProviders: terms.allowedProviders }
+      : {}),
     target: terms.offered,
     evidenceRevision,
     evaluationGeneration: evaluation,
     grantRevision,
     offerExpiresAtMs: expiresAtMs,
+    offeredAtMs: nowMs,
   });
   return stored;
 }
@@ -334,12 +386,23 @@ function decide(
   terms: OfferTerms,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   if (quarantined(tx, nowMs)) return refuse("quarantine-active");
   if (!hostGrantMatches(tx, "work", { ...terms, nowMs }))
     return refuse("grant-unavailable");
   const targets = heldTargets(tx, terms);
   if (held(tx, sourceIds(targets))) return refuse("recovery-paused");
+  const { offered, publishTo } = terms;
+  if (
+    offered.targetKind === "pickup" &&
+    reviewerHold(
+      tx,
+      repoPartition(publishTo.sourceInstanceId, publishTo.repositoryId),
+      offered.baseBranch,
+    )
+  )
+    return refuse("reviewer-silent");
   const free = obstacle(tx, { ...terms, targets }, nowMs);
   if (!free.ok) return free;
   if (!terms.inputs.every((input) => offerEvidenceMatches(tx, input, true)))
@@ -347,7 +410,7 @@ function decide(
   const issueProblem = terms.checkTrackerQueue
     ? checkIssueReady(tx, terms)
     : undefined;
-  return issueProblem ?? recordOffer(tx, terms, targets, nowMs);
+  return issueProblem ?? recordOffer(tx, terms, targets, nowMs, namesSource);
 }
 
 function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
@@ -363,13 +426,14 @@ function decodeEvent(delta: string, streamSeq: bigint): OfferedWork {
 
 type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly previous: OfferedWork;
+  readonly allowedProviders?: OfferedWork["allowedProviders"] | null;
   readonly offerId: string;
   readonly lifetimeMs: number;
 };
 
 // A decline starts a retry of the explicit dispatch. Its last offer can then
 // expire on a dispatcher that never declines. A claim ends this retry.
-const waitingDispatch = sql`o.evaluation=w.evaluation
+export const waitingDispatch = sql`o.evaluation=w.evaluation
   AND o.status IN ('declined','pending','invalidated')
   AND json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
@@ -377,6 +441,19 @@ const waitingDispatch = sql`o.evaluation=w.evaluation
     AND d.status='declined' AND d.evaluation > COALESCE((
       SELECT max(evaluation) FROM offer c WHERE c.p=o.p AND c.work_id=o.work_id AND c.status='claimed'
     ), 0))`;
+
+// A question ended the attempt of an explicit dispatch, and nothing holds the
+// work for it any more. `reofferDispatch` finds this offer stale, so its caller
+// renews the dispatch from a fresh read of the issue.
+export const askedDispatch = sql`o.status='claimed' AND w.remaining>=1
+  AND json_type(o.payload,'$.automatic') IS NULL
+  AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL
+  AND EXISTS (SELECT 1 FROM attempt AS a JOIN attempt_recovery AS r
+      ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
+    WHERE a.p=o.p AND a.work_id=o.work_id AND a.terminal='asked' AND r.offer_id=o.offer_id
+      AND a.attempt_no=(SELECT max(attempt_no) FROM attempt WHERE p=o.p AND work_id=o.work_id))
+  AND NOT EXISTS (SELECT 1 FROM control_request AS c WHERE c.p=o.p AND c.target=o.work_id
+    AND c.request_id LIKE 'question:%' AND c.disposition IS NULL)`;
 
 function declinedOrder(tx: Queries, offerId: string) {
   return first<{
@@ -398,9 +475,18 @@ function replaceDeclined(
   input: Reoffer,
   nowMs: number,
   held: HeldSources,
+  namesSource?: boolean,
 ): Decision {
   const { previous, offerId, lifetimeMs } = input;
-  const { workId, evidenceRevision, streamSeq: _, ...original } = previous;
+  const {
+    workId,
+    evidenceRevision,
+    streamSeq: _,
+    allowedProviders: prior,
+    ...original
+  } = previous;
+  const allowedProviders =
+    input.allowedProviders === undefined ? prior : input.allowedProviders;
   const row = declinedOrder(tx, previous.offerId);
   if (!row) return refuse("stale-evidence");
   if (
@@ -416,7 +502,11 @@ function replaceDeclined(
   const body = decodeOffer(row.payload);
   if (held(tx, offeredSources([workId], body.targets)))
     return refuse("recovery-paused");
-  if (!offerStands(tx, workId, body, nowMs)) return refuse("stale-evidence");
+  // A close ended the dispatch. Stale evidence would have it renewed instead.
+  if (body.inputs.some((position) => closedSinceDispatch(tx, position)))
+    return refuse("work-unavailable");
+  if (!offerStands(tx, workId, body, nowMs, true, previous.offerId))
+    return refuse("stale-evidence");
   const free = obstacle(
     tx,
     { workId, target: row.target, targets: [] },
@@ -439,18 +529,23 @@ function replaceDeclined(
       expiresAtMs,
       remaining: 1,
     },
-    row.payload,
+    body,
+    namesSource,
   );
-  if (stored.ok)
+  if (stored.ok) {
+    clearBaseRefusal(tx, workId);
     announce(tx, input, {
       ...original,
+      ...(allowedProviders ? { allowedProviders } : {}),
       workId,
       offerId,
       evidenceRevision,
       evaluationGeneration: evaluation,
       grantRevision: input.grantRevision,
       offerExpiresAtMs: expiresAtMs,
+      offeredAtMs: nowMs,
     });
+  }
   return stored;
 }
 
@@ -467,13 +562,15 @@ export function offerOperations(
   read: Queries,
   now: () => number,
   held: HeldSources,
+  { sourceInstanceClaimKeys: namesSource }: ClaimKeyConfig = {},
 ) {
   const viewerDispatch = viewerDispatchOperations(mutate, read, now, {
     held,
     heldTargets,
     offerSources,
     obstacle,
-    recordOffer,
+    recordOffer: (tx, terms, targets, nowMs) =>
+      recordOffer(tx, terms, targets, nowMs, namesSource),
   });
   return Object.assign(viewerDispatch, {
     declineOffer(input: DeclineInput) {
@@ -489,6 +586,7 @@ export function offerOperations(
         ? decodeOffer(row.payload).inputs.map(({ partition }) => partition)
         : [];
       const { offerId, workId, reason, hostId, nowMs } = input;
+      // The retry delay may shrink in transit. The first accepted decline owns its deadline.
       const identity = replayIdentity(
         hostId,
         "OP-HOST-21",
@@ -506,6 +604,8 @@ export function offerOperations(
 
     /** Explicit dispatches have no label or duty loop to make their next offer. */
     declinedDispatches() {
+      // Check for candidates once. If any qualify, walk the dispatcher feed
+      // once to resolve their announcements in stream order.
       return readQuery(() =>
         read
           .all<{
@@ -513,13 +613,26 @@ export function offerOperations(
             stream_seq: bigint;
             status: string;
             expires_ms: bigint;
+            payload: string;
           }>(
-            sql`SELECT s.delta,s.stream_seq,o.status,o.expires_ms FROM offer o
-            JOIN work_order w USING (p,work_id)
-            JOIN stream_delta s ON s.p=o.p AND s.audience='dispatcher'
-              AND s.binding=o.host_id AND s.revision=o.evaluation
-              AND json_extract(s.delta,'$.offerId')=o.offer_id
-            WHERE o.p='work' AND ${waitingDispatch} ORDER BY s.stream_seq`,
+            sql`WITH eligible AS MATERIALIZED (
+              SELECT o.offer_id,o.host_id,o.evaluation,o.status,o.expires_ms,o.payload
+              FROM offer o JOIN work_order w USING (p,work_id)
+              WHERE o.p='work' AND (${waitingDispatch} OR ${askedDispatch})
+            )
+            SELECT s.delta,s.stream_seq,e.status,e.expires_ms,e.payload
+            FROM (SELECT 1 FROM eligible LIMIT 1) AS gate
+            CROSS JOIN stream_delta s
+            CROSS JOIN eligible e ON e.offer_id=json_extract(s.delta,'$.offerId')
+              AND e.host_id=s.binding AND e.evaluation=s.revision
+            WHERE s.p='work' AND s.audience='dispatcher'
+            ORDER BY s.stream_seq`,
+          )
+          .filter(
+            ({ payload }) =>
+              !decodeOffer(payload).inputs.some((position) =>
+                closedSinceDispatch(read, position),
+              ),
           )
           .map(({ delta, stream_seq, status, expires_ms }) => ({
             offer: decodeEvent(delta, stream_seq),
@@ -541,7 +654,13 @@ export function offerOperations(
         "work",
         ["directory", hostPartition(input.hostId), ...sources],
         (tx) =>
-          replaceDeclined(tx, input, decidedNow({ nowMs: 0 }, now).nowMs, held),
+          replaceDeclined(
+            tx,
+            input,
+            decidedNow({ nowMs: 0 }, now).nowMs,
+            held,
+            namesSource,
+          ),
       );
     },
 
@@ -551,12 +670,86 @@ export function offerOperations(
     offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
       readQuery(() => obstacle(read, work, now())),
 
+    /** The next write that carries a closed pull request of this work over to
+     * the work partition, and the time to name with it. */
+    closedPullStep(workId: string, start: StartOfWork) {
+      return readQuery(() => {
+        const position = closedPullStep(read, workId, start);
+        return position && { position, atMs: now() };
+      });
+    },
+
     /** Record one offer and its place in the host's feed in one decision. */
-    offerWork(terms: OfferTerms) {
+    offerWork(terms: OfferTerms, signal?: AbortSignal) {
       const sources = offerSources(terms);
       return mutate("work", ["directory", ...sources], (tx) =>
-        decide(tx, terms, safeInteger(now(), "Hub clock"), held),
+        signal?.aborted
+          ? refuse("deadline-passed")
+          : decide(
+              tx,
+              terms,
+              safeInteger(now(), "Hub clock"),
+              held,
+              namesSource,
+            ),
       );
+    },
+
+    /** Check policy only for a new claim of an offer to this host. */
+    pendingOfferedWork({
+      offerId,
+      workId,
+      hostId,
+      boot,
+      grantRevision,
+    }: Omit<CheckedHost, "nowMs"> & Pick<OfferedWork, "offerId" | "workId">):
+      | OfferedWork
+      | undefined {
+      return readQuery(() => {
+        const pending = first<{ offer_id: string }>(
+          read,
+          sql`SELECT offer_id FROM offer WHERE p='work' AND offer_id=${offerId}
+            AND work_id=${workId} AND host_id=${hostId} AND boot=${boot}
+            AND grant_rev=${grantRevision} AND status='pending' AND expires_ms>${now()}`,
+        );
+        const event = pending && offeredEventRow(read, offerId);
+        return event && decodeEvent(event.delta, event.stream_seq);
+      });
+    },
+
+    /** The offer behind a launch admission about to be consumed. A matching
+     * reservation without a recorded offer cannot establish its policy. */
+    reservedLaunchOffer({
+      reservationId,
+      workId,
+      attempt,
+      leaseId,
+      hostId,
+      boot,
+    }: {
+      readonly reservationId: string;
+      readonly workId: string;
+      readonly attempt: number;
+      readonly leaseId: string;
+      readonly hostId: string;
+      readonly boot: string;
+    }): OfferedWork | null | undefined {
+      return readQuery(() => {
+        const launch = first<{ offer_id: string | null }>(
+          read,
+          sql`SELECT r.offer_id FROM effect e JOIN attempt a USING (p,work_id,attempt_no)
+            LEFT JOIN attempt_recovery r USING (p,work_id,attempt_no)
+            WHERE e.p='work' AND e.reservation=${reservationId}
+              AND e.effect_kind='launch' AND e.status='reserved'
+              AND a.work_id=${workId} AND a.attempt_no=${attempt} AND a.lease_id=${leaseId}
+              AND a.host_id=${hostId} AND a.boot=${boot} AND a.terminal IS NULL
+              AND a.expires_ms>${now()}`,
+        );
+        if (!launch) return undefined;
+        if (launch.offer_id === null) return null;
+        const event = offeredEventRow(read, launch.offer_id);
+        return event ? decodeEvent(event.delta, event.stream_seq) : null;
+      });
     },
 
     /** A claim may need the target again after the offer left the feed. */
@@ -590,7 +783,7 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   const size = Math.max(32, position.limit);
   for (;;) {
     const pending = read.all<FeedOffer>(
-      sql`SELECT o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
+      sql`SELECT o.offer_id,o.work_id,o.host_id,o.boot,o.grant_rev,o.payload,s.stream_seq,s.delta
         FROM offer AS o JOIN stream_delta AS s ON s.p=o.p AND s.audience=${AUDIENCE}
           AND s.binding=o.host_id AND json_extract(s.delta,'$.offerId')=o.offer_id
         WHERE o.p='work' AND o.host_id=${hostId} AND o.status='pending'
@@ -605,32 +798,62 @@ function* pendingInFeed(read: Queries, position: OfferPosition, nowMs: number) {
   }
 }
 
+/** An older host refuses a follow-up target with a field it does not know. */
+function withoutLabels(event: OfferedWork): OfferedWork {
+  if (event.target.targetKind !== "followup") return event;
+  const {
+    clearStateLabels: _cleanup,
+    pickupLabel: _unread,
+    ...target
+  } = event.target;
+  return { ...event, target };
+}
+
 function offerForHost(
   read: Queries,
   offer: FeedOffer,
   nowMs: number,
-  takesOver: boolean,
+  { takesOver, readsPickupLabel, questions }: OfferPosition,
+  verified: boolean,
 ) {
   const standing = standingOf(read, offer, nowMs);
   if (standing !== "ready") return standing;
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
-  return !takesOver && "takenOver" in event.target ? "waits" : event;
+  if (!takesOver && "takenOver" in event.target) return "waits";
+  const { targetKind } = event.target;
+  if (targetKind !== "pickup" && targetKind !== "followup") return event;
+  const known = readsPickupLabel ? event : withoutLabels(event);
+  const { mayAsk, answers } = questionsForOffer(read, event.workId);
+  // An older host cannot read the answers, and must not work without them.
+  if (!questions?.[targetKind]) return answers.length ? "waits" : known;
+  return {
+    ...known,
+    ...(mayAsk && verified ? { mayAsk: true as const } : {}),
+    ...(answers.length ? { answers } : {}),
+  };
 }
+
+const answerSize = ({ answers }: OfferedWork) =>
+  answers ? Buffer.byteLength(JSON.stringify(answers)) : 0;
 
 function openPage(
   read: Queries,
   position: OfferPosition,
   nowMs: number,
 ): OfferPage {
-  const { after, limit, takesOver, deferred } = position;
+  const { after, limit, questions, deferred } = position;
+  const verified =
+    questions !== undefined &&
+    isolationVerified(read, position.hostId, questions.verifiedHosts);
+  let answerBytes = 0;
   let watermark = after;
   const ready: OfferedWork[] = [];
   const waiting: number[] = [];
   let resumeThrough: number | undefined;
   for (const { offer, seq } of pendingInFeed(read, position, nowMs)) {
     watermark = Math.max(watermark, seq);
-    const event = offerForHost(read, offer, nowMs, takesOver);
+    const event = offerForHost(read, offer, nowMs, position, verified);
     if (event === "passed") continue;
     if (event === "waits") {
       if (waiting.length < MAX_DEFERRED) waiting.push(seq);
@@ -640,7 +863,8 @@ function openPage(
       continue;
     }
     ready.push(event);
-    if (ready.length === limit) {
+    answerBytes += answerSize(event);
+    if (ready.length === limit || answerBytes > MAX_ANSWER_BYTES) {
       waiting.push(...deferred.filter((pending) => pending > seq));
       break;
     }

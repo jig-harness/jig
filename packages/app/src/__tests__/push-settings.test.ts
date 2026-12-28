@@ -102,7 +102,7 @@ describe("PushSettings", () => {
     }
   });
 
-  test("renders the four event kinds in plain words and toggles device subscription on, updates kinds, and turns off", async () => {
+  test("renders event kinds in plain words and toggles device subscription on, updates kinds, and turns off", async () => {
     const subscribedCalls: PushSubscribeRequest["payload"][] = [];
     const unsubscribedSelectors: UnsubscribeSelector[] = [];
     const fakeEnv = makeFakeEnv({
@@ -149,7 +149,8 @@ describe("PushSettings", () => {
       "Ready to merge",
       "A follow-up failed",
       "A result waits for approval",
-      "A GitHub token renewal fails or recovers",
+      "A source token fails or recovers",
+      "A reviewer stops reporting",
     ]);
 
     const toggle = settings.root.querySelector<HTMLInputElement>(
@@ -182,6 +183,7 @@ describe("PushSettings", () => {
       "followup-failed",
       "publication-waiting",
       "token-renewal",
+      "reviewer-silent",
     ]);
     expect(toggle.checked).toBe(true);
 
@@ -200,6 +202,7 @@ describe("PushSettings", () => {
       "followup-failed",
       "publication-waiting",
       "token-renewal",
+      "reviewer-silent",
     ]);
 
     // Turn notifications OFF -> calls push.unsubscribe and unsubscribes browser
@@ -513,7 +516,9 @@ describe("PushSettings", () => {
       'input[role="switch"]',
     );
     expect(toggle?.checked).toBe(false);
-    expect(settings.root.textContent).toContain("rotated its push key");
+    expect(settings.root.textContent).toContain(
+      "Push notification keys changed",
+    );
 
     if (!toggle) throw new Error("missing switch");
     toggle.checked = true;
