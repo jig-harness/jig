@@ -10,6 +10,7 @@ import {
   readSignatures,
 } from "../design/hub-controllers/signatures.ts";
 import { REQUEST_DIRECTIONS } from "../design/hub-controllers/codec.ts";
+import { readsQuery } from "../../packages/hub/src/server/routes.ts";
 import { companySignIn } from "./hub-program-oidc.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest, type WireRequest } from "./hub-server-wire.ts";
@@ -50,6 +51,8 @@ const BESIDE = new Map<string, string>([
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
+  // The front brings the browser here after a consent at Atlassian.
+  ["feed GET /sources/jira/callback", "jira.consent.callback"],
   ["host POST /v1/effect/sent-text", "effect.sent-text"],
   ...Object.entries({
     "/feed/health/deliveries": "health.deliveries",
@@ -365,3 +368,10 @@ test.skipIf(!postgres)(
   },
   60_000,
 );
+
+test("only the browser that comes back from Atlassian brings the feed a query", () => {
+  const path = "/sources/jira/callback";
+  expect(readsQuery("feed", path)).toBe(true);
+  expect(readsQuery("feed", "/feed/snapshot")).toBe(false);
+  expect(readsQuery("webhooks", path)).toBe(false);
+});

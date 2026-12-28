@@ -165,8 +165,9 @@ what it last knew and says from when that is. It connects again by itself.
   device. On that device, every account and program counts as the person it is
   signed in as.
 - **The address** must be `dashboardOrigin`, or the answer is `421`.
-- **Requests:** the page's files and `POST /feed/*`, and the
-  [company sign-in](#sign-in-with-your-company) when it is on. The Hub's
+- **Requests:** the page's files, `POST /feed/*`,
+  [the answer to a consent at Atlassian](#the-answer-to-a-consent-at-atlassian),
+  and the [company sign-in](#sign-in-with-your-company) when it is on. The Hub's
   readiness probe and `/mcp` are not reachable.
 - **Signing in to GitHub:** with `githubAppClientId` in `front.json`, the
   client ID of the Hub's GitHub App, the page can
@@ -243,3 +244,12 @@ Without it the page offers the pasted token only, which keeps working.
 
 The front does not decide who may see what. That is the Hub's grant, and
 `revoke hub.json viewer <viewer>` ends it at once.
+
+## The answer to a consent at Atlassian
+
+`/sources/jira/callback` is the one address that brings the Hub's `feed`
+listener a query. It is where Atlassian sends the browser after
+[a consent](../hub/README.md#signing-in-to-jira). The front passes on `state`,
+`code` and `error`, each once and bounded in length, with the name it verified,
+and drops every other field. It logs none of them. No setting turns this on: the
+Hub refuses an answer that no command waits for.
