@@ -18,6 +18,7 @@ import { checkAuthority } from "./recovery-authority.ts";
 
 function refusal(code: string): RequestRefusal {
   if (code === "busy") return new RequestRefusal("hub-busy");
+  if (code === "grant-unavailable") return new RequestRefusal("grant-changed");
   return new RequestRefusal(isRefusalCode(code) ? code : "recovery-paused");
 }
 
@@ -94,7 +95,11 @@ export function workingSetHandlers({
             verify: () =>
               !request.signal.aborted && viewers.verifyAccess(access).ok,
           });
+          request.signal.throwIfAborted();
           if (!saved.ok) throw refusal(saved.code);
+          // Again before the answer, which names what the person may read.
+          await checkAuthority(hub, request.signal);
+          viewerValue(viewers.verifyAccess(access));
         }
         const { revision, entries } = hub.viewerWorkingSet(principalId);
         const chosen = entries && readable.filter((r) => isChosen(entries, r));

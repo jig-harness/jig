@@ -123,7 +123,8 @@ export class SearchPalette {
           ? "Searching…"
           : "";
     }
-    if (!live || !text) return;
+    // The choice calls this again once it is read.
+    if (!live || !text || !this.#workingSet.isKnown) return;
     this.#askedAt = state.now;
     const filter = this.#workingSet.within(lookupFilter(text));
     if (!filter) {

@@ -271,6 +271,7 @@ test("an open search refreshes outside results while keeping the selected link",
     phase: "live",
     current: true,
     now: 0,
+    scopeEpoch: 1,
     view: { activeWork: true },
   } as LiveState;
   let title = "Fabricated first result";
@@ -281,15 +282,17 @@ test("an open search refreshes outside results while keeping the selected link",
     list: () =>
       Promise.resolve({ items: [{ ...ready, title }], page: snapshot.page }),
   } as unknown as LiveViewer;
+  const workingSet = createWorkingSet(
+    { change: () => new Promise(() => undefined) },
+    () => undefined,
+  );
+  workingSet.sync(state);
   const palette = new SearchPalette(
     viewer,
     h("button"),
     () => [],
     new LetterKeys(storage()),
-    createWorkingSet(
-      { change: () => new Promise(() => undefined) },
-      () => undefined,
-    ),
+    workingSet,
   );
   document.body.append(palette.root);
   try {

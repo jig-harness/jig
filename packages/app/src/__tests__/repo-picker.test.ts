@@ -403,6 +403,27 @@ test("the search keeps to the choice and says so", async () => {
   expect(looked()).toHaveLength(length);
 });
 
+test("the search waits for the choice too", async () => {
+  using relay = await openRelay({ kept: only(DOCS) });
+  await until(() => relay.hub.asked.length === 1);
+  const gate = Promise.withResolvers<void>();
+  relay.hub.faults.push(gate.promise.then(() => undefined));
+  relay.set({ scopeEpoch: 2 });
+  relay.one(".search-button").click();
+  const input = relay.one<HTMLInputElement>(".palette-input");
+  input.value = "Change";
+  input.dispatchEvent(new Event("input"));
+  // Longer than the page waits for the next letter.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  const looked = () =>
+    relay.hub.asked.flatMap(({ filter }) => (filter?.query ? [filter] : []));
+  expect(looked()).toEqual([]);
+  expect(relay.one(".palette > [role=status]").textContent).toBe("Searching…");
+  gate.resolve();
+  await until(() => looked().length === 1);
+  expect(looked()).toEqual([{ query: "Change", repoIds: [DOCS] }]);
+});
+
 test("a tick narrows at once, and quick ones reach the Hub as one", async () => {
   using relay = await openRelay();
   await until(() => !relay.one(".repo-picker").hidden);

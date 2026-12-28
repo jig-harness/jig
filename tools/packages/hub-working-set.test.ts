@@ -277,15 +277,28 @@ test("a right that ends while the Hub decides ends the request", async () => {
     await allow(hub, [WIDGETS]);
     return await save(choice);
   };
-  expect((await choose(hub, alice, [OTHER.repoId], 0)).status).not.toBe(200);
+  const changed = { status: 403, said: { code: "grant-changed" } };
+  expect(await choose(hub, alice, [OTHER.repoId], 0)).toMatchObject(changed);
   const again = await browser(hub);
   expect((await choice(hub, again)).said.revision).toBe(0);
+  // Kept, but the right ends before the answer: it names nothing.
+  await allow(hub, BOTH);
+  hub.hub.setViewerWorkingSet = async (choice) => {
+    const saved = await save(choice);
+    await allow(hub, [WIDGETS]);
+    return saved;
+  };
+  const both = await browser(hub);
+  const told = await choose(hub, both, [OTHER.repoId], 0);
+  expect(told).toMatchObject(changed);
+  expect(told.text).not.toContain(OTHER.repoId);
+  const last = await browser(hub);
   const { ready } = hub.hub;
   hub.hub.ready = async () => {
     await allow(hub, [OTHER]);
     return await ready();
   };
-  const late = await choice(hub, again);
+  const late = await choice(hub, last);
   expect(late.status).not.toBe(200);
   expect(late.text).not.toContain(WIDGETS.repoId);
 });
