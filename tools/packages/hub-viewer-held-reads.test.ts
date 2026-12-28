@@ -6,7 +6,10 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../../packages/hub/src/storage/connection.ts";
+import {
+  forLists,
+  type Queries,
+} from "../../packages/hub/src/storage/connection.ts";
 import { managedProofs } from "../../packages/hub/src/storage/followup.ts";
 import { mergesSince } from "../../packages/hub/src/storage/measurement/delivered.ts";
 import {
@@ -417,7 +420,12 @@ test("a record that does not parse costs its part no neighbour and no pause", as
   kept = keptChangeTimes();
   using db = readers(hub.config.databasePath);
   using counted = countRuns();
-  const reading = changeReader(db.pinned, undefined, items);
+  // Only a list goes on past such a record. Everybody else is refused.
+  expect(() =>
+    completeWorkRead(changeReader(db.pinned, undefined, items)),
+  ).toThrow("malformed JSON");
+  const lists = forLists(db.pinned, () => undefined);
+  const reading = changeReader(lists, undefined, items);
   const pieces: number[] = [];
   let next: ReturnType<typeof reading.next>;
   do {
