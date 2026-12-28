@@ -2,7 +2,6 @@
 // trusted reader and committed against the fence taken before the read, so an
 // answer older than the newest delivery is never kept. A read that gives no
 // facts leaves a coverage gap instead of silence.
-import { setImmediate } from "node:timers/promises";
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import {
   type CapturedTarget,
@@ -23,6 +22,7 @@ import {
 } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
+import { createPullRetryTracker } from "./unreachable-recovery.ts";
 
 /** The writes that keep what one read found, or why it found nothing. */
 type ReadWrites = StoragePort<
@@ -138,8 +138,6 @@ export interface SourceRefresher {
 const MAX_READS = 3;
 /** The storage's largest page of pending targets. */
 const PENDING_PAGE = 500;
-/** How many released waits one recovery batch writes before yielding. */
-const RELEASE_BATCH = 50;
 /** The longest a target waits before it is read again, whatever was named. */
 const MAX_HOLD_MS = 3_600_000;
 
@@ -172,26 +170,6 @@ const PULL_RETRIES: ReadonlySet<CoverageGapReason> = new Set([
   "server-fault",
   "unreachable",
 ]);
-
-interface PullRetry {
-  readonly count: number;
-  /** `unreachable` failures that followed a good answer on the same source. */
-  readonly afterAnswer: number;
-  /** Source answer epoch at the last `unreachable` failure, if any. */
-  readonly unreachableEpoch: number | undefined;
-}
-
-interface UnreachableWait {
-  readonly target: SourceTarget;
-  readonly source: string;
-  readonly watermark: number | undefined;
-  readonly observedAtMs: number;
-  readonly holdUntilAtMs: number;
-  readonly readinessRequestAtMs: null | false;
-  /** True once this pull failed with `unreachable` twice without a good answer
-   * from its source in between. */
-  readonly outageWait: boolean;
-}
 
 const isPullRetry = (target: SourceTarget, reason: CoverageGapReason) =>
   PULL_RETRIES.has(reason) && parseTarget(target)?.kind === "pull";
@@ -244,168 +222,24 @@ export function createSourceRefresher(
     storage.recordReadsTogether
       ? storage.recordReadsTogether(build)
       : build(storage);
-  /** Failed reads in a row of each pull. A restart starts them anew. */
-  const failures = new Map<string, PullRetry>();
-  /** Pulls currently held by an `unreachable` wait recorded in this process. */
-  const unreachableWaits = new Map<string, UnreachableWait>();
-  /** Pull keys whose latest `unreachable` gap was written by this process. */
-  const inProcessUnreachable = new Set<string>();
-  /** Good answers observed from each source since startup. */
-  const sourceEpoch = new Map<string, number>();
-  /** When each source first answered since startup, to end pre-restart waits. */
-  const firstAnswerAt = new Map<string, number>();
-  /** Repo partitions whose stored pre-restart `unreachable` waits were checked. */
-  const releasedAfterRestart = new Map<string, Promise<void>>();
+  const retries = createPullRetryTracker({
+    storage,
+    nowMs,
+    keyOf,
+    sourceOf,
+    sourceOfPartition,
+    repoPartitionOf,
+    isManaged: (target) => readerOf(target)?.isManaged?.(target) === true,
+    isInFlight: (key) => inFlight.has(key),
+    together,
+    onDefect: options.onDefect,
+  });
 
   const cover = (captured: CapturedTarget) =>
     measureLoopWork(() => {
-      const key = keyOf(captured);
-      failures.delete(key);
-      unreachableWaits.delete(key);
-      inProcessUnreachable.delete(key);
+      retries.clear(captured);
       options.onCovered?.(captured);
     });
-
-  async function releaseWaits(
-    waits: readonly UnreachableWait[],
-  ): Promise<void> {
-    for (let offset = 0; offset < waits.length; offset += RELEASE_BATCH) {
-      if (offset > 0) await setImmediate();
-      const batch = waits.slice(offset, offset + RELEASE_BATCH);
-      const recorded = await Promise.all(
-        together((writes) =>
-          batch.map((wait) =>
-            writes.recordCoverageGap({
-              ...wait.target,
-              reason: "unreachable",
-              holdUntilAtMs: null,
-              observedAtMs: wait.observedAtMs,
-              sent: false,
-              readinessRequestAtMs: wait.readinessRequestAtMs,
-              ...(wait.watermark === undefined
-                ? {}
-                : { watermark: wait.watermark }),
-            }),
-          ),
-        ),
-      );
-      measureLoopWork(() => {
-        for (const [index, wait] of batch.entries()) {
-          const decision = recorded[index];
-          if (decision && !decision.ok && decision.code !== "stale-evidence")
-            options.onDefect?.({
-              stage: "refresh",
-              partition: wait.target.partition,
-              cause: decision.code,
-            });
-        }
-      });
-    }
-  }
-
-  function releaseStoredUnreachable(
-    partition: string,
-    source: string,
-    answeredAt: number,
-  ): Promise<void> {
-    if (!storage.openCoverageGaps) return Promise.resolve();
-    const existing = releasedAfterRestart.get(partition);
-    if (existing !== undefined) return existing;
-    const run = (async () => {
-      const now = nowMs();
-      const gaps = await storage.openCoverageGaps?.(partition, PENDING_PAGE);
-      if (!gaps || gaps.length === 0) return;
-      const candidates = gaps.filter((gap) => {
-        const target = { partition: gap.partition, target: gap.target };
-        const key = keyOf(target);
-        return (
-          gap.reason === "unreachable" &&
-          gap.holdUntilAtMs !== null &&
-          gap.holdUntilAtMs > now &&
-          gap.observedAtMs <= answeredAt &&
-          parseTarget(target)?.kind === "pull" &&
-          !inProcessUnreachable.has(key) &&
-          !inFlight.has(key)
-        );
-      });
-      if (candidates.length === 0) return;
-      const captured = await Promise.all(
-        candidates.map(async (gap) => ({
-          gap,
-          captured: await storage.captureSourceTarget({
-            partition: gap.partition,
-            target: gap.target,
-          }),
-        })),
-      );
-      // Leave targets already due (for instance after a newer delivery) untouched.
-      const alreadyDue = new Set<string>();
-      for (let offset = 0; ; offset += PENDING_PAGE) {
-        const page = await storage.pendingSourceRefreshes(
-          partition,
-          PENDING_PAGE,
-          now,
-          offset,
-        );
-        for (const { target } of page) alreadyDue.add(target);
-        if (page.length < PENDING_PAGE) break;
-      }
-      const waits: UnreachableWait[] = [];
-      for (const { gap, captured: fence } of captured) {
-        if (alreadyDue.has(gap.target)) continue;
-        const target = { partition: gap.partition, target: gap.target };
-        if (inFlight.has(keyOf(target))) continue;
-        const managed = readerOf(target)?.isManaged?.(target) === true;
-        waits.push({
-          target,
-          source,
-          watermark: fence.watermark,
-          observedAtMs: gap.observedAtMs,
-          holdUntilAtMs: gap.holdUntilAtMs as number,
-          readinessRequestAtMs: managed ? null : false,
-          outageWait: true,
-        });
-      }
-      if (waits.length > 0) await releaseWaits(waits);
-    })().catch((error) => {
-      releasedAfterRestart.delete(partition);
-      throw error;
-    });
-    releasedAfterRestart.set(partition, run);
-    return run;
-  }
-
-  /** End `unreachable` waits that grew during an outage once the same source
-   * answers again, without resetting a single pull failing on a healthy source. */
-  async function noteSourceAnswered(captured: CapturedTarget): Promise<void> {
-    const source = sourceOf(captured);
-    const prevEpoch = sourceEpoch.get(source) ?? 0;
-    sourceEpoch.set(source, prevEpoch + 1);
-    const atMs = nowMs();
-    const toRelease: UnreachableWait[] = [];
-    for (const [key, wait] of unreachableWaits) {
-      if (wait.source !== source || !wait.outageWait) continue;
-      unreachableWaits.delete(key);
-      const state = failures.get(key);
-      if (state) {
-        if (state.afterAnswer > 0)
-          failures.set(key, {
-            count: state.afterAnswer,
-            afterAnswer: state.afterAnswer,
-            unreachableEpoch: undefined,
-          });
-        else failures.delete(key);
-      }
-      if (wait.holdUntilAtMs > atMs) toRelease.push(wait);
-    }
-    if (prevEpoch === 0 && storage.openCoverageGaps)
-      firstAnswerAt.set(source, atMs);
-    if (toRelease.length > 0) await releaseWaits(toRelease);
-    if (prevEpoch === 0 && storage.openCoverageGaps) {
-      const partition = repoPartitionOf(captured);
-      if (partition) await releaseStoredUnreachable(partition, source, atMs);
-    }
-  }
 
   /** Leave the gap of a read. One that names the fence it was captured at is
    * refused as `stale-evidence` once a newer delivery has moved it, because the
@@ -420,9 +254,9 @@ export function createSourceRefresher(
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
-    const key = keyOf(item);
-    const prior = failures.get(key);
-    const failed = isPullRetry(item, reason) ? (prior?.count ?? 0) : undefined;
+    const failed = isPullRetry(item, reason)
+      ? retries.failureCount(item)
+      : undefined;
     const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
     const decision = await writes.recordCoverageGap({
       partition,
@@ -435,41 +269,15 @@ export function createSourceRefresher(
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
     if (!decision.ok) return { kind: "refused", code: decision.code };
-    if (failed !== undefined) {
-      if (reason === "unreachable" && named === null) {
-        const source = sourceOf(item);
-        const epoch = sourceEpoch.get(source) ?? 0;
-        const sameEpoch = prior?.unreachableEpoch === epoch;
-        const afterAnswer = sameEpoch
-          ? prior.afterAnswer
-          : (prior?.afterAnswer ?? 0) + (epoch > 0 ? 1 : 0);
-        failures.set(key, {
-          count: failed + 1,
-          afterAnswer,
-          unreachableEpoch: epoch,
-        });
-        inProcessUnreachable.add(key);
-        if (holdUntilAtMs !== null)
-          unreachableWaits.set(key, {
-            target: { partition, target },
-            source,
-            watermark: "watermark" in item ? item.watermark : undefined,
-            observedAtMs,
-            holdUntilAtMs,
-            readinessRequestAtMs: readinessRequestAtMs === false ? false : null,
-            outageWait: sameEpoch,
-          });
-      } else {
-        failures.set(key, {
-          count: failed + 1,
-          afterAnswer: prior?.afterAnswer ?? 0,
-          unreachableEpoch: undefined,
-        });
-        unreachableWaits.delete(key);
-      }
-    } else {
-      unreachableWaits.delete(key);
-    }
+    retries.recordGap({
+      item,
+      reason,
+      named,
+      observedAtMs,
+      holdUntilAtMs,
+      readinessRequestAtMs,
+      failed,
+    });
     return { kind: "unread", reason, holdUntilAtMs };
   }
 
@@ -486,7 +294,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       cover(captured);
-      await noteSourceAnswered(captured);
+      await retries.noteAnswered(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -555,7 +363,7 @@ export function createSourceRefresher(
     if (decision.ok) {
       cover(captured);
       await keepHoldLabels(answer.value);
-      await noteSourceAnswered(captured);
+      await retries.noteAnswered(captured);
       return { kind: "refreshed" };
     }
     return decision.code === "stale-evidence"
@@ -918,12 +726,7 @@ export function createSourceRefresher(
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
       const yields = yieldingTo(pass);
-      if (partition.startsWith("repo:") && storage.openCoverageGaps) {
-        const source = sourceOfPartition(partition);
-        const answeredAt = firstAnswerAt.get(source);
-        if (answeredAt !== undefined)
-          await releaseStoredUnreachable(partition, source, answeredAt);
-      }
+      await retries.releasePartition(partition);
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();
