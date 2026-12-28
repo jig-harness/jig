@@ -24,7 +24,7 @@ is what the tokens of a change cost at list prices, whoever pays.
 ## The decisions it serves
 
 A measure is built only if a person would decide something differently after
-reading it. There are seven such decisions.
+reading it.
 
 | # | The question in plain words | Who asks | How often | What they do differently |
 | --- | --- | --- | --- | --- |
@@ -47,7 +47,7 @@ commits, tokens as an achievement, the share of code written by agents,
 ### What must never be built
 
 - **No ranking, score or profile of people.** No list, filter, sort, total or
-  export by person, whoever asks. None of the seven decisions needs one. A
+  export by person, whoever asks. None of these decisions needs one. A
   ranking also spoils the numbers it is made from: people hand over the easy
   work and hide the failures. Where such lists were tried, they produced
   [work for the list](https://blog.pragmaticengineer.com/the-pulse-tokenmaxxing-as-a-weird-new-trend/).
@@ -133,18 +133,21 @@ It holds no title, no text, no path, no clock time, and no name or account of a
 person. It is personal data all the same, because the pull request leads to its
 author. [Who may see what](#who-may-see-what) treats it so.
 
-A row is written when the change ends, and settled 28 days after the merge.
-A late report is added to it. **A value that is known is never replaced by an
-unknown one**, even when its raw facts are gone. This answers the open question of
+A row is written when the change ends, and settled 28 days after the merge. A
+late report is added to it for as long as the row names its pull request. **A
+value that is known is never replaced by an unknown one**, even when its raw
+facts are gone. This answers the open question of
 [#3589](https://github.com/jig-harness/jig/issues/3589) on defects that show up
 late: the raw facts keep their 28 days, and the settled row keeps the result.
 What is learned after day 28 is added as *found later* and leaves the 28-day
 figure alone.
 
-**Rows live in two steps.** After 180 days a row loses its pull request, its
-item and its day; only the month stays. The decisions need the changes
-themselves for weeks, and a year only for comparing months. After 400 days it
-goes, like the daily totals.
+**Rows are thinned before they go.** After 180 days a row loses its pull
+request, its item and its day; only the month stays. From then on it is closed:
+a report or a revert that comes later finds no row, is counted as "came too
+late", and changes no figure. The decisions need the changes themselves for
+weeks, and a year only for comparing months. After 400 days it goes, like the
+daily totals.
 
 ### Definitions
 
@@ -233,10 +236,11 @@ For a share, nothing found is not nothing there: "0 of 34 came back" is shown
 with "up to about 1 in 11 would still fit".
 
 **"Above usual" needs two weeks.** Usual is the range of the eight weeks before.
-An ordinary week falls outside it about twice in nine, so with four such
-figures on a page, most weeks would raise a false alarm. The page says "above
-usual" only when two weeks in a row lie outside on the same side. That happens
-by chance about one week in six.
+By chance alone, one figure leaves it in two weeks of nine, and at least one of
+four figures in about two weeks of three. So the page says "above usual" only
+when this week and the last both lie outside the range of the eight weeks before
+them, on the same side. By chance that happens to one figure in 2 weeks of 45,
+and to at least one of four in about one week of six.
 
 For a month, usual is the range of the six months before. The page draws that
 range and never calls a single month "above usual".
@@ -316,10 +320,10 @@ person marked.
 
 ## How a person sees it
 
-**Results** is a second page inside Health, which gets two parts: *Now* and
+**Results** is a second page inside Health, which then has the parts *Now* and
 *Results*. Now says whether the line runs; Results says what came of it. The
-phone's bar already holds five tabs, so there is no sixth. Results has four
-views: the week, the month, the changes and the trials.
+phone's bar already holds five tabs, so there is no sixth. The views of
+Results are the week, the month, the changes and the trials.
 
 The pictures show an invented team, drawn with the frame and styles of the app.
 All of them, in light and dark, are in
@@ -386,8 +390,8 @@ Every view is complete on a phone; the dots become a list with bars.
 | --- | --- | --- |
 | ![The week on a phone](prototypes/analytics/pictures/week-phone-light.webp) | ![The changes on a phone](prototypes/analytics/pictures/changes-phone-light.webp) | ![The week on a phone without costs](prototypes/analytics/pictures/nocosts-phone-light.webp) |
 
-Every picture has a table with the same numbers for the keyboard and a
-screen reader. Colour never carries a meaning alone.
+In the app, every chart comes with a table of the same numbers for the keyboard
+and a screen reader. Colour never carries a meaning alone.
 
 ## Who may see what
 
@@ -478,8 +482,8 @@ that was paid by its joint output.
 
 ## The same through an API
 
-There are three reads. The page has no other source, so an agent and a
-spreadsheet get the figures that a person sees.
+The page has no source but these reads, so an agent and a spreadsheet get the
+figures that a person sees.
 
 | Read | Answers | On the command line |
 | --- | --- | --- |
@@ -504,7 +508,7 @@ A value that a spreadsheet would run as a formula is written as text.
 In the hub's own database, on SQLite and on PostgreSQL alike. No second store:
 it would need its own rights, backup and purge, and would soon disagree.
 
-Three ways were compared.
+These ways were compared.
 
 | Way | For | Against |
 | --- | --- | --- |
@@ -526,7 +530,7 @@ PostgreSQL 18, with the same number of rows in memory, needed about 7 ms for the
 four weeks at 50 hosts and 82 to 113 ms at 500. There the database counts, and
 the hub's own thread stays free.
 
-Two results set limits, both at 500 hosts on SQLite. Sorting 140,000 values for
+At 500 hosts on SQLite the trial also showed limits. Sorting 140,000 values for
 a median held the thread for 19 ms, so that step must be done in parts too. And
 a whole year took two seconds. The usual range of a month needs half a year,
 about one second, so the page shows the month first and adds the range when it
@@ -565,21 +569,22 @@ product code, M under 600, L more.
 | 1 | **The use of each run, kept**, with its pull request, and `jig hub results changes`: runs, rounds by cause, tokens and result of each change. Tokens only for who sees the whole fleet | Which changes took most, and in what? (1, 2) | M | — |
 | 2 | **What was in force at a start**, copied at the claim | — | S | — |
 | 3 | **The end of a wait** for a place or a red base | — | S | — |
-| 4 | **The right to costs**, on what Health shows today too, and how each account is billed | — | M | decision 3 |
-| 5 | **The row of a change**: its time in parts, its end, the cases above | Where does work stand still? (3) | M | 1, 2, 3 |
-| 6 | **The list as a page** on desk and phone, *Worth a look*, *Still open*, *What it took* | 1, 2 on a phone | M | 5 |
-| 7 | **Use and money**: a dated price list, paid apart from covered | What did it take, and what is on the bill? (5) | M | 4, decision 2 |
-| 8 | **The week and the month** | 1 to 5 | M | 6, 7 |
-| 9 | **What became of findings**, from the host's result | Which review or check is worth its time? (2) | M | 5 |
-| 10 | **Came back**: reverts, and fixes that name their cause | — | M | 5 |
-| 11 | **Dealing a trial**: the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, decision 4 |
-| 12 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 6, 10, 11 |
-| 13 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 8, decision 5 |
-| 14 | **The export** and the spreadsheet, the purge of one pull request, the page to hand over | — | M | 4, 5, #5124 |
-| 15 | **Health's 7 and 14 days from the kept rows**, and the unused daily totals removed | — | M | 5 |
+| 4 | **What became of each finding**, as counts in the host's result, kept with the run | — | S | — |
+| 5 | **The right to costs**, on what Health shows today too, and how each account is billed | — | M | decision 3 |
+| 6 | **The row of a change**: its time in parts, its end, the cases above | Where does work stand still? (3) | M | 1 to 4 |
+| 7 | **The list as a page** on desk and phone, *Worth a look*, *Still open*, *What it took* | 1, 2 on a phone | M | 6 |
+| 8 | **Use and money**: a dated price list, paid apart from covered | What did it take, and what is on the bill? (5) | M | 5, decision 2 |
+| 9 | **The week and the month** | 1 to 5 | M | 7, 8 |
+| 10 | **Findings acted on**, and the false alarms of a check | Which review or check is worth its time? (2) | M | 6 |
+| 11 | **Came back**: reverts, and fixes that name their cause | — | M | 6 |
+| 12 | **Dealing a trial**: the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, decision 4 |
+| 13 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 7, 11, 12 |
+| 14 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 9, decision 5 |
+| 15 | **The export** and the spreadsheet, the purge of one pull request, the page to hand over | — | M | 5, 6, #5124 |
+| 16 | **Health's 7 and 14 days from the kept rows**, and the unused daily totals removed | — | M | 6 |
 
 Step 1 is the smallest piece that answers a real question, and it ends the loss.
-Steps 2 and 3 add no view, but each week without them is lost. After step 6 the
+Steps 2 to 4 add no view, but each week without them is lost. After step 7 the
 order can change with what is missed most.
 
 What every step's tests show, on both databases:
@@ -600,9 +605,11 @@ What every step's tests show, on both databases:
 - **Speed.** The load test's store, with claims, renewals and webhooks running:
   no part of a read holds the thread for more than 10 ms, and no renewal waits
   behind a kept row.
-- **The rules for small numbers** at 0, 5, 6, 19 and 20 changes. A trial of two
-  equal settings says "different" in at most one of eight draws, also when one
-  side gives up its hardest changes.
+- **The rules for small numbers** at 0, 5, 6, 19 and 20 changes. Trials of two
+  equal settings, drawn 2,000 times from a fixed seed with 40 changes on each
+  side, say "less" or "more" in at most 12 of 100, and "less" in at most 7 of
+  100, also when one side gives up its eight hardest changes. The 90% interval
+  itself allows 10 and 5; the rest is room for the luck of the draw.
 
 ### What becomes of the earlier plans
 
@@ -611,7 +618,7 @@ What every step's tests show, on both databases:
 | Rights before joins and totals; definitions, units, window and what is missing in every answer; JSON Lines; nothing secret in it; the end when a right ends; a lane of its own behind live work | Stays |
 | Time split into work and waits; the use of finished changes with that of given-up ones; equal windows; the same time of observation for defects | Stays, in fewer measures |
 | The 28 days of raw facts (decision of 18 December 2026) | Stays. The settled row answers it |
-| `POST /feed/analytics/query` and `/export` | The three reads, and a collection of the common export |
+| `POST /feed/analytics/query` and `/export` | The reads above, and a collection of the common export |
 | An export bound to one unchangeable set of revisions, cancelled when any row is corrected | A cut-off time in the header, a revision on each row, and a closing line that says how many rows changed meanwhile. Holding one long read open would make the recovery log grow |
 | Rates weighted to the workload mix | Goes. The mix is shown, and a trial replaces it |
 | Estimates against actuals | Goes. Nobody records an estimate |
@@ -621,7 +628,7 @@ What every step's tests show, on both databases:
 ## Left out
 
 - **A workbench** with free charts and any two groups. It finds differences that
-  aren't there. An agent with the three reads covers the odd question.
+  aren't there. An agent with the same reads covers the odd question.
 - **Text written by a model** on the page. It would explain chance.
 - **A weekly mail or message.** The page comes first. A notification can point
   to it once somebody misses it.

@@ -17,8 +17,9 @@ Each is in [pictures/](pictures/) in light and dark.
 ## How they were drawn
 
 From one page with the header, icons, colours and font of the app
-([packages/app/src](../../../packages/app/src)) on that day. Every number of the
-week was computed from the listed changes, by the definitions in the design. The
-usual ranges, the month and the lines under "What else moved" were entered by
-hand. The two sides of the trial come from a fixed seed, and the verdict was
+([packages/app/src](../../../packages/app/src)) on that day. That page and its
+invented changes aren't kept here. The figures of the week were computed from
+those changes, by the definitions in the design. The usual ranges, how many
+earlier changes came back, the month, and the lines under "What else moved"
+were entered by hand. The two sides of the trial come from a fixed seed, and the verdict was
 computed from them.
