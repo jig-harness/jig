@@ -10,7 +10,11 @@ import { viewerValue } from "../identity/refusals.ts";
 import { sessionOf } from "../identity/viewer-handlers.ts";
 import type { ViewerSessions } from "../identity/viewer-sessions.ts";
 import type { RolloutOptions } from "../rollout/host-handlers.ts";
-import { emptyStatus, statusOf } from "../rollout/status.ts";
+import {
+  emptyStatus,
+  type RolloutSnapshot,
+  statusOf,
+} from "../rollout/status.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { HubHandler } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/index.ts";
@@ -19,7 +23,7 @@ import { checkAuthority } from "./recovery-authority.ts";
 export interface RolloutStatusOptions {
   readonly hub: Pick<
     RecoveredHubStorage,
-    "ready" | "rolloutSnapshot" | "hostCapacityFacts" | "workItem"
+    "ready" | "rolloutSnapshot" | "workItem"
   >;
   readonly repositories: readonly BoundRepository[];
   readonly viewers: Pick<ViewerSessions, "verifyAccess">;
@@ -32,18 +36,16 @@ export function rolloutStatusHandler({
   repositories,
   rollout,
 }: RolloutStatusOptions): Readonly<Record<"rollout.status", HubHandler>> {
-  /** The machines that a viewer of part of the fleet sees, each with how much
-   * open work it has that this viewer may read. */
-  const openByHost = (viewer: ViewerAccess, nowMs: number) =>
+  /** The machines that a viewer of part of the fleet sees, each with how much of
+   * its open work this viewer may read, counted as for the whole fleet. */
+  const openByHost = (viewer: ViewerAccess, { fleet }: RolloutSnapshot) =>
     new Map(
-      viewer.visibleHostIds.flatMap((hostId) => {
+      fleet.flatMap(({ enrollment: { hostId }, openWork }) => {
         const access = hostAccess(viewer, hostId);
         if (!access) return [];
-        const { attempts, effects } = hub.hostCapacityFacts(hostId, nowMs);
-        const open = [...attempts, ...effects].filter(
-          readableWork(hub, repositories, access),
-        );
-        return [[hostId, new Set(open.map((one) => one.work_id)).size]];
+        const isReadable = readableWork(hub, repositories, access);
+        const open = openWork.filter((work_id) => isReadable({ work_id }));
+        return [[hostId, open.length] as const];
       }),
     );
 
@@ -59,7 +61,7 @@ export function rolloutStatusHandler({
       const visible =
         access.fleetScope === "all" || !snapshot
           ? undefined
-          : openByHost(access, snapshot.nowMs);
+          : openByHost(access, snapshot);
       return {
         status: 200,
         message: {

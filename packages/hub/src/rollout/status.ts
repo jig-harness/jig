@@ -131,7 +131,7 @@ export function statusOf(
   );
   const installations = fleet.map((host) => ({
     ...rowOf(host, snapshot),
-    attempts: visible?.get(host.enrollment.hostId) ?? host.open,
+    attempts: visible?.get(host.enrollment.hostId) ?? host.openWork.length,
   }));
   const { approvedBy, approvedUntilMs, maxUnavailable } = state;
   return {

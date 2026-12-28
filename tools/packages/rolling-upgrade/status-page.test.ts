@@ -8,6 +8,7 @@ import { LiveViewer } from "../../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../../packages/app/src/protocol.ts";
 import { createFront } from "../../../packages/front/src/front.ts";
 import { statusOf } from "../../../packages/hub/src/rollout/status.ts";
+import { canonicalJson } from "../../../packages/hub/src/storage/records.ts";
 import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
 import {
   enrollmentScratch,
@@ -24,8 +25,20 @@ import {
   terms,
 } from "../hub-viewer-requests.ts";
 import { signedIn } from "../hub-oidc-fixture.ts";
-import { NORTH, openTeams, SIDES, SOUTH } from "../hub-teams-fixture.ts";
-import { cliToken, WIDGETS } from "../hub-work-fixture.ts";
+import {
+  ADMINS,
+  NORTH,
+  openTeams,
+  SIDES,
+  SOUTH,
+} from "../hub-teams-fixture.ts";
+import {
+  cliToken,
+  keepPull,
+  PULL,
+  storeWork,
+  WIDGETS,
+} from "../hub-work-fixture.ts";
 import {
   DAY,
   manifestOf,
@@ -191,7 +204,7 @@ test("a team sees its own hosts, with the open work of its repositories only", a
     compatible: new Set([old.dispatcher]),
   };
   await using scene = await openTeams(scratch, {
-    grants: [{ ...NORTH, repositories: [WIDGETS.repoId] }, SOUTH],
+    grants: [{ ...NORTH, repositories: [WIDGETS.repoId] }, SOUTH, ADMINS],
     rollout: () => ({ ...running, trust: by.trust }),
   });
   const { hub, ids, machines } = scene;
@@ -231,8 +244,55 @@ test("a team sees its own hosts, with the open work of its repositories only", a
     await scene.propose(side);
     await scene.run(side);
   }
+  // The north one sends the merge of a pull request too.
+  await keepPull(hub, scratch.clock.now());
+  const nowMs = scratch.clock.now();
+  const merge = {
+    pullId: PULL,
+    repoId: WIDGETS.repoId,
+    workId: PULL,
+    heldBy: [PULL],
+    principalId: "viewer",
+    grantRevision: 1,
+    epoch: hub.hub.fence.recoveryEpoch,
+    baseRef: "main",
+    baseSha: "b".repeat(40),
+    evidenceRevision: 1,
+    wish: {
+      requestId: "wish",
+      mode: "merge",
+      stage: "sending",
+      askedAtMs: nowMs,
+      endsAtMs: nowMs + MINUTE,
+      headSha: "a".repeat(40),
+    },
+    send: {
+      reservation: "merge-send",
+      hostId: ids.north,
+      evidence: "merge-evidence",
+      revision: 1,
+      tries: 1,
+      until: nowMs + MINUTE,
+      identity: "publisher",
+    },
+  };
+  storeWork(hub, (db) => {
+    db.run("INSERT INTO merge_wish VALUES ('work',?,?,?)", [
+      PULL,
+      merge.wish.requestId,
+      canonicalJson(merge),
+    ]);
+  });
+  const admin = await signedIn(hub, "admin", [ADMINS.group]);
+  const whole = await admin.read("/feed/rollout/status", "rollout.status");
+  expect(whole.payload).toMatchObject({
+    installations: expect.arrayContaining([
+      expect.objectContaining({ hostId: ids.north, attempts: 3 }),
+      expect.objectContaining({ hostId: ids.south, attempts: 2 }),
+    ]),
+  });
   for (const [group, mine, other, attempts] of [
-    [NORTH.group, ids.north, ids.south, 1],
+    [NORTH.group, ids.north, ids.south, 2],
     [SOUTH.group, ids.south, ids.north, 2],
   ] as const) {
     const person = await signedIn(hub, group, [group]);
