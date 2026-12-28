@@ -19,6 +19,8 @@ type Kind =
   | "merge-decision"
   | "merge-ready"
   | "refused"
+  | "hold"
+  | "hold-result"
   | "round"
   | "base-red"
   | "followup"
@@ -36,6 +38,7 @@ const reviewKind = (summary: string): Kind =>
 
 const HANDED_OFF = [
   "refused",
+  "hold",
   "round",
   "base-red",
   "away",
@@ -47,6 +50,8 @@ function handedOffKind(inboxId: string, summary: string): Kind {
   // A stop gives up an unpublished result, but settles no write.
   if (kind === "away" && summary.startsWith("Machine away with a write "))
     return "away-write";
+  if (kind === "hold" && summary.startsWith("Follow-up result held"))
+    return "hold-result";
   return kind ?? (inboxId.startsWith("followup") ? "followup" : "exhausted");
 }
 
@@ -146,6 +151,18 @@ const texts: Readonly<
     ask: (name) => `Release ${name}?`,
     why: "Its machine could not publish the result and a person has to decide. Jig holds this work until then.",
     next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, Jig may offer this work to a machine again.",
+  },
+  hold: {
+    label: "Follow-up on hold",
+    ask: (name) => `Release ${name}?`,
+    why: "This pull request is merged, and a person’s hold stops its follow-up from starting.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, Jig may let a machine begin the follow-up.",
+  },
+  "hold-result": {
+    label: "Follow-up on hold",
+    ask: (name) => `Release ${name}?`,
+    why: "This pull request is merged, and a person’s hold stops its finished follow-up result from being published.",
+    next: "After you press Release, this hold ends and any other hold or stop stays. If none is left, its machine can publish the finished follow-up result.",
   },
   round: {
     label: "Repair handed off",

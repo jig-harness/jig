@@ -282,7 +282,12 @@ function recordRequest(
     return refuse("person-required");
   identifier(requestId);
   safeInteger(request.requestRevision, "request revision", 1);
-  if (action === "hold" || action === "stop" || moreRound)
+  if (
+    action === "hold" ||
+    action === "stop" ||
+    action === "release" ||
+    moreRound
+  )
     openPullOrder(tx, workId, nowMs);
   const order = first<{ target: string }>(
     tx,
