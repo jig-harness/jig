@@ -364,7 +364,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",
-    reason: `No offer to a machine is open. ${history}`,
+    reason: `It starts only when a person dispatches it or sets the pickup label. No offer to a machine is open. ${history}`,
   });
 
   storeWork(hub, (db) => {

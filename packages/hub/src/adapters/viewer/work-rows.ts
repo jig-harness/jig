@@ -123,6 +123,21 @@ function offerText(
   ];
 }
 
+/** What starts an open issue that the Hub would not offer. A hold, an asked
+ * retry and the rest of an issue have sentences of their own. */
+function byHandText(work: WorkItem): string[] {
+  const { startsByHand, settled, askedRetry, controls } = work;
+  const told =
+    settled ||
+    askedRetry ||
+    controls.length ||
+    work.holdLabel ||
+    work.holdPolicyInvalid;
+  return startsByHand && work.open && !told
+    ? ["It starts only when a person dispatches it or sets the pickup label."]
+    : [];
+}
+
 function idleText(
   work: WorkItem,
   ended: ReturnType<typeof sourceEnd>,
@@ -148,6 +163,7 @@ function idleText(
   return [
     ...(baseRefusal ? [baseRefusal] : []),
     ...(exhausted ? ["No attempts remain."] : []),
+    ...byHandText(work),
     ...(unoffered
       ? [
           stage

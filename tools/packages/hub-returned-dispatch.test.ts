@@ -8,9 +8,11 @@ import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
 import type { ViewerInboxItem } from "../../packages/protocol/src/contract/entry.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
-import { claim, REPO, stop } from "./hub-offers-fixture.ts";
+import { claim, OFFER_MS, REPO, stop } from "./hub-offers-fixture.ts";
 import {
+  blockedBy,
   LABEL,
+  MARKED,
   openPickups,
   type Pickups,
   signal,
@@ -193,3 +195,78 @@ test("a returned try that asks a question goes on once a person answered", async
     { payload: { workId: WORK_ID, answers: [expect.anything()] } },
   ]);
 }, 20_000);
+
+const BY_HAND =
+  "It starts only when a person dispatches it or sets the pickup label.";
+
+/** The Hub makes no offer, and Work says what would start the issue. */
+async function expectByHand(on: Pickups, remaining = 1) {
+  await on.evaluate();
+  expect(await on.offered()).toEqual([]);
+  expect(await on.workReason(12)).toContain(BY_HAND);
+  await on.change(12, { labels: MARKED });
+  expect(on.stored(12)).toMatchObject({ record: {}, remaining });
+  await on.evaluate();
+  expect(await on.offered()).toContain(workId(12));
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+}
+
+test("an issue with a returned try and no pickup label any more says what starts it", async () => {
+  await using on = await openPickups();
+  await on.change(12);
+  await on.evaluate();
+  await start(on, 1);
+  await end(on, 1, "tracker-rate-limited");
+  await on.evaluate();
+  expect(await on.offered()).toEqual([workId(12)]);
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  on.scratch.advance(OFFER_MS + 1);
+  await on.change(12, UNMARKED);
+  await expectByHand(on);
+});
+
+test("an issue that lost its pickup label before any offer says what starts it", async () => {
+  await using on = await openPickups();
+  await on.change(8, UNMARKED);
+  await on.change(12, { blockedBy: blockedBy(8) });
+  await on.evaluate();
+  expect(on.reasons(12)).toEqual(["blocked-by"]);
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  await on.change(12, UNMARKED);
+  const before = on.hub.hub.decisions();
+  await on.evaluate();
+  // An open page learns of it: the evaluation is a change of the row.
+  const since = on.hub.hub.changedWorkSince(before, 100);
+  expect([...(since?.work.keys() ?? [])]).toContain(workId(12));
+  await expectByHand(on);
+});
+
+test("a dispatch whose offer nobody took says what starts the issue", async () => {
+  await using on = await openPickups();
+  await on.change(12, UNMARKED);
+  await on.dispatch();
+  await on.evaluate();
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  on.scratch.advance(OFFER_MS + 1);
+  await expectByHand(on);
+});
+
+test.each(["hold", "stop", "closed", "label"] as const)(
+  "an issue behind %s names that and not the pickup label",
+  async (obstacle) => {
+    await using on = await openPickups();
+    await on.change(8, UNMARKED);
+    await on.change(12, { blockedBy: blockedBy(8) });
+    await on.evaluate();
+    await on.change(12, UNMARKED);
+    await on.evaluate();
+    if (obstacle === "label")
+      await on.change(12, { labels: list([{ name: "jig:hold" }]) });
+    else if (obstacle === "closed") await on.change(12, { state: "CLOSED" });
+    else
+      expect(await stop(on, workId(12), obstacle)).toMatchObject({ ok: true });
+    await on.evaluate();
+    expect(await on.offered()).toEqual([]);
+    expect(await on.workReason(12)).not.toContain(BY_HAND);
+  },
+);

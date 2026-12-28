@@ -1114,6 +1114,11 @@ issue has to be unassigned and in the queue or backlog before the Hub
 offers it again, unless it still shows what the claim of that dispatch wrote, as
 after a host went away.
 
+An open issue that has a try left, but neither the pickup label nor a dispatch
+that goes on, gets no offer. That is so after its label was taken off, or after
+the offer of its dispatch ran out and no host had declined it. Work then says that
+it starts only when a person dispatches it or sets the pickup label.
+
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
