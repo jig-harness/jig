@@ -11,6 +11,10 @@ import {
   sep,
 } from "node:path";
 import {
+  MARKDOWN_OPTIONS,
+  RENDER_KINDS,
+} from "../../../../lib/markdown-code.ts";
+import {
   expectSpawnExit,
   expectSpawnExitNot,
   expectSpawnKilled,
@@ -33,48 +37,193 @@ const TEST_TIMEOUT_MS = 45_000;
 const RUN_BUDGET_MS = 35_000;
 const SUBPROCESS_TIMEOUT_MS = 10_000;
 
-const LIST_ITEM_LINE = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)/;
-const VENDORED_BULLET = /^- `([^`]+)`(?=$|[ \t])/;
+const REF_SPLIT = /(\0\d+\0)/;
+const REF_TOKEN = /^\0(\d+)\0$/;
+const UNSUPPORTED_BULLET_MARKER = /^( {0,3}[*+][ \t]+| {1,3}-[ \t]+|-\t+)/gm;
+const INLINE_HTML_COMMENT = /<!--[\s\S]*?-->/g;
+const BLOCK_NODE_KINDS = new Set([
+  "heading",
+  "paragraph",
+  "blockquote",
+  "code",
+  "list",
+  "listItem",
+  "hr",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "html",
+]);
 const STRIPPED_RUNTIME_ENV =
   /^(?:NODE_PATH|NODE_OPTIONS|BUN_.*|HOME|USERPROFILE|XDG_CONFIG_HOME|XDG_CACHE_HOME)$/i;
 
-/** Extract a level-2 Markdown section body by exact heading text. */
-function readSection(readme: string, heading: string): string {
-  const lines = readme.split(/\r?\n/);
+interface MdNode {
+  kind: string;
+  meta: Record<string, unknown> | undefined;
+  children: MdNode[];
+  text: string;
+}
+
+function chooseSentinel(source: string): string {
+  for (let code = 0xe000; code <= 0xf8ff; code++) {
+    const ch = String.fromCharCode(code);
+    if (!source.includes(ch)) return ch;
+  }
+  throw new Error("no unused sentinel code point available");
+}
+
+function parseMarkdown(markdown: string): MdNode[] {
+  const nodes: MdNode[] = [];
+  const ref = (node: MdNode): string => `\0${nodes.push(node) - 1}\0`;
+  const textNode = (text: string): MdNode => ({
+    kind: "text",
+    meta: undefined,
+    children: [],
+    text,
+  });
+  const childrenOf = (rendered: string | undefined): MdNode[] => {
+    if (!rendered) return [];
+    const out: MdNode[] = [];
+    for (const part of rendered.split(REF_SPLIT)) {
+      if (!part) continue;
+      const match = REF_TOKEN.exec(part);
+      out.push(match ? (nodes[Number(match[1])] as MdNode) : textNode(part));
+    }
+    return out;
+  };
+  const callbacks: Record<
+    string,
+    (children: string | undefined, meta?: Record<string, unknown>) => string
+  > = {
+    text: (text) => ref(textNode(text ?? "")),
+  };
+  for (const kind of RENDER_KINDS) {
+    callbacks[kind] = (children, meta) =>
+      ref({ kind, meta, children: childrenOf(children), text: "" });
+  }
+  return childrenOf(
+    Bun.markdown.render(
+      markdown,
+      callbacks as Parameters<typeof Bun.markdown.render>[1],
+      MARKDOWN_OPTIONS,
+    ),
+  );
+}
+
+function rawText(nodes: readonly MdNode[]): string {
+  return nodes.map((n) => n.text + rawText(n.children)).join("");
+}
+
+function visibleText(nodes: readonly MdNode[]): string {
+  return nodes
+    .map((n) => {
+      if (n.kind === "html") return "";
+      if (n.kind === "text") return n.text.replace(INLINE_HTML_COMMENT, "");
+      return visibleText(n.children);
+    })
+    .join("");
+}
+
+function hasVisibleList(nodes: readonly MdNode[]): boolean {
+  for (const node of nodes) {
+    if (node.kind === "code" || node.kind === "html") continue;
+    if (node.kind === "list" || hasVisibleList(node.children)) return true;
+  }
+  return false;
+}
+
+/** Extract the visible top-level Markdown blocks under an exact level-2 heading. */
+function readSectionNodes(nodes: readonly MdNode[], heading: string): MdNode[] {
   const matches: number[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i]?.trimEnd() === `## ${heading}`) matches.push(i);
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (
+      node?.kind === "heading" &&
+      node.meta?.level === 2 &&
+      visibleText(node.children).trim() === heading
+    ) {
+      matches.push(i);
+    }
   }
   if (matches.length === 0)
     throw new Error(`README.md is missing \`## ${heading}\``);
   if (matches.length > 1)
     throw new Error(`README.md has duplicate \`## ${heading}\` headings`);
   const start = (matches[0] ?? 0) + 1;
-  let end = lines.length;
-  for (let i = start; i < lines.length; i++) {
-    if (/^##[ \t]/.test(lines[i] ?? "")) {
+  let end = nodes.length;
+  for (let i = start; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (
+      node?.kind === "heading" &&
+      typeof node.meta?.level === "number" &&
+      node.meta.level <= 2
+    ) {
       end = i;
       break;
     }
   }
-  return lines.slice(start, end).join("\n");
+  return nodes.slice(start, end);
+}
+
+function extractListItemPath(item: MdNode, sentinel: string): string {
+  const inlines =
+    item.children.length === 1 && item.children[0]?.kind === "paragraph"
+      ? item.children[0].children
+      : item.children;
+  if (inlines.some((child) => BLOCK_NODE_KINDS.has(child.kind))) {
+    throw new Error(
+      `Unsupported list entry in \`## Vendoring\`: ${JSON.stringify(rawText(item.children).replaceAll(sentinel, ""))}`,
+    );
+  }
+  const first = inlines[0];
+  if (first?.kind !== "codespan") {
+    throw new Error(
+      `Unsupported list entry in \`## Vendoring\`: ${JSON.stringify(rawText(inlines).replaceAll(sentinel, ""))}`,
+    );
+  }
+  const entry = rawText(first.children);
+  if (!entry) throw new Error("Empty code span in `## Vendoring` list item");
+  const rest = inlines[1];
+  if (
+    rest !== undefined &&
+    (rest.kind !== "text" || !/^[ \t\r\n]/.test(rest.text))
+  ) {
+    throw new Error(
+      `Unsupported list entry in \`## Vendoring\`: ${JSON.stringify(rawText(inlines).replaceAll(sentinel, ""))}`,
+    );
+  }
+  return entry;
 }
 
 /**
- * Extract the repository-relative file list from the README's `## Vendoring`
- * section, rejecting any Markdown list item that does not use `- \`path\``.
+ * Extract the repository-relative file list from the visible Markdown lists in
+ * the README's `## Vendoring` section, ignoring HTML comments and code blocks
+ * and rejecting any visible list item that does not use `- \`path\``.
  */
 function readVendoredList(readme: string): string[] {
-  const body = readSection(readme, "Vendoring");
+  const sentinel = chooseSentinel(readme);
+  const tagged = readme.replace(UNSUPPORTED_BULLET_MARKER, `$1${sentinel}`);
+  const section = readSectionNodes(parseMarkdown(tagged), "Vendoring");
   const entries: string[] = [];
-  for (const line of body.split("\n")) {
-    if (!LIST_ITEM_LINE.test(line)) continue;
-    const match = line.match(VENDORED_BULLET);
-    if (!match?.[1])
-      throw new Error(
-        `Unsupported list entry in \`## Vendoring\`: ${JSON.stringify(line)}`,
-      );
-    entries.push(match[1]);
+  for (const node of section) {
+    if (node.kind === "code" || node.kind === "html") continue;
+    if (node.kind === "list") {
+      if (node.meta?.ordered === true) {
+        throw new Error("Unsupported ordered list in `## Vendoring`");
+      }
+      for (const item of node.children) {
+        if (item.kind === "listItem") {
+          entries.push(extractListItemPath(item, sentinel));
+        }
+      }
+      continue;
+    }
+    if (hasVisibleList(node.children)) {
+      throw new Error("Unsupported nested or quoted list in `## Vendoring`");
+    }
   }
   return entries;
 }
@@ -127,12 +276,15 @@ function canonicalVendoredPaths(
   return canonical;
 }
 
-/** Extract `bun <script>.ts` paths invoked in the CI wiring section. */
+/** Extract visible `bun <script>.ts` paths invoked in the CI wiring section. */
 function readCiSnippetScripts(readme: string): string[] {
-  const body = readSection(readme, "CI wiring and the promotion path");
-  return [...body.matchAll(/\bbun[ \t]+([^\s"'`]+\.ts)\b/g)].map(
-    (m) => m[1] ?? "",
+  const section = readSectionNodes(
+    parseMarkdown(readme),
+    "CI wiring and the promotion path",
   );
+  return [
+    ...visibleText(section).matchAll(/\bbun[ \t]+([^\s"'`]+\.ts)\b/g),
+  ].map((m) => m[1] ?? "");
 }
 
 /** Build a subprocess env stripped of Git routing, module-resolution, and Bun overrides. */
@@ -188,10 +340,53 @@ test("readVendoredList rejects unsupported list syntax", () => {
     "## Vendoring\n\n1. `lib/missing.ts`\n",
     "## Vendoring\n\n- lib/missing.ts\n",
     "## Vendoring\n\n- [`lib/missing.ts`](lib/missing.ts)\n",
+    "## Vendoring\n\n- `lib/missing.ts`extra\n",
+    "## Vendoring\n\n- <!-- `lib/cli.ts` -->\n",
+    "## Vendoring\n\n- `lib/cli.ts`\n  - `lib/files.ts`\n",
+    "## Vendoring\n\n> - `lib/cli.ts`\n",
     "## Other\n\n- `lib/cli.ts`\n",
     "## Vendoring\n\n- `lib/cli.ts`\n\n## Vendoring\n\n- `lib/files.ts`\n",
   ]) {
     expect(() => readVendoredList(bad), bad).toThrow();
+  }
+});
+
+test("readVendoredList ignores HTML comments and code fences", () => {
+  expect(
+    readVendoredList(
+      "## Vendoring\n\n- `lib/a.ts`\n<!-- - `lib/cli.ts` -->\n- `lib/b.ts`\n",
+    ),
+  ).toEqual(["lib/a.ts", "lib/b.ts"]);
+
+  expect(
+    readVendoredList(
+      "## Vendoring\n\n- `lib/a.ts`\n<!--\n- `lib/cli.ts`\n-->\n- `lib/b.ts`\n",
+    ),
+  ).toEqual(["lib/a.ts", "lib/b.ts"]);
+
+  expect(
+    readVendoredList(
+      "## Vendoring\n\n```markdown\n- `lib/cli.ts`\n- `lib/files.ts`\n```\n",
+    ),
+  ).toEqual([]);
+
+  expect(
+    readVendoredList("## Vendoring\n\n~~~\n- `lib/cli.ts`\n~~~\n"),
+  ).toEqual([]);
+
+  expect(readVendoredList("## Vendoring\n\n    - `lib/cli.ts`\n")).toEqual([]);
+
+  expect(
+    readVendoredList(
+      "<!--\n## Vendoring\n\n- `lib/hidden.ts`\n-->\n\n## Vendoring\n\n- `lib/cli.ts`\n",
+    ),
+  ).toEqual(["lib/cli.ts"]);
+
+  for (const hiddenHeading of [
+    "<!--\n## Vendoring\n\n- `lib/cli.ts`\n-->\n",
+    "```markdown\n## Vendoring\n\n- `lib/cli.ts`\n```\n",
+  ]) {
+    expect(() => readVendoredList(hiddenHeading), hiddenHeading).toThrow();
   }
 });
 
@@ -395,6 +590,14 @@ test(
     const lintFail = run("lint-derivable-counts.ts", ["tallies.md"], 1);
     expect(lintFail.stderr).toContain("[derivable-count]");
     expect(lintFail.stderr).toContain("6 passes");
+
+    const lintWithRegistryFail = run(
+      "lint-derivable-counts.ts",
+      ["--registry", "facts.yaml", "tallies.md"],
+      1,
+    );
+    expect(lintWithRegistryFail.stderr).toContain("[derivable-count]");
+    expect(lintWithRegistryFail.stderr).toContain("6 passes");
 
     const statedFail = run(
       "check-stated-counts.ts",
