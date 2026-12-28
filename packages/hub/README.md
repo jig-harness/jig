@@ -4484,7 +4484,10 @@ Everything lies in one folder for each site and app,
 | `status.json` | how the sign-in stands, without a secret | root |
 | `token` | the access token and its end | the one account that `reader` names |
 
-Set it up as root on the machine that keeps the sign-in: the Hub's for the
+On a machine that the installer set up, [one
+command](../../tools/hub-install/README.md#read-issues-from-jira-cloud) does
+steps 2 to 5 for the `read` app. Otherwise,
+set it up as root on the machine that keeps the sign-in: the Hub's for the
 `read` app, the dispatcher's own for its `write` app. The program is the copy in
 `/usr/local/lib/jig-renew-tokens` from the section above.
 
@@ -4659,6 +4662,17 @@ Atlassian ends the consent when the password changes, somebody revokes it, or
 nothing renews for 90 days. The reader's token is then removed, the runs send
 nothing more, and the journal says `jira-sign-in-ended` once. Run `consent-jira`
 again with the same account.
+
+**Another account** replaces the one of the sign-in with a command of its own.
+Put the new account's app into a new configuration, and its secret beside the old
+one as `new-client-secret`. Then
+`change-jira-account <new configuration> --from <the present account's ID>` takes
+the same options as `consent-jira`, makes the same checks and refuses the present
+account. For a write app, `--account` names the account that the Hub reads as by
+then. The old sign-in stays until the new one is on disk. `sign-in.json` keeps the
+IDs of the earlier accounts. Put the new configuration in place of the old one
+within two minutes: a renewal with the old one says nothing until then, and
+`refused` after that. After a stop, run the command again.
 
 **When a file was stolen,** or may have been: signed in as the account made for
 the Hub, remove the app under *Connected apps* in the Atlassian account. That

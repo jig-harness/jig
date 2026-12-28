@@ -139,6 +139,74 @@ everybody signs in anew.
 | "This Hub could not check the answer", and `client-refused` in the log | The secret was changed at the provider. `doctor` cannot see that. Run the installer with `--oidc-file` and the new secret. People stay signed in. |
 | The page still offers the sign-in after turning it off, and it leads to an error | `/etc/jig/front.json` still has `hubAuthSocketPath`. The installer does not take it out. Remove it and restart the front. |
 
+## Read issues from Jira Cloud
+
+> The Hub is not ready for this yet. Do not run `on` against a Hub that people
+> use before [#5412](https://github.com/jig-harness/jig/issues/5412) is closed.
+
+`jira.ts` sets up what [Signing in to
+Jira](../../packages/hub/README.md#signing-in-to-jira) describes, for the app
+that only reads, on a machine that this installer set up and that serves a
+GitHub repository. Make the account and the app as step 1 there says. Then write
+the settings as JSON, with the app's secret alone in a private file (`0600`):
+
+```json
+{
+  "clientId": "<the app's client ID>",
+  "clientSecretFile": "/root/jira-client-secret",
+  "cloudId": "<the site's cloud ID>",
+  "site": "https://example.atlassian.net",
+  "callsPerHour": 600,
+  "projects": { "10000": { "key": "ABC", "repositoryId": "<GitHub's number>" } }
+}
+```
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts on \
+  --jira-file /root/jira.json --person alice@example.com
+```
+
+`on` makes the folder of the sign-in with its rights and copies the secret there,
+writes `/etc/jig/jira-read.json` and the units `jig-renew-jira@read.service` and
+`.timer`, and asks for the consent. With `--person`, your name at the front, the
+browser comes back through the front; without it you paste the address. Only when
+the account was taken does it start the timer, add `sources.jira` to
+`/etc/jig/hub.json`, restart the hub and bind the projects. When the consent or
+a check is refused, the hub's settings stay as they were. Delete the file with
+the secret afterwards.
+
+Run `on` again after a stop, or, without `--jira-file`, when the consent has
+ended. It refuses settings that differ from those that stand: to change them,
+run `off`, then `on`. Run `off` first as well when a file of the sign-in may have
+been stolen.
+
+**Another account** takes over with a command of its own. Make an app of that
+account, write its client ID and secret into the settings, and name the account
+that the hub has now:
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts \
+  change-account --jira-file /root/jira.json --from <account ID>
+```
+
+The hub reads on as the old account until the new one is taken, and after a
+change that was refused. After a stop, run the same command again: it takes no
+other account before that change is finished. Nothing claims a Jira issue yet, so
+nothing checks here that no claim is open. A sign-in of a write app is not
+changed by this.
+
+`off` stops the renewal, deletes the folder with its secrets, ends the bindings,
+takes Jira out of the hub's settings and restarts it. With the hub down it
+deletes the secrets, says what is left and fails: start the hub and run it again.
+It also fails, and says so, when a folder of a `read` app that no settings name,
+or a timer that somebody made by hand, is still there; it touches neither. It
+cannot end the consent: remove the app under *Connected apps* in the Atlassian
+account. Run `off` before you go back to an older release.
+
+`doctor.ts`, as above, adds `jira` lines where Jira is set up: whether the
+settings agree, the files are private and the renewal runs, and how the sign-in
+stands, with the site, the account, since when, and the command that helps.
+
 ## Owner's chores on an installed single-machine host
 
 A fresh install joins without `--owner-eligible`. The owner role, which the

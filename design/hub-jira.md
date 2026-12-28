@@ -290,7 +290,9 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 account, is a command of its own. It works only while no claim or write on
 that site is open, keeps the earlier IDs as the Hub's own for reading history,
 and then asks for every consent again, or on a move to a service account for
-its credentials instead.
+its credentials instead. `change-jira-account` does it for one app. Nothing
+claims a Jira issue yet, so the check for an open claim or write comes with the
+claims.
 
 **A site without a public address** loses nothing here: the callback is opened
 by the operator's browser, not by Atlassian, so the browser reaching the front

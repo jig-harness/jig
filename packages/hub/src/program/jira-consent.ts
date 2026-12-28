@@ -3,10 +3,18 @@
 // runs on the machine that keeps the sign-in. It prints Atlassian's address,
 // takes the address the browser was sent back to, from the Hub or pasted,
 // checks what the new token reaches, and only then replaces the sign-in.
+// `change-jira-account <new configuration> --from <account ID>` does the same
+// for another account than the one that the sign-in has.
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync } from "node:fs";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
-import { reasonOf, RenewalProblem, takeTurn } from "./credential-files.ts";
+import {
+  reasonOf,
+  RenewalProblem,
+  syncDirectory,
+  takeTurn,
+} from "./credential-files.ts";
 import { readAdministration } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { exact } from "./fields.ts";
@@ -21,10 +29,12 @@ import { waitAtHub } from "./jira-callback-wait.ts";
 import { assertFixed } from "./jira-folder.ts";
 import { JIRA_TURN_MS } from "./jira-renewal.ts";
 import {
+  CLIENT_SECRET,
   folderOf,
   jiraConfig,
   type JiraSignInConfig,
   keep,
+  NEW_CLIENT_SECRET,
   OFFLINE,
   readClientSecret,
   readSignIn,
@@ -157,18 +167,38 @@ function typedLines() {
 function expectedAccount(
   config: JiraSignInConfig,
   named: string | undefined,
+  from: string | undefined,
 ): string | undefined {
-  const kept = readSignIn(config)?.accountId;
-  if (kept !== undefined && named !== undefined && kept !== named)
+  const isChange = from !== undefined;
+  const kept = readSignIn(config, { anyClient: isChange })?.accountId;
+  const owner = from ?? named;
+  if (owner !== undefined && kept !== owner && (isChange || kept !== undefined))
     throw new RenewalProblem(
-      `This sign-in belongs to another account, ${kept}`,
+      `This sign-in belongs to another account, ${kept ?? "none yet"}`,
     );
-  const account = kept ?? named;
+  const account = isChange ? named : (kept ?? named);
   if (account === undefined && config.app === "write")
     throw new RenewalProblem(
       "Name the account that the Hub reads as with --account: its consent comes first",
     );
   return account;
+}
+
+/** The new app's secret takes its place after the new sign-in is on disk. A stop
+ * in between leaves both, and the same command then only does this. */
+function finishChange(config: JiraSignInConfig, from: string): boolean {
+  const folder = folderOf(config);
+  const secret = join(folder, NEW_CLIENT_SECRET);
+  const held = readSignIn(config, { anyClient: true });
+  if (
+    held?.clientId !== config.clientId ||
+    held.earlierAccounts?.at(-1) !== from ||
+    !existsSync(secret)
+  )
+    return false;
+  renameSync(secret, join(folder, CLIENT_SECRET));
+  syncDirectory(folder);
+  return true;
 }
 
 /** Send the operator to Atlassian, and take the code they come back with. */
@@ -224,14 +254,25 @@ async function confirm(
     throw new RenewalProblem("The account was not confirmed");
 }
 
+/** Keep the sign-in of the account that agrees. With `from`, that account's
+ * sign-in stays as it is until another one's is on disk. */
 async function consent(
   config: JiraSignInConfig,
   named: string | undefined,
   atHub: AtHub | undefined,
+  from: string | undefined,
 ): Promise<void> {
   assertFixed(folderOf(config));
-  const secret = readClientSecret(config);
-  expectedAccount(config, named);
+  const isChange = from !== undefined;
+  if (isChange) {
+    using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
+    if (finishChange(config, from)) return;
+  }
+  const secret = readClientSecret(
+    config,
+    isChange ? NEW_CLIENT_SECRET : CLIENT_SECRET,
+  );
+  expectedAccount(config, named, from);
   using lines = typedLines();
   const answer = await askForCode(config, atHub, lines);
   using _turn = takeTurn(signInFile(config), JIRA_TURN_MS);
@@ -241,35 +282,43 @@ async function consent(
     redirect_uri: config.callback,
   });
   const who = await checkAccess(config, tokens);
+  if (who.accountId === from)
+    throw new RenewalProblem(`This is still the account ${from}`);
   // Read again under the lock: another consent may have come first.
-  await confirm(who, expectedAccount(config, named), lines);
+  await confirm(who, expectedAccount(config, named, from), lines);
   const consentedAt = Temporal.Now.instant().toString();
-  const held = keep(config, { ...who, consentedAt }, tokens);
+  const earlier =
+    readSignIn(config, { anyClient: isChange })?.earlierAccounts ?? [];
+  const earlierAccounts = isChange ? [...earlier, from] : earlier;
+  const held = keep(config, { ...who, earlierAccounts, consentedAt }, tokens);
   recordStanding(config, held, { state: "signed-in" });
+  if (isChange) finishChange(config, from);
   console.log("Signed in. The renewal timer keeps it from now on.");
 }
 
-function readArguments(args: readonly string[]) {
+function readArguments(args: readonly string[], changes: boolean) {
   const { values, positionals } = parseArgs({
     args: [...args],
     options: {
       account: { type: "string" },
+      from: { type: "string" },
       hub: { type: "string" },
       person: { type: "string" },
     },
     allowPositionals: true,
   });
   const [file, ...more] = positionals;
-  const { account, hub, person } = values;
+  const { account, from, hub, person } = values;
   if (
     file === undefined ||
     more.length > 0 ||
+    (from !== undefined) !== changes ||
     (hub === undefined) !== (person === undefined)
   )
     throw new Refusal(
       "invalid-configuration",
       undefined,
-      "expected consent-jira <configuration> [--account <account ID>] [--hub <the Hub's configuration> --person <your name at the front>]",
+      `expected ${changes ? "change-jira-account <new configuration> --from <account ID>" : "consent-jira <configuration>"} [--account <account ID>] [--hub <the Hub's configuration> --person <your name at the front>]`,
     );
   const value: unknown = JSON.parse(readFileSync(file, "utf8"));
   exact(value, ["jira"]);
@@ -277,23 +326,27 @@ function readArguments(args: readonly string[]) {
   if (hub !== undefined) readAdministration(hub);
   return {
     account,
+    from,
     atHub:
       hub !== undefined && person !== undefined ? { hub, person } : undefined,
     config: jiraConfig(value.jira),
   };
 }
 
-export async function consentJira(args: readonly string[]): Promise<void> {
+async function run(args: readonly string[], changes: boolean): Promise<void> {
   let given: ReturnType<typeof readArguments>;
   try {
-    given = checked("invalid-configuration", () => readArguments(args));
+    given = checked("invalid-configuration", () =>
+      readArguments(args, changes),
+    );
   } catch (error) {
     console.error(diagnostic(error));
     process.exitCode = 1;
     return;
   }
   try {
-    await consent(given.config, given.account, given.atHub);
+    const { config, account, from, atHub } = given;
+    await consent(config, account, atHub, from);
   } catch (error) {
     const reason =
       error instanceof ConsentEnded
@@ -303,3 +356,9 @@ export async function consentJira(args: readonly string[]): Promise<void> {
     process.exitCode = 1;
   }
 }
+
+export const consentJira = (args: readonly string[]): Promise<void> =>
+  run(args, false);
+
+export const changeJiraAccount = (args: readonly string[]): Promise<void> =>
+  run(args, true);

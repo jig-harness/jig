@@ -23,17 +23,20 @@ export const HUB_ACCOUNT = "5b10a2844c20165700ede21g";
 export const LEEWAY_MS = 10 * 60_000;
 export const LIFE_MS = 3_600_000;
 const INACTIVE_MS = 90 * 24 * LIFE_MS;
-const PRELOAD = join(import.meta.dirname, "jira-sign-in-preload.ts");
+export const PRELOAD = join(import.meta.dirname, "jira-sign-in-preload.ts");
 
 export type App = "read" | "write";
+/** The apps that Atlassian knows. `next` reads for another account. */
+type Client = App | "next";
 const SCOPES = {
   read: ["read:jira-work", "read:jira-user"],
+  next: ["read:jira-work", "read:jira-user"],
   write: ["read:jira-work", "read:jira-user", "write:jira-work"],
 } as const;
 
 /** One consent, and every refresh token that came from it. */
 interface Grant {
-  readonly app: App;
+  readonly app: Client;
   readonly accountId: string;
   /** What the address that the account opened asked the exchange to prove. */
   readonly challenge: string | null;
@@ -62,6 +65,7 @@ export function atlassian() {
   };
   const clients = {
     read: { id: "read-client", secret: planted("secret") },
+    next: { id: "next-client", secret: planted("secret") },
     write: { id: "write-client", secret: planted("secret") },
   };
   const state = {
@@ -114,7 +118,7 @@ export function atlassian() {
 
   /** The old token is answered again for ten minutes, and its earlier
    * successor is worth nothing then. After that, using it ends the consent. */
-  function refresh(token: string, app: App): Response {
+  function refresh(token: string, app: Client): Response {
     const grant = grants.find(
       (one) =>
         one.app === app && (one.current === token || one.usedAtMs.has(token)),
@@ -136,7 +140,7 @@ export function atlassian() {
   async function token(body: Record<string, unknown>): Promise<Response> {
     await state.arrived();
     if (state.refuses) return state.refuses.clone();
-    const app = (["read", "write"] as const).find(
+    const app = (["read", "write", "next"] as const).find(
       (one) =>
         clients[one].id === body.client_id &&
         clients[one].secret === body.client_secret,
@@ -221,7 +225,7 @@ export function atlassian() {
     },
     /** The account agrees in its browser, which gets the code. */
     agree(
-      app: App,
+      app: Client,
       accountId = HUB_ACCOUNT,
       challenge = state.challenge,
     ): string {
@@ -263,16 +267,20 @@ const TEST_SIGN_INS = "process.env.JIG_TEST_SIGN_INS";
 /** A copy of the installed Hub for the renewals, as an operator makes one. The
  * program names one folder of the machine, and the copy gets that name from the
  * test. Nothing else in it is changed. */
-function renewerOf(cwd: string): string {
+export function renewerOf(cwd: string): string {
   const copy = join(cwd, "renewer");
   const program = join(copy, "main.js");
   if (existsSync(copy)) return program;
   cpSync(join(cwd, "hub"), copy, { recursive: true });
-  const text = readFileSync(program, "utf8");
-  if (text.split(SIGN_INS).length !== 2)
-    throw new HubFixtureError("the program names its folder otherwise");
-  writeFileSync(program, text.replace(SIGN_INS, TEST_SIGN_INS));
+  writeFileSync(program, withTestFolder(readFileSync(program, "utf8")));
   return program;
+}
+
+/** A program that takes the folder of the sign-ins from the test. */
+export function withTestFolder(program: string): string {
+  if (program.split(SIGN_INS).length !== 2)
+    throw new HubFixtureError("the program names its folder otherwise");
+  return program.replace(SIGN_INS, TEST_SIGN_INS);
 }
 
 /** The configuration of the Hub in `cwd` as if its database were in PostgreSQL,
@@ -291,6 +299,55 @@ export function closedDatabaseConfig(cwd: string): string {
     JSON.stringify({ ...rest, databaseUrlFile, statePath: databasePath }),
   );
   return file;
+}
+
+type Conversation = Bun.Subprocess<"pipe", "pipe", "pipe">;
+
+/** What the operator does once the command `child` prints Atlassian's address.
+ * Without an address to paste, the answer waits until the question is asked. */
+export async function answerConsent(
+  child: Conversation,
+  server: Atlassian,
+  {
+    paste,
+    confirm = "yes",
+  }: {
+    readonly paste: (
+      state: string,
+    ) => string | undefined | Promise<string | undefined>;
+    readonly confirm?: string;
+  },
+) {
+  const output = child.stdout.getReader();
+  const decoder = new TextDecoder();
+  let said = "";
+  const until = async (words: RegExp) => {
+    for (;;) {
+      const found = words.exec(said)?.[0];
+      if (found !== undefined) return found;
+      const { done, value } = await output.read();
+      if (done) return undefined;
+      said += decoder.decode(value, { stream: true });
+    }
+  };
+  const address = await until(/https:\/\/auth\S+(?=\n)/);
+  const rest = async () => {
+    let text = "";
+    for (;;) {
+      const { done, value } = await output.read();
+      if (done) return text;
+      text += decoder.decode(value, { stream: true });
+    }
+  };
+  const asked = address === undefined ? undefined : new URL(address);
+  if (asked) {
+    server.challenge = asked.searchParams.get("code_challenge");
+    const pasted = await paste(asked.searchParams.get("state") ?? "");
+    if (pasted !== undefined) child.stdin.write(`${pasted}\n${confirm}\n`);
+    else if (await until(/Type yes/)) child.stdin.write(`${confirm}\n`);
+  }
+  await child.stdin.end();
+  return { said, rest, asked };
 }
 
 /** The commands of the installed Hub in `cwd`, with one app's files. A second
@@ -415,35 +472,10 @@ export function jiraSignIn(
       confirm?: string;
     } = {}) {
       const child = start(["consent-jira", config, ...args], added);
-      const output = child.stdout.getReader();
-      const decoder = new TextDecoder();
-      let said = "";
-      const until = async (words: RegExp) => {
-        for (;;) {
-          const found = words.exec(said)?.[0];
-          if (found !== undefined) return found;
-          const { done, value } = await output.read();
-          if (done) return undefined;
-          said += decoder.decode(value, { stream: true });
-        }
-      };
-      const address = await until(/https:\/\/auth\S+(?=\n)/);
-      const rest = async () => {
-        let text = "";
-        for (;;) {
-          const { done, value } = await output.read();
-          if (done) return text;
-          text += decoder.decode(value, { stream: true });
-        }
-      };
-      const asked = address === undefined ? undefined : new URL(address);
-      if (asked) {
-        server.challenge = asked.searchParams.get("code_challenge");
-        const pasted = await paste(asked.searchParams.get("state") ?? "");
-        if (pasted !== undefined) child.stdin.write(`${pasted}\n${confirm}\n`);
-        else if (await until(/Type yes/)) child.stdin.write(`${confirm}\n`);
-      }
-      await child.stdin.end();
+      const { said, rest, asked } = await answerConsent(child, server, {
+        paste,
+        confirm,
+      });
       return { ...(await finish(child, said, rest)), asked };
     },
     /** Every secret that lies where it must not: the reader gets access
