@@ -268,8 +268,8 @@ function connect(path: string) {
   }
 }
 
-/** Close what a failed opening has opened. The error that ended it is the one
- * to report, so one of a close is not. */
+/** Close what a failed opening has opened, or end what a failed write has begun.
+ * The error that ended it is the one to report, so one of a close is not. */
 function closeAll(closes: readonly (() => void)[]) {
   for (const close of closes)
     try {
@@ -529,11 +529,11 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
-  /** End what is still open on each file by itself. After an error of the disk
-   * SQLite has already ended the transaction on the file that met it. */
-  function rollBack() {
-    for (const one of [primary, copyDb])
-      if (one?.inTransaction) one.run("ROLLBACK");
+  /** The error after which one of the two files stayed in its transaction. No
+   * other one can begin then, and this error is the reason to report. */
+  let unended: { readonly error: unknown } | undefined;
+  function requireEnded() {
+    if (unended) throw unended.error;
   }
 
   /** A write waits twice on this thread: for another writer's lock at BEGIN
@@ -550,15 +550,24 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       writes
         ? observeLoopPass(name, () => db.run(statement))
         : db.run(statement);
+    requireEnded();
     step("storage.recovery-lock-wait", begin);
+    const rollBack = () => {
+      if (db.inTransaction) db.run("ROLLBACK");
+    };
     try {
       const result = run();
       if (result.ok) step("storage.recovery-flush", "COMMIT");
-      else rollBack();
+      rollBack();
       return result;
     } catch (error) {
-      // The first error is the one to report.
-      closeAll([rollBack]);
+      // SQLite ends the transaction itself on the file that met a disk error,
+      // and then calls this an error, which must not hide the first one.
+      try {
+        rollBack();
+      } catch {
+        unended = { error };
+      }
       throw error;
     }
   }
@@ -725,6 +734,17 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     expected: RecoveryFence,
     run: () => RecoveryResult<T>,
   ): Promise<RecoveryResult<T>> {
+    requireEnded();
+    const ends = [
+      ...[primary, copyDb].map((one) => () => {
+        if (one?.inTransaction) one.run("ROLLBACK");
+      }),
+      () => flushAtCommit("FULL"),
+    ];
+    const end = <Value>(value: Value) => {
+      for (const one of ends) one();
+      return value;
+    };
     flushAtCommit("NORMAL");
     try {
       requireInPlace();
@@ -733,7 +753,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       );
       const files = mainFiles();
       const result = decide(expected, run);
-      if (!result.ok) return result;
+      if (!result.ok) return end(result);
       observeLoopPass("storage.recovery-flush", () => primary.run("COMMIT"));
       // What changes the files from here on is not this write.
       let done = written(expected);
@@ -744,10 +764,10 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       // never equals the one in use, whatever the copy program compares.
       if (!last || !matchesFence(last.fence, expected)) foldDue = true;
       last = done;
-      return result;
-    } finally {
-      rollBack();
-      flushAtCommit("FULL");
+      return end(result);
+    } catch (error) {
+      closeAll(ends);
+      throw error;
     }
   }
 
