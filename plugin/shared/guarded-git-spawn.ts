@@ -110,6 +110,19 @@ export function spawnSync(
   });
 }
 
+/** Like {@link spawnSync}, returning stdout and stderr as raw bytes. */
+export function spawnSyncBuffer(
+  command: string,
+  args?: readonly string[],
+  options?: SpawnSyncOptions,
+): SpawnSyncReturns<Buffer> {
+  requireSafeEnv(options?.env);
+  return rawSpawnSync(command, (args ?? []) as string[], {
+    ...options,
+    encoding: "buffer",
+  });
+}
+
 /**
  * The asynchronous half, held to the identical requirement. A test that must
  * signal the process under test (the only way to exercise cancellation) cannot

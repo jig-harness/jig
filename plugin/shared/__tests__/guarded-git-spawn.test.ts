@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { LEAKY_GIT_ENV, spawn, spawnSync } from "../guarded-git-spawn.ts";
+import {
+  LEAKY_GIT_ENV,
+  spawn,
+  spawnSync,
+  spawnSyncBuffer,
+} from "../guarded-git-spawn.ts";
 
 const safe = Object.fromEntries(
   Object.entries(process.env).filter(
@@ -133,5 +138,32 @@ describe("spawn", () => {
       // it has exited.
       child.kill("SIGKILL");
     }
+  });
+});
+
+describe("spawnSyncBuffer", () => {
+  test("returns raw bytes untouched and refuses a missing or leaking env", () => {
+    const result = spawnSyncBuffer(
+      process.execPath,
+      ["-e", "process.stdout.write(Buffer.from([0x61, 0xff, 0x00, 0x62]))"],
+      { env: safe },
+    );
+    expectSpawnExit(
+      {
+        exitCode: result.status,
+        stdout: result.stdout.toString("latin1"),
+        stderr: result.stderr.toString("utf8"),
+      },
+      0,
+    );
+    expect(result.stdout).toEqual(Buffer.from([0x61, 0xff, 0x00, 0x62]));
+    expect(() => spawnSyncBuffer("git", ["--version"])).toThrow(
+      /no explicit env/,
+    );
+    expect(() =>
+      spawnSyncBuffer("git", ["--version"], {
+        env: { ...safe, GIT_DIR: "/x" },
+      }),
+    ).toThrow(/leaks GIT_DIR/);
   });
 });

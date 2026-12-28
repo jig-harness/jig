@@ -7,6 +7,7 @@ import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
 import { release } from "../../../../packages/harness/src/skills/changelog/release.ts";
 import { loadResolved } from "../../../../plugin/shared/changelog/config.ts";
 import { landings } from "../../../../plugin/shared/changelog/notes-dir.ts";
+import { spawnSync } from "../../../../plugin/shared/guarded-git-spawn.ts";
 import {
   cleanEnv,
   COMMON_CHANGELOG,
@@ -197,6 +198,128 @@ describe("the commit that landed each note", () => {
       }
     },
   );
+
+  function commitWithRawEntry(
+    root: string,
+    parent: string,
+    name: Buffer,
+    blob: string,
+    subject: string,
+  ): string {
+    const mktree = (input: Buffer) => {
+      const r = spawnSync("git", ["-C", root, "mktree", "-z"], {
+        env: cleanEnv(),
+        input,
+      });
+      expectSpawnExit({ ...r, exitCode: r.status }, 0);
+      return r.stdout.trim();
+    };
+    const sub = mktree(
+      Buffer.concat([
+        Buffer.from(git(root, "ls-tree", "-z", `${parent}:changes`), "utf8"),
+        Buffer.from(`100644 blob ${blob}\t`),
+        name,
+        Buffer.from("\0"),
+      ]),
+    );
+    const oldSub = git(root, "rev-parse", `${parent}:changes`).trim();
+    const top = mktree(
+      Buffer.from(
+        git(root, "ls-tree", "-z", parent).replace(oldSub, sub),
+        "utf8",
+      ),
+    );
+    return git(root, "commit-tree", top, "-p", parent, "-m", subject).trim();
+  }
+
+  for (const authors of [true, false]) {
+    test(`keeps a U+FFFD note separate from a raw 0xff history path (authors: ${authors})`, async () => {
+      const root = repository({
+        "CHANGELOG.md": COMMON_CHANGELOG,
+        "package.json": `{"version": "1.2.0"}\n`,
+        ".config/jig.yaml": jigYaml(
+          `  file: CHANGELOG.md\n  format: common-changelog\n  authors: ${authors}`,
+        ),
+      });
+      git(root, "remote", "add", "origin", "https://github.com/o/r.git");
+      write(
+        root,
+        "changes/utf8-\ufffd.md",
+        "---\nrelease: patch\n---\n\n### Fixed\n\n- Replacement note.\n",
+      );
+      write(
+        root,
+        "changes/other.md",
+        "---\nrelease: patch\n---\n\n### Fixed\n\n- Other note.\n",
+      );
+      const pr41 = commitAll(root, "תיקון (#41)");
+      const blob = git(root, "rev-parse", `${pr41}:changes/other.md`).trim();
+      const rawName = Buffer.concat([
+        Buffer.from("utf8-"),
+        Buffer.from([0xff]),
+        Buffer.from(".md"),
+      ]);
+      const pr42 = commitWithRawEntry(
+        root,
+        pr41,
+        rawName,
+        blob,
+        "raw byte (#42)",
+      );
+      const removed = git(
+        root,
+        "commit-tree",
+        `${pr41}^{tree}`,
+        "-p",
+        pr42,
+        "-m",
+        "drop raw byte",
+      ).trim();
+      git(root, "reset", "--hard", "-q", removed);
+      const resolved = loadResolved(root);
+      if (resolved === null) throw new Error("expected resolved config");
+      await release({ ...resolved, date: "2026-02-03" });
+      const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+      const credit = authors ? " (Alex Author)" : "";
+      expect(written).toContain(
+        `- Replacement note. ([#41](https://github.com/o/r/pull/41))${credit}`,
+      );
+      expect(written).toContain(
+        `- Other note. ([#41](https://github.com/o/r/pull/41))${credit}`,
+      );
+      expect(written).not.toContain("pull/42");
+    });
+  }
+
+  test("matches Hebrew names and keeps NFC and NFD accented names distinct", () => {
+    const [hebrew, nfc, nfd] = [
+      "changes/שלום.md",
+      "changes/caf\u00e9.md",
+      "changes/cafe\u0301.md",
+    ];
+    const root = repository({ [hebrew]: NOTE });
+    git(root, "config", "core.precomposeUnicode", "false");
+    const cHebrew = git(root, "rev-parse", "HEAD").trim();
+    write(root, nfc, NOTE);
+    const cNfc = commitAll(root, "nfc");
+    const blob = git(root, "rev-parse", `${cNfc}:${nfc}`).trim();
+    const cNfd = commitWithRawEntry(
+      root,
+      cNfc,
+      Buffer.from("cafe\u0301.md", "utf8"),
+      blob,
+      "nfd",
+    );
+    const expected = new Map([
+      [hebrew, cHebrew],
+      [nfc, cNfc],
+      [nfd, cNfd],
+    ]);
+    expect(landings(root, [hebrew, nfc, nfd], cNfd)).toEqual(expected);
+    for (const [path, commit] of expected) {
+      expect(landings(root, [path], cNfd)).toEqual(new Map([[path, commit]]));
+    }
+  });
 });
 
 const GIT_FLAGS_WITH_VALUE = new Set([

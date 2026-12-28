@@ -2,7 +2,11 @@
 // merged, and git's view of a branch. Shared by release.ts and check.ts.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { LEAKY_GIT_ENV, spawnSync } from "../guarded-git-spawn.ts";
+import {
+  LEAKY_GIT_ENV,
+  spawnSync,
+  spawnSyncBuffer,
+} from "../guarded-git-spawn.ts";
 import { type ChangeNote, parseNote } from "./change-notes.ts";
 import { ChangelogError } from "./errors.ts";
 import type { Format } from "./formats.ts";
@@ -124,8 +128,12 @@ export function landings(
     paths.map((path) => [path, null]),
   );
   if (paths.length === 0) return landed;
+  // Match raw path bytes via 1:1 latin1 keys so invalid UTF-8 never collides with U+FFFD.
+  const wanted = new Map(
+    paths.map((path) => [Buffer.from(path, "utf8").toString("latin1"), path]),
+  );
   const folders = [...new Set(paths.map((path) => posix.dirname(path)))];
-  const out = tryGit(root, [
+  const out = tryGitBuffer(root, [
     "log",
     "--first-parent",
     "--diff-filter=A",
@@ -143,18 +151,29 @@ export function landings(
     "--",
     ...(paths.length === 1 ? paths : folders),
   ]);
-  if (!out) return landed;
-  const trimmed = out.replace(/^\0/, "").replace(/\0$/, "");
+  if (out && out.length > 0) recordLandings(out, wanted, landed);
+  return landed;
+}
+
+/** Record each requested path's newest landing commit from a `git log -z` buffer. */
+function recordLandings(
+  out: Buffer,
+  wanted: Map<string, string>,
+  landed: Map<string, string | null>,
+): void {
+  const trimmed = out.toString("latin1").replace(/^\0/, "").replace(/\0$/, "");
   for (const record of trimmed.split("\0\0")) {
     const [commit, first, ...rest] = record.split("\0");
     if (!commit || first === undefined) continue;
     // git puts one line break before the first path of a commit, never before later ones.
-    const entries = [first.startsWith("\n") ? first.slice(1) : first, ...rest];
-    for (const entry of entries) {
-      if (landed.get(entry) === null) landed.set(entry, commit);
+    for (const entry of [first.replace(/^\n/, ""), ...rest]) {
+      const target = wanted.get(entry);
+      if (target !== undefined) {
+        landed.set(target, commit);
+        wanted.delete(entry);
+      }
     }
   }
-  return landed;
 }
 
 /** Each commit on the branch's first-parent line, by its position from the root. */
@@ -250,6 +269,14 @@ function gitResult(
  */
 export function tryGit(root: string, args: string[]): string | null {
   const result = gitResult(root, args);
+  return !result.error && result.status === 0 ? result.stdout : null;
+}
+
+function tryGitBuffer(root: string, args: string[]): Buffer | null {
+  const result = spawnSyncBuffer("git", ["-C", root, ...args], {
+    env: gitEnv(),
+    maxBuffer: MAX_GIT_OUTPUT_BYTES,
+  });
   return !result.error && result.status === 0 ? result.stdout : null;
 }
 
