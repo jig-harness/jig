@@ -40,8 +40,8 @@ its own files to a cheaper area. When the change edits either file, the
 command says on standard error that the edit counts once it is merged; use
 `check` to validate the edit itself. A base that has no catalog exits 2 (add
 the catalog to the base in a change of its own first) and a base the clone
-does not hold exits 1 (fetch it: `git fetch origin <branch>`, or
-`fetch-depth: 0` in the checkout step). A file `JIG_OVERLAY` or
+does not hold exits 1 (fetch the base branch from its remote,
+or set `fetch-depth: 0` in the checkout step). A file `JIG_OVERLAY` or
 `drive.change_areas_catalog` names outside the repository, the user layer and
 the environment are the host's own and are read as they are. A run without a
 base (a push, a dispatched run, `--files` alone), `check`, an explicit
