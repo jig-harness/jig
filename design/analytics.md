@@ -322,7 +322,7 @@ phone's bar already holds five tabs, so there is no sixth. Results has four
 views: the week, the month, the changes and the trials.
 
 The pictures show an invented team, drawn with the frame and styles of the app.
-All of them in light and dark, and the page they were taken from, are in
+All of them, in light and dark, are in
 [prototypes/analytics/](prototypes/analytics/README.md).
 
 ### The week
