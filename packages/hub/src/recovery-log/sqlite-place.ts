@@ -82,9 +82,12 @@ export class LossyWay extends PairFault {
 /** Neither the log nor its copy is a whole file that a command could make the
  * other one from. */
 export class NoWholeLog extends PairFault {
-  constructor(fault: RecoveryLogFault) {
+  /** Only the copy was looked at, because there is no log. */
+  readonly isAlone: boolean;
+  constructor(fault: RecoveryLogFault, isAlone = false) {
     super(fault.code, fault.path, fault);
     this.name = "NoWholeLog";
+    this.isAlone = isAlone;
   }
 }
 
@@ -92,10 +95,14 @@ export class NoWholeLog extends PairFault {
  * holds. SQLite reports a read that ends with EIO inside a statement as
  * SQLITE_CORRUPT, exactly like a damaged page. */
 export function mayBeFailedRead(fault: RecoveryLogFault): boolean {
-  if (fault instanceof PairFault) return true;
   let at: unknown = fault;
   while (at instanceof RecoveryLogFault) at = at.cause;
-  return at instanceof SQLiteError && (at.errno & 0xff) === 11;
+  const primary = at instanceof SQLiteError ? at.errno & 0xff : undefined;
+  if (primary === 11) return true;
+  // Any other error of SQLite is certain about the one file that it was met in.
+  if (fault instanceof NoWholeLog && fault.isAlone)
+    return primary === undefined;
+  return fault instanceof PairFault;
 }
 
 /** The fault behind an error of SQLite or of the file system. */

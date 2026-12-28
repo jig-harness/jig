@@ -19,6 +19,7 @@ import { Refusal } from "../../../packages/hub/src/program/failure.ts";
 import {
   createSqliteRecoveryLog,
   openSqliteRecoveryLog,
+  rebuildSqliteRecoveryLog,
   RecoveryLogFault,
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import { withProgram } from "../hub-program-install.ts";
@@ -150,8 +151,12 @@ withFullDisk.each([
       beside,
     );
     expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
+    // As long as the disk goes on refusing, the start after it is refused too.
+    const lasting = starts.flatMap(({ always }) => (always ? [always] : []));
+    expect(lasting.length).toBeGreaterThan(0);
+    expect(lasting.filter(([, again]) => !again)).toEqual([]);
     const ofLog = starts
-      .flatMap(({ refused, always }) => [refused, always])
+      .flatMap(({ refused, always }) => [refused, ...(always ?? [])])
       .filter((refusal) => /\blog-[a-z]/.test(refusal ?? ""));
     expect(ofLog.filter((says) => !SAYS_ONCE_MORE.test(says ?? ""))).toEqual(
       [],
@@ -175,7 +180,7 @@ withFullDisk.each([
     expect(starts.length).toBeGreaterThan(50);
     for (const { refused, always, next } of starts) {
       expect(refused).toMatch(SAYS_ONCE_MORE);
-      if (always !== undefined) expect(always).toMatch(SAYS_ONCE_MORE);
+      for (const says of always ?? []) expect(says).toMatch(SAYS_ONCE_MORE);
       expect(next).toContain(step);
     }
   },
@@ -208,6 +213,31 @@ test("a refusal names damage plainly where no failed read can be its reason", ()
   const original = new RecoveryLogFault(badPages.code, "original", badPages);
   for (const fault of [badPages, original])
     expect(Refusal.log(fault).message).toContain("run this once more");
+});
+
+test("rebuild-log names a copy that is certainly no log plainly", async () => {
+  const lost = join(directory, "lost.sqlite");
+  const copy = join(directory, "only-copy.sqlite");
+  const refusalOf = async (damage: (file: Buffer) => void) => {
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(copy + suffix, { force: true });
+    createSqliteRecoveryLog(copy, "hub", ["work"]);
+    const file = readFileSync(copy);
+    damage(file);
+    writeFileSync(copy, file);
+    const fault = await rebuildSqliteRecoveryLog(lost, copy, "hub").then(
+      () => undefined,
+      (error) => error,
+    );
+    if (fault instanceof RecoveryLogFault) return Refusal.rebuild(fault);
+    throw new Error("the damaged copy was not refused");
+  };
+  const noDatabase = await refusalOf((file) => file.fill("text"));
+  expect(noDatabase.message).toContain("log-invalid");
+  expect(noDatabase.message).not.toContain("run this once more");
+  // These pages can also be a read that failed.
+  const badPages = await refusalOf((file) => file.fill(0x5a, 4096));
+  expect(badPages.message).toContain("run this once more");
 });
 
 withFullDisk(

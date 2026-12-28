@@ -18,9 +18,9 @@ export interface FailedCall {
   readonly refused: string | undefined;
   /** Why the next start was refused or lacked a change, if it did. */
   readonly next: string | undefined;
-  /** Why a start was refused while that read and all later ones fail, where
-   * that was tried. */
-  readonly always?: string | undefined;
+  /** Why two starts in a row were refused while that read and all later ones
+   * fail, where that was tried. */
+  readonly always?: readonly (string | undefined)[];
 }
 
 async function sweep(
@@ -56,16 +56,26 @@ async function sweep(
       () => undefined,
       (error) => `${error} ${JSON.stringify(logged)}`,
     );
-  /** One start that meets the error, and how many calls it made. */
-  async function startWith(file: string, at: number, stays = false) {
+  async function start() {
     logged.length = 0;
-    fail(file, at, stays);
-    const refused = await refusalOf(async () => {
+    return refusalOf(async () => {
       await using _ = await (await hub()).start();
     });
+  }
+  /** One start that meets the error, and how many calls it made. */
+  async function startWith(file: string, at: number) {
+    fail(file, at);
+    const refused = await start();
     const calls = symbols.disk_calls();
     fail(file, 0);
     return { calls, refused };
+  }
+  /** Two starts on a disk that refuses that read and goes on refusing. */
+  async function startsWhile(file: string, at: number) {
+    fail(file, at, true);
+    const always = [await start(), await start()];
+    fail(file, 0);
+    return always;
   }
   const damaged = /^read-bad-(.*)$/.exec(failing)?.[1];
   async function prepare() {
@@ -100,7 +110,7 @@ async function sweep(
       const always =
         failing === "flush" || at % 8 !== 1
           ? {}
-          : { always: (await startWith(file, at, true)).refused };
+          : { always: await startsWhile(file, at) };
       const next = await refusalOf(() => change());
       starts.push({ refused, next, ...always });
     }

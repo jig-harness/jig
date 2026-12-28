@@ -87,6 +87,12 @@ REPLACE(int, fsync, is_full(file, FLUSH), (int file), (file))
 REPLACE(int, fdatasync, is_full(file, FLUSH), (int file), (file))
 REPLACE(ssize_t, pread64, is_full(file, READ),
         (int file, void *into, size_t size, off64_t at), (file, into, size, at))
+REPLACE(ssize_t, pread, is_full(file, READ),
+        (int file, void *into, size_t size, off_t at), (file, into, size, at))
+REPLACE(ssize_t, read, is_full(file, READ), (int file, void *into, size_t size),
+        (file, into, size))
+REPLACE(ssize_t, readv, is_full(file, READ), (int file, const struct iovec *into, int count),
+        (file, into, count))
 // A name can need a new block of its directory.
 REPLACE(int, link, refuses(to, WRITE), (const char *from, const char *to), (from, to))
 REPLACE(int, rename, refuses(to, WRITE), (const char *from, const char *to),
