@@ -41,7 +41,9 @@ import {
   type StoredWorkAttribution,
   type ViewerWorkAction,
 } from "./viewer-request.ts";
+import { settlementOf } from "./pull-settlement.ts";
 import { blockingControls } from "./work.ts";
+import { sourceItemOf } from "./work-id.ts";
 
 export type { StoredViewerRequest, StoredWorkAttribution, ViewerWorkAction };
 
@@ -263,6 +265,12 @@ function attemptFor(
     : ({ ok: true, attempt } as const);
 }
 
+function isMergedPull(tx: Queries, workId: string): boolean {
+  if (!workId.startsWith("pull:")) return false;
+  const ref = sourceItemOf(workId);
+  return ref !== undefined && settlementOf(tx, ref)?.outcome === "merged";
+}
+
 function recordRequest(
   tx: Queries,
   opId: string,
@@ -285,8 +293,8 @@ function recordRequest(
   if (
     action === "hold" ||
     action === "stop" ||
-    action === "release" ||
-    moreRound
+    moreRound ||
+    (action === "release" && isMergedPull(tx, workId))
   )
     openPullOrder(tx, workId, nowMs);
   const order = first<{ target: string }>(

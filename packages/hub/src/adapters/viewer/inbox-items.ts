@@ -607,7 +607,11 @@ function personHoldEntry(
     work.attempt.publication !== undefined &&
     work.attempt.publication.state !== "opened" &&
     !work.controls.includes("stop");
-  if (!finishedWaiting && followup !== "held") return undefined;
+  const notBegun =
+    followup === "held" &&
+    work.attempt?.terminal !== null &&
+    work.attempt?.question === undefined;
+  if (!finishedWaiting && !notBegun) return undefined;
   const lead = finishedWaiting ? "Follow-up result held" : "Follow-up held";
   return {
     rank: 2,

@@ -533,6 +533,15 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
 
+  // Never-offered open or closed PR with admin hold: release still matches main (no work_order created)
+  for (const state of ["open", "closed"] as const) {
+    using f = recoveryFixture();
+    using w = await createWorld(f);
+    if (state === "closed") await w.readPull("closed");
+    const adminId = await w.adminHold(`admin-unoffered-${state}`);
+    expect((await w.viewerRelease(adminId)).ok).toBe(false);
+  }
+
   // Unmanaged merged PR with administrator hold (viewer cannot hold unmanaged PR): no follow-up exists
   {
     using f = recoveryFixture();
@@ -575,6 +584,14 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
       1,
     );
     expect(holdCards(items)).toEqual([]);
+    // Adding a viewer or admin hold while waiting on a question does not add a Follow-up held card
+    expect((await w.viewerHold()).ok).toBe(true);
+    await w.adminHold("admin-question-1");
+    const afterHold = w.snapshot().inbox;
+    expect(
+      afterHold.filter((i) => i.category === "needs-decision"),
+    ).toHaveLength(1);
+    expect(holdCards(afterHold)).toEqual([]);
   }
 
   // Merged managed PR with follow-up done: neither viewer nor administrator hold produces a card
@@ -599,7 +616,7 @@ test("decision table: open, closed, unmanaged merged, none, Hub holds, and done 
     expect((await w.viewerHold({ workId: ISSUE })).ok).toBe(true);
     expect(holdCards(w.snapshot().inbox)).toEqual([]);
   }
-});
+}, 30_000);
 
 test("merged PR with follow-up not begun: viewer hold (before or after merge) and admin hold show one card; release lets follow-up start", async () => {
   for (const placer of [
