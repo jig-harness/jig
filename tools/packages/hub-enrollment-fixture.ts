@@ -2,7 +2,6 @@
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
-import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -51,6 +50,7 @@ import {
   type RecoveredHubStorage,
   recoverHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
@@ -103,6 +103,7 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { databaseAt, onPostgres } from "../design/hub-storage-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
@@ -169,10 +170,19 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** An empty store for the Hub, on the engine that these tests run on. */
+async function provisionStore(config: Parameters<typeof provision>[0]) {
+  if (!onPostgres) return provision(config);
+  const { storeUrl } = await import("./hub-postgres-engine.ts");
+  const { databasePath, instance } = config;
+  const url = storeUrl(databasePath);
+  await provisionPostgres({ url, instance, timeoutMs: 60_000 });
+}
+
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
 function endFirstStartHold(databasePath: string) {
-  using db = new Database(databasePath, { readwrite: true });
+  using db = databaseAt(databasePath);
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -323,7 +333,7 @@ export async function openHub(
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
   };
-  provision(config);
+  await provisionStore(config);
   if (!options.quarantine) endFirstStartHold(config.databasePath);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),

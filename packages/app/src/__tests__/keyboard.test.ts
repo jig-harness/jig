@@ -5,6 +5,7 @@ import { h, link } from "../dom.ts";
 import { Keyboard, LetterKeys, nextRow } from "../keyboard.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { SearchPalette } from "../palette.ts";
+import { createWorkingSet } from "../repo-picker.ts";
 import { until, useDocument } from "./dom.ts";
 import { ready, snapshot } from "./fixtures.ts";
 
@@ -209,6 +210,10 @@ test("the search offers the pages, with their keys while letters work", () => {
     h("button"),
     () => ["work", "merge", "account"],
     letters,
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();
@@ -248,6 +253,10 @@ test("search restores a row replaced while the dialog is open", async () => {
     h("button"),
     () => ["work"],
     new LetterKeys(storage()),
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();
@@ -277,6 +286,10 @@ test("an open search refreshes outside results while keeping the selected link",
     h("button"),
     () => [],
     new LetterKeys(storage()),
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   try {
@@ -306,6 +319,10 @@ test("search stays open while Enter confirms IME text", () => {
     h("button"),
     () => ["work"],
     new LetterKeys(storage()),
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();

@@ -78,6 +78,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "viewer.token.revoke": "nothing",
   "viewer.snapshot": "id and name",
   "viewer.changes": "id",
+  "working-set": "nothing",
   "work.list": "id",
   "work.show": "id, and the name to every reader",
   "work.diff": "nothing",

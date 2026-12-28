@@ -107,6 +107,8 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "merge.withdraw 0": [NO, NO, NONE],
   "inbox.list 0": ["200", "200", "200"],
   "inbox.post 0": STEERS,
+  "working-set 0": ["200", "200", "200"],
+  "working-set 1": [NO, "200", "200 repository"],
   "write.check 0": [NO, NO, NONE],
   "write.settle 0": [NO, NO, NONE],
   // This Hub serves none of these to anyone.

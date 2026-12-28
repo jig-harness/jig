@@ -68,6 +68,7 @@ const BESIDE = new Map<string, string>([
     "/feed/rollout/status": "rollout.status",
     "/feed/work/diff": "work.diff",
     "/feed/work/rounds": "work.rounds",
+    "/feed/working-set": "working-set",
     "/feed/write/check": "write.check",
     "/feed/write/settle": "write.settle",
   }).flatMap(([path, name]) =>

@@ -7,6 +7,7 @@ import { diagnostic } from "./protocol.ts";
 import { lookupFilter } from "./query.ts";
 import { recordId } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
+import { hiddenNote, type WorkingSet } from "./repo-picker.ts";
 import { relayHref } from "./routes.ts";
 import { type Destination, destinations } from "./shortcuts.ts";
 import { onDemandReadDue } from "./viewer-rules.ts";
@@ -21,6 +22,8 @@ export class SearchPalette {
   readonly #footer = h("footer", "palette-keys");
   readonly #pages: () => readonly Destination[];
   readonly #letters: LetterKeys;
+  readonly #workingSet: WorkingSet;
+  readonly #hidden: ReturnType<typeof hiddenNote>;
   #prior: HTMLElement | undefined;
   #signal: AbortController | undefined;
   #timer: ReturnType<typeof setTimeout> | undefined;
@@ -31,7 +34,10 @@ export class SearchPalette {
     trigger: HTMLButtonElement,
     pages: () => readonly Destination[],
     letters: LetterKeys,
+    workingSet: WorkingSet,
   ) {
+    this.#workingSet = workingSet;
+    this.#hidden = hiddenNote(workingSet, this.#input);
     this.#viewer = viewer;
     this.#pages = pages;
     this.#letters = letters;
@@ -53,6 +59,7 @@ export class SearchPalette {
       h("div", "palette-top", icon("search", 20), this.#input, close),
       this.#results,
       this.#status,
+      this.#hidden.root,
       this.#footer,
     );
     this.root.setAttribute("aria-label", "Search");
@@ -106,6 +113,7 @@ export class SearchPalette {
     this.#cancel();
     const text = this.#input.value.trim();
     const state = this.#viewer.state;
+    this.#hidden.update(state);
     const live = state.phase === "live";
     if (!preserve) {
       this.#paint(this.#pageResults(text));
@@ -117,7 +125,11 @@ export class SearchPalette {
     }
     if (!live || !text) return;
     this.#askedAt = state.now;
-    const filter = lookupFilter(text);
+    const filter = this.#workingSet.within(lookupFilter(text));
+    if (!filter) {
+      this.#show(text, [], false, []);
+      return;
+    }
     const controller = new AbortController();
     this.#signal = controller;
     this.#timer = setTimeout(() => {

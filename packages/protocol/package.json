@@ -42,6 +42,7 @@
     "./sent-text": "./src/sent-text.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
+    "./working-set": "./src/working-set.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
     "./bindings/host": "./src/bindings/host.ts",
     "./bindings/integration": "./src/bindings/integration.ts",

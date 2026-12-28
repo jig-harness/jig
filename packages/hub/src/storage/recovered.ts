@@ -150,6 +150,7 @@ import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { namedViewerOperations } from "./issuer-names.ts";
 import { teamOperations } from "./teams.ts";
+import { viewerWorkingSetOperations } from "./viewer-working-set.ts";
 import { workOperations } from "./work.ts";
 import { writerPause } from "./writer-pause.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -819,6 +820,7 @@ export async function recoverStorage(
           namedViewerOperations(writer.mutate, read, now),
           teamOperations(writer.mutate, read, now),
         ),
+        viewerWorkingSetOperations(writer.mutate, read, now),
       ),
       Object.assign(
         workItemOperations(read, now, undefined, served),

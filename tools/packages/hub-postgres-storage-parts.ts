@@ -126,7 +126,11 @@ export function dealt(files: readonly string[], count: number): string[][] {
 }
 
 export const storageParts: readonly (readonly string[])[] = dealt(
-  filesOf("tools/design/hub-storage*.test.ts"),
+  [
+    ...filesOf("tools/design/hub-storage*.test.ts"),
+    // A whole Hub on PostgreSQL, over its real listeners.
+    "tools/packages/hub-working-set.test.ts",
+  ],
   partFiles.length,
 );
 

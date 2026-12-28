@@ -1,8 +1,9 @@
 // Scope: how a repository is shown wherever its name stands: with the icon
-// the Hub read from the repository when one is known, or else one neutral
-// mark that no repository's icon is mistaken for.
+// the Hub read from the repository when one is known, or else a quiet mark
+// with the first letter of its name.
 import { isRepoIconDataUrl } from "@jig/protocol/repo-icon";
 import { h, svg } from "./dom.ts";
+import { capital } from "./icons.ts";
 
 export type RepoIcons = ReadonlyMap<string, string>;
 
@@ -19,9 +20,10 @@ function iconUriFor(repoId: string, icons?: RepoIcons): string | undefined {
   return safe ? candidate : undefined;
 }
 
-/** Until a repository's icon is known: the same quiet outline for every
- * repository, in the icon's own box, so it is never taken for one's icon. */
-function neutralMark(): SVGSVGElement {
+/** Until a repository's icon is known: an outline in the icon's own box, with
+ * the first letter of the name in it. */
+function nameMark(repoId: string): SVGSVGElement {
+  const name = repoId.slice(repoId.indexOf("/") + 1).toUpperCase();
   const node = svg("svg", {
     class: "repo-icon",
     viewBox: "0 0 24 24",
@@ -39,6 +41,13 @@ function neutralMark(): SVGSVGElement {
       fill: "none",
       stroke: "currentColor",
       "stroke-opacity": 0.4,
+      "stroke-width": 2,
+    }),
+    svg("path", {
+      d: capital(/[A-Z]/.exec(name)?.[0] ?? ""),
+      transform: "translate(8.8 7.2) scale(0.8)",
+      fill: "none",
+      stroke: "currentColor",
       "stroke-width": 2,
     }),
   );
@@ -59,12 +68,12 @@ export function repoIcon(
     img.height = 16;
     img.decoding = "async";
     img.setAttribute("aria-hidden", "true");
-    img.addEventListener("error", () => img.replaceWith(neutralMark()), {
+    img.addEventListener("error", () => img.replaceWith(nameMark(repoId)), {
       once: true,
     });
     return img;
   }
-  return neutralMark();
+  return nameMark(repoId);
 }
 
 /** `brief` is for a list, where the owner would only repeat on every line. The
