@@ -4,17 +4,11 @@
  * `pull_requests.title_pattern`. Both read the clone's own refs as of its
  * last fetch; the audit never fetches.
  */
-import { readFileSync } from "node:fs";
 import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import {
-  filterReleaseCommits,
-  historyLogArgs,
   type KeyForm,
   keyIsAmbiguous,
-  matchesTitlePattern,
-  parseHistoryLog,
-  parseShallowBoundary,
-  releaseEvidenceConfig,
+  readRecentSubjects,
   TITLE_SHARE,
   titlePatternShare,
   validateTitlePattern,
@@ -24,32 +18,6 @@ import { at, type Finding } from "./schema.ts";
 
 /** How many recent eligible subjects the title pattern is judged from. */
 const TITLE_HISTORY = 30;
-
-/** Bounded raw non-merge commits scanned to collect up to TITLE_HISTORY eligible subjects. */
-const TITLE_SCAN_LIMIT = 120;
-
-function shallowBoundary(
-  root: string,
-): ReadonlySet<string> | "all" | undefined {
-  if (
-    run("git", ["rev-parse", "--is-shallow-repository"], {
-      cwd: root,
-    }).stdout.trim() !== "true"
-  )
-    return undefined;
-  const path = run(
-    "git",
-    ["rev-parse", "--path-format=absolute", "--git-path", "shallow"],
-    { cwd: root },
-  );
-  if (path.code !== 0) return "all";
-  try {
-    return parseShallowBoundary(readFileSync(path.stdout.trim(), "utf8"));
-  } catch (e) {
-    swallow(e, "shallow boundary file could not be read");
-    return "all";
-  }
-}
 
 /**
  * How many commits of the integration branch HEAD lacks, from the clone's
@@ -96,7 +64,7 @@ export function behindIntegrationBranch(
 
 /**
  * `pull_requests.title_format: pattern` against the integration branch's
- * last thirty non-merge subjects (excluding evidenced release commits). With
+ * last thirty non-merge subjects (excluding verified release commits). With
  * squash merges a pull request's title is the subject, so a pattern most
  * recent subjects do not follow is a declaration the history contradicts (or
  * a convention not yet adopted).
@@ -151,19 +119,11 @@ export function titlePatternFindings(
         message: `the integration branch's history is unavailable, so whether recent subjects follow pull_requests.title_pattern ${JSON.stringify(pattern)} is unchecked`,
       },
     ];
-  const log = run("git", historyLogArgs(ref, TITLE_SCAN_LIMIT), { cwd: root });
-  const filtered =
-    log.code === 0
-      ? filterReleaseCommits(
-          parseHistoryLog(log.stdout, shallowBoundary(root)),
-          releaseEvidenceConfig(config),
-          {
-            limit: TITLE_HISTORY,
-            keep: (subject) => matchesTitlePattern(pattern, subject, form),
-          },
-        )
-      : null;
-  const shallowNote: Finding[] = filtered?.unreadable
+  const recent = readRecentSubjects(root, ref, {
+    config,
+    limit: TITLE_HISTORY,
+  });
+  const shallowNote: Finding[] = recent?.unreadable
     ? [
         {
           id: "unchecked:title-pattern-release-evidence",
@@ -173,8 +133,8 @@ export function titlePatternFindings(
       ]
     : [];
   const share =
-    filtered !== null
-      ? titlePatternShare(pattern, filtered.subjects, form, TITLE_HISTORY)
+    recent !== null
+      ? titlePatternShare(pattern, recent.subjects, form, TITLE_HISTORY)
       : null;
   if (share === null)
     return [

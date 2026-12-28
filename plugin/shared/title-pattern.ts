@@ -4,13 +4,26 @@
  * repositories whose protected branches require the tracker key in every
  * commit. With squash merges the title is that commit's subject.
  *
- * Pure functions, read by the pull-request policy (validation), `pr-plan.ts`
- * (rendering) and the audit (matching the pattern against recent trunk
- * subjects).
+ * Pure pattern functions are read by the pull-request policy (validation),
+ * `pr-plan.ts` (rendering) and the audit (matching the pattern against recent
+ * trunk subjects). `readRecentSubjects` is the shared history reader used by
+ * both `/jig:audit` (`titlePatternShare`) and `detectTitleFormat`
+ * (`inferTitleFormat`).
  */
 
-import { JigError } from "./errors.ts";
-import { isRecord } from "./guards.ts";
+import { readFileSync } from "node:fs";
+import { nextVersion } from "./changelog/change-notes.ts";
+import {
+  type ChangelogConfig,
+  parseChangelogSection,
+  type Resolved,
+  resolve as resolveChangelog,
+} from "./changelog/config.ts";
+import { releasedVersions } from "./changelog/formats.ts";
+import { fileAt, isNoteFile, tryGit } from "./changelog/notes-dir.ts";
+import { readVersion, withVersion } from "./changelog/versions.ts";
+import { layeredConfig } from "./consumer.ts";
+import { JigError, swallow } from "./errors.ts";
 
 /** The placeholders a title pattern uses; each appears exactly once. */
 const TITLE_PLACEHOLDERS = ["key", "summary"] as const;
@@ -36,6 +49,12 @@ const KEY_SHAPES: Record<KeyForm, string> = {
 const SQUASH_SUFFIX = String.raw`(?: \(#\d+\))?`;
 
 const PLACEHOLDER = /\{([^{}]*)\}/g;
+
+const SEMVER_RE = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const UNRELEASED_RE =
+  /^docs\(changelog\): write ([1-9]\d*) change note\(s\) under Unreleased$/;
+const DIFF_FLAGS = "diff-tree --no-commit-id -r --name-status --no-renames -z";
+const LOG_FLAGS = "log --no-merges -n 120 -z --format=%H%x00%P%x00%s";
 
 /** Throws unless `pattern` is a usable title pattern. */
 export function validateTitlePattern(pattern: string): void {
@@ -140,216 +159,192 @@ export function matchesTitlePattern(
   return new RegExp(`^${source}${SQUASH_SUFFIX}$`).test(subject);
 }
 
-/** Semantic Versioning 2.0.0 expression (matches changelog/lint-structure.ts). */
-const SEMVER_SOURCE = String.raw`(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*)?(?:\+[0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*)?`;
+type Match = { version: string } | { notes: number };
+type Entry = [string, string];
+type Scan = {
+  root: string;
+  cfg: ChangelogConfig;
+  cut: ReadonlySet<string> | "all" | null;
+};
+type Ctx = {
+  before: (p: string) => string | null;
+  after: (p: string) => string | null;
+  res: Resolved;
+  entries: Entry[];
+  prevV: string[];
+  nextV: string[];
+};
 
-const RELEASE_SUBJECT = new RegExp(
-  String.raw`^chore\(release\): v?${SEMVER_SOURCE}(?:\s+\[skip ci\])?${SQUASH_SUFFIX}$`,
-);
+const isOneStep = (prev: string, ver: string) =>
+  SEMVER_RE.test(prev) &&
+  (["patch", "minor", "major"] as const).some(
+    (b) => nextVersion(prev, [b]) === ver,
+  );
 
-const DEFAULT_CHANGELOG =
-  /^(?:changelog|changes|history)(?:\.(?:md|txt|rst))?$/i;
-const DEFAULT_VERSION_FILES = new Set([
-  "package.json",
-  "pyproject.toml",
-  "Cargo.toml",
-  "VERSION",
-  "VERSION.txt",
-]);
-const RELEASE_LOCKFILES = new Set([
-  "package-lock.json",
-  "npm-shrinkwrap.json",
-  "bun.lock",
-  "bun.lockb",
-  "pnpm-lock.yaml",
-  "yarn.lock",
-  "Cargo.lock",
-  "uv.lock",
-  "poetry.lock",
-]);
+const sameList = (a: readonly string[], b: readonly string[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
 
-/** One non-merge commit read from git history, with its release-evidence signals. */
-export interface HistoryCommit {
-  subject: string;
-  /** Tag names pointing at this commit (without `refs/tags/`). */
-  tags?: readonly string[];
-  /** Paths changed by this commit; `null` when a shallow boundary hides them. */
-  files?: readonly string[] | null;
-}
+const isShared = (res: Resolved, [s, p]: Entry) =>
+  (p === res.changelog && s === "M") ||
+  (s === "D" && isNoteFile(res.notes, p)) ||
+  (p === res.config.consumerActionsRecord && (s === "A" || s === "M"));
 
-/** Repository paths and tag prefix used to verify release commits. */
-export interface ReleaseEvidenceConfig {
-  changelogFile?: string;
-  /** Configured version files (`[]` when version lives in tags only), or undefined for standard root manifests. */
-  versionFiles?: readonly string[];
-  tagPrefix?: string;
-  notesDir?: string;
-  consumerActionsRecord?: string;
-}
-
-function normalizePath(p: string): string {
-  return p.replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
-}
-
-/** Extract release-evidence settings from a parsed `.config/jig.yaml` mapping. */
-export function releaseEvidenceConfig(
-  config: Record<string, unknown> | null,
-): ReleaseEvidenceConfig {
-  const section = config?.changelog;
-  if (!isRecord(section)) return {};
-  const out: ReleaseEvidenceConfig = {};
-  if (typeof section.file === "string" && section.file.trim() !== "")
-    out.changelogFile = normalizePath(section.file.trim());
-  if (typeof section.tag_prefix === "string")
-    out.tagPrefix = section.tag_prefix;
-  if (typeof section.notes_dir === "string" && section.notes_dir.trim() !== "")
-    out.notesDir = normalizePath(section.notes_dir.trim());
-  if (
-    typeof section.consumer_actions_record === "string" &&
-    section.consumer_actions_record.trim() !== ""
-  )
-    out.consumerActionsRecord = normalizePath(
-      section.consumer_actions_record.trim(),
-    );
-  if (isRecord(section.version)) {
-    if (section.version.tags === true) out.versionFiles = [];
-    else if (Array.isArray(section.version.files))
-      out.versionFiles = section.version.files.flatMap((entry) =>
-        isRecord(entry) &&
-        typeof entry.path === "string" &&
-        entry.path.trim() !== ""
-          ? [normalizePath(entry.path.trim())]
-          : [],
-      );
+function matchSubject(s: string, cfg: ChangelogConfig): Match | null {
+  const pr = cfg.release.push === "pull-request";
+  if (s.startsWith("chore(release): ")) {
+    const ver = pr ? s.slice(16).replace(/ \(#[1-9]\d*\)$/, "") : s.slice(16);
+    if (SEMVER_RE.test(ver)) return { version: ver };
   }
-  return out;
+  const un =
+    !pr && cfg.unreleased !== "wait" ? UNRELEASED_RE.exec(s)?.[1] : undefined;
+  return un !== undefined ? { notes: Number(un) } : null;
 }
 
-/** Git arguments that read recent non-merge commits with tags and changed paths. */
-export function historyLogArgs(ref: string, limit: number): string[] {
-  return [
-    "-c",
-    "core.quotepath=false",
-    "log",
-    "--no-merges",
-    "--decorate=full",
-    "--name-only",
-    "--no-renames",
-    "-n",
-    String(limit),
-    "--format=%x1e%H%x1f%D%x1f%s",
-    ref,
-    "--",
-  ];
-}
-
-/** Parse a `.git/shallow` file into its boundary commit hashes. */
-export function parseShallowBoundary(text: string): ReadonlySet<string> {
-  return new Set(
-    text
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter(Boolean),
+function verifyVersions(ctx: Ctx, ver: string) {
+  if (ctx.res.version.kind !== "files") return false;
+  const texts = new Map<string, string>();
+  let prev: string | null = null;
+  for (const vf of ctx.res.version.files) {
+    const raw = ctx.before(vf.path);
+    const held = raw === null ? null : readVersion(vf, raw);
+    if (raw === null || held === null || (prev !== null && held !== prev))
+      return false;
+    prev = held;
+    texts.set(vf.path, withVersion(vf, texts.get(vf.path) ?? raw, held, ver));
+  }
+  return (
+    prev !== null &&
+    isOneStep(prev, ver) &&
+    [...texts].every(([p, t]) => t === ctx.after(p))
   );
 }
 
-/** Parse `historyLogArgs` stdout into commits; commits at `shallowBoundary` get `files: null`. */
-export function parseHistoryLog(
-  stdout: string,
-  shallowBoundary?: ReadonlySet<string> | "all",
-): HistoryCommit[] {
-  const commits: HistoryCommit[] = [];
-  for (const chunk of stdout.split("\x1e")) {
-    if (chunk === "") continue;
-    const [header = "", ...rest] = chunk.split(/\r?\n/);
-    const [sha = "", refs = "", ...subjectParts] = header.split("\x1f");
-    const tags = refs
-      .split(", ")
-      .filter((r) => r.startsWith("tag: refs/tags/"))
-      .map((r) => r.slice("tag: refs/tags/".length));
-    const cut = shallowBoundary === "all" || shallowBoundary?.has(sha) === true;
-    commits.push({
-      subject: subjectParts.join("\x1f"),
-      tags,
-      files: cut ? null : rest.filter((line) => line !== ""),
-    });
-  }
-  return commits;
+function verifyStamp(ctx: Ctx, path: string, ver: string) {
+  const [a, b] = [ctx.before(path), ctx.after(path)];
+  if (a === null || b === null) return false;
+  let out = a;
+  for (const { files, from, to } of ctx.res.config.placeholders)
+    if (files.some((g) => new Bun.Glob(g).match(path)))
+      out = out.replaceAll(from, to.replaceAll("{version}", ver));
+  return out !== a && out === b;
 }
 
-function isReleaseTag(tag: string, tagPrefix?: string): boolean {
-  const prefix = tagPrefix !== undefined ? escapeRegExp(tagPrefix) : "v?";
-  return new RegExp(`^${prefix}${SEMVER_SOURCE}$`).test(tag);
+function verifyReleaseBody(ctx: Ctx, ver: string) {
+  const vfs = ctx.res.version.kind === "files" ? ctx.res.version.files : [];
+  const vp = new Set(vfs.map((f) => f.path));
+  const mod = new Set(ctx.entries.filter(([s]) => s === "M").map(([, p]) => p));
+  const ok =
+    mod.has(ctx.res.changelog) &&
+    [...vp].every((p) => mod.has(p)) &&
+    ctx.nextV[0] === ver &&
+    sameList(ctx.prevV, ctx.nextV.slice(1)) &&
+    ctx.entries.every(
+      (e) =>
+        isShared(ctx.res, e) ||
+        (e[0] === "M" && (vp.has(e[1]) || verifyStamp(ctx, e[1], ver))),
+    );
+  if (!ok) return false;
+  return ctx.res.version.kind === "files"
+    ? verifyVersions(ctx, ver)
+    : isOneStep(ctx.prevV[0] ?? "0.0.0", ver);
 }
 
-function hasReleaseFiles(
-  files: readonly string[],
-  evidence?: ReleaseEvidenceConfig,
-): boolean {
-  if (files.length === 0) return false;
-  const versionSet =
-    evidence?.versionFiles !== undefined
-      ? new Set(evidence.versionFiles)
-      : DEFAULT_VERSION_FILES;
-  const notesPrefix = `${evidence?.notesDir ?? "changes"}/`;
-  let sawChangelog = false;
-  let sawVersion = false;
-  for (const raw of files) {
-    const p = normalizePath(raw);
-    if (
-      evidence?.changelogFile !== undefined
-        ? p === evidence.changelogFile
-        : DEFAULT_CHANGELOG.test(p)
-    )
-      sawChangelog = true;
-    else if (versionSet.has(p)) sawVersion = true;
-    else if (
-      !p.startsWith(notesPrefix) &&
-      p !== evidence?.consumerActionsRecord &&
-      !RELEASE_LOCKFILES.has(p)
-    )
-      return false;
+function verifyRelease(scan: Scan, sha: string, parent: string, match: Match) {
+  try {
+    const raw = tryGit(scan.root, [...DIFF_FLAGS.split(" "), parent, sha]);
+    const parts = raw ? raw.replace(/\0$/, "").split("\0") : [];
+    if (!parts.length || parts.length % 2) return false;
+    const entries: Entry[] = [];
+    for (let i = 0; i < parts.length; i += 2)
+      entries.push([parts[i] ?? "", parts[i + 1] ?? ""]);
+    const before = (p: string) => fileAt(scan.root, parent, p);
+    const after = (p: string) => fileAt(scan.root, sha, p);
+    const res = resolveChangelog(scan.root, scan.cfg, before);
+    const [bLog, aLog] = [before(res.changelog), after(res.changelog)];
+    if (bLog === null || aLog === null) return false;
+    const prevV = releasedVersions(bLog, res.format);
+    const nextV = releasedVersions(aLog, res.format);
+    const ctx: Ctx = { before, after, res, entries, prevV, nextV };
+    if ("version" in match) return verifyReleaseBody(ctx, match.version);
+    const notes = entries.filter(
+      ([s, p]) => s === "D" && isNoteFile(res.notes, p),
+    ).length;
+    return (
+      res.unreleased === "write" &&
+      sameList(prevV, nextV) &&
+      notes === match.notes &&
+      entries.some(([s, p]) => s === "M" && p === res.changelog) &&
+      entries.every((e) => isShared(res, e))
+    );
+  } catch (e) {
+    swallow(e, "commit could not be verified as a release commit");
+    return false;
   }
-  return sawChangelog && sawVersion;
+}
+
+const SHALLOW_PATH = "rev-parse --path-format=absolute --git-path shallow";
+
+function shallowCut(root: string): Scan["cut"] {
+  if (tryGit(root, ["rev-parse", "--is-shallow-repository"])?.trim() !== "true")
+    return null;
+  const p = tryGit(root, SHALLOW_PATH.split(" "))?.trim();
+  if (!p) return "all";
+  try {
+    return new Set(
+      readFileSync(p, "utf8").trim().split(/\r?\n/).filter(Boolean),
+    );
+  } catch (e) {
+    swallow(e, "shallow boundary file could not be read");
+    return "all";
+  }
+}
+
+function classify(scan: Scan | null, c: string[]) {
+  const [sha = "", parent = "", subject = ""] = c;
+  const match = scan ? matchSubject(subject, scan.cfg) : null;
+  if (!match || !scan) return "keep";
+  if (scan.cut === "all" || scan.cut?.has(sha) === true) return "unreadable";
+  return parent && verifyRelease(scan, sha, parent, match) ? "exclude" : "keep";
+}
+
+function readScan(root: string, cfgIn?: Record<string, unknown> | null) {
+  try {
+    const raw =
+      cfgIn !== undefined
+        ? cfgIn?.changelog
+        : layeredConfig(root).values.changelog;
+    const cfg = parseChangelogSection(raw);
+    return cfg ? { root, cfg, cut: shallowCut(root) } : null;
+  } catch (e) {
+    swallow(e, "changelog configuration could not be read for title history");
+    return null;
+  }
 }
 
 /**
- * Whether `commit` is an evidenced release commit, an ordinary commit, or
- * unreadable because a shallow boundary hides its changed files.
+ * Recent eligible non-merge subjects on `ref`, excluding only commits verified
+ * against the configured changelog release step; `null` if history is unread.
  */
-function classifyReleaseCommit(
-  commit: HistoryCommit,
-  evidence?: ReleaseEvidenceConfig,
-): "release" | "ordinary" | "unreadable" {
-  if (!RELEASE_SUBJECT.test(commit.subject)) return "ordinary";
-  if ((commit.tags ?? []).some((t) => isReleaseTag(t, evidence?.tagPrefix)))
-    return "release";
-  if (commit.files === null) return "unreadable";
-  if (commit.files && hasReleaseFiles(commit.files, evidence)) return "release";
-  return "ordinary";
-}
 
-/**
- * Exclude evidenced release commits from `commits`; commits without release
- * evidence, or whose file evidence is hidden by a shallow boundary, stay in
- * the sample as ordinary commits.
- */
-export function filterReleaseCommits(
-  commits: readonly HistoryCommit[],
-  evidence?: ReleaseEvidenceConfig,
-  opts?: { limit?: number; keep?: (subject: string) => boolean },
-): { subjects: string[]; unreadable: boolean } {
+export function readRecentSubjects(
+  root: string,
+  ref: string,
+  opts?: { config?: Record<string, unknown> | null; limit?: number },
+): { subjects: string[]; unreadable: boolean } | null {
+  const limit = opts?.limit ?? 30;
+  const out = tryGit(root, [...LOG_FLAGS.split(" "), ref, "--"]);
+  if (!out) return out === "" ? { subjects: [], unreadable: false } : null;
+  const scan = readScan(root, opts?.config);
+  const fields = out.split("\0");
   const subjects: string[] = [];
   let unreadable = false;
-  for (const commit of commits) {
-    if (commit.subject.trim() === "") continue;
-    if (!opts?.keep?.(commit.subject)) {
-      const kind = classifyReleaseCommit(commit, evidence);
-      if (kind === "release") continue;
-      if (kind === "unreadable") unreadable = true;
-    }
-    subjects.push(commit.subject);
-    if (opts?.limit !== undefined && subjects.length >= opts.limit) break;
+  for (let i = 0; i + 2 < fields.length && subjects.length < limit; i += 3) {
+    const commit = fields.slice(i, i + 3);
+    if ((commit[2] ?? "").trim() === "") continue;
+    const verdict = classify(scan, commit);
+    if (verdict === "exclude") continue;
+    if (verdict === "unreadable") unreadable = true;
+    subjects.push(commit[2] ?? "");
   }
   return { subjects, unreadable };
 }

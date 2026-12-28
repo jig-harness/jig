@@ -17,6 +17,11 @@ afterAll(() => {
 const CONFIG =
   "issue_tracker:\n  adapter: linear\n  team: ENG\npull_requests:\n  title_format: pattern\n  title_pattern: '{key}: {summary}'\n";
 
+const CHANGELOG_CONFIG = `${CONFIG}changelog:\n  file: CHANGELOG.md\n`;
+
+const INITIAL_CHANGELOG =
+  "# Changelog\n\nAll notable changes follow Keep a Changelog.\n\n## [Unreleased]\n";
+
 /** The fit's findings for a repository with this configuration and these commit subjects after the first. */
 function findings(
   config: string,
@@ -130,20 +135,31 @@ test("a history the clone cannot establish is left unchecked", () => {
 
 interface SpecCommit {
   subject: string;
-  files?: Record<string, string>;
-  tag?: string;
+  files?: Record<string, string | null>;
+  tag?: { name: string; annotated?: boolean };
 }
 
 function findingsFromCommits(
   config: string,
   commits: SpecCommit[],
-  initialFiles: Record<string, string> = {},
+  initialFiles: Record<string, string> = {
+    "package.json": '{"name":"demo","version":"1.0.0"}\n',
+    "CHANGELOG.md": INITIAL_CHANGELOG,
+  },
 ): { id: string; severity: string; message: string }[] {
   const dir = scratchRepo({ ".config/jig.yaml": config, ...initialFiles });
   dirs.push(dir);
   for (const c of commits) {
-    commitFiles(dir, c.files ?? {}, c.subject);
-    if (c.tag) git(dir, "tag", c.tag);
+    const writes: Record<string, string> = {};
+    for (const [path, content] of Object.entries(c.files ?? {})) {
+      if (content === null) rmSync(join(dir, path), { force: true });
+      else writes[path] = content;
+    }
+    commitFiles(dir, writes, c.subject);
+    if (c.tag) {
+      if (c.tag.annotated) git(dir, "tag", "-a", c.tag.name, "-m", c.tag.name);
+      else git(dir, "tag", c.tag.name);
+    }
   }
   git(dir, "remote", "add", "origin", "https://example.invalid/web.git");
   git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
@@ -162,91 +178,143 @@ function findingsFromCommits(
   ).findings;
 }
 
-test("20 pattern-following squash merges and 10 evidenced release commits raise no contradiction", () => {
+function changelogWithVersions(versions: string[]): string {
+  const sections = versions
+    .map((v) => `## [${v}] - 2026-01-01\n\n### Fixed\n\n- Release ${v}.\n`)
+    .join("\n");
+  return `${INITIAL_CHANGELOG}\n${sections}`;
+}
+
+test("20 pattern-following squash merges and 10 exact release commits raise no contradiction", () => {
   const commits: SpecCommit[] = [];
+  const released: string[] = [];
   for (let i = 1; i <= 20; i++) {
+    const files: Record<string, string | null> = {
+      [`src/f${i}.ts`]: `export const n = ${i};\n`,
+    };
+    if (i % 2 === 0)
+      files[`changes/n${i / 2}.md`] =
+        "---\nrelease: patch\n---\n\n### Fixed\n\n- Fix.\n";
+    commits.push({
+      subject: `ENG-${i}: change ${i} (#${i})`,
+      files,
+    });
+    if (i % 2 === 0) {
+      const n = i / 2;
+      const version = `1.0.${n}`;
+      released.unshift(version);
+      commits.push({
+        subject: `chore(release): ${version}`,
+        files: {
+          "package.json": `{"name":"demo","version":"${version}"}\n`,
+          "CHANGELOG.md": changelogWithVersions(released),
+          [`changes/n${n}.md`]: null,
+        },
+      });
+    }
+  }
+  const found = findingsFromCommits(CHANGELOG_CONFIG, commits);
+  expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
+  expect(found.map((f) => f.id)).not.toContain("unchecked:title-pattern");
+});
+
+test("pull-request release mode excludes squash-merged release PRs that match the release step", () => {
+  const prConfig = `${CHANGELOG_CONFIG}  release:\n    push: pull-request\n`;
+  const commits: SpecCommit[] = [];
+  const released: string[] = [];
+  for (let i = 1; i <= 6; i++) {
     commits.push({
       subject: `ENG-${i}: change ${i} (#${i})`,
       files: { [`src/f${i}.ts`]: `export const n = ${i};\n` },
     });
-    if (i % 2 === 0) {
-      const n = i / 2;
-      // Mix release-tag evidence and version-file + changelog diff evidence.
-      commits.push(
-        n <= 5
-          ? {
-              subject: `chore(release): 1.0.${n}`,
-              files: {
-                "package.json": `{"version":"1.0.${n}"}\n`,
-                "CHANGELOG.md": `## 1.0.${n}\n`,
-                [`changes/n${n}.md`]: `note ${n}\n`,
-              },
-            }
-          : {
-              subject:
-                n === 10
-                  ? "chore(release): 1.0.10 (#29)"
-                  : `chore(release): 1.0.${n}`,
-              tag: `v1.0.${n}`,
-            },
-      );
+    if (i <= 3) {
+      const version = `1.0.${i}`;
+      released.unshift(version);
+      commits.push({
+        subject: `chore(release): ${version} (#${20 + i})`,
+        files: {
+          "package.json": `{"name":"demo","version":"${version}"}\n`,
+          "CHANGELOG.md": changelogWithVersions(released),
+        },
+      });
     }
   }
-  const found = findingsFromCommits(CONFIG, commits);
+  const found = findingsFromCommits(prConfig, commits);
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
   expect(found.map((f) => f.id)).not.toContain("unchecked:title-pattern");
 });
 
 test("too few non-release subjects is reported as unchecked", () => {
+  const released: string[] = [];
   const commits: SpecCommit[] = [
     { subject: "ENG-1: a (#1)" },
     { subject: "ENG-2: b (#2)" },
     { subject: "ENG-3: c (#3)" },
-    ...Array.from({ length: 10 }, (_, i) => ({
-      subject: `chore(release): 1.0.${i + 1}`,
-      tag: `v1.0.${i + 1}`,
-    })),
+    ...Array.from({ length: 10 }, (_, i) => {
+      const version = `1.0.${i + 1}`;
+      released.unshift(version);
+      return {
+        subject: `chore(release): ${version}`,
+        files: {
+          "package.json": `{"name":"demo","version":"${version}"}\n`,
+          "CHANGELOG.md": changelogWithVersions(released),
+        },
+      };
+    }),
   ];
-  const found = findingsFromCommits(CONFIG, commits);
+  const found = findingsFromCommits(CHANGELOG_CONFIG, commits);
   expect(found.map((f) => f.id)).toContain("unchecked:title-pattern");
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
 });
 
-test("26 evidenced release commits ahead of 5 pattern-following commits still judge the pattern", () => {
+test("26 exact release commits ahead of 5 pattern-following commits still judge the pattern", () => {
+  const released: string[] = [];
   const commits: SpecCommit[] = [
     ...Array.from({ length: 5 }, (_, i) => ({
       subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
     })),
-    ...Array.from({ length: 26 }, (_, i) => ({
-      subject: `chore(release): 1.0.${i + 1}`,
-      files: {
-        "package.json": `{"version":"1.0.${i + 1}"}\n`,
-        "CHANGELOG.md": `## 1.0.${i + 1}\n`,
-      },
-    })),
+    ...Array.from({ length: 26 }, (_, i) => {
+      const version = `1.0.${i + 1}`;
+      released.unshift(version);
+      return {
+        subject: `chore(release): ${version}`,
+        files: {
+          "package.json": `{"name":"demo","version":"${version}"}\n`,
+          "CHANGELOG.md": changelogWithVersions(released),
+        },
+      };
+    }),
   ];
-  const found = findingsFromCommits(CONFIG, commits);
+  const found = findingsFromCommits(CHANGELOG_CONFIG, commits);
   expect(found.map((f) => f.id)).not.toContain("unchecked:title-pattern");
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
 });
 
 test("only the newest 30 eligible subjects are judged after skipping release commits", () => {
+  const released: string[] = [];
   const commits: SpecCommit[] = [
     ...Array.from({ length: 10 }, (_, i) => ({ subject: `old off ${i + 1}` })),
     ...Array.from({ length: 30 }, (_, i) => ({
       subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
     })),
-    ...Array.from({ length: 5 }, (_, i) => ({
-      subject: `chore(release): 1.0.${i + 1}`,
-      tag: `v1.0.${i + 1}`,
-    })),
+    ...Array.from({ length: 5 }, (_, i) => {
+      const version = `1.0.${i + 1}`;
+      released.unshift(version);
+      return {
+        subject: `chore(release): ${version}`,
+        files: {
+          "package.json": `{"name":"demo","version":"${version}"}\n`,
+          "CHANGELOG.md": changelogWithVersions(released),
+        },
+      };
+    }),
   ];
-  const found = findingsFromCommits(CONFIG, commits);
+  const found = findingsFromCommits(CHANGELOG_CONFIG, commits);
   expect(found.map((f) => f.id)).not.toContain(CONTRADICTION);
 });
 
-test("an ordinary commit with a release-shaped title and no release evidence still counts", () => {
-  const found = findingsFromCommits(CONFIG, [
+test("ordinary commit with release-shaped title and no release evidence still counts", () => {
+  const found = findingsFromCommits(CHANGELOG_CONFIG, [
     ...Array.from({ length: 5 }, (_, i) => ({
       subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
       files: { [`src/f${i + 1}.ts`]: `export const x = ${i + 1};\n` },
@@ -260,16 +328,102 @@ test("an ordinary commit with a release-shaped title and no release evidence sti
   expect(finding?.message).toContain("5 of the last 7 commit subjects");
 });
 
-test("a release-titled commit that also changes substantive code or only one release file still counts", () => {
-  const withCode = findingsFromCommits(CONFIG, [
+test("ordinary squash updating a dependency and Unreleased notes without bumping version still counts", () => {
+  const found = findingsFromCommits(CHANGELOG_CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+      files: { [`src/f${i + 1}.ts`]: `export const x = ${i + 1};\n` },
+    })),
+    {
+      subject: "chore(release): 1.2.3 (#6)",
+      files: {
+        "package.json":
+          '{"name":"demo","version":"1.0.0","dependencies":{"foo":"1.0.1"}}\n',
+        "CHANGELOG.md": `${INITIAL_CHANGELOG}\n### Changed\n\n- Bump foo.\n`,
+      },
+    },
+  ]);
+  const finding = found.find((f) => f.id === CONTRADICTION);
+  expect(finding?.message).toContain("5 of the last 7 commit subjects");
+});
+
+test("ordinary source edit with release-shaped title and annotated version tag still counts", () => {
+  const found = findingsFromCommits(CHANGELOG_CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+      files: { [`src/f${i + 1}.ts`]: `export const x = ${i + 1};\n` },
+    })),
+    {
+      subject: "chore(release): 1.2.3 (#6)",
+      files: { "src/ordinary.ts": "export const ordinary = true;\n" },
+      tag: { name: "v2.0.0", annotated: true },
+    },
+  ]);
+  const finding = found.find((f) => f.id === CONTRADICTION);
+  expect(finding?.message).toContain("5 of the last 7 commit subjects");
+});
+
+test("malformed subject with embedded U+001E and annotated version tag still counts", () => {
+  const found = findingsFromCommits(CHANGELOG_CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+      files: { [`src/f${i + 1}.ts`]: `export const x = ${i + 1};\n` },
+    })),
+    {
+      subject: "chore(release): 1.2.3\x1eordinary suffix",
+      files: { "src/ordinary.ts": "export const ordinary = true;\n" },
+      tag: { name: "v1.2.3", annotated: true },
+    },
+  ]);
+  const finding = found.find((f) => f.id === CONTRADICTION);
+  expect(finding?.message).toContain("5 of the last 7 commit subjects");
+});
+
+test("release-titled commit changing a dependency alongside a version bump or skipping a version step still counts", () => {
+  const withDepChange = findingsFromCommits(CHANGELOG_CONFIG, [
     ...Array.from({ length: 5 }, (_, i) => ({
       subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
     })),
     {
-      subject: "chore(release): 1.2.3",
+      subject: "chore(release): 1.0.1",
       files: {
-        "package.json": '{"version":"1.2.3"}\n',
-        "CHANGELOG.md": "## 1.2.3\n",
+        "package.json":
+          '{"name":"demo","version":"1.0.1","dependencies":{"evil":"1.0.0"}}\n',
+        "CHANGELOG.md": changelogWithVersions(["1.0.1"]),
+      },
+    },
+  ]);
+  expect(withDepChange.find((f) => f.id === CONTRADICTION)?.message).toContain(
+    "5 of the last 7 commit subjects",
+  );
+
+  const multiStep = findingsFromCommits(CHANGELOG_CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+    })),
+    {
+      subject: "chore(release): 1.2.0",
+      files: {
+        "package.json": '{"name":"demo","version":"1.2.0"}\n',
+        "CHANGELOG.md": changelogWithVersions(["1.2.0"]),
+      },
+    },
+  ]);
+  expect(multiStep.find((f) => f.id === CONTRADICTION)?.message).toContain(
+    "5 of the last 7 commit subjects",
+  );
+});
+
+test("release-titled commit changing substantive code or only one release file still counts", () => {
+  const withCode = findingsFromCommits(CHANGELOG_CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+    })),
+    {
+      subject: "chore(release): 1.0.1",
+      files: {
+        "package.json": '{"name":"demo","version":"1.0.1"}\n',
+        "CHANGELOG.md": changelogWithVersions(["1.0.1"]),
         "src/app.ts": "export const app = 1;\n",
       },
     },
@@ -278,13 +432,13 @@ test("a release-titled commit that also changes substantive code or only one rel
     "5 of the last 7 commit subjects",
   );
 
-  const changelogOnly = findingsFromCommits(CONFIG, [
+  const changelogOnly = findingsFromCommits(CHANGELOG_CONFIG, [
     ...Array.from({ length: 5 }, (_, i) => ({
       subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
     })),
     {
-      subject: "chore(release): 1.2.4",
-      files: { "CHANGELOG.md": "## 1.2.4\n" },
+      subject: "chore(release): 1.0.1",
+      files: { "CHANGELOG.md": changelogWithVersions(["1.0.1"]) },
     },
   ]);
   expect(changelogOnly.find((f) => f.id === CONTRADICTION)?.message).toContain(
@@ -292,24 +446,143 @@ test("a release-titled commit that also changes substantive code or only one rel
   );
 });
 
+test("exact Unreleased changelog automation commit is excluded, while an unverified one stays", () => {
+  const excluded = findingsFromCommits(CHANGELOG_CONFIG, [
+    {
+      subject: "ENG-1: a (#1)",
+      files: { "changes/a.md": "### Fixed\n\n- A.\n" },
+    },
+    {
+      subject: "ENG-2: b (#2)",
+      files: { "changes/b.md": "### Fixed\n\n- B.\n" },
+    },
+    { subject: "ENG-3: c (#3)" },
+    { subject: "ENG-4: d (#4)" },
+    { subject: "ENG-5: e (#5)" },
+    {
+      subject: "docs(changelog): write 2 change note(s) under Unreleased",
+      files: {
+        "CHANGELOG.md": `${INITIAL_CHANGELOG}\n### Fixed\n\n- A.\n- B.\n`,
+        "changes/a.md": null,
+        "changes/b.md": null,
+      },
+    },
+  ]);
+  expect(excluded.map((f) => f.id)).not.toContain(CONTRADICTION);
+
+  const wrongCount = findingsFromCommits(CHANGELOG_CONFIG, [
+    {
+      subject: "ENG-1: a (#1)",
+      files: { "changes/a.md": "### Fixed\n\n- A.\n" },
+    },
+    { subject: "ENG-2: b (#2)" },
+    { subject: "ENG-3: c (#3)" },
+    { subject: "ENG-4: d (#4)" },
+    { subject: "ENG-5: e (#5)" },
+    {
+      subject: "docs(changelog): write 2 change note(s) under Unreleased",
+      files: {
+        "CHANGELOG.md": `${INITIAL_CHANGELOG}\n### Fixed\n\n- A.\n`,
+        "changes/a.md": null,
+      },
+    },
+  ]);
+  expect(wrongCount.find((f) => f.id === CONTRADICTION)?.message).toContain(
+    "5 of the last 7 commit subjects",
+  );
+});
+
+test("configured placeholder files stamped by the release step are excluded, while extra edits count", () => {
+  const withPlaceholder = `${CHANGELOG_CONFIG}  placeholders:\n    - files: ["docs/schema.yaml"]\n      from: "since: next"\n      to: "since: {version}"\n`;
+  const initial = {
+    "package.json": '{"name":"demo","version":"1.0.0"}\n',
+    "CHANGELOG.md": INITIAL_CHANGELOG,
+    "docs/schema.yaml": "field: a\nsince: next\n",
+  };
+  const clean = findingsFromCommits(
+    withPlaceholder,
+    [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+      })),
+      {
+        subject: "chore(release): 1.0.1",
+        files: {
+          "package.json": '{"name":"demo","version":"1.0.1"}\n',
+          "CHANGELOG.md": changelogWithVersions(["1.0.1"]),
+          "docs/schema.yaml": "field: a\nsince: 1.0.1\n",
+        },
+      },
+    ],
+    initial,
+  );
+  expect(clean.map((f) => f.id)).not.toContain(CONTRADICTION);
+
+  const extraEdit = findingsFromCommits(
+    withPlaceholder,
+    [
+      ...Array.from({ length: 5 }, (_, i) => ({
+        subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+      })),
+      {
+        subject: "chore(release): 1.0.1",
+        files: {
+          "package.json": '{"name":"demo","version":"1.0.1"}\n',
+          "CHANGELOG.md": changelogWithVersions(["1.0.1"]),
+          "docs/schema.yaml": "field: tampered\nsince: 1.0.1\n",
+        },
+      },
+    ],
+    initial,
+  );
+  expect(extraEdit.find((f) => f.id === CONTRADICTION)?.message).toContain(
+    "5 of the last 7 commit subjects",
+  );
+});
+
+test("without changelog.file configured, release-shaped commits stay in the share", () => {
+  const found = findingsFromCommits(CONFIG, [
+    ...Array.from({ length: 5 }, (_, i) => ({
+      subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
+    })),
+    {
+      subject: "chore(release): 1.0.1",
+      files: {
+        "package.json": '{"name":"demo","version":"1.0.1"}\n',
+        "CHANGELOG.md": changelogWithVersions(["1.0.1"]),
+      },
+    },
+  ]);
+  expect(found.find((f) => f.id === CONTRADICTION)?.message).toContain(
+    "5 of the last 7 commit subjects",
+  );
+});
+
 test("shallow history where release file evidence cannot be read counts the commit and reports once", () => {
   const upstream = scratchRepo({
-    ".config/jig.yaml": CONFIG,
-    "package.json": '{"version":"0.9.0"}\n',
-    "CHANGELOG.md": "# Changelog\n",
+    ".config/jig.yaml": CHANGELOG_CONFIG,
+    "package.json": '{"name":"demo","version":"0.9.0"}\n',
+    "CHANGELOG.md": INITIAL_CHANGELOG,
   });
   dirs.push(upstream);
   git(upstream, "commit", "--amend", "-q", "-m", "ENG-0: init (#0)");
   const rel1 = commitFiles(
     upstream,
-    { "package.json": '{"version":"1.0.0"}\n', "CHANGELOG.md": "## 1.0.0\n" },
+    {
+      "package.json": '{"name":"demo","version":"1.0.0"}\n',
+      "CHANGELOG.md": changelogWithVersions(["1.0.0"]),
+    },
     "chore(release): 1.0.0",
   );
   const rel2 = commitFiles(
     upstream,
-    { "package.json": '{"version":"1.0.1"}\n', "CHANGELOG.md": "## 1.0.1\n" },
+    {
+      "package.json": '{"name":"demo","version":"1.0.1"}\n',
+      "CHANGELOG.md": changelogWithVersions(["1.0.1", "1.0.0"]),
+    },
     "chore(release): 1.0.1",
   );
+  git(upstream, "tag", "-a", "v1.0.1", "-m", "v1.0.1");
   commitFiles(upstream, { "src/off.ts": "export const o = 1;\n" }, "fix: off");
   for (let i = 1; i <= 3; i++)
     commitFiles(
@@ -318,7 +591,7 @@ test("shallow history where release file evidence cannot be read counts the comm
       `ENG-${i}: change ${i} (#${i})`,
     );
 
-  // Full clone: both release commits have readable version+changelog diffs, leaving 4/5 >= 80%.
+  // Full clone: both release commits verify cleanly, leaving 4/5 >= 80%.
   const full = mkdtempSync(join(tmpdir(), "jig-audit-full-"));
   dirs.push(full);
   git(full, "clone", "-q", `file://${upstream}`, full);
@@ -334,7 +607,7 @@ test("shallow history where release file evidence cannot be read counts the comm
     "unchecked:title-pattern-release-evidence",
   );
 
-  // Shallow clone stopping at rel2: rel2's diff cannot be read, so it counts (3/5 < 80%) and is noted once.
+  // Shallow clone stopping at rel2 (even though tagged v1.0.1): diff cannot be read, so it counts (3/5 < 80%) and is noted once.
   const shallow = mkdtempSync(join(tmpdir(), "jig-audit-shallow-"));
   dirs.push(shallow);
   git(shallow, "clone", "-q", "--depth", "5", `file://${upstream}`, shallow);
@@ -365,7 +638,10 @@ test("shallow history where release file evidence cannot be read counts the comm
   git(multi, "checkout", "-q", "-b", "side", rel1);
   const relSide = commitFiles(
     multi,
-    { "package.json": '{"version":"1.0.2"}\n', "CHANGELOG.md": "## 1.0.2\n" },
+    {
+      "package.json": '{"name":"demo","version":"1.0.2"}\n',
+      "CHANGELOG.md": changelogWithVersions(["1.0.2", "1.0.0"]),
+    },
     "chore(release): 1.0.2",
   );
   git(multi, "checkout", "-q", "main");

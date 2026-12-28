@@ -1,16 +1,17 @@
 /**
- * The pull-request title pattern: validation, rendering, and matching against
- * recent trunk subjects.
+ * The pull-request title pattern: validation, rendering, matching, and the
+ * shared recent-subject reader.
  */
-import { describe, expect, it } from "bun:test";
+import { afterEach, describe, expect, it } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
-  filterReleaseCommits,
-  type HistoryCommit,
   keyIsAmbiguous,
   matchesTitlePattern,
-  parseHistoryLog,
   parseTitlePattern,
-  releaseEvidenceConfig,
+  readRecentSubjects,
   renderTitle,
   titlePatternShare,
   validateTitlePattern,
@@ -178,18 +179,20 @@ describe("titlePatternShare", () => {
     ).toEqual({ matching: 5, total: 5 });
   });
 
-  it("counts bare release-shaped subjects when no release evidence is given", () => {
-    const subjects = [
-      "ENG-1: a (#1)",
-      "ENG-2: b (#2)",
-      "ENG-3: c (#3)",
-      "ENG-4: d (#4)",
-      "chore(release): 1.2.3 (#6)",
-    ];
-    expect(titlePatternShare(pattern, subjects, "prefixed")).toEqual({
-      matching: 4,
-      total: 5,
-    });
+  it("counts bare release-shaped subjects when no git verification ran", () => {
+    expect(
+      titlePatternShare(
+        pattern,
+        [
+          "ENG-1: a (#1)",
+          "ENG-2: b (#2)",
+          "ENG-3: c (#3)",
+          "ENG-4: d (#4)",
+          "chore(release): 1.2.3 (#6)",
+        ],
+        "prefixed",
+      ),
+    ).toEqual({ matching: 4, total: 5 });
   });
 
   it("is null when too little history remains to judge", () => {
@@ -199,151 +202,155 @@ describe("titlePatternShare", () => {
   });
 });
 
-describe("filterReleaseCommits", () => {
-  const pattern = "{key}: {summary}";
-
-  it("excludes release-titled commits backed by a release tag or version-and-changelog diff", () => {
-    const commits: HistoryCommit[] = [
-      ...Array.from({ length: 5 }, (_, i) => ({
-        subject: `ENG-${i + 1}: change ${i + 1} (#${i + 1})`,
-        tags: [],
-        files: [`src/f${i + 1}.ts`],
-      })),
-      { subject: "chore(release): 1.2.0", tags: ["v1.2.0"], files: [] },
-      { subject: "chore(release): v1.2.1", tags: ["1.2.1"], files: [] },
-      {
-        subject: "chore(release): v1.2.3-rc.1+build.2 [skip ci] (#42)",
-        tags: ["v1.2.3-rc.1+build.2"],
-        files: [],
-      },
-      {
-        subject: "chore(release): 1.2.4 (#43)",
-        tags: [],
-        files: ["CHANGELOG.md", "package.json", "changes/a.md", "bun.lock"],
-      },
-    ];
-    const filtered = filterReleaseCommits(commits);
-    expect(filtered.unreadable).toBe(false);
-    expect(titlePatternShare(pattern, filtered.subjects, "prefixed")).toEqual({
-      matching: 5,
-      total: 5,
-    });
+describe("readRecentSubjects", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    while (dirs.length > 0) {
+      const d = dirs.pop();
+      if (d) rmSync(d, { recursive: true, force: true });
+    }
   });
 
-  it("respects configured changelog file, version files, tag prefix, notes dir, and consumer actions record", () => {
-    const evidence = releaseEvidenceConfig({
-      changelog: {
-        file: "docs/CHANGES.md",
-        tag_prefix: "rel-",
-        notes_dir: "notes/",
-        consumer_actions_record: "plugin/consumer-actions.json",
-        version: {
-          files: [{ path: "plugin/plugin.json", key: "version" }],
+  function makeRepo(
+    commits: { subject: string; files?: Record<string, string | null> }[],
+  ): string {
+    const repo = mkdtempSync(join(tmpdir(), "jig-recent-subjects-"));
+    dirs.push(repo);
+    const env = {
+      ...process.env,
+      GIT_AUTHOR_NAME: "t",
+      GIT_AUTHOR_EMAIL: "t@example.com",
+      GIT_COMMITTER_NAME: "t",
+      GIT_COMMITTER_EMAIL: "t@example.com",
+    };
+    const runGit = (...args: string[]) => {
+      const r = spawnSync("git", args, { cwd: repo, env, encoding: "utf8" });
+      if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+    };
+    runGit("init", "-q", "-b", "main");
+    for (const c of commits) {
+      for (const [path, content] of Object.entries(c.files ?? {})) {
+        const full = join(repo, path);
+        if (content === null) rmSync(full, { force: true });
+        else {
+          mkdirSync(join(full, ".."), { recursive: true });
+          writeFileSync(full, content);
+        }
+      }
+      runGit("add", "-A");
+      runGit("commit", "-q", "--allow-empty", "-m", c.subject);
+    }
+    return repo;
+  }
+
+  const LOG =
+    "# Changelog\n\nAll notable changes follow Keep a Changelog.\n\n## [Unreleased]\n";
+
+  it("supports custom version files, notes dir, consumer actions record, and tags-only version mode", () => {
+    const customRepo = makeRepo([
+      {
+        subject: "ENG-1: init (#1)",
+        files: {
+          "docs/CHANGES.md": LOG,
+          "plugin/plugin.json": '{"version":"1.0.0"}\n',
+          "notes/fix.md": "---\nrelease: minor\n---\n\n### Added\n\n- A.\n",
+        },
+      },
+      {
+        subject: "chore(release): 1.1.0",
+        files: {
+          "docs/CHANGES.md": `${LOG}\n## [1.1.0] - 2026-01-01\n\n### Added\n\n- A.\n`,
+          "plugin/plugin.json": '{"version":"1.1.0"}\n',
+          "notes/fix.md": null,
+          "plugin/consumer-actions.json": '{"actions":[]}\n',
+        },
+      },
+      {
+        subject: "chore(release): 1.1.1",
+        files: {
+          "docs/CHANGES.md": `${LOG}\n## [1.1.1] - 2026-01-02\n\n### Fixed\n\n- B.\n\n## [1.1.0] - 2026-01-01\n\n### Added\n\n- A.\n`,
+          "package.json": '{"version":"1.1.1"}\n',
+        },
+      },
+    ]);
+    const custom = readRecentSubjects(customRepo, "main", {
+      config: {
+        changelog: {
+          file: "docs/CHANGES.md",
+          notes_dir: "notes",
+          consumer_actions_record: "plugin/consumer-actions.json",
+          version: { files: [{ path: "plugin/plugin.json", key: "version" }] },
         },
       },
     });
-    const commits: HistoryCommit[] = [
+    // 1.1.0 matches configured files and minor bump; 1.1.1 touched unconfigured package.json so stays.
+    expect(custom).toEqual({
+      subjects: ["chore(release): 1.1.1", "ENG-1: init (#1)"],
+      unreadable: false,
+    });
+
+    const tagsRepo = makeRepo([
       {
-        subject: "chore(release): 1.0.0",
-        tags: ["rel-1.0.0"],
-        files: [],
+        subject: "ENG-1: init (#1)",
+        files: { "CHANGELOG.md": LOG },
       },
       {
-        subject: "chore(release): 1.0.1",
-        tags: [],
-        files: [
-          "docs/CHANGES.md",
-          "plugin/plugin.json",
-          "notes/fix.md",
-          "plugin/consumer-actions.json",
-        ],
+        subject: "chore(release): 0.1.0",
+        files: {
+          "CHANGELOG.md": `${LOG}\n## [0.1.0] - 2026-01-01\n\n### Added\n\n- A.\n`,
+        },
       },
-      // Wrong tag prefix and default package.json instead of configured version file: must stay.
       {
-        subject: "chore(release): 1.0.2",
-        tags: ["v1.0.2"],
-        files: ["docs/CHANGES.md", "package.json"],
+        subject: "chore(release): 0.3.0",
+        files: {
+          "CHANGELOG.md": `${LOG}\n## [0.3.0] - 2026-01-02\n\n### Added\n\n- B.\n\n## [0.1.0] - 2026-01-01\n\n### Added\n\n- A.\n`,
+        },
       },
-    ];
-    expect(filterReleaseCommits(commits, evidence)).toEqual({
-      subjects: ["chore(release): 1.0.2"],
+    ]);
+    const tags = readRecentSubjects(tagsRepo, "main", {
+      config: {
+        changelog: { file: "CHANGELOG.md", version: { tags: true } },
+      },
+    });
+    // 0.1.0 is one step from 0.0.0 so excluded; 0.3.0 skips 0.2.0 so stays.
+    expect(tags).toEqual({
+      subjects: ["chore(release): 0.3.0", "ENG-1: init (#1)"],
       unreadable: false,
     });
   });
 
-  it("counts release-titled commits without evidence or with substantive files as ordinary", () => {
-    const commits: HistoryCommit[] = [
-      { subject: "chore(release): 1.2.0", tags: [], files: [] },
-      { subject: "chore(release): 1.2.1 (#6)", tags: [], files: ["src/a.ts"] },
-      { subject: "chore(release): 1.2.2", tags: ["latest"], files: [] },
-      { subject: "chore(release): 1.2.3", tags: [], files: ["CHANGELOG.md"] },
-      { subject: "chore(release): 1.2.4", tags: [], files: ["package.json"] },
+  it("keeps malformed semver and non-exact subjects even with valid release files", () => {
+    const repo = makeRepo([
       {
-        subject: "chore(release): 1.2.5",
-        tags: [],
-        files: ["CHANGELOG.md", "package.json", "src/feature.ts"],
+        subject: "ENG-1: init (#1)",
+        files: { "CHANGELOG.md": LOG, "package.json": '{"version":"1.0.0"}\n' },
       },
       {
-        subject: "docs(changelog): write 2 change note(s) under Unreleased",
-        tags: [],
-        files: ["CHANGELOG.md", "changes/a.md"],
+        subject: "chore(release): v1.0.1",
+        files: {
+          "CHANGELOG.md": `${LOG}\n## [1.0.1] - 2026-01-01\n\n### Fixed\n\n- A.\n`,
+          "package.json": '{"version":"1.0.1"}\n',
+        },
       },
       {
-        subject: "ENG-1: feature (#1)",
-        tags: ["v1.2.6"],
-        files: ["src/feature.ts"],
+        subject: "chore(release): 01.0.2",
+        files: {
+          "CHANGELOG.md": `${LOG}\n## [1.0.2] - 2026-01-02\n\n### Fixed\n\n- B.\n`,
+          "package.json": '{"version":"1.0.2"}\n',
+        },
       },
       {
-        subject: "chore(release): 01.2.3-..+.",
-        tags: ["v1.2.7"],
-        files: ["CHANGELOG.md", "package.json"],
+        subject: "chore(release): 1.0.3 [skip ci]",
+        files: {
+          "CHANGELOG.md": `${LOG}\n## [1.0.3] - 2026-01-03\n\n### Fixed\n\n- C.\n`,
+          "package.json": '{"version":"1.0.3"}\n',
+        },
       },
-      {
-        subject: "chore(release): revert release",
-        tags: ["v1.2.8"],
-        files: ["CHANGELOG.md", "package.json"],
-      },
-    ];
-    const filtered = filterReleaseCommits(commits);
-    expect(filtered.unreadable).toBe(false);
-    expect(filtered.subjects).toHaveLength(commits.length);
-  });
-
-  it("keeps subjects that match the pattern even with release evidence", () => {
-    const commits: HistoryCommit[] = Array.from({ length: 5 }, (_, i) => ({
-      subject: `chore(release): 1.2.3-ENG-${i + 1} (#${i + 1})`,
-      tags: [`v1.2.3-ENG-${i + 1}`],
-      files: ["CHANGELOG.md", "package.json"],
-    }));
-    const filtered = filterReleaseCommits(commits, undefined, {
-      keep: (s) =>
-        matchesTitlePattern("chore(release): {summary}-{key}", s, "prefixed"),
-    });
-    expect(
-      titlePatternShare(
-        "chore(release): {summary}-{key}",
-        filtered.subjects,
-        "prefixed",
-      ),
-    ).toEqual({ matching: 5, total: 5 });
-  });
-
-  it("counts unreadable shallow-boundary release commits as ordinary and marks unreadable once", () => {
-    const raw = [
-      "\x1eaaa\x1fHEAD -> refs/heads/main, tag: refs/tags/v1.0.2\x1fchore(release): 1.0.2",
-      "\x1ebbb\x1frefs/heads/v1.0.1\x1fchore(release): 1.0.1",
-      "\x1eccc\x1f\x1fENG-1: a (#1)\n\nsrc/a.ts",
-    ].join("\n");
-    const parsed = parseHistoryLog(raw, new Set(["aaa", "bbb"]));
-    expect(parsed).toEqual([
-      { subject: "chore(release): 1.0.2", tags: ["v1.0.2"], files: null },
-      { subject: "chore(release): 1.0.1", tags: [], files: null },
-      { subject: "ENG-1: a (#1)", tags: [], files: ["src/a.ts"] },
     ]);
-    // aaa is tagged so excluded; bbb has no tag and files:null so counted + unreadable.
-    expect(filterReleaseCommits(parsed)).toEqual({
-      subjects: ["chore(release): 1.0.1", "ENG-1: a (#1)"],
-      unreadable: true,
+    const res = readRecentSubjects(repo, "main", {
+      config: { changelog: { file: "CHANGELOG.md" } },
     });
+    expect(res?.subjects).toHaveLength(4);
+    expect(res?.unreadable).toBe(false);
   });
 });

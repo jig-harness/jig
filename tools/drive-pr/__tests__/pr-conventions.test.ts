@@ -3,7 +3,7 @@
  * item's labels choose, and the commit prefix, as
  * `pull_requests` declares them and the policy parser refuses them.
  */
-import { afterEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -123,9 +123,28 @@ describe("commit prefix", () => {
   });
 });
 
-describe("detectTitleFormat release evidence", () => {
+const INITIAL_CHANGELOG =
+  "# Changelog\n\nAll notable changes follow Keep a Changelog.\n\n## [Unreleased]\n";
+
+const CHANGELOG_YAML = "changelog:\n  file: CHANGELOG.md\n";
+
+function changelogWith(versions: string[]): string {
+  const body = versions
+    .map((v) => `## [${v}] - 2026-01-01\n\n### Fixed\n\n- Release ${v}.\n`)
+    .join("\n");
+  return `${INITIAL_CHANGELOG}\n${body}`;
+}
+
+describe("detectTitleFormat release verification", () => {
   const dirs: string[] = [];
+  let savedOverlay: string | undefined;
+  beforeEach(() => {
+    savedOverlay = process.env.JIG_OVERLAY;
+    delete process.env.JIG_OVERLAY;
+  });
   afterEach(() => {
+    if (savedOverlay === undefined) delete process.env.JIG_OVERLAY;
+    else process.env.JIG_OVERLAY = savedOverlay;
     while (dirs.length > 0) {
       const d = dirs.pop();
       if (d) rmSync(d, { recursive: true, force: true });
@@ -135,8 +154,8 @@ describe("detectTitleFormat release evidence", () => {
   function makeRepo(
     commits: {
       subject: string;
-      files?: Record<string, string>;
-      tag?: string;
+      files?: Record<string, string | null>;
+      tag?: { name: string; annotated?: boolean };
     }[],
   ): string {
     const repo = mkdtempSync(join(tmpdir(), "jig-detect-title-"));
@@ -156,19 +175,32 @@ describe("detectTitleFormat release evidence", () => {
     for (const c of commits) {
       for (const [path, content] of Object.entries(c.files ?? {})) {
         const full = join(repo, path);
-        mkdirSync(join(full, ".."), { recursive: true });
-        writeFileSync(full, content);
+        if (content === null) rmSync(full, { force: true });
+        else {
+          mkdirSync(join(full, ".."), { recursive: true });
+          writeFileSync(full, content);
+        }
       }
       runGit("add", "-A");
       runGit("commit", "-q", "--allow-empty", "-m", c.subject);
-      if (c.tag) runGit("tag", c.tag);
+      if (c.tag) {
+        if (c.tag.annotated) runGit("tag", "-a", c.tag.name, "-m", c.tag.name);
+        else runGit("tag", c.tag.name);
+      }
     }
     return repo;
   }
 
-  it("counts an ordinary commit with a release-shaped title when it has no release evidence", async () => {
+  it("counts an ordinary commit with a release-shaped title when it has no release changes", async () => {
     const repo = makeRepo([
-      { subject: "feat: add a", files: { "src/a.ts": "1\n" } },
+      {
+        subject: "feat: add a",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
       { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
       { subject: "docs: doc c", files: { "src/c.ts": "3\n" } },
       { subject: "chore: tidy d", files: { "src/d.ts": "4\n" } },
@@ -182,13 +214,89 @@ describe("detectTitleFormat release evidence", () => {
     expect(detected.value).toBe("conventional");
   });
 
-  it("counts a release-titled commit that touches substantive code alongside version and changelog", async () => {
+  it("counts an ordinary squash updating a dependency and Unreleased notes without bumping version", async () => {
     const repo = makeRepo([
       {
         subject: "feat: add a",
         files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
           "package.json": '{"version":"1.0.0"}\n',
-          "CHANGELOG.md": "# Log\n",
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
+      { subject: "docs: doc c", files: { "src/c.ts": "3\n" } },
+      { subject: "chore: tidy d", files: { "src/d.ts": "4\n" } },
+      {
+        subject: "chore(release): 1.2.3 (#6)",
+        files: {
+          "package.json":
+            '{"version":"1.0.0","dependencies":{"foo":"1.0.1"}}\n',
+          "CHANGELOG.md": `${INITIAL_CHANGELOG}\n### Changed\n\n- Bump foo.\n`,
+        },
+      },
+    ]);
+    expect(
+      (await detectTitleFormat(repo, { titleFormat: null }, "main")).value,
+    ).toBe("conventional");
+  });
+
+  it("counts an ordinary source edit with release-shaped title and an annotated version tag", async () => {
+    const repo = makeRepo([
+      {
+        subject: "feat: add a",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
+      { subject: "docs: doc c", files: { "src/c.ts": "3\n" } },
+      { subject: "chore: tidy d", files: { "src/d.ts": "4\n" } },
+      {
+        subject: "chore(release): 1.2.3 (#6)",
+        files: { "src/e.ts": "5\n" },
+        tag: { name: "v2.0.0", annotated: true },
+      },
+    ]);
+    expect(
+      (await detectTitleFormat(repo, { titleFormat: null }, "main")).value,
+    ).toBe("conventional");
+  });
+
+  it("counts a malformed subject with embedded U+001E and annotated tag", async () => {
+    const repo = makeRepo([
+      {
+        subject: "feat: add a",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
+      { subject: "docs: doc c", files: { "src/c.ts": "3\n" } },
+      { subject: "chore: tidy d", files: { "src/d.ts": "4\n" } },
+      {
+        subject: "chore(release): 1.2.3\x1esuffix",
+        files: { "src/e.ts": "5\n" },
+        tag: { name: "v1.2.3", annotated: true },
+      },
+    ]);
+    expect(
+      (await detectTitleFormat(repo, { titleFormat: null }, "main")).value,
+    ).toBe("conventional");
+  });
+
+  it("counts a release-titled commit that edits dependencies alongside a version bump or skips versions", async () => {
+    const depRepo = makeRepo([
+      {
+        subject: "feat: add a",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
         },
       },
       { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
@@ -197,94 +305,219 @@ describe("detectTitleFormat release evidence", () => {
       {
         subject: "chore(release): 1.0.1",
         files: {
-          "package.json": '{"version":"1.0.1"}\n',
-          "CHANGELOG.md": "## 1.0.1\n",
-          "src/extra.ts": "5\n",
+          "package.json":
+            '{"version":"1.0.1","dependencies":{"evil":"1.0.0"}}\n',
+          "CHANGELOG.md": changelogWith(["1.0.1"]),
         },
       },
     ]);
-    const detected = await detectTitleFormat(
-      repo,
-      { titleFormat: null },
-      "main",
-    );
-    expect(detected.value).toBe("conventional");
+    expect(
+      (await detectTitleFormat(depRepo, { titleFormat: null }, "main")).value,
+    ).toBe("conventional");
+
+    const skipRepo = makeRepo([
+      {
+        subject: "feat: add a",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "fix: fix b", files: { "src/b.ts": "2\n" } },
+      { subject: "docs: doc c", files: { "src/c.ts": "3\n" } },
+      { subject: "chore: tidy d", files: { "src/d.ts": "4\n" } },
+      {
+        subject: "chore(release): 1.2.0",
+        files: {
+          "package.json": '{"version":"1.2.0"}\n',
+          "CHANGELOG.md": changelogWith(["1.2.0"]),
+        },
+      },
+    ]);
+    expect(
+      (await detectTitleFormat(skipRepo, { titleFormat: null }, "main")).value,
+    ).toBe("conventional");
   });
 
-  it("excludes release commits backed by a release tag or version-and-changelog diff", async () => {
+  it("excludes exact release, Unreleased, and placeholder commits without inflating conventional fit", async () => {
+    const released: string[] = [];
     const freeRepo = makeRepo([
-      { subject: "Update readme", files: { "README.md": "1\n" } },
+      {
+        subject: "Update readme",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
       { subject: "Fix login", files: { "src/login.ts": "1\n" } },
       { subject: "Add tests", files: { "src/test.ts": "1\n" } },
       { subject: "Trim output", files: { "src/out.ts": "1\n" } },
       { subject: "Drop old flag", files: { "src/flag.ts": "1\n" } },
-      ...Array.from({ length: 10 }, (_, i) => ({
-        subject: `chore(release): 1.0.${i + 1}`,
-        tag: `v1.0.${i + 1}`,
-      })),
-      ...Array.from({ length: 10 }, (_, i) => ({
-        subject: `chore(release): 1.1.${i + 1}`,
-        files: {
-          "package.json": `{"version":"1.1.${i + 1}"}\n`,
-          "CHANGELOG.md": `## 1.1.${i + 1}\n`,
-        },
-      })),
+      ...Array.from({ length: 20 }, (_, i) => {
+        const version = `1.0.${i + 1}`;
+        released.unshift(version);
+        return {
+          subject: `chore(release): ${version}`,
+          files: {
+            "package.json": `{"version":"${version}"}\n`,
+            "CHANGELOG.md": changelogWith(released),
+          },
+        };
+      }),
     ]);
     expect(
       (await detectTitleFormat(freeRepo, { titleFormat: null }, "main")).value,
     ).toBe("free");
 
-    const taggedDrop = makeRepo([
-      { subject: "feat: a", files: { "src/a.ts": "1\n" } },
-      { subject: "fix: b", files: { "src/b.ts": "2\n" } },
-      { subject: "docs: c", files: { "src/c.ts": "3\n" } },
-      { subject: "chore: d", files: { "src/d.ts": "4\n" } },
-      { subject: "chore(release): 1.0.0", tag: "v1.0.0" },
+    // A genuine release commit must not inflate 7/9 into 8/10.
+    const inflateRepo = makeRepo([
+      {
+        subject: "feat: 1",
+        files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "feat: 2" },
+      { subject: "feat: 3" },
+      { subject: "feat: 4" },
+      { subject: "feat: 5" },
+      { subject: "feat: 6" },
+      { subject: "feat: 7" },
+      { subject: "Update docs" },
+      { subject: "Fix typo" },
+      {
+        subject: "chore(release): 1.0.1",
+        files: {
+          "package.json": '{"version":"1.0.1"}\n',
+          "CHANGELOG.md": changelogWith(["1.0.1"]),
+        },
+      },
     ]);
     expect(
-      (await detectTitleFormat(taggedDrop, { titleFormat: null }, "main"))
+      (await detectTitleFormat(inflateRepo, { titleFormat: null }, "main"))
         .value,
     ).toBe("free");
 
-    const diffDrop = makeRepo([
+    // Exact Unreleased commit deleting 2 notes is excluded.
+    const unreleasedRepo = makeRepo([
       {
         subject: "feat: a",
         files: {
-          "package.json": '{"version":"0.9.0"}\n',
-          "CHANGELOG.md": "# Log\n",
+          ".config/jig.yaml": CHANGELOG_YAML,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+          "changes/a.md": "### Added\n\n- A.\n",
         },
       },
-      { subject: "fix: b", files: { "src/b.ts": "2\n" } },
-      { subject: "docs: c", files: { "src/c.ts": "3\n" } },
-      { subject: "chore: d", files: { "src/d.ts": "4\n" } },
       {
-        subject: "chore(release): 1.0.0",
+        subject: "fix: b",
+        files: { "changes/b.md": "### Fixed\n\n- B.\n" },
+      },
+      { subject: "docs: c" },
+      { subject: "chore: d" },
+      {
+        subject: "docs(changelog): write 2 change note(s) under Unreleased",
         files: {
-          "package.json": '{"version":"1.0.0"}\n',
-          "CHANGELOG.md": "## 1.0.0\n",
+          "CHANGELOG.md": `${INITIAL_CHANGELOG}\n### Added\n\n- A.\n`,
+          "changes/a.md": null,
+          "changes/b.md": null,
         },
       },
     ]);
     expect(
-      (await detectTitleFormat(diffDrop, { titleFormat: null }, "main")).value,
+      (await detectTitleFormat(unreleasedRepo, { titleFormat: null }, "main"))
+        .value,
+    ).toBe("free");
+
+    // Configured placeholder file stamped by the release step is excluded.
+    const placeholderRepo = makeRepo([
+      {
+        subject: "feat: a",
+        files: {
+          ".config/jig.yaml": `${CHANGELOG_YAML}  placeholders:\n    - files: ["docs/schema.yaml"]\n      from: "since: next"\n      to: "since: {version}"\n`,
+          "package.json": '{"version":"1.0.0"}\n',
+          "CHANGELOG.md": INITIAL_CHANGELOG,
+          "docs/schema.yaml": "since: next\n",
+        },
+      },
+      { subject: "fix: b" },
+      { subject: "docs: c" },
+      { subject: "chore: d" },
+      {
+        subject: "chore(release): 1.0.1",
+        files: {
+          "package.json": '{"version":"1.0.1"}\n',
+          "CHANGELOG.md": changelogWith(["1.0.1"]),
+          "docs/schema.yaml": "since: 1.0.1\n",
+        },
+      },
+    ]);
+    expect(
+      (await detectTitleFormat(placeholderRepo, { titleFormat: null }, "main"))
+        .value,
     ).toBe("free");
   });
 
-  it("counts an untagged release commit at a shallow boundary as ordinary and notes it in source", async () => {
+  it("honors JIG_OVERLAY for custom release settings just like audit", async () => {
+    const repo = makeRepo([
+      {
+        subject: "feat: a",
+        files: {
+          "plugin/plugin.json": '{"version":"1.0.0"}\n',
+          "docs/CHANGES.md": INITIAL_CHANGELOG,
+        },
+      },
+      { subject: "fix: b" },
+      { subject: "docs: c" },
+      { subject: "chore: d" },
+      {
+        subject: "chore(release): 1.0.1",
+        files: {
+          "plugin/plugin.json": '{"version":"1.0.1"}\n',
+          "docs/CHANGES.md": changelogWith(["1.0.1"]),
+        },
+      },
+    ]);
+    const overlayDir = mkdtempSync(join(tmpdir(), "jig-overlay-title-"));
+    dirs.push(overlayDir);
+    const overlayFile = join(overlayDir, "jig.yaml");
+    writeFileSync(
+      overlayFile,
+      "changelog:\n  file: docs/CHANGES.md\n  version:\n    files:\n      - { path: plugin/plugin.json, key: version }\n",
+    );
+    const prev = process.env.JIG_OVERLAY;
+    try {
+      process.env.JIG_OVERLAY = overlayFile;
+      expect(
+        (await detectTitleFormat(repo, { titleFormat: null }, "main")).value,
+      ).toBe("free");
+    } finally {
+      if (prev === undefined) delete process.env.JIG_OVERLAY;
+      else process.env.JIG_OVERLAY = prev;
+    }
+  });
+
+  it("counts a release commit at a shallow boundary as ordinary even when tagged and notes it in source", async () => {
     const upstream = makeRepo([
       {
         subject: "init",
         files: {
+          ".config/jig.yaml": CHANGELOG_YAML,
           "package.json": '{"version":"0.9.0"}\n',
-          "CHANGELOG.md": "# Log\n",
+          "CHANGELOG.md": INITIAL_CHANGELOG,
         },
       },
       {
         subject: "chore(release): 1.0.0",
         files: {
           "package.json": '{"version":"1.0.0"}\n',
-          "CHANGELOG.md": "## 1.0.0\n",
+          "CHANGELOG.md": changelogWith(["1.0.0"]),
         },
+        tag: { name: "v1.0.0", annotated: true },
       },
       { subject: "feat: a", files: { "src/a.ts": "1\n" } },
       { subject: "fix: b", files: { "src/b.ts": "2\n" } },

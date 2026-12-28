@@ -10,23 +10,12 @@
  * `pr-plan.ts` applies the base and the title, and `commit-prefix.ts` the
  * commit prefix.
  */
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { JigError, swallow } from "../errors.ts";
+import { JigError } from "../errors.ts";
 import { isRecord } from "../guards.ts";
 import { parseRule, type Rule, reason, resolve } from "../rule-matcher.ts";
-import {
-  filterReleaseCommits,
-  historyLogArgs,
-  parseHistoryLog,
-  parseShallowBoundary,
-  type ReleaseEvidenceConfig,
-  releaseEvidenceConfig,
-} from "../title-pattern.ts";
-import { load } from "../yaml.ts";
+import { readRecentSubjects } from "../title-pattern.ts";
 import { conventionalCommitlintConfig } from "./commitlint.ts";
 import type { PrPolicy, TitleFormat } from "./pr-policy.ts";
-import { git } from "./proc.ts";
 
 const invalid = (message: string) => new JigError("pr-policy-invalid", message);
 
@@ -201,48 +190,6 @@ const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^()\s][^()]*\))?!?: \S/;
 /** Share of recent trunk subjects that must be conventional to infer the convention. */
 const CONVENTIONAL_SHARE = 0.8;
 
-async function shallowBoundary(
-  root: string,
-): Promise<ReadonlySet<string> | "all" | undefined> {
-  const shallow = await git([
-    "-C",
-    root,
-    "rev-parse",
-    "--is-shallow-repository",
-  ]);
-  if (shallow.code !== 0 || shallow.stdout.trim() !== "true") return undefined;
-  const path = await git([
-    "-C",
-    root,
-    "rev-parse",
-    "--path-format=absolute",
-    "--git-path",
-    "shallow",
-  ]);
-  if (path.code !== 0) return "all";
-  try {
-    return parseShallowBoundary(readFileSync(path.stdout.trim(), "utf8"));
-  } catch (e) {
-    swallow(e, "shallow boundary file could not be read");
-    return "all";
-  }
-}
-
-function readRepoReleaseEvidence(root: string): ReleaseEvidenceConfig {
-  const file = join(root, ".config", "jig.yaml");
-  if (!existsSync(file)) return {};
-  try {
-    const parsed = load(readFileSync(file, "utf8"));
-    return isRecord(parsed) ? releaseEvidenceConfig(parsed) : {};
-  } catch (e) {
-    swallow(
-      e,
-      "repository .config/jig.yaml could not be read for release evidence",
-    );
-    return {};
-  }
-}
-
 /**
  * Which title convention recent trunk history follows. Merge commits are
  * skipped (their subjects are generated); fewer than five remaining subjects
@@ -278,19 +225,12 @@ export async function detectTitleFormat(
   if (commitlint !== null)
     return { value: "conventional", source: `derived: ${commitlint}` };
   if (trunkRef === null) return { value: "free", source: "default" };
-  const log = await git(["-C", root, ...historyLogArgs(trunkRef, 120)], {
-    stderr: "ignore",
-  });
-  if (log.code !== 0) return { value: "free", source: "default" };
-  const filtered = filterReleaseCommits(
-    parseHistoryLog(log.stdout, await shallowBoundary(root)),
-    readRepoReleaseEvidence(root),
-    { limit: 30 },
-  );
-  const value = inferTitleFormat(filtered.subjects, 30);
+  const recent = readRecentSubjects(root, trunkRef, { limit: 30 });
+  if (recent === null) return { value: "free", source: "default" };
+  const value = inferTitleFormat(recent.subjects, 30);
   return {
     value,
-    source: filtered.unreadable
+    source: recent.unreadable
       ? `derived: recent subjects on ${trunkRef} (shallow history: release-commit evidence unread)`
       : `derived: recent subjects on ${trunkRef}`,
   };
