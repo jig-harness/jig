@@ -17,6 +17,7 @@ import {
 import {
   askedDispatch,
   claimable,
+  dispatchAccepted,
   type PendingOffer,
   type PickupRecord,
   waitingDispatch,
@@ -299,24 +300,23 @@ function evaluationOf(
 /** What Work knows of idle work without an open offer. */
 export interface Unoffered {
   readonly lastDecline?: DeclineReason;
-  /** The Hub would not offer this issue as it stands. */
+  /** The Hub would not offer this issue as it stands, and a person may. */
   readonly startsByHand?: true;
 }
 
-/** Whether nothing but a person starts this issue. An evaluation leaves no
- * record of one that is not up for pickup. A dispatch that waits for its next
- * offer, or whose try just came back, has none either. One behind a pull request
- * that was taken over waits for that. */
-function startsByHand(db: Queries, workId: string): boolean {
+/** Whether nothing but a person starts this issue, and a dispatch would. An
+ * evaluation leaves no record of one that is not up for pickup. A dispatch that
+ * waits for its next offer, or whose try just came back, has none either. */
+function startsByHand(db: Queries, workId: string, nowMs: number): boolean {
   const unlisted = first(
     db,
     sql`SELECT 1 FROM work_order AS w WHERE w.p='work' AND w.work_id=${workId}
-      AND w.work_id LIKE 'issue:%' AND w.eligibility='{}' AND w.remaining>=1
+      AND w.eligibility='{}'
       AND NOT EXISTS (SELECT 1 FROM offer AS o WHERE o.p=w.p AND o.work_id=w.work_id
         AND ((${waitingDispatch}) OR (${askedDispatch})))
       AND NOT ${dispatchReturned(sql`w.work_id`)}`,
   );
-  return unlisted !== undefined && !coveredByTakeover(db, workId);
+  return unlisted !== undefined && dispatchAccepted(db, workId, nowMs);
 }
 
 export function unoffered(
@@ -327,7 +327,7 @@ export function unoffered(
   const decline = lastDecline(db, workId, nowMs);
   return {
     ...(decline ? { lastDecline: decline } : {}),
-    ...(startsByHand(db, workId) ? { startsByHand: true } : {}),
+    ...(startsByHand(db, workId, nowMs) ? { startsByHand: true } : {}),
   };
 }
 

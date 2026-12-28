@@ -1116,10 +1116,13 @@ after a host went away.
 
 An issue can lose its place among the pickups with a try left: its pickup label
 was taken off, or the offer of its dispatch ran out and no host had declined it.
-It then gets no offer. While it is open and nothing else holds it, such as a hold,
-a stop or a retry somebody asked for, Work says that Jig does not start it by
-itself. Dispatch starts it, and so does the pickup label where one is configured.
-Work does not say this of an issue that was never up for pickup.
+It then gets no offer. Work says that Jig does not start it by itself and that
+Dispatch does, but only where the Hub's own records let a dispatch through. It
+stays silent behind a hold, a stop, an open blocker, an open pull request that
+closes the issue, a retry somebody asked for, or a person who has taken a
+tracker's issue. It is silent too for a tracker's issue in the backlog, because
+the Hub cannot tell that from Triage, and for one that was never up for pickup.
+The pickup label starts the issue as well, where one is configured.
 
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.

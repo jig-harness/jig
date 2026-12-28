@@ -364,7 +364,7 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
   scratch.advance(5 * MINUTE);
   await expectRow({
     state: "waiting",
-    reason: `Jig does not start it by itself. Choose Dispatch to start it. No offer to a machine is open. ${history}`,
+    reason: `No offer to a machine is open. ${history}`,
   });
 
   storeWork(hub, (db) => {

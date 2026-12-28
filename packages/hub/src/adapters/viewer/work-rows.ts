@@ -123,17 +123,10 @@ function offerText(
   ];
 }
 
-/** What starts an open issue that the Hub would not offer. A hold, an asked
- * retry and the rest of an issue have sentences of their own. */
-function byHandText(work: WorkItem): string[] {
-  const { startsByHand, settled, askedRetry, controls } = work;
-  const told =
-    settled ||
-    askedRetry ||
-    controls.length ||
-    work.holdLabel ||
-    work.holdPolicyInvalid;
-  return startsByHand && work.open && !told
+/** What starts an issue that the Hub would not offer. An asked retry and the
+ * rest of an issue have sentences of their own. */
+function byHandText({ startsByHand, settled, askedRetry }: WorkItem): string[] {
+  return startsByHand && !settled && !askedRetry
     ? ["Jig does not start it by itself. Choose Dispatch to start it."]
     : [];
 }

@@ -3,7 +3,10 @@
 // other work keep it back, and the Inbox names it once no try is left.
 import { expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
-import { keptPickup } from "../../packages/hub/src/program/pickup-input.ts";
+import {
+  keptPickup,
+  refusedPickup,
+} from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
@@ -27,6 +30,7 @@ import {
   pullAnswer,
   REFRESHED,
 } from "./hub-read-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 import { asAlice, ask, browser, frame, terms } from "./hub-viewer-requests.ts";
 
 const UNMARKED = { labels: list([]) };
@@ -197,7 +201,66 @@ test("a returned try that asks a question goes on once a person answered", async
   ]);
 }, 20_000);
 
+test("an answered question goes on by itself, and Work asks for no dispatch", async () => {
+  await using on = await openQuestions();
+  on.reads.answer("JigIssue", () => issueAnswer(UNMARKED));
+  const isByHand = () =>
+    on.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.startsByHand;
+  expect(await on.report(await on.start())).toMatchObject({
+    status: 200,
+    payload: { attemptClosed: true },
+  });
+  expect(isByHand()).toBeUndefined();
+  expect(await on.send(await on.intent())).toMatchObject({ status: 200 });
+  await on.hub.hub.endQuestions();
+  // Nothing holds it any more, and the Hub offers the dispatch again itself.
+  expect(on.hub.hub.workItem(WORK_ID, [String(REPO_ID)])?.controls).toEqual([]);
+  expect(on.hub.hub.declinedDispatches()).toHaveLength(1);
+  expect(isByHand()).toBeUndefined();
+}, 20_000);
+
 const BY_HAND = "Jig does not start it by itself. Choose Dispatch to start it.";
+
+/** Issue 12 lost its pickup label before any offer, and nothing holds it. */
+async function openUnlabelled() {
+  const on = await openPickups();
+  await on.change(8, UNMARKED);
+  await on.change(12, { blockedBy: blockedBy(8) });
+  await on.evaluate();
+  await on.change(12, UNMARKED);
+  await on.evaluate();
+  expect(await on.workReason(12)).toContain(BY_HAND);
+  return on;
+}
+
+/** A pull request that says it closes issue 12. */
+async function closingPull(on: Pickups, state: "OPEN" | "CLOSED") {
+  await on.hub.hub.addPartition(PULL.partition);
+  on.scratch.advance(1_000);
+  const at = Temporal.Instant.fromEpochMilliseconds(
+    on.scratch.clock.now(),
+  ).toString();
+  on.reads.answer("JigPull", () =>
+    pullAnswer({
+      state,
+      updatedAt: at,
+      ...(state === "CLOSED" ? { closedAt: at } : {}),
+      closingIssuesReferences: list([
+        { number: 12, repository: { databaseId: REPO_ID } },
+      ]),
+    }),
+  );
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+}
+
+/** What an open page is told to read again since a decision. */
+const changedSince = (on: Pickups, serial: number) => {
+  const atMs = on.scratch.clock.now();
+  const changes = on.hub.hub.feedChanges({ serial, atMs }, atMs, [
+    String(REPO_ID),
+  ]);
+  return [...(changes?.work.keys() ?? [])];
+};
 
 /** The Hub makes no offer, and Work says what would start the issue. */
 async function expectByHand(on: Pickups, remaining = 1) {
@@ -236,9 +299,101 @@ test("an issue that lost its pickup label before any offer says what starts it",
   const before = on.hub.hub.decisions();
   await on.evaluate();
   // An open page learns of it: the evaluation is a change of the row.
-  const since = on.hub.hub.changedWorkSince(before, 100);
-  expect([...(since?.work.keys() ?? [])]).toContain(workId(12));
+  expect(changedSince(on, before)).toContain(workId(12));
   await expectByHand(on);
+});
+
+test("an issue behind an open pull request that closes it goes on by its label alone", async () => {
+  await using on = await openUnlabelled();
+  await on.change(12, { labels: MARKED });
+  await closingPull(on, "OPEN");
+  await on.evaluate();
+  expect(await on.offered()).toEqual([]);
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  await expect(on.dispatch()).rejects.toHaveProperty("code", "pull-open");
+  await closingPull(on, "CLOSED");
+  // Not looked at yet, and the Hub still offers it with no person involved.
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  await on.evaluate();
+  expect(await on.offered()).toEqual([workId(12)]);
+});
+
+test("without the label, an open pull request that closes the issue silences the advice until it is closed", async () => {
+  await using on = await openUnlabelled();
+  await closingPull(on, "OPEN");
+  await on.evaluate();
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  await expect(on.dispatch()).rejects.toHaveProperty("code", "pull-open");
+  const before = on.hub.hub.decisions();
+  await closingPull(on, "CLOSED");
+  expect(changedSince(on, before)).toContain(workId(12));
+  expect(await on.workReason(12)).toContain(BY_HAND);
+  await on.dispatch();
+  expect(await on.offered()).toEqual([workId(12)]);
+});
+
+test("a refused offer does not say that only a person starts the issue", async () => {
+  await using on = await openUnlabelled();
+  await on.change(12, { labels: MARKED });
+  const { hub } = on.hub;
+  const storage = new Proxy(hub, {
+    get(_, name) {
+      if (name === "offerWork")
+        return async () => ({ ok: false, code: "stale-evidence" });
+      const value = Reflect.get(hub, name, hub);
+      return typeof value === "function" ? value.bind(hub) : value;
+    },
+  });
+  const refused = createPickups({ ...on.options(), storage });
+  await refused.evaluate(signal);
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  // The same refusal again is no decision, so it asks for no further look.
+  const before = hub.decisions();
+  await refused.evaluate(signal);
+  expect(hub.decisions()).toBe(before);
+  await on.evaluate();
+  expect(await on.offered()).toEqual([workId(12)]);
+  // Without its label it is not up for pickup any more, refused or not.
+  await on.change(12, UNMARKED);
+  on.scratch.advance(OFFER_MS + 1);
+  await expectByHand(on);
+});
+
+test("an issue that waits for another one names that and not Dispatch", async () => {
+  await using on = await openUnlabelled();
+  await on.change(12, { ...UNMARKED, blockedBy: blockedBy(8) });
+  await on.evaluate();
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  const before = on.hub.hub.decisions();
+  await on.change(8, { ...UNMARKED, state: "CLOSED" });
+  expect(changedSince(on, before)).toContain(workId(12));
+  expect(await on.workReason(12)).toContain(BY_HAND);
+});
+
+test("a Hub in its recovery quarantine advises no dispatch, which it would refuse", async () => {
+  await using on = await openUnlabelled();
+  storeWork(on.hub, (db) =>
+    db.run("UPDATE instance_root SET quarantine_until=?", [
+      on.scratch.clock.now() + 1,
+    ]),
+  );
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
+  await expect(on.dispatch()).rejects.toHaveProperty(
+    "code",
+    "quarantine-active",
+  );
+  on.scratch.advance(1);
+  expect(await on.workReason(12)).toContain(BY_HAND);
+});
+
+test("a hold policy that cannot be read silences the advice", async () => {
+  await using on = await openUnlabelled();
+  await on.hub.hub.recordRepoHoldLabels(
+    String(REPO_ID),
+    null,
+    on.scratch.clock.now(),
+  );
+  expect(await on.workReason(12)).not.toContain(BY_HAND);
 });
 
 test("a dispatch whose offer nobody took says what starts the issue", async () => {
@@ -306,4 +461,21 @@ test("a listed issue whose attempt runs keeps a record, also without an overlap"
   );
   // An empty record would say that the issue is not up for pickup.
   expect(record).not.toEqual({});
+});
+
+test("a refused offer adds a record only where one is empty", async () => {
+  await using on = await openPickups();
+  await on.change(12);
+  // The Hub never considered it, and a refusal alone makes no order for it.
+  expect(on.stored(12)).toMatchObject({ evaluation: 0, record: {} });
+  expect(refusedPickup(on.stored(12), false)).toEqual([]);
+  await on.change(8, UNMARKED);
+  await on.change(12, { blockedBy: blockedBy(8) });
+  await on.evaluate();
+  const waiting = on.stored(12);
+  expect(waiting.record).toHaveProperty("waiting");
+  expect(refusedPickup(waiting, false)).toEqual([]);
+  expect(refusedPickup({ ...waiting, record: {} }, false)).toMatchObject([
+    { workId: workId(12), record: { offerRefused: true } },
+  ]);
 });
