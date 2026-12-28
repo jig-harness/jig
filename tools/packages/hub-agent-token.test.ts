@@ -22,8 +22,10 @@ import {
   type ListenerRoute,
   selectRoute,
 } from "../../packages/hub/src/server/routes.ts";
+import { apiDescription } from "../../packages/protocol/generated/contract/api-description.ts";
 import { cli } from "../../packages/protocol/src/bindings/cli.ts";
 import { tokenCalls } from "../../packages/protocol/src/bindings/token.ts";
+import { boundedString } from "../../packages/protocol/src/rolling-upgrade/shape.ts";
 import {
   type BESIDE_ROUTES,
   isTokenCall,
@@ -63,7 +65,14 @@ import {
   terms,
   tokens,
 } from "./hub-viewer-requests.ts";
-import { HIDDEN, ISSUE, PULL, SECRETS, WIDGETS } from "./hub-work-fixture.ts";
+import {
+  HIDDEN,
+  ISSUE,
+  PULL,
+  SECRETS,
+  storeWork,
+  WIDGETS,
+} from "./hub-work-fixture.ts";
 
 const ALL = [
   "work.read",
@@ -462,6 +471,24 @@ test("the Hub describes every call that a token can make, and no other", async (
   ).toEqual(refused(403, "outside-scope"));
 }, 30_000);
 
+test("the description refuses no text that the Hub takes, and says what it can't check", () => {
+  const words = JSON.stringify(apiDescription);
+  expect([
+    words.includes("bytes in UTF-8, so fewer characters"),
+    words.includes("3 to 256 UTF-16 code units"),
+  ]).toEqual([true, true]);
+  // One face is two units for the Hub, and one character for a schema.
+  const face = "\u{1F600}";
+  const reader = boundedString(3, 6);
+  assert(reader.schema);
+  const allows = new Ajv2020().compile(reader.schema());
+  const verdict = (value: string) => [reader(value, "").ok, allows(value)];
+  for (const value of ["abc", "abcdef", `${face}a`, face.repeat(3)])
+    expect([value, ...verdict(value)]).toEqual([value, true, true]);
+  for (const value of ["", "a", "abcdefg", face.repeat(7)])
+    expect([value, ...verdict(value)]).toEqual([value, false, false]);
+});
+
 test("jig hub reaches every described call", async () => {
   const described = Object.keys(tokenCalls.routes).toSorted();
   expect(described).toContain("api.describe");
@@ -589,6 +616,21 @@ test("a token holds what it was asked for by name, and what no token holds is re
     refreshOf(narrow.tokenId, "next"),
   );
   expect(next).toMatchObject({ status: 200, payload: holds });
+  // One from before this was decided hands on none of what no token holds.
+  const old = await command({});
+  storeWork(hub, (db) => {
+    const { changes } = db.run(
+      "UPDATE credential SET scope_body=json_set(scope_body,'$.capabilities',json(?)) WHERE credential_id=?",
+      [JSON.stringify(ALL), old.tokenId],
+    );
+    expect(changes).toBe(1);
+  });
+  expect(
+    await tokens(hub, alice, "refresh", refreshOf(old.tokenId, "old")),
+  ).toMatchObject({
+    status: 200,
+    payload: { capabilities: old.capabilities },
+  });
   // And its owner may not ask for more than they have.
   await hub.admin.allowViewer({ ...terms, capabilities: ["work.read"] });
   expect(

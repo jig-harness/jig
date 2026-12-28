@@ -9,8 +9,9 @@ type JsonSchema = Readonly<Record<string, unknown>>;
 
 export interface ShapeReader<T> {
   (value: unknown, at: string): ShapeResult<T>;
-  /** The same rule as a JSON Schema. A reader written by hand has none until
-   * it says so with `described`. */
+  /** The rule as a JSON Schema. It takes all that the reader takes, and says in
+   * a `description` what no keyword can. A reader written by hand has none
+   * until it says so with `described`. */
   readonly schema?: (() => JsonSchema) | undefined;
 }
 
@@ -32,7 +33,7 @@ export const VERSION_PATTERN = /^[0-9A-Za-z.+-]{1,64}$/;
 export const IDENTIFIER_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 export const SIGNATURE_PATTERN = /^[A-Za-z0-9+/]{86}==$/;
 
-/** A reader that says its rule as a JSON Schema too. */
+/** A reader that has its rule as a JSON Schema too. */
 export const described = <T>(
   read: (value: unknown, at: string) => ShapeResult<T>,
   schema: () => JsonSchema,
@@ -72,7 +73,13 @@ export const boundedString = (min: number, max: number): ShapeReader<string> =>
   matches(
     (value): value is string =>
       typeof value === "string" && value.length >= min && value.length <= max,
-    { type: "string", minLength: min, maxLength: max },
+    // A schema counts whole characters, and one can be two of these units.
+    {
+      type: "string",
+      minLength: Math.ceil(min / 2),
+      maxLength: max,
+      description: `${min} to ${max} UTF-16 code units`,
+    },
   );
 
 export const literal = <const T extends string | number | boolean>(

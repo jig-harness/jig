@@ -187,7 +187,12 @@ function standingOf(
   readonly capabilities: LiveViewerGrant["capabilities"];
 }> {
   const held = transaction.grantOf(prior);
-  const capabilities = intersect(prior.capabilities, held?.capabilities ?? []);
+  // The token may be from before it was decided what no token holds.
+  const capabilities = held
+    ? intersect(prior.capabilities, held.capabilities).filter((one) =>
+        tokenMayHold(held.principalKind, one),
+      )
+    : [];
   return held && capabilities.length
     ? succeed({ held, capabilities })
     : refuse(

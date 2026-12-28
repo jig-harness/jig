@@ -51,8 +51,10 @@ function componentSchemas(documents: readonly CompiledDocument[]) {
     if (!definition)
       throw new ContractError(`${ref} is described, but not defined`);
     if (!Object.hasOwn(schemas, name)) {
-      schemas[name] = {};
-      schemas[name] = rebased(definition, target);
+      // Named before it is filled, because it may refer to itself.
+      const schema: Json = {};
+      schemas[name] = schema;
+      Object.assign(schema, rebased(definition, target));
     }
     return `#/components/schemas/${name}`;
   }

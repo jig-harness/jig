@@ -65,7 +65,7 @@ const bodyText = described<string>(
     type: "string",
     pattern: "\\S",
     maxLength: MAX_INBOX_TEXT_BYTES,
-    description: `At most ${MAX_INBOX_TEXT_BYTES} bytes in UTF-8`,
+    description: `At most ${MAX_INBOX_TEXT_BYTES} bytes in UTF-8, so fewer characters than that when some take more than one byte`,
   }),
 );
 
