@@ -124,12 +124,13 @@ a third of the changes. Today a first review does so on about 7 in 10.
   reader confirms as high.
 - **Also reported.** Published versions, cost, findings rejected, private
   reviews that failed or ran out of time, and what a person had to answer.
-- **Sample.** 160 pickups per arm. In the 45 most recent ones, the logarithm of
-  open time had a standard deviation of 1.13, so this shows a cut of 30% four
-  times in five. It also shows a rise from 0.65 to 0.95 high findings per merged
-  pull request at least as often. Work the size out again from launch times,
-  with unfinished pickups counted as above, before starting. At the present
-  pace this takes about a month.
+- **Sample.** 180 pickups per arm. In the 45 most recent ones, the logarithm
+  of open time had a standard deviation of 1.13, so 158 per arm show a cut of
+  30% four times in five. A rise from 0.65 to 0.95 high findings per merged
+  pull request needs about 140 merged per arm, and 180 leaves 144 when a fifth
+  stay unfinished. Work the size out again from launch times, with unfinished
+  pickups counted as above, before starting. At the present pace the trial
+  takes about six weeks.
 - **Adopt** only when the 95% interval of the ratio of times lies below 1, its
   estimate is at most 0.8, the interval for the added high findings stays below
   0.3, and the extra cost is at most $1 per pickup.
