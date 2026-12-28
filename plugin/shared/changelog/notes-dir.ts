@@ -2,11 +2,7 @@
 // merged, and git's view of a branch. Shared by release.ts and check.ts.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import {
-  LEAKY_GIT_ENV,
-  spawnSync,
-  spawnSyncBuffer,
-} from "../guarded-git-spawn.ts";
+import { LEAKY_GIT_ENV, spawnSync } from "../guarded-git-spawn.ts";
 import { type ChangeNote, parseNote } from "./change-notes.ts";
 import { ChangelogError } from "./errors.ts";
 import type { Format } from "./formats.ts";
@@ -106,6 +102,17 @@ export function readNotes(config: NotesConfig): {
   return { notes, errors, landedIn };
 }
 
+const PLAIN_PATH = /^[A-Za-z0-9._/-]+$/;
+
+const isPlain = (path: string) =>
+  PLAIN_PATH.test(path) &&
+  posix.normalize(path) === path &&
+  !path.startsWith("/") &&
+  !path.startsWith("../") &&
+  !path.endsWith("/") &&
+  path !== "." &&
+  path !== "..";
+
 /**
  * The commit on the first-parent line of `revision` (the merge, or the squashed
  * commit) that last added each path; null when none has. The last addition
@@ -114,66 +121,63 @@ export function readNotes(config: NotesConfig): {
  * which commit timestamps are not: two merges can share a second, and a
  * commit's date can be anything its author set.
  *
- * One git process answers for every path, since a repository can hold
- * hundreds of notes. It lists the additions under the paths' folders, newest
- * first, with rename detection off: a note added in the commit that removed a
- * similar one would otherwise read as a rename, and as never added.
+ * One git process answers for every plain path (`A-Z a-z 0-9 . _ - /`), since
+ * a repository can hold hundreds of notes. Any other path asks git alone so
+ * encoding, quoting, globbing and macOS Unicode rules stay exact.
  */
 export function landings(
   root: string,
   paths: string[],
   revision = "HEAD",
 ): Map<string, string | null> {
-  const landed = new Map<string, string | null>(
-    paths.map((path) => [path, null]),
-  );
-  if (paths.length === 0) return landed;
-  // Match raw path bytes via 1:1 latin1 keys so invalid UTF-8 never collides with U+FFFD.
-  const wanted = new Map(
-    paths.map((path) => [Buffer.from(path, "utf8").toString("latin1"), path]),
-  );
-  const folders = [...new Set(paths.map((path) => posix.dirname(path)))];
-  const out = tryGitBuffer(root, [
+  const landingOf = (path: string) =>
+    tryGit(root, [
+      "log",
+      "--first-parent",
+      "--diff-filter=A",
+      "-1",
+      "--format=%H",
+      revision,
+      "--",
+      path,
+    ])?.trim() || null;
+  const landed = new Map<string, string | null>(paths.map((p) => [p, null]));
+  const wanted = new Set<string>();
+  for (const path of landed.keys()) {
+    if (isPlain(path)) wanted.add(path);
+    else landed.set(path, landingOf(path));
+  }
+  if (wanted.size <= 1) {
+    for (const only of wanted) landed.set(only, landingOf(only));
+    return landed;
+  }
+  const folders = [...new Set([...wanted].map((path) => posix.dirname(path)))];
+  const out = tryGit(root, [
     "log",
     "--first-parent",
     "--diff-filter=A",
     "--no-renames",
     "--name-only",
-    // Paths as the caller names them, also when the root is a subfolder.
     "--relative",
     "-z",
-    // Frame each commit with NUL so no path character is read as a separator:
-    // each record is `\0<hash>\0` followed, when paths follow, by `\n<p1>\0…\0`.
+    // NUL-frame commits so a historical odd path cannot disturb later plain names.
     "--format=%x00%H",
-    // One path's newest addition ends the walk; several need the whole line.
-    ...(paths.length === 1 ? ["-1"] : []),
     revision,
     "--",
-    ...(paths.length === 1 ? paths : folders),
+    ...folders,
   ]);
-  if (out && out.length > 0) recordLandings(out, wanted, landed);
-  return landed;
-}
-
-/** Record each requested path's newest landing commit from a `git log -z` buffer. */
-function recordLandings(
-  out: Buffer,
-  wanted: Map<string, string>,
-  landed: Map<string, string | null>,
-): void {
-  const trimmed = out.toString("latin1").replace(/^\0/, "").replace(/\0$/, "");
-  for (const record of trimmed.split("\0\0")) {
+  if (!out) return landed;
+  for (const record of out.replace(/^\0|\0$/g, "").split("\0\0")) {
     const [commit, first, ...rest] = record.split("\0");
     if (!commit || first === undefined) continue;
-    // git puts one line break before the first path of a commit, never before later ones.
     for (const entry of [first.replace(/^\n/, ""), ...rest]) {
-      const target = wanted.get(entry);
-      if (target !== undefined) {
-        landed.set(target, commit);
-        wanted.delete(entry);
-      }
+      if (!PLAIN_PATH.test(entry) || !wanted.has(entry)) continue;
+      landed.set(entry, commit);
+      wanted.delete(entry);
     }
+    if (wanted.size === 0) break;
   }
+  return landed;
 }
 
 /** Each commit on the branch's first-parent line, by its position from the root. */
@@ -269,14 +273,6 @@ function gitResult(
  */
 export function tryGit(root: string, args: string[]): string | null {
   const result = gitResult(root, args);
-  return !result.error && result.status === 0 ? result.stdout : null;
-}
-
-function tryGitBuffer(root: string, args: string[]): Buffer | null {
-  const result = spawnSyncBuffer("git", ["-C", root, ...args], {
-    env: gitEnv(),
-    maxBuffer: MAX_GIT_OUTPUT_BYTES,
-  });
   return !result.error && result.status === 0 ? result.stdout : null;
 }
 
