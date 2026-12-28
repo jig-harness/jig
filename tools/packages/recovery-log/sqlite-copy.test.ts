@@ -467,6 +467,67 @@ test("a copy that was moved stops the Hub at its next write", async () => {
   });
 });
 
+test.each([
+  ["without a copy", false],
+  ["beside its copy", true],
+])(
+  "a log %s reports the error that ended a write, not the one of its clean-up",
+  async (_, copied) => {
+    const faults: RecoveryLogFault[] = [];
+    using coordinator = openSqliteRecoveryCoordinator(path, {
+      ...(copied ? { copyPath } : {}),
+      onFault: (fault) => faults.push(fault),
+    });
+    const broken = new Error("EIO");
+    const { run } = Database.prototype;
+    using _run = spyOn(Database.prototype, "run").mockImplementation(function (
+      this: Database,
+      ...args: Parameters<Database["run"]>
+    ) {
+      if (args[0] === "COMMIT") throw broken;
+      // The second one finds no transaction, which SQLite calls an error.
+      if (args[0] === "ROLLBACK") run.apply(this, args);
+      return run.apply(this, args);
+    });
+    expect(await coordinator.advanceFence(initialFence, "reconcile")).toEqual({
+      ok: false,
+      code: "unavailable",
+    });
+    expect(faults.map(({ code, cause }) => [code, cause])).toEqual([
+      ["log-unavailable", broken],
+    ]);
+  },
+);
+
+test("a read that meets an error of the log's disk leaves both files ready for the next one", async () => {
+  const faults: RecoveryLogFault[] = [];
+  using coordinator = openSqliteRecoveryCoordinator(path, {
+    copyPath,
+    onFault: (fault) => faults.push(fault),
+  });
+  const broken = new Error("EIO");
+  {
+    // SQLite ends the transaction itself, on this file alone.
+    using _query = spyOn(Database.prototype, "query").mockImplementation(
+      function (this: Database) {
+        this.run("ROLLBACK");
+        throw broken;
+      },
+    );
+    expect(await coordinator.readCoordinator("hub")).toEqual({
+      ok: false,
+      code: "unavailable",
+    });
+  }
+  expect(faults.map(({ code, cause }) => [code, cause])).toEqual([
+    ["log-unavailable", broken],
+  ]);
+  expect(await coordinator.readCoordinator("hub")).toEqual({
+    ok: true,
+    value: initialFence,
+  });
+});
+
 test("a command rebuilds a lost log from the copy under a new recovery epoch", async () => {
   {
     using log = openSqliteRecoveryLog(path, { copyPath });

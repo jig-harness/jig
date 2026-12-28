@@ -529,6 +529,13 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       throw new RecoveryLogFault("log-replaced", copyPath);
   }
 
+  /** End what is still open on each file by itself. After an error of the disk
+   * SQLite has already ended the transaction on the file that met it. */
+  function rollBack() {
+    for (const one of [primary, copyDb])
+      if (one?.inTransaction) one.run("ROLLBACK");
+  }
+
   /** A write waits twice on this thread: for another writer's lock at BEGIN
    * IMMEDIATE, and for the disk at COMMIT. Each wait has its own name, so a
    * stall says which of the two it was. A read waits for neither. The copy's
@@ -547,9 +554,12 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
     try {
       const result = run();
       if (result.ok) step("storage.recovery-flush", "COMMIT");
+      else rollBack();
       return result;
-    } finally {
-      if (db.inTransaction) db.run("ROLLBACK");
+    } catch (error) {
+      // The first error is the one to report.
+      closeAll([rollBack]);
+      throw error;
     }
   }
 
@@ -736,8 +746,7 @@ export function openLogFile(given: string, options: SqliteLogOptions = {}) {
       last = done;
       return result;
     } finally {
-      for (const one of [primary, copyDb])
-        if (one?.inTransaction) one.run("ROLLBACK");
+      rollBack();
       flushAtCommit("FULL");
     }
   }
