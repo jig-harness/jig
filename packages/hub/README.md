@@ -1437,14 +1437,24 @@ dispatcher that was replaced (exit code 3) end the unit, so stop it with
 `systemctl` and not with `kill`.
 
 When `main.js` or `bun` is missing, empty or not open to the user, another start
-can't help, so one start waits for it. It looks every five seconds and goes on by
-itself once both files are there: after an update, a repair, or a disk that was
-mounted late. Meanwhile the unit is `active`, although no dispatcher runs, and
+can't help, so one start waits for it and looks every five seconds. Once both
+files are there, after an update, a repair, or a disk that was mounted late, the
+dispatcher runs within about ten seconds, and nobody has to start it. Systemd
+read `agent.env` before the wait, so the start that waited ends with an error,
+and a new one reads the file again. In that moment the journal shows the line
+`program-back`, systemd's lines about a start that failed with status 1, and five
+seconds later the new start. That is as intended.
+
+During the wait the unit is `active`, although no dispatcher runs, and
 the host is silent on the Hub. `systemctl --user status jig-dispatcher` shows
 the line `program-unusable` with the path, which comes again every five minutes.
 Install the dispatcher again. If the path of `main.js` or `bun` changed, print
 and install the unit again too. A file that is damaged but not empty is started
 every five seconds until it is repaired.
+
+Only the program is waited for. When it is there and `agent.env` is not, the
+dispatcher starts without that sign-in. Restart the unit after you write or
+change `agent.env`.
 
 An upgrade doesn't change a unit that is already installed. A unit from before
 this behavior starts a missing program again every five seconds without end. A

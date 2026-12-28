@@ -68,15 +68,35 @@ function systemctl(...args: string[]) {
   return ran.stdout.toString().trim();
 }
 const property = (key: string) => systemctl("show", "-p", key, "--value", name);
+const restarts = () => Number(property("NRestarts"));
 
 const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
 const unitFile = join(units, name);
 const dropIn = join(units, `${name}.d`);
 
+const signInFile = join(directory, "agent.env");
+const writeSignIn = (value: string) =>
+  writeFileSync(signInFile, `${CLAUDE_SIGN_IN}=${value}\n`);
+
+/** The sign-in of the program that one start became. */
+async function signInOf(count: number) {
+  const pid = await startOf(count);
+  const read = (file: string) => readFileSync(`/proc/${pid}/${file}`, "utf8");
+  // Both are empty for a moment while the process becomes `sleep`.
+  const environment = await eventually(
+    `the program of start ${count}`,
+    () =>
+      (read("cmdline").startsWith("/bin/sleep") && read("environ")) ||
+      undefined,
+  );
+  const prefix = `${CLAUDE_SIGN_IN}=`;
+  const found = environment.split("\0").find((each) => each.startsWith(prefix));
+  return found?.slice(prefix.length);
+}
+
 /** Install the unit as `unit` prints it. */
 function installUnit() {
   const command = [runtime, program];
-  const signInFile = join(directory, "agent.env");
   writeFileSync(unitFile, hostUnit({ command, program, signInFile }));
   systemctl("daemon-reload");
 }
@@ -94,10 +114,6 @@ function startUnit() {
         join(bin, "sleep"),
         `#!/bin/sh\necho "sign-in: $${CLAUDE_SIGN_IN}" >> '${waits}'\nexec /bin/sleep 0.05\n`,
         { mode: 0o755 },
-      );
-      writeFileSync(
-        join(directory, "agent.env"),
-        `${CLAUDE_SIGN_IN}=a-sign-in\n`,
       );
       const lines = ["[Unit]", ...dependencies, "[Service]"];
       lines.push(...fixtureUnitLimits, "RestartSec=100ms");
@@ -138,43 +154,56 @@ test.skipIf(!hasUserManager)(
       await said(`${program} is missing, empty or closed to this user`);
       writeFileSync(program, "");
       await looksOn();
-      expect(new Set(readFileSync(waits, "utf8").split("\n"))).toEqual(
-        new Set(["sign-in: ", ""]),
-      );
       // One line for sixty looks.
       const lines = readFileSync(errors, "utf8").split("\n").length;
       const looks = readFileSync(waits, "utf8").split("\n").length;
       expect(lines).toBeLessThanOrEqual(looks / 60 + 2);
 
-      // Nobody has to start the unit, and all of this was one start.
+      // All of this was one start.
+      expect(restarts()).toBe(0);
+      // The sign-in comes with the program, as on a disk that is mounted late.
+      // Nobody has to start the unit, and a new start reads the sign-in.
+      writeSignIn("sign-in-1");
       install();
+      expect(await signInOf(1)).toBe("sign-in-1");
       const first = await startOf(1);
       // Long enough to see a restart after an end of its own.
       await Bun.sleep(1_000);
       expect(property("MainPID")).toBe(String(first));
-      expect(property("NRestarts")).toBe("0");
+      expect(restarts()).toBe(1);
+      expect(readFileSync(errors, "utf8").split("program-back")).toHaveLength(
+        2,
+      );
 
-      // No start limit of the host ends the restarts.
-      for (let crash = 1; crash <= 10; crash++) {
-        const pid = await startOf(crash);
+      // The program goes and comes back ten times, each time with a new sign-in.
+      // That makes two restarts each time, and no start limit ends them.
+      for (let round = 1; round <= 10; round++) {
+        const pid = await startOf(round);
         expect(property("MainPID")).toBe(String(pid));
+        rmSync(program);
         process.kill(pid, "SIGKILL");
+        await looksOn();
+        writeSignIn(`sign-in-${round + 1}`);
+        install();
+        expect(await signInOf(round + 1)).toBe(`sign-in-${round + 1}`);
+        expect(restarts()).toBe(1 + 2 * round);
       }
+      // The wait itself never had the sign-in, which its unit had read.
+      expect(new Set(readFileSync(waits, "utf8").split("\n"))).toEqual(
+        new Set(["sign-in: ", ""]),
+      );
 
       // A program of blanks ends with success, which nobody asked for.
       const last = await startOf(11);
+      const before = restarts();
       writeFileSync(program, "  \n");
       process.kill(last, "SIGKILL");
       await eventually(
         "restarts after a clean end",
-        () => Number(property("NRestarts")) >= 13,
+        () => restarts() >= before + 3,
       );
       install();
-      const repaired = await startOf(12);
-      // The dispatcher itself still gets the sign-in.
-      expect(readFileSync(`/proc/${repaired}/environ`, "utf8")).toContain(
-        `${CLAUDE_SIGN_IN}=a-sign-in`,
-      );
+      await startOf(12);
 
       // A restart would come after 0.1 s.
       systemctl("stop", name);

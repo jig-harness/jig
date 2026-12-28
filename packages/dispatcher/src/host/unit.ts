@@ -23,22 +23,26 @@ export function checkUnit(
     });
 }
 
-/** Waits for the runtime and the program, and then becomes the dispatcher, so
- * that the unit's main process is the dispatcher itself. It waits as long as it
- * takes: a disk can be mounted late, and nobody starts a failed host again by
- * itself. It looks every five seconds and says so every five minutes. An empty
- * file, as a copy onto a full disk leaves it, would run as an empty script and
- * end well. The agent's sign-in is for the dispatcher alone, so `sleep` runs
- * without it. */
+/** Becomes the dispatcher, so that the unit's main process is the dispatcher
+ * itself. Without a usable runtime and program it waits as long as it takes: a
+ * disk can be mounted late, and nobody starts a failed host again by itself. It
+ * looks every five seconds and says so every five minutes. Systemd read the
+ * sign-in and every other setting before the wait, perhaps from the same late
+ * disk, so a start that waited ends with an error and systemd makes a new one,
+ * which reads them again. An empty file, as a copy onto a full disk leaves it,
+ * would run as an empty script and end well. The agent's sign-in is for the
+ * dispatcher alone, so `sleep` runs without it. */
 const START = [
   "program=$1; looks=0; shift",
   "while :; do unusable=",
   '{ [ -r "$program" ] && [ -s "$program" ]; } || unusable=$program',
   '{ [ -x "$1" ] && [ -s "$1" ]; } || unusable=$1',
-  '[ -n "$unusable" ] || exec "$@"',
+  '[ -n "$unusable" ] || break',
   '[ $((looks % 60)) -ne 0 ] || printf "%s\\n" "program-unusable: $unusable is missing, empty or closed to this user, so no dispatcher runs. Install the dispatcher again, and it starts by itself within seconds. If its path or the path of bun changed, print the unit again." >&2',
   "looks=$((looks + 1))",
   `(unset ${[...SIGN_IN_VARS].join(" ")}; exec sleep 5) || exit; done`,
+  '[ $looks -eq 0 ] || { echo "program-back: the program is usable again. This start ends with an error, so that systemd makes a new one, which reads the sign-in again." >&2; exit 1; }',
+  'exec "$@"',
 ].join("; ");
 
 /** One argument as systemd reads it: no expansion, whatever it holds. */
@@ -74,7 +78,8 @@ StartLimitIntervalSec=0
 [Service]
 Environment=${IN_UNIT}=${UNIT_VERSION}
 EnvironmentFile=-${bare(signInFile)}
-# Waits for a program that is missing or empty, and then becomes the dispatcher.
+# Becomes the dispatcher. While its program is missing or empty, it waits, and
+# then ends with an error, so that a new start reads the settings again.
 ExecStart=${["/bin/sh", "-c", START, "jig-dispatcher", program, ...command].map(quoted).join(" ")}
 # Each agent gets a control group of its own below this one.
 Delegate=yes
