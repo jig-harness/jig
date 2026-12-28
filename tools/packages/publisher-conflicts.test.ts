@@ -315,6 +315,25 @@ test("the limit of a conflict check ends the merge that it makes", async () => {
   expect(performance.now() - startedAt).toBeLessThan(15_000);
 }, 30_000);
 
+test("a conflict check says that the branch moved when its cleanup is cut off", async () => {
+  await using host = publisherScratch();
+  const { head, base } = host.conflict();
+  const git = gitRepository(
+    join(host.root, "cleanup.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  await git.prepare("main", base, "moved");
+  host.remote.git("checkout", "--quiet", BRANCH);
+  host.remote.commit("THEIRS.md", "theirs\n");
+  host.remote.git("push", "--quiet", "origin", BRANCH);
+  using _git = gitThat(host, "*update-ref*refs/jig/head/*", "kill -9 $$");
+  await expect(git.hasConflict(BRANCH, head, base)).rejects.toThrow(
+    "The pull request's branch moved",
+  );
+});
+
 test("a conflict check reads the exact base from a fresh publisher copy", async () => {
   await using host = publisherScratch();
   const { claim } = host.conflict();

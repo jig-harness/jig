@@ -499,7 +499,8 @@ export function gitRepository(
         }
         return false;
       } finally {
-        await git(["update-ref", "-d", ref]);
+        // A cleanup that is cut off must not hide what the look found.
+        await git(["update-ref", "-d", ref]).catch(() => undefined);
       }
     },
 
