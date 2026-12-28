@@ -1761,6 +1761,12 @@ make, use the entry's term instead.
 
 ## Review & learning
 
+<a id="private-review"></a>
+
+- **Private review** — a proposed review of a worker's change on the host,
+  before the change is published. The author's agent can answer its findings
+  there, and the review after publication continues from its record.
+
 <a id="jig-procedure"></a>
 
 - **Jig procedure** — a proposed way to repeat a maintenance check. It
