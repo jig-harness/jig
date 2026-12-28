@@ -8,6 +8,7 @@ import {
   trackerPartition,
 } from "../../packages/hub/src/storage/index.ts";
 import type { ClosingPull } from "../../packages/hub/src/storage/source-model.ts";
+import { submit } from "./hub-connector-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const FORGE = "github.com";
@@ -43,13 +44,26 @@ const heard = async (hub: RecoveredHubStorage, atMs: number) =>
     }),
   ).toEqual(accepted);
 
+type State = "open" | "closed" | "merged";
+const seen = (state: State, observedAtMs: number) => ({
+  sourceInstanceId: FORGE,
+  repo: "sample/widgets",
+  prNumber: 7,
+  state,
+  observedAtMs,
+  headSha: "a".repeat(40),
+  baseSha: "b".repeat(40),
+  mergeableState: "clean" as const,
+  unresolvedThreadCount: 0,
+});
+
 /** A read of the pull request that shows these issues, and maybe not all. */
 const readPull = async (
   hub: RecoveredHubStorage,
   atMs: number,
   closes: readonly number[],
   isWhole: boolean,
-  state: "open" | "closed" | "merged" = "open",
+  state: State = "open",
 ) =>
   expect(
     await hub.recordTrustedRead({
@@ -60,17 +74,7 @@ const readPull = async (
         {
           kind: "forge",
           repositoryId: REPOSITORY,
-          observation: {
-            sourceInstanceId: FORGE,
-            repo: "sample/widgets",
-            prNumber: 7,
-            state,
-            observedAtMs: atMs,
-            headSha: "a".repeat(40),
-            baseSha: "b".repeat(40),
-            mergeableState: "clean",
-            unresolvedThreadCount: 0,
-          },
+          observation: seen(state, atMs),
         },
       ],
       links: [
@@ -192,6 +196,11 @@ test("a closed pull request with a cut list is in doubt again once something is 
   expect(hub.pendingSourceRefreshes(PULL.partition, 5, 9_000_000)).toEqual([]);
   await heard(hub, 220);
   expect(why(hub, 2)).toEqual(["older-list"]);
+  // Perhaps only the later news is of its reopening.
+  await readIssue(hub, 2, 221, []);
+  expect(why(hub, 2)).toEqual([]);
+  await heard(hub, 222);
+  expect(why(hub, 2)).toEqual(["older-list"]);
   // Still closed: the wait ends. Open: it starts now, not when it was closed.
   await readPull(hub, 230, [1], false, "closed");
   expect(why(hub, 2)).toEqual([]);
@@ -227,3 +236,65 @@ test("a cut list is due again after a wait that doubles up to an hour", async ()
   nowMs += 3_600_000;
   expect(due()).toEqual([]);
 });
+
+test("a connector's report counts from when the Hub kept it, not by the connector's clock", async () => {
+  using f = recoveryFixture();
+  let nowMs = 200;
+  using hub = await opened(f, () => nowMs);
+  const reported = async (sourceRevision: number, observedAtMs: number) =>
+    expect(
+      await submit(hub, [
+        {
+          kind: "forge",
+          trust: "connector",
+          coverage: "unknown",
+          repositoryId: REPOSITORY,
+          observation: { ...seen("open", observedAtMs), sourceRevision },
+        },
+      ]),
+    ).toEqual(accepted);
+  await readPull(hub, 200, [1], false, "closed");
+  await readIssue(hub, 2, 210, []);
+  // The connector's clock is behind both reads, and its count says nothing.
+  nowMs = 220;
+  await reported(1, 150);
+  // A list whose read began before the report was kept does not settle it.
+  await readIssue(hub, 2, 220, []);
+  expect(why(hub, 2)).toEqual(["older-list"]);
+  await readIssue(hub, 2, 221, []);
+  // The same report again is no news.
+  await reported(1, 150);
+  expect(why(hub, 2)).toEqual([]);
+});
+
+test("a pull request that was gone is in doubt once something is heard of it", async () => {
+  using f = recoveryFixture();
+  using hub = await opened(f, () => 1_000);
+  await readIssue(hub, 2, 200, []);
+  const captured = hub.captureSourceTarget(PULL);
+  await hub.recordTrustedAbsence({ captured, verifiedAtMs: 210 });
+  expect(why(hub, 2)).toEqual([]);
+  await heard(hub, 220);
+  expect(why(hub, 2)).toEqual(["older-list"]);
+});
+
+for (const isWhole of [false, true])
+  test(`a closed pull request ${isWhole ? "" : "with a cut list "}that a listing shows open is news`, async () => {
+    using f = recoveryFixture();
+    using hub = await opened(f, () => 1_000);
+    const listed = (nowMs: number, changed: boolean) =>
+      expect(
+        hub.recordListedPulls(PULL.partition, [PULL.target], nowMs),
+      ).resolves.toEqual({ ok: true, changed });
+    await readPull(hub, 200, [1], isWhole, "closed");
+    await readIssue(hub, 2, 210, []);
+    await listed(220, true);
+    // What a whole list left out stays free; what it named may land again.
+    expect(why(hub, 1)).toEqual(["closes it"]);
+    expect(why(hub, 2)).toEqual(isWhole ? [] : ["older-list"]);
+    expect(hub.pendingSourceRefreshes(PULL.partition, 5, 220)).toHaveLength(1);
+    await readPull(hub, 240, [1], isWhole);
+    await listed(250, false);
+    await readPull(hub, 260, [1], isWhole, "merged");
+    await listed(270, false);
+  });

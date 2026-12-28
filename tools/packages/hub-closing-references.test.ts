@@ -18,6 +18,7 @@ import {
   outage,
   PULL,
   pullAnswer,
+  pullsAnswer,
   REFRESHED,
   refused,
   success,
@@ -378,4 +379,35 @@ test("a whole list costs no further request", async () => {
   await on.evaluate();
   expect(await on.offered()).toEqual([workId(12)]);
   expect(asked(on)).toEqual(["JigIssue", "JigIssue", "JigPull", "JigBase"]);
+});
+
+test("a sweep that ends early keeps the issues of each reopened pull request waiting", async () => {
+  await using on = await openTakeover();
+  const { reads } = on;
+  // Of 7 only a part is known; 8 closes issue 13 and nothing else.
+  reads.answer("JigPull", ({ variables: { number } }) =>
+    pullAnswer({
+      ...(number === NUMBER ? CUT : closing([closes(13)])),
+      number,
+      state: "CLOSED",
+    }),
+  );
+  await readPull(on);
+  await reads.refresher.refresh({ ...PULL, target: '["pull",8]' });
+  const inTheWay = (workId: string) => on.store().linkedPullsInTheWay(workId);
+  expect([inTheWay(ISSUE_WORK), inTheWay(OTHER_WORK)]).toEqual([[], []]);
+  // A spent quota ends the sweep at the first of them.
+  reads.answer("JigOpenPulls", () => pullsAnswer([NUMBER, 8]));
+  reads.answer("JigPull", () => refused("quota-wait"));
+  const sweep = {
+    scope: { kind: "pulls" },
+    refreshOpen: new Set<string>(),
+  } as const;
+  expect(
+    await reads.scanner.scan({ partition: PULL.partition, ...sweep }),
+  ).toMatchObject({ reason: "quota-wait" });
+  expect(inTheWay(ISSUE_WORK)).toMatchObject([{ number: NUMBER }]);
+  expect(inTheWay(OTHER_WORK)).toContainEqual(
+    expect.objectContaining({ number: 8 }),
+  );
 });

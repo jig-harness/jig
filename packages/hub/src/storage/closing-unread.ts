@@ -6,7 +6,11 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { once } from "./item-facts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { latestEvent } from "./source-events.ts";
-import { latestWatermark, trustedDelta } from "./source-fence.ts";
+import {
+  addInvalidation,
+  latestWatermark,
+  trustedDelta,
+} from "./source-fence.ts";
 import type {
   ClosingPull,
   SourceTarget,
@@ -22,12 +26,14 @@ const LONGEST_WAIT_MS = 3_600_000;
 
 const isPull = ({ target }: SourceTarget) => target.startsWith('["pull",');
 
-/** The newest change of the target that a trusted read confirmed, or 0. */
+/** The newest change of the target that a trusted read confirmed, or 0. That
+ * the target was gone says nothing of what it closes once it is back. */
 function confirmedWatermark(tx: Queries, { partition, target }: SourceTarget) {
   const row = first<{ watermark: bigint }>(
     tx,
     sql`SELECT t.watermark FROM invalidation AS t
       WHERE t.p=${partition} AND t.target=${target} AND ${trustedDelta("t")}='trusted'
+        AND json_extract(t.delta,'$.kind') IS NOT 'deletion'
       ORDER BY t.watermark DESC LIMIT 1`,
   );
   return row ? storedInteger(row.watermark, "invalidation.watermark", 1) : 0;
@@ -99,28 +105,49 @@ export function closingUnread(tx: Queries, pull: SourceTarget, atMs: number) {
   const confirmed = prior ? prior.watermark : confirmedWatermark(tx, pull);
   const isKnown = prior !== undefined || confirmed > 0;
   if (isKnown && !heardAfter(tx, pull, confirmed)) return;
-  const watermark = latestWatermark(tx, pull);
   keep(tx, pull, {
-    waitMs: 0,
-    holdUntilAtMs: null,
-    ...prior,
     isDormant: false,
     sinceAtMs: atMs,
-    watermark,
+    watermark: latestWatermark(tx, pull),
+    waitMs: 0,
+    holdUntilAtMs: null,
   });
 }
 
-/** News of a pull that no read ever confirmed, or that was closed with a list
- * not known whole and may be open again. Without this, nothing would tell of
- * it until it is read, not even after a stop of the Hub. */
+/** News of a pull that no read ever confirmed, or whose list is not known
+ * whole: it may be open again, or close more by now. Without this, nothing would tell of
+ * it until it is read, not even after a stop of the Hub. `atMs` is when the Hub
+ * kept the news: an issue's list is dated by the Hub's clock, and a connector's
+ * clock or count compares with neither it nor the forge's. */
 export function closingNeverRead(
   tx: Queries,
   pull: SourceTarget,
   atMs: number,
 ) {
   if (!isPull(pull)) return;
-  if (confirmedWatermark(tx, pull) === 0 || stored(tx, pull)?.isDormant)
+  if (confirmedWatermark(tx, pull) === 0 || stored(tx, pull))
     closingUnread(tx, pull, atMs);
+}
+
+/** A listing of the open pulls named this one. That is news of a pull that the
+ * Hub holds as closed, which its own read may fail to settle or never reach.
+ * Answers whether it holds it so. */
+export function closingListedOpen(
+  tx: Queries,
+  pull: SourceTarget,
+  atMs: number,
+): boolean {
+  const { partition, target } = pull;
+  if (readRow(tx, partition, target)?.columns.source_state !== "closed")
+    return false;
+  addInvalidation(
+    tx,
+    partition,
+    target,
+    canonicalJson({ version: 1, kind: "listing", entity: target }),
+  );
+  closingNeverRead(tx, pull, atMs);
+  return true;
 }
 
 /** A read showed only a part of the list. It is due again after a wait that
