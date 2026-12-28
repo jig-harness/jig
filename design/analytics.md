@@ -530,7 +530,7 @@ PostgreSQL 18, with the same number of rows in memory, needed about 7 ms for the
 four weeks at 50 hosts and 82 to 113 ms at 500. There the database counts, and
 the hub's own thread stays free.
 
-At 500 hosts on SQLite the trial also showed limits. Sorting 140,000 values for
+At 500 hosts on SQLite the measurement also showed limits. Sorting 140,000 values for
 a median held the thread for 19 ms, so that step must be done in parts too. And
 a whole year took two seconds. The usual range of a month needs half a year,
 about one second, so the page shows the month first and adds the range when it
