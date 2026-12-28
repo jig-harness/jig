@@ -1428,18 +1428,23 @@ The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
-killed or stops because it could not account for a process, and only then does
+killed or ends in any other way that nobody asked for, and only then does
 systemd start it again. Without that guard `run` refuses to start.
 
-After a crash systemd starts the dispatcher again five seconds later, however
-often it crashes. A missing program is different, because another start can't
-help. When `main.js` or `bun` is gone from the path in the unit, one start waits
-up to a minute for it, which covers the moment in which an update replaces the
-directory. Then the unit ends as `failed` with `status=66`, and
-`systemctl --user status jig-dispatcher` shows the line `program-missing` with
-the path. Install the dispatcher again, then run
-`systemctl --user start jig-dispatcher`. `reset-failed` isn't needed. If the path
-of `main.js` or `bun` changed, print and install the unit again first.
+Systemd starts the dispatcher again five seconds after every end, however often
+it ends and also when it ends with success. Only `systemctl --user stop` and a
+dispatcher that was replaced (exit code 3) end the unit, so stop it with
+`systemctl` and not with `kill`.
+
+When `main.js` or `bun` is missing, empty or not open to the user, another start
+can't help, so one start waits for it. It looks every five seconds and goes on by
+itself once both files are there: after an update, a repair, or a disk that was
+mounted late. Meanwhile the unit is `active`, although no dispatcher runs, and
+the host is silent on the Hub. `systemctl --user status jig-dispatcher` shows
+the line `program-unusable` with the path, which comes again every five minutes.
+Install the dispatcher again. If the path of `main.js` or `bun` changed, print
+and install the unit again too. A file that is damaged but not empty is started
+every five seconds until it is repaired.
 
 An upgrade doesn't change a unit that is already installed. A unit from before
 this behavior starts a missing program again every five seconds without end. A

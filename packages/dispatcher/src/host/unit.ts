@@ -9,15 +9,6 @@ import { SIGN_IN_VARS } from "./runners.ts";
 /** The exit code of a dispatcher that another process replaced. */
 export const REPLACED = 3;
 
-/** The exit code of a start that found no installed program (EX_NOINPUT).
- * Systemd starts the unit again after every other failure, so a crash and a
- * missing program must not look alike. */
-const PROGRAM_MISSING = 66;
-
-/** How long one start waits for the program, which an update of Jig takes away
- * for a moment. */
-const PROGRAM_WAIT_SECONDS = 60;
-
 /** Counts up when an installed unit has to be printed again. The first unit
  * said 1. Any value tells the dispatcher that it runs in its unit. */
 const UNIT_VERSION = 2;
@@ -33,20 +24,21 @@ export function checkUnit(
 }
 
 /** Waits for the runtime and the program, and then becomes the dispatcher, so
- * that the unit's main process is the dispatcher itself. The agent's sign-in
- * is for the dispatcher alone, so `sleep` runs without it. */
+ * that the unit's main process is the dispatcher itself. It waits as long as it
+ * takes: a disk can be mounted late, and nobody starts a failed host again by
+ * itself. It looks every five seconds and says so every five minutes. An empty
+ * file, as a copy onto a full disk leaves it, would run as an empty script and
+ * end well. The agent's sign-in is for the dispatcher alone, so `sleep` runs
+ * without it. */
 const START = [
-  "program=$1; left=$2; said=; shift 2",
-  "while :; do missing=",
-  '[ -r "$program" ] || missing=$program',
-  '[ -x "$1" ] || missing=$1',
-  '[ -n "$missing" ] || exec "$@"',
-  '[ "$left" -gt 0 ] || break',
-  '[ -n "$said" ] || echo "program-missing: $missing is not there. Waiting $left seconds for it." >&2',
-  "said=1; left=$((left - 1))",
-  `(unset ${[...SIGN_IN_VARS].join(" ")}; exec sleep 1); done`,
-  'echo "program-missing: $missing is not there, so systemd does not start this unit again. Install the dispatcher again and start the unit. If its path or the path of bun changed, print the unit again first." >&2',
-  `exit ${PROGRAM_MISSING}`,
+  "program=$1; looks=0; shift",
+  "while :; do unusable=",
+  '{ [ -r "$program" ] && [ -s "$program" ]; } || unusable=$program',
+  '{ [ -x "$1" ] && [ -s "$1" ]; } || unusable=$1',
+  '[ -n "$unusable" ] || exec "$@"',
+  '[ $((looks % 60)) -ne 0 ] || echo "program-unusable: $unusable is missing, empty or closed to this user, so no dispatcher runs. Install the dispatcher again, and it starts by itself within seconds. If its path or the path of bun changed, print the unit again." >&2',
+  "looks=$((looks + 1))",
+  `(unset ${[...SIGN_IN_VARS].join(" ")}; exec sleep 5) || exit; done`,
 ].join("; ");
 
 /** One argument as systemd reads it: no expansion, whatever it holds. */
@@ -66,35 +58,35 @@ interface UnitParts {
   readonly program: string;
   /** Holds the agent's sign-in as `NAME=value`. */
   readonly signInFile: string;
-  readonly waitSeconds?: number;
 }
 
 export const hostUnit = ({
   command,
   program,
   signInFile,
-  waitSeconds = PROGRAM_WAIT_SECONDS,
 }: UnitParts): string => `[Unit]
 Description=Jig dispatcher
 Wants=network-online.target
 After=network-online.target
-# A crash always starts the dispatcher again, whatever limit the host sets.
+# Every other end starts the dispatcher again, whatever limit the host sets.
 StartLimitIntervalSec=0
 
 [Service]
 Environment=${IN_UNIT}=${UNIT_VERSION}
 EnvironmentFile=-${bare(signInFile)}
-# Waits up to ${waitSeconds} s for a missing program, and then fails with ${PROGRAM_MISSING}.
-ExecStart=${["/bin/sh", "-c", START, "jig-dispatcher", program, String(waitSeconds), ...command].map(quoted).join(" ")}
+# Waits for a program that is missing or empty, and then becomes the dispatcher.
+ExecStart=${["/bin/sh", "-c", START, "jig-dispatcher", program, ...command].map(quoted).join(" ")}
 # Each agent gets a control group of its own below this one.
 Delegate=yes
 # The dispatcher is asked to end and ends its agents in order. Everything that
 # is left in the unit after it, or after the time below, is killed.
 KillMode=mixed
 TimeoutStopSec=60
-Restart=on-failure
+# Only a stop is meant to end the dispatcher, or its own word that another one
+# replaced it. A damaged program can end with success as well.
+Restart=always
 RestartSec=5
-RestartPreventExitStatus=${REPLACED} ${PROGRAM_MISSING}
+RestartPreventExitStatus=${REPLACED}
 
 [Install]
 WantedBy=default.target

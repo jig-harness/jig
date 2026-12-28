@@ -1,5 +1,5 @@
 // The generated unit: its text, and in a real systemd user manager what it does
-// when the installed program is missing and when the dispatcher crashes.
+// when the installed program is missing or damaged and when the dispatcher ends.
 import { afterAll, expect, test } from "bun:test";
 import {
   existsSync,
@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { CLAUDE_SIGN_IN } from "../../packages/dispatcher/src/host/runners.ts";
-import { hostUnit } from "../../packages/dispatcher/src/host/unit.ts";
+import { hostUnit, REPLACED } from "../../packages/dispatcher/src/host/unit.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
 import {
   fixtureUnitLimits,
@@ -41,8 +41,14 @@ const said = (text: string) =>
     text,
     () => existsSync(errors) && readFileSync(errors, "utf8").includes(text),
   );
-const failed = () =>
-  eventually("the failed unit", () => property("ActiveState") === "failed");
+
+/** Wait until the unit looked for its program three more times. */
+async function looksOn() {
+  const looks = () =>
+    existsSync(waits) ? readFileSync(waits, "utf8").split("\n").length : 0;
+  const before = looks();
+  await eventually("three more looks", () => looks() >= before + 3);
+}
 
 /** The process of one start, the first being 1, once it wrote its number. */
 const startOf = (count: number) =>
@@ -64,14 +70,11 @@ const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
 const unitFile = join(units, name);
 const dropIn = join(units, `${name}.d`);
 
-/** Install the unit as `unit` prints it, with a wait of `waitSeconds`. */
-function installUnit(waitSeconds: number) {
+/** Install the unit as `unit` prints it. */
+function installUnit() {
   const command = [runtime, program];
   const signInFile = join(directory, "agent.env");
-  writeFileSync(
-    unitFile,
-    hostUnit({ command, program, signInFile, waitSeconds }),
-  );
+  writeFileSync(unitFile, hostUnit({ command, program, signInFile }));
   systemctl("daemon-reload");
 }
 
@@ -81,12 +84,12 @@ function startUnit() {
     { directory, installedUnitFiles: [unitFile, dropIn] },
     (dependencies) => {
       mkdirSync(dropIn, { recursive: true });
-      // The `sleep` of the unit notes the sign-in that it can read.
+      // The `sleep` of the unit is short and notes the sign-in that it can read.
       const bin = join(directory, "bin");
       mkdirSync(bin);
       writeFileSync(
         join(bin, "sleep"),
-        `#!/bin/sh\necho "sign-in: $${CLAUDE_SIGN_IN}" >> '${waits}'\nexec /bin/sleep "$@"\n`,
+        `#!/bin/sh\necho "sign-in: $${CLAUDE_SIGN_IN}" >> '${waits}'\nexec /bin/sleep 0.05\n`,
         { mode: 0o755 },
       );
       writeFileSync(
@@ -98,7 +101,7 @@ function startUnit() {
       lines.push(`Environment="PATH=${bin}:/usr/bin:/bin"`);
       lines.push(`StandardError=append:${errors}`, "");
       writeFileSync(join(dropIn, "test.conf"), lines.join("\n"));
-      installUnit(1);
+      installUnit();
       systemctl("start", name);
     },
   );
@@ -112,52 +115,74 @@ test("the unit starts exactly the command it is given", () => {
   });
   expect(unit).toContain("EnvironmentFile=-/home/a b/50%%/agent.env\n");
   expect(unit).toContain(
-    '"/opt/a b/main.js" "60" "/opt/a b/bun" "x\\"y" "50%%" "$$HOME" "a\\\\b"\n',
+    '"/opt/a b/main.js" "/opt/a b/bun" "x\\"y" "50%%" "$$HOME" "a\\\\b"\n',
   );
 });
 
 test.skipIf(!hasUserManager)(
-  "a missing program ends the unit as failed, and every crash starts it again",
+  "a missing or empty program is waited for, and only a stop or a replacement ends the unit",
   async () => {
     using _owner = startUnit();
     try {
-      await failed();
-      expect(property("ExecMainStatus")).toBe("66");
-      // A restart would come after 0.1 s.
-      await Bun.sleep(1_000);
-      expect(property("ActiveState")).toBe("failed");
-      expect(property("NRestarts")).toBe("0");
-      await said(`${runtime} is not there, so`);
-      expect(readFileSync(waits, "utf8")).toBe("sign-in: \n");
-
-      symlinkSync("/bin/sh", runtime);
-      systemctl("start", name);
-      await said(`${program} is not there, so`);
-      await failed();
-
-      // An operator needs no `reset-failed`, and no start limit of the host
-      // ends the restarts.
+      await said(`${runtime} is missing, empty or closed to this user`);
+      // A copy onto a full disk leaves an empty file with its execute bit.
+      writeFileSync(runtime, "", { mode: 0o755 });
       install();
-      systemctl("start", name);
+      await looksOn();
+      rmSync(program);
+      rmSync(runtime);
+      symlinkSync("/bin/sh", runtime);
+      await said(`${program} is missing, empty or closed to this user`);
+      writeFileSync(program, "");
+      await looksOn();
+      expect(new Set(readFileSync(waits, "utf8").split("\n"))).toEqual(
+        new Set(["sign-in: ", ""]),
+      );
+      // One line for sixty looks.
+      const lines = readFileSync(errors, "utf8").split("\n").length;
+      const looks = readFileSync(waits, "utf8").split("\n").length;
+      expect(lines).toBeLessThanOrEqual(looks / 60 + 2);
+
+      // Nobody has to start the unit, and all of this was one start.
+      install();
+      await startOf(1);
+      expect(property("NRestarts")).toBe("0");
+
+      // No start limit of the host ends the restarts.
       for (let crash = 1; crash <= 10; crash++) {
         const pid = await startOf(crash);
         expect(property("MainPID")).toBe(String(pid));
         process.kill(pid, "SIGKILL");
       }
 
-      // An update takes the program away for less than the wait.
+      // A program of blanks ends with success, which nobody asked for.
       const last = await startOf(11);
-      installUnit(60);
-      rmSync(program);
+      writeFileSync(program, "  \n");
       process.kill(last, "SIGKILL");
-      await said(`${program} is not there. Waiting 60 seconds`);
+      await eventually(
+        "restarts after a clean end",
+        () => Number(property("NRestarts")) >= 13,
+      );
       install();
-      const updated = await startOf(12);
-      expect(property("NRestarts")).toBe("11");
+      const repaired = await startOf(12);
       // The dispatcher itself still gets the sign-in.
-      expect(readFileSync(`/proc/${updated}/environ`, "utf8")).toContain(
+      expect(readFileSync(`/proc/${repaired}/environ`, "utf8")).toContain(
         `${CLAUDE_SIGN_IN}=a-sign-in`,
       );
+
+      // A restart would come after 0.1 s.
+      systemctl("stop", name);
+      await Bun.sleep(1_000);
+      expect(property("ActiveState")).toBe("inactive");
+      writeFileSync(program, `exit ${REPLACED}\n`);
+      systemctl("start", name);
+      await eventually(
+        "the replaced dispatcher's end",
+        () => property("ActiveState") === "failed",
+      );
+      await Bun.sleep(1_000);
+      expect(property("ActiveState")).toBe("failed");
+      expect(property("ExecMainStatus")).toBe(String(REPLACED));
     } finally {
       Bun.spawnSync(["systemctl", "--user", "stop", name]);
       Bun.spawnSync(["systemctl", "--user", "reset-failed", name]);
