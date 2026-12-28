@@ -39,32 +39,37 @@ const SLOW_MULTIPLE = 3;
 const SLOW_FLOOR_SECONDS = 30;
 
 /** Median seconds per file across the last eight main runs of `gates` with two
- * others beside them, measured on 2026-12-27. Unmeasured files default to
- * `DEFAULT_SECONDS`. */
+ * others beside them, measured on 2026-12-27. The ten files that were off by
+ * half or more have the medians of five hosted runs of 2026-12-28. Unmeasured
+ * files default to `DEFAULT_SECONDS`. */
 const SECONDS: Readonly<Record<string, number>> = {
   "measurement-portions": 92,
+  "jira-keys": 87,
   "measurement-charges": 71,
   "measurement-scope": 62,
   outbound: 59,
   "measurement-retention": 59,
+  "jira-sick-site": 58,
   "spend-cap": 54,
-  "jira-keys": 51,
   result: 48,
+  "approval-reads": 48,
   "measurement-day-pages": 45,
+  "measurement-lineage": 43,
   "returned-dispatch": 38,
-  "jira-sick-site": 33,
   clock: 32,
+  "older-base-conflict": 29,
   recovery: 28,
   quarantine: 27,
-  "approval-reads": 27,
-  "measurement-lineage": 27,
   "measurement-old-work": 27,
   "standing-waits": 26,
+  "run-out": 24,
+  admission: 22,
   "effect-outcomes": 21,
   inventory: 19,
-  "run-out": 16,
+  "prelaunch-base-move": 17,
+  "older-base-moves": 16,
   "owner-duty": 15,
-  admission: 13,
+  "older-base-rounds": 13,
   "stop-follows": 10,
   "source-reads": 10,
   "source-items": 9,
