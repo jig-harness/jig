@@ -22,7 +22,7 @@ import { FEED_DECISIONS, type FeedChange, ordersOn } from "./feed-changes.ts";
 import type { RepairHostsChanged } from "./host-load.ts";
 import { changedRepairPlaces } from "./repair-place-feed.ts";
 import type { managedPullRoster } from "./followup.ts";
-import { RESULT_AWAY_MS } from "./lapse.ts";
+import { RESULT_AWAY_MS, resultsOwedByHosts } from "./lapse.ts";
 import { measurementPurgeStamp } from "./measurement/erased.ts";
 import { liveMergeWish } from "./merge-pulls.ts";
 import {
@@ -813,9 +813,8 @@ export function feedOperations(
         const waiting = inRepos(
           db
             .all<{ work_id: string }>(
-              sql`SELECT DISTINCT work_id FROM attempt
-                  WHERE p='work' AND terminal IS NULL AND proposal IS NOT NULL
-                    AND (expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS})`,
+              sql`SELECT DISTINCT work_id FROM (${resultsOwedByHosts}) AS owed
+                  WHERE expires_ms>${nowMs} OR expires_ms<=${nowMs - RESULT_AWAY_MS}`,
             )
             .map(({ work_id }) => work_id),
         );

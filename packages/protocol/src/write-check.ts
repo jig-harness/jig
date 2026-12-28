@@ -17,9 +17,13 @@ import {
   safeInt,
   text,
 } from "./rolling-upgrade/shape.ts";
+import { SENT_TEXT } from "./sent-text.ts";
 
 export const WRITE_CHECK_PATH = "/feed/write/check";
 export const WRITE_SETTLE_PATH = "/feed/write/settle";
+/** A page that shows the sent text asks for it, because an older one refuses an
+ * answer with a field it does not know. */
+export const WRITE_TEXT_HEADER = "x-jig-write-text";
 export const WRITE_LINES = 8;
 export const WRITE_LINE_LENGTH = 512;
 
@@ -47,24 +51,32 @@ const CHECK_REPLY = closed({
   v: literal(1),
   id,
   replyTo: id,
-  payload: closed({
-    ...GRANT,
-    /** `settled` once the Hub found the write, or a person answered. */
-    state: oneOf(["waiting", "settled"]),
-    /** What the Hub let the machine send, and when. */
-    sent: lines,
-    sentAtMs: nullable(moment),
-    /** What the destination shows now, or null when the Hub cannot read it. */
-    shown: nullable(closed({ lines, url: nullable(url) })),
-    /** Names the write and what `shown` says. */
-    evidence: nullable(digest),
-    /** The answers that this evidence allows. */
-    answers: listOf(answer, 0, 2),
-    /** When "it did not arrive" may be answered, if that is later than now. */
-    absentFromMs: nullable(moment),
-    /** The machine was revoked, so nothing here knows whether it stopped. */
-    machineRevoked: bool,
-  }),
+  payload: closed(
+    {
+      ...GRANT,
+      /** `settled` once the Hub found the write, or a person answered. */
+      state: oneOf(["waiting", "settled"]),
+      /** What the Hub let the machine send, and when. */
+      sent: lines,
+      sentAtMs: nullable(moment),
+      /** What the destination shows now, or null when the Hub cannot read it. */
+      shown: nullable(closed({ lines, url: nullable(url) })),
+      /** Names the write and what `shown` says. */
+      evidence: nullable(digest),
+      /** The answers that this evidence allows. */
+      answers: listOf(answer, 0, 2),
+      /** When "it did not arrive" may be answered, if that is later than now. */
+      absentFromMs: nullable(moment),
+      /** The machine was revoked, so nothing here knows whether it stopped. */
+      machineRevoked: bool,
+    },
+    {
+      /** An excerpt of the reply or the pull request that was sent, or null when
+       * the Hub does not know it. Left out of any other write, and when nobody
+       * asked for it. */
+      text: nullable(SENT_TEXT),
+    },
+  ),
 });
 const SETTLE_REQUEST = closed({
   kind: literal("write.settle"),

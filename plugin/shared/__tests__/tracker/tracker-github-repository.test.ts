@@ -22,7 +22,8 @@ import { unpublishedRun, type ghCall } from "../../proc.ts";
 import { ManagedPublication } from "../../outbound/publication.ts";
 import { runWithFakeGh } from "../../../../lib/test-helpers/run-with-fake-gh.ts";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { conn, issueNode } from "./github-fixtures.ts";
+import { TrackerRequestError } from "../../tracker/port.ts";
+import { conn, gitHub, issueNode, JIG_TAXONOMY } from "./github-fixtures.ts";
 
 const PRIVATE = { owner: "other-owner", name: "private" };
 const SLUG = `${PRIVATE.owner}/${PRIVATE.name}`;
@@ -298,5 +299,39 @@ if (body.includes("mutation")) {
     );
     expectSpawnExit(result, 0);
     expect(readFileSync(log, "utf8").trim()).toBe("acme/app");
+  });
+});
+
+describe("GitHub adapter: foreign-repository refusal code", () => {
+  it("throws refused (not invalid) for label updates, transitions, and comment deletion on another repository", async () => {
+    const { t, calls } = gitHub(() => ({}));
+    for (const attempt of [
+      () => t.updateIssue("other/lib#3", { addLabels: ["ui"] }),
+      () => t.transition("other/lib#3", "done"),
+      () => t.deleteComment("other/lib#3", "IC_1"),
+    ]) {
+      const err = await attempt().catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(TrackerRequestError);
+      expect((err as TrackerRequestError).code).toBe("refused");
+      expect((err as TrackerRequestError).message).toContain(
+        "issue of other/lib",
+      );
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("refuses label-backed type and size changes on another repository before reading it", async () => {
+    const { t, calls } = gitHub(() => ({}), { taxonomy: JIG_TAXONOMY });
+    for (const patch of [{ type: "bug" }, { size: "small" }] as const) {
+      const err = await t
+        .updateIssue("other/lib#3", patch)
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(TrackerRequestError);
+      expect((err as TrackerRequestError).code).toBe("refused");
+      expect((err as TrackerRequestError).message).toContain(
+        "issue of other/lib",
+      );
+    }
+    expect(calls).toEqual([]);
   });
 });

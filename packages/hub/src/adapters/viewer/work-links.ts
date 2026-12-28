@@ -13,7 +13,12 @@ import {
   type SourceItemView,
   workIdOf,
 } from "../../storage/index.ts";
-import { linkTo, mergeTargetOf, pullState } from "./merge-facts.ts";
+import {
+  type IssueSites,
+  linkTo,
+  mergeTargetOf,
+  pullState,
+} from "./merge-facts.ts";
 
 const MAX_LINKS = 64;
 
@@ -50,6 +55,7 @@ const titled = ({ title }: SourceItemView) => (title === null ? {} : { title });
 function linkedIssue(
   { peer, linkSource }: Peer,
   nameOf: NameOf,
+  sites: IssueSites | undefined,
 ): LinkedIssueSummary | undefined {
   const ref = issueRefOf(peer);
   const repoId = nameOf(peer);
@@ -57,7 +63,7 @@ function linkedIssue(
   return {
     ...ref,
     ...titled(peer),
-    ...linkTo(workIdOf(peer) ?? "", repoId),
+    ...linkTo(workIdOf(peer) ?? "", repoId, peer, sites),
     ...(peer.workflow === null
       ? {}
       : {
@@ -81,7 +87,7 @@ function linkedPull(
   return {
     ...target,
     ...titled(peer),
-    ...linkTo(workIdOf(peer) ?? "", repoId),
+    ...linkTo(workIdOf(peer) ?? "", repoId, peer),
     state: pullState(peer),
     ...(isDraft === null ? {} : { isDraft }),
     ...(author === null ? {} : { author }),
@@ -158,9 +164,10 @@ export function linkFacts(
   linked: LinkedItems,
   nameOf: NameOf,
   seesHost: SeesHost,
+  sites?: IssueSites,
 ): Partial<ViewerRowUpdate> {
   const issues = peersOf(linked, "issue", seesHost, nameOf)
-    .map((link) => linkedIssue(link, nameOf))
+    .map((link) => linkedIssue(link, nameOf, sites))
     .filter((link) => link !== undefined)
     .slice(0, MAX_LINKS);
   const pulls = peersOf(linked, "pull", seesHost, nameOf)

@@ -187,14 +187,21 @@ test.skipIf(isSkipped)(
         plan(two, "Pushed unheard.\n");
         const [pusher] = await taken(two, 14);
         const pushed = await pusher.waiting(14, "approval");
-        forge.afterPush = () => pusher.connect(false);
+        let cut = false;
+        forge.afterPush = () => {
+          pusher.connect(false);
+          cut = true;
+        };
         pusher.approve(pushed);
-        await pusher.waiting(14, "hub");
+        await Promise.all([
+          eventually("the disconnect after the push", () => cut, 60_000),
+          pusher.waiting(14, "hub"),
+        ]);
         forge.afterPush = () => undefined;
         outlastsLease(14);
         expect(await world.dispatch(14, 1)).toStartWith("already-claimed:");
         pusher.connect(true);
-        await inMinutes(pusher.event("released", 14));
+        await inMinutes(pusher.event("released", 14), { reconciling: 14 });
         expect(world.attempts(14)).toEqual(["completed"]);
         expect(forge.pushes).toBe(3);
         expect(forge.pulls.map(({ head }) => head)).toEqual([

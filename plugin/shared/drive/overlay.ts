@@ -414,7 +414,7 @@ export const PASS_ARG_PATTERN =
  * is not here: `refusedPassArgs` refuses it wherever it stands. An option whose
  * value is optional (`--debug`, `--resume`) leaves a following dash word alone.
  */
-const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+export const VALUE_OPTIONS: ReadonlySet<string> = new Set([
   "--add-dir",
   "--agent",
   "--agents",

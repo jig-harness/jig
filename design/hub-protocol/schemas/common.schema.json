@@ -1070,6 +1070,14 @@
         },
         "createdAtMs": {
           "$ref": "#/$defs/epochMs"
+        },
+        "authorTrust": {
+          "type": "string",
+          "enum": ["writer", "app", "outside", "unknown"]
+        },
+        "clipped": {
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": false

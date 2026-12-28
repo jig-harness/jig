@@ -510,7 +510,7 @@ test("a grant that is revoked while a held poll waits to read again ends the pol
     await Bun.sleep(100);
     await hub.admin.allowViewer({ ...terms, viewer });
   }
-  await Bun.sleep(10);
+  await Bun.sleep(10); // wherever a slow disk puts the revoke, it ends the poll
   await hub.admin.revokeViewer({ viewer: ALICE, actor: "operator" });
   const answer = await Promise.race([held, Bun.sleep(8_000)]);
   expect(answer).toEqual(refused(403, "outside-scope"));

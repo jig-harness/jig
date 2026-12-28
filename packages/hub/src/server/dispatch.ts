@@ -1,3 +1,4 @@
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
   countLoopRead,
   measureLoopWork,
@@ -109,7 +110,6 @@ export interface DispatchContext
   readonly lanes: ReturnType<typeof createLanes>;
   readonly challengeQuota: ReturnType<typeof createChallengeQuota>;
   readonly serviceWorker: boolean;
-  readonly accepting: () => boolean;
 }
 
 async function authenticate(
@@ -389,6 +389,9 @@ async function dispatchMessage(
     request.message,
   );
   if (!context.accepting()) throw new RequestRefusal("recovery-paused");
+  correlation.once =
+    route.audience !== "native" &&
+    route.contract.idempotencyClass === "at-most-once-no-retry";
   const answer =
     local ?? (await replyForRoute(context, request, route.name, correlation));
   return measureLoopWork(() => {
@@ -526,6 +529,7 @@ async function authenticateRequest(
     workParentRef: headers.get(WORK_PARENT_REF_HEADER) === "1",
     workOutside: headers.get("x-jig-work-outside") === "1",
     activeWork: headers.get(ACTIVE_WORK_HEADER) === "1",
+    operateRepositories: headers.get("x-jig-operate-repositories") === "1",
     inboxReplaced: headers.get("x-jig-inbox-replaced") === "1",
     repoIcons: headers.get("accept") === VIEWER_ICONS_ACCEPT,
     hostCapacityReason: headers.get("x-jig-host-capacity-reason") === "1",
@@ -545,6 +549,7 @@ async function authenticateRequest(
     ),
     mergeFindings: headers.get("x-jig-merge-blockers") === "2",
     shownOccurrence: headers.get("x-jig-shown-occurrence") === "1",
+    writeText: headers.get(WRITE_TEXT_HEADER) === "1",
     ...deliveryHint(listener, headers, target.path),
     ...(isSignInRoute(listener, target.path)
       ? { cookies: signInCookies(headers) }

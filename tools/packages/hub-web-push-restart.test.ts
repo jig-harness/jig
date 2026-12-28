@@ -406,6 +406,8 @@ test("seed work queued behind the writer does nothing once it is cancelled", asy
   }, stopping.signal);
   const cleared = hub.hub.clearPushSeedBoundary(stopping.signal);
   // The second capture has passed its fence check and waits for the writer.
+  // On a slow disk it may still be at the check; it still gets its turn only
+  // after `release`, so it meets the cancellation there all the same.
   await hub.hub.ready();
   await Bun.sleep(20);
   stopping.abort();

@@ -105,6 +105,24 @@ function ownGroup(): string {
   return join(GROUPS, own[1]);
 }
 
+/** The group below which this process opens others. */
+export const unitGroup = (): string => placement?.root ?? ownGroup();
+
+/** The command that runs `program` in `group` from its first moment. The shell
+ * becomes the program, so the process keeps its name. */
+export const startIn = (
+  group: string,
+  program: string,
+  args: readonly string[],
+): string[] => [
+  "/bin/sh",
+  "-c",
+  'echo $$ > "$0" && exec "$@"',
+  join(group, "cgroup.procs"),
+  program,
+  ...args,
+];
+
 const agentControllers = ({ memoryMiB, tasks }: AgentLimits) =>
   [
     ...(memoryMiB === undefined ? [] : ["+memory"]),
@@ -239,7 +257,7 @@ export interface Group {
  * environment, but that process cannot leave this one. */
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
-  const at = join(placement?.root ?? ownGroup(), name);
+  const at = join(unitGroup(), name);
   const { agentLimits, cpu } = placement ?? {};
   // With memory or task limits the harness stays beside its agent, so that
   // it can end it. CPU applies to the whole attempt, including old harnesses.
@@ -283,15 +301,7 @@ export function openGroup(name: string): Group | undefined {
         return "tasks";
       return undefined;
     },
-    // The shell becomes the program, so the process keeps its name.
-    within: (program, args) => [
-      "/bin/sh",
-      "-c",
-      'echo $$ > "$0" && exec "$@"',
-      join(harness, "cgroup.procs"),
-      program,
-      ...args,
-    ],
+    within: (program, args) => startIn(harness, program, args),
     async clear(clock) {
       if (!existsSync(at)) return;
       if (!(await emptyWithin(LEAVING_MS, clock))) {

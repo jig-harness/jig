@@ -14,6 +14,13 @@ import {
   safeInteger,
   unchanged,
 } from "./connection.ts";
+import {
+  awaitedKey,
+  issuesNamed,
+  mergedByListed,
+  namedKeys,
+  type TrackerKeys,
+} from "./awaited-issue.ts";
 import { adoptedMergeWhole, followupMayLaunch } from "./followup.ts";
 import { newestConfirmation } from "./source-events.ts";
 import { blockingControls } from "./controls-in-force.ts";
@@ -25,7 +32,7 @@ import {
   mergeAuthors,
   MERGE_LOOKBACK_MS,
 } from "./merge-author-policy.ts";
-import { opensPull } from "./publication.ts";
+import { openingRows, opensPull } from "./publication.ts";
 import { readinessFacts } from "./pull-readiness.ts";
 import {
   type EarlierLineHold,
@@ -89,23 +96,6 @@ export type TakeoverAnswer =
   | { readonly refused: TakeoverRefusal; readonly issues?: readonly string[] }
   | { readonly taken: Takeover };
 
-const KEYS = /(?<![A-Za-z0-9])[A-Za-z][A-Za-z0-9]*-\d+(?![A-Za-z0-9])/g;
-
-/** The issues of one repository with this number or tracker key. */
-function issuesNamed(
-  db: Queries,
-  repositoryId: string,
-  name: string,
-): readonly string[] {
-  return db
-    .all<{ p: string; item: string }>(
-      sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i
-        WHERE h.p>='tracker:' AND h.p<'tracker;' AND i.p=h.p
-          AND i.issue_key=${name} AND i.repo=${repositoryId} ORDER BY i.p,i.item`,
-    )
-    .flatMap(({ p: partition, item }) => workIdOf({ partition, item }) ?? []);
-}
-
 /** The issues that the pull request says it closes, and those whose tracker key
  * its title or its branch carries. */
 function issuesStated(
@@ -127,12 +117,11 @@ function issuesStated(
     )
     .flatMap(({ peer }) => workIdOf(peer) ?? [])
     .filter((id) => id.startsWith(`issue:${forgeId}:${repositoryId}:`));
-  const keys = `${title ?? ""} ${branch}`.match(KEYS) ?? [];
   return [
     ...new Set([
       ...closed,
-      ...keys.flatMap((key) =>
-        issuesNamed(db, repositoryId, key.toUpperCase()),
+      ...namedKeys(title, branch).flatMap((key) =>
+        issuesNamed(db, repositoryId, key),
       ),
     ]),
   ];
@@ -323,7 +312,7 @@ function unwanted(
 type MergedTakeover = Pick<
   TakeoverTerms,
   "forgeId" | "repositoryId" | "number" | "repo" | "baseBranch"
->;
+> & { readonly trackerKeys?: TrackerKeys | undefined };
 
 function inEligibilityWindow(
   tx: Queries,
@@ -331,12 +320,10 @@ function inEligibilityWindow(
   { author }: PullReadinessFacts,
   nowMs: number,
 ) {
-  const { closedAtMs: mergedAt, partition } = item;
-  const since = mergeAuthors(tx, partition)[author?.toLowerCase() ?? ""];
+  const { closedAtMs: mergedAt } = item;
   return (
-    typeof since === "number" &&
+    mergedByListed(tx, item, author) &&
     mergedAt !== null &&
-    mergedAt > since &&
     mergedAt >= nowMs - MERGE_LOOKBACK_MS &&
     mergedAt <= nowMs
   );
@@ -346,33 +333,74 @@ function inEligibilityWindow(
  * can change the answer, and `never` that only a change at GitHub can. A merge
  * into another branch than the managed base settles nothing yet. It needs no
  * permission to push to the old head branch. Its evidence must still
- * identify the author, merge, labels and all its linked issues. */
+ * identify the author, merge, labels and all its linked issues. One that names
+ * an issue the Hub has not read waits for it, so it is not read again itself.
+ * `to-wait` lets an older read say only what the merge waits for. */
 function mergeStanding(
   tx: Queries,
   ref: SourceItemRef,
   terms: Omit<MergedTakeover, "repo">,
   nowMs: number,
-  mayBeOlder = false,
-): "later" | "never" | { readonly issue: string; readonly branch: string } {
-  const { forgeId, repositoryId, number } = terms;
-  if (takeoverOf(tx, ref)) return "never";
+  mayBeOlder: boolean | "to-wait" = false,
+):
+  | "later"
+  | "never"
+  | { readonly awaits: string; readonly mergedAtMs: number | null }
+  | { readonly issue: string; readonly branch: string } {
+  const { forgeId, repositoryId, number, trackerKeys } = terms;
   const workId = `pull:${forgeId}:${repositoryId}:${number}`;
-  if (first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(tx, workId)}`))
+  // A pinned reader knows every opening already, so most merges end here.
+  const openings = openingRows(tx, workId);
+  if (openings?.length || takeoverOf(tx, ref)) return "never";
+  if (
+    !openings &&
+    first(tx, sql`SELECT 1 FROM effect AS e WHERE ${opensPull(tx, workId)}`)
+  )
     return "never";
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   if (item?.state !== "merged") return "later";
-  const facts = completeMergeRead(tx, item, nowMs, mayBeOlder);
+  const facts = completeMergeRead(tx, item, nowMs, mayBeOlder !== false);
   if (!facts || !item.approval) return "later";
   if (item.approval.baseRef !== terms.baseBranch) return "never";
   if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
   // name still identifies tracker keys when no closing link was reported.
   const branch = facts.headBranch?.name ?? "";
+  const awaits = awaitedKey(tx, item, branch, repositoryId, trackerKeys);
+  if (awaits !== undefined) return { awaits, mergedAtMs: item.closedAtMs };
+  if (mayBeOlder === "to-wait" && !readinessFacts(tx, item, nowMs))
+    return "later";
   const behind = issueBehind(tx, item, branch, terms, undefined);
   if ("refused" in behind) return "never";
   const { issue } = behind;
   if (busy(tx, [workId, issue], branch, terms)) return "later";
   return { issue, branch };
+}
+
+/** The recent merges of listed authors that no follow-up was decided for. */
+function recentMerges(
+  db: Queries,
+  partition: string,
+  nowMs: number,
+): readonly number[] {
+  const authors = Object.entries(mergeAuthors(db, partition));
+  if (!authors.length) return [];
+  return db
+    .all<{ pr_number: bigint }>(sql`
+      SELECT i.pr_number FROM source_item AS i
+      WHERE i.p=${partition} AND i.source_state='merged'
+        AND i.closed_ms>=${nowMs - MERGE_LOOKBACK_MS}
+        AND EXISTS (SELECT 1 FROM json_each(${JSON.stringify(
+          authors.map(([author, since]) => [
+            author.replace(/\[bot\]$/, ""),
+            since,
+          ]),
+        )}) WHERE json_extract(value,'$[0]')=lower(i.author)
+          AND json_extract(value,'$[1]')<i.closed_ms)
+        AND NOT EXISTS (SELECT 1 FROM (${takenNumbers(partition)}) AS t
+          WHERE t.number=CAST(i.pr_number AS TEXT))
+      ORDER BY i.closed_ms DESC, i.pr_number`)
+    .map(({ pr_number }) => Number(pr_number));
 }
 
 interface PlaceHolder {
@@ -473,6 +501,19 @@ function repairPlaceReads(
   };
 }
 
+/** What one look at the recent merges of a repository's listed authors finds. */
+export interface MergesToSettle {
+  readonly awaiting: readonly {
+    readonly number: number;
+    readonly key: string;
+    readonly mergedAtMs: number | null;
+  }[];
+  readonly toAdopt: readonly {
+    readonly number: number;
+    readonly issue: string;
+  }[];
+}
+
 export function takeOverOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -532,6 +573,7 @@ export function takeOverOperations(
       number: number,
       updatedAtMs: number,
       baseBranch: string,
+      trackerKeys?: TrackerKeys,
     ) {
       return readQuery(() => {
         const partition = repoPartition(forgeId, repositoryId);
@@ -556,15 +598,16 @@ export function takeOverOperations(
         )
           return true;
         if (taken) return !adoptedMergeWhole(read, { partition, item: target });
-        return (
-          mergeStanding(
-            read,
-            { partition, item: target },
-            { forgeId, repositoryId, number, baseBranch },
-            now(),
-            true,
-          ) !== "never"
+        const standing = mergeStanding(
+          read,
+          { partition, item: target },
+          { forgeId, repositoryId, number, baseBranch, trackerKeys },
+          now(),
+          true,
         );
+        return typeof standing === "object"
+          ? "issue" in standing
+          : standing === "later";
       });
     },
 
@@ -611,44 +654,38 @@ export function takeOverOperations(
       });
     },
 
-    mergedPullsToAdopt(
+    /** The recent merges that name an issue the Hub has not read, with its key
+     * and the time of the merge, and those to adopt now. An older read of a
+     * merge shows for what it waits as well as a new one. */
+    mergesToSettle(
       forgeId: string,
       repositoryId: string,
       baseBranch: string,
-    ) {
+      trackerKeys?: TrackerKeys,
+    ): MergesToSettle {
       return readQuery(() => {
         const partition = repoPartition(forgeId, repositoryId);
         const nowMs = now();
-        const authors = Object.entries(mergeAuthors(read, partition));
-        if (!authors.length) return [];
-        return read
-          .all<{ pr_number: bigint }>(sql`
-          SELECT i.pr_number FROM source_item AS i
-          WHERE i.p=${partition} AND i.source_state='merged'
-            AND i.closed_ms>=${nowMs - MERGE_LOOKBACK_MS}
-            AND EXISTS (SELECT 1 FROM json_each(${JSON.stringify(
-              authors.map(([author, since]) => [
-                author.replace(/\[bot\]$/, ""),
-                since,
-              ]),
-            )}) WHERE json_extract(value,'$[0]')=lower(i.author)
-              AND json_extract(value,'$[1]')<i.closed_ms)
-            AND NOT EXISTS (SELECT 1 FROM (${takenNumbers(partition)}) AS t
-              WHERE t.number=CAST(i.pr_number AS TEXT))
-          ORDER BY i.closed_ms DESC, i.pr_number`)
-          .flatMap(({ pr_number }) => {
-            const number = Number(pr_number);
-            const ref = { partition, item: pullItem(number) };
-            const standing = mergeStanding(
-              read,
-              ref,
-              { forgeId, repositoryId, number, baseBranch },
-              nowMs,
-            );
-            return typeof standing === "object"
-              ? [{ number, issue: standing.issue }]
-              : [];
-          });
+        // Nothing is written during this look, so what holds for all its merges
+        // is read once: which pull requests the Hub opened takes every effect.
+        const db: Queries = { ...read, pinned: new Map() };
+        const awaiting: MergesToSettle["awaiting"][number][] = [];
+        const toAdopt: MergesToSettle["toAdopt"][number][] = [];
+        for (const number of recentMerges(db, partition, nowMs)) {
+          const standing = mergeStanding(
+            db,
+            { partition, item: pullItem(number) },
+            { forgeId, repositoryId, number, baseBranch, trackerKeys },
+            nowMs,
+            "to-wait",
+          );
+          if (typeof standing !== "object") continue;
+          if ("awaits" in standing) {
+            const { awaits: key, mergedAtMs } = standing;
+            awaiting.push({ number, key, mergedAtMs });
+          } else toAdopt.push({ number, issue: standing.issue });
+        }
+        return { awaiting, toAdopt };
       });
     },
 
@@ -664,6 +701,7 @@ export function takeOverOperations(
         const candidate = mergeStanding(tx, ref, terms, nowMs);
         if (
           typeof candidate !== "object" ||
+          !("issue" in candidate) ||
           candidate.issue !== terms.checkedIssue
         )
           return unchanged;

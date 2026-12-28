@@ -132,6 +132,18 @@
   display: grid;
   gap: 4px;
 }
+.unknown-write-title {
+  font-weight: 600;
+}
+.unknown-write-text {
+  max-block-size: 16em;
+  margin: 0;
+  padding-inline-start: 12px;
+  overflow: auto;
+  border-inline-start: 2px solid var(--line);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
 .unknown-write [role="status"]:empty {
   display: none;
 }

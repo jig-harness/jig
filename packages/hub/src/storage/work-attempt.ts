@@ -17,7 +17,7 @@ import {
   type Queries,
   storedInteger,
 } from "./connection.ts";
-import { writeUnderWay } from "./lapse.ts";
+import { STOPPED, writeUnderWay } from "./lapse.ts";
 import {
   type AgentRun,
   agentRunOf,
@@ -70,8 +70,8 @@ export interface WorkAttempt {
   readonly agentRun?: AgentRun;
   /** Absent until it has a result. */
   readonly publication?: PublicationWithApproval;
-  /** It opened its pull request, and is still open for another write whose
-   * outcome is unknown. */
+  /** It has a result, and is open or was ended by a stop while the outcome of
+   * a write is unknown. */
   readonly hasUnknownWrite?: true;
 }
 
@@ -96,8 +96,8 @@ const unknownWriteField = (
   terminal: string | null,
   publication: PublicationWithApproval | undefined,
 ) =>
-  terminal === null &&
-  publication?.state === "opened" &&
+  publication !== undefined &&
+  (terminal === null || terminal === STOPPED) &&
   writeUnderWay(db, workId, attempt)
     ? { hasUnknownWrite: true as const }
     : {};

@@ -496,6 +496,7 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     quarantine: quarantineSource(options, now),
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
+    paused: options.paused,
     refusals: { waiting: 0 },
     now,
     accepting,

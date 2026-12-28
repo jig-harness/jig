@@ -129,6 +129,27 @@ function refusedAtSource(
   return !!earliest && !wasSeenStoppedSince(db, ref, earliest.grantedAtMs);
 }
 
+/** The attempts that a request for one more round may name and still stand: the
+ * newest, and each one after which every round was released before its agent
+ * started. Such releases after the request end it at the bounds that hold for
+ * other rounds. What came before the request does not count against it. */
+function attemptsAskedAfter(
+  rounds: readonly EarlierRound[],
+): readonly number[] {
+  const attempts = [newestAttemptOf(rounds)];
+  let unstarted = 0;
+  let refused = 0;
+  for (const [index, round] of [...rounds.entries()].reverse()) {
+    if (!round.releasedBeforeStart) break;
+    if (round.ineligible) refused += 1;
+    else if (!round.unfunded) unstarted += 1;
+    if (unstarted >= FREE_UNSTARTED_ROUNDS || refused >= MAX_SOURCE_REFUSALS)
+      break;
+    attempts.push(rounds[index - 1]?.attempt ?? 0);
+  }
+  return attempts;
+}
+
 interface EarlierRound {
   readonly attempt: number;
   readonly grantedAtMs: number;
@@ -415,7 +436,9 @@ function decideWithRequest(
     ref,
     workId,
     headSha,
-    oneMoreRound,
+    attemptsAskedAfter(rounds).map((attempt) =>
+      oneMoreRoundId(workId, headSha, attempt),
+    ),
     nowMs,
   );
   const readByMs =

@@ -25,7 +25,10 @@ import {
   type LoopStall,
   observeLoopPass,
 } from "../../../packages/hub/src/adapters/loop-stalls.ts";
-import { entryDigest } from "../../../packages/hub/src/recovery-log/integrity.ts";
+import {
+  digestBytes,
+  entryDigest,
+} from "../../../packages/hub/src/recovery-log/integrity.ts";
 import {
   EMPTY_RECOVERY_CHECKPOINT,
   type RecoveryCheckpoint,
@@ -634,6 +637,87 @@ test("a reader delays the cleaning after a purge also when a crash left space to
   expect(await log.recordRun(initialFence, null)).toMatchObject({ ok: true });
   expect(holdsSecret()).toEqual([]);
 });
+
+/** The main file and its note, which only a fold changes. */
+const settled = () =>
+  [path, `${path}-note`].map(
+    (file) => statSync(file, { bigint: true }).ctimeNs,
+  );
+const walSize = () => statSync(`${path}-wal`).size;
+
+test("the end of a run leaves a full log to the first write of the next one", async () => {
+  create();
+  let before: bigint[] = [];
+  {
+    using log = openSqliteRecoveryLog(path);
+    expect(await log.recordRun(initialFence, null)).toMatchObject({ ok: true });
+    using reader = new Database(path, { readonly: true });
+    reader.run("BEGIN");
+    reader.query("SELECT * FROM recovery_entry").all();
+    // A fold is due from here on, and the reader keeps it from emptying the log.
+    const payload = new Uint8Array(5 * 1024 * 1024).fill(7);
+    const large = entry("large", EMPTY_RECOVERY_CHECKPOINT);
+    const appended = await log.append({
+      ...large,
+      payload,
+      payloadDigest: digestBytes(payload),
+    });
+    expect(appended).toMatchObject({ ok: true });
+    reader.run("COMMIT");
+    before = settled();
+    expect(await log.recordRun(initialFence, 3)).toMatchObject({ ok: true });
+  }
+  expect(settled()).toEqual(before);
+  expect(walSize()).toBeGreaterThan(5 * 1024 * 1024);
+  using next = openSqliteRecoveryLog(path);
+  expect(await next.recordRun(initialFence, null)).toMatchObject({ ok: true });
+  expect(settled()).not.toEqual(before);
+  expect(walSize()).toBeLessThan(100_000);
+  expect((await readHead(next)).seq).toBe(1);
+});
+
+test("a run that ends during a fold ends after it, and folds no more", async () => {
+  create();
+  using log = openSqliteRecoveryLog(path);
+  // The first write of a run folds before it answers.
+  const appended = log.append(entry("one", EMPTY_RECOVERY_CHECKPOINT));
+  const ended = log.recordRun(initialFence, 1);
+  expect(await appended).toMatchObject({ ok: true });
+  const before = settled();
+  expect(await ended).toMatchObject({ ok: true });
+  log[Symbol.dispose]();
+  expect(settled()).toEqual(before);
+  using coordinator = openSqliteRecoveryCoordinator(path);
+  expect(await coordinator.readRun("hub")).toMatchObject({
+    value: { stoppedCommits: 1 },
+  });
+});
+
+test.each(["the end of the run", "the close"])(
+  "%s still cleans a log that a reader kept from forgetting purged evidence",
+  async (when) => {
+    create();
+    using log = openSqliteRecoveryLog(path);
+    const bytes = new TextEncoder().encode(secret.repeat(500));
+    const appended = await log.append({
+      ...entry("one", EMPTY_RECOVERY_CHECKPOINT),
+      evidence: evidenceOf("object", bytes),
+    });
+    expect(appended).toMatchObject({ ok: true });
+    using reader = new Database(path, { readonly: true });
+    reader.run("BEGIN");
+    reader.query("SELECT * FROM recovery_entry").all();
+    const purged = { objectId: "object", throughRevision: 1 };
+    expect(await log.purgeEvidence(initialFence, purged)).toMatchObject({
+      ok: true,
+    });
+    expect(holdsSecret()).not.toEqual([]);
+    reader.run("COMMIT");
+    if (when === "the close") log[Symbol.dispose]();
+    else await log.recordRun(initialFence, 1);
+    expect(holdsSecret()).toEqual([]);
+  },
+);
 
 test("a tail that outgrows its limit is refused, and the same log is still verified", async () => {
   create();
