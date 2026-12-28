@@ -128,6 +128,19 @@ export function sourceHealth({
           storage.everScanned(partition, scope),
         ),
     );
+    const activeTrackers = new Set(
+      sources.flatMap(({ subject }) =>
+        subject.kind === "tracker" ? [subject.trackerInstanceId] : [],
+      ),
+    );
+    // Nothing reads a removed Jira site or project any more, so its gaps would
+    // stay for ever. A Linear team can be read without a repository of its own.
+    const isStillRead = (entry: GappedSource): boolean =>
+      entry.source === "forge" ||
+      sourceKindOf(entry.trackerInstanceId) !== "jira" ||
+      (activeTrackers.has(entry.trackerInstanceId) &&
+        (entry.namespace === null ||
+          namespaceMapping(config, entry.namespace, "jira") !== undefined));
     const names = never
       .map(
         ({ subject }): GappedSource =>
@@ -145,7 +158,7 @@ export function sourceHealth({
                 namespace: subject.trackerNamespace,
               },
       )
-      .concat(storage.gappedSources(GITHUB_FORGE))
+      .concat(storage.gappedSources(GITHUB_FORGE).filter(isStillRead))
       .flatMap((entry) => {
         const { repositoryId, namespace } = entry;
         const tracker =
