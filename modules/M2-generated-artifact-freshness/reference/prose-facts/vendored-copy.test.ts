@@ -1,71 +1,410 @@
 import { afterAll, expect, test } from "bun:test";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+  expectSpawnKilled,
+} from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 import { withoutLeakyGitEnv } from "../../../../plugin/shared/guarded-git-spawn.ts";
 
-const repoRoot = resolve(import.meta.dir, "../../../..");
+const repoRoot = fs.realpathSync.native(
+  resolve(import.meta.dir, "../../../.."),
+);
 const proseRel =
   "modules/M2-generated-artifact-freshness/reference/prose-facts";
-const tempRoot = fs.mkdtempSync(join(tmpdir(), "jig-prose-facts-copy-"));
+const tempRoot = fs.realpathSync.native(
+  fs.mkdtempSync(join(tmpdir(), "jig-prose-facts-copy-")),
+);
+const emptyHome = join(tempRoot, "empty-home");
+fs.mkdirSync(emptyHome);
 afterAll(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
-/** Extract the repository-relative file list from the README's `## Vendoring` section. */
-function readVendoredList(readme: string): string[] {
-  const match = readme.match(
-    /(?:^|\r?\n)## Vendoring\r?\n([\s\S]*?)(?=\r?\n## |$)/,
-  );
-  if (!match?.[1]) throw new Error("README.md is missing `## Vendoring`");
-  return [...match[1].matchAll(/^- `([^`]+)`/gm)].map((m) => m[1] ?? "");
+const TEST_TIMEOUT_MS = 45_000;
+const RUN_BUDGET_MS = 35_000;
+const SUBPROCESS_TIMEOUT_MS = 10_000;
+
+const LIST_ITEM_LINE = /^[ \t]*(?:[-*+]|\d+[.)])(?:[ \t]+|$)/;
+const VENDORED_BULLET = /^- `([^`]+)`(?=$|[ \t])/;
+const STRIPPED_RUNTIME_ENV =
+  /^(?:NODE_PATH|NODE_OPTIONS|BUN_.*|HOME|USERPROFILE|XDG_CONFIG_HOME|XDG_CACHE_HOME)$/i;
+
+/** Extract a level-2 Markdown section body by exact heading text. */
+function readSection(readme: string, heading: string): string {
+  const lines = readme.split(/\r?\n/);
+  const matches: number[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i]?.trimEnd() === `## ${heading}`) matches.push(i);
+  }
+  if (matches.length === 0)
+    throw new Error(`README.md is missing \`## ${heading}\``);
+  if (matches.length > 1)
+    throw new Error(`README.md has duplicate \`## ${heading}\` headings`);
+  const start = (matches[0] ?? 0) + 1;
+  let end = lines.length;
+  for (let i = start; i < lines.length; i++) {
+    if (/^##[ \t]/.test(lines[i] ?? "")) {
+      end = i;
+      break;
+    }
+  }
+  return lines.slice(start, end).join("\n");
 }
 
-test("a copy made strictly from the README's Vendoring list runs all four scripts", () => {
-  const readme = fs.readFileSync(join(import.meta.dir, "README.md"), "utf8");
-  const listed = readVendoredList(readme);
-  expect(listed.length).toBeGreaterThan(0);
-  expect(new Set(listed).size).toBe(listed.length);
-
-  const copyRoot = join(tempRoot, "copy");
-  fs.mkdirSync(copyRoot);
-  for (const rel of listed) {
-    expect(isAbsolute(rel), rel).toBe(false);
-    const src = resolve(repoRoot, rel);
-    const back = relative(repoRoot, src);
-    expect(back.startsWith("..") || isAbsolute(back), rel).toBe(false);
-    expect(fs.lstatSync(src).isFile(), `${rel} must name a file`).toBe(true);
-    const dst = join(copyRoot, rel);
-    fs.mkdirSync(dirname(dst), { recursive: true });
-    fs.copyFileSync(src, dst);
+/**
+ * Extract the repository-relative file list from the README's `## Vendoring`
+ * section, rejecting any Markdown list item that does not use `- \`path\``.
+ */
+function readVendoredList(readme: string): string[] {
+  const body = readSection(readme, "Vendoring");
+  const entries: string[] = [];
+  for (const line of body.split("\n")) {
+    if (!LIST_ITEM_LINE.test(line)) continue;
+    const match = line.match(VENDORED_BULLET);
+    if (!match?.[1])
+      throw new Error(
+        `Unsupported list entry in \`## Vendoring\`: ${JSON.stringify(line)}`,
+      );
+    entries.push(match[1]);
   }
-  expect(fs.existsSync(join(copyRoot, "node_modules"))).toBe(false);
-  expect(fs.existsSync(join(copyRoot, "package.json"))).toBe(false);
+  return entries;
+}
 
-  const workDir = join(tempRoot, "fixture");
-  fs.cpSync(join(import.meta.dir, "fixture"), workDir, { recursive: true });
-  const env = withoutLeakyGitEnv(process.env);
+/**
+ * Validate that every listed path is a unique canonical POSIX repository-relative
+ * file path (no leading `./`, `..`, backslashes, drive prefixes, or case collisions).
+ */
+function canonicalVendoredPaths(
+  entries: readonly string[],
+  root: string,
+): string[] {
+  const seen = new Set<string>();
+  const canonical: string[] = [];
+  for (const rel of entries) {
+    if (
+      rel === "" ||
+      rel.trim() !== rel ||
+      rel.includes("\\") ||
+      /^[A-Za-z]:/.test(rel) ||
+      isAbsolute(rel) ||
+      posix.isAbsolute(rel)
+    ) {
+      throw new Error(`Non-canonical vendored path: ${JSON.stringify(rel)}`);
+    }
+    const normalized = posix.normalize(rel);
+    if (
+      normalized !== rel ||
+      normalized === "." ||
+      normalized === ".." ||
+      normalized.startsWith("../") ||
+      normalized.startsWith("/")
+    ) {
+      throw new Error(`Non-canonical vendored path: ${JSON.stringify(rel)}`);
+    }
+    const src = resolve(root, rel);
+    const back = relative(root, src).split(sep).join("/");
+    if (back !== rel) {
+      throw new Error(
+        `Vendored path ${JSON.stringify(rel)} resolved to ${JSON.stringify(back)}`,
+      );
+    }
+    const key = rel.toLowerCase();
+    if (seen.has(key)) {
+      throw new Error(`Duplicate vendored path: ${JSON.stringify(rel)}`);
+    }
+    seen.add(key);
+    canonical.push(rel);
+  }
+  return canonical;
+}
 
-  const run = (script: string, args: string[]) => {
-    const scriptPath = join(copyRoot, proseRel, script);
+/** Extract `bun <script>.ts` paths invoked in the CI wiring section. */
+function readCiSnippetScripts(readme: string): string[] {
+  const body = readSection(readme, "CI wiring and the promotion path");
+  return [...body.matchAll(/\bbun[ \t]+([^\s"'`]+\.ts)\b/g)].map(
+    (m) => m[1] ?? "",
+  );
+}
+
+/** Build a subprocess env stripped of Git routing, module-resolution, and Bun overrides. */
+function isolatedEnv(
+  baseEnv: NodeJS.ProcessEnv,
+  homeDir: string,
+): NodeJS.ProcessEnv {
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [key, value] of Object.entries(withoutLeakyGitEnv(baseEnv))) {
+    if (value !== undefined && !STRIPPED_RUNTIME_ENV.test(key))
+      clean[key] = value;
+  }
+  clean.HOME = homeDir;
+  clean.USERPROFILE = homeDir;
+  clean.XDG_CONFIG_HOME = homeDir;
+  clean.XDG_CACHE_HOME = homeDir;
+  return clean;
+}
+
+/** Ensure `dir` is outside `checkoutRoot` and has no dependency-bearing ancestors. */
+function assertNoDependencyAncestors(dir: string, checkoutRoot: string): void {
+  const realDir = fs.realpathSync.native(dir);
+  const realCheckout = fs.realpathSync.native(checkoutRoot);
+  expect(
+    realDir === realCheckout || realDir.startsWith(realCheckout + sep),
+    `${realDir} must live outside ${realCheckout}`,
+  ).toBe(false);
+  let cur = realDir;
+  for (;;) {
+    for (const marker of ["node_modules", "package.json", "bunfig.toml"]) {
+      expect(
+        fs.existsSync(join(cur, marker)),
+        `unexpected ${marker} in ancestor ${cur}`,
+      ).toBe(false);
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+}
+
+test("readVendoredList rejects unsupported list syntax", () => {
+  expect(
+    readVendoredList(
+      "## Vendoring\n\n- `lib/cli.ts`\n- `lib/files.ts` (note)\n",
+    ),
+  ).toEqual(["lib/cli.ts", "lib/files.ts"]);
+
+  for (const bad of [
+    "## Vendoring\n\n* `lib/missing.ts`\n",
+    "## Vendoring\n\n+ `lib/missing.ts`\n",
+    "## Vendoring\n\n  - `lib/missing.ts`\n",
+    "## Vendoring\n\n1. `lib/missing.ts`\n",
+    "## Vendoring\n\n- lib/missing.ts\n",
+    "## Vendoring\n\n- [`lib/missing.ts`](lib/missing.ts)\n",
+    "## Other\n\n- `lib/cli.ts`\n",
+    "## Vendoring\n\n- `lib/cli.ts`\n\n## Vendoring\n\n- `lib/files.ts`\n",
+  ]) {
+    expect(() => readVendoredList(bad), bad).toThrow();
+  }
+});
+
+test("canonicalVendoredPaths rejects non-canonical and duplicate spellings", () => {
+  expect(canonicalVendoredPaths(["lib/cli.ts", "LICENSE"], repoRoot)).toEqual([
+    "lib/cli.ts",
+    "LICENSE",
+  ]);
+
+  for (const bad of [
+    ["./lib/cli.ts"],
+    ["lib//cli.ts"],
+    ["lib/./cli.ts"],
+    ["lib/vendor/../cli.ts"],
+    ["lib\\cli.ts"],
+    ["/lib/cli.ts"],
+    ["C:/lib/cli.ts"],
+    ["lib/cli.ts/"],
+    ["lib/cli.ts", "lib/cli.ts"],
+    ["lib/cli.ts", "./lib/cli.ts"],
+    ["lib/cli.ts", "LIB/cli.ts"],
+  ]) {
     expect(
-      fs.existsSync(scriptPath),
-      `${script} missing from README list`,
-    ).toBe(true);
-    const result = Bun.spawnSync([process.execPath, scriptPath, ...args], {
-      cwd: workDir,
+      () => canonicalVendoredPaths(bad, repoRoot),
+      bad.join(", "),
+    ).toThrow();
+  }
+});
+
+test("isolated runner refuses bare package imports even with NODE_PATH set", () => {
+  const probeDir = join(tempRoot, "bare-import-probe");
+  fs.mkdirSync(probeDir);
+  assertNoDependencyAncestors(probeDir, repoRoot);
+  const probeScript = join(probeDir, "probe.ts");
+  fs.writeFileSync(
+    probeScript,
+    'import yaml from "js-yaml";\nconsole.log(typeof yaml.load);\n',
+  );
+  const env = isolatedEnv(
+    {
+      ...process.env,
+      NODE_PATH: join(repoRoot, "node_modules"),
+      BUN_INSTALL_CACHE_DIR: join(repoRoot, "node_modules"),
+    },
+    emptyHome,
+  );
+  const result = Bun.spawnSync(
+    [process.execPath, "--no-install", "--no-env-file", probeScript],
+    {
+      cwd: probeDir,
       env,
       stdout: "pipe",
       stderr: "pipe",
-    });
-    expectSpawnExit(result, 0, script);
-  };
+      timeout: SUBPROCESS_TIMEOUT_MS,
+      killSignal: "SIGKILL",
+    },
+  );
+  expectSpawnExitNot(result, 0, "bare package import probe");
+  expect(result.stderr.toString()).toContain("js-yaml");
+});
 
-  run("check-registered-facts.ts", ["facts.yaml", "instructions.md"]);
-  run("lint-derivable-counts.ts", [
-    "--registry",
-    "facts.yaml",
-    "registered.md",
-  ]);
-  run("check-stated-counts.ts", ["instructions.md", "guides", "guides"]);
-  run("check-referenced-paths.ts", ["instructions.md"]);
-}, 30_000);
+test("isolated runner kills a hanging subprocess within its timeout", () => {
+  const started = performance.now();
+  const result = Bun.spawnSync(
+    [
+      process.execPath,
+      "--no-install",
+      "--no-env-file",
+      "-e",
+      "Bun.sleepSync(30_000)",
+    ],
+    {
+      cwd: tempRoot,
+      env: isolatedEnv(process.env, emptyHome),
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 300,
+      killSignal: "SIGKILL",
+    },
+  );
+  expectSpawnKilled(result, "hanging subprocess");
+  expect(performance.now() - started).toBeLessThan(10_000);
+});
+
+test(
+  "a copy made strictly from the README's Vendoring list runs all four scripts on clean and failing inputs",
+  () => {
+    const readme = fs.readFileSync(join(import.meta.dir, "README.md"), "utf8");
+    const listed = canonicalVendoredPaths(readVendoredList(readme), repoRoot);
+    expect(listed.length).toBeGreaterThan(0);
+
+    const copyRoot = join(tempRoot, "copy");
+    fs.mkdirSync(copyRoot);
+    assertNoDependencyAncestors(copyRoot, repoRoot);
+
+    for (const rel of listed) {
+      const src = resolve(repoRoot, rel);
+      expect(fs.lstatSync(src).isFile(), `${rel} must name a file`).toBe(true);
+      const dst = join(copyRoot, rel);
+      fs.mkdirSync(dirname(dst), { recursive: true });
+      fs.copyFileSync(src, dst);
+    }
+
+    // Required license and attribution artifacts for Jig and bundled code.
+    for (const required of [
+      "LICENSE",
+      "NOTICE",
+      "lib/vendor/js-yaml.mjs",
+      "lib/vendor/js-yaml.LICENSE",
+    ]) {
+      expect(
+        fs.existsSync(join(copyRoot, required)),
+        `${required} must be listed in \`## Vendoring\` and copied`,
+      ).toBe(true);
+    }
+
+    // CI wiring examples in README.md must point at files listed and present in the copy.
+    const listedSet = new Set(listed);
+    const ciScripts = readCiSnippetScripts(readme);
+    expect(ciScripts.length).toBeGreaterThanOrEqual(2);
+    for (const scriptRel of ciScripts) {
+      expect(
+        listedSet.has(scriptRel),
+        `CI example script ${scriptRel} must be listed in \`## Vendoring\``,
+      ).toBe(true);
+      expect(
+        fs.existsSync(join(copyRoot, scriptRel)),
+        `CI example script ${scriptRel} missing from vendored copy`,
+      ).toBe(true);
+    }
+
+    const workDir = join(tempRoot, "fixture");
+    fs.cpSync(join(import.meta.dir, "fixture"), workDir, { recursive: true });
+    assertNoDependencyAncestors(workDir, repoRoot);
+    fs.writeFileSync(
+      join(workDir, "broken-path.md"),
+      "See [missing](guides/does-not-exist.md).\n",
+    );
+
+    const env = isolatedEnv(process.env, emptyHome);
+    const deadline = performance.now() + RUN_BUDGET_MS;
+
+    const run = (script: string, args: string[], expectedExit: number) => {
+      const scriptPath = join(copyRoot, proseRel, script);
+      expect(
+        fs.existsSync(scriptPath),
+        `${script} missing from README list`,
+      ).toBe(true);
+      const remaining = Math.ceil(deadline - performance.now());
+      if (remaining <= 0) {
+        throw new Error(
+          `vendored-copy test exceeded ${RUN_BUDGET_MS}ms budget before running ${script}`,
+        );
+      }
+      const result = Bun.spawnSync(
+        [
+          process.execPath,
+          "--no-install",
+          "--no-env-file",
+          scriptPath,
+          ...args,
+        ],
+        {
+          cwd: workDir,
+          env,
+          stdout: "pipe",
+          stderr: "pipe",
+          timeout: Math.min(SUBPROCESS_TIMEOUT_MS, remaining),
+          killSignal: "SIGKILL",
+        },
+      );
+      expectSpawnExit(
+        result,
+        expectedExit,
+        `${script} (expected ${expectedExit})`,
+      );
+      return {
+        stdout: result.stdout.toString(),
+        stderr: result.stderr.toString(),
+      };
+    };
+
+    // Clean runs (exit 0).
+    run("check-registered-facts.ts", ["facts.yaml", "instructions.md"], 0);
+    run(
+      "lint-derivable-counts.ts",
+      ["--registry", "facts.yaml", "registered.md"],
+      0,
+    );
+    run("check-stated-counts.ts", ["instructions.md", "guides", "guides"], 0);
+    run("check-referenced-paths.ts", ["instructions.md"], 0);
+
+    // Known-bad runs (exit 1) so early-exit-0 or lazy finding-path imports fail.
+    const regFail = run(
+      "check-registered-facts.ts",
+      ["facts.yaml", "stated-drift.md"],
+      1,
+    );
+    expect(regFail.stderr).toContain("7 guides total");
+
+    const lintFail = run("lint-derivable-counts.ts", ["tallies.md"], 1);
+    expect(lintFail.stderr).toContain("[derivable-count]");
+    expect(lintFail.stderr).toContain("6 passes");
+
+    const statedFail = run(
+      "check-stated-counts.ts",
+      ["stated-drift.md", "guides", "guides"],
+      1,
+    );
+    expect(statedFail.stderr).toContain("7 guides total");
+
+    const pathFail = run("check-referenced-paths.ts", ["broken-path.md"], 1);
+    expect(pathFail.stderr).toContain("guides/does-not-exist.md");
+  },
+  TEST_TIMEOUT_MS,
+);
