@@ -119,7 +119,7 @@ export interface GithubReader extends SourceReader {
     number: number,
     mergeSha: string,
     signal: AbortSignal,
-  ): Promise<FollowupThreads | undefined>;
+  ): Promise<ReadOutcome<FollowupThreads | undefined>>;
   readPulls(
     repositoryId: string,
     targets: readonly SourceTarget[],
