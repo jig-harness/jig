@@ -51,7 +51,7 @@ export interface ServerWaitOptions {
    * session is there. */
   readonly decider: (known?: string) => Promise<string | undefined>;
   readonly onWait: (
-    why: "away" | "held",
+    why: "away" | "held" | "ended",
     code: Code | undefined,
     problem: string,
   ) => void;
@@ -172,7 +172,8 @@ export function serverWait({
       // start itself had just closed, or a Hub that started later. That Hub
       // leaves its own run, which ends this start after the wait.
       if (found !== "away" && session === undefined && !hasFenced) return false;
-      const why = found === "away" ? "away" : "held";
+      const lock = session === undefined ? "ended" : "held";
+      const why = found === "away" ? found : lock;
       if (told !== why) onWait(why, ended.code, ended.problem);
       told = why;
       for (;;) {
@@ -180,8 +181,8 @@ export function serverWait({
         const waitMs = WAITS_MS[Math.min(tries, WAITS_MS.length - 1)] ?? 0;
         tries += 1;
         await clock.sleep(Math.max(0, Math.min(leftMs, waitMs)));
-        if (leftMs <= waitMs) return false;
         requireNoOther();
+        if (leftMs <= waitMs) return false;
         if (session === undefined || !(await remains(session))) return true;
       }
     },

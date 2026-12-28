@@ -138,7 +138,7 @@ test("a start that has its fence tries again after its own earlier session let g
   wait.meet(locked);
   expect(await wait.again(noLog)).toBe(true);
   expect(sleeps).toEqual([1_000]);
-  expect(said).toEqual([["held", "recovery-unavailable", "55P03"]]);
+  expect(said).toEqual([["ended", "recovery-unavailable", "55P03"]]);
 });
 
 const OTHER = "another Hub used this store";
@@ -158,6 +158,23 @@ test("a Hub that started after this start got its fence keeps the store", async 
   wait.meet(locked);
   await expect(wait.again(noLog)).rejects.toThrow(OTHER);
   expect(sleeps).toEqual([1_000]);
+});
+
+test("a Hub that started during the last wait keeps the store", async () => {
+  let run = "3 7";
+  let leftMs: number = LEAST_RUN_MS;
+  const { wait, sleeps } = waiting({
+    lastRun: () => run,
+    onSleep: () => {
+      leftMs -= sleeps.at(-1) ?? 0;
+      if (leftMs === 0) run = "5 0";
+    },
+  });
+  const ends = async () => {
+    while (await wait.again(noDatabase(lost)));
+  };
+  await expect(ends()).rejects.toThrow(OTHER);
+  expect(leftMs).toBe(0);
 });
 
 test("a start whose own sessions always let go late ends after 20 minutes", async () => {

@@ -135,8 +135,8 @@ test("a log that was closed no longer tells the start what its clean-up meets", 
   }
 }, 20_000);
 
-// Root may enter every directory.
-test.skipIf(process.geteuid?.() === 0)(
+// Root may enter every directory, and Windows has no such mode.
+test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
   "a log or a copy that cannot be looked at is named",
   () => {
     const root = mkdtempSync(join(tmpdir(), "jig-look-"));
