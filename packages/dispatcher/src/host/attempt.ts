@@ -255,7 +255,8 @@ export function hostAttempts(
       config.repositories[offer.repo] ?? "",
       root,
       config.registries[offer.repo] ?? [],
-      preparing,
+      // A pull request that waits for its repair goes before new work.
+      (signal) => preparing(signal, roundOf(offer) !== undefined),
     );
   const sweepCleanup = attemptCleanup(
     ports,

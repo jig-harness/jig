@@ -122,7 +122,7 @@ export function openTracker(forge: Forge, repo: string) {
 
   forge.tracker = async (request, path) => {
     const [, kind, number, part] = path.split("/");
-    if (kind === "pulls" && number) return await shownPull(Number(number));
+    if (kind === "pulls" && number) return shownPull(Number(number));
     if (kind !== "issues") return undefined;
     const issue = issues.find((one) => one.number === Number(number));
     if (number && !issue) return Response.json({}, { status: 404 });

@@ -16,7 +16,8 @@ export interface PackageTestBatch extends ShardPhase {
 type PackageHalves = [PackageTestBatch[], PackageTestBatch[]];
 
 // Medians from hosted package runs, summed by case: #4289, and for
-// repair-rounds and after-merge the runs of 2026-12-23 and 2026-12-24.
+// repair-rounds and after-merge the runs of 2026-12-23 and 2026-12-24. The
+// kept follow-up has the times of its two green runs of 2026-12-27.
 // A new case in a split file belongs to the complement of the named cases.
 const splitFiles: Readonly<
   Record<
@@ -35,7 +36,7 @@ const splitFiles: Readonly<
       "a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (PostgreSQL)",
       "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
     ],
-    seconds: [120, 120],
+    seconds: [174, 157],
   },
   "tools/packages/repair-base.test.ts": {
     names: [
@@ -134,42 +135,45 @@ function splitBatch(
   };
 }
 
-// Whole-file medians from eleven hosted runs of 2026-12-23 and 2026-12-24.
-// Unknown files start at 30 seconds. The storage tests' parts have the times of
-// one run, of 2026-12-25. Program's larger changes use the main runs of
-// 2026-12-26, with the startup wait measured on #5405 (124 seconds).
+// Whole-file medians from the ten green `main` runs of 2026-12-27.
+// Unknown files start at 30 seconds.
 const fileSeconds: Readonly<Record<string, number>> = {
-  "tools/packages/first-run-owners.test.ts": 27,
-  "tools/packages/host-outage.test.ts": 150,
-  "tools/packages/hub-program.test.ts": 57,
-  "tools/packages/hub-first-start.test.ts": 46,
-  "tools/packages/hub-pause-program.test.ts": 117,
-  "tools/packages/hub-start-wait.test.ts": 124,
-  "tools/packages/hub-stop-flushes.test.ts": 79,
-  "tools/packages/hub-viewer-rows.test.ts": 3,
-  "tools/packages/hub-sources-program.test.ts": 110,
-  "tools/packages/hub-connector-program.test.ts": 27,
-  "tools/packages/hub-dispatch-program.test.ts": 10,
-  "tools/packages/hub-shipped-routes.test.ts": 3,
-  "tools/packages/hub-restore-bindings.test.ts": 3,
-  "tools/packages/hub-takeover-program.test.ts": 160,
-  "tools/packages/hub-merge-readiness.test.ts": 13,
-  "tools/packages/hub-retry.test.ts": 22,
-  "tools/packages/hub-postgres-store.test.ts": 69,
-  "tools/packages/hub-postgres-schema.test.ts": 26,
-  "tools/packages/hub-postgres-storage-1.test.ts": 75,
-  "tools/packages/hub-postgres-storage-2.test.ts": 49,
-  "tools/packages/hub-postgres-storage-3.test.ts": 62,
-  "tools/packages/hub-postgres-storage-4.test.ts": 61,
-  "tools/packages/hub-postgres-storage-5.test.ts": 36,
+  "tools/packages/first-run-owners.test.ts": 34,
+  "tools/packages/host-outage.test.ts": 165,
+  "tools/packages/hub-program.test.ts": 28,
+  "tools/packages/hub-first-start.test.ts": 26,
+  "tools/packages/hub-pause-program.test.ts": 58,
+  "tools/packages/hub-start-wait.test.ts": 81,
+  "tools/packages/hub-stop-flushes.test.ts": 60,
+  "tools/packages/hub-viewer-rows.test.ts": 2,
+  "tools/packages/hub-sources-program.test.ts": 107,
+  "tools/packages/hub-connector-program.test.ts": 28,
+  "tools/packages/hub-dispatch-program.test.ts": 7,
+  "tools/packages/hub-shipped-routes.test.ts": 2,
+  "tools/packages/hub-restore-bindings.test.ts": 4,
+  "tools/packages/hub-takeover-program.test.ts": 170,
+  "tools/packages/hub-merge-readiness.test.ts": 12,
+  "tools/packages/hub-retry.test.ts": 14,
+  "tools/packages/dispatcher-host-refusal.test.ts": 47,
+  "tools/packages/hub-postgres-store.test.ts": 126,
+  "tools/packages/hub-postgres-schema.test.ts": 16,
+  "tools/packages/hub-head-changes.test.ts": 2,
+  "tools/packages/hub-postgres-storage-1.test.ts": 102,
+  "tools/packages/hub-postgres-storage-2.test.ts": 57,
+  "tools/packages/hub-postgres-storage-3.test.ts": 100,
+  "tools/packages/hub-postgres-storage-4.test.ts": 71,
+  "tools/packages/hub-postgres-storage-5.test.ts": 102,
   "tools/packages/hub-postgres-storage-parts.test.ts": 1,
   "tools/packages/hub-postgres-recovery.test.ts": 54,
-  "tools/packages/hub-postgres-dialect.test.ts": 5,
-  "tools/packages/hub-postgres-redo.test.ts": 5,
+  "tools/packages/hub-postgres-program.test.ts": 20,
+  "tools/packages/hub-postgres-transfer.test.ts": 13,
+  "tools/packages/hub-postgres-unsigned-reply.test.ts": 9,
+  "tools/packages/hub-postgres-dialect.test.ts": 2,
+  "tools/packages/hub-postgres-redo.test.ts": 4,
   "tools/packages/postgres-own-databases.test.ts": 1,
-  "tools/packages/agent-question.test.ts": 26,
-  "tools/packages/recovery-log/hub-start.test.ts": 80,
-  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 6,
+  "tools/packages/agent-question.test.ts": 22,
+  "tools/packages/recovery-log/hub-start.test.ts": 48,
+  "tools/packages/recovery-log/postgres-checkpoint.test.ts": 5,
 };
 
 export function planPackageHalves(

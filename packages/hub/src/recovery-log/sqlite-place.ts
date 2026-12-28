@@ -54,6 +54,36 @@ export class UnusableCopy extends RecoveryLogFault {
   }
 }
 
+/** The synchronous copy looks whole by itself, but lost something or was put
+ * back. The log beside it is whole and holds all that the copy tells of. */
+export class PoorerCopy extends RecoveryLogFault {
+  constructor(copyPath: string, cause: unknown) {
+    super("log-replaced", copyPath, cause);
+    this.name = "PoorerCopy";
+  }
+}
+
+/** One of the two files is whole, but the other one tells of something that it
+ * lacks. Nothing in the files shows whether the Hub ever acknowledged that, so
+ * only a person can decide to go on with the whole one. */
+export class LossyWay extends RecoveryLogFault {
+  readonly source: "log" | "copy";
+  constructor(fault: RecoveryLogFault, source: "log" | "copy") {
+    super(fault.code, fault.path, fault);
+    this.name = "LossyWay";
+    this.source = source;
+  }
+}
+
+/** Neither the log nor its copy is a whole file that a command could make the
+ * other one from. */
+export class NoWholeLog extends RecoveryLogFault {
+  constructor(fault: RecoveryLogFault) {
+    super(fault.code, fault.path, fault);
+    this.name = "NoWholeLog";
+  }
+}
+
 /** The fault behind an error of SQLite or of the file system. */
 export function faultOf(error: unknown, path: string): RecoveryLogFault {
   if (error instanceof RecoveryLogFault) return error;
@@ -62,7 +92,9 @@ export function faultOf(error: unknown, path: string): RecoveryLogFault {
     const primary = error.errno & 0xff;
     if (primary === 5 || primary === 6)
       return new RecoveryLogFault("log-busy", path, error);
-    if (primary === 11 || primary === 26)
+    // 1 is a statement that does not fit the tables. The Hub's own statements
+    // never change, so the tables are not those of a log.
+    if (primary === 1 || primary === 11 || primary === 26)
       return new RecoveryLogFault("log-invalid", path, error);
     if (primary === 13) return new RecoveryLogFault("log-full", path, error);
   }

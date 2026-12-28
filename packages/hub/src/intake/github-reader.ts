@@ -1,5 +1,6 @@
 // Scope: the trusted GitHub reader (OP-SRC-03): pull requests, issues and the
 // checks of a commit, each bound to the repository's stable ID.
+import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import {
   type ChangedFiles,
   changedFiles,
@@ -152,10 +153,12 @@ async function seek(
 ): Promise<ReadOutcome<Located>> {
   const variables = { ...address(repository), ...request.variables };
   const answer = await pages.page({ ...request, variables });
-  return answer.ok
-    ? (pullQueryFailure(answer.value, sought.field) ??
+  return measureLoopWork(() =>
+    answer.ok
+      ? (pullQueryFailure(answer.value, sought.field) ??
         locate(answer.value, repository, sought))
-    : answer;
+      : answer,
+  );
 }
 
 function factContext(
@@ -178,7 +181,7 @@ async function withFileModes(
   globs: readonly string[],
   headTarget: Json | undefined,
 ) {
-  const candidates = exceptionCandidates(files, globs);
+  const candidates = measureLoopWork(() => exceptionCandidates(files, globs));
   if (!candidates.length) return inventory;
   const headTree = commitSha(object(headTarget?.tree)?.oid);
   if (!baseTree || !headTree || headTarget?.oid !== inventory.headSha)
@@ -197,12 +200,14 @@ async function withFileModes(
       },
     });
     if (!reply.ok) return { kind: "error" as const };
-    if (isTruncatedTree(reply.value.data, head))
-      return { kind: "truncated" as const };
-    const modes = comparisonTree(reply.value.data, head);
-    return modes
-      ? { kind: "tree" as const, modes }
-      : { kind: "error" as const };
+    return measureLoopWork(() => {
+      if (isTruncatedTree(reply.value.data, head))
+        return { kind: "truncated" as const };
+      const modes = comparisonTree(reply.value.data, head);
+      return modes
+        ? { kind: "tree" as const, modes }
+        : { kind: "error" as const };
+    });
   }
   const before = await treeAt(baseTree);
   if (before.kind === "error") return null;
@@ -210,10 +215,10 @@ async function withFileModes(
   const after = await treeAt(headTree);
   if (after.kind === "error") return null;
   if (after.kind === "truncated") return hasGlobExclusions ? null : inventory;
-  return {
+  return measureLoopWork(() => ({
     ...inventory,
     regularPaths: regularPaths(candidates, before.modes, after.modes),
-  };
+  }));
 }
 
 /** Whether a later look at an open pull still shows the comparison read. */
@@ -302,7 +307,9 @@ async function withChangedFiles(
     variables: { ...address(session.repository), base: baseSha, head: headSha },
   });
   const compare = files.ok ? files.value.data : undefined;
-  const changed = changedFiles(compare, { headSha, baseSha });
+  const changed = measureLoopWork(() =>
+    changedFiles(compare, { headSha, baseSha }),
+  );
   const pinned =
     changed &&
     (await withFileModes(
@@ -321,7 +328,7 @@ async function withChangedFiles(
       },
       { field: "pullRequest", id: "number", value: number },
     );
-    if (!stillCompares(current, found))
+    if (!measureLoopWork(() => stillCompares(current, found)))
       return pullReadFailure("source-moved", true);
     rememberComparison(session.comparisons, cacheKey, pinned);
   }
@@ -350,8 +357,8 @@ async function finishPullFacts(
   found: Found,
   read: PullRead<Found>,
 ) {
-  await session.markOf(found.item);
-  let answer = read.finish(session, found);
+  await measureLoopWork(() => session.markOf(found.item));
+  let answer = measureLoopWork(() => read.finish(session, found));
   if (session.comparisonFiles)
     answer = await withChangedFiles(session, number, found, answer);
   if (!answer.ok || answer.value.kind !== "found") return answer;
@@ -359,11 +366,13 @@ async function finishPullFacts(
   // hold labels come only from reads of the managed base branch.
   let readiness = answer.value.pullReadiness;
   if (readiness && mayHaveEarlierFollowup(session, number, found.item)) {
-    const line = await readEarlierLine(
-      session.pages,
-      address(session.repository),
-      session.repository.repositoryId,
-      found.item,
+    const line = await measureLoopWork(() =>
+      readEarlierLine(
+        session.pages,
+        address(session.repository),
+        session.repository.repositoryId,
+        found.item,
+      ),
     );
     if (!line.ok) return line;
     const author = authorOf(found.item);
@@ -382,17 +391,25 @@ async function finishPullFacts(
       number,
       list,
     );
-  readiness = await withSummaryFindings(
-    readiness,
-    found.item,
-    read.threads.nodes,
-    read.timeline,
-    permission("answers"),
+  const current = readiness;
+  const summarized = await measureLoopWork(() =>
+    withSummaryFindings(
+      current,
+      found.item,
+      read.threads.nodes,
+      read.timeline,
+      permission("answers"),
+    ),
   );
-  const evidence = readiness.points
-    ? await reviewEvidence(read.threads.nodes, permission("threads"))
+  const evidence = summarized.points
+    ? await measureLoopWork(() =>
+        reviewEvidence(read.threads.nodes, permission("threads")),
+      )
     : {};
-  return ok({ ...answer.value, pullReadiness: { ...readiness, ...evidence } });
+  return ok({
+    ...answer.value,
+    pullReadiness: { ...summarized, ...evidence },
+  });
 }
 
 async function readPullPages(
@@ -469,14 +486,17 @@ async function readPullBatch(
       answers.push(await retry(number));
       continue;
     }
-    const alias = pullPage(page.value, index);
-    const first =
-      pullQueryFailure(alias, "pullRequest") ??
-      locate(alias, session.repository, {
-        field: "pullRequest",
-        id: "number",
-        value: number,
-      });
+    const first = measureLoopWork(() => {
+      const alias = pullPage(page.value, index);
+      return (
+        pullQueryFailure(alias, "pullRequest") ??
+        locate(alias, session.repository, {
+          field: "pullRequest",
+          id: "number",
+          value: number,
+        })
+      );
+    });
     const origin = {
       startedAtMs: session.pages.startedAtMs,
       authorityGeneration: page.value.authorityGeneration,

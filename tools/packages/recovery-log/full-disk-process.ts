@@ -18,6 +18,8 @@ import { entry, readHead } from "./sqlite-process.ts";
 /** What is made: both files of a new Hub, a copy of a log that holds changes,
  * or a lost log from its copy. */
 export type Making = "new" | "copy" | "rebuild";
+/** Whether only the named write fails (`once`) or it and every later write (`stays`). */
+export type Mode = "once" | "stays";
 export interface Outcome {
   readonly points: number;
   /** How many first runs were refused. */
@@ -90,7 +92,10 @@ const codeOf = (error: unknown) =>
 const refusalOf = (step: () => Promise<unknown>) =>
   step().then(() => undefined, codeOf);
 
-async function sweep(making: Making, root: string, disk: string) {
+async function sweep(making: Making, mode: Mode, root: string, disk: string) {
+  if (mode !== "once" && mode !== "stays")
+    throw new FixtureRequestError(`unknown mode: ${String(mode)}`);
+  const stays = mode === "stays";
   const { symbols } = dlopen(disk, {
     fill_disk: { args: ["cstring", "i32", "i32"], returns: "void" },
     disk_calls: { args: [], returns: "i32" },
@@ -103,11 +108,11 @@ async function sweep(making: Making, root: string, disk: string) {
   let points = 0;
   let refused = 0;
 
-  async function fullFrom(point: number, stays: boolean) {
-    const directory = join(root, `${making}-${point}-${stays}`);
+  async function fullFrom(point: number, staysFull: boolean) {
+    const directory = join(root, `${making}-${mode}-${point}-${staysFull}`);
     const entries = await prepare(making, directory);
     const { logPath, copyPath } = filesIn(directory);
-    fill(directory, point, stays);
+    fill(directory, point, staysFull);
     const first = await refusalOf(() => make(making, directory));
     if (point === 0) points = symbols.disk_calls();
     fill(directory, 0, false);
@@ -127,20 +132,19 @@ async function sweep(making: Making, root: string, disk: string) {
     });
     if (second !== undefined || drafts.length > 0)
       unrepaired.push(
-        `${point} ${stays ? "and later" : "alone"}: ${first}, then ${second}, ${drafts.length} drafts`,
+        `${point} ${staysFull ? "and later" : "alone"}: ${first}, then ${second}, ${drafts.length} drafts`,
       );
     rmSync(directory, { recursive: true });
   }
 
   await fullFrom(0, false);
   const all = points;
-  for (let point = 1; point <= all; point += 1)
-    for (const stays of [false, true]) await fullFrom(point, stays);
+  for (let point = 1; point <= all; point += 1) await fullFrom(point, stays);
   const outcome: Outcome = { points: all, refused, unrepaired };
   console.log(JSON.stringify(outcome));
 }
 
 if (import.meta.main) {
-  const [making, root = "", disk = ""] = process.argv.slice(2);
-  await sweep(making as Making, root, disk);
+  const [making, mode, root = "", disk = ""] = process.argv.slice(2);
+  await sweep(making as Making, mode as Mode, root, disk);
 }

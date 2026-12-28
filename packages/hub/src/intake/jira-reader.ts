@@ -5,6 +5,7 @@ import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import { trackerPartition } from "../storage/records.ts";
 import type { ListedIssue } from "../storage/source-listing.ts";
+import type { CoverageGapReason } from "../storage/source-model.ts";
 import {
   categoryOf,
   isClosed,
@@ -23,6 +24,7 @@ import type { LinearStart } from "./linear-pickup-label.ts";
 import {
   type GovernedSource,
   type InventoryAnswer,
+  type PageOptions,
   type PageReader,
   type ReadOutcome,
   type RestPage,
@@ -46,6 +48,32 @@ export interface JiraReaderOptions
 const LISTED_PER_PAGE = "100";
 /** The storage records at most this many IDs of an inventory at once. */
 const IDS_PER_PAGE = "500";
+/** How long an isolated unreachable or timed-out issue waits before retry. */
+const ISOLATED_HOLD_MS = 300_000;
+/** Bound a single isolated issue read so a hanging issue leaves time for the
+ * site check within the read deadline. */
+const ISOLATED_ISSUE_TIMEOUT_MS = 4_000;
+/** Bound a site check inside the outer read deadline so a hanging site check
+ * exhausts as unreachable and opens the site breaker. */
+const SITE_CHECK_TIMEOUT_MS = 4_000;
+
+const ISOLATED_ISSUE_PAGE: PageOptions = {
+  isolated: true,
+  singleAttempt: true,
+  timeoutMs: ISOLATED_ISSUE_TIMEOUT_MS,
+};
+const SITE_CHECK_PAGE: PageOptions = {
+  singleAttempt: true,
+  timeoutMs: SITE_CHECK_TIMEOUT_MS,
+  timeoutOpensBreaker: true,
+};
+
+type JiraSiteRead = JiraReaderOptions["siteRead"];
+
+const isIsolatedFault = (code: CoverageGapReason) =>
+  code === "server-fault" ||
+  code === "unreachable" ||
+  code === "deadline-passed";
 
 export const JIRA_PROFILE_PATH = "/rest/api/3/myself";
 const SEARCH_PATH = "/rest/api/3/search/jql";
@@ -206,7 +234,11 @@ async function missingIssue(
 ): Promise<ReadOutcome<TargetAnswer>> {
   if (failed.failure.code !== "access-missing" || !failed.failure.sent)
     return failed;
-  const answer = await pages.page(projectPage(project));
+  const answer = await pages.page(
+    projectPage(project),
+    undefined,
+    SITE_CHECK_PAGE,
+  );
   if (!answer.ok) return answer;
   return stableId(object(answer.value.data)?.id) === project.projectId
     ? ok({
@@ -222,7 +254,11 @@ async function readIssue(
   context: JiraContext,
 ): Promise<ReadOutcome<TargetAnswer>> {
   const { pages, project } = session;
-  const answer = await pages.page(issuePage(issueId, JIRA_ISSUE_FIELDS));
+  const answer = await pages.page(
+    issuePage(issueId, JIRA_ISSUE_FIELDS),
+    undefined,
+    ISOLATED_ISSUE_PAGE,
+  );
   if (!answer.ok) return await missingIssue(session, answer);
   const issue = object(answer.value.data);
   if (issue?.id !== issueId) return unread("invalid-reply");
@@ -243,6 +279,8 @@ async function numberedIssue(
   const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
   const found = await pages.page(
     issuePage(`${project.key}-${number}`, "project"),
+    undefined,
+    true,
   );
   if (found.ok) {
     const issue = object(found.value.data);
@@ -286,20 +324,8 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     pages: startRead(source, subject(project.projectId), signal),
   });
 
-  /** Jira reads the times of a search on the clock of the profile that asks,
-   * and its owner can change that zone, so each listing begins by asking. */
-  async function profileZone({ pages }: Session): Promise<ReadOutcome<string>> {
-    const answered = siteRead(JIRA_PROFILE_PATH);
-    const profile = await pages.page({
-      operation: "JigJiraProfile",
-      path: JIRA_PROFILE_PATH,
-    });
-    if (!profile.ok) return profile;
-    const timeZone = timeZoneOf(profile.value.data);
-    if (timeZone === undefined) return unread("invalid-reply");
-    answered();
-    return ok(timeZone);
-  }
+  const profileZone = ({ pages }: Session, pageOptions?: PageOptions) =>
+    readProfileZone(pages, siteRead, pageOptions);
 
   async function listIssues(
     session: Session,
@@ -353,6 +379,37 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     return ok({ authorityGeneration, presentIds, next });
   }
 
+  async function readGovernedIssue(
+    project: JiraProject,
+    itemId: string,
+    signal: AbortSignal | undefined,
+    source: GovernedSource<RestPage>,
+  ): Promise<ReadOutcome<TargetAnswer>> {
+    const answer = await readIssue(
+      open(project, signal, source),
+      itemId,
+      context,
+    );
+    if (source.isolated || answer.ok || signal?.aborted) return answer;
+    const { code, holdUntilAtMs, cause, sent } = answer.failure;
+    if (!isIsolatedFault(code) || sent === false) return answer;
+    const siteFailure = await checkSiteHealth(
+      source,
+      subject(project.projectId),
+      signal,
+      siteRead,
+    );
+    if (siteFailure) return siteFailure;
+    return holdUntilAtMs === null && code !== "server-fault"
+      ? unread(
+          code,
+          source.governed.clock.wallMs() + ISOLATED_HOLD_MS,
+          cause,
+          sent,
+        )
+      : answer;
+  }
+
   return {
     subjectOf: (of, namespace) =>
       of === partition && namespace !== null ? subject(namespace) : undefined,
@@ -364,7 +421,7 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
         parsed?.kind === "issue" ? served(parsed.namespace) : undefined;
       if (parsed?.kind !== "issue" || !project) return unread("outside-scope");
       return await readFrom(priority, (source) =>
-        readIssue(open(project, signal, source), parsed.itemId, context),
+        readGovernedIssue(project, parsed.itemId, signal, source),
       );
     },
     async openIssues(projectId, cursor, signal, selection) {
@@ -401,26 +458,87 @@ function startOf({ status, assignee }: Json): LinearStart | undefined {
   return assignee === undefined ? undefined : "taken";
 }
 
+/** Jira reads the times of a search on the clock of the profile that asks,
+ * and its owner can change that zone, so each listing begins by asking. */
+async function readProfileZone(
+  pages: PageReader<RestPage>,
+  siteRead: JiraSiteRead,
+  pageOptions?: PageOptions,
+): Promise<ReadOutcome<string>> {
+  const answered = siteRead(JIRA_PROFILE_PATH);
+  const profile = await pages.page(
+    { operation: "JigJiraProfile", path: JIRA_PROFILE_PATH },
+    undefined,
+    pageOptions,
+  );
+  if (!profile.ok) return profile;
+  const timeZone = timeZoneOf(profile.value.data);
+  if (timeZone === undefined) return unread("invalid-reply");
+  answered();
+  return ok(timeZone);
+}
+
+/** Check whether the Jira site answers after an isolated issue failure. A 5xx
+ * or timeout opens the site breaker; 401/429 and other failures propagate so
+ * callers stop instead of treating the failure as a single sick issue. */
+async function checkSiteHealth(
+  source: GovernedSource<RestPage>,
+  subject: {
+    readonly kind: "tracker";
+    readonly trackerInstanceId: string;
+    readonly trackerNamespace: string;
+  },
+  signal: AbortSignal | undefined,
+  siteRead: JiraSiteRead,
+): Promise<ReadOutcome<TargetAnswer> | undefined> {
+  const check = await readProfileZone(
+    startRead(source, subject, signal),
+    siteRead,
+    SITE_CHECK_PAGE,
+  );
+  if (check.ok) return undefined;
+  const { code, holdUntilAtMs, cause } = check.failure;
+  if (
+    code === "server-fault" ||
+    code === "unreachable" ||
+    code === "breaker-open"
+  )
+    return unread("breaker-open", holdUntilAtMs, cause);
+  return check;
+}
+
 /** Whether the issue can start now, or undefined when Jira does not say. */
 export function createJiraStartCheck(
   source: GovernedSource<RestPage>,
   sourceInstanceId: string,
+  siteRead: JiraSiteRead = () => () => undefined,
 ) {
+  const prioritySource = { ...source, priority: true };
   return async (
     projectId: string,
     issueId: string,
     signal: AbortSignal,
   ): Promise<LinearStart | undefined> => {
-    const found = await startRead(
-      { ...source, priority: true },
-      {
-        kind: "tracker",
-        trackerInstanceId: sourceInstanceId,
-        trackerNamespace: projectId,
-      },
-      signal,
-    ).page(issuePage(issueId, "project,status,assignee"));
-    const issue = found.ok ? object(found.value.data) : undefined;
+    const subject = {
+      kind: "tracker",
+      trackerInstanceId: sourceInstanceId,
+      trackerNamespace: projectId,
+    } as const;
+    const found = await startRead(prioritySource, subject, signal).page(
+      issuePage(issueId, "project,status,assignee"),
+      undefined,
+      ISOLATED_ISSUE_PAGE,
+    );
+    if (!found.ok) {
+      if (
+        !signal.aborted &&
+        isIsolatedFault(found.failure.code) &&
+        found.failure.sent !== false
+      )
+        await checkSiteHealth(prioritySource, subject, signal, siteRead);
+      return undefined;
+    }
+    const issue = object(found.value.data);
     if (issue?.id !== issueId || projectOf(issue) !== projectId)
       return undefined;
     return startOf(object(issue.fields) ?? {});
