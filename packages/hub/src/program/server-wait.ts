@@ -110,8 +110,7 @@ export function serverWait({
     return { code, problem, locked };
   }
 
-  /** The session to wait for. One that let go of the lock meanwhile may belong
-   * to a Hub that serves, so nothing waits for that. */
+  /** The session to wait for, unless it let go of the lock meanwhile. */
   async function holder() {
     try {
       return { session: await decider() };
@@ -164,11 +163,16 @@ export function serverWait({
       // Another Hub can also have started while this try still ran.
       hasWaited = true;
       known = { run: requireNoOther() };
+      const hasFenced = ours !== undefined;
       ours = undefined;
       const found = ended.locked ? await holder() : "away";
       const session = found === "away" ? undefined : found.session;
-      if (found !== "away" && session === undefined) return false;
-      const why = session === undefined ? "away" : "held";
+      // One that let go of the lock may belong to a Hub that serves, so nothing
+      // waits for that. Once this try has its fence, it was a session that this
+      // start itself had just closed, or a Hub that started later. That Hub
+      // leaves its own run, which ends this start after the wait.
+      if (found !== "away" && session === undefined && !hasFenced) return false;
+      const why = found === "away" ? "away" : "held";
       if (told !== why) onWait(why, ended.code, ended.problem);
       told = why;
       for (;;) {

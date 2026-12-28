@@ -17,9 +17,11 @@ const noLog = new Refusal("recovery-unavailable", {
 function waiting({
   lastRun = () => "3 7",
   deciders = [],
+  onSleep = () => undefined,
 }: {
   lastRun?: () => string;
   deciders?: (string | undefined | Error)[];
+  onSleep?: () => void;
 } = {}) {
   let nowMs = 0;
   const sleeps: number[] = [];
@@ -32,6 +34,7 @@ function waiting({
       async sleep(ms) {
         sleeps.push(ms);
         nowMs += ms;
+        onSleep();
         return "elapsed";
       },
     },
@@ -127,7 +130,50 @@ test("a session that let go of the lock may serve, so nothing waits for it", asy
   expect(sleeps).toEqual([]);
 });
 
+test("a start that has its fence tries again after its own earlier session let go", async () => {
+  const { wait, sleeps, said } = waiting({ deciders: [undefined] });
+  wait.begin();
+  wait.requireNoOther();
+  wait.fenced({ coordinatorFenceToken: 4 });
+  wait.meet(locked);
+  expect(await wait.again(noLog)).toBe(true);
+  expect(sleeps).toEqual([1_000]);
+  expect(said).toEqual([["held", "recovery-unavailable", "55P03"]]);
+});
+
 const OTHER = "another Hub used this store";
+
+test("a Hub that started after this start got its fence keeps the store", async () => {
+  let run = "3 7";
+  const { wait, sleeps } = waiting({
+    lastRun: () => run,
+    deciders: [undefined],
+    onSleep: () => {
+      run = "5 0";
+    },
+  });
+  wait.begin();
+  wait.requireNoOther();
+  wait.fenced({ coordinatorFenceToken: 4 });
+  wait.meet(locked);
+  await expect(wait.again(noLog)).rejects.toThrow(OTHER);
+  expect(sleeps).toEqual([1_000]);
+});
+
+test("a start whose own sessions always let go late ends after 20 minutes", async () => {
+  const { wait, sleeps } = waiting();
+  let token = 3;
+  let goesOn = true;
+  while (goesOn) {
+    wait.begin();
+    wait.requireNoOther();
+    token += 1;
+    wait.fenced({ coordinatorFenceToken: token });
+    wait.meet(locked);
+    goesOn = await wait.again(noLog);
+  }
+  expect(sleeps.reduce((sum, ms) => sum + ms, 0)).toBe(LEAST_RUN_MS);
+});
 
 test("a Hub that started or decided meanwhile keeps the store", async () => {
   let run = "3 7";
