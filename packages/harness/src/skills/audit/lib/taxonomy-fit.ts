@@ -137,26 +137,30 @@ function openPattern(value: unknown, prefix: string): RegExp | null {
   }
 }
 
+function parseGroups(groups: Record<string, unknown>[]) {
+  const groupLabels = new Set<string>();
+  const groupedLabels = new Map<string, Set<string>>();
+  for (const group of groups) {
+    const groupId = typeof group.id === "string" ? group.id.trim() : "";
+    if (groupId && groupedLabels.has(groupId))
+      unreadable(`duplicate group id '${groupId}'`);
+    const members = groupId ? new Set<string>() : null;
+    if (members) groupedLabels.set(groupId, members);
+    for (const id of ids(group.labels, "groups.labels")) {
+      groupLabels.add(id);
+      members?.add(id);
+    }
+  }
+  return { groupLabels, groups: groupedLabels };
+}
+
 function parseTaxonomy(root: string, path: string): Taxonomy {
   const parsed: unknown = load(readFileSync(taxonomyAt(root, path), "utf8"));
   if (!isMapping(parsed)) unreadable("it is not a mapping");
   const groups = families(parsed, "groups");
   const categories = families(parsed, "categories");
-  const labels = new Set<string>();
-  const groupLabels = new Set<string>();
-  const groupedLabels = new Map<string, Set<string>>();
-  for (const group of groups) {
-    const groupId = typeof group.id === "string" ? group.id.trim() : "";
-    const members = groupId
-      ? (groupedLabels.get(groupId) ?? new Set<string>())
-      : null;
-    if (members) groupedLabels.set(groupId, members);
-    for (const id of ids(group.labels, "groups.labels")) {
-      labels.add(id);
-      groupLabels.add(id);
-      members?.add(id);
-    }
-  }
+  const { groupLabels, groups: groupedLabels } = parseGroups(groups);
+  const labels = new Set<string>(groupLabels);
   const prefixed: Taxonomy["categories"] = [];
   for (const category of categories) {
     const prefix = typeof category.prefix === "string" ? category.prefix : "";
@@ -203,36 +207,97 @@ function declared(label: string, taxonomy: Taxonomy): boolean {
   return slug !== "" && (category.open?.test(slug) ?? false);
 }
 
+/** String values from a single string or string list; other shapes yield none. */
+function stringValues(value: unknown): string[] {
+  if (typeof value === "string") return [value];
+  return Array.isArray(value)
+    ? value.filter((v): v is string => typeof v === "string")
+    : [];
+}
+
+/** Whether `label` is `<flag>:<facet>` for a declared flag (non-empty facet, no surrounding whitespace or second colon). */
+function isFlagFacet(label: string, flags: ReadonlySet<string>): boolean {
+  for (const flag of flags) {
+    if (!label.startsWith(`${flag}:`)) continue;
+    const facet = label.slice(flag.length + 1);
+    if (facet !== "" && facet.trim() === facet && !facet.includes(":"))
+      return true;
+  }
+  return false;
+}
+
+/** Whether `label` is `<group>:<member>` for a declared group and one of its labels. */
+function isGroupPrefixed(
+  label: string,
+  groups: ReadonlyMap<string, ReadonlySet<string>>,
+): boolean {
+  for (const [id, members] of groups) {
+    if (label.startsWith(`${id}:`) && members.has(label.slice(id.length + 1)))
+      return true;
+  }
+  return false;
+}
+
+function addMappedTypeLabels(
+  labels: Record<string, unknown>,
+  types: ReadonlySet<string>,
+  out: Set<string>,
+): void {
+  const foldedTypes = new Set([...types].map(fold));
+  for (const [key, value] of Object.entries(labels)) {
+    if (!foldedTypes.has(fold(key))) continue;
+    for (const label of stringValues(value))
+      if (label !== "" && label.trim() === label) out.add(label);
+  }
+}
+
+/** Extra type labels declared by a `store: label` entry in `issue_tracker.facets.type`. */
+function typeFacetLabels(
+  config: Record<string, unknown>,
+  taxonomy: Taxonomy,
+): Set<string> {
+  const entry = at(config, "issue_tracker.facets.type");
+  if (!isMapping(entry) || entry.store !== "label") return new Set();
+  const out = new Set<string>();
+  if (typeof entry.prefix === "string" && entry.prefix.trim() !== "")
+    for (const type of taxonomy.types) out.add(`${entry.prefix}${type}`);
+  if (isMapping(entry.labels))
+    addMappedTypeLabels(entry.labels, taxonomy.types, out);
+  return out;
+}
+
 /**
  * A label passes when the taxonomy defines it (a type, flag, group label or
  * closed category label), or when it is a qualified form of a defined label:
  * a facet `<flag>:<facet>` of a defined flag (with a non-empty facet, no
  * surrounding whitespace and no second colon), `type:<type>` for a defined
- * type, or `<group>:<label>` for a label of that declared group. A label
- * carrying a category's prefix is that category's alone: it passes only as
- * one of its closed labels or, for an open category, as a slug its pattern
- * matches.
+ * type, `<group>:<label>` for a label of that declared group, or a type label
+ * explicitly declared by `issue_tracker.facets.type` (`store: label`).
+ * Comparisons are case-sensitive, matching `declared`, `batch_sizes`, and
+ * `validateLabels` so spelling drift is surfaced even where a consumer folds
+ * case. A label carrying a category's prefix is that category's alone: it
+ * passes only as one of its closed labels or, for an open category, as a slug
+ * its pattern matches.
  */
-function defined(label: string, taxonomy: Taxonomy): boolean {
+function defined(
+  label: string,
+  taxonomy: Taxonomy,
+  typeLabels: ReadonlySet<string>,
+): boolean {
   if (declared(label, taxonomy)) return true;
   if (taxonomy.categories.some((c) => label.startsWith(c.prefix))) return false;
-  const colon = label.indexOf(":");
-  if (colon <= 0) return false;
-  const prefix = label.slice(0, colon);
-  const suffix = label.slice(colon + 1);
-  if (suffix === "" || suffix.trim() !== suffix) return false;
-  if (taxonomy.flags.has(prefix) && !suffix.includes(":")) return true;
-  if (prefix === "type" && taxonomy.types.has(suffix)) return true;
-  return taxonomy.groups.get(prefix)?.has(suffix) ?? false;
+  if (typeLabels.has(label)) return true;
+  if (label.startsWith("type:") && taxonomy.types.has(label.slice(5)))
+    return true;
+  return (
+    isFlagFacet(label, taxonomy.flags) ||
+    isGroupPrefixed(label, taxonomy.groups)
+  );
 }
 
 /** The labels the repository's own file names in one field; defaults are not the repository's choice. */
 function configuredLabels(config: Record<string, unknown>, field: string) {
-  const value = at(config, field);
-  if (typeof value === "string") return [value];
-  return Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === "string")
-    : [];
+  return stringValues(at(config, field));
 }
 
 /** Every configuration field naming a role's labels. */
@@ -349,6 +414,7 @@ function labelFindings(
           },
         ]
       : [];
+  const typeLabels = typeFacetLabels(config, taxonomy);
   const roleChecks = [
     ...[...SINGLE_ROLES, ...LIST_ROLES].flatMap(roleFields),
     ...typeFields(config),
@@ -356,7 +422,7 @@ function labelFindings(
     finding(
       field,
       configuredLabels(config, field).filter(
-        (label) => !defined(label, taxonomy),
+        (label) => !defined(label, taxonomy, typeLabels),
       ),
       "a label",
     ),
@@ -414,9 +480,6 @@ function foldedTaxonomy(taxonomy: Taxonomy): Taxonomy {
     flags: folded(taxonomy.flags),
     labels: folded(taxonomy.labels),
     groupLabels: folded(taxonomy.groupLabels),
-    groups: new Map(
-      [...taxonomy.groups].map(([id, members]) => [fold(id), folded(members)]),
-    ),
     categories: taxonomy.categories.map((c) => ({
       ...c,
       prefix: c.prefix.toLowerCase(),
