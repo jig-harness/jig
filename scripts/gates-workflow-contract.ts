@@ -149,8 +149,14 @@ const NIGHTLY_ENV: Record<"job" | "step", Record<string, RegExp>> = {
 // request and a push to main, and never alters a suite's exit status. Only a
 // non-nightly step may set either; the expression never fires in a nightly.
 // The producer is the job's own readable name, so a record is attributed to
-// the matrix leg that wrote it.
-const AUDIT_STEP_ENV: Record<string, RegExp> = {
+// the matrix leg that wrote it. Which files a shard runs follows the test
+// timings, so they may only be the ones every leg of the run reads
+// (scripts/test-timings-workflow.test.ts); where a leg writes its own times
+// changes nothing.
+const PR_STEP_ENV: Record<string, RegExp> = {
+  JIG_TEST_TIMINGS:
+    /^\$\{\{ needs\.areas\.outputs\.test_timings && format\('\{0\}\/test-timings\.json', runner\.temp\) \|\| '' \}\}$/,
+  JIG_TEST_MEASURED_TIMINGS: /^\$\{\{ runner\.temp \}\}\/test-times\.json$/,
   JIG_SELECTION_AUDIT_RESULTS:
     /^\$\{\{ \(github\.event_name == 'pull_request' \|\| github\.ref == 'refs\/heads\/main'\) && format\('\{0\}\/selection-audit-results', runner\.temp\) \|\| '' \}\}$/,
   JIG_SELECTION_AUDIT_PRODUCER:
@@ -174,7 +180,7 @@ export function nightlyEnvAllowed(
         : {}
       : nightly
         ? NIGHTLY_ENV.step
-        : AUDIT_STEP_ENV;
+        : PR_STEP_ENV;
   const allowed = { ...base, ...extra };
   if (Object.keys(allowed).length === 0)
     return Object.keys(record).length === 0;
