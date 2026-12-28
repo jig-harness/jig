@@ -72,6 +72,7 @@ const ALL: Peer = {
     "work.operate",
     "fleet.admin",
     "work.merge",
+    "teams.configure",
   ],
 };
 

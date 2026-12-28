@@ -29,6 +29,24 @@ export const holds = (
 export const readsFleet = (access: Pick<HeldAccess, "capabilities">) =>
   holdsAny(access, FLEET);
 
+/** Whether this is somebody who may set up teams: a person, one of whose parts
+ * gives the right together with every machine there is. So no team ever shows
+ * its writer a machine that they did not see before. */
+export const configuresTeams = ({
+  principalKind,
+  ...access
+}: Pick<HeldAccess, "capabilities" | "fleetScope"> & {
+  readonly parts?: readonly Pick<AccessPart, "capabilities" | "fleetScope">[];
+  readonly principalKind: ViewerAccess["principalKind"];
+}): boolean =>
+  principalKind === "human" &&
+  (access.parts ?? [access]).some(
+    (part) =>
+      part.capabilities.includes("teams.configure") &&
+      part.fleetScope === "all" &&
+      readsFleet(part),
+  );
+
 /** Whether one part gives this capability for this repository. */
 export const holdsOn = (
   access: Pick<HeldAccess, "repositories" | "capabilities" | "parts">,

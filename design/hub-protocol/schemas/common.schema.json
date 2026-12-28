@@ -1346,7 +1346,8 @@
         "fleet.read",
         "work.operate",
         "fleet.admin",
-        "work.merge"
+        "work.merge",
+        "teams.configure"
       ],
       "type": "string"
     },

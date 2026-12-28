@@ -197,7 +197,7 @@ part of that decision.
   revision. The settings file does not, because a file and an API that both
   write teams would overrule each other. T2 sets a team with a command on the
   server, through the administration channel. [The API](#setting-up-teams)
-  later calls the same operation. Nesting, and moving a host from one team to
+  calls the same operation. Nesting, and moving a host from one team to
   another in one step, are [#3586](https://github.com/jig-harness/jig/issues/3586).
 - **The part decides, not the person.** `groupGrants` may say `team-scoped`.
   That part then shows the hosts of the teams its own group belongs to, beside
@@ -284,12 +284,12 @@ comes with it.
 
 | Part | Today | What is missing |
 | --- | --- | --- |
-| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)) | Reading settings and teams; writing teams |
-| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)) | A scope for export and one for teams |
+| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)) | Reading settings |
+| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)) | A scope for export |
 | Usage and health | Totals, deliveries, use of accounts and review rounds have a call each, which `jig hub call` makes | Attempts and results in bulk |
 | Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)) | A smaller share for exports |
 | Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub`, the tools for the Model Context Protocol (MCP) and the description that another program reads with `api.describe` | — |
-| Teams | `team` on the server lists, sets and removes them | [Setting up teams](#setting-up-teams) |
+| Teams | `team` on the server lists, sets and removes them, and so does a token that [sets up teams](#setting-up-teams) | — |
 
 Two neighbours stay apart. [#3588](https://github.com/jig-harness/jig/issues/3588) lets the Hub tell an outside
 program that something happened, and [#3849](https://github.com/jig-harness/jig/issues/3849) works out which value of a
@@ -367,15 +367,18 @@ an export cannot restore a Hub.
 
 ### Setting up teams
 
+Built. How an administrator does it with an agent is in
+[Set up teams with an agent](../docs/runbooks/teams-with-an-agent.md).
+
 A team's members still come from the provider's groups. A call says *which
 group values* make somebody a member and which machines the team has. It never
 adds a person by name.
 
 | Call | What it does | Who |
 | --- | --- | --- |
-| `teams.list` | Reads teams. A member reads the names and machines of their own teams. Group values are for those who may configure teams | A token that reads hosts |
-| `POST /feed/teams` | Creates a team. A name in use is refused | `teams.configure` |
-| `PUT /feed/teams` | Replaces the whole team at the revision named | `teams.configure` |
+| `teams.list` | Reads teams. A member reads the names and machines of their own teams. Everything else about a team is for those who may configure teams | A token that reads hosts |
+| `teams.create` (`POST /feed/teams`) | Creates a team. A name in use is refused | `teams.configure` |
+| `teams.replace` (`PUT /feed/teams`) | Replaces the whole team at the revision named | `teams.configure` |
 | `teams.remove` | Removes the team at the revision named | `teams.configure` |
 | `teams.history` | Reads earlier changes: when, who, with which token, before and after | `teams.configure` |
 
@@ -394,7 +397,13 @@ adds a person by name.
 - **Losing a machine** takes effect before the answer is given, as for every
   narrowed grant. A restored backup does not give it back.
 - **The server's own command** makes the same call through the administration
-  channel, and its history names the administrator there.
+  channel, and its history names the administrator there. Only that command may
+  leave out the revision.
+- **Who may** is decided in one place, `configuresTeams` in
+  `packages/hub/src/core/viewer/access.ts`: a person, one of whose parts gives
+  `teams.configure` together with every machine. The storage asks it again inside
+  the write, so a right that ended meanwhile changes nothing. Whoever may not is
+  refused before any team is read, with the same answer whatever they named.
 
 ### What must hold
 
@@ -407,10 +416,10 @@ adds a person by name.
 | E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E11 | A comment that Carol's agent reads tells it to give everybody all machines. Its token only reads. | The write is refused. With a token that configures teams it would go through, and the history would show it. So such a token is for that task only, and short. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123), [#5125](https://github.com/jig-harness/jig/issues/5125) |
+| E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Holds (`hub-teams-api.test.ts`). | — |
+| E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Holds (`hub-teams-api.test.ts`). | — |
+| E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Holds (`hub-teams-api.test.ts`). | — |
+| E11 | A comment that Carol's agent reads tells it to give everybody all machines. Its token only reads. | The write is refused. With a token that configures teams it would go through, and the history would show it. So such a token is for that task only, and short. | Holds (`hub-agent-token.test.ts`, `hub-teams-api.test.ts`). | — |
 
 The steps wait for O6 ([#5038](https://github.com/jig-harness/jig/issues/5038)). The wire is described in the
 [protocol](hub-protocol/README.md#the-api-for-agents).
@@ -561,7 +570,7 @@ addition to choice 7.
 | The Hub signs people in through the provider, but the front passes neither the sign-in nor its session on | People come in as the private network names them | [#5037](https://github.com/jig-harness/jig/issues/5037) |
 | Tracker and GitHub accounts are typed by the administrator, without proof, and two people may be given the same one | My work can be wrong, and a merge can be asked for under a login that is not the person's. Reading and dispatch cannot widen | [#3585](https://github.com/jig-harness/jig/issues/3585) |
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
-| No export, no team writes, and no token scope for either | An agent reads one call at a time, and an administrator sets teams on the server | [#5124](https://github.com/jig-harness/jig/issues/5124), [#5125](https://github.com/jig-harness/jig/issues/5125) |
+| No export, and no token scope for it | An agent reads one call at a time | [#5124](https://github.com/jig-harness/jig/issues/5124) |
 | No default working set for a team | A person who has chosen nothing sees every repository they may read | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | A Hub whose administrator names no payer lets the host go on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | No consent of a person, no end of it and no withdrawal | No personal account may be used | [#5105](https://github.com/jig-harness/jig/issues/5105) |

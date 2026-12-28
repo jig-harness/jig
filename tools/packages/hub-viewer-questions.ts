@@ -37,6 +37,8 @@ const write = (workId: string) => ({
   expectedEvidenceRevision: 1,
 });
 
+const teamWrite = { teamId: "absent", idempotencyKey: "from-outside" };
+
 /** What each route is asked about hidden work: once or in several forms. */
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
@@ -148,6 +150,15 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
     {},
     { repositories: [repository], expectedRevision: 0 },
   ],
+  "teams.list": () => [{}],
+  "teams.create": () => [
+    { ...teamWrite, teamId: "outside", groups: ["outside"], hostIds: [] },
+  ],
+  "teams.replace": () => [
+    { ...teamWrite, expectedTeamRevision: 9, groups: ["outside"], hostIds: [] },
+  ],
+  "teams.remove": () => [{ ...teamWrite, expectedTeamRevision: 9 }],
+  "teams.history": () => [{}],
 };
 
 /** Every route a viewer reaches, on both listeners. */

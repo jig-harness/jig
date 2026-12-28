@@ -64,6 +64,7 @@ const NO = "403 outside-scope";
 const NONE = "404 not-found";
 const SAME = [NONE, NONE, NONE] as const;
 const STEERS = [NO, NO, "200"] as const;
+const NEVER = [NO, NO, NO] as const;
 type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
 
 /** What each question is answered: Ben on the hidden repository, Ben on his
@@ -115,9 +116,13 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "request.show 0": SAME,
   "receipt.get 0": [NO, NO, NONE],
   "thread.get 0": SAME,
+  "teams.list 0": [NO, NO, "200"],
+  "teams.create 0": NEVER,
+  "teams.replace 0": NEVER,
+  "teams.remove 0": NEVER,
+  "teams.history 0": NEVER,
 };
 const NOT_PASSED = "auth browser health.check 0";
-const NEVER = [NO, NO, NO] as const;
 /** A token opens no session and makes no other token. */
 const IN_ONE_WAY: Readonly<Record<string, Answers>> = {
   "feed cli viewer.hello 0": NEVER,
