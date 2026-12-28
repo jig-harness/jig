@@ -36,7 +36,7 @@ const START = [
   '{ [ -r "$program" ] && [ -s "$program" ]; } || unusable=$program',
   '{ [ -x "$1" ] && [ -s "$1" ]; } || unusable=$1',
   '[ -n "$unusable" ] || exec "$@"',
-  '[ $((looks % 60)) -ne 0 ] || echo "program-unusable: $unusable is missing, empty or closed to this user, so no dispatcher runs. Install the dispatcher again, and it starts by itself within seconds. If its path or the path of bun changed, print the unit again." >&2',
+  '[ $((looks % 60)) -ne 0 ] || printf "%s\\n" "program-unusable: $unusable is missing, empty or closed to this user, so no dispatcher runs. Install the dispatcher again, and it starts by itself within seconds. If its path or the path of bun changed, print the unit again." >&2',
   "looks=$((looks + 1))",
   `(unset ${[...SIGN_IN_VARS].join(" ")}; exec sleep 5) || exit; done`,
 ].join("; ");

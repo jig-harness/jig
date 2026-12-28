@@ -25,7 +25,10 @@ import {
 const directory = realpathSync(mkdtempSync(join(tmpdir(), "jig-missing-")));
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-const program = join(directory, "main.js");
+// The unit has to name this path as it is, and `echo` would change it.
+const folder = join(directory, "a\\tb");
+mkdirSync(folder);
+const program = join(folder, "main.js");
 const runtime = join(directory, "sh");
 const errors = join(directory, "errors");
 const waits = join(directory, "waits");
@@ -33,7 +36,7 @@ const starts = join(directory, "starts");
 const name = `jig-unit-test-${crypto.randomUUID()}.service`;
 
 const install = () =>
-  writeFileSync(program, `echo "$$" >> '${starts}'\nexec sleep 300\n`);
+  writeFileSync(program, `echo "$$" >> '${starts}'\nexec /bin/sleep 300\n`);
 
 /** Wait until the unit wrote `text`. */
 const said = (text: string) =>
@@ -145,7 +148,10 @@ test.skipIf(!hasUserManager)(
 
       // Nobody has to start the unit, and all of this was one start.
       install();
-      await startOf(1);
+      const first = await startOf(1);
+      // Long enough to see a restart after an end of its own.
+      await Bun.sleep(1_000);
+      expect(property("MainPID")).toBe(String(first));
       expect(property("NRestarts")).toBe("0");
 
       // No start limit of the host ends the restarts.
