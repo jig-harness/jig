@@ -64,7 +64,6 @@ import { applyKeepAChangelog } from "../../shared/changelog/keep-a-changelog.ts"
 import {
   currentVersionOf,
   gitEnv,
-  landings,
   readNotes,
   tagsOf,
   tryGit,
@@ -127,8 +126,11 @@ function afterVersionTimeoutSec(env: Env): number {
 }
 
 /** The notes waiting, read; throws, naming each, when one cannot be read. */
-function waitingNotes(options: ReleaseOptions): ChangeNote[] {
-  const { notes, errors } = readNotes(options);
+function waitingNotes(options: ReleaseOptions): {
+  notes: ChangeNote[];
+  landedIn: Map<string, string | null>;
+} {
+  const { notes, errors, landedIn } = readNotes(options);
   if (errors.length)
     throw new MalformedNotes(
       `change notes the release cannot read:\n  ${errors.join("\n  ")}`,
@@ -136,7 +138,7 @@ function waitingNotes(options: ReleaseOptions): ChangeNote[] {
   // Order needs the whole history, and so do the authors a format credits.
   if (notes.length > 1 || (notes.length && options.format.credits))
     requireHistory(options.root);
-  return notes;
+  return { notes, landedIn };
 }
 
 /** Whether `date` is a real calendar day written YYYY-MM-DD. */
@@ -162,23 +164,18 @@ function changelogWith(
   options: ReleaseOptions,
   before: string,
   written: ChangeNote[],
+  landedIn: Map<string, string | null>,
   version: string | null,
   previous: string,
 ): string {
   const { format } = options;
   const links = format.credits ? originLinks(options.root) : null;
-  const landed = format.credits
-    ? landings(
-        options.root,
-        written.map((n) => n.file),
-      )
-    : new Map<string, string | null>();
   const toChangelog = written.map((n) => {
     const moved = rebaseLinks(n, options.notes, dirname(options.changelog));
     return format.credits
       ? credited(
           moved,
-          creditFor(options, n, landed.get(n.file) ?? null),
+          creditFor(options, n, landedIn.get(n.file) ?? null),
           links,
         )
       : moved;
@@ -229,7 +226,7 @@ const writtenNotes = (
 /** The release `options` asks for, computed; throws on a malformed note. */
 function plan(options: ReleaseOptions, withAfterVersion: boolean): Plan {
   releaseDate(options.date);
-  const notes = waitingNotes(options);
+  const { notes, landedIn } = waitingNotes(options);
   const previous = currentVersionOf(options);
   const changelogPath = join(options.root, options.changelog);
   const before = readFileSync(changelogPath, "utf8");
@@ -256,7 +253,14 @@ function plan(options: ReleaseOptions, withAfterVersion: boolean): Plan {
   const afterVersion =
     version && withAfterVersion ? options.config.afterVersion : null;
   if (afterVersion && !options.dryRun) requireAfterVersionAllowed(options.env);
-  const changelog = changelogWith(options, before, written, version, previous);
+  const changelog = changelogWith(
+    options,
+    before,
+    written,
+    landedIn,
+    version,
+    previous,
+  );
   const computed = new Map<string, string>([
     ...(version ? versionWrites(options, previous, version) : []),
     [changelogPath, changelog],

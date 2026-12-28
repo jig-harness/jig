@@ -2,13 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
-import { landings } from "../../../../plugin/shared/changelog/notes-dir.ts";
 import { unshimmedGit } from "../../../../lib/test-helpers/unshimmed-git.ts";
+import { skipsOnWindows } from "../../../../lib/test-helpers/windows-skip.ts";
+import { release } from "../../../../packages/harness/src/skills/changelog/release.ts";
+import { loadResolved } from "../../../../plugin/shared/changelog/config.ts";
+import { landings } from "../../../../plugin/shared/changelog/notes-dir.ts";
 import {
   cleanEnv,
   COMMON_CHANGELOG,
   git,
   jigYaml,
+  KEEP_CHANGELOG,
   repository,
   temporary,
   write,
@@ -21,6 +25,28 @@ function commitAll(root: string, subject: string): string {
   git(root, "add", "--all");
   git(root, "commit", "-q", "-m", subject);
   return git(root, "rev-parse", "HEAD").trim();
+}
+
+function oldLandings(
+  root: string,
+  paths: string[],
+): Map<string, string | null> {
+  return new Map(
+    paths.map((path) => [
+      path,
+      git(
+        root,
+        "log",
+        "--first-parent",
+        "--diff-filter=A",
+        "-1",
+        "--format=%H",
+        "HEAD",
+        "--",
+        path,
+      ).trim() || null,
+    ]),
+  );
 }
 
 describe("the commit that landed each note", () => {
@@ -88,51 +114,165 @@ describe("the commit that landed each note", () => {
       ]),
     );
   });
+
+  test.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "Windows forbids line breaks in file and folder names",
+    ),
+  )(
+    "keeps pull-request links for every note when notes_dir begins with a line break",
+    async () => {
+      const root = repository({
+        "CHANGELOG.md": COMMON_CHANGELOG,
+        "package.json": `{"version": "1.2.0"}\n`,
+        ".config/jig.yaml": jigYaml(
+          '  file: CHANGELOG.md\n  format: common-changelog\n  notes_dir: "\\nchanges"',
+        ),
+      });
+      git(root, "remote", "add", "origin", "https://github.com/o/r.git");
+      write(
+        root,
+        "\nchanges/a.md",
+        "---\nrelease: patch\n---\n\n### Fixed\n\n- First note.\n",
+      );
+      write(
+        root,
+        "\nchanges/b.md",
+        "---\nrelease: patch\n---\n\n### Fixed\n\n- Second note.\n",
+      );
+      commitAll(root, "two notes (#42)");
+      const resolved = loadResolved(root);
+      if (resolved === null) throw new Error("expected resolved config");
+      await release({ ...resolved, date: "2026-02-03" });
+      const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
+      expect(written).toContain(
+        "- First note. ([#42](https://github.com/o/r/pull/42)) (Alex Author)",
+      );
+      expect(written).toContain(
+        "- Second note. ([#42](https://github.com/o/r/pull/42)) (Alex Author)",
+      );
+    },
+  );
+
+  test.skipIf(
+    skipsOnWindows(
+      "file-system",
+      "Windows forbids line breaks in file and folder names",
+    ),
+  )(
+    "matches the per-path lookup for names with line breaks at the start, middle and end",
+    () => {
+      const root = repository({ "README.md": "base\n" });
+      const firstBatch = [
+        "\nchanges/a.md",
+        "\nchanges/b.md",
+        "\nchanges/\nstart.md",
+        "\n\nchanges/double.md",
+        "changes/\nlead.md",
+      ];
+      for (const path of firstBatch) write(root, path, NOTE);
+      commitAll(root, "leading newlines (#10)");
+
+      const secondBatch = [
+        "changes/mid\nname.md",
+        "mid\nchanges/x.md",
+        "changes/end.md\n",
+        "endchanges\n/y.md",
+        "\nplain.md",
+        "mid\nplain.md",
+        "endplain.md\n",
+      ];
+      for (const path of secondBatch) write(root, path, NOTE);
+      commitAll(root, "middle and trailing newlines (#11)");
+
+      const uncommitted = "\nchanges/uncommitted.md";
+      write(root, uncommitted, NOTE);
+
+      const all = [...firstBatch, ...secondBatch, uncommitted];
+      const expected = oldLandings(root, all);
+      expect(landings(root, all)).toEqual(expected);
+      for (const path of all) {
+        expect(landings(root, [path])).toEqual(oldLandings(root, [path]));
+      }
+    },
+  );
 });
 
-// The shim is a shell script.
-describe.skipIf(process.platform === "win32")("the git processes", () => {
-  /** Runs `bun ...args`; its output, and the arguments of each git process it started. */
-  function gitCallsOf(args: string[]): { out: string; calls: string[] } {
+const GIT_FLAGS_WITH_VALUE = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--config-env",
+]);
+
+function gitSubcommand(argv: string[]): string | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === undefined) break;
+    if (GIT_FLAGS_WITH_VALUE.has(arg)) i++;
+    else if (!arg.startsWith("-")) return arg;
+  }
+  return undefined;
+}
+
+describe.skipIf(
+  skipsOnWindows("git-bash", "the git-counting shim is a POSIX shell script"),
+)("the git processes", () => {
+  /** Runs `bun ...args`; its output, and the argv of each git process it started. */
+  function gitCallsOf(args: string[]): { out: string; calls: string[][] } {
     const bin = temporary("git-shim-");
-    const calls = join(bin, "calls");
+    const callsFile = join(bin, "calls");
     writeFileSync(
       join(bin, "git"),
-      `#!/bin/sh\necho "$*" >> '${calls}'\nexec '${unshimmedGit()}' "$@"\n`,
+      `#!/bin/sh\nprintf 'CALL\\0' >> '${callsFile}'\nfor a in "$@"; do printf 'A%s\\0' "$a" >> '${callsFile}'; done\nexec '${unshimmedGit()}' "$@"\n`,
     );
     chmodSync(join(bin, "git"), 0o755);
     const result = Bun.spawnSync([process.execPath, ...args], {
       env: cleanEnv({ PATH: `${bin}:${process.env.PATH}` }),
     });
     expectSpawnExit(result, 0);
-    return {
-      out: result.stdout.toString(),
-      calls: readFileSync(calls, "utf8").split("\n").filter(Boolean),
-    };
+    const calls: string[][] = [];
+    for (const token of readFileSync(callsFile, "utf8").split("\0")) {
+      if (token === "CALL") calls.push([]);
+      else if (token.startsWith("A")) calls.at(-1)?.push(token.slice(1));
+    }
+    return { out: result.stdout.toString(), calls };
   }
+  const logCalls = (calls: string[][]) =>
+    calls.filter((argv) => gitSubcommand(argv) === "log");
   const repoFile = (path: string) =>
     resolve(import.meta.dir, "../../../..", path);
   const notesOf = (count: number) =>
     Array.from({ length: count }, (_, i) => `changes/n${i}.md`);
 
-  test("are one for any number of notes", () => {
-    const names = notesOf(12);
-    const root = repository(
-      Object.fromEntries(names.map((name) => [name, NOTE])),
-    );
-    const module = repoFile("plugin/shared/changelog/notes-dir.ts");
+  test("that run git log during the check command are one for any number of notes", () => {
+    const root = repository({
+      "CHANGELOG.md": KEEP_CHANGELOG,
+      "package.json": `{"version": "1.2.0"}\n`,
+      ".config/jig.yaml": jigYaml("  file: CHANGELOG.md"),
+      ...Object.fromEntries(notesOf(12).map((name) => [name, NOTE])),
+    });
+    git(root, "switch", "-q", "-c", "topic");
+    write(root, "README.md", "branch change\n");
+    commitAll(root, "branch change");
     const { out, calls } = gitCallsOf([
-      "-e",
-      `const { landings } = await import(${JSON.stringify(module)});
-       const found = landings(${JSON.stringify(root)}, ${JSON.stringify(names)});
-       console.log([...found.values()].filter(Boolean).length);`,
+      repoFile("packages/harness/src/skills/changelog/check.ts"),
+      "--root",
+      root,
+      "--base",
+      "main",
     ]);
-    expect(out.trim()).toBe(String(names.length));
-    expect(calls).toHaveLength(1);
+    expect(out).toContain("change notes: OK");
+    expect(out).not.toContain("skipped");
+    expect(logCalls(calls)).toHaveLength(1);
   });
 
-  test("that look up landings are as many for five credited notes as for two", () => {
-    const lookups = (count: number) => {
+  test("that run git log during a credited release scan landings once and add only two per note", () => {
+    const logCountFor = (count: number) => {
       const root = repository({
         "CHANGELOG.md": COMMON_CHANGELOG,
         "package.json": `{"version": "1.2.0"}\n`,
@@ -155,8 +295,10 @@ describe.skipIf(process.platform === "win32")("the git processes", () => {
       expect(out).toContain("1.2.1");
       const written = readFileSync(join(root, "CHANGELOG.md"), "utf8");
       for (let i = 1; i <= count; i++) expect(written).toContain(`pull/${i})`);
-      return calls.filter((call) => call.includes("--diff-filter=A")).length;
+      return logCalls(calls).length;
     };
-    expect(lookups(5)).toBe(lookups(2));
+    // One shared landings walk for ordering and crediting, plus authors and subject per note.
+    expect(logCountFor(2)).toBe(5);
+    expect(logCountFor(5)).toBe(11);
   });
 });

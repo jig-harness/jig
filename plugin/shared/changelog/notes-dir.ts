@@ -73,6 +73,7 @@ function noteFiles(config: NotesConfig): string[] {
 export function readNotes(config: NotesConfig): {
   notes: ChangeNote[];
   errors: string[];
+  landedIn: Map<string, string | null>;
 } {
   const notes: ChangeNote[] = [];
   const errors: string[] = [];
@@ -98,11 +99,8 @@ export function readNotes(config: NotesConfig): {
     (a, b) =>
       position(a.file) - position(b.file) || a.file.localeCompare(b.file),
   );
-  return { notes, errors };
+  return { notes, errors, landedIn };
 }
-
-/** Marks a commit in `landings`' listing: no path git lists begins with it. */
-const COMMIT_MARK = "/";
 
 /**
  * The commit on the first-parent line of `revision` (the merge, or the squashed
@@ -136,19 +134,25 @@ export function landings(
     // Paths as the caller names them, also when the root is a subfolder.
     "--relative",
     "-z",
-    `--format=${COMMIT_MARK}%H`,
+    // Frame each commit with NUL so no path character is read as a separator:
+    // each record is `\0<hash>\0` followed, when paths follow, by `\n<p1>\0…\0`.
+    "--format=%x00%H",
     // One path's newest addition ends the walk; several need the whole line.
     ...(paths.length === 1 ? ["-1"] : []),
     revision,
     "--",
     ...(paths.length === 1 ? paths : folders),
   ]);
-  let commit: string | null = null;
-  for (const field of (out ?? "").split("\0")) {
-    // git puts a line break between a commit and the first path it lists.
-    const entry = field.replace(/^\n/, "");
-    if (entry.startsWith(COMMIT_MARK)) commit = entry.slice(COMMIT_MARK.length);
-    else if (landed.get(entry) === null) landed.set(entry, commit);
+  if (!out) return landed;
+  const trimmed = out.replace(/^\0/, "").replace(/\0$/, "");
+  for (const record of trimmed.split("\0\0")) {
+    const [commit, first, ...rest] = record.split("\0");
+    if (!commit || first === undefined) continue;
+    // git puts one line break before the first path of a commit, never before later ones.
+    const entries = [first.startsWith("\n") ? first.slice(1) : first, ...rest];
+    for (const entry of entries) {
+      if (landed.get(entry) === null) landed.set(entry, commit);
+    }
   }
   return landed;
 }
