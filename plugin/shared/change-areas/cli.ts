@@ -16,12 +16,15 @@ import { isAbsolute, join } from "node:path";
 import { isPrettyJson } from "../json-out.ts";
 import { Defect } from "../errors.ts";
 import { isRecord } from "../guards.ts";
+import { isMapping } from "../config-layers.ts";
+import { consumerRoot, readConfig, sourceIn, withSource } from "../consumer.ts";
 import {
-  configSource,
-  consumerRoot,
-  readConfig,
-  withSource,
-} from "../consumer.ts";
+  baseConfig,
+  baseFile,
+  BaseFileError,
+  type PolicyBase,
+  policyBase,
+} from "./base-policy.ts";
 import {
   type Area,
   type Catalog,
@@ -29,8 +32,8 @@ import {
   configuredFieldExtensions,
   type FieldExtensions,
   FieldExtensionsError,
-  isPlainMapping,
   loadCatalog,
+  parseCatalog,
   readCatalogFile,
   validateCatalog,
 } from "./catalog.ts";
@@ -59,6 +62,7 @@ import {
   applyImpliedClosure,
   changedFilesFromGit,
   changedFilesFromWorktree,
+  defaultGitRunner,
   GitContextError,
   GitError,
   type GitEvent,
@@ -282,7 +286,8 @@ const HELP = [
   "  --worktree             Include tracked and untracked workspace changes; requires --base <ref>",
   "  --files <path|->       Changed files, one per line, instead of git; - reads stdin",
   "  -z, --null             --files is NUL-separated (git diff -z --name-only), for any file name",
-  "  --base <ref>           Pull request base branch (origin/<ref>...<head>); implies --event pull_request",
+  "  --base <ref>           Pull request base branch (origin/<ref>...<head>); implies --event pull_request.",
+  "                         The configured catalog and its fields are read from the base, never from the change",
   "  --before <sha>         With push: the commit the push moved from (default: the push event's before)",
   "  --event <name>         push | pull_request | workflow_dispatch (default: $GITHUB_EVENT_NAME, else push)",
   "  --head <ref>           Commit to resolve (default: HEAD)",
@@ -296,20 +301,88 @@ const HELP = [
   "  --catalog <path>       The catalog (default: drive.change_areas_catalog in the Jig configuration)",
 ].join("\n");
 
+/** The merged configuration of a run, and the repository file it read from a base. */
+interface ConfigInput {
+  values: Record<string, unknown>;
+  path: string | null;
+}
+
 /** The merged Jig configuration, or a UsageError naming why it could not be read. */
-function readConsumerConfig(): Record<string, unknown> {
+function readConsumerConfig(base: PolicyBase | undefined): ConfigInput {
   try {
-    return readConfig();
+    return base === undefined
+      ? { values: readConfig(), path: null }
+      : baseConfig(base, consumerRoot());
   } catch (err) {
+    if (err instanceof GitError) throw err;
     throw new UsageError(
-      `the Jig configuration cannot be read: ${err instanceof Error ? err.message : String(err)}`,
+      `the Jig configuration cannot be read${atBase(base)}: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }
 
+/** ` at the base <ref>`, for a message about what a base holds. */
+const atBase = (base: PolicyBase | undefined): string =>
+  base === undefined ? "" : ` at the base ${base.ref}`;
+
 interface CatalogInput {
+  /** The catalog's file, or how a message names the base's copy of it. */
   path: string;
+  /** The base's copy; absent, the file at `path` is read. */
+  text?: string;
   fields: FieldExtensions | undefined;
+  /** The repository's files that were read from the base, not the checkout. */
+  fromBase: string[];
+  base?: PolicyBase;
+}
+
+/** `drive` of the merged configuration, or `undefined` when unset. */
+function driveSection(
+  values: Record<string, unknown>,
+): Record<string, unknown> | undefined {
+  const drive = values.drive;
+  if (drive === undefined || drive === null) return undefined;
+  if (isMapping(drive)) return drive;
+  throw new UsageError(
+    withSource(
+      values,
+      "drive",
+      new FieldExtensionsError("drive must be a mapping"),
+    ).message,
+  );
+}
+
+/** The configured catalog's absolute path. */
+function configuredCatalog(
+  values: Record<string, unknown>,
+  base: PolicyBase | undefined,
+): string {
+  const configured = driveSection(values)?.change_areas_catalog;
+  if (configured === undefined || configured === null)
+    throw new UsageError(
+      base === undefined
+        ? "no change-area catalog: pass --catalog <path> or set drive.change_areas_catalog in .config/jig.yaml"
+        : `the base ${base.ref} sets no drive.change_areas_catalog, so this change cannot be classified by it: add the setting and the catalog to the base in a change of their own first`,
+    );
+  if (typeof configured !== "string" || configured.trim() === "")
+    throw new UsageError(
+      `drive.change_areas_catalog must be a path: ${sourceIn(values, "drive.change_areas_catalog")}${atBase(base)}`,
+    );
+  return isAbsolute(configured) ? configured : join(consumerRoot(), configured);
+}
+
+/** The catalog fields the configuration declares. */
+function configuredFields(
+  values: Record<string, unknown>,
+  base: PolicyBase | undefined,
+): FieldExtensions | undefined {
+  try {
+    return configuredFieldExtensions(values);
+  } catch (err) {
+    throw new UsageError(
+      `${withSource(values, "drive", err).message}${atBase(base)}`,
+    );
+  }
 }
 
 /**
@@ -317,47 +390,64 @@ interface CatalogInput {
  * composer `options.catalogPath` is standalone and does not read Jig
  * configuration; otherwise both `drive.change_areas_catalog` and
  * `drive.change_areas_fields` come from the merged Jig configuration, with
- * explicit composer `options.fields` still taking precedence.
+ * explicit composer `options.fields` still taking precedence. `baseRef` names
+ * the base a change is judged by: the configuration and the catalog are then
+ * read from that commit, so the change under judgement decides neither.
  */
 function catalogInput(
   flag: string | undefined,
-  options: { catalogPath?: string; fields?: FieldExtensions },
+  options: { catalogPath?: string; fields?: FieldExtensions; git?: GitRunner },
+  baseRef?: string,
 ): CatalogInput {
   const explicit = flag ?? options.catalogPath;
-  if (explicit !== undefined) return { path: explicit, fields: options.fields };
-  const values = readConsumerConfig();
-  const drive = values.drive;
-  if (drive !== undefined && drive !== null && !isPlainMapping(drive))
+  if (explicit !== undefined)
+    return { path: explicit, fields: options.fields, fromBase: [] };
+  const base =
+    baseRef === undefined
+      ? undefined
+      : policyBase(baseRef, options.git ?? defaultGitRunner);
+  const { values, path: configPath } = readConsumerConfig(base);
+  const path = configuredCatalog(values, base);
+  const fields = options.fields ?? configuredFields(values, base);
+  if (base === undefined) return { path, fields, fromBase: [] };
+  const fromBase = configPath === null ? [] : [configPath];
+  const file = baseFile(base, path);
+  if (file === null) return { path, fields, fromBase, base };
+  if (file.text === null)
     throw new UsageError(
-      withSource(
-        values,
-        "drive",
-        new FieldExtensionsError("drive must be a mapping"),
-      ).message,
+      `the base ${base.ref} has no ${file.path}, which its drive.change_areas_catalog names: add the catalog to the base in a change of its own first`,
     );
-  const configured = isPlainMapping(drive)
-    ? drive.change_areas_catalog
-    : undefined;
-  if (configured === undefined || configured === null)
-    throw new UsageError(
-      "no change-area catalog: pass --catalog <path> or set drive.change_areas_catalog in .config/jig.yaml",
+  return {
+    path: `${file.path}${atBase(base)}`,
+    text: file.text,
+    fields,
+    fromBase: [...fromBase, file.path],
+    base,
+  };
+}
+
+/** The catalog of `input`, validated with the relations a resolution needs. */
+function usableCatalog(input: CatalogInput): Catalog {
+  const { path, text, fields } = input;
+  const catalog =
+    text === undefined
+      ? loadCatalog(path, fields)
+      : parseCatalog(text, path, fields);
+  // A dangling, self or cyclic `impliedBy` would resolve without a word,
+  // leaving an implied area unreached, and two areas sharing an output name
+  // would hide one flag: refuse them like a schema problem.
+  const graph = [...graphProblems(catalog), ...outputNameProblems(catalog)];
+  if (graph.length > 0) throw new CatalogError(path, graph);
+  return catalog;
+}
+
+/** Say that a change's own edits of the catalog or its settings did not count. */
+function reportOwnEdits(input: CatalogInput, changedFiles: string[]): void {
+  const edited = input.fromBase.filter((file) => changedFiles.includes(file));
+  if (input.base !== undefined && edited.length > 0)
+    console.error(
+      `change-areas: this change edits ${edited.join(" and ")}; it is classified by the copy at the base ${input.base.ref}, and its own edits count once they are merged`,
     );
-  if (typeof configured !== "string" || configured.trim() === "")
-    throw new UsageError(
-      `drive.change_areas_catalog must be a path: ${configSource("drive.change_areas_catalog")}`,
-    );
-  const path = isAbsolute(configured)
-    ? configured
-    : join(consumerRoot(), configured);
-  let fields = options.fields;
-  if (fields === undefined) {
-    try {
-      fields = configuredFieldExtensions(values);
-    } catch (err) {
-      throw new UsageError(withSource(values, "drive", err).message);
-    }
-  }
-  return { path, fields };
 }
 
 /**
@@ -408,6 +498,7 @@ function failure(err: unknown, catalog?: string): number {
   if (
     err instanceof UsageError ||
     err instanceof GitContextError ||
+    err instanceof BaseFileError ||
     err instanceof CatalogError
   ) {
     console.error(`change-areas: ${err.message}`);
@@ -531,6 +622,29 @@ function eventOf(args: Args): GitEvent | undefined {
   return event;
 }
 
+/**
+ * The revision whose catalog judges the change: the base the command line
+ * gives, else the base branch of the pull request GitHub Actions runs for;
+ * `undefined` when the run has none (a push, a dispatched run, a file list
+ * without `--base`), which reads the checkout. A projection that resolves no
+ * change shows the checkout's catalog unless `--base` names another.
+ */
+function judgingBase(args: Args): string | undefined {
+  const isStatic =
+    args.areaPaths !== undefined ||
+    args.format === "dorny" ||
+    args.format === "review-table";
+  if (args.base === undefined && isStatic) return undefined;
+  if (args.worktree) return workspaceBase(args);
+  if (args.files !== undefined) return args.base;
+  // Before the base is read: a flag of another event's diff names none.
+  const problem = eventFlagProblem(args);
+  if (problem) throw new UsageError(problem);
+  if (eventOf(args) !== "pull_request") return undefined;
+  const branch = args.base ?? process.env.GITHUB_BASE_REF;
+  return branch ? `origin/${branch}` : undefined;
+}
+
 /** Print the projection `--format` asks for. */
 function emit(args: Args, ctx: ResolutionContext, options: CliOptions): void {
   const gha = () => toGhaOutputs(ctx, options.ghaOutputs?.(ctx) ?? []);
@@ -595,7 +709,7 @@ export async function runCli(
   options: CliOptions = {},
 ): Promise<number> {
   let args: Args;
-  let path: string | undefined;
+  let input: CatalogInput | undefined;
   let catalog: Catalog;
   try {
     args = parseArgs(argv);
@@ -603,20 +717,21 @@ export async function runCli(
       console.log(HELP);
       return 0;
     }
-    const input = catalogInput(args.catalog, options);
-    path = input.path;
-    catalog = loadCatalog(path, input.fields);
-    // A dangling, self or cyclic `impliedBy` would resolve without a word,
-    // leaving an implied area unreached, and two areas sharing an output name
-    // would hide one flag: refuse them like a schema problem.
-    const graph = [...graphProblems(catalog), ...outputNameProblems(catalog)];
-    if (graph.length > 0) throw new CatalogError(path, graph);
+    const explicit = args.catalog ?? options.catalogPath;
+    input = catalogInput(
+      args.catalog,
+      options,
+      explicit === undefined ? judgingBase(args) : undefined,
+    );
+    catalog = usableCatalog(input);
   } catch (err) {
-    return failure(err, path);
+    return failure(err, input?.path);
   }
   if (args.areaPaths !== undefined) {
     if (!Object.hasOwn(catalog.areas, args.areaPaths)) {
-      console.error(`change-areas: no area "${args.areaPaths}" in ${path}`);
+      console.error(
+        `change-areas: no area "${args.areaPaths}" in ${input.path}`,
+      );
       return 2;
     }
     write(
@@ -637,6 +752,7 @@ export async function runCli(
         "--output-gha without a path needs $GITHUB_OUTPUT; name the file",
       );
     changedFiles = changedFilesOf(args, options);
+    reportOwnEdits(input, changedFiles);
   } catch (err) {
     // A missing ref or file list is how the command was called; a git
     // failure is a resolution that could not be made, and throws.

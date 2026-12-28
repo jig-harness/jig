@@ -48,7 +48,10 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-ar
 Use the repository's base branch for `origin/main`. An empty list means
 nothing changed, and owes no checks. The script reads the merge base, tracked
 diff and untracked paths internally, keeps path bytes intact and stops on any
-failed Git command. Other entry points:
+failed Git command. The configured catalog and its declared fields are read
+from the base, never from the change, so a branch cannot classify itself: an
+edit of the catalog counts once it is merged. A base without a catalog, or
+one the clone does not hold, is refused with what to do. Other entry points:
 `--base <branch>` (a pull request's diff, `origin/<branch>...HEAD`), `--event
 push` (every commit since the push event's `before`, or `--before <sha>`;
 the last commit without one), `--event workflow_dispatch --since <ref>`

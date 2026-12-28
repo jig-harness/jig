@@ -277,7 +277,8 @@ describe("standalone, timestamp, and layer-attribution edge cases", () => {
     );
     const res = rawRun(root, "resolve.ts", ["--files", "-"], {
       input: "src/app.ts\n",
-      env: { JIG_HOME: jigHome },
+      // Empty reads the user layer, whatever this process was started with.
+      env: { JIG_HOME: jigHome, JIG_USER_LAYER: "" },
     });
     expectSpawnExit(res, 2);
     expect(res.stderr).toContain('drive.change_areas_fields.area."build+mode"');

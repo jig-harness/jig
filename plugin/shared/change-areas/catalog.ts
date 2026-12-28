@@ -18,7 +18,7 @@
 import { readFileSync } from "node:fs";
 import { Defect } from "../errors.ts";
 import { REVIEWER } from "../forge-logins.ts";
-import { formatField, parseField } from "../config-layers.ts";
+import { formatField, isMapping, parseField } from "../config-layers.ts";
 import { isRecord } from "../guards.ts";
 import { load as loadYaml } from "../yaml.ts";
 import { globProblem } from "../glob.ts";
@@ -166,15 +166,6 @@ const FORBIDDEN_FIELD_NAMES = new Set([
   "constructor",
 ]);
 
-/** True only for plain YAML/JSON mappings (excludes arrays, Date, RegExp, etc.). */
-export function isPlainMapping(
-  value: unknown,
-): value is Record<string, unknown> {
-  if (!isRecord(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
 /** A catalog that failed validation; `problems` lists every reason. */
 export class CatalogError extends Error {
   readonly problems: string[];
@@ -199,6 +190,15 @@ export function readCatalogFile(path: string): unknown {
 /** Read, parse and validate a catalog file. Throws `CatalogError` when invalid. */
 export function loadCatalog(path: string, fields?: FieldExtensions): Catalog {
   return validateCatalog(readCatalogFile(path), fields, path);
+}
+
+/** Parse and validate a catalog's text; `where` names it in errors. */
+export function parseCatalog(
+  text: string,
+  where: string,
+  fields?: FieldExtensions,
+): Catalog {
+  return validateCatalog(loadYaml(text), fields, where);
 }
 
 /** A parsed catalog, validated. Throws `CatalogError` when invalid. */
@@ -313,21 +313,21 @@ function parseFieldScope(
 ): Record<string, FieldType> {
   const scopePath = [...prefix, scope];
   const at = formatField(scopePath);
-  if (!isPlainMapping(value))
+  if (!isMapping(value))
     throw new FieldExtensionsError(`${at} must be a mapping`);
   const builtIn =
     scope === "area" ? builtInAreaFields() : builtInValidationFields();
   const out: Record<string, FieldType> = {};
   for (const [name, type] of Object.entries(value)) {
+    const fieldAt = formatField([...scopePath, name]);
     if (
       name.trim() === "" ||
       /[\s.]/.test(name) ||
       FORBIDDEN_FIELD_NAMES.has(name)
     )
       throw new FieldExtensionsError(
-        `${at}: invalid field name ${JSON.stringify(name)}`,
+        `${fieldAt}: invalid field name ${JSON.stringify(name)}: it must be non-empty, without whitespace or dots, and none of ${[...FORBIDDEN_FIELD_NAMES].join(", ")}`,
       );
-    const fieldAt = formatField([...scopePath, name]);
     if (builtIn.has(name))
       throw new FieldExtensionsError(
         `${fieldAt}: \`${name}\` is a built-in ${scope} field and cannot be redeclared`,
@@ -347,7 +347,7 @@ export function parseFieldExtensions(
 ): FieldExtensions {
   const prefix = typeof where === "string" ? parseField(where) : where;
   const at = formatField(prefix);
-  if (!isPlainMapping(value))
+  if (!isMapping(value))
     throw new FieldExtensionsError(`${at} must be a mapping`);
   for (const key of Object.keys(value))
     if (!(FIELD_SCOPES as readonly string[]).includes(key))
@@ -370,7 +370,7 @@ export function configuredFieldExtensions(
 ): FieldExtensions | undefined {
   const drive = config.drive;
   if (drive === undefined || drive === null) return undefined;
-  if (!isPlainMapping(drive))
+  if (!isMapping(drive))
     throw new FieldExtensionsError("drive must be a mapping");
   const raw = drive.change_areas_fields;
   if (raw === undefined || raw === null) return undefined;
