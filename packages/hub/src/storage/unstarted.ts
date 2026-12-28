@@ -1,9 +1,9 @@
 // Scope: whether an attempt was released before its agent started. The round
 // limits, the host a round prefers and the Work row read it alike.
 import { sql } from "drizzle-orm/sql";
+import { FINISHED_ATTEMPT_SQL } from "./finished-attempt.ts";
 
-const RELEASED =
-  "a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'";
+const RELEASED = `a.terminal LIKE 'released:%' AND a.terminal NOT IN (${FINISHED_ATTEMPT_SQL})`;
 
 /** Whether the attempt `a` is, or may still become, one that was released before
  * its agent started: it is open, or its launch may yet prove unused. */

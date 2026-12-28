@@ -4,6 +4,7 @@ import { reviewerHold } from "./reviewer-health.ts";
 import type { HostStage } from "./host-stages.ts";
 import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
 import { linkedPullOpen } from "./linked-pulls.ts";
+import { finishedAttempt } from "./finished-attempt.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -232,7 +233,7 @@ function obstacle(
       first(
         tx,
         sql`SELECT 1 FROM attempt
-      WHERE p='work' AND work_id=${workId} AND terminal='completed'`,
+      WHERE p='work' AND work_id=${workId} AND ${finishedAttempt("terminal")}`,
       )
     )
       return refuse("work-completed");

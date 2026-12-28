@@ -3,6 +3,7 @@
 import type { LaunchTarget } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { type Queries, readQuery, storedInteger } from "../connection.ts";
+import { isFinishedAttempt } from "../finished-attempt.ts";
 import { allOpenedPulls, startedRepairRounds } from "../publication.ts";
 import { settlementOf } from "../pull-settlement.ts";
 import { parseStoredJson } from "../records.ts";
@@ -120,15 +121,14 @@ function attemptRecord(
   const target = parseStoredJson(row.target_body) as LaunchTarget;
   const attempt = storedInteger(row.attempt_no, "attempt number", 1);
   const pullId = pullOf(row.work_id, attempt);
-  // A pass over an open pull that was cut short did nothing for how it ended.
-  const isCutShort =
-    pullId === row.work_id && row.terminal !== "released:completed";
+  // A pass over an open pull that did not finish did nothing for how it ended.
+  const isCutShort = pullId === row.work_id && !isFinishedAttempt(row.terminal);
   const result = pullId
     ? { ...pull(pullId), ...(isCutShort ? { merged: null } : {}) }
     : {
         merged:
           target.workflow === "pickup" &&
-          row.terminal === "released:completed" &&
+          (isFinishedAttempt(row.terminal) || row.terminal === "failed") &&
           !Number(row.pending_pull)
             ? false
             : null,

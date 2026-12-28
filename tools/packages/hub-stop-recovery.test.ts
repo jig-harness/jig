@@ -15,6 +15,7 @@ import type { WaitReason } from "../../packages/hub/src/core/eligibility/index.t
 import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { RoundDecision } from "../../packages/hub/src/drives/round.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
+import { isFinishedAttempt } from "../../packages/hub/src/storage/finished-attempt.ts";
 import type { RecoveredHubStorage } from "../../packages/hub/src/storage/index.ts";
 import {
   LAPSE_GRACE_MS,
@@ -89,16 +90,13 @@ function releaseReasons(): readonly string[] {
   return ofWork.properties.reason.enum;
 }
 
-/** What a host reports or gives as its reason once the work is finished. */
-const FINISHED = ["completed", "released:completed"];
-
 test("every ending that a host can report and the Hub can record is listed", () => {
   const endings = [
     ...releaseReasons().map((reason) => `released:${reason}`),
     ...hostPart2.workResultTerminalPayload.properties.outcome.enum,
     hostPart2.workResultQuestionPayload.properties.outcome.const,
     LAPSED,
-  ].filter((ending) => !FINISHED.includes(ending));
+  ].filter((ending) => !isFinishedAttempt(ending));
   expect([...new Set([...before.keys(), ...after.keys()])].sort()).toEqual(
     endings.sort(),
   );

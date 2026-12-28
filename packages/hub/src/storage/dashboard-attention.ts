@@ -8,6 +8,7 @@ import { followupWaitDeadlinesAfter } from "./followup-waits.ts";
 import { askedRoundDeadlinesAfter } from "./one-more-round.ts";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { controlInForce } from "./controls-in-force.ts";
+import { FINISHED_ATTEMPT_SQL, finishedAttempt } from "./finished-attempt.ts";
 import { resultAwayDeadlinesAfter } from "./lapse.ts";
 import { waitingDispatch } from "./offers.ts";
 import type { SourceItemRef } from "./source-model.ts";
@@ -27,6 +28,10 @@ import { workFromRefs } from "./work-groups.ts";
 import { type WorkRepository, within } from "./work-repositories.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
+const RESTING_TERMINALS = sql.raw(
+  `(${FINISHED_ATTEMPT_SQL},'released:superseded','released:stopped')`,
+);
+
 /** These are proofs of rest. Everything else, including a new stored value,
  * stays visible. Ended historical attempts and offers do not keep a row. */
 function unfinishedRecords(nowMs: number) {
@@ -35,13 +40,12 @@ function unfinishedRecords(nowMs: number) {
       EXISTS (SELECT 1 FROM json_each(o.eligibility)
         WHERE key NOT IN ('pickupPosition','offerId')
           AND NOT (key IN ('baseRefusal','dispatchBaseRefusal') AND value IS ''))
-      OR coalesce((SELECT a.terminal NOT IN
-        ('completed','published','released:completed','released:superseded','released:stopped')
+      OR coalesce((SELECT a.terminal NOT IN ${RESTING_TERMINALS}
         FROM attempt AS a WHERE a.p=o.p AND a.work_id=o.work_id
         ORDER BY a.attempt_no DESC LIMIT 1),0)
       OR (o.remaining=0 AND o.work_id LIKE 'issue:%' AND NOT EXISTS
         (SELECT 1 FROM attempt AS a WHERE a.p=o.p AND a.work_id=o.work_id
-          AND a.terminal IN ('completed','published','released:completed')))
+          AND ${finishedAttempt("a.terminal")}))
     )
     UNION SELECT work_id FROM attempt WHERE p='work' AND terminal IS NULL
     UNION SELECT work_id FROM offer WHERE p='work' AND status NOT IN

@@ -16,6 +16,7 @@ import { sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { FOLLOWUP_WAIT, followupWaitUntil } from "./followup-waits.ts";
+import { finishedAttempt, isFinishedAttempt } from "./finished-attempt.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   madeEffect,
@@ -204,7 +205,7 @@ function attemptsOn(tx: Queries, workId: string) {
   const ends = rows.filter(({ isFollowup }) => isFollowup === 1n);
   const prior = rows.some(({ terminal }) => terminal === null)
     ? ("working" as const)
-    : ends.some(({ terminal }) => terminal === "completed")
+    : ends.some(({ terminal }) => isFinishedAttempt(terminal))
       ? ("done" as const)
       : undefined;
   const worked = ends.filter(
@@ -499,7 +500,7 @@ const followedUp = sql`(typeof(i.number)='text'
       CROSS JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id AND r.attempt_no=a.attempt_no
       CROSS JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
     WHERE a.p='work' AND a.work_id=i.work_id
-      AND a.terminal='completed' AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
+      AND ${finishedAttempt("a.terminal")} AND json_extract(o.payload,'$.followup') IS NOT NULL))`;
 
 /** The managed pulls of every listed repository in one statement, without those
  * whose follow-up is over. Finding the openings reads every effect, so it is
