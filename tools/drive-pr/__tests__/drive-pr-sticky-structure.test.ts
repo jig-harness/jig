@@ -39,7 +39,10 @@ describe("sticky structure", () => {
     ["in a sentence", `The reviewer writes ${LIVE_DECLARATION}`],
     ["in a code span", `\`${LIVE_DECLARATION}\``],
     ["in a fence", `\`\`\`md\n${LIVE_DECLARATION}\n\`\`\``],
-    ["in emphasized prose", "_Some findings without a diff-anchorable line_"],
+    [
+      "in emphasized prose",
+      "_Some findings without a diff-anchorable line are fine._",
+    ],
   ])("does not read the reviewer's words %s as a count", (_, body) => {
     expect(parseDeclaredUnanchored(body)).toBe(0);
   });
