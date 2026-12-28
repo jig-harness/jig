@@ -185,13 +185,19 @@ const isMergeable = (r: PullReadinessFacts | undefined) =>
     r.earlierComparison?.mergeable === "MERGEABLE");
 
 /** Whether a review of this head came from the configured reviewer, once none of
- * its checks is pending. The policy can also ask for its own word. Without a
- * reviewer, nobody can tell whether a person has more to say, so their comments
- * wait for the checks. */
+ * its checks is pending. Its own word for this head settles it. Where the policy
+ * asks for none, only a check that passed does, since a red one may have been
+ * cancelled. Without a reviewer, nobody can tell whether a person has more to
+ * say, so their comments wait for the checks. */
 const isReviewIn = (
   { reviewers }: NonNullable<ReturnType<typeof headChecks>>,
-  { reviewedHead }: PullReadinessFacts,
-) => reviewedHead && reviewers.some(({ reviewSkipped }) => !reviewSkipped);
+  { policy, reviewedHead }: PullReadinessFacts,
+) =>
+  reviewedHead &&
+  reviewers.some(
+    ({ reviewSkipped, status }) =>
+      !reviewSkipped && (policy?.reviewWitness || status === "passed"),
+  );
 
 /** A conflict can be repaired before checks exist. Otherwise wait for the
  * head's evidence and checks even when no review point or failure is known yet.

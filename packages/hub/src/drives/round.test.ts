@@ -88,6 +88,22 @@ const reviewed = (
   };
 };
 
+const witness = {
+  mode: "sticky" as const,
+  logins: ["reviewer"],
+  requireBot: true,
+  stickyMarker: "<!-- ai-code-review -->",
+  shaMarker: "ai-reviewed-sha",
+};
+/** A reviewer whose own summary has to name the head. */
+const summarized = (...args: Parameters<typeof reviewed>) => {
+  const facts = reviewed(...args);
+  return {
+    ...facts,
+    policy: facts.policy && { ...facts.policy, reviewWitness: witness },
+  };
+};
+
 const open: RoundFacts = {
   pull: {
     repo: "sample/widgets",
@@ -363,7 +379,7 @@ const cases: [string, Partial<RoundFacts>, object][] = [
         [
           check("failed"),
           check("pending", { id: "14", name: "types" }),
-          reviewer("failed"),
+          reviewer("passed"),
         ],
         { points },
       ),
@@ -379,6 +395,20 @@ const cases: [string, Partial<RoundFacts>, object][] = [
       readiness: reviewed([check("pending"), reviewer("pending")], { points }),
     },
     { kind: "wait", reason: "reviewer" },
+  ],
+  [
+    "a reviewer's red check may have been cancelled, so nothing starts early",
+    {
+      readiness: reviewed([check("pending"), reviewer("failed")], { points }),
+    },
+    { kind: "wait", reason: "checks" },
+  ],
+  [
+    "unless its own summary names this head",
+    {
+      readiness: summarized([check("pending"), reviewer("failed")], { points }),
+    },
+    { kind: "round", round: { task: "review.respond", points, checks: [] } },
   ],
   [
     "a red check alone waits for the other checks",
@@ -630,14 +660,6 @@ test("a required check that never started holds a repair place only as a bounded
 });
 
 const earlierBase = "c".repeat(40);
-const witness = {
-  mode: "sticky" as const,
-  logins: ["reviewer"],
-  requireBot: true,
-  stickyMarker: "<!-- ai-code-review -->",
-  shaMarker: "ai-reviewed-sha",
-};
-
 const olderMergeable = (
   checks: readonly PullCheck[],
   more: Partial<PullReadinessFacts> = {},

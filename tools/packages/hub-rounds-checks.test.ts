@@ -157,6 +157,13 @@ test("a finished review starts its round while the checks run, and takes along o
   expect(on.due()).toEqual([ROUND]);
   expect(await on.offer()).toMatchObject({ ok: true });
   expect(await on.claim()).toMatchObject({ attempt: 1 });
+  expect(
+    on.hub.hub.runningRound(ROUND, on.enrollment.hostId)?.round,
+  ).toMatchObject({
+    task: "review.respond",
+    points: [{ id: "thread-1" }],
+    checks: [{ id: "12", name: "gates" }],
+  });
 });
 
 test("a check that passes meanwhile leaves the offered round as it is", async () => {
