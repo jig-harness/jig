@@ -8,7 +8,7 @@ import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import { createRequire } from "node:module";
 import { basename, join } from "node:path";
-import type { Cut, Cuts, Outcome } from "./lost-flush-hub.ts";
+import type { Cut, Cuts } from "./lost-flush-hub.ts";
 
 // An import of `node:fs` would bind its names before they are replaced below.
 const fs: typeof import("node:fs") = createRequire(import.meta.url)("node:fs");
@@ -48,6 +48,7 @@ const flushed = (file: number) => {
 const real = {
   fsync: fs.fsync,
   fsyncSync: fs.fsyncSync,
+  readSync: fs.readSync as (...args: unknown[]) => number,
   writeSync: fs.writeSync as (...args: unknown[]) => number,
 };
 Object.assign(fs, {
@@ -71,6 +72,20 @@ Object.assign(fs, {
     real.fsyncSync(file);
     flushed(file);
     step();
+  },
+  /** Past the page cache the disk answers, which never got the lost pages. */
+  readSync(file: number, ...rest: [Buffer, number, number, number]) {
+    const read = real.readSync(file, ...rest);
+    if (lost.size === 0 || nameOf(file) !== wal || !isDirect(file)) return read;
+    const [bytes, to, , from] = rest;
+    for (const number of lost) {
+      const place = number * page - from;
+      if (again.has(number) || place < 0 || place >= read) continue;
+      const end = to + Math.min(read, place + page);
+      bytes.fill(0, to + place, end);
+      pageOf(onDisk, number).copy(bytes, to + place, 0, end - to - place);
+    }
+    return read;
   },
   writeSync(file: number, ...rest: [unknown, number, number, number]) {
     const written = real.writeSync(file, ...rest);
@@ -192,10 +207,14 @@ function step() {
   if (broken !== "hub") save(state(everLost, true));
 }
 
-const { NEW, nextStart, VIEWERS } = await import("./lost-flush-hub.ts");
+const { NEW, nextStart, reportOutcome, runStartCommand, VIEWERS } =
+  await import("./lost-flush-hub.ts");
 const logged: unknown[] = [];
-const hub = await nextStart(directory, copied === "copy", (input) =>
-  logged.push(input),
+const addsCopy = command === "cuts-of-new-copy";
+const hub = await nextStart(
+  directory,
+  copied === "copy" && !addsCopy,
+  (input) => logged.push(input),
 );
 
 /** Serve until the write error, and note what it took from the disk. */
@@ -259,25 +278,6 @@ function saveCuts() {
   writeFileSync(at("cuts.json"), JSON.stringify(result));
 }
 
-/** Say what this start holds, or why it refused. */
-async function report(reason: "reconcile" | "restore") {
-  const outcome: Outcome = await hub.start(reason).then(
-    async (started) => {
-      await using _ = started;
-      return {
-        started: Object.fromEntries(
-          VIEWERS.map((viewer) => [viewer, started.revision(viewer)]),
-        ),
-      };
-    },
-    (error: { code?: string; message?: string }) => ({
-      refused: `${error.code}`,
-      message: `${error.message} ${JSON.stringify(logged)}`,
-    }),
-  );
-  writeFileSync(at("outcome.json"), JSON.stringify(outcome));
-}
-
 if (command === "cuts" || command === "cuts-lagging") {
   {
     await using _first = await meetWriteError();
@@ -291,6 +291,12 @@ if (command === "cuts" || command === "cuts-lagging") {
   cutting = true;
   await hub.rebuildLog();
   saveCuts();
+} else if (addsCopy) {
+  await (await meetWriteError())[Symbol.asyncDispose]();
+  cutting = true;
+  hub.remakeCopy();
+  step();
+  saveCuts();
 } else if (command === "killed") {
   await meetWriteError();
   const left = { acknowledged, onDisk: onDisk.toString("base64") };
@@ -301,12 +307,7 @@ if (command === "cuts" || command === "cuts-lagging") {
   await cutNextStart(command === "cuts-of-restore" ? "restore" : "reconcile");
 } else if (command === "start-refused") {
   refusing = true;
-  await report("reconcile");
-} else if (command === "remake-copy") {
-  hub.remakeCopy();
-  await report("reconcile");
-} else if (command === "start") await report("reconcile");
-else {
-  if (command === "rebuild-and-restore") await hub.rebuildLog();
-  await report("restore");
+  await reportOutcome(hub, directory, logged, "reconcile");
+} else {
+  await runStartCommand(hub, command, directory, logged);
 }

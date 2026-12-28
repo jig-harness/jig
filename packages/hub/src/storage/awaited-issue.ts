@@ -22,8 +22,6 @@ export interface TrackerKeys {
   readonly saidAtMs: number;
 }
 const NO_TRACKER: TrackerKeys = { prefixes: [], saidAtMs: Infinity };
-/** No tracker has said anything yet. */
-const UNKNOWN: TrackerKeys = { prefixes: [], saidAtMs: -Infinity };
 
 /** The prefix and the number of an issue key in upper case. */
 export function keyParts(key: string) {
@@ -112,18 +110,13 @@ export interface AwaitedIssue {
   readonly unsure?: true;
 }
 
-const hasTracker = (db: Queries) =>
-  first(
-    db,
-    sql`SELECT 1 FROM partition_head WHERE p>='tracker:' AND p<'tracker;' LIMIT 1`,
-  ) !== undefined;
-
 /** The issue that the follow-up of this merge waits for, for a person to read.
  * Only for a merge that this Hub would otherwise follow up. */
 export function followupAwaits(
   db: Queries,
   item: SourceItemView,
   nowMs: number,
+  trackerKeys: TrackerKeys = NO_TRACKER,
 ): AwaitedIssue | undefined {
   const { repositoryId, closedAtMs } = item;
   if (closedAtMs === null || closedAtMs < nowMs - MERGE_LOOKBACK_MS)
@@ -138,10 +131,11 @@ export function followupAwaits(
   )
     return undefined;
   const branch = facts.headBranch?.name ?? "";
-  const known = awaitedKey(db, item, branch, repositoryId);
-  if (known !== undefined) return { key: known };
-  const key = hasTracker(db)
-    ? awaitedKey(db, item, branch, repositoryId, UNKNOWN)
-    : undefined;
-  return key === undefined ? undefined : { key, unsure: true };
+  const key = awaitedKey(db, item, branch, repositoryId, trackerKeys);
+  if (key === undefined) return undefined;
+  const { prefix } = keyParts(key);
+  return trackerKeys.prefixes.includes(prefix) ||
+    hasPrefix(db, repositoryId, prefix)
+    ? { key }
+    : { key, unsure: true };
 }

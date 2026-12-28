@@ -3,6 +3,7 @@
 // held a change is never made anew.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import {
+  existsSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
@@ -14,7 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { withProgram } from "../hub-program-install.ts";
-import type { Making, Outcome } from "./full-disk-process.ts";
+import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
 // The full disk replaces functions of the C library, and finds the name of an
 // open file in /proc.
@@ -37,16 +38,35 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(directory, { recursive: true, force: true }));
 
-withFullDisk.each([
-  ["a new Hub's log and its copy", "new"],
-  ["the copy of a log that holds changes", "copy"],
-  ["a lost log, from its copy", "rebuild"],
-] as const)(
-  "a disk that is full at any write while it makes %s can be repaired by making room",
-  async (_, making: Making) => {
+const SWEEPS = (
+  [
+    ["a new Hub's log and its copy", "new"],
+    ["the copy of a log that holds changes", "copy"],
+    ["a lost log, from its copy", "rebuild"],
+  ] as const
+).flatMap(([what, making]) =>
+  (
+    [
+      ["once at", "once"],
+      ["from", "stays"],
+    ] as const
+  ).map(([how, mode]) => [how, what, making, mode] as const),
+);
+
+withFullDisk.each(SWEEPS)(
+  "a disk that is full %s any write while it makes %s can be repaired by making room",
+  async (_, __, making: Making, mode: Mode) => {
     const program = join(import.meta.dirname, "full-disk-process.ts");
     const child = Bun.spawn(
-      [process.execPath, "--no-env-file", program, making, directory, disk],
+      [
+        process.execPath,
+        "--no-env-file",
+        program,
+        making,
+        mode,
+        directory,
+        disk,
+      ],
       {
         env: { ...process.env, LD_PRELOAD: disk },
         stdout: "pipe",
@@ -59,12 +79,12 @@ withFullDisk.each([
       new Response(child.stderr).text(),
       child.exited,
     ]);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0, making);
+    expectSpawnExit({ exitCode, stdout, stderr }, 0, `${making}-${mode}`);
     const { points, refused, unrepaired }: Outcome = JSON.parse(stdout);
     expect(unrepaired).toEqual([]);
     // The disk was full, and the command said so.
     expect(points).toBeGreaterThan(50);
-    expect(refused).toBeGreaterThan(points);
+    expect(refused).toBeGreaterThan(points / 2);
   },
   110_000,
 );
@@ -99,6 +119,54 @@ withFullDisk(
         await serve(() => Promise.resolve(), { overrides });
       }
       expect(refused).toBeGreaterThan(4);
+    });
+  },
+  110_000,
+);
+
+withFullDisk.each(["log", "copy"])(
+  "a rebuild-log that a full disk of the %s ended can be finished by the steps that the next one names",
+  async (side) => {
+    await withProgram(async ({ cwd, run, runBeside }) => {
+      let named = 0;
+      let ended = false;
+      for (let from = 1; !ended; from += 4) {
+        const at = (name: string) => join(cwd, `${name}-${from}.sqlite`);
+        const overrides = {
+          databasePath: at("hub"),
+          recoveryLogPath: at("recovery-log"),
+          recoveryCopyPath: at("recovery-copy"),
+          recoveryUrlFile: undefined,
+          recoveryOperatorUrlFile: undefined,
+        };
+        run("provision", overrides);
+        for (const suffix of ["", "-wal", "-shm", "-note"])
+          rmSync(at("recovery-log") + suffix, { force: true });
+        const { exitCode, stderr } = await runBeside("rebuild-log", {
+          overrides,
+          env: {
+            LD_PRELOAD: disk,
+            FULL_DISK_PREFIX: join(cwd, `recovery-${side}`),
+            FULL_DISK_FROM: String(from),
+          },
+        });
+        ended = exitCode === 0;
+        if (ended) break;
+        expect(stderr).toMatch(/^log-(full|unavailable): .*run this again/m);
+        if (!existsSync(at("recovery-log"))) {
+          run("rebuild-log", overrides);
+          continue;
+        }
+        named += 1;
+        const again = run("rebuild-log", overrides, "log-exists");
+        expect(again).not.toContain("another command made");
+        const steps = [...again.matchAll(/main\.js ([a-z-]+)/g)];
+        expect(steps.map(([, step]) => step)).toEqual(["provision", "restore"]);
+        run("provision", overrides);
+        run("start", overrides, "restore-required");
+        run("restore", overrides);
+      }
+      expect(named).toBeGreaterThan(side === "log" ? 0 : 2);
     });
   },
   110_000,

@@ -33,6 +33,9 @@ export interface RecoveredOutboundOptions {
   readonly storage: OutboundStorage;
   readonly registry: BreakerRegistry;
   readonly clock: HubClock;
+  /** Optional mapping from scoped outbound keys to legacy unscoped keys whose
+   * same-destination holds and grants carry over across key renames. */
+  readonly legacyKeys?: ReadonlyMap<string, string>;
   /** Told once about each way a key's storage fails. `invalid-database` is a
    * record that cannot be read, `storage-error` the database itself. */
   readonly onFault?: (key: string, code: HubStorageError["code"]) => void;
@@ -73,9 +76,15 @@ const unavailable = failed("store-unavailable");
 
 /** The store over the records as they are, whichever epoch wrote them. */
 function storedRecords(options: RecoveredOutboundOptions): BreakerStore {
-  const { storage, clock } = options;
+  const { storage, clock, legacyKeys } = options;
   const { recoveryEpoch } = storage.fence;
   const attempt = guarded(options);
+  const targetOf = (key: string, destination: string) => {
+    const legacyKey = legacyKeys?.get(key);
+    return legacyKey === undefined
+      ? { key, destination }
+      : { key, destination, legacyKey };
+  };
 
   /** A key without a record was never held. */
   function current(key: string, stored: BreakerRecord | undefined) {
@@ -90,7 +99,7 @@ function storedRecords(options: RecoveredOutboundOptions): BreakerStore {
   return {
     async read(key, signal) {
       const record = await attempt(key, signal, ({ destination }) =>
-        current(key, storage.breakerRecord({ key, destination })),
+        current(key, storage.breakerRecord(targetOf(key, destination))),
       );
       return record ? ok(record) : unavailable;
     },
@@ -101,7 +110,7 @@ function storedRecords(options: RecoveredOutboundOptions): BreakerStore {
     ): Promise<Outcome<Answer, StoreFailureCode>> {
       const decided = await attempt(key, signal, ({ destination }) =>
         storage.decideBreaker(
-          { key, destination },
+          targetOf(key, destination),
           clock.wallMs,
           (stored) => decide(current(key, stored)),
           signal,
@@ -166,17 +175,25 @@ export function recoveredBlocks(
     NonNullable<OutboundGrant["parent"]>
   > = new Map(),
 ): GrantBlock {
-  const { storage, clock } = options;
+  const { storage, clock, legacyKeys } = options;
   const attempt = guarded(options);
+  const withLegacy = <T extends { readonly key: string }>(entry: T) => {
+    const legacyKey = legacyKeys?.get(entry.key);
+    return legacyKey === undefined ? entry : { ...entry, legacyKey };
+  };
   return async ({ key, ...block }, signal) => {
-    const parent = budgetParents.get(key);
+    const rawParent = budgetParents.get(key);
+    const parent = rawParent && {
+      ...withLegacy(rawParent),
+      ...(rawParent.reserve ? { reserve: withLegacy(rawParent.reserve) } : {}),
+    };
     const granted = await attempt(
       parent?.key ?? key,
       signal,
       ({ destination }) =>
         storage.grantOutbound(
           {
-            key,
+            ...withLegacy({ key }),
             destination,
             ...block,
             nowMs: clock.wallMs(),

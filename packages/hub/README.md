@@ -188,17 +188,39 @@ synchronous copy of the log. Every append, erasure and fence move is synced in
 the copy before the Hub acknowledges it, and a copy that cannot be written stops
 the Hub. A start refuses a log that is behind its copy, because the database and
 log may have been rolled back together. A copy that misses only the last entries
-is brought up to date by the start. When the copy is damaged, empty or no log at
-all and no damage was found in the log itself, the start refuses with
-`log-invalid` and names the copy. The Hub checks the log's format and SQLite
-structure, entries, payloads and evidence after the copy fails its own check.
-If `recoveryCopyPath` is right, stop the Hub and move the copy and its
-`-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a symbolic
-link, move the link away too. Run `provision` to make a new copy from the log.
-Do this only if neither the database nor the log was put back from a backup
-or a snapshot. The Hub warns with `hub.recovery-copy` when the copy and the log
-share a file system. The copy covers a lost first disk, and
-`rebuild-log` makes the log again from it under a new recovery epoch.
+is brought up to date by the start.
+
+When the two files do not fit, the start checks both: SQLite's structure, the
+entries, payloads and evidence, and what each file tells of that the other one
+lacks. `provision` and `restore` do the same. Each refusal names the next step,
+and says so when that step can lose something:
+
+- **The log is whole and holds all that the copy tells of.** The copy is damaged,
+  lost something or was put back. The refusal is `log-invalid` or `log-replaced`
+  and names the copy. If `recoveryCopyPath` is right, stop the Hub and move the
+  copy and its `-wal`, `-shm` and `-note` files away. If `recoveryCopyPath` is a
+  symbolic link, move the link away too. Run `provision` to make a new copy from
+  the log. When the copy is damaged, do this only if neither the database nor the
+  log was put back from a backup or a snapshot.
+- **Otherwise, when the copy is whole and holds all that the log tells of,** follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost).
+- **One file is whole, but the other one tells of something that it lacks.** The
+  Hub cannot tell a change that nobody was told of, as a power cut leaves it, from
+  one that is lost. The refusal says what the way by hand can lose. From a whole
+  copy: move the log away and follow
+  [After the recovery log is lost](#after-the-recovery-log-is-lost). From a whole
+  log: move the copy away and run `provision`. Keep the files that you move away.
+- **Neither is whole and as the Hub left it.** The refusal says that neither file
+  can be made again from the other, and changes nothing. Keep both files. Put back
+  the directory of the log that the Hub used last, if it was only moved. Otherwise
+  [set up a new Hub](#after-the-recovery-log-is-lost).
+
+A start does not look for damage that both files share. The Hub warns with
+`hub.recovery-copy` when the copy and the log share a file system. The copy covers
+a lost first disk, and `rebuild-log` makes the log again from it under a new
+recovery epoch. It first checks the copy in the same way, and makes no log from a
+damaged one. With the log gone, nothing shows that a copy lost evidence, a purge
+mark or an authority advance.
 
 Keep these rules, because no database server enforces them:
 
@@ -237,7 +259,7 @@ start.
 | --- | --- |
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
-| `log-exists` | Another `provision` was faster. |
+| `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
 | `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
 | `log-moved` | The log was made at another path. |
 | `log-replaced` | The file is not as the Hub left it. |
@@ -331,6 +353,13 @@ they remain. Run `rebuild-log` to make the log again from the copy under a new
 recovery epoch. If the database was lost too, put back a backup or run
 `provision`. Run `restore` before starting the Hub, even if the database
 survived.
+
+If `rebuild-log` ends with an error, as on a full disk, repair the cause and run
+it again. When it then answers `log-exists`, the earlier run may have made the
+log before it ended. If you had moved every older log away before that run, this
+is the new one: run `provision`, which brings the copy up to date, and then
+`restore`. Otherwise it may be an older or refused log: move it away as above and
+run `rebuild-log` again.
 
 ```sh
 bun --no-env-file --no-install main.js rebuild-log hub.json
@@ -1473,6 +1502,7 @@ agent, with a number of slots:
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
 | `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
+| `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). Git has five minutes for a checkout: at 10, two checkouts of 2 GiB at once both run out of time. At 60, the advised rate, about 17 GiB fit, all preparations together. |
 
 A new attempt takes the next eligible runner by weight, or in list order when
 no runner names a weight. The host keeps the weighted turn across restarts.
@@ -1829,9 +1859,13 @@ A host prepares one workspace at a time. The checkout and an install that copies
 every package write gigabytes within seconds, and while the disk catches up,
 everything else on the same file system waits for it, the Hub's own writes too.
 So an attempt that the host claimed while another one is prepared waits for its
-turn, with its lease kept, and its agent starts that much later. On a host
-whose disk keeps up, allow more at once with `"preparations": 2` in the host's
-configuration (at most 200).
+turn, with its lease kept, and its agent starts that much later. A repair round
+goes before other work that waits. An attempt asks GitHub what it needs, such as
+a missing commit, before it waits for its turn, so a slow answer there holds up
+only other fetches of the same clone. A pickup that waits when the dispatcher is
+stopped gets its try back, once across stops and lapsed leases; a follow-up
+spends one of its three. On a host whose disk keeps up, allow more at once with
+`"preparations": 2` in the host's configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
 journal says `not-started` with the command, its exit code and the last lines it
@@ -1841,6 +1875,39 @@ on this host`), a pinned mise tool that the host does not have (`biome 2.1.3
 not fit its manifest, a registry that is not allowed (`403`), and the time
 limit. When the harness refuses the prepared worktree, its reason names the file
 that may not be there.
+
+### How fast a preparation writes
+
+A host prepares attempts as fast as its disk takes the writes, unless its
+configuration names a rate. **On a machine that also runs the Hub, set
+`"preparationMiBPerSecond": 60`** and restart the dispatcher. A lower rate helps
+when the Hub still reports slow writes while an attempt is prepared.
+
+With a rate, all preparations of the host together write about that much each
+second on average, the checkouts and the setup commands. When they are ahead of
+it, the dispatcher stops their processes for a moment. It looks every few
+milliseconds, so a short burst can be faster, and this is no strict limit. A
+small write beside them, such as the Hub's, then mostly finds the disk's queue
+short.
+
+**A large repository starts much later with a rate, from its first attempt on.**
+In our simulation, an install that writes 5 gigabytes took 87 seconds at 60
+instead of 7. The time limit of the setup counts the stops too, so at 60 a
+repository whose setup writes more than about 15 gigabytes needs a longer
+`workspace.setup_timeout_minutes`. The message of a setup that ran out of time
+names the rate.
+
+**To switch the pace off again**, take the line out and restart the dispatcher.
+It reads the rate only when it starts, and refuses a reload while the file adds,
+changes or removes the line. A dispatcher from before this setting does not
+start with a file that names it, so take the line out before you go back to one.
+
+The pace needs no right beyond the unit's own `Delegate=yes`: it uses the freezer
+of control groups v2 (Linux 5.2 or later) and the kernel's count of what a
+process writes. Where the host lacks one of them, attempts are prepared at full
+speed, and the journal says `preparation-pace-unavailable` once with the reason.
+The pace covers what a preparation writes, not the agent's own work, nor other
+programs on the disk. It makes long waits rarer; a slow disk can still have one.
 
 ## Publish what an attempt made
 
@@ -3739,7 +3806,11 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly.
+  directly. A single issue that Jira cannot read does not open the site's
+  circuit breaker or stop the listing: the other issues go on, Health stays
+  `ok` and names how many issues could not be read, and after a direct issue
+  failure the Hub checks the site itself so a real outage still opens
+  the breaker.
 - **States and priorities.** The status categories To Do, In Progress and Done
   count as queued, in progress and done; a resolution such as "Won't Do" or
   "Duplicate" as cancelled. Jira's priorities Highest, High, Medium, Low and
@@ -4318,7 +4389,7 @@ repository (`sourceReads`, requested with `X-Jig-Source-Reads: 1`):
 
 | State | Meaning |
 | --- | --- |
-| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. |
+| `ok` | The last check and listings came through. Just after a restart it rests on the last whole scan until the first listing ends. When single Jira issues could not be read, `reason` names how many (for a viewer who sees every repository the source feeds). |
 | `waiting` | The source was never read whole. |
 | `failing` | The last check or listing did not come through, or the last scan of a source that nothing lists. The Hub tries again by itself. |
 | `refused` | The source refuses the Hub's token or key. The reason says what to replace. |

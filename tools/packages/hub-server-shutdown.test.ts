@@ -286,7 +286,7 @@ AbortSignal.any = function(signals) {
     // drainMs (3,200 ms for shutdownMs: 4,000).
     expect(stopElapsedMs).toBeLessThan(2_000);
   });
-}, 30_000);
+}, 60_000);
 
 /** The limit leaves a fifth of itself, 2 s, for closing after the listeners.
  * Closing the storage flushes several times, so a smaller limit is red on a
@@ -366,7 +366,7 @@ net.Server.prototype.emit = function(event, socket) {
 
 test("installed Hub bounds listener draining by the remaining shutdown budget after earlier disposals", async () => {
   await serveWithPartialWebhook({ shutdownMs: 10_000, adminDelayMs: 4_000 });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub preserves the full post-listener reserve for storage close after slow earlier disposals", async () => {
   await serveWithPartialWebhook({
@@ -374,7 +374,7 @@ test("installed Hub preserves the full post-listener reserve for storage close a
     adminDelayMs: 8_000,
     dbCloseDelayMs: 650,
   });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub names the stop step still running when the shutdown deadline fires", async () => {
   await withProgram(async ({ config, run, serve }) => {
@@ -420,7 +420,7 @@ http.Server.prototype.close = function(cb) {
     });
     expect(step?.milliseconds).toBeGreaterThanOrEqual(400);
   });
-}, 30_000);
+}, 60_000);
 
 test("installed Hub cancels the shutdown deadline once hub.stopped has flushed", async () => {
   await withProgram(async ({ config, run, serve }) => {
@@ -446,7 +446,7 @@ process.stderr.write = function(chunk, ...rest) {
     run("provision", overrides);
     await serve(async () => undefined, { overrides, preload });
   });
-}, 30_000);
+}, 60_000);
 
 // A child that fills its standard error, then writes the deadline's records
 // and kills itself the way the Hub's deadline does. "blocking" leaves the

@@ -142,6 +142,7 @@ async function lostPull({
     /** Why the host could not hand its text over. */
     lost,
     reservationId,
+    invocationId,
     look,
     text: async () =>
       ((await look()).payload as unknown as { text?: SentText | null }).text,
@@ -504,4 +505,35 @@ test("an unconsumed reservation of a revoked host sends no text field", async ()
   expect(reply.status).toBe(200);
   expect(reply.payload).toMatchObject({ state: "waiting", sentAtMs: null });
   expect(reply.payload).not.toHaveProperty("text");
+});
+
+test("the protocol catalog names the codes effect.sent-text answers, not lease-lost", async () => {
+  const catalog = readFileSync(
+    join(
+      import.meta.dir,
+      "../../design/hub-protocol/catalog-effects-and-extensions.md",
+    ),
+    "utf8",
+  );
+  const start = catalog.indexOf(
+    "**Beside the frozen contract — `effect.sent-text`",
+  );
+  assert(start >= 0);
+  const end = catalog.indexOf("\n### ", start);
+  const section = catalog.slice(start, end >= 0 ? end : undefined);
+  const codesLine = section
+    .split("\n")
+    .find((line) => line.includes("**Coded failure modes:**"));
+  assert(codesLine);
+  expect(codesLine).toContain("`reconciliation-proof-invalid`");
+  expect(codesLine).toContain("`not-found`");
+  expect(codesLine).toContain("`grant-stale`");
+  expect(codesLine).not.toContain("`lease-lost`");
+
+  await using on = await lostPull();
+  const firstDigit = on.invocationId[0] === "f" ? "0" : "f";
+  const differentInvocation = firstDigit + on.invocationId.slice(1);
+  await expect(
+    on.tell(excerptOf(TITLE, BODY), differentInvocation),
+  ).rejects.toMatchObject({ code: "reconciliation-proof-invalid" });
 });

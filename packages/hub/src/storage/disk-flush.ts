@@ -103,6 +103,48 @@ function writeAll(file: number, bytes: Buffer, at: number) {
     done += writeSync(file, bytes, done, bytes.length - done, at + done);
 }
 
+/** Whether the disk itself holds these bytes. A direct read first writes what
+ * memory still has to write, and then asks the disk. It can go past the end of
+ * the file, and stops there. */
+function diskHolds(direct: number, bytes: Buffer, at: number, stored: Buffer) {
+  const blocks = Math.ceil(bytes.length / DIRECT_BLOCK) * DIRECT_BLOCK;
+  let done = 0;
+  while (done < bytes.length) {
+    const read = readSync(direct, stored, done, blocks - done, at + done);
+    if (read === 0) return false;
+    done += read;
+  }
+  return bytes.equals(stored.subarray(0, bytes.length));
+}
+
+/** Prove that a file which another program may have open is durable, and leave
+ * it untouched when it is: a Hub that serves refuses a log that anybody else
+ * wrote to. Only after a flush that failed does the disk hold other bytes. The
+ * Hub that met this has stopped writing, and the file is written again. Where a
+ * file cannot be read past the page cache this only flushes it. */
+export function settleFlushed(path: string) {
+  const file = openSync(path, "r");
+  let direct: number | undefined;
+  let isSettled = true;
+  try {
+    direct = openDirect(path);
+    const { size } = fstatSync(file);
+    const bytes = pagesOf(rewriteBytes);
+    const stored = pagesOf(rewriteBytes);
+    for (let at = 0; direct !== undefined && isSettled && at < size; ) {
+      const piece = bytes.subarray(0, Math.min(rewriteBytes, size - at));
+      readAll(file, piece, at, path);
+      isSettled = diskHolds(direct, piece, at, stored);
+      at += piece.length;
+    }
+    if (isSettled) fsyncSync(file);
+  } finally {
+    if (direct !== undefined) closeSync(direct);
+    closeSync(file);
+  }
+  if (!isSettled) rewriteFlushed(path);
+}
+
 /** Make everything that a file reads as now durable. After a flush that failed,
  * Linux still answers reads with what was written and never writes it again, so
  * whoever goes on after it builds on bytes that a power cut takes away. Written
