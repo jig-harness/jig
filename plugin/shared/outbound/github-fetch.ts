@@ -387,6 +387,7 @@ export function githubFetchTransport(options: GitHubFetchOptions) {
     try {
       const response = await options.fetch(sending.url, {
         method: sending.method,
+        keepalive: sending.method === "GET",
         headers,
         signal,
         ...(sending.body === undefined ? {} : { body: sending.body }),
