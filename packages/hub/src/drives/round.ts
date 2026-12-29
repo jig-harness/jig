@@ -184,8 +184,25 @@ const isMergeable = (r: PullReadinessFacts | undefined) =>
   (r?.mergeable === "UNKNOWN" &&
     r.earlierComparison?.mergeable === "MERGEABLE");
 
+/** Whether a review of this head came from the configured reviewer, once none of
+ * its checks is pending. Its own word for this head settles it. Where the policy
+ * asks for none, only a check that passed does, since a red one may have been
+ * cancelled. Without a reviewer, nobody can tell whether a person has more to
+ * say, so their comments wait for the checks. */
+const isReviewIn = (
+  { reviewers }: NonNullable<ReturnType<typeof headChecks>>,
+  { policy, reviewedHead }: PullReadinessFacts,
+) =>
+  reviewedHead &&
+  reviewers.some(
+    ({ reviewSkipped, status }) =>
+      !reviewSkipped && (policy?.reviewWitness || status === "passed"),
+  );
+
 /** A conflict can be repaired before checks exist. Otherwise wait for the
- * head's evidence and checks even when no review point or failure is known yet. */
+ * head's evidence and checks even when no review point or failure is known yet.
+ * `reviewed` says that only checks are missing: open review points need not wait
+ * for them, and anything else does. */
 export function roundReadiness(
   readiness: PullReadinessFacts | undefined,
   isDraft: boolean,
@@ -202,9 +219,11 @@ export function roundReadiness(
     head,
     isDraft && readiness.policy?.reviewerReviewsDrafts !== true,
   );
-  return reason
-    ? ({ kind: "wait", reason } as const)
-    : ({ kind: "ready", head, points: readiness.points } as const);
+  const { points } = readiness;
+  if (!reason) return { kind: "ready", head, points } as const;
+  return reason === "checks" && isReviewIn(head, readiness)
+    ? ({ kind: "reviewed", head, points } as const)
+    : ({ kind: "wait", reason } as const);
 }
 
 /** A required review of this head is still missing, even if its check ended. */
@@ -363,10 +382,11 @@ const openPoints = (
 
 type ReadForRepair = Extract<
   ReturnType<typeof roundReadiness>,
-  { kind: "ready" }
+  { kind: "ready" | "reviewed" }
 >;
 
-/** What a complete read asks a round to address before repair limits apply. */
+/** What a read asks a round to address before repair limits apply. While checks
+ * still run, the failed ones are those that failed so far. */
 export function outstandingRoundWork(
   read: ReadForRepair,
   answered: RoundFacts["answered"],
@@ -414,6 +434,8 @@ export function nextRound(facts: RoundFacts): RoundDecision {
   if (read.kind === "conflict")
     return conflictRound(facts, read.comparedBaseSha);
   const { points, failed } = outstandingRoundWork(read, answered);
+  if (read.kind === "reviewed" && !points.length)
+    return { kind: "wait", reason: "checks" };
   if (!points.length && !failed.length)
     return awaitsReviewWitness(readiness, facts.isDraft)
       ? { kind: "wait", reason: "reviewer" }

@@ -381,6 +381,75 @@ test("a missing witness does not age a reviewer wait while a review point is act
   expect(later.inboxUpdates ?? []).toEqual([]);
 });
 
+test("checks that take over an hour bother nobody while a finished review asks for a round", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await hub.admin.allowViewer({ ...terms, ...mine });
+  const { facts, readiness } = readyPullFacts({ unresolvedThreadCount: 1 });
+  const read = (points: { id: string; revision: number }[]) =>
+    keepPull(hub, scratch.clock.now(), undefined, {
+      facts,
+      readiness: {
+        ...readiness,
+        earlierLine: {},
+        policy: {
+          ...OPEN_POLICY,
+          requiredChecks: ["gates"],
+          reviewerPattern: "^review$",
+        },
+        checks: [
+          {
+            id: "13",
+            kind: "CheckRun",
+            name: "review",
+            app: "a-reviewer",
+            required: false,
+            status: "passed",
+            startedAtMs: 1,
+            reviewSkipped: false,
+          },
+        ],
+        reviewedHead: true,
+        points,
+      },
+    });
+  const readFor = async (
+    minutes: number,
+    points: Parameters<typeof read>[0],
+  ) => {
+    for (let minute = 0; minute < minutes; minute++) {
+      scratch.advance(MINUTE);
+      await read(points);
+    }
+  };
+  const finding = [{ id: "thread-1", revision: 1 }];
+  await read(finding);
+  await takeOver(hub, 7);
+  expect(hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([PULL]);
+  await readFor(61, finding);
+  // The hour with the finding was no wait, also when the next read fails.
+  const ref = sourceItemOf(PULL);
+  assert(ref);
+  expect(
+    await hub.hub.recordCoverageGap({
+      partition: ref.partition,
+      target: ref.item,
+      reason: "server-fault",
+      holdUntilAtMs: null,
+      observedAtMs: scratch.clock.now(),
+    }),
+  ).toMatchObject({ ok: true, changed: true });
+  expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+
+  // Without the finding only the checks are left to wait for.
+  await read([]);
+  expect(hub.hub.roundsToOffer(FORGE, WIDGETS.repositoryId)).toEqual([]);
+  await readFor(59, []);
+  expect((await snapshot(hub, { views: ["inbox"] })).inbox).toEqual([]);
+  await readFor(1, []);
+  expect((await snapshot(hub, { views: ["inbox"] })).inbox).toHaveLength(1);
+});
+
 test("a read that fails just before the hour keeps the round with the Hub", async () => {
   using scratch = enrollmentScratch();
   const on = await openPull(scratch, PENDING);

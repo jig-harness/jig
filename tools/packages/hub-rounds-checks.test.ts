@@ -11,7 +11,7 @@ import {
 } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { hubResults } from "../../packages/dispatcher/src/publisher/results.ts";
 import { createHubClient } from "../../packages/protocol/src/hub-client.ts";
-import { HEAD } from "./hub-intake-fixture.ts";
+import { BASE, HEAD } from "./hub-intake-fixture.ts";
 import { list } from "./hub-read-fixture.ts";
 import { BRANCH, publisherScratch } from "./publisher-fixture.ts";
 import { openPull, published } from "./publisher-rounds-fixture.ts";
@@ -76,6 +76,103 @@ test("a check that also fails on the base starts a round once the base is green,
     await on.read({}, { ...failed, ...base });
     expect(on.due()).toEqual([ROUND]);
   }
+});
+
+/** The head's required check and its reviewer's check, null while they run. A
+ * reviewer that is done left a summary of `reviewed`. */
+const withReviewer = (
+  gates: string | null,
+  reviewer: string | null,
+  reviewed: string | null = reviewer && HEAD,
+) => ({
+  witnessComments: list(
+    reviewed
+      ? [
+          {
+            databaseId: 21,
+            author: { __typename: "Bot", login: "a-reviewer" },
+            body: `<!-- ai-code-review -->\n### 1 finding\n<!-- ai-reviewed-sha:${reviewed} -->`,
+            createdAt: "2026-12-16T11:02:00Z",
+            updatedAt: "2026-12-16T11:02:00Z",
+          },
+        ]
+      : [],
+  ),
+  baseRef: {
+    target: {
+      oid: BASE,
+      file: {
+        object: {
+          __typename: "Blob",
+          oid: "8".repeat(40),
+          isTruncated: false,
+          text: 'review: {reviewer_app: a-reviewer, reviewer_check_pattern: "^Review$"}',
+        },
+      },
+    },
+  },
+  headRef: {
+    target: {
+      oid: HEAD,
+      statusCheckRollup: {
+        contexts: list(
+          [
+            { databaseId: 12, name: "gates", app: "github-actions", gates },
+            { databaseId: 13, name: "Review", app: "a-reviewer", reviewer },
+          ].map(({ databaseId, name, app, ...ended }) => {
+            const conclusion = ended.gates ?? ended.reviewer ?? null;
+            return {
+              __typename: "CheckRun",
+              databaseId,
+              name,
+              isRequired: name === "gates",
+              startedAt: "2026-12-16T11:00:00Z",
+              status: conclusion ? "COMPLETED" : "IN_PROGRESS",
+              conclusion,
+              checkSuite: { app: { slug: app } },
+            };
+          }),
+        ),
+      },
+    },
+  },
+});
+
+test("a finished review starts its round while the checks run, and takes along one that fails before the claim", async () => {
+  await using on = await pullOnHub();
+  const findings = { "thread-1": ["app"] } as const;
+  await on.read(findings, withReviewer(null, null));
+  expect(on.due()).toEqual([]);
+  await on.read({}, withReviewer(null, "SUCCESS"));
+  expect(on.due()).toEqual([]);
+  // Its check ended, but its summary is still that of an earlier commit.
+  await on.read(findings, withReviewer(null, "SUCCESS", "c".repeat(40)));
+  expect(on.due()).toEqual([]);
+  await on.read(findings, withReviewer(null, "SUCCESS"));
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+
+  await on.read(findings, withReviewer("FAILURE", "SUCCESS"));
+  expect(await on.claim()).toBe("stale-evidence");
+  expect(on.due()).toEqual([ROUND]);
+  expect(await on.offer()).toMatchObject({ ok: true });
+  expect(await on.claim()).toMatchObject({ attempt: 1 });
+  expect(
+    on.hub.hub.runningRound(ROUND, on.enrollment.hostId)?.round,
+  ).toMatchObject({
+    task: "review.respond",
+    points: [{ id: "thread-1" }],
+    checks: [{ id: "12", name: "gates" }],
+  });
+});
+
+test("a check that passes meanwhile leaves the offered round as it is", async () => {
+  await using on = await pullOnHub();
+  const findings = { "thread-1": ["app"] } as const;
+  await on.read(findings, withReviewer(null, "SUCCESS"));
+  expect(await on.offer()).toMatchObject({ ok: true });
+  await on.read(findings, withReviewer("SUCCESS", "SUCCESS"));
+  expect(await on.claim()).toMatchObject({ attempt: 1 });
 });
 
 test("a round that finds its check unrelated reaches the Hub without a push, and a failed retry starts another", async () => {

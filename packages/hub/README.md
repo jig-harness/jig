@@ -2677,8 +2677,17 @@ Hub offers a round for comments and checks as soon as both are true:
 
 - An unresolved review thread, a change request or a required check that failed
   asks for it at the current head.
-- Every required check and the reviewer of that head have finished, so that one
-  round answers both.
+- The reviewer of that head has finished, and so has every required check. Open
+  comments don't wait for the checks when the repository's settings name the
+  reviewer.
+
+A round takes along the checks that have failed by the time a host claims it. A
+check that fails later gets its own round, unless a push of this one has replaced
+the head. Failed checks without open comments wait until all have finished, so
+that one round answers them together. In a repository that names no reviewer,
+comments wait for the checks too, since a person may still be writing the next
+one. They also wait when the settings ask the reviewer for no summary or review
+of its own and its check did not pass, since that check may have been cancelled.
 
 When a managed pull request waits an hour for checks, its reviewer or evidence
 about the head commit, Work shows what has timed out and Inbox asks a person
