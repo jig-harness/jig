@@ -3,7 +3,8 @@
 import { afterAll, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
 import {
   packageTestSeconds,
   planPackageHalves,
@@ -21,7 +22,19 @@ const ROOT = resolve(import.meta.dir, "../..");
 const dir = mkdtempSync(join(tmpdir(), "jig-ci-shard-plan-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-test("the after-merge shard is refused when its files or its matrix leg are left out", () => {
+function workflowWithoutShard(yamlText: string, omitted: string): string {
+  const doc = loadYaml(yamlText) as {
+    jobs: { packages: { strategy: { matrix: { shard: string[] } } } };
+  };
+  const before = doc.jobs.packages.strategy.matrix.shard;
+  expect(before).toContain(omitted);
+  doc.jobs.packages.strategy.matrix.shard = before.filter(
+    (name) => name !== omitted,
+  );
+  return `${JSON.stringify(doc, null, 2)}\n`;
+}
+
+test("after-merge and hub-storage shards are refused when their files or matrix leg are left out", () => {
   const unassigned =
     "PostgreSQL test file is not assigned to any shard: tools/packages/after-merge.test.ts";
   const emptied = PACKAGE_SHARDS.map((shard) =>
@@ -36,18 +49,33 @@ test("the after-merge shard is refused when its files or its matrix leg are left
   const workflow = join(dir, "gates.yml");
   const matrixProblems = (text: string) => {
     writeFileSync(workflow, text);
-    return validateWorkflowShards(
-      ROOT,
-      undefined,
-      relative(ROOT, workflow),
-    ).filter((problem) => problem.startsWith("packages matrix"));
+    return validateWorkflowShards(dir, undefined, "gates.yml").filter(
+      (problem) => problem.startsWith("packages matrix"),
+    );
   };
-  const cut = source.replace(
-    "repair-base, after-merge, program, hub-postgres, hub-storage]",
-    "repair-base, program, hub-postgres, hub-storage]",
+  expect(matrixProblems(source)).toEqual([]);
+  expect(
+    matrixProblems(workflowWithoutShard(source, "after-merge")),
+  ).toHaveLength(1);
+  expect(
+    matrixProblems(workflowWithoutShard(source, "hub-storage")),
+  ).toHaveLength(1);
+
+  // Removing a leg also works when the workflow writes `matrix.shard` as a
+  // multiline YAML sequence instead of an inline flow list.
+  const multiline = source.replace(
+    /shard: \[([^\]]+)\]/,
+    (_, items: string) =>
+      `shard:\n${items
+        .split(",")
+        .map((item) => `          - ${item.trim()}`)
+        .join("\n")}`,
   );
-  expect(cut).not.toBe(source);
-  expect(matrixProblems(cut)).toHaveLength(1);
+  expect(multiline).not.toBe(source);
+  expect(matrixProblems(multiline)).toEqual([]);
+  expect(
+    matrixProblems(workflowWithoutShard(multiline, "after-merge")),
+  ).toHaveLength(1);
 });
 
 /** Each PostgreSQL shard with the files that no shard names, as CI runs it. */
@@ -86,8 +114,8 @@ test("the manifest keeps the measured shards, and no half of one is overloaded",
 });
 
 // The seconds are of earlier runs. `scripts/test-durations.ts` holds the files of
-// a run itself to the same limit. The five multi-file storage-part runners
-// (`hub-postgres-storage-<n>`) balance 55 storage files under #5251 and are
+// a run itself to the same limit. The six multi-file storage-part runners
+// (`hub-postgres-storage-<n>`) balance the storage files under #5251 and are
 // checked by `hub-postgres-storage-parts.test.ts` and the half caps above.
 test("the shard plan has no single test file whose known seconds reach the limit of one test file", () => {
   const slow = planned

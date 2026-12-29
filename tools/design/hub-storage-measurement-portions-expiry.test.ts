@@ -106,10 +106,21 @@ test("a late report of another run counts once the day of the first one has expi
       isCut: false,
     });
     expect(whole.left).toBe(2);
-    expect(await totalsAroundExpiry([both], late, around)).toEqual({
+    const cut = await totalsAroundExpiry([both], late, around);
+    expect(cut).toEqual({
       ...whole,
       left: 1,
     });
+    const countedTokens = cut.totals
+      .filter(
+        ({ period, binding, measure }) =>
+          period === `day ${DAY_TWO} run/1` &&
+          binding === '["repository"]' &&
+          measure === "input-tokens",
+      )
+      .map(({ stats }) => JSON.parse(stats) as { count: number; total: number })
+      .filter(({ count }) => count > 0);
+    expect(countedTokens).toMatchObject([{ count: 1, total: 100 }]);
     // While that day is kept, what is left of the first one contradicts it.
     const { totals } = await totalsAroundExpiry([both], late, { days: 400 });
     const tokens = totals.filter(
@@ -163,6 +174,12 @@ test("a report whose day has expired no longer links the runs around it", async 
     expect(cut.left).toBe("keeper" in around ? 2 : 1);
     expect(dayTwo(whole).length).toBeGreaterThan(0);
     expect(dayTwo(cut)).toEqual(dayTwo(whole));
+    const otherTokens = dayTwo(cut)
+      .filter(({ measure }) => measure === "input-tokens")
+      .map(
+        ({ stats }) => JSON.parse(stats) as { count: number; total: number },
+      );
+    expect(otherTokens).toMatchObject([{ count: 1, total: 100 }]);
   }
 });
 
@@ -181,5 +198,18 @@ test("a contradiction of a report whose day has expired still is one", async () 
     },
   };
   const whole = await totalsAroundExpiry([both], late, { isCut: false });
-  expect(await totalsAroundExpiry([both], late)).toEqual({ ...whole, left: 1 });
+  const cut = await totalsAroundExpiry([both], late);
+  expect(cut).toEqual({ ...whole, left: 1 });
+  const contradicted = cut.totals
+    .filter(
+      ({ period, binding, measure }) =>
+        period === `day ${DAY_TWO} run/1` &&
+        binding === '["repository"]' &&
+        measure === "input-tokens",
+    )
+    .map(
+      ({ stats }) =>
+        JSON.parse(stats) as { count: number; missing: number; total: number },
+    );
+  expect(contradicted).toMatchObject([{ count: 0, missing: 1, total: 0 }]);
 });

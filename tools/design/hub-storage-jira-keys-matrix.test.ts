@@ -19,6 +19,8 @@ import {
   STATES,
   type WrittenUnder,
   buildConfig,
+  jiraStartOf,
+  linearStartOf,
   openConnected,
   readyJiraResponse,
   readyLinearResponse,
@@ -65,7 +67,7 @@ for (const state of STATES) {
             REPO_ID,
           ]).hubCircuitBreakers;
           expect(healthBefore).toEqual({ complete: true, holds: [] });
-          const start = await intake.issues?.linear?.startOf?.(
+          const start = await linearStartOf(intake)(
             TEAM,
             "issue-1",
             new AbortController().signal,
@@ -100,7 +102,7 @@ for (const state of STATES) {
           expect(healthBefore.holds).toEqual([]);
         }
 
-        const start = await intake.issues?.jira?.startOf?.(
+        const start = await jiraStartOf(intake)(
           PROJECT_ID,
           ISSUE_ID,
           new AbortController().signal,

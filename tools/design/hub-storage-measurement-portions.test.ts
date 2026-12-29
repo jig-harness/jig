@@ -162,14 +162,22 @@ test("of two trimmed statements of one report only the newer one counts", async 
   assert((await m.hub.maintainMeasurements("work")).ok);
   // The last report was trimmed. Now it states no figures, so those of the
   // proposal count, and it is trimmed again before the proposal is.
-  await m.report(both.work, { completedAtMs: DAY_ONE + HOUR, ...RUN });
+  assert(
+    (await m.report(both.work, { completedAtMs: DAY_ONE + HOUR, ...RUN })).ok,
+    "expected replacement report",
+  );
   expect(reportsLeft(f, [both])).toBe(2);
   assert((await m.hub.maintainMeasurements("work")).ok);
   expect(reportsLeft(f, [both])).toBe(1);
-  await m.report(GAMMA, {
-    completedAtMs: DAY_TWO + HOUR,
-    usage: usageOf(lineOf()),
-  });
+  assert(
+    (
+      await m.report(GAMMA, {
+        completedAtMs: DAY_TWO + HOUR,
+        usage: usageOf(lineOf()),
+      })
+    ).ok,
+    "expected GAMMA report",
+  );
   expect(onDayTwo(f, "input-tokens")).toMatchObject([{ count: 2, total: 200 }]);
 });
 
@@ -222,16 +230,24 @@ test("what a report counted for another one is known for as long as that one is"
   assert((await m.hub.maintainMeasurements("work")).ok);
   expect(reportsLeft(f, cases)).toBe(2);
   // A run below this one keeps the newer reports, whose day outlives the other.
-  await m.report(GAMMA, {
-    completedAtMs: DAY_ONE + 390 * DAY,
-    runEvidence: runOf("below", { parentRunId: "run" }),
-  });
+  assert(
+    (
+      await m.report(GAMMA, {
+        completedAtMs: DAY_ONE + 390 * DAY,
+        runEvidence: runOf("below", { parentRunId: "run" }),
+      })
+    ).ok,
+    "expected keeper report",
+  );
   m.clock.ms = DAY_ONE + 401 * DAY;
   await m.settle();
   expect(reportsLeft(f, cases)).toBe(2);
   const ofCases = () =>
     runTotals(f).filter(({ binding }) => binding === '["repository"]');
   const before = ofCases();
-  await m.report(BETA, { completedAtMs: DAY_TWO + HOUR });
+  assert(
+    (await m.report(BETA, { completedAtMs: DAY_TWO + HOUR })).ok,
+    "expected BETA report",
+  );
   expect(ofCases()).toEqual(before);
 });

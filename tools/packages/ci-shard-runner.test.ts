@@ -312,3 +312,28 @@ test("the package runner awaits both halves and rejects failure, omission and ti
     }
   });
 }, 22_000);
+
+test("the hub-storage shard runs its three files and fails exit 1 when part 6 fails", async () => {
+  await withFixture((root) => {
+    const part6Case = "every storage test of part 6 passes on PostgreSQL";
+    const passed = runFixture(root, "hub-storage");
+    expectSpawnExit(passed, 0);
+    const ran = readFileSync(join(root, "cases.ndjson"), "utf8")
+      .trim()
+      .split("\n");
+    for (const { files } of phasesOf("hub-storage"))
+      for (const file of files)
+        expect(ran).toContain(JSON.stringify([file, NEW_CASE]));
+    expect(ran).toContain(
+      JSON.stringify([
+        "tools/packages/hub-postgres-storage-6.test.ts",
+        part6Case,
+      ]),
+    );
+
+    const failed = runFixture(root, "hub-storage", { PROBE_FAIL: part6Case });
+    expectSpawnExit(failed, 1);
+    expect(failed.stderr).toMatch(/hub-storage half [12]/);
+    expect(failed.stderr).toContain(`case '${part6Case}' failed`);
+  });
+}, 15_000);

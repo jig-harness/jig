@@ -1,5 +1,6 @@
 // Jira's outbound breakers and hourly budgets under the legacy `jira-reads` key
 // and under the site's own key, and a Hub whose sources start on them.
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -33,6 +34,7 @@ import {
   WORKSPACE,
 } from "../packages/hub-linear-fixture.ts";
 import { withoutRegistry } from "../packages/hub-sources-fixture.ts";
+import { accepted } from "./hub-storage-fixture.ts";
 import {
   initial,
   type recoveryFixture,
@@ -267,23 +269,46 @@ export async function openConnected(
   customFetch: Fetch,
 ) {
   const process = await startOutbound(f, clock);
-  const { hub } = process;
-  if (config.jira) {
-    await hub.addPartition(trackerPartition(jiraInstanceId(config.jira)));
+  try {
+    const { hub } = process;
+    if (config.jira) {
+      expect(
+        await hub.addPartition(trackerPartition(jiraInstanceId(config.jira))),
+      ).toEqual(accepted);
+    }
+    expect(await hub.addPartition(LINEAR_PARTITION)).toEqual(accepted);
+    const intake = connectSources({
+      config,
+      secrets: readSourceSecrets(config),
+      instanceId: initial.instanceId,
+      storage: hub,
+      clock,
+      fetch: customFetch,
+      onDefect: () => undefined,
+    });
+    if (config.jira) await intake.bindings.bind(PROJECT_ID, "operator", REPO);
+    await intake.bindings.bind(TEAM, "operator", REPO);
+    return { process, hub, intake };
+  } catch (error) {
+    process[Symbol.dispose]();
+    throw error;
   }
-  await hub.addPartition(LINEAR_PARTITION);
-  const intake = connectSources({
-    config,
-    secrets: readSourceSecrets(config),
-    instanceId: initial.instanceId,
-    storage: hub,
-    clock,
-    fetch: customFetch,
-    onDefect: () => undefined,
-  });
-  if (config.jira) await intake.bindings.bind(PROJECT_ID, "operator", REPO);
-  await intake.bindings.bind(TEAM, "operator", REPO);
-  return { process, hub, intake };
+}
+
+type ConnectedIntake = Awaited<ReturnType<typeof openConnected>>["intake"];
+
+/** Returns the wired Jira `startOf` method, failing loudly if missing. */
+export function jiraStartOf(intake: ConnectedIntake) {
+  const startOf = intake.issues?.jira?.startOf;
+  assert(startOf, "expected Jira issue source startOf");
+  return startOf;
+}
+
+/** Returns the wired Linear `startOf` method, failing loudly if missing. */
+export function linearStartOf(intake: ConnectedIntake) {
+  const startOf = intake.issues?.linear?.startOf;
+  assert(startOf, "expected Linear issue source startOf");
+  return startOf;
 }
 
 export const STATES: readonly StateKind[] = [

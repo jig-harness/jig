@@ -42,6 +42,23 @@ export interface PackageShard {
 
 export const MAX_SHARD_TIMEOUT_MINUTES = 15;
 
+function walkthroughShard(
+  name: string,
+  requiredCases: Readonly<Record<string, readonly string[]>>,
+): PackageShard {
+  return {
+    name,
+    postgres: true,
+    phases: [
+      {
+        kind: "walkthrough",
+        files: Object.keys(requiredCases),
+        requiredCases,
+      },
+    ],
+  };
+}
+
 export const PACKAGE_SHARDS: readonly PackageShard[] = [
   {
     name: "boundary",
@@ -438,37 +455,23 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       },
     ],
   },
-  {
-    name: "hub-storage",
-    postgres: true,
-    phases: [
-      {
-        kind: "walkthrough",
-        files: [
-          "tools/packages/dispatcher-host-refusal.test.ts",
-          "tools/packages/hub-pause-program-postgres.test.ts",
-          "tools/packages/hub-postgres-storage-6.test.ts",
-        ],
-        requiredCases: {
-          "tools/packages/dispatcher-host-refusal.test.ts": [
-            "of one attempt's evidence does so with the recovery log on PostgreSQL",
-            "of one attempt's evidence does so with the Hub's store on PostgreSQL",
-            "of one attempt's evidence does so with both store and recovery log on PostgreSQL",
-          ],
-          "tools/packages/hub-pause-program-postgres.test.ts": [
-            "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
-            "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
-            "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
-            "the same with the database in PostgreSQL: commit recovery-log.sqlite",
-            "the same with the database in PostgreSQL: a commit whose answer is lost",
-          ],
-          "tools/packages/hub-postgres-storage-6.test.ts": [
-            "every storage test of part 6 passes on PostgreSQL",
-          ],
-        },
-      },
+  walkthroughShard("hub-storage", {
+    "tools/packages/dispatcher-host-refusal.test.ts": [
+      "of one attempt's evidence does so with the recovery log on PostgreSQL",
+      "of one attempt's evidence does so with the Hub's store on PostgreSQL",
+      "of one attempt's evidence does so with both store and recovery log on PostgreSQL",
     ],
-  },
+    "tools/packages/hub-pause-program-postgres.test.ts": [
+      "another Hub that starts during the proof keeps the Hub: database in PostgreSQL",
+      "another Hub that starts during the proof keeps the Hub: log in PostgreSQL",
+      "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
+      "the same with the database in PostgreSQL: commit recovery-log.sqlite",
+      "the same with the database in PostgreSQL: a commit whose answer is lost",
+    ],
+    "tools/packages/hub-postgres-storage-6.test.ts": [
+      "every storage test of part 6 passes on PostgreSQL",
+    ],
+  }),
 ];
 
 /** The shard of a PostgreSQL test file that no shard names: the Hub's own

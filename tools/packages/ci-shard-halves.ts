@@ -3,6 +3,7 @@ import {
   type ShardPhase,
   shardOfUnnamed,
 } from "./ci-shards-manifest.ts";
+import { storagePartEstimatedSeconds } from "./hub-postgres-storage-plan.ts";
 
 type PackageHalves = [ShardPhase[], ShardPhase[]];
 
@@ -28,10 +29,10 @@ export function withDiscoveredPackageTests(
 }
 
 /** Seconds of each file on a hosted runner, its own start-up included:
- * 2026-12-28 `main` medians for unsplit files, post-#5503 medians for the five
- * storage-test parts, and hosted medians / case sums for the split
- * walkthroughs. A half runs whole files, so a file that nears the single-file
- * cap is split over a shared fixture. */
+ * 2026-12-28 `main` medians for unsplit files, shared 3-worker estimates from
+ * `hub-postgres-storage-plan.ts` for the six storage-test parts, and hosted
+ * medians / case sums for the split walkthroughs. A half runs whole files, so
+ * a file that nears the single-file cap is split over a shared fixture. */
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run.test.ts": 62,
   "tools/packages/first-run-kills.test.ts": 51,
@@ -89,12 +90,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-postgres-store.test.ts": 32,
   "tools/packages/hub-postgres-store-breaks.test.ts": 76,
   "tools/packages/hub-postgres-recovery.test.ts": 54,
-  "tools/packages/hub-postgres-storage-1.test.ts": 73,
-  "tools/packages/hub-postgres-storage-2.test.ts": 73,
-  "tools/packages/hub-postgres-storage-3.test.ts": 72,
-  "tools/packages/hub-postgres-storage-4.test.ts": 73,
-  "tools/packages/hub-postgres-storage-5.test.ts": 56,
-  "tools/packages/hub-postgres-storage-6.test.ts": 72,
+  ...storagePartEstimatedSeconds,
   "tools/packages/hub-postgres-storage-parts.test.ts": 1,
   "tools/packages/hub-postgres-model-performance.test.ts": 34,
   "tools/packages/hub-postgres-request-reason.test.ts": 21,

@@ -22,6 +22,8 @@ import {
   automaticRecord,
   buildConfig,
   closedRecord,
+  jiraStartOf,
+  linearStartOf,
   openConnected,
   operatorRecord,
   readyJiraResponse,
@@ -75,7 +77,7 @@ test("same cloudId: operator hold under old key beats a closed or automatic reco
       holds: [{ scopeId: NEW_KEY_A, recovery: { state: "operator" } }],
     });
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -114,7 +116,7 @@ test("same cloudId: operator hold under old key with default safeCheck resumes t
     holds: [{ scopeId: NEW_KEY_A, recovery: { state: "operator" } }],
   });
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -153,21 +155,21 @@ test("same cloudId: partial hourly budget under old key or both continues to the
 
     // Exactly 2 requests remain in the current hour, then the 3rd is refused without sending.
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
       ),
     ).toBe("ready");
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
       ),
     ).toBe("ready");
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -212,7 +214,7 @@ test("changed cloudId: old site under jira-reads never blocks new site, while ne
     using _proc = process;
 
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -258,7 +260,7 @@ async function assertAutomaticHoldRecovers(
     holds: [{ scopeId: NEW_KEY_A, recovery: { state: "open" } }],
   });
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -282,7 +284,7 @@ async function assertAutomaticHoldRecovers(
 
   const beforeStart = sent;
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -312,11 +314,7 @@ test("Jira off: Linear alone writes only linear-reads outbound rows and identica
   using _proc = process;
 
   expect(
-    await intake.issues?.linear?.startOf?.(
-      TEAM,
-      "issue-1",
-      new AbortController().signal,
-    ),
+    await linearStartOf(intake)(TEAM, "issue-1", new AbortController().signal),
   ).toBe("ready");
   expect(urls).toEqual(["https://api.linear.app/graphql"]);
   const rows = f.db
