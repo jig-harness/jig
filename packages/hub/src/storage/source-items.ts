@@ -11,7 +11,6 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
-import { countedOrder, countedSql } from "./measurement/model.ts";
 import { parseStoredJson } from "./records.ts";
 import {
   APPROVAL_FAMILY,
@@ -47,11 +46,42 @@ const MAX_PAGE = 500;
  * holds the Hub only for a few milliseconds at a time. */
 const KEYS_PER_STEP = 1_000;
 
-/** The last read that a step through the keys has seen. */
-export interface KeyPlace {
-  readonly atMs: number;
-  readonly eventId: string;
-  readonly revision: number;
+/** A saved place in `observation` write order, with that row's identity. */
+export type KeyMark = { readonly rowid: number; readonly mark: string };
+type AddedPlace = { readonly after: KeyMark; readonly until?: number };
+export type KeyPlace =
+  | { readonly eventId: string; readonly revision: number }
+  | AddedPlace;
+
+const TRUSTED = observationEntity("trusted", "");
+const TRUSTED_END = TRUSTED.replace(/:$/, ";");
+type MarkRow = { rowid: bigint; mark: string };
+const toMark = (r?: MarkRow): KeyMark =>
+  r
+    ? { rowid: storedInteger(r.rowid, "observation.rowid", 1), mark: r.mark }
+    : { rowid: 0, mark: "" };
+const TOP_OBSERVATION = sql`SELECT rowid,json_array(rowid,p,source,event_id,revision) AS mark FROM observation NOT INDEXED ORDER BY rowid DESC LIMIT 1`;
+const topMark = (db: Queries) => toMark(first<MarkRow>(db, TOP_OBSERVATION));
+
+function addedKeys(db: Queries, p: string, { after, until }: AddedPlace) {
+  const rows = db.all<MarkRow & { item: string; key: string | null }>(sql`
+    SELECT o.rowid,json_array(o.rowid,o.p,o.source,o.event_id,o.revision) AS mark,o.binding AS item,
+      CASE WHEN o.p=${p} AND o.source='tracker' AND o.event_id>=${TRUSTED} AND o.event_id<${TRUSTED_END}
+        AND json_valid(o.details) THEN json_extract(o.details,'$.observation.issueKey') END AS key
+    FROM observation AS o NOT INDEXED
+    WHERE o.rowid>=${after.rowid || 1} ${until == null ? sql`` : sql`AND o.rowid<=${Math.max(after.rowid, until)}`}
+    ORDER BY o.rowid LIMIT ${KEYS_PER_STEP + Number(after.rowid > 0)}`);
+  if (after.rowid > 0 && rows[0]?.mark !== after.mark)
+    return { keys: [], reset: true as const };
+  const added = after.rowid > 0 ? rows.slice(1) : rows;
+  const mark = added.length ? toMark(added.at(-1)) : after;
+  const more = added.length === KEYS_PER_STEP;
+  const end = until ?? (more ? topMark(db).rowid : 0);
+  return {
+    keys: added.flatMap(({ item, key }) => (key ? [{ item, key }] : [])),
+    mark,
+    ...(more && mark.rowid < end && { next: { after: mark, until: end } }),
+  };
 }
 
 /** A bounded, caller-supplied page size. */
@@ -445,40 +475,40 @@ export function sourceItemOperations(db: Queries) {
       );
     },
 
-    /** The keys that trusted reads of a tracker's issues gave after `after`, the
-     * oldest first, and where the next step begins while there are more. */
+    /** The keys that trusted reads of a tracker's issues gave after `place`,
+     * and where the next step begins while there are more. */
     issueKeysRead(
       partition: string,
-      { atMs, eventId, revision }: KeyPlace,
+      place: KeyPlace,
     ): {
       readonly keys: readonly { readonly item: string; readonly key: string }[];
       readonly next?: KeyPlace;
+      readonly mark?: KeyMark;
+      readonly reset?: true;
     } {
       const p = checkSourcePartition(partition);
       return readQuery(() => {
+        if ("after" in place) return addedKeys(db, p, place);
+        const mark = place.eventId ? undefined : topMark(db);
         const rows = db.all<{
-          at: bigint;
           event_id: string;
           revision: bigint;
           item: string;
           key: string | null;
         }>(
-          sql`SELECT ${countedSql} AS at,o.event_id,o.revision,o.binding AS item,
+          sql`SELECT o.event_id,o.revision,o.binding AS item,
               CASE WHEN json_valid(o.details) THEN json_extract(o.details,'$.observation.issueKey') END AS key
-            FROM observation AS o INDEXED BY observation_counted
-            WHERE o.p=${p} AND o.source='tracker' AND ${countedSql}>=${atMs}
-              AND (${countedSql},o.source,o.event_id,o.revision)>(${atMs},'tracker',${eventId},${revision})
-            ${countedOrder} LIMIT ${KEYS_PER_STEP}`,
+            FROM observation AS o
+            WHERE o.p=${p} AND o.source='tracker' AND o.event_id<${TRUSTED_END}
+              AND (o.event_id,o.revision)>(${place.eventId || TRUSTED},${place.revision})
+            ORDER BY o.event_id,o.revision LIMIT ${KEYS_PER_STEP}`,
         );
-        const trusted = observationEntity("trusted", "");
         const last = rows.length === KEYS_PER_STEP ? rows.at(-1) : undefined;
         return {
-          keys: rows.flatMap(({ event_id, item, key }) =>
-            key && event_id.startsWith(trusted) ? [{ item, key }] : [],
-          ),
+          keys: rows.flatMap(({ item, key }) => (key ? [{ item, key }] : [])),
+          ...(mark && { mark }),
           ...(last && {
             next: {
-              atMs: storedInteger(last.at, "counted time"),
               eventId: last.event_id,
               revision: storedInteger(last.revision, "observation.revision", 1),
             },
