@@ -33,37 +33,45 @@ function gitOutput(root: string, ...args: string[]): string {
 const tops = new Map<string, string>();
 
 /**
- * Where to ask for the repository of `root`. A link on the way that a
- * repository tracks belongs to that repository, and a pull request may lead it
- * to another checkout; a link that nothing tracks is the host's.
+ * Where to ask for the repository of `root` that holds `commit`. A link on the
+ * way that this repository tracks may be the pull request's, and lead to
+ * another checkout, so it is not followed. A link that nothing tracks, or
+ * another repository does, is the host's.
  */
-function repositoryFolder(root: string): string {
+function repositoryFolder(root: string, commit: string): string {
+  const holds = ["cat-file", "-e", `${commit}^{commit}`];
   for (const { folder, name } of linksOnTheWay(root)) {
     const tracked = gitIn(folder, ["ls-files", "--", name], process.env);
-    if ("out" in tracked && tracked.out !== "") return folder;
+    if (!("out" in tracked) || tracked.out === "") continue;
+    if ("out" in gitIn(folder, holds, process.env)) return folder;
   }
   return root;
 }
 
-function topOf(root: string): string {
-  const known = tops.get(root);
+function topOf(root: string, commit: string): string {
+  const key = `${root}\0${commit}`;
+  const known = tops.get(key);
   if (known !== undefined) return known;
-  const folder = repositoryFolder(root);
+  const folder = repositoryFolder(root, commit);
   const top = gitOutput(folder, "rev-parse", "--show-toplevel").replace(
     /\r?\n$/,
     "",
   );
-  tops.set(root, top);
+  tops.set(key, top);
   return top;
 }
 
 /**
- * The repository's configuration file, or `null` when `JIG_OVERLAY` names a
+ * The configuration file of the repository that holds the judging `commit`, or
+ * `null` when `JIG_OVERLAY` names a
  * file outside the repository: that one is the host's own, which no pull
  * request can edit, and is read as it is.
  */
-export function repositoryFile(root: string): RepositoryFile | null {
-  const top = topOf(root);
+export function repositoryFile(
+  root: string,
+  commit: string,
+): RepositoryFile | null {
+  const top = topOf(root, commit);
   const overlay = nonEmpty(process.env.JIG_OVERLAY);
   const path = insideTop(top, resolve(overlay ?? join(root, OVERLAY_RELPATH)));
   return path === null ? null : { top, path };
@@ -113,7 +121,7 @@ function hiddenBy(
   const rest = path.split("/");
   let at = ".";
   let links = 0;
-  // How many parts lie beyond the last link's target; none was followed yet.
+  // How many parts lie beyond the target of every link that was followed.
   let beyond = Number.POSITIVE_INFINITY;
   while (links <= MOST_LINKS) {
     const name = rest.shift();
@@ -126,7 +134,7 @@ function hiddenBy(
         break;
       case "link":
         links++;
-        beyond = rest.length;
+        beyond = Math.min(beyond, rest.length);
         rest.unshift(...entry.target.split("/"));
         break;
       case "elsewhere":

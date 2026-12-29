@@ -194,6 +194,9 @@ function read(
     {
       cwd: repo.dir,
       env: { ...repo.env, ...env },
+      // A walk through links that never ends must fail the test, not outlive it.
+      timeout: 60_000,
+      killSignal: "SIGKILL",
       stdout: "pipe",
       stderr: "pipe",
     },
@@ -443,6 +446,17 @@ describe("a base without the configuration file", () => {
       "lies behind a link that leads nowhere there",
     ],
     [
+      "a link through another link into a folder that git ignores",
+      (config, dir) => {
+        writeFileSync(join(dir, ".gitignore"), "dist\n");
+        mkdirSync(join(dir, "packages", "shared", "dist"), { recursive: true });
+        writeFileSync(join(dir, "packages", "shared", "readme"), "");
+        symlinkSync("packages/shared", join(dir, "shared"));
+        symlinkSync("shared/dist", config);
+      },
+      "lies behind a link that leads nowhere there",
+    ],
+    [
       "a link out of the repository",
       (config) => symlinkSync("../elsewhere", config),
       "lies behind a link out of the repository",
@@ -529,6 +543,22 @@ describe("a repository root below the top of the checkout", () => {
         }),
       ).toEqual([`base:${file}`, ["review.reviewer_app"]]);
     });
+
+  test("is followed through a link that another repository tracks", () => {
+    const workspace = `${repo.dir}-workspace`;
+    const git = (...args: string[]) =>
+      Bun.spawnSync(["git", "-C", workspace, ...args], { env: gitCleanEnv() });
+    mkdirSync(workspace);
+    symlinkSync(repo.dir, join(workspace, "checkout"));
+    expectSpawnExit(git("init", "-q"), 0);
+    expectSpawnExit(git("add", "checkout"), 0);
+    expect(
+      read(repo, "o.reviewerApp()", {
+        ...passEnv({ base }),
+        JIG_CONSUMER_ROOT: join(workspace, "checkout", "app"),
+      }),
+    ).toBe("base:app/.config/jig.yaml");
+  });
 
   test("stays where the host wrote it when the pull request links it elsewhere", () => {
     const app = join(repo.dir, "app");

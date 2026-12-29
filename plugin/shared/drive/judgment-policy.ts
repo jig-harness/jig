@@ -73,16 +73,21 @@ export function drivesStackedLayer(): boolean {
   return named(POLICY_BOUND_VARIABLE) !== "";
 }
 
+/** The commit that judges the pull request, the variable that names it, and its branch. */
+function judgingCommit(): { commit: string; variable: string; branch: string } {
+  const [variable, branch] = drivesStackedLayer()
+    ? [POLICY_BOUND_VARIABLE, "integration"]
+    : [POLICY_BASE_VARIABLE, "base"];
+  return { commit: named(variable), variable, branch };
+}
+
 /** The immutable repository layer: the file at the commit that judges the pull request. */
 function repositoryPolicy(
   root: string,
   file: RepositoryFile,
 ): RepositoryConfigSnapshot {
-  const { path } = file;
-  const [variable, branch] = drivesStackedLayer()
-    ? [POLICY_BOUND_VARIABLE, "integration"]
-    : [POLICY_BASE_VARIABLE, "base"];
-  const commit = named(variable);
+  const { top, path } = file;
+  const { commit, variable, branch } = judgingCommit();
   if (cached?.root === root && cached.commit === commit && cached.path === path)
     return cached.snapshot;
   const result = readSnapshotAt(
@@ -90,7 +95,7 @@ function repositoryPolicy(
     variable,
     branch,
     process.env,
-    root,
+    top,
     true,
     path,
   );
@@ -116,7 +121,7 @@ export function driveJudgmentConfig(
   root = consumerRoot(),
 ): LayeredConfig | null {
   if (named("DRIVE_PR_TARGET") === "") return null;
-  const file = repositoryFile(root);
+  const file = repositoryFile(root, judgingCommit().commit);
   if (file !== null)
     return layeredConfig(root, process.env, repositoryPolicy(root, file));
   const config = layeredConfig(root);
@@ -134,7 +139,7 @@ export function driveJudgmentConfig(
  */
 export function changedDriveJudgmentFields(root = consumerRoot()): string[] {
   if (named("DRIVE_PR_TARGET") === "") return [];
-  const file = repositoryFile(root);
+  const file = repositoryFile(root, judgingCommit().commit);
   if (file === null) return [];
   const snapshot = repositoryPolicy(root, file);
   const checkout =
