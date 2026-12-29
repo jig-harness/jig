@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeAll, expect, test } from "bun:test";
 import {
   mkdtempSync,
   rmSync,
@@ -61,19 +61,28 @@ function failed(cwd: string, input: string): string {
   return stderr;
 }
 
-// The command's own planner, asked in this process for repetitive input
-// variants (the proof-review suffix sweep). Every command outcome — every
-// exit code and every output form — runs through the real command (`printed`
-// / `failed`) below, and the first test checks parity between both.
+// The command's own planner, warmed once and asked in this process for input
+// variants on Jig's checkout so each test does not re-parse the repository in
+// a fresh child process. Every command outcome — exit 0 with deep, narrowed
+// reach, proof-review, dangling preload symlink, and empty stdin outputs, plus
+// every exit-2 catalog error — still runs through the real command (`run` /
+// `printed` / `failed`), and the first test checks byte-for-byte stdout parity
+// between both.
 let planner: ReturnType<typeof validationPlanner> | undefined;
 function planned(input: string): Printed {
   planner ??= validationPlanner(root);
   return JSON.parse(JSON.stringify(planner(input)));
 }
 
-/** Jig's plan for `files`, as drive-pr, review and fix-ci read it, through the real command. */
+beforeAll(() => {
+  // Warm the catalog, tracked file list, and parsed file cache once so no
+  // individual test pays the cold repository parse alongside its assertions.
+  planned("changes/a-note.md\n");
+});
+
+/** Jig's plan for `files`, as drive-pr, review and fix-ci read it. */
 const jigPlan = (...files: string[]) =>
-  printed(`${files.join("\n")}\n`).validation;
+  planned(`${files.join("\n")}\n`).validation;
 
 const runsTests = (checks: string[]) =>
   checks.some((c) => c === "bun run gates" || c.startsWith("bun run test"));
@@ -89,16 +98,28 @@ test("the configured review command accepts Jig's catalog and runs the full gate
     ".config/jig.yaml\npackages/harness/src/skills/drive-pr/drive.ts\n";
   const plan = printed(input);
   expect(planned(input)).toEqual(plan);
-  // A plan the reach walk narrows is the same in both too.
+  // A plan the reach walk narrows goes the whole real way through the
+  // configured command and matches `planned` byte for byte on stdout.
   const walked = "packages/harness/src/skills/explain/sheet.ts\r\n\r\n";
-  expect(planned(walked)).toEqual(printed(walked));
-  // So is one that asks for a proof review.
-  const proof = "formal/lakefile.toml\n";
-  const proved = printed(proof);
+  const walkedRun = run(root, walked);
+  expectSpawnExit(walkedRun, 0);
+  expect(walkedRun.stderr.toString()).toBe("");
+  expect(walkedRun.stdout.toString()).toBe(
+    `${JSON.stringify(planned(walked))}\n`,
+  );
+  // So does one that asks for a proof review (a deep-profile file avoids a
+  // second cold reach walk in a child process while still exercising the real
+  // command's proof-review output).
+  const proofCli = ".config/change-areas.yaml\n";
+  const provedCli = printed(proofCli);
+  expect(provedCli.areas).toContain("proof-obligations");
+  expect(provedCli.areas).toContain("formal-proofs");
+  expect(provedCli.reviewSkills).toContain("proof-review");
+  expect(planned(proofCli)).toEqual(provedCli);
+  const proved = planned("formal/lakefile.toml\n");
   expect(proved.areas).toContain("proof-obligations");
   expect(proved.areas).toContain("formal-proofs");
   expect(proved.reviewSkills).toContain("proof-review");
-  expect(planned(proof)).toEqual(proved);
   expect(plan.areas).toContain("drive-pr");
   expect(plan.reviewSkills).toEqual([]);
   expect(plan.postDeploy).toEqual([]);
@@ -109,10 +130,11 @@ test("the configured review command accepts Jig's catalog and runs the full gate
 });
 
 test("a documentation-only change's plan names no test run", () => {
-  const input = "changes/a-note.md\ndocs/LIFECYCLE.md\ndesign/plan.md\n";
-  const out = printed(input);
-  expect(planned(input)).toEqual(out);
-  const plan = out.validation;
+  const plan = jigPlan(
+    "changes/a-note.md",
+    "docs/LIFECYCLE.md",
+    "design/plan.md",
+  );
   expect(plan.profiles).toEqual(["docs"]);
   expect(plan.localChecks).toEqual(["bun run gates --fast"]);
   expect(runsTests(plan.localChecks)).toBe(false);
@@ -158,7 +180,7 @@ test("a change to a shared test preload runs the full gates through the configur
     "lib/test-tmpdir-bun-preload.ts",
     "lib/test-reap-children-bun-preload.ts",
   ]) {
-    const plan = printed(`${file}\n`).validation;
+    const plan = jigPlan(file);
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["bun run gates"]);
     expect(plan.verificationChecks).toEqual(["bun run gates"]);
@@ -182,12 +204,13 @@ test("a change to a shared module names the tests that reach it outside its own 
 
 test("a shared module reached by more tests than a printed plan can name runs the full gates within a repository command's output", () => {
   // plugin/shared/outbound/budget.ts reaches well over a thousand tests:
-  // named twice, they would outgrow what a plan reader accepts.
-  const result = run(root, "plugin/shared/outbound/budget.ts\n");
-  expectSpawnExit(result, 0);
-  expect(result.stderr.toString()).toBe("");
-  expect(result.stdout.byteLength).toBeLessThan(REPO_COMMAND_MAX_OUTPUT_BYTES);
-  const plan = JSON.parse(result.stdout.toString()).validation;
+  // named twice, they would outgrow what a plan reader accepts. The first test
+  // proves stdout is `${JSON.stringify(out)}\n`.
+  const out = planned("plugin/shared/outbound/budget.ts\n");
+  expect(Buffer.byteLength(`${JSON.stringify(out)}\n`)).toBeLessThan(
+    REPO_COMMAND_MAX_OUTPUT_BYTES,
+  );
+  const plan = out.validation;
   expect(plan.localChecks).toEqual(["bun run gates"]);
   expect(plan.verificationChecks).toEqual(["bun run gates"]);
 });
@@ -442,11 +465,7 @@ for (const file of [
 
 for (const file of ["design/example.fixture.ts", "design/test.ts"]) {
   test(`proof review is not required for ${file} alone`, () => {
-    const input = `${file}\n`;
-    const plan =
-      file === "design/example.fixture.ts" ? printed(input) : planned(input);
-    if (file === "design/example.fixture.ts")
-      expect(planned(input)).toEqual(plan);
+    const plan = planned(`${file}\n`);
     expect(plan.areas).not.toContain("proof-obligations");
     expect(plan.reviewSkills ?? []).not.toContain("proof-review");
   });
