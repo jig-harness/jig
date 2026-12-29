@@ -7,7 +7,7 @@
 import { moduleSummary, modules, profiles, skillActor } from "./data/index.ts";
 import { LEVEL_NAME, LEVELS, type Level } from "./data/modules.ts";
 import { mdInline } from "./markdown.ts";
-import { jobTags } from "./view.ts";
+import { jobTags } from "./presentation.ts";
 
 type State = "on" | "cond" | "off";
 

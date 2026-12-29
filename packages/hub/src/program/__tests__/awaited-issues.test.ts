@@ -6,7 +6,7 @@ import type {
   AwaitedUpdate,
   TrackerKeys,
 } from "../../storage/awaited-issue.ts";
-import type { KeyPlace } from "../../storage/source-items.ts";
+import type { KeyMark, KeyPlace } from "../../storage/source-items.ts";
 import { createAwaitedIssues, trackerKeysFor } from "../awaited-issues.ts";
 import type { IssueSource } from "../issue-offers.ts";
 
@@ -39,30 +39,74 @@ interface Read {
   readonly atMs: number;
   readonly project: string;
   readonly key: string;
+  readonly eventId?: string;
 }
 
-function opened(history: Read[] = [], stepSize = 2) {
+function opened(
+  history: Read[] = [],
+  stepSize = 2,
+  hooks?: {
+    onFullStep1?: () => void;
+    shouldReset?: (after: KeyMark) => boolean;
+  },
+) {
   const clock = { ms: 1_000_000 };
   const updates: AwaitedUpdate[] = [];
-  const begun: number[] = [];
+  const fullStarts: number[] = [];
+  const addedFrom: number[] = [];
+  const markAt = (n: number): KeyMark =>
+    n > 0 && history[n - 1]
+      ? { rowid: n, mark: `${n}:${history[n - 1]?.key}` }
+      : { rowid: 0, mark: "" };
+  const toKey = ({ project, key }: Read) => ({
+    item: JSON.stringify([project, `id of ${key}`]),
+    key,
+  });
   const awaited = createAwaitedIssues(
     {
-      issueKeysRead(partition, after: KeyPlace) {
+      issueKeysRead(partition, place: KeyPlace) {
         expect(partition).toBe("tracker:jira.site-1");
-        begun.push(after.atMs);
-        // The revision of a place counts the reads of its moment here.
+        if ("after" in place) {
+          const { after, until } = place;
+          addedFrom.push(after.rowid);
+          if (
+            after.rowid > 0 &&
+            (hooks?.shouldReset?.(after) ||
+              markAt(after.rowid).mark !== after.mark)
+          )
+            return { keys: [], reset: true as const };
+          const cap = until ?? history.length;
+          const slice = history
+            .map((read, i) => ({ read, rowid: i + 1 }))
+            .filter(({ rowid }) => rowid > after.rowid && rowid <= cap);
+          const page = slice.slice(0, stepSize);
+          const last = page.at(-1);
+          const mark = last ? markAt(last.rowid) : after;
+          return {
+            keys: page.map(({ read }) => toKey(read)),
+            mark,
+            ...(page.length === stepSize &&
+              mark.rowid < cap && { next: { after: mark, until: cap } }),
+          };
+        }
+        const isStart = place.eventId === "" && place.revision === 0;
+        const mark = isStart ? markAt(history.length) : undefined;
+        if (isStart) fullStarts.push(history.length);
         const left = history
-          .map((read, n) => ({ ...read, n: n + 1 }))
-          .filter((r) => r.atMs >= after.atMs && r.n > after.revision);
+          .map((read, i) => ({
+            read,
+            id: read.eventId ?? String(i + 1).padStart(4, "0"),
+          }))
+          .toSorted((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+          .filter(({ id }) => id > place.eventId);
         const page = left.slice(0, stepSize);
         const last = page.at(-1);
+        if (isStart) hooks?.onFullStep1?.();
         return {
-          keys: page.map(({ project, key }) => ({
-            item: JSON.stringify([project, `id of ${key}`]),
-            key,
-          })),
+          keys: page.map(({ read }) => toKey(read)),
+          ...(mark && { mark }),
           ...(last && left.length > page.length
-            ? { next: { atMs: last.atMs, eventId: "e", revision: last.n } }
+            ? { next: { eventId: last.id, revision: 1 } }
             : {}),
         };
       },
@@ -94,7 +138,15 @@ function opened(history: Read[] = [], stepSize = 2) {
   const prefixes = (source: IssueSource) => [
     ...awaited.trackerKeys(source, REPO).prefixes,
   ];
-  return { clock, updates, begun, awaited, settle, prefixes };
+  return {
+    clock,
+    updates,
+    fullStarts,
+    addedFrom,
+    awaited,
+    settle,
+    prefixes,
+  };
 }
 
 test("the history of a site is read once, and later only what came since", async () => {
@@ -106,14 +158,16 @@ test("the history of a site is read once, and later only what came since", async
   const on = opened(history);
   const source = sourceOf({ jira });
   await on.settle(source, []);
-  expect(on.begun).toEqual([0, 20]);
+  expect(on.fullStarts).toEqual([3]);
+  expect(on.addedFrom).toEqual([3]);
   expect(on.prefixes(source)).toEqual(["PROJ", "OLD", "MY_OLD"]);
   // A project renamed twice within a minute: no look saw the first name.
   on.clock.ms += 60_000;
   history.push({ atMs: on.clock.ms - 9, project: "10001", key: "MID-1" });
   history.push({ atMs: on.clock.ms - 5, project: "10001", key: "LAST-1" });
   await on.settle(source, []);
-  expect(on.begun.slice(2)).toEqual([880_000]);
+  expect(on.fullStarts).toEqual([3]);
+  expect(on.addedFrom).toEqual([3, 3]);
   expect(on.prefixes(source)).toEqual(["PROJ", "OLD", "MY_OLD", "MID", "LAST"]);
 });
 
@@ -158,7 +212,7 @@ test("200 projects of a site are learned in one pass, each with its own keys", a
     ),
   });
   await on.settle(source, []);
-  expect(on.begun).toEqual([0]);
+  expect(on.fullStarts).toEqual([200]);
   expect(on.prefixes(source)).toEqual(["NOW", "P7"]);
 });
 
@@ -166,7 +220,8 @@ test("a Hub without Jira reads no history", async () => {
   const on = opened([{ atMs: 1, project: "10001", key: "OLD-1" }]);
   const ordinary = linear(async () => ({ teamKey: "ENG" }));
   await on.settle(sourceOf({ linear: ordinary }), ["ENG-1"]);
-  expect(on.begun).toEqual([]);
+  expect(on.fullStarts).toEqual([]);
+  expect(on.addedFrom).toEqual([]);
   expect(on.updates).toEqual([]);
 });
 
@@ -244,7 +299,7 @@ test("the keys that wait are looked for in the whole history once, and later onl
   ];
   const on = opened(history);
   const source = sourceOf({ jira });
-  const fromTheStart = () => on.begun.filter((atMs) => atMs === 0).length;
+  const fromTheStart = () => on.fullStarts.length;
   await on.settle(source, ["PROJ-7", "PROJ-8", "PROJ-9"]);
   // Once for what the keys begin with, and once for all three.
   expect(fromTheStart()).toBe(2);
@@ -288,4 +343,66 @@ test("only Jira sites that no longer serve the repository are left out", () => {
     trackerKeysFor(source, REPO, new Map()).jiraSites;
   expect(sites(sourceOf({}))).toEqual([]);
   expect(sites(sourceOf({ jira }))).toEqual(["tracker:jira.site-1"]);
+});
+
+test("a read written during a full pass is caught in the same look regardless of clock jump", async () => {
+  const history: Read[] = [
+    { atMs: 10, project: "10001", key: "A-1" },
+    { atMs: 20, project: "10001", key: "B-1" },
+    { atMs: 30, project: "10001", key: "C-1" },
+  ];
+  let injected = false;
+  const on = opened(history, 2, {
+    onFullStep1() {
+      if (injected) return;
+      injected = true;
+      on.clock.ms += 600_000;
+      history.push({
+        atMs: 1,
+        project: "10001",
+        key: "LATE-1",
+        eventId: "0000",
+      });
+    },
+  });
+  const source = sourceOf({ jira });
+  await on.settle(source, []);
+  expect(on.prefixes(source)).toContain("LATE");
+  expect(on.fullStarts).toEqual([3]);
+  expect(on.addedFrom).toEqual([3]);
+});
+
+test("a reset anchor falls back to one full pass, and a reset catch-up ends without looping", async () => {
+  const history = [
+    { atMs: 10, project: "10001", key: "A-1" },
+    { atMs: 20, project: "10001", key: "B-1" },
+  ];
+  let resetBudget = 0;
+  const on = opened(history, 2, {
+    shouldReset() {
+      if (resetBudget <= 0) return false;
+      resetBudget -= 1;
+      return true;
+    },
+  });
+  const source = sourceOf({ jira });
+  await on.settle(source, []);
+  expect(on.fullStarts.length).toBe(1);
+
+  // One reset on incremental falls back to a full pass + catch-up and recovers.
+  history[1] = { atMs: 25, project: "10001", key: "REUSED-1" };
+  await on.settle(source, []);
+  expect(on.fullStarts.length).toBe(2);
+  expect(on.prefixes(source)).toContain("REUSED");
+
+  // Reset on both incremental and catch-up ends immediately without adopting.
+  resetBudget = 2;
+  expect(await on.settle(source, ["PROJ-9"])).toEqual({
+    awaiting: [],
+    toAdopt: [],
+  });
+  expect(on.fullStarts.length).toBe(3);
+  // Next call starts fresh from a full pass and succeeds.
+  await on.settle(source, []);
+  expect(on.fullStarts.length).toBe(4);
 });

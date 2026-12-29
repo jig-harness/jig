@@ -157,7 +157,15 @@ export function recordDecline(
     offer.status === "pending" &&
     offer.current === 1n &&
     storedInteger(offer.expires_ms, "offer expiry") > nowMs &&
-    offerStands(tx, workId, decodeOffer(offer.payload), nowMs);
+    offerStands(
+      tx,
+      workId,
+      decodeOffer(offer.payload),
+      nowMs,
+      true,
+      undefined,
+      offerId,
+    );
   if (active && !markDeclined(tx, input, offer.payload))
     return refuse("stale-evidence");
   const value = previous
@@ -213,13 +221,14 @@ function markDeclined(tx: Queries, input: DeclineInput, payload: string) {
 
 function declines(db: Queries, workId: string, limit = -1) {
   return db.all<{
+    offer_id: string;
     host_id: string;
     boot: string;
     payload: string;
     body: string;
     occurred_ms: bigint;
   }>(
-    sql`SELECT o.host_id,o.boot,o.payload,d.body,d.occurred_ms FROM event_record d
+    sql`SELECT o.offer_id,o.host_id,o.boot,o.payload,d.body,d.occurred_ms FROM event_record d
       JOIN offer o ON o.p=d.p AND o.offer_id=d.entity
       WHERE d.p='work' AND d.family='offer-decline' AND d.binding=${workId}
         AND o.evaluation > COALESCE((SELECT max(evaluation) FROM offer
@@ -392,6 +401,23 @@ function lifted(
   }
 }
 
+/** Whether the declined offer still says what its source does. */
+const declineCounts = (
+  db: Queries,
+  workId: string,
+  { payload, offer_id }: ReturnType<typeof declines>[number],
+  nowMs: number,
+) =>
+  offerStands(
+    db,
+    workId,
+    decodeOffer(payload),
+    nowMs,
+    true,
+    undefined,
+    offer_id,
+  );
+
 /** Only the last decline of each host can stand against this work. */
 export function declinedHosts(
   db: Queries,
@@ -416,7 +442,7 @@ export function declinedHosts(
   for (const [hostId, row] of last) {
     const host = byId.get(hostId);
     if (!host) continue;
-    if (!offerStands(db, workId, decodeOffer(row.payload), nowMs)) continue;
+    if (!declineCounts(db, workId, row, nowMs)) continue;
     const decline = parseStoredJson(row.body) as Decline;
     const timing = {
       declinedMs: storedInteger(row.occurred_ms, "decline time"),
@@ -435,7 +461,7 @@ export function lastDecline(
 ): DeclineReason | undefined {
   if (lacks(db, workId, "decline")) return undefined;
   const [row] = declines(db, workId, 1);
-  return row && offerStands(db, workId, decodeOffer(row.payload), nowMs)
+  return row && declineCounts(db, workId, row, nowMs)
     ? (parseStoredJson(row.body) as Decline).reason
     : undefined;
 }

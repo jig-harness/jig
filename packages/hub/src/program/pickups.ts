@@ -26,7 +26,7 @@ import type {
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
-import type { PickupQuery } from "../storage/pickups.ts";
+import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
@@ -55,6 +55,7 @@ import {
   keptPickup,
   linearIssueNames,
   notForPickupText,
+  refusedPickup,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -243,6 +244,29 @@ export function createPickups(options: PickupOptions) {
     return [{ names, query }];
   });
 
+  function pullEvidence({ names, issue }: PickupCandidate) {
+    const { repository } = names.resolve(issue.item);
+    const pulls = storage.linkedPullsInTheWay(issue.workId);
+    if (!pulls.length) return undefined;
+    const { holdLabelsObservedAtMs: _, ...base } =
+      source.reader.knownBase?.(repository) ?? {};
+    const links = pulls.map(({ issueDueAtMs: _due, ...pull }) => [
+      pull,
+      storage.captureSourceTarget(pull).watermark,
+    ]);
+    return JSON.stringify([
+      issue.watermark,
+      storage.repoHoldLabels(repository.repositoryId),
+      base,
+      links,
+    ]);
+  }
+
+  const readyForBase = (candidate: PickupCandidate) => {
+    const { workId } = candidate.issue;
+    return !confirmation.waitsForPull(workId, () => pullEvidence(candidate));
+  };
+
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
     const github = githubQuery && storage.pickupWork(githubQuery);
@@ -324,6 +348,30 @@ export function createPickups(options: PickupOptions) {
       await readPartitionBlockers(names, query, unread, signal);
   }
 
+  /** Read the issues about to be offered of which only their own newer list of
+   * closing pull requests can tell that none closes them. */
+  async function readClosers(
+    { candidates }: Looked,
+    offers: EligibilityResult["offers"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const offered = new Set(offers.map(({ workId }) => workId));
+    const due = candidates.filter(
+      ({ issue: { workId } }) =>
+        offered.has(workId) && storage.closersDue(workId, clock.wallMs()),
+    );
+    for (const { names, issue } of due.slice(0, MAX_READS))
+      await source.refresher.refreshUnmoved(
+        {
+          partition: names.partition,
+          target: issue.item.item,
+          watermark: issue.watermark,
+        },
+        signal,
+        "pickup",
+      );
+  }
+
   async function persistBaseHolds(
     repositoryId: string,
     base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
@@ -402,6 +450,11 @@ export function createPickups(options: PickupOptions) {
           },
         });
         if (offered.ok) confirmation.offered(issue.workId);
+        else if (offered.code === "pull-open") {
+          const evidence = pullEvidence(candidate);
+          if (evidence !== undefined)
+            confirmation.pullRefused(issue.workId, evidence);
+        }
         return offered;
       },
       retries,
@@ -441,11 +494,12 @@ export function createPickups(options: PickupOptions) {
   async function decide(
     choice: HostChoices,
     answers: Answers,
+    waits: ReadonlySet<string>,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
     const holds = reviewerHolds(answers.bases);
     const decision = decidePickups(
-      looked.candidates,
+      looked.candidates.filter(({ issue }) => !waits.has(issue.workId)),
       looked.meta,
       {
         ...answers,
@@ -461,7 +515,9 @@ export function createPickups(options: PickupOptions) {
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
-    const offered: string[] = [];
+    // An issue that waits for its pull request keeps its record.
+    const offered = [...waits];
+    const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
@@ -487,7 +543,10 @@ export function createPickups(options: PickupOptions) {
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
-      } else offered.push(workId);
+      } else {
+        offered.push(workId);
+        refused.push(...refusedPickup(candidate.issue, ok));
+      }
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
@@ -524,7 +583,7 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups(kept, offered);
+    const stored = await storage.keepPickups([...kept, ...refused], offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
@@ -586,20 +645,25 @@ export function createPickups(options: PickupOptions) {
       holdLabels: initialHoldLabels,
     };
     const offers = offersBeforeBases(looked, before);
+    await readClosers(looked, offers, signal);
+    // Asked once, so that no issue is decided without the base it needs.
+    const ready = looked.candidates.filter(readyForBase);
+    const workIds = new Set(ready.map(({ issue }) => issue.workId));
+    const ids = looked.candidates.map(({ issue }) => issue.workId);
+    const waits = new Set(ids.filter((id) => !workIds.has(id)));
     const wanted = policyRefreshRepos(
-      offers.map(({ repo }) => repo),
-      looked.candidates,
+      offers
+        .filter(({ workId }) => workIds.has(workId))
+        .map(({ repo }) => repo),
+      ready,
       served,
       granted,
       initialHoldLabels,
     );
     const bases = await readBases(wanted, signal);
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(choice, {
-      ...before,
-      bases,
-      holdLabels: readHoldLabels(),
-    });
+    const answers = { ...before, bases, holdLabels: readHoldLabels() };
+    const { dueAtMs, failed } = await decide(choice, answers, waits);
     await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited

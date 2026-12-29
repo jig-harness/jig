@@ -82,6 +82,7 @@ const limitReasons = new Map([
   ["accounts", "Accounts"],
   ["coding-tools", "Coding tools"],
   ["load", "Load"],
+  ["disk", "Disk refuses writes"],
 ]);
 
 function capacity(host: HostCapacityEntry, context: HostCardContext) {
@@ -151,7 +152,12 @@ function accountWalls(host: HostCapacityEntry, now: number): HTMLElement {
     : h("p", "muted", "Account limits not reported");
 }
 
+/** What the Hub names the work with that a full disk holds up. */
+const DISK = "disk:";
+
 function holdDependency(dependency: string): string {
+  if (dependency.startsWith(DISK))
+    return `The disk refuses to keep the result of ${dependency.slice(DISK.length)}`;
   const installation = "installation-tool:";
   if (dependency.startsWith(installation))
     return `Installed coding tool ${dependency.slice(installation.length)} unavailable`;
@@ -161,12 +167,15 @@ function holdDependency(dependency: string): string {
     : dependency;
 }
 
-type Hold = HostCapacityEntry["circuitBreakerStates"][number];
-
 function holdTiming(
-  { state, opensUntilAtMs: opens }: Hold,
+  {
+    dependency,
+    state,
+    opensUntilAtMs: opens,
+  }: HostCapacityEntry["circuitBreakerStates"][number],
   now: number,
 ): string {
+  if (dependency.startsWith(DISK)) return "Held. The machine keeps trying";
   if (state === "half-open") return "Checking recovery";
   if (opens == null) return "Held. Next check unknown";
   return opens > now
@@ -174,22 +183,14 @@ function holdTiming(
     : "Held. Check was due";
 }
 
-function holdText(hold: Hold, now: number): string {
-  // A runner whose account the Hub refused: no check and no time ends that.
-  const [, kind, runner] =
-    /^(payer|stand-in):(.+)$/.exec(hold.dependency) ?? [];
-  if (kind === "payer")
-    return `${runner} may not start work until the administrator allows its account in Jig's setting payer`;
-  if (kind)
-    return `${runner} only stands in: it starts work when none of the payer's own accounts can`;
-  return `${holdDependency(hold.dependency)}: ${holdTiming(hold, now)}`;
-}
-
 function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
   const list = h("ul", "health-list");
-  for (const hold of host.circuitBreakerStates)
-    if (hold.state !== "closed")
-      list.append(h("li", "checking-text", holdText(hold, now)));
+  for (const breaker of host.circuitBreakerStates) {
+    if (breaker.state === "closed") continue;
+    const dependency = holdDependency(breaker.dependency);
+    const text = `${dependency}: ${holdTiming(breaker, now)}`;
+    list.append(h("li", "checking-text", text));
+  }
   if (list.childElementCount) return list;
   return h(
     "p",

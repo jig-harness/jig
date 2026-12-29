@@ -1,6 +1,7 @@
 // Scope: holds for a runner that cannot start its tool, or a tool that blocks
 // the whole tested installation. Holds outlive the attempt that discovers them.
 import { join } from "node:path";
+import { writeIfTaken } from "../disk-refusal.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Refused } from "./slot.ts";
 
@@ -40,9 +41,11 @@ export function openToolHolds(
 
   function write() {
     if (file)
-      writePrivate(
-        file,
-        JSON.stringify({ release, holds: [...holds.values()] }),
+      writeIfTaken(() =>
+        writePrivate(
+          file,
+          JSON.stringify({ release, holds: [...holds.values()] }),
+        ),
       );
     changed();
   }

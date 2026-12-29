@@ -13,7 +13,6 @@ import {
   type RoundDecision,
   type StandingWait,
 } from "../../drives/round.ts";
-import { standInStep } from "../../storage/launch-payer.ts";
 import { isLiveAttempt, readinessOf, sourceEnd } from "./merge-facts.ts";
 
 /** How an attempt ended is shown only while it is a short code. */
@@ -165,6 +164,8 @@ export const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "conflict-gone":
+    "GitHub reports a conflict on this head and base, but Jig found none. The next repair waits until the head or base changes.",
   "base-red":
     "The failed check also fails on the base branch, so the next repair round waits until it passes there.",
   "unrelated-check":
@@ -203,6 +204,8 @@ export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
       "The failed check is outside the pull request's change and did not run again in time",
     "comparison-refused":
       "A machine refused this head and base as moved, and neither changed in time",
+    "conflict-gone":
+      "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time",
   };
 
 /** Why a pull request gets no repair round now, although something asks for
@@ -443,27 +446,15 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:stopped": "it was stopped",
 };
 
-/** A sentence's words where they go on after a colon. */
-export const uncapital = (text: string) =>
-  text.charAt(0).toLowerCase() + text.slice(1);
-
 /** An attempt given back before its agent started did no work, so it is
  * told apart from one that ended. Why is a detail of its host. */
 function notStartedText(
   work: WorkItem,
   terminal: string,
   hostVisible: boolean,
-): string[] {
-  const payerRefusal = work.attempt?.payerRefusal;
-  const why = !hostVisible
-    ? undefined
-    : payerRefusal
-      ? uncapital(payerRefusal)
-      : NOT_STARTED[terminal];
-  return [
-    `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`,
-    ...standInStep(hostVisible ? payerRefusal : undefined),
-  ];
+): string {
+  const why = hostVisible ? NOT_STARTED[terminal] : undefined;
+  return `${capital(nameOf(work))} did not start${why ? `: ${why}` : ""}.`;
 }
 
 /** What came of a question, once a person answered it: the receipt that Work
@@ -519,7 +510,7 @@ function endText(
     return [`${capital(nameOf(work))} failed.`, ...(refusal ? [refusal] : [])];
   if (refusal) return [refusal];
   if (work.attempt?.releasedBeforeStart)
-    return notStartedText(work, terminal, hostVisible);
+    return [notStartedText(work, terminal, hostVisible)];
   if (hostVisible && isPublished(work)) return resultText(work);
   if (terminal === "asked" && (hostVisible || work.attempt?.answeredNext))
     return [askedText(work, hostVisible)];
@@ -581,11 +572,6 @@ export function attemptText(
   hostVisible: boolean,
 ): string[] {
   const state = attemptStateText(work, nowMs, hostVisible);
-  if (!hostVisible) return state;
-  const { runnerChoice, standIn } = work.attempt ?? {};
-  return [
-    ...state,
-    ...(standIn ? [`${standIn}.`] : []),
-    ...(runnerChoice ? [runnerChoice] : []),
-  ];
+  const choice = hostVisible && work.attempt?.runnerChoice;
+  return choice ? [...state, choice] : state;
 }

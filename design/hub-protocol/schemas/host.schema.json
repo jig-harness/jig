@@ -26,14 +26,6 @@
       "maxItems": 10,
       "uniqueItems": true
     },
-    "testPostgresMajors": {
-      "type": "array",
-      "items": {
-        "$ref": "common.schema.json#/$defs/postgresMajor"
-      },
-      "maxItems": 90,
-      "uniqueItems": true
-    },
     "runnerProviderRoutes": {
       "type": "array",
       "items": {
@@ -59,6 +51,14 @@
         "additionalProperties": false
       },
       "maxItems": 500
+    },
+    "testPostgresMajors": {
+      "type": "array",
+      "items": {
+        "$ref": "common.schema.json#/$defs/postgresMajor"
+      },
+      "maxItems": 90,
+      "uniqueItems": true
     },
     "workOfferTarget": {
       "oneOf": [
@@ -1768,6 +1768,10 @@
               "type": "boolean",
               "const": true
             },
+            "conflictPrecheck": {
+              "type": "boolean",
+              "const": true
+            },
             "ackedStreamSeq": {
               "$ref": "common.schema.json#/$defs/nonNegSeq"
             },
@@ -3438,6 +3442,10 @@
           "type": "string"
         },
         "roundComparisonMoved": {
+          "type": "boolean",
+          "const": true
+        },
+        "roundConflictGone": {
           "type": "boolean",
           "const": true
         },

@@ -3,8 +3,8 @@
 // them. Both sides share one clock, so a test can move three months.
 import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
 import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
-import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
+import { SQL } from "bun";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -48,10 +48,10 @@ import {
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
-import {
-  type HubRecoveryOptions,
-  type RecoveredHubStorage,
-  recoverHubStorage,
+import { databaseOf } from "../../packages/hub/src/storage/database.ts";
+import type {
+  HubRecoveryOptions,
+  RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
 import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
@@ -184,8 +184,20 @@ async function provisionStore(config: Parameters<typeof provision>[0]) {
 
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
-function endFirstStartHold(databasePath: string) {
-  using db = databaseAt(databasePath);
+async function endFirstStartHold(config: {
+  readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
+}) {
+  if (config.postgres) {
+    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
+    try {
+      await db`UPDATE instance_root SET quarantine_until=1`;
+    } finally {
+      await db.close({ timeout: 1 });
+    }
+    return;
+  }
+  using db = databaseAt(config.databasePath);
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -260,6 +272,8 @@ export async function openHub(
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
+    /** When set, the Hub keeps its own store in this PostgreSQL database. */
+    readonly postgres?: { readonly url: string };
     readonly offeredTarget?: Parameters<
       typeof createHubIdentity
     >[0]["offeredTarget"];
@@ -304,8 +318,6 @@ export async function openHub(
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
-    /** The accounts whose payers the administrator allowed. */
-    readonly payingAccounts?: PayingAccounts;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -346,12 +358,12 @@ export async function openHub(
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
-    ...(options.payingAccounts
-      ? { payingAccounts: options.payingAccounts }
-      : {}),
+    ...(options.postgres ? { postgres: options.postgres } : {}),
   };
-  await provisionStore(config);
-  if (!options.quarantine) endFirstStartHold(config.databasePath);
+  const database = databaseOf(config);
+  if (config.postgres) await database.provision();
+  else await provisionStore(config);
+  if (!options.quarantine) await endFirstStartHold(config);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -404,7 +416,7 @@ export async function openHub(
     const log = options.recovery?.log ?? anchor;
     const repositories = options.repositories ?? [];
 
-    const recovered = await recoverHubStorage(config, {
+    const recovered = await database.recover({
       log: options.wrapLog?.(log) ?? log,
       coordinator,
       expectedFence: fence.value,
@@ -631,7 +643,7 @@ export async function openHub(
     await running.server.stop(1_000);
     await running.notices[Symbol.asyncDispose]();
     assert.deepEqual(running.defects, []);
-    if (options.recovery) await running.hub.stop();
+    if (options.recovery || options.postgres) await running.hub.stop();
     else running.hub[Symbol.dispose]();
   }
   return {

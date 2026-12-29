@@ -61,6 +61,7 @@ interface Wait {
   readonly untilMs: number;
   /** Failed tries in a row. A restart starts them anew. */
   readonly failures: number;
+  readonly pullEvidence?: string;
   /** Whether it was held back with others, without a read of its own. */
   readonly isHeld?: boolean;
 }
@@ -288,10 +289,23 @@ export function createPickupConfirmation({
       waits.delete(workId);
       waiting.delete(workId);
     },
+    pullRefused(workId: string, pullEvidence: string) {
+      const untilMs = clock.wallMs() + retryMs;
+      wait(workId, { untilMs, failures: 0, pullEvidence });
+    },
+    waitsForPull(workId: string, evidence: () => string | undefined): boolean {
+      const prior = waits.get(workId)?.pullEvidence;
+      if (prior === undefined || !waiting.has(workId)) return false;
+      if (prior === evidence()) return true;
+      waits.delete(workId);
+      waiting.delete(workId);
+      return false;
+    },
     /** Whether the issue still waits for its next try. Until then it counts as
      * one still to be read: an issue that seems ready has the managed base read
      * from GitHub in every evaluation. */
-    waits: (workId: string): boolean => waiting.has(workId),
+    waits: (workId: string): boolean =>
+      waiting.has(workId) && waits.get(workId)?.pullEvidence === undefined,
     /** When the first issue that led to no offer may be read again. */
     retryAtMs(): number | null {
       const ends = [...waiting].flatMap(

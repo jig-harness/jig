@@ -72,8 +72,7 @@ test("intake records earlierComparison only for open same-head other-base MERGEA
     readReadiness(withoutPotential, policyBlob(CHECK_POLICY)).earlierComparison,
   ).toEqual({ mergeable: "MERGEABLE", baseRefOid: BASE_0 });
 
-  // Older-base CONFLICTING records earlierComparison (shape for 1b), while 1a
-  // keeps roundReadiness on wait: evidence.
+  // Older-base CONFLICTING records earlierComparison and routes to conflict with comparedBaseSha.
   const olderConflict = readReadiness(
     againstBaseTip(
       rawPull({
@@ -91,8 +90,8 @@ test("intake records earlierComparison only for open same-head other-base MERGEA
     baseRefOid: BASE_0,
   });
   expect(roundReadiness({ ...olderConflict, points: [] }, false)).toEqual({
-    kind: "wait",
-    reason: "evidence",
+    kind: "conflict",
+    comparedBaseSha: BASE_0,
   });
 
   // Cases that MUST NEVER set earlierComparison.
@@ -415,7 +414,8 @@ test("draft, hold, reviewer missing, checks running, nothing to do, and older-ba
   expect(on.roundsToOffer()).toEqual([]);
   expect(on.work()?.repair?.decision).toEqual({ kind: "none" });
 
-  // Older-base CONFLICTING stays wait: evidence (unchanged from main in part 1a)
+  // Older-base CONFLICTING starts conflict.resolve carrying comparedBaseSha (part 1b).
+  on.hostLooks(true);
   on.advance(MINUTE);
   await on.ingest({
     isDraft: false,
@@ -429,10 +429,10 @@ test("draft, hold, reviewer missing, checks running, nothing to do, and older-ba
     threads: [openThread()],
     witness: true,
   });
-  expect(on.roundsToOffer()).toEqual([]);
-  expect(on.work()?.repair?.decision).toEqual({
-    kind: "wait",
-    reason: "evidence",
+  expect(on.roundsToOffer()).toEqual([WORK]);
+  expect(on.work()?.repair?.decision).toMatchObject({
+    kind: "round",
+    round: { task: "conflict.resolve", comparedBaseSha: BASE_0 },
   });
 });
 

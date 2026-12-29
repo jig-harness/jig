@@ -942,9 +942,10 @@ only; the code stays on GitHub. Steps 1 to 4 of its build order are
 built, so the Hub reads and shows Jira's issues, and of step 5 the consent,
 the callback on the Hub's machine, the setup check, the renewal, the change of
 the account and the installer's commands for the read app; claiming
-and writing back are open. The rest of step 5 can start now against a fake
-Jira, and step 8, the service account, after 5; steps 6 and 7 start when a
-team on Jira has a start date.
+and writing back are open. The rest of step 5 can start now against fakes of
+Jira and of Atlassian's sign-in, and so can step 8, the service account;
+webhooks come after 4 and 8, and steps 6 and 7 start when a team on Jira has
+a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent

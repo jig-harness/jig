@@ -1,0 +1,57 @@
+---
+// Who catches a mistake: a sign in a shape and a tone of its own, so color is
+// never the only difference. A program is a square, a person and an agent are
+// round, a written rule is a dashed square.
+import { type Kind, KINDS } from "../../lib/safeguards.ts";
+import { SIGNS } from "../../lib/scene.ts";
+
+interface Props {
+  kind: Kind;
+  size?: number;
+  class?: string;
+  style?: string;
+}
+const { kind, size = 32, class: cls, style } = Astro.props;
+const { sign, tone } = KINDS[kind];
+---
+
+<span class:list={["kind", kind, `in-${tone}`, cls]} style={`--size:${size}px;${style ?? ""}`} aria-hidden="true">
+  <svg viewBox="0 0 24 24"><path d={SIGNS[sign]} /></svg>
+</span>
+
+<style>
+  .kind {
+    --signal: var(--accent);
+    flex: none;
+    display: inline-grid;
+    place-items: center;
+    width: var(--size);
+    height: var(--size);
+    border: 1.5px solid var(--signal);
+    border-radius: 50%;
+    background: color-mix(in srgb, var(--signal) 14%, var(--card));
+    color: var(--signal);
+  }
+  .program {
+    border-radius: 27%;
+  }
+  .rule {
+    border-style: dashed;
+    border-radius: 27%;
+  }
+  .in-blue {
+    --signal: var(--blue);
+  }
+  .in-amber {
+    --signal: var(--amber);
+  }
+  svg {
+    width: 54%;
+    height: 54%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+</style>

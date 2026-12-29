@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { uptime } from "node:os";
 import { join } from "node:path";
+import { writeIfTaken } from "../disk-refusal.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import {
@@ -135,8 +136,8 @@ export function accountWaits(storage?: Storage, elapsed = elapsedMs) {
 
   function write(key: string, value: AccountState) {
     const file = fileOf(key);
-    if (file) writePrivate(file, JSON.stringify(value));
     records.set(key, value);
+    if (file) writeIfTaken(() => writePrivate(file, JSON.stringify(value)));
   }
 
   function get(key: string): AccountState {

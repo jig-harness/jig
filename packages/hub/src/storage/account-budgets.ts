@@ -3,17 +3,11 @@ import type { HostStatusRequest } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
 import { readEnrollments } from "./enrollment-records.ts";
-import { payerWalls } from "./launch-payer.ts";
 import { hostPartition, parseStoredJson } from "./records.ts";
 
 type Status = HostStatusRequest["payload"];
 
-export function accountReport(
-  read: Queries,
-  hostId: string,
-  boot: string,
-  nowMs: number,
-) {
+function accountReport(read: Queries, hostId: string, boot: string) {
   const row = first<{ details: string; observed_ms: bigint }>(
     read,
     sql`
@@ -29,25 +23,12 @@ export function accountReport(
     payload.quotaBlockedUntilMs === undefined
   )
     return undefined;
-  // No time ends the wait of an account that may not pay, whatever end the host
-  // gave it.
-  const endless = new Set(
-    [
-      ...payerWalls(read, hostId, payload.accountWalls ?? [], nowMs).values(),
-    ].map(({ untilMs }) => untilMs),
-  );
-  const ends = (untilMs: number | null | undefined) =>
-    untilMs != null && !endless.has(untilMs);
   return {
     hostId,
     reportedAtMs: storedInteger(row.observed_ms, "quota report time"),
-    accounts: (payload.accountBudgets ?? []).map((account) =>
-      ends(account.limitUntilMs) ? account : { ...account, limitUntilMs: null },
-    ),
-    waits: (payload.quotaWaits ?? []).filter(({ untilMs }) => ends(untilMs)),
-    blockedUntilMs: ends(payload.quotaBlockedUntilMs)
-      ? payload.quotaBlockedUntilMs
-      : undefined,
+    accounts: payload.accountBudgets ?? [],
+    waits: payload.quotaWaits ?? [],
+    blockedUntilMs: payload.quotaBlockedUntilMs,
   };
 }
 
@@ -58,7 +39,7 @@ export function accountBudgetOperations(read: Queries) {
         readEnrollments(read).flatMap(
           ({ hostId, boot, status, grantExpiresAtMs }) => {
             if (status !== "active" || grantExpiresAtMs <= nowMs) return [];
-            const report = accountReport(read, hostId, boot, nowMs);
+            const report = accountReport(read, hostId, boot);
             return report ? [report] : [];
           },
         ),
