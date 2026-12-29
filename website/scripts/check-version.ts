@@ -4,7 +4,8 @@
 // installable version's plugin does not start one. The claims on Security and
 // on Models and learning must also have been read against that version. A build
 // that describes the checkout has no such version and passes. Exit 1 says what
-// is wrong; exit 2 when there is no build, or no such page in it.
+// is wrong; exit 2 when there is no build, or no such page in it. A folder as
+// the only argument is checked in place of this website.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -83,12 +84,13 @@ export function problems(
   ];
 }
 
-function main(): number {
-  const website = fileURLToPath(new URL("..", import.meta.url));
+function main(
+  website = process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)),
+): number {
   const dist = join(website, "dist");
   const pages = new Map(
     (existsSync(dist) ? pageFiles(dist) : []).map((file) => [
-      routeOf(file),
+      routeOf(file, dist),
       readFileSync(file, "utf8"),
     ]),
   );
@@ -115,4 +117,4 @@ function main(): number {
   return 0;
 }
 
-if (import.meta.main) cli(main);
+if (import.meta.main) cli(() => main());
