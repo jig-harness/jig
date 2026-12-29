@@ -26,7 +26,7 @@ export type Decline = {
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger, testPostgresReady }: HostPorts,
+  { config, refuses, log, linear, ledger, disk, testPostgresReady }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -105,7 +105,14 @@ export function offerRefusals(
     const policy = refuses?.(offer);
     if (policy !== undefined) return refuse(offer, "policy-refused", policy);
     if (config.isPaused())
-      return refuse(offer, "draining", "The host is paused", "no-runner");
+      return refuse(
+        offer,
+        "draining",
+        disk.waiting().length
+          ? "The disk refuses writes"
+          : "The host is paused",
+        "no-runner",
+      );
     return undefined;
   }
 

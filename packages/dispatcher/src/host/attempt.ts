@@ -2,7 +2,6 @@
 // lease back. Every step is on disk before it is taken (slot.ts). The launch
 // itself goes through the effect ledger, which never hands it over twice.
 import { join } from "node:path";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import { type HostClock, randomId } from "@jig/protocol/hub-client";
 import type { AppliedProof } from "../effects/journal.ts";
 import type { AttemptLease, Effect, HandedOver } from "../effects/ledger.ts";
@@ -10,7 +9,8 @@ import { attemptCleanup, attemptRelease } from "./attempt-cleanup.ts";
 import { evidenceFor } from "./author-trust.ts";
 import type { HostConfig, Runner } from "./config.ts";
 import { givenTo, keepFailure } from "./failures.ts";
-import { refusedEnd, unspentEnd } from "./cut-off.ts";
+import { offerClaims } from "./claiming.ts";
+import { endsOnlyItself, refusedEnd, unspentEnd } from "./cut-off.ts";
 import {
   executionDetails,
   type FinishPorts,
@@ -33,13 +33,8 @@ import {
   type Workflow,
 } from "./harness.ts";
 import { driveOrder } from "../drives/order.ts";
-import {
-  type Grant,
-  type HostHub,
-  mayAnswerLater,
-  refusesWork,
-  type ReleaseReason,
-} from "./hub.ts";
+import type { DiskWaits } from "./disk-waits.ts";
+import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import {
   FOLLOWUP_PROCEDURE,
   type FollowupTarget,
@@ -60,7 +55,6 @@ import {
   onLapse,
   ReservationWaitEnded,
   pause,
-  untilAnswered,
   untilHubRead,
   untilRead,
 } from "./lease.ts";
@@ -165,6 +159,7 @@ export interface HostPorts extends FinishPorts {
   readonly config: HostConfig;
   readonly hub: HostHub;
   readonly slots: Slots;
+  readonly disk: DiskWaits;
   /** The turns that the host's workspace preparations share. The host keeps
    * them across a reload of its runners, while earlier attempts go on. */
   readonly preparing?: PreparationTurns;
@@ -213,7 +208,7 @@ export interface HostPorts extends FinishPorts {
 
 /** Why an offer was not taken. One that is refused for now is asked for again:
  * the hub serves it once it can be claimed. */
-type NotTaken = "refused" | "refused-for-now";
+export type NotTaken = "refused" | "refused-for-now";
 
 /** An attempt on its way. */
 export interface Taken {
@@ -236,8 +231,9 @@ export function hostAttempts(
     eligible?: readonly string[],
   ) => boolean = () => true,
 ) {
-  const { config, hub, slots, clock, log } = ports;
+  const { config, hub, slots, clock, log, disk } = ports;
   const end = workerEnd(ports, runners);
+  const { claim, askClaim } = offerClaims(ports, shutdown);
   const { refuse, unfit, unroutable, unavailableRunner, checkHarness } =
     offerRefusals(ports, seats, runners, place);
   const withHolds = holdLabelReads(config);
@@ -311,42 +307,6 @@ export function hostAttempts(
       if (runners.isUsable(claimed.seat.runner())) return { signIn, frozen };
     }
     return undefined;
-  }
-
-  async function claim(slot: Slot, offer: Offer) {
-    const { offerId, workId, evaluationGeneration, grantRevision } = offer;
-    const asked = {
-      idempotencyKey: `claim:${randomId()}`,
-      offerId,
-      workId,
-      expectedEvidenceRevision: offer.evidenceRevision,
-      evaluationGeneration,
-      grantRevision,
-    };
-    slot.write({ phase: "claiming", offer, claim: asked });
-    return await askClaim(slot, offer, asked);
-  }
-
-  /** Ask for a claim that is on disk, as often as it takes: until the hub
-   * answers, nobody knows whether this host holds the work. While the hub reads
-   * a source again, as it does after each of its starts, it refuses a claim
-   * that rests on that source and later serves the same offer again. */
-  async function askClaim(
-    slot: Slot,
-    offer: Offer,
-    asked: Parameters<HostHub["claim"]>[0],
-  ): Promise<Grant | NotTaken> {
-    try {
-      const grant = await untilAnswered(() => hub.claim(asked), shutdown);
-      slot.write({ phase: "granted", offer, grant });
-      log("claimed", { workId: grant.workId, attempt: grant.attempt });
-      return grant;
-    } catch (error) {
-      if (!(error instanceof HubRefusal) || mayAnswerLater(error)) throw error;
-      log("claim-refused", { workId: offer.workId, code: error.code });
-      slot.clear();
-      return error.code === "stale-revision" ? "refused-for-now" : "refused";
-    }
   }
 
   function pickup(
@@ -903,13 +863,14 @@ export function hostAttempts(
         try {
           reason = await work(claimed, ledger, { signal, stop }, lease);
         } catch (error) {
-          if (refusesWork(error))
+          if (endsOnlyItself(error))
             reason = refusedEnd(claimed, error, signal, log);
           else if (!(error instanceof ProgramFailed)) throw error;
           else {
             const free = unspentEnd(error, signal);
             // Giving up the lease may wait for a renewal, so save this first.
-            if (free === "lease-lapsed") saveLapse(claimed);
+            if (free === "lease-lapsed")
+              await disk.until(grant, () => saveLapse(claimed));
             else if (free) reason = free;
             if (error instanceof RequestLimited)
               retryAtMs = retryAtOf(error, grant, clock.now());

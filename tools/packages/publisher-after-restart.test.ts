@@ -31,6 +31,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   BRANCH,
   Killed,
@@ -476,7 +477,11 @@ test("a result is kept with what is known of its run before the agent's exit is 
   const { offer, grant } = heldFollowup(request);
   await expect(
     finishExecution(
-      { config, ...effects },
+      {
+        config,
+        disk: openDisk(),
+        ...effects,
+      },
       {
         offer,
         grant,
