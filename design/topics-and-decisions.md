@@ -581,8 +581,8 @@ The aim is fewer and shorter pauses. The unit is the pause, never the person.
 
 **Jig shows no person's times to another person, and adds none up.** Other
 people see the day of an ordinary answer, never the minute. A pause holds no
-name, and its links to the question and the work are cut when the wait has been
-added up. Totals are per topic, or per repository for questions about its work,
+name, and its links to the question and the work are cut once the wait is over
+and added up. Totals are per topic, or per repository for questions about its work,
 split by week and kind of question. There is no total over all topics, because
 the difference with what one can see would give a private topic away. Where fewer
 than three people answered, only the parts that are Jig's own are stored: how

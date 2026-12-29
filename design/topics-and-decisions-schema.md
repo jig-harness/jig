@@ -242,7 +242,7 @@ CREATE TABLE later (viewer TEXT NOT NULL /*P*/, ask_id TEXT NOT NULL, until_ms B
 CREATE TABLE seen (viewer TEXT NOT NULL /*P*/, topic_id TEXT NOT NULL, seq BIGINT NOT NULL, PRIMARY KEY(viewer,topic_id));
 CREATE TABLE entry_text (entry_id TEXT PRIMARY KEY NOT NULL, topic_id TEXT NOT NULL, revision BIGINT NOT NULL, words TEXT NOT NULL /*T*/);
 CREATE TABLE lead_heard (topic_id TEXT PRIMARY KEY NOT NULL, term BIGINT NOT NULL, heard_ms BIGINT NOT NULL);
--- One wait. `entry` goes when the pause ends, and with it the way to the answer.
+-- One wait. `entry`, the way to the answer, goes once the wait is over and added up.
 CREATE TABLE pause (
   pause_id TEXT PRIMARY KEY NOT NULL, entry TEXT UNIQUE, scope TEXT NOT NULL, class TEXT NOT NULL, day BIGINT NOT NULL,
   needed_ms BIGINT, asked_ms BIGINT NOT NULL, delivered_ms BIGINT, notified_ms BIGINT, opened_ms BIGINT,
@@ -378,9 +378,9 @@ Estimates for a year, from the measured week and made-up rows:
 The last range is wide because it depends on which pages people cite: the
 median page is 52 kB and the mean is over a megabyte.
 
-**Goes:** uncited versions after 30 days, pauses after 28 days, weekly totals
-after 400 days. **Stays while the topic lives:** answers, the exact words that
-were answered, and the page versions they cite.
+**Goes:** uncited versions after 30 days, pauses 28 days after they are added
+up, weekly totals after 400 days. **Stays while the topic lives:** answers, the
+exact words that were answered, and the page versions they cite.
 
 **Files** lie in `<databasePath>.shelf/`. A row names the manifest, and the
 manifest names the files. A file is on disk before its row is committed, and a
@@ -421,14 +421,20 @@ copies of the shelf folder.
 
 ## Pauses
 
-`pause` has no column for a person. When a wait has been added up, `entry`
-becomes empty, its `pause_hold` rows go and its times are rounded to the hour.
-The row goes 28 days after that. While the switch is off, no row is written.
+`pause` has no column for a person. While the switch is off, no row is written.
 
-A week is added up once it is over, also for waits still open: the job counts
-the part of each wait that lies inside the week, and writes the week's rows
-under their key, so a repeat replaces them. A wait that is open after 28 days
-ends for the measure as `expired`. The question stays open.
+A wait is over when `ended` is set and each of its `pause_hold` rows has its
+`to_ms`. One that is not over after 28 days ends for the measure as `expired`,
+and its open rows are closed then. The question stays open.
+
+A week is added up once it is over, also for waits that are not: the job counts
+the part of each wait that lies inside the week. A wait that goes on keeps
+`entry`, its `pause_hold` rows and its exact times, so the next week can be
+counted. For each wait that was over by the end of the week, `entry` becomes
+empty, its `pause_hold` rows go and its times are rounded to the hour. The row
+goes 28 days after that. The job writes the week's totals and removes all this
+in one transaction. It never adds up a week twice, since the second run would
+find less to count.
 
 A weekly job writes one `pause_week` row for each kind of question in a topic,
 and one for that topic as a whole, with counts, held-up time and a spread for
