@@ -230,6 +230,27 @@ two of them apart. The lease, the effect ledger and the marker do.
    uncertain write is not made twice. An issue in progress with the marker
    of the Hub's own live lease is the dispatcher's, not someone else's.
 
+**What the Hub admits.** One attempt makes a write of one name once, and a
+Jira attempt changes the status twice and comments twice. So the two parts of
+the attempt use different names of the protocol's tracker write:
+
+| Part | Assignee | Status | Comment |
+| --- | --- | --- | --- |
+| Claim, until the pull request is open | `assign`, to an account | `state-transition` | `comment`, the marker |
+| Publication, once this attempt's pull request is open | none | `park-issue` with no label to remove | `operator-comment`, the link |
+
+Every other write, issue or time is refused. The Hub knows the claim's values
+again when it reads the issue. A read that Jira dates before a write's history
+entry counts as older than the write, so if it shows the write's value it ends
+the claim without an agent.
+
+**A moved issue.** Its ID stays and its project changes, so in the new project
+it is other work. Once the Hub has read it there, the old project's copy no
+longer counts as current: no offer is made on it, and the old attempt gets no
+write, no agent and no push, also after the issue was moved back. The Hub sees
+only the projects it serves. For any other project, the dispatcher will have to
+compare the issue's project before each write, once it takes Jira issues.
+
 ### Writing back
 
 On publication the dispatcher moves the issue through the team's configured

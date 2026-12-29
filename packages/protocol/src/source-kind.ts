@@ -22,6 +22,15 @@ export function sourceKindOf(instanceId: string): SourceKind {
   return kind === undefined || OWN_FORM.has(kind) ? "unknown" : kind;
 }
 
+/** The names under which a Jira pickup moves the status a second time and
+ * comments its pull request's link. The Hub admits one write of each name per
+ * attempt, and the claim has used `state-transition` and `comment`. These two
+ * are free, because no Jira write parks an issue or lists operator steps. */
+export const JIRA_PUBLICATION = {
+  status: "park-issue",
+  link: "operator-comment",
+} as const;
+
 /** The kind of the source an `issue:` work ID names; undefined for other work. */
 export function issueSourceKind(workId: string): SourceKind | undefined {
   const [kind, instanceId = ""] = workId.split(":", 2);

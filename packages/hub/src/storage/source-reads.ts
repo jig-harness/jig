@@ -79,6 +79,7 @@ import {
   observationEntity,
   type RecordedObservation,
   newerTrustedWatermark,
+  currentReadMatches,
   sourceEvidenceMatches,
   sourceKeys,
   type SourceObservation,
@@ -520,7 +521,7 @@ export const offerEvidenceMatches = (
 ) =>
   (feedOffer
     ? startedEvidenceMatches(tx, input, { addedLabel })
-    : sourceEvidenceMatches(tx, input)) && !latestGap(tx, input)?.open;
+    : currentReadMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether something was heard of this item that is still to be read, so that
  * nobody knows yet what changed. Not once a read of it failed: when the next
