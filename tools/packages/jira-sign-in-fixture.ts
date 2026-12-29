@@ -52,7 +52,10 @@ interface Sent {
   readonly body?: Record<string, unknown>;
 }
 
-export function atlassian() {
+export function atlassian(
+  options: { cloudId?: string; nowMs?: () => number } = {},
+) {
+  const cloudId = options.cloudId ?? SITE;
   const grants: Grant[] = [];
   const codes = new Map<string, Grant>();
   const access = new Map<string, { grant: Grant; endsAtMs: number }>();
@@ -93,7 +96,9 @@ export function atlassian() {
     /** Replaces fields of each page of projects. */
     page: {} as Record<string, unknown>,
   };
-  const nowMs = () => Temporal.Now.instant().epochMilliseconds + state.offsetMs;
+  const nowMs = () =>
+    (options.nowMs?.() ?? Temporal.Now.instant().epochMilliseconds) +
+    state.offsetMs;
   const invalid = () =>
     Response.json(
       {
@@ -118,8 +123,11 @@ export function atlassian() {
     });
   }
 
-  /** The old token is answered again for ten minutes, and its earlier
-   * successor is worth nothing then. After that, using it ends the consent. */
+  /** Rotating refresh token: the old token is answered again for ten minutes
+   * (reuse leeway), and its earlier successor is worth nothing then. After
+   * that, or after 90 days of inactivity, using it ends the consent (403
+   * invalid_grant).
+   * https://developer.atlassian.com/cloud/jira/platform/oauth-2-3lo-apps/ */
   function refresh(token: string, app: Client): Response {
     const grant = grants.find(
       (one) =>
@@ -129,8 +137,8 @@ export function atlassian() {
     const usedAtMs = grant.usedAtMs.get(token);
     if (
       usedAtMs === undefined
-        ? nowMs() - grant.currentSinceMs > INACTIVE_MS
-        : nowMs() - usedAtMs > LEEWAY_MS
+        ? nowMs() - grant.currentSinceMs >= INACTIVE_MS
+        : nowMs() - usedAtMs >= LEEWAY_MS
     ) {
       grant.isEnded = true;
       return invalid();
@@ -162,10 +170,14 @@ export function atlassian() {
       : invalid();
   }
 
+  const liveHolder = (a: string | null) => {
+    const h = a?.startsWith("Bearer ") ? access.get(a.slice(7)) : undefined;
+    return h && h.endsAtMs > nowMs() && !h.grant.isEnded ? h : undefined;
+  };
+
   function read(url: URL, authorization: string | null): Response {
-    const holder = access.get((authorization ?? "").replace("Bearer ", ""));
-    if (!holder || holder.endsAtMs <= nowMs())
-      return new Response("a-private-detail", { status: 401 });
+    const holder = liveHolder(authorization);
+    if (!holder) return new Response("a-private-detail", { status: 401 });
     if (state.readRefuses) return state.readRefuses.clone();
     const { grant } = holder;
     const asked = (url.searchParams.get("permissions") ?? "").split(",");
@@ -174,17 +186,17 @@ export function atlassian() {
     const answers: Record<string, unknown> = {
       "/oauth/token/accessible-resources": state.resources ?? [
         {
-          id: SITE,
+          id: cloudId,
           name: "Example",
           url: "https://example.atlassian.net",
           scopes: SCOPES[grant.app],
         },
       ],
-      [`/ex/jira/${SITE}/rest/api/3/myself`]: {
+      [`/ex/jira/${cloudId}/rest/api/3/myself`]: {
         accountId: state.accountId ?? grant.accountId,
         displayName: "Jig \u001b[31mHub",
       },
-      [`/ex/jira/${SITE}/rest/api/3/mypermissions`]: {
+      [`/ex/jira/${cloudId}/rest/api/3/mypermissions`]: {
         permissions: Object.fromEntries(
           asked.map((key) => [
             key,
@@ -197,7 +209,7 @@ export function atlassian() {
           ]),
         ),
       },
-      [`/ex/jira/${SITE}/rest/api/3/project/search`]: {
+      [`/ex/jira/${cloudId}/rest/api/3/project/search`]: {
         startAt: at,
         maxResults: state.pageSize,
         total: state.projects.length,
@@ -224,6 +236,16 @@ export function atlassian() {
     isLive: (value: string) => {
       const holder = access.get(value);
       return holder !== undefined && holder.endsAtMs > nowMs();
+    },
+    /** Resolves a Bearer header to its active grant, or undefined if expired/ended. */
+    bearer: (authorization: string | null) => {
+      const holder = liveHolder(authorization);
+      if (!holder) return undefined;
+      return {
+        accountId: holder.grant.accountId,
+        app: holder.grant.app,
+        scopes: SCOPES[holder.grant.app],
+      };
     },
     /** The account agrees in its browser, which gets the code. */
     agree(
