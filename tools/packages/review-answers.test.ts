@@ -54,6 +54,7 @@ import {
   published,
   roundRequest,
 } from "./publisher-rounds-fixture.ts";
+import { sampleReviewOrder } from "./review-answers-fixture.ts";
 
 type Payload = WorkResultRequest["payload"];
 
@@ -86,37 +87,6 @@ const MEASURED: Measured = {
     includesChildren: true,
   },
 };
-
-const sampleReviewOrder = (
-  threads = [{ threadId: "t1", threadRevision: 1 }],
-) => ({
-  kind: "review.respond" as const,
-  v: 1 as const,
-  id: "order-1",
-  payload: {
-    workId: "pull:github.com:12345:41",
-    attempt: 1,
-    authorityGeneration: 1,
-    repo: "sample/widgets",
-    prNumber: 41,
-    headSha: "a".repeat(40),
-    threads,
-    snapshot: {
-      mode: "file-ref" as const,
-      snapshotDigest: digestOf("{}"),
-      evidenceRevision: 1,
-      snapshotRef: "snapshot.json",
-    },
-    execution: {
-      workspaceRef: "/tmp/ws",
-      outputDir: "r1",
-      procedure: "resolve-review-comments",
-      model: "default",
-      deadlineAtMs: 2_000_000_000_000,
-    },
-    publicationMode: "proposal-only" as const,
-  },
-});
 
 describe("point 1: rejected draft, disposition, forge rule and agent instructions", () => {
   test("managed hand-in accepts rejected with a reply, refuses it without a reply, and publisher leaves rejected threads open", () => {

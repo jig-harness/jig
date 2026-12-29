@@ -5,7 +5,6 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { digestOf } from "../../packages/dispatcher/src/publisher/proposal.ts";
 import { runLocalLoop } from "../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
 import { localRecords } from "../../packages/harness/src/skills/drive-pr/lib/local/records.ts";
 import {
@@ -22,37 +21,7 @@ import {
   scratch as driveScratch,
   steppedClock,
 } from "../drive-pr/__tests__/drive-local-fixtures.ts";
-
-const sampleReviewOrder = (
-  threads = [{ threadId: "t1", threadRevision: 1 }],
-) => ({
-  kind: "review.respond" as const,
-  v: 1 as const,
-  id: "order-1",
-  payload: {
-    workId: "pull:github.com:12345:41",
-    attempt: 1,
-    authorityGeneration: 1,
-    repo: "sample/widgets",
-    prNumber: 41,
-    headSha: "a".repeat(40),
-    threads,
-    snapshot: {
-      mode: "file-ref" as const,
-      snapshotDigest: digestOf("{}"),
-      evidenceRevision: 1,
-      snapshotRef: "snapshot.json",
-    },
-    execution: {
-      workspaceRef: "/tmp/ws",
-      outputDir: "r1",
-      procedure: "resolve-review-comments",
-      model: "default",
-      deadlineAtMs: 2_000_000_000_000,
-    },
-    publicationMode: "proposal-only" as const,
-  },
-});
+import { sampleReviewOrder } from "./review-answers-fixture.ts";
 
 describe("point 1 (local): rejected draft, mixed round and local forge rule", () => {
   test("local draft rejected: true becomes disposition rejected, keeps review-reply schema clean, and refuses fix-commit conflict or blank text", () => {
