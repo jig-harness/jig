@@ -162,7 +162,7 @@ export function checkTrackerQueue({
 function issueHoldRefusal(
   tx: Queries,
   labels: readonly string[],
-  repositoryId: string,
+  repositoryId: string | null,
 ): Extract<Decision, { ok: false }> | undefined {
   const holdLabels = repoHoldLabels(tx, repositoryId);
   if (holdLabels === null) return refuse("work-unavailable");
@@ -202,11 +202,24 @@ export function checkIssueReady(
     return refuse("stale-revision");
   const tracked =
     input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
+  return issueRefusal(tx, terms, item, tracked);
+}
+
+/** What the Hub's last read of an issue refuses, for an offer and for what Work
+ * says of a dispatch. */
+export function issueRefusal(
+  tx: Queries,
+  terms: Pick<OfferTerms, "workId" | "inputs" | "evaluated">,
+  item: SourceItemView,
+  tracked: boolean,
+): Extract<Decision, { ok: false }> | undefined {
+  const [input] = terms.inputs;
+  if (!input) return refuse("stale-evidence");
   if (isClosed(item, tracked)) return refuse("attempt-closed");
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
-  const held = issueHoldRefusal(tx, item.labels, terms.publishTo.repositoryId);
+  const held = issueHoldRefusal(tx, item.labels, item.repositoryId);
   if (held) return held;
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");

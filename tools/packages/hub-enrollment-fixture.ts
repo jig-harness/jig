@@ -2,6 +2,7 @@
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
@@ -46,12 +47,11 @@ import {
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
-import {
-  type HubRecoveryOptions,
-  type RecoveredHubStorage,
-  recoverHubStorage,
+import { databaseOf } from "../../packages/hub/src/storage/database.ts";
+import type {
+  HubRecoveryOptions,
+  RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
-import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -172,8 +172,20 @@ export type Scratch = ReturnType<typeof enrollmentScratch>;
 
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
-function endFirstStartHold(databasePath: string) {
-  using db = new Database(databasePath, { readwrite: true });
+async function endFirstStartHold(config: {
+  readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
+}) {
+  if (config.postgres) {
+    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
+    try {
+      await db`UPDATE instance_root SET quarantine_until=1`;
+    } finally {
+      await db.close({ timeout: 1 });
+    }
+    return;
+  }
+  using db = new Database(config.databasePath, { readwrite: true });
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -272,6 +284,8 @@ export async function openHub(
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
+    /** When set, the Hub keeps its own store in this PostgreSQL database. */
+    readonly postgres?: { readonly url: string };
     readonly offeredTarget?: Parameters<
       typeof createHubIdentity
     >[0]["offeredTarget"];
@@ -347,9 +361,11 @@ export async function openHub(
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
+    ...(options.postgres ? { postgres: options.postgres } : {}),
   };
-  provision(config);
-  if (!options.quarantine) endFirstStartHold(config.databasePath);
+  const database = databaseOf(config);
+  await database.provision();
+  if (!options.quarantine) await endFirstStartHold(config);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -392,7 +408,7 @@ export async function openHub(
   const authListener = (path?: string) => (path ? { path } : listener);
 
   async function closeHubStorage(hub: RecoveredHubStorage) {
-    if (options.recovery) await hub.stop();
+    if (options.recovery || options.postgres) await hub.stop();
     else hub[Symbol.dispose]();
   }
 
@@ -543,7 +559,7 @@ export async function openHub(
       const log = options.recovery?.log ?? anchor;
       const repositories = options.repositories ?? [];
 
-      const recovered = await recoverHubStorage(config, {
+      const recovered = await database.recover({
         log: options.wrapLog?.(log) ?? log,
         coordinator,
         expectedFence: fence.value,

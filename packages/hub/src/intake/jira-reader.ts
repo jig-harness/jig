@@ -12,6 +12,8 @@ import {
   JIRA_ISSUE_FIELDS,
   type JiraContext,
   jiraFacts,
+  jiraIssueFacts,
+  jiraIssueType,
   type JiraProject,
 } from "./jira-facts.ts";
 import type {
@@ -35,7 +37,7 @@ import {
 } from "./read.ts";
 import { parseTarget, scopeNamespace } from "./targets.ts";
 import { type TrackerLaneOptions, trackerLanes } from "./tracker-lanes.ts";
-import { instantMs, type Json, stableId, text } from "./values.ts";
+import { instantMs, type Json, stableId, stated, text } from "./values.ts";
 
 export interface JiraReaderOptions
   extends TrackerLaneOptions<RestPage>,
@@ -202,18 +204,36 @@ function nextToken(page: Json | undefined, cursor: string | null) {
 const projectOf = (issue: Json | undefined) =>
   stableId(object(object(issue?.fields)?.project)?.id);
 
+/** A change of one of these facts can leave the issue's time as it was: an issue
+ * that blocks it closes, or its project gets another key. */
 function listedIssue(
   issue: Json,
-  { projectId }: JiraProject,
+  { projectId, repositoryId }: JiraProject,
+  context: JiraContext,
 ): ListedIssue | undefined {
   const itemId = stableId(issue.id);
   const fields = object(issue.fields) ?? {};
   const updatedAtMs = instantMs(fields.updated);
+  const {
+    state,
+    closedAtMs: _closedAtMs,
+    issueLabels,
+    ...facts
+  } = jiraIssueFacts(issue, context);
   return itemId === undefined ||
     updatedAtMs === undefined ||
     projectOf(issue) !== projectId
     ? undefined
-    : { itemId, updatedAtMs, labels: null, closed: isClosed(fields) };
+    : {
+        ...facts,
+        itemId,
+        updatedAtMs,
+        ...(typeof state === "string" ? { state } : {}),
+        ...stated("labels", issueLabels),
+        ...stated("issueType", jiraIssueType(issue)),
+        closed: isClosed(fields),
+        expectedRepositoryId: repositoryId,
+      };
 }
 
 const issuePage = (issueId: string, fields: string): RestPage => ({
@@ -228,12 +248,18 @@ const projectPage = ({ projectId }: JiraProject): RestPage => ({
 
 /** Jira answers the same for an issue that is gone and one it hides. Only a
  * credential that still sees the project shows that this one is not there. */
+const mayBeMissing = ({
+  code,
+  sent,
+  credentialRefused,
+}: Extract<ReadOutcome<SourcePage>, { ok: false }>["failure"]): boolean =>
+  code === "access-missing" && Boolean(sent) && !credentialRefused;
+
 async function missingIssue(
   { pages, project }: Session,
   failed: Extract<ReadOutcome<SourcePage>, { ok: false }>,
 ): Promise<ReadOutcome<TargetAnswer>> {
-  if (failed.failure.code !== "access-missing" || !failed.failure.sent)
-    return failed;
+  if (!mayBeMissing(failed.failure)) return failed;
   const answer = await pages.page(
     projectPage(project),
     undefined,
@@ -291,8 +317,7 @@ async function numberedIssue(
       const itemId = stableId(issue?.id);
       return teamKey && itemId ? { teamKey, itemId } : undefined;
     }
-  } else if (found.failure.code !== "access-missing" || !found.failure.sent)
-    return undefined;
+  } else if (!mayBeMissing(found.failure)) return undefined;
   // The project has no such issue, if the token still sees the project.
   const answer = await pages.page(projectPage(project));
   const seen = answer.ok ? object(answer.value.data) : undefined;
@@ -341,13 +366,13 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
     const page = await searchPage(session.pages, "JigJiraIssues", token, {
       jql: listingQuery(session.project, selection, zone.value),
       maxResults: LISTED_PER_PAGE,
-      fields: "project,status,updated",
+      fields: JIRA_ISSUE_FIELDS,
     });
     if (!page.ok) return page;
     const { next, authorityGeneration } = page.value;
     const issues: ListedIssue[] = [];
     for (const issue of page.value.issues) {
-      const listed = listedIssue(issue, session.project);
+      const listed = listedIssue(issue, session.project, context);
       if (!listed) return unread("incomplete-read");
       issues.push(listed);
     }
