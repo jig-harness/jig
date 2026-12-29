@@ -46,7 +46,7 @@ const RECORD = s.object({
   active: s.optional(s.boolean()),
   seq: s.optional(s.integer({ minimum: 1 })),
   uptimeSec: s.optional(s.integer({ minimum: 0 })),
-  limitSec: s.optional(s.integer({ minimum: 1 })),
+  limitSec: s.optional(s.integer({ minimum: 0 })),
   reason: s.string(),
 });
 
@@ -162,7 +162,7 @@ export function rememberPendingPass(
   const stateDir = held[0]?.stateDir;
   if (held.length !== 2 || stateDir === undefined) return false;
   pass.uptimeSec ??= Math.floor(bootUptime());
-  pass.limitSec ??= passTimeoutSeconds() || 5400;
+  pass.limitSec ??= passTimeoutSeconds();
   const namespace = linuxPidNamespace();
   const record: PendingPassRecord = {
     token: pass.token,
@@ -258,9 +258,11 @@ function resolvePasses(row: LockRow, fb: Fb = null) {
 }
 function expireOf(c: Ctx, p: PendingPassRecord, at: string, why: string) {
   const [lim, u, b] = [p.limitSec ?? 5400, p.uptimeSec, lockIdentity().bootId];
-  const [win, now] = [lim + 600, tm.currentMs()];
   if (c.m && u !== undefined && !(b && c.row.boot_id === b) && c.up < u)
     return null;
+  if (lim === 0)
+    return `${why} (record: ${at}; pass deadline disabled; verify no pass process is running and clear it, or restart the host)`;
+  const [win, now] = [lim + 600, tm.currentMs()];
   const ms = tm.parseMs(c.row.acquired_at) || tm.parseMs(c.row.renewed_at);
   const el = Number.isFinite(ms) ? Math.max(0, (now - ms) / 1000) : 0;
   const rem = c.m && u !== undefined ? Math.min(win, u + win - c.up) : win - el;

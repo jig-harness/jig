@@ -294,7 +294,7 @@ type Meta = {
 };
 function trackPass({ pending: p, locks: l }: Meta, cg: PassScope, t?: number) {
   if (!p) return null;
-  if (t && t > 0) p.limitSec = Math.ceil(t);
+  if (t !== undefined && t >= 0) p.limitSec = Math.ceil(t);
   let pid: number | undefined;
   let stop: (() => void) | undefined;
   const lb = pp.passStartLowerBound();

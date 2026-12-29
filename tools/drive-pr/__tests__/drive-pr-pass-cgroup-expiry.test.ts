@@ -23,9 +23,11 @@ import {
   expectSpawnExitNot,
 } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { PASS_TOKEN_VARIABLE } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-processes.ts";
+import { acquire } from "../../../packages/harness/src/skills/drive-pr/lib/driver/locks.ts";
 import {
   pendingPassFault,
   pendingPassOf,
+  rememberPendingPass,
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
 import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
 import {
@@ -231,21 +233,37 @@ describe.skipIf(!linux)(
           // the 1-second ps lstart boundary) so the kernel guarantees a
           // distinct PID namespace inode, immune to nsfs inode reuse.
           const runner2 = join(dir, "box2.ts");
+          const runner2Cfg = join(dir, "box2.json");
+          writeFileSync(
+            runner2Cfg,
+            JSON.stringify({
+              driveCmd,
+              tree,
+              go2,
+              done2,
+              go3,
+              err2File,
+              code2File,
+              err3File,
+              code3File,
+            }),
+          );
           writeFileSync(
             runner2,
             [
-              'import { existsSync, writeFileSync } from "node:fs";',
+              'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+              'const cfg = JSON.parse(readFileSync(process.argv[2] ?? "", "utf8"));',
               "const wait = async (f: string) => { const e = Date.now() + 25_000; while (!existsSync(f) && Date.now() < e) await Bun.sleep(20); };",
-              `const runOne = async (ef: string, cf: string) => { const p = Bun.spawn(${JSON.stringify(driveCmd)}, { cwd: ${JSON.stringify(tree)}, stdin: "ignore", stdout: "ignore", stderr: "pipe" }); const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]); writeFileSync(ef, err); writeFileSync(cf, String(code)); };`,
-              `await wait(${JSON.stringify(go2)});`,
-              `await runOne(${JSON.stringify(err2File)}, ${JSON.stringify(code2File)});`,
-              `writeFileSync(${JSON.stringify(done2)}, "");`,
-              `await wait(${JSON.stringify(go3)});`,
-              `await runOne(${JSON.stringify(err3File)}, ${JSON.stringify(code3File)});`,
+              'const runOne = async (ef: string, cf: string) => { const p = Bun.spawn(cfg.driveCmd, { cwd: cfg.tree, stdin: "ignore", stdout: "ignore", stderr: "pipe" }); const [err, code] = await Promise.all([new Response(p.stderr).text(), p.exited]); writeFileSync(ef, err); writeFileSync(cf, String(code)); };',
+              "await wait(cfg.go2);",
+              "await runOne(cfg.err2File, cfg.code2File);",
+              'writeFileSync(cfg.done2, "");',
+              "await wait(cfg.go3);",
+              "await runOne(cfg.err3File, cfg.code3File);",
             ].join("\n"),
           );
           await Bun.sleep(1_100);
-          box2 = spawnInBox([process.execPath, runner2]);
+          box2 = spawnInBox([process.execPath, runner2, runner2Cfg]);
           await Bun.sleep(100);
         } finally {
           try {
@@ -476,6 +494,7 @@ describe.skipIf(!linux)(
 
       // 7. Simulated Windows and macOS uninspectable records (subprocess keeps process.platform clean)
       const platProbe = join(stateDir, "plat-probe.ts");
+      const platCfg = join(stateDir, "plat-probe.json");
       const pprUrl = pathToFileURL(
         join(
           process.cwd(),
@@ -483,32 +502,42 @@ describe.skipIf(!linux)(
         ),
       ).href;
       writeFileSync(
+        platCfg,
+        JSON.stringify({ host: lockIdentity().host, stateDir }),
+      );
+      writeFileSync(
         platProbe,
         [
+          'import { readFileSync } from "node:fs";',
           `import { pendingPassFault } from ${JSON.stringify(pprUrl)};`,
+          'const cfg = JSON.parse(readFileSync(process.argv[2] ?? "", "utf8"));',
           "const run = async (platform: string, pass: Record<string, unknown>, nowUptime: number) => {",
           '  Object.defineProperty(process, "platform", { value: platform, configurable: true });',
           '  process.env.DRIVE_PR_PROC_ROOT = "/nonexistent";',
           "  const row = {",
           '    name: "pr-drive-999", label: "PR #999", token: "tok-p1", pid: 999999, start: "1",',
-          `    host: ${JSON.stringify(lockIdentity().host)}, host_id: "", boot_id: "",`,
+          '    host: cfg.host, host_id: "", boot_id: "",',
           "    platform, acquired_at: new Date().toISOString(), renewed_at: new Date().toISOString(),",
           "    detail: JSON.stringify({ pendingPass: pass }),",
           "  };",
-          `  return pendingPassFault(row, null, ${JSON.stringify(stateDir)}, nowUptime);`,
+          "  return pendingPassFault(row, null, cfg.stateDir, nowUptime);",
           "};",
           'const base = { token: "t", reason: "r", uptimeSec: 50000, limitSec: 120, active: true, seq: 1 };',
+          "const unlimited = { ...base, limitSec: 0 };",
           "const out = {",
           '  macBefore: await run("darwin", base, 50719),',
           '  macAfter: await run("darwin", base, 50720),',
           '  macReboot: await run("darwin", base, 100),',
           '  winBefore: await run("win32", base, 50719),',
           '  winAfter: await run("win32", base, 50720),',
+          '  macUnlimitedLater: await run("darwin", unlimited, 200000),',
+          '  macUnlimitedReboot: await run("darwin", unlimited, 100),',
+          '  winUnlimitedLater: await run("win32", unlimited, 200000),',
           "};",
           "console.log(JSON.stringify(out));",
         ].join("\n"),
       );
-      const pr = spawnSync(process.execPath, [platProbe], {
+      const pr = spawnSync(process.execPath, [platProbe, platCfg], {
         encoding: "utf8",
         timeout: 15_000,
       });
@@ -521,6 +550,121 @@ describe.skipIf(!linux)(
       expect(out.winBefore).toContain("until the host has restarted");
       expect(out.winBefore).toContain("clears automatically at ");
       expect(out.winAfter).toBeNull();
+      expect(out.macUnlimitedLater).toContain("pass deadline disabled");
+      expect(out.macUnlimitedLater).not.toContain("clears automatically at ");
+      expect(out.macUnlimitedReboot).toBeNull();
+      expect(out.winUnlimitedLater).toContain("pass deadline disabled");
+      expect(out.winUnlimitedLater).not.toContain("clears automatically at ");
+    });
+
+    it("preserves disabled pass deadline (DRIVE_PR_PASS_TIMEOUT=0) without fabricating an expiry limit", async () => {
+      const stateDir = makeScratch("jig-zero-limit-");
+      const procRoot = initFakeProc("zero-limit");
+      const { cgRoot, scopeRel } = initFakeCgroupTree("zero-limit-cg", {
+        createScope: true,
+      });
+      const l1 = {
+        stateDir,
+        name: "pr-drive-999",
+        label: "PR #999",
+        what: "PR #999",
+        nonce: "tok-zero-1",
+      };
+      const l2 = {
+        stateDir,
+        name: "tree-drive",
+        label: "tree",
+        what: "tree",
+        nonce: "tok-zero-2",
+      };
+      acquire(l1, "999");
+      acquire(l2, "999");
+      await withEnvAsync(
+        {
+          DRIVE_PR_PASS_TIMEOUT: "0",
+          DRIVE_PR_PROC_ROOT: procRoot,
+          DRIVE_PR_CGROUP_ROOT: cgRoot,
+        },
+        async () => {
+          const ok = rememberPendingPass(
+            [l1, l2],
+            {
+              token: "pass-tok-zero",
+              pgid: undefined,
+              start: 100,
+              uptimeSec: 50_000,
+            },
+            undefined,
+            true,
+          );
+          expect(ok).toBe(true);
+          const row = readLockRow(driveDb(stateDir), "pr-drive-999");
+          expect(row).not.toBeNull();
+          if (!row) return;
+          const rec = pendingPassOf(row);
+          expect(rec && rec !== "unreadable" ? rec.limitSec : null).toBe(0);
+
+          // Another Linux PID namespace on the same boot must NOT expire at 100 min or much later.
+          const nsRow: LockRow = {
+            ...row,
+            detail: JSON.stringify({
+              pendingPass: {
+                ...(rec && rec !== "unreadable" ? rec : {}),
+                namespace: "pid:[4026539999]",
+              },
+            }),
+          };
+          const nsBlocked = await pendingPassFault(
+            nsRow,
+            null,
+            stateDir,
+            200_000,
+          );
+          expect(nsBlocked).toContain("PID namespace");
+          expect(nsBlocked).toContain("pass deadline disabled");
+          expect(nsBlocked).toContain("state.sqlite");
+          expect(nsBlocked).not.toContain("clears automatically at ");
+
+          // Unreadable scope witness with no live pass also stays blocked without fabricating a timer.
+          const faultRow: LockRow = {
+            ...row,
+            detail: JSON.stringify({
+              pendingPass: {
+                ...(rec && rec !== "unreadable" ? rec : {}),
+                cgroupNamespace: cgNs,
+                ownedCgroup: {
+                  mode: "scope",
+                  entered: false,
+                  path: scopeRel,
+                  fault: "pass cgroup witness unreadable (ENOENT)",
+                },
+              },
+            }),
+          };
+          const witnessBlocked = await pendingPassFault(
+            faultRow,
+            null,
+            stateDir,
+            200_000,
+          );
+          expect(witnessBlocked).toContain("pass cgroup witness unreadable");
+          expect(witnessBlocked).toContain("pass deadline disabled");
+
+          // Host restart still clears an unlimited-pass record.
+          const rebootRow: LockRow = {
+            ...nsRow,
+            boot_id: "00000000-0000-4000-8000-000000000002",
+          };
+          expect(
+            await pendingPassFault(rebootRow, null, stateDir, 50_010),
+          ).toBeNull();
+
+          // Inspectable same-namespace record with no live pass still clears immediately.
+          expect(
+            await pendingPassFault(row, null, stateDir, 50_010),
+          ).toBeNull();
+        },
+      );
     });
   },
 );
