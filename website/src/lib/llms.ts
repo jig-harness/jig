@@ -91,7 +91,7 @@ const ROOT_PAGES: readonly Link[] = [
   {
     title: "Security",
     route: "/security/",
-    note: "for a head of information security: where code, credentials and records go, what an agent can reach, what happens with hostile text in an issue, and what is missing",
+    note: "for a head of information security: where code, credentials and records go, what an agent can reach, what happens with hostile text in an issue, and who may do what",
   },
   {
     title: "Docs",

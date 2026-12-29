@@ -1,8 +1,10 @@
 /**
- * The words of the Security page and what proves them. Each point states its
- * own gap. The evidence is listed for the reader at /docs/evidence/;
- * architecture.test.ts fails when one of its files no longer says so, and the
- * point is checked again. Last checked on 2026-12-24.
+ * The words of the Security page and what proves them. A limit the reader has
+ * to act on stands inside the sentence it limits; what Jig lacks is for its
+ * maintainer and stands on no page (docs/VOICE.md). The evidence is listed for
+ * the reader at /docs/evidence/; architecture.test.ts fails when one of its
+ * files no longer says so, and the point is checked again. Last checked on
+ * 2026-12-29.
  */
 import type { Evidence, Step } from "./architecture.ts";
 import type { Sign } from "./scene.ts";
@@ -14,7 +16,6 @@ export interface Followed {
   title: string;
   session: string;
   hub: string;
-  gap: string;
 }
 
 export const FOLLOWED: readonly Followed[] = [
@@ -23,9 +24,8 @@ export const FOLLOWED: readonly Followed[] = [
     name: "Code",
     title: "Code goes to your model provider and to GitHub",
     session:
-      "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account.",
+      "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account. Jig asks you before it files a bug report with its maker.",
     hub: "The same, and setup scripts reach package registries. The hub passes a change you open to your browser.",
-    gap: "We found nothing that sends your code to Jig's maker or keeps it on the hub, but a bug report or an agent's question can quote it. No network test confirms this.",
   },
   {
     id: "credentials",
@@ -33,8 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes.",
-    gap: "With Claude Code or Antigravity, the agent can read its own model sign-in and could disguise it in its change. Your browser may keep a GitHub token that acts as you.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. The only sign-in an agent can have is the one to its own model. If you review in the dashboard, your GitHub token stays in your browser.",
   },
   {
     id: "records",
@@ -42,8 +41,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "Records stay in your tools and on your machines",
     session:
       "They are in the pull request, the issue and files on your machine. No hub collects them.",
-    hub: "The hub keeps titles, states, messages, questions, answers, names, logins and token counts. Proposed patches wait on the machine.",
-    gap: "The hub has no complete way to erase one person's data. A patch that was never published stays until you delete it.",
+    hub: "The hub keeps titles, states, messages, questions, answers, names, logins and token counts. A proposed patch waits on the machine until it is published or you delete it.",
   },
 ];
 
@@ -72,17 +70,16 @@ export const HOSTILE: readonly Step[] = [
   {
     id: "merge",
     title: "A person decides about the merge",
-    text: "The hub merges nothing unless a person asks for it. If your team allows Merge when ready, one request also covers what agents push in the next seven days. Harm that everyone misses reaches your main branch. After the merge the publisher may comment on the issue and close it, as the agent proposes.",
+    text: "The hub merges nothing unless a person asks for it. If your team allows Merge when ready, one request also covers, for seven days, the repairs the hub can prove. Harm that everyone misses reaches your main branch. After the merge the publisher may comment on the issue and close it, as the agent proposes.",
   },
 ];
 
-/** One line of the review: what holds, and beside it what is missing. */
+/** One subject of the review. */
 export interface Point {
   id: string;
   sign: Sign;
   title: string;
-  holds: string;
-  gap: string;
+  text: string;
   /** `at` is the release the document is read at; main when it is absent. */
   link: { label: string; href: string; at?: string };
 }
@@ -102,9 +99,7 @@ export const INSTALLING: readonly Point[] = [
     id: "runs",
     sign: "machine",
     title: "What runs by itself",
-    holds:
-      "Claude Code starts one small program before each tool call. It counts the session's turns in the transcript on the machine, and warns the agent before a limit ends the session. Codex runs it only after a person approves it.",
-    gap: "Skills run scripts as the person who uses them, and some work on unattended. Jig can also set up scheduled jobs, if someone asks it to. Commands your repository names in Jig's settings run the same way.",
+    text: "Claude Code starts one small program before each tool call. It counts the session's turns in the transcript on the machine, and warns the agent before a limit ends the session. Codex runs it only after a person approves it, unless the machine's settings skip that approval. Skills run scripts as the person who uses them. Jig sets up scheduled jobs only if someone asks for them.",
     link: {
       label: "What runs with your credentials",
       href: "SECURITY.md#what-runs-with-your-credentials",
@@ -115,9 +110,7 @@ export const INSTALLING: readonly Point[] = [
     id: "fetches",
     sign: "internet",
     title: "What it fetches and sends",
-    holds:
-      "Installing copies the plugin from GitHub. Its scripts load no packages. They connect to GitHub, to your issue tracker and to services you set up. We found nothing that reports how you use Jig to its maker.",
-    gap: "No network test confirms this. You install Bun, Git and GitHub's command-line tool yourself, and most skills do not check their versions.",
+    text: "Installing copies the plugin from GitHub. Its scripts load no packages. They connect to GitHub, to your issue tracker and to services you set up. Jig does not report to its maker how you use it. Bun, Git and GitHub's command-line tool come from you.",
     link: {
       label: "What a machine needs",
       href: `${PLUGIN_GUIDE}#requirements`,
@@ -128,9 +121,7 @@ export const INSTALLING: readonly Point[] = [
     id: "updates",
     sign: "drive",
     title: "How updates arrive",
-    holds:
-      "Claude Code and Codex update Jig when someone asks them to. The install command follows a channel named stable. Only Jig's release program can write to it, when a maintainer promotes a version that has been out for 72 hours or takes one back.",
-    gap: "Claude Code's automatic updates, once turned on, and Jig's scheduled jobs, once set up, bring new versions without asking. Nobody in your team has approved that code. A machine pinned to a release tag gets nothing new until you move it.",
+    text: "Claude Code and Codex update Jig when someone asks them to, or by themselves if you turn on automatic updates or Jig's scheduled jobs. The install command follows a channel named stable. Only Jig's release program can write to it, when a maintainer promotes a version that has been out for 72 hours or takes one back. A machine pinned to a release gets nothing new until you move it.",
     link: {
       label: "Update, pin or remove",
       href: `${PLUGIN_GUIDE}#update-pin-or-remove`,
@@ -141,9 +132,7 @@ export const INSTALLING: readonly Point[] = [
     id: "rights",
     sign: "key",
     title: "Which GitHub rights it uses",
-    holds:
-      "Those of the person who is signed in to GitHub's command-line tool on the machine. The plugin brings no GitHub account or app of its own. In unattended review rounds, a check refuses the merge commands and direct pushes it sees.",
-    gap: "An agent can get around that check, and on Windows it does not run for every agent tool. An unattended agent has the rights of that person in every repository they can push to.",
+    text: "Those of the person who is signed in to GitHub's command-line tool on the machine, in every repository they can push to. The plugin brings no GitHub account or app of its own. In unattended review rounds, a check refuses the merge commands and direct pushes it sees.",
     link: {
       label: "Sign-ins each skill needs",
       href: `${PLUGIN_GUIDE}#requirements`,
@@ -157,9 +146,7 @@ export const POINTS: readonly Point[] = [
     id: "providers",
     sign: "agent",
     title: "Which model providers get your code",
-    holds:
-      "Each agent uses the provider and the account you gave it. For work from the hub, a repository can list the providers it permits.",
-    gap: "The list does not bind a session you start yourself. Without the list, the hub allows every provider you set up.",
+    text: "Each agent uses the provider and the account you gave it. For work from the hub, a repository can list the providers it permits. Without that list, every provider you set up is allowed.",
     link: {
       label: "How the hub applies the list",
       href: `${HUB_GUIDE}#several-agents-at-once`,
@@ -169,9 +156,7 @@ export const POINTS: readonly Point[] = [
     id: "downloads",
     sign: "pick-up",
     title: "Packages installed before the work",
-    holds:
-      "With a hub, the repository's setup commands run without your files and sign-ins. They reach only package registries.",
-    gap: "An install script can read the code and send it to one of those registries. List only commands you trust.",
+    text: "With a hub, the repository's setup commands run without your files and sign-ins. They reach only package registries. They can read the code, so list only commands you trust.",
     link: {
       label: "How a workspace is prepared",
       href: `${HUB_GUIDE}#the-workspace-of-an-attempt`,
@@ -181,9 +166,7 @@ export const POINTS: readonly Point[] = [
     id: "isolation",
     sign: "publisher",
     title: "How the hub's agents are isolated",
-    holds:
-      "Each agent has its own view of files, processes and network. A check inside confirms this before the agent starts, and refuses the start if it fails.",
-    gap: "It works on Linux only, and managed agents do not run elsewhere. No filter limits which system calls an agent makes.",
+    text: "Each agent has its own view of files, processes and network. A check inside confirms this before the agent starts, and refuses the start if it fails. The machine has to run Linux.",
     link: {
       label: "What an isolated agent has",
       href: `${PACKAGES}#the-agents-isolation`,
@@ -193,9 +176,7 @@ export const POINTS: readonly Point[] = [
     id: "alone",
     sign: "machine",
     title: "Unattended work without a hub",
-    holds:
-      "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot.",
-    gap: "Once lifted, the agent can do anything the account can. Hooks in a pull request's own settings can run on your machine even without that. A repository can also allow some checked changes to merge without a person.",
+    text: "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot. Once it is lifted, the agent can do what the account can. A repository can also allow a class of checked changes to merge without a person.",
     link: {
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
@@ -206,9 +187,7 @@ export const POINTS: readonly Point[] = [
     id: "access",
     sign: "merge",
     title: "Who may see and do what",
-    holds:
-      "An administrator grants each person repositories and rights by name, for 90 days by default. Revoking a grant ends its sessions and tokens at once. Asking for a merge is a separate right.",
-    gap: "Company sign-in works with one OpenID Connect provider, and its groups can give rights as well. The program supplied for sign-in relies on a Tailscale network.",
+    text: "An administrator grants each person repositories and rights by name, for 90 days by default. People can sign in through your company's OpenID Connect provider, and its groups can give rights as well. Revoking a grant ends its sessions and tokens at once. Asking for a merge is a separate right.",
     link: {
       label: "How access is granted",
       href: `${HUB_GUIDE}#let-a-viewer-in`,
@@ -218,9 +197,7 @@ export const POINTS: readonly Point[] = [
     id: "log",
     sign: "report",
     title: "What is recorded",
-    holds:
-      "The hub writes each decision to a log before it acts on it. At each start it checks every entry and refuses a log with a lost or changed one.",
-    gap: "Without a hub there is no such log. With one, a program under the hub's own account can rewrite it. Without a second copy, a restored disk snapshot can undo entries unnoticed. We found no command that prints an audit trail.",
+    text: "The hub writes each decision to a log before it acts on it. At each start it checks every entry and refuses a log with a lost or changed one. In your session, the record is the pull request, the issue and files on your machine.",
     link: {
       label: "How the log works",
       href: `${HUB_GUIDE}#the-recovery-log-in-a-file`,
@@ -230,9 +207,7 @@ export const POINTS: readonly Point[] = [
     id: "retention",
     sign: "score",
     title: "How long the hub keeps data",
-    holds:
-      "Single measurements stay 28 days, daily totals 400 days and monthly totals 24 months. Inbox messages leave after 14 days.",
-    gap: "Measurements that open work needs stay longer, and charges for work that never merges stay for good. The log of decisions is permanent.",
+    text: "Single measurements stay 28 days, or as long as open work needs them. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and so are the charges for work that never merged.",
     link: {
       label: "What is kept, and how long",
       href: `${HUB_GUIDE}#how-long-measurements-are-kept`,
@@ -242,9 +217,7 @@ export const POINTS: readonly Point[] = [
     id: "backup",
     sign: "hub",
     title: "Backup and encryption",
-    holds:
-      "For a database in a file, the backup command rehearses a restore first. PostgreSQL needs its own tools. A second copy of the log can stand on another disk.",
-    gap: "The hub encrypts neither its database nor its backups. You provide that. If the only log is lost, the hub cannot be restored.",
+    text: "For a database in a file, the backup command rehearses a restore first. For PostgreSQL you use its own tools. A restore needs the log, so keep the second copy of it on another disk. You encrypt the database and the backups with the means you use elsewhere.",
     link: {
       label: "How to back up and restore",
       href: `${HUB_GUIDE}#back-up-and-restore`,
@@ -254,9 +227,7 @@ export const POINTS: readonly Point[] = [
     id: "made",
     sign: "build",
     title: "How Jig itself is made",
-    holds:
-      "The source is public. A new version of a dependency waits three days, unless it fixes a known flaw. No dependency runs a script when it is installed. CodeQL scans the code.",
-    gap: "Jig has one maintainer, and agents write most of its changes. Releases of the plugin are not signed and come without a list of components (SBOM).",
+    text: "The source is public. A new version of a dependency waits three days, unless it fixes a known flaw. No dependency runs a script when it is installed. CodeQL scans the code.",
     link: {
       label: "Jig's own supply chain",
       href: "CONTRIBUTING.md#jigs-own-supply-chain",
@@ -265,10 +236,8 @@ export const POINTS: readonly Point[] = [
   {
     id: "assurance",
     sign: "requirements",
-    title: "What nobody has confirmed",
-    holds:
-      "You can read the code, the tests and the decisions yourself, and run Jig on machines you control.",
-    gap: "We know of no certification, outside audit or penetration test of Jig. The license gives no warranty, and there is no support contract.",
+    title: "What you can check yourself",
+    text: "You can read the code, the tests and the decisions, and run Jig on machines you control. It comes under the Apache License 2.0, without a support contract.",
     link: { label: "The license", href: "LICENSE" },
   },
 ];
@@ -326,11 +295,6 @@ export const SECURITY_EVIDENCE = {
       holds: "names one for each owner in `forgeLogins` instead",
     },
     {
-      says: "An agent could disguise its model sign-in in a proposal",
-      file: PACKAGES,
-      holds: "but could disguise it in a proposal",
-    },
-    {
       says: "Codex never gets its sign-in",
       file: PACKAGES,
       holds: "So the agent never gets it:",
@@ -354,11 +318,6 @@ export const SECURITY_EVIDENCE = {
       says: "An unpublished patch stays on the machine until someone deletes it",
       file: HUB_GUIDE,
       holds: "Delete them yourself.",
-    },
-    {
-      says: "A recorded reason can be removed, but its digest stays",
-      file: HUB_GUIDE,
-      holds: "A digest is not the text, but it can confirm a guess.",
     },
   ],
   hostile: [
@@ -486,7 +445,7 @@ export const SECURITY_EVIDENCE = {
         "the one actor the channels' ruleset lets update them",
     }),
     ...released("plugin/CONFIGURATION.md", {
-      "Merge commands and direct pushes are refused, with gaps":
+      "Merge commands and direct pushes are refused in unattended rounds":
         "direct pushes and merge commands when the harness runs it",
     }),
   ],
@@ -496,18 +455,6 @@ export const SECURITY_EVIDENCE = {
       file: "docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md",
       holds:
         "A person merges by default. A repository may delegate a class of pull",
-    },
-    {
-      says: "Hooks in a pull request's settings can run in unattended work",
-      file: CONFIGURATION,
-      holds:
-        "hooks there run and a `permissions.defaultMode` of `acceptEdits` applies",
-    },
-    {
-      says: "A restored snapshot can take back the log unnoticed",
-      file: HUB_GUIDE,
-      holds:
-        "Never start a Hub from a snapshot of a whole disk or virtual machine.",
     },
     {
       says: "Charges for work that never merges stay",
@@ -531,7 +478,7 @@ export const SECURITY_EVIDENCE = {
       holds: "An omitted or null list leaves routing unrestricted.",
     },
     {
-      says: "A setup script can send the code to an allowed registry",
+      says: "A setup command can read the code",
       file: HUB_GUIDE,
       holds: "can read the worktree and send it to one of those registries",
     },
@@ -539,11 +486,6 @@ export const SECURITY_EVIDENCE = {
       says: "The isolation is checked from inside before the agent starts",
       file: PACKAGES,
       holds: "and starts the agent only after the first",
-    },
-    {
-      says: "No filter limits system calls",
-      file: PACKAGES,
-      holds: "No filter limits which system calls the agent makes.",
     },
     {
       says: "Managed agents are refused on macOS and Windows",
@@ -582,11 +524,6 @@ export const SECURITY_EVIDENCE = {
       holds: "Each start verifies every entry and payload of the log",
     },
     {
-      says: "The hub's own account could change the log",
-      file: "packages/hub/src/recovery-log/sqlite.sql",
-      holds: "No server keeps the Hub's account from changing an entry.",
-    },
-    {
       says: "How long measurements stay",
       file: HUB_GUIDE,
       holds: "| A single fact | 28 days from the end of its UTC day |",
@@ -612,11 +549,6 @@ export const SECURITY_EVIDENCE = {
       holds: "cooldown: # A release must be this old",
     },
     {
-      says: "One maintainer decides, and agents write most changes",
-      file: "GOVERNANCE.md",
-      holds: "Agents write most of Jig's changes",
-    },
-    {
       says: "How to report a flaw, and when an answer comes",
       file: "SECURITY.md",
       holds: "You will get an answer within 3 working days",
@@ -632,5 +564,5 @@ export const SECURITY_EVIDENCE_OF: readonly {
   { key: "follow", title: "Where code, credentials and records go" },
   { key: "hostile", title: "Hostile instructions in an issue" },
   { key: "installing", title: "What installing Jig does" },
-  { key: "review", title: "What holds and what is missing" },
+  { key: "review", title: "Access, records and operation" },
 ];

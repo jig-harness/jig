@@ -1,7 +1,7 @@
 ---
 // For the head of information security of a team that considers Jig: where
 // code, credentials and records go, what an agent can do after it has read
-// hostile text, then the rest of a review, each point beside what is missing.
+// hostile text, then the other subjects of a review.
 // The words, their sources and the day they were checked: lib/security.ts.
 import Crossings from "../components/security/Crossings.astro";
 import Hostile from "../components/security/Hostile.astro";
@@ -15,7 +15,7 @@ import "../styles/board.css";
 const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
 ---
 
-<Relay title="Security" description="Where your code, credentials and records go when agents work with Jig, what an agent can reach, and what is missing.">
+<Relay title="Security" description="Where your code, credentials and records go when agents work with Jig, what an agent can reach, and who may do what.">
   <section class="wrap band top" id="data">
     <div class="opening">
       <h1 class="display">Where your code goes, and <em>who holds the keys.</em></h1>
@@ -52,7 +52,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
 
   <section class="wrap band" id="review">
     <div class="head-row">
-      <h2 class="display">What holds, and what is missing</h2>
+      <h2 class="display">Access, records and operation</h2>
       <p>Each line links to the document with the exact rule.</p>
     </div>
     <Points points={POINTS} />

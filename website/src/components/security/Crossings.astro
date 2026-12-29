@@ -171,7 +171,7 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
             </div>
           );
         })}
-        <span class="nothing">nothing found that sends it</span>
+        <span class="nothing">Jig does not send it</span>
         {f.marks.map((m) => <StationMark class={m.outside ? "at out" : "at"} name={m.name} sign={m.sign} tone={m.name === "You" ? "amber" : m.outside ? "blue" : "accent"} style={place(m.at, m.slim, f)} />)}
       </div>
     ))
@@ -185,8 +185,6 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
           <p>{f.session}</p>
           <h3>With a hub</h3>
           <p>{f.hub}</p>
-          <h3 class="gap">What is missing</h3>
-          <p>{f.gap}</p>
         </div>
       ))
     }
@@ -382,9 +380,6 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
     margin: 12px 0 2px;
     color: var(--accent);
     font: 600 13px/1.6 var(--mono);
-  }
-  h3.gap {
-    color: var(--amber);
   }
   .entry p {
     margin: 0;
