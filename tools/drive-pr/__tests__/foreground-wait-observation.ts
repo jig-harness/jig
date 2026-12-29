@@ -1,9 +1,20 @@
 import { expect } from "bun:test";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
-import { captureProcessTree } from "../../../plugin/shared/process-tree.ts";
+import { processRow } from "../../../plugin/shared/liveness.ts";
+import {
+  hasLinuxStartTick,
+  preciseLinuxIdentity,
+  preciseLinuxSubtree,
+  processTable,
+} from "../../../plugin/shared/process-table.ts";
+import {
+  captureProcessTree,
+  forceIdentityTargetsAndWitness,
+  signalIdentityTargets,
+} from "../../../plugin/shared/process-tree.ts";
 
 const sleepMs = (ms: number) =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -263,4 +274,164 @@ process.exit(result.exitCode ?? 1);
     restored,
     path: `${shim}${delimiter}${process.env.PATH}`,
   };
+}
+
+const LIVENESS_MODULE = resolve(
+  import.meta.dir,
+  "../../../plugin/shared/liveness.ts",
+);
+const PROCESS_TABLE_MODULE = resolve(
+  import.meta.dir,
+  "../../../plugin/shared/process-table.ts",
+);
+
+export const isSafeChildPid = (value: unknown): value is number =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 1;
+
+function readRecordedPidTarget(
+  dir: string,
+  name: "runner.pid" | "cmd.pid",
+): { pid: number; start: string } | null {
+  const file = join(dir, name);
+  if (!existsSync(file)) return null;
+  const [pidText = "", lineStart = ""] = readFileSync(file, "utf8")
+    .trim()
+    .split("\n");
+  if (!/^[1-9][0-9]*$/.test(pidText.trim())) return null;
+  const pid = Number(pidText.trim());
+  if (!isSafeChildPid(pid)) return null;
+  let start = lineStart.trim();
+  if (start === "" && name === "runner.pid") {
+    const idFile = join(dir, "runner.identity.json");
+    if (existsSync(idFile)) {
+      try {
+        const parsed = JSON.parse(readFileSync(idFile, "utf8")) as {
+          pid?: unknown;
+          start?: unknown;
+        };
+        if (parsed.pid === pid && typeof parsed.start === "string")
+          start = parsed.start.trim();
+      } catch {
+        // Unreadable identity never authorizes signalling.
+      }
+    }
+  }
+  return start !== "" ? { pid, start } : null;
+}
+
+/** Signal a recorded runner/cmd tree only when pid is safe (>1) and root start matches. */
+export async function signalVerifiedRecordedTree(
+  dir: string,
+  name: "runner.pid" | "cmd.pid",
+  witness = false,
+): Promise<void> {
+  const recorded = readRecordedPidTarget(dir, name);
+  if (recorded === null) return;
+  const table = async (timeoutSec?: number) => {
+    const rows = await processTable(timeoutSec);
+    if (rows === null) return null;
+    return hasLinuxStartTick(recorded.start)
+      ? preciseLinuxSubtree(rows, [recorded.pid])
+      : rows;
+  };
+  const targets = await captureProcessTree(recorded.pid, table);
+  if (targets === null) return;
+  const root = targets.find((row) => row.pid === recorded.pid);
+  if (root === undefined || root.start !== recorded.start) return;
+  const safeTargets = targets.filter(
+    (row) => isSafeChildPid(row.pid) && row.start !== "",
+  );
+  if (safeTargets.length === 0) return;
+  if (witness) await forceIdentityTargetsAndWitness(safeTargets, { table });
+  else await signalIdentityTargets(safeTargets, "SIGKILL", { table });
+}
+
+function readVerifiedStart(pid: number): string | null {
+  if (!isSafeChildPid(pid)) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const row = processRow(pid);
+    if (row === null || row === "absent" || row.stat.startsWith("Z"))
+      return null;
+    const start = preciseLinuxIdentity(row).start;
+    if (start !== "") return start;
+  }
+  return null;
+}
+
+/** Env + command script for a re-parented child that atomically records pid and start time. */
+export function reparentedPipeFixture(cwd: string, busy: string) {
+  const bgPidFile = join(cwd, "bg.pid");
+  const bgIdentityFile = join(cwd, "bg.identity.json");
+  const childScript = [
+    'const fs = require("node:fs");',
+    "const { processRow } = await import(process.env.BG_LIVENESS_MODULE);",
+    "const { preciseLinuxIdentity } = await import(process.env.BG_PROCESS_TABLE_MODULE);",
+    "const row = processRow(process.pid);",
+    'const start = row && row !== "absent" ? preciseLinuxIdentity(row).start : "";',
+    "const f = process.env.BG_IDENTITY_FILE;",
+    'fs.writeFileSync(f + ".tmp", JSON.stringify({ pid: process.pid, start }));',
+    'fs.renameSync(f + ".tmp", f);',
+    busy,
+  ].join(" ");
+  const parentScript = [
+    'const fs = require("node:fs");',
+    'const child = Bun.spawn([process.execPath, "-e", process.env.BG_CHILD_SCRIPT], { stdout: "inherit", stderr: "inherit" });',
+    "const p = process.env.BG_PID_FILE;",
+    'fs.writeFileSync(p + ".tmp", String(child.pid));',
+    'fs.renameSync(p + ".tmp", p);',
+    "child.unref();",
+    "process.exit(0);",
+  ].join(" ");
+  return {
+    bgPidFile,
+    bgIdentityFile,
+    parentScript,
+    env: {
+      BG_PID_FILE: bgPidFile,
+      BG_IDENTITY_FILE: bgIdentityFile,
+      BG_LIVENESS_MODULE: LIVENESS_MODULE,
+      BG_PROCESS_TABLE_MODULE: PROCESS_TABLE_MODULE,
+      BG_CHILD_SCRIPT: childScript,
+    },
+  };
+}
+
+/** Kill the recorded identity file's process only when pid > 1 and live start matches. */
+export async function killVerifiedIdentityFile(
+  bgPidFile: string,
+  bgIdentityFile: string,
+): Promise<void> {
+  const waitUntil = Date.now() + 1_000;
+  while (
+    !existsSync(bgIdentityFile) &&
+    existsSync(bgPidFile) &&
+    Date.now() < waitUntil
+  )
+    await sleepMs(20);
+  if (!existsSync(bgIdentityFile)) return;
+  let parsed: { pid?: unknown; start?: unknown };
+  try {
+    parsed = JSON.parse(readFileSync(bgIdentityFile, "utf8")) as {
+      pid?: unknown;
+      start?: unknown;
+    };
+  } catch {
+    return;
+  }
+  if (
+    !isSafeChildPid(parsed.pid) ||
+    typeof parsed.start !== "string" ||
+    parsed.start === ""
+  )
+    return;
+  if (readVerifiedStart(parsed.pid) !== parsed.start) return;
+  try {
+    process.kill(parsed.pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    throw error;
+  }
+  const goneBy = Date.now() + 2_000;
+  while (Date.now() < goneBy && readVerifiedStart(parsed.pid) === parsed.start)
+    await sleepMs(10);
 }

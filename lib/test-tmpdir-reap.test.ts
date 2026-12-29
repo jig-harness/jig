@@ -17,6 +17,13 @@ import {
   fixtureScopeInventory,
   registerFixtureScope,
 } from "../packages/harness/src/shared/test-fixture-registry.ts";
+import { processRow } from "../plugin/shared/liveness.ts";
+import {
+  preciseLinuxIdentity,
+  preciseLinuxSubtree,
+  processTable,
+} from "../plugin/shared/process-table.ts";
+import { captureProcessTree } from "../plugin/shared/process-tree.ts";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
@@ -28,6 +35,14 @@ const PRELOAD_PATH = resolve(import.meta.dir, "test-tmpdir-bun-preload.ts");
 const OWNER_MODULE = resolve(
   import.meta.dir,
   "../packages/harness/src/shared/scratch-owner.ts",
+);
+const LIVENESS_MODULE = resolve(
+  import.meta.dir,
+  "../plugin/shared/liveness.ts",
+);
+const PROCESS_TABLE_MODULE = resolve(
+  import.meta.dir,
+  "../plugin/shared/process-table.ts",
 );
 const bases: string[] = [];
 afterEach(() => {
@@ -100,11 +115,52 @@ async function waitFor(path: string, label: string): Promise<void> {
   }
 }
 
-function parsePositivePid(raw: string): number | undefined {
-  const text = raw.trim();
-  if (!/^[1-9][0-9]*$/.test(text)) return undefined;
-  const pid = Number(text);
-  return Number.isSafeInteger(pid) && pid > 1 ? pid : undefined;
+interface PidIdentity {
+  pid: number;
+  start: string;
+}
+
+const isSafeChildPid = (v: unknown): v is number =>
+  typeof v === "number" && Number.isSafeInteger(v) && v > 1;
+
+function parsePidIdentity(raw: string): PidIdentity | undefined {
+  try {
+    const p = JSON.parse(raw) as { pid?: unknown; start?: unknown };
+    return p &&
+      isSafeChildPid(p.pid) &&
+      typeof p.start === "string" &&
+      p.start.trim() !== ""
+      ? { pid: p.pid, start: p.start }
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readProcessStart(pid: number): string | null {
+  if (!isSafeChildPid(pid)) return null;
+  for (let i = 0; i < 2; i++) {
+    const row = processRow(pid);
+    if (row === null || row === "absent" || row.stat.startsWith("Z"))
+      return null;
+    const start = preciseLinuxIdentity(row).start;
+    if (start !== "") return start;
+  }
+  return null;
+}
+
+async function killVerifiedProcess(target: PidIdentity): Promise<void> {
+  if (!isSafeChildPid(target.pid) || target.start === "") return;
+  if (readProcessStart(target.pid) !== target.start) return;
+  try {
+    process.kill(target.pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return;
+    throw error;
+  }
+  const deadline = Date.now() + 2_000;
+  while (Date.now() < deadline && readProcessStart(target.pid) === target.start)
+    await Bun.sleep(10);
 }
 
 function parseReadyRoot(raw: string): string | undefined {
@@ -531,8 +587,12 @@ test.skipIf(
     writeFileSync(
       childProgram,
       `const fs = require('node:fs');
+const { processRow } = await import(${JSON.stringify(LIVENESS_MODULE)});
+const { preciseLinuxIdentity } = await import(${JSON.stringify(PROCESS_TABLE_MODULE)});
 const childReady = ${JSON.stringify(childReady)};
-fs.writeFileSync(childReady + '.tmp', String(process.pid));
+const row = processRow(process.pid);
+const start = row && row !== 'absent' ? preciseLinuxIdentity(row).start : '';
+fs.writeFileSync(childReady + '.tmp', JSON.stringify({ pid: process.pid, start }));
 fs.renameSync(childReady + '.tmp', childReady);
 setInterval(() => {}, 1000);
 `,
@@ -540,66 +600,53 @@ setInterval(() => {}, 1000);
     writeFileSync(config, "");
     const { proc, ready, handle } = spawnScope(
       f,
-      `const childLog = ${JSON.stringify(childLog)};
+      `const { processRow } = await import(${JSON.stringify(LIVENESS_MODULE)});
+const { preciseLinuxIdentity } = await import(${JSON.stringify(PROCESS_TABLE_MODULE)});
+const childLog = ${JSON.stringify(childLog)};
 const childExpected = ${JSON.stringify(childExpected)};
 const childFd = fs.openSync(childLog, 'w');
 const child = Bun.spawn([process.execPath, '--no-env-file', '--config=' + ${JSON.stringify(config)}, ${JSON.stringify(childProgram)}], { env: { ...process.env }, stdout: childFd, stderr: childFd });
 fs.closeSync(childFd);
 const childReady = ${JSON.stringify(childReady)};
 const childPidText = String(child.pid);
-fs.writeFileSync(childExpected, childPidText);
-const hasChildPid = () =>
-  fs.existsSync(childReady) &&
-  fs.readFileSync(childReady, 'utf8').trim() === childPidText;
-let childExited = false;
-let childExitCode: number | null = null;
-let childSignal: string | null = null;
-void child.exited.then((code) => {
-  childExitCode = code;
-  childSignal = child.signalCode;
-  childExited = true;
-});
-const childDeadline = Date.now() + 15_000;
-while (!hasChildPid() && Date.now() < childDeadline) {
-  if (childExited) break;
-  await Bun.sleep(20);
-}
-if (!hasChildPid()) {
-  const got = fs.existsSync(childReady)
-    ? JSON.stringify(fs.readFileSync(childReady, 'utf8').trim())
-    : 'missing';
-  const out = fs.existsSync(childLog)
-    ? fs.readFileSync(childLog, 'utf8').trim().slice(-400)
-    : '';
-  const outNote = out ? ', output=' + JSON.stringify(out) : '';
-  console.error(
-    childExited
-      ? 'fixture child (pid=' + child.pid + ') exited early (code=' + childExitCode + ', signal=' + childSignal + outNote + '; childReady=' + got + ')'
-      : fs.existsSync(childReady)
-        ? 'fixture child (pid=' + child.pid + ') wrote wrong PID ' + got + ' to childReady (expected ' + childPidText + ')' + outNote
-        : 'fixture child (pid=' + child.pid + ') never wrote childReady within 15000ms' + outNote,
-  );
+const childRow = processRow(child.pid);
+const childStart = childRow && childRow !== 'absent' ? preciseLinuxIdentity(childRow).start : '';
+fs.writeFileSync(childExpected + '.tmp', JSON.stringify({ pid: child.pid, start: childStart }));
+fs.renameSync(childExpected + '.tmp', childExpected);
+const hasChildPid = () => {
+  if (!fs.existsSync(childReady)) return false;
   try {
-    child.kill('SIGKILL');
-  } catch {
-    // Already exited.
-  }
+    const p = JSON.parse(fs.readFileSync(childReady, 'utf8'));
+    return p?.pid === child.pid && typeof p.start === 'string' && p.start.trim() !== '' && (childStart === '' || p.start === childStart);
+  } catch { return false; }
+};
+let childExited = false, childExitCode: number | null = null, childSignal: string | null = null;
+void child.exited.then((code) => { childExitCode = code; childSignal = child.signalCode; childExited = true; });
+const childDeadline = Date.now() + 15_000;
+while (!hasChildPid() && !childExited && Date.now() < childDeadline) await Bun.sleep(20);
+if (!hasChildPid()) {
+  const got = fs.existsSync(childReady) ? JSON.stringify(fs.readFileSync(childReady, 'utf8').trim()) : 'missing';
+  const out = fs.existsSync(childLog) ? fs.readFileSync(childLog, 'utf8').trim().slice(-400) : '';
+  const outNote = out ? ', output=' + JSON.stringify(out) : '';
+  console.error(childExited ? 'fixture child (pid=' + child.pid + ') exited early (code=' + childExitCode + ', signal=' + childSignal + outNote + '; childReady=' + got + ')' : fs.existsSync(childReady) ? 'fixture child (pid=' + child.pid + ') wrote wrong PID ' + got + ' to childReady (expected ' + childPidText + ')' + outNote : 'fixture child (pid=' + child.pid + ') never wrote childReady within 15000ms' + outNote);
+  try { child.kill('SIGKILL'); } catch { /* Already exited. */ }
   process.exit(1);
 }
 `,
     );
     const describeChildPending = () => {
       if (!existsSync(childExpected)) return undefined;
-      const expected = readFileSync(childExpected, "utf8").trim();
+      const raw = readFileSync(childExpected, "utf8").trim();
+      const label = String(parsePidIdentity(raw)?.pid ?? raw);
       const out = existsSync(childLog)
         ? readFileSync(childLog, "utf8").trim().slice(-400)
         : "";
       const outNote = out ? ` (child output=${JSON.stringify(out)})` : "";
       return existsSync(childReady)
-        ? `fixture child (pid=${expected}): ${childReady} held wrong PID ${JSON.stringify(readFileSync(childReady, "utf8").trim())} (expected ${expected})${outNote}`
-        : `fixture child (pid=${expected}): ${childReady} was never created within 15000ms${outNote}`;
+        ? `fixture child (pid=${label}): ${childReady} held wrong PID ${JSON.stringify(readFileSync(childReady, "utf8").trim())} (expected ${label})${outNote}`
+        : `fixture child (pid=${label}): ${childReady} was never created within 15000ms${outNote}`;
     };
-    let childPid: number | undefined;
+    let childIdentity: PidIdentity | undefined;
     try {
       const root = await waitForValue(
         ready,
@@ -608,31 +655,50 @@ if (!hasChildPid()) {
         handle,
         describeChildPending,
       );
-      childPid = await waitForValue(
+      childIdentity = await waitForValue(
         childReady,
         "fixture child",
-        parsePositivePid,
+        parsePidIdentity,
         handle,
       );
-      expect(childPid).toBeGreaterThan(0);
+      expect(childIdentity.pid).toBeGreaterThan(1);
       await kill(proc);
-      const reaped = reapInSandbox(f);
-      expect(reaped).toEqual([]);
+      expect(reapInSandbox(f)).toEqual([]);
       expect(existsSync(root)).toBe(true);
       expect(inventory(f.store)).toHaveLength(1);
     } finally {
+      const targets: PidIdentity[] = [];
+      if (
+        proc.exitCode === null &&
+        proc.signalCode === null &&
+        isSafeChildPid(proc.pid)
+      ) {
+        const tree = await captureProcessTree(proc.pid, async () => {
+          const rows = await processTable();
+          return rows === null ? null : preciseLinuxSubtree(rows, [proc.pid]);
+        });
+        for (const row of tree ?? [])
+          if (
+            row.pid !== proc.pid &&
+            isSafeChildPid(row.pid) &&
+            row.start !== ""
+          )
+            targets.push({ pid: row.pid, start: row.start });
+      }
       await kill(proc);
-      const fallbackPid =
-        childPid ??
-        (existsSync(childExpected)
-          ? parsePositivePid(readFileSync(childExpected, "utf8"))
-          : undefined);
-      if (fallbackPid !== undefined && fallbackPid > 1)
-        try {
-          process.kill(fallbackPid, "SIGKILL");
-        } catch {
-          // Already exited.
+      if (childIdentity) targets.push(childIdentity);
+      for (const path of [childExpected, childReady])
+        if (existsSync(path)) {
+          const parsed = parsePidIdentity(readFileSync(path, "utf8"));
+          if (parsed) targets.push(parsed);
         }
+      const seen = new Set<string>();
+      for (const target of targets) {
+        const key = `${target.pid}\0${target.start}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        await killVerifiedProcess(target);
+      }
     }
   },
   45_000,
@@ -758,7 +824,7 @@ mock.module("node:fs", () => ({
   mkdirSync(join(staging, "jig-test-tmp.detached-tree"), { recursive: true });
   const recordFile = join(detachedDir, `${id}.json`);
   const ready = join(f.base, "live-sweeper-ready");
-  const liveness = resolve(import.meta.dir, "../plugin/shared/liveness.ts");
+  const liveness = LIVENESS_MODULE;
   const holder = Bun.spawn(
     [
       process.execPath,
