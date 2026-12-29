@@ -22,6 +22,7 @@ import { hostEffects } from "../../packages/dispatcher/src/host/publication.ts";
 import {
   parseSettings,
   readSettings,
+  tokenUse,
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { publisherScratch, REPO } from "./publisher-fixture.ts";
 
@@ -190,6 +191,7 @@ function onDisk() {
   const two = file("jira-2", "example-jira-2\n");
   const linear = file("linear", "example-linear\n");
   const merge = file("merge", "example-merge\n");
+  const front = file("front", "example-front\n");
   const read = () =>
     readSettings(
       file(
@@ -207,13 +209,13 @@ function onDisk() {
           merge: {
             dashboardOrigin: "https://dashboard.example",
             browserState: "none",
-            frontSecretFile: "/private/front",
+            frontSecretFile: front,
             tokenFile: merge,
           },
         }),
       ),
     );
-  return { host, one, two, linear, merge, read };
+  return { host, one, two, linear, merge, front, read };
 }
 
 test("a site's token is no other site's, owner's or organization's", async () => {
@@ -221,7 +223,7 @@ test("a site's token is no other site's, owner's or organization's", async () =>
   await using host = at.host;
   const distinct = "Each Jira site must use its own";
   expect(at.read).not.toThrow();
-  for (const other of [at.two, at.linear, at.merge, host.tokenFile]) {
+  for (const other of [at.two, at.linear, at.merge, at.front, host.tokenFile]) {
     const token = readFileSync(other, "utf8").trim();
     writeFileSync(at.one, `${token}\n2026-12-29T15:00:00Z\n`);
     expect(at.read).toThrow(distinct);
@@ -258,6 +260,31 @@ test("a sign-in that took its token away does not stop the host", async () => {
   // The remaining site is still compared with everybody else.
   writeFileSync(at.two, readFileSync(at.linear, "utf8"));
   expect(at.read).toThrow("Each Jira site must use its own");
+});
+
+test("a token that came after the start is compared before each use", async () => {
+  const at = onDisk();
+  await using host = at.host;
+  rmSync(at.one);
+  const settings = at.read();
+  const token = tokenUse.ofJira(settings, SITE);
+  const write = (text: string) => writeFileSync(at.one, text, { mode: 0o600 });
+  expect(token).toThrow("no token file");
+  expect(tokenUse.ofJira(settings, OTHER_SITE)()).toBe("example-jira-2");
+  for (const other of [at.two, at.linear, at.merge, at.front, host.tokenFile]) {
+    write(readFileSync(other, "utf8"));
+    expect(token).toThrow("Each Jira site must use its own");
+    expect(token.lasts).toThrow("Each Jira site must use its own");
+  }
+  write("example-renewed\n");
+  expect(token()).toBe("example-renewed");
+  expect(token.lasts).not.toThrow();
+  write(`example-renewed\n${new Date(Date.now() + 5_000).toISOString()}\n`);
+  expect(token()).toBe("example-renewed");
+  expect(token.lasts).toThrow("ends at");
+  write("example-renewed\n2020-01-01T00:00:00Z\n");
+  expect(token).toThrow("ends at");
+  expect(tokenUse.ofJira(settings, "jira.none")).toThrow("no such Jira site");
 });
 
 test("no agent may be shown a site's token file", async () => {

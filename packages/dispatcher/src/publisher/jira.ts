@@ -255,24 +255,34 @@ async function read(ask: Ask, request: Omit<JiraRequest, "method" | "done">) {
   return answer.data;
 }
 
-/** A page that says which part of the list it is; undefined for any other. */
-function pageAt(page: Json, rows: "values" | "comments", at: number) {
+/** What a page adds to the rows already read. Undefined when it does not say
+ * which part of the list it is, or begins with another row than the last one
+ * read. */
+function pageAfter(
+  page: Json,
+  rows: "values" | "comments",
+  at: number,
+  last: Json | undefined,
+) {
   const { startAt, total, isLast } = page;
   const listed = page[rows];
   if (startAt !== at || !Array.isArray(listed) || !Number.isInteger(total))
     return undefined;
   const held = at + listed.length;
+  const found = listed.map(json);
+  if (last && found[0]?.id !== last.id) return undefined;
   return {
-    rows: listed.map(json),
+    rows: last ? found.slice(1) : found,
     total: Number(total),
     isLast: isLast === undefined ? held >= Number(total) : isLast === true,
   };
 }
 
-/** Reads a list to its last page. An entry that appears before the place where
- * a page ended shifts one into the next page, which so shows it twice, and
- * itself stays unseen; the counts then differ. The first page has to be read;
- * when a later one gets no answer, what was read is still worth looking at. */
+/** Reads a list to its last page. Each later page begins with the last entry
+ * read: another one in its place says that the list moved meanwhile, so that
+ * one was missed or would come twice. The count alone does not show a deleted
+ * comment whose place a new one took. The first page has to be read; when a
+ * later one gets no answer, what was read is still worth looking at. */
 async function wholeList<Entry>(
   ask: Ask,
   { path, query }: Pick<JiraRequest, "path" | "query">,
@@ -286,7 +296,8 @@ async function wholeList<Entry>(
   let total = 0;
   let reachedEnd = false;
   for (let count = 0; count < MOST_PAGES && !reachedEnd; count += 1) {
-    const at = all.length;
+    const last = all.at(-1);
+    const at = last ? all.length - 1 : 0;
     const answer = await read(ask, {
       path,
       query: { ...query, startAt: String(at), maxResults: String(PAGE) },
@@ -294,11 +305,11 @@ async function wholeList<Entry>(
     }).catch((error: unknown) => {
       const isSilence =
         error instanceof Unanswered && !(error instanceof RateLimited);
-      if (at > 0 && isSilence) return undefined;
+      if (last && isSilence) return undefined;
       throw error;
     });
-    const page = answer && pageAt(answer, rows, at);
-    if (!page && at === 0) throw unreadable("a list");
+    const page = answer && pageAfter(answer, rows, at, last);
+    if (!page && !last) throw unreadable("a list");
     // A list that got shorter has moved an entry past the place read.
     if (!page || page.total < total) break;
     all.push(...page.rows);

@@ -583,7 +583,7 @@ test("three pages of history are read to the last, the oldest first", async () =
   expect(read.complete).toBe(true);
   expect(idsOf(read)).toEqual(upTo(205));
   expect(on.jira.requests.map(({ query }) => query)).toEqual(
-    ["0", "100", "200"].map((startAt) => ({ startAt, maxResults: "100" })),
+    ["0", "99", "198"].map((startAt) => ({ startAt, maxResults: "100" })),
   );
   for (let one = 0; one < 5; one += 1) await on.client.addComment(ISSUE, "x");
   await using small = standIn({ pageSize: 2 });
@@ -606,18 +606,25 @@ test("a page that is missing leaves the history incomplete, and the first one is
     on.jira.state.override = ({ query }) =>
       query.startAt === startAt ? answer() : undefined;
   };
-  const none = { startAt: 100, total: 205, isLast: false };
-  // The right number of entries, from another place than the one asked for.
-  const rest = Array.from({ length: 105 }, (_, id) => ({ id: `x${id}` }));
+  const none = { startAt: 99, total: 205, isLast: false };
+  const last = { id: "30100" };
+  const others = Array.from({ length: 104 }, (_, id) => ({ id: `x${id}` }));
+  // The right number of entries each, from another place than the one asked
+  // for, with one that was there before, or after another one.
+  const rest = [last, { id: "x" }, ...others];
+  const twice = [last, { id: "30001" }, ...others];
+  const moved = [{ id: "30101" }, { id: "x" }, ...others];
   for (const answer of [
     () => said(500),
     () => said(200, "{"),
     () => Response.json({ ...none, values: [] }),
     () => Response.json({ ...none, startAt: 0, values: rest, isLast: true }),
-    () => Response.json({ ...none, total: 99, values: [{}], isLast: true }),
-    () => Response.json({ ...none, isLast: true, values: [] }),
+    () => Response.json({ ...none, values: twice, isLast: true }),
+    () => Response.json({ ...none, values: moved, isLast: true }),
+    () => Response.json({ ...none, total: 99, values: [last], isLast: true }),
+    () => Response.json({ ...none, isLast: true, values: [last] }),
   ]) {
-    at("100", answer);
+    at("99", answer);
     const read = await on.client.history(ISSUE);
     expect(read.complete).toBe(false);
     expect(idsOf(read).slice(0, 100)).toEqual(upTo(100));
@@ -628,11 +635,11 @@ test("a page that is missing leaves the history incomplete, and the first one is
     message: "Jira answered 500",
   });
   // These two need another answer than another look.
-  at("100", () => said(429, null, { "Retry-After": "1" }));
+  at("99", () => said(429, null, { "Retry-After": "1" }));
   expect(await failure(on.client.history(ISSUE))).toBeInstanceOf(
     JiraRateLimited,
   );
-  at("100", () => said(401));
+  at("99", () => said(401));
   expect(await failure(on.client.history(ISSUE))).toBeInstanceOf(JiraRefused);
 });
 
@@ -643,7 +650,7 @@ test("history that grows between two pages is whole only when nothing slipped pa
   const between = (change: () => void) => {
     let isDone = false;
     jira.state.override = ({ query }) => {
-      if (query.startAt === "100" && !isDone) {
+      if (query.startAt === "99" && !isDone) {
         isDone = true;
         change();
       }
@@ -663,7 +670,7 @@ test("history that grows between two pages is whole only when nothing slipped pa
   late.edit(100);
   let isDone = false;
   late.jira.state.override = ({ query }) => {
-    if (query.startAt === "100" && !isDone) {
+    if (query.startAt === "99" && !isDone) {
       isDone = true;
       late.tick(20_000);
     }
@@ -683,7 +690,7 @@ test("a history that gets shorter, or never ends, is not whole", async () => {
     return Response.json(
       at === 0
         ? { startAt: 0, total: 4, isLast: false, values: [row(1), row(2)] }
-        : { startAt: 2, total: 3, isLast: true, values: [row(4)] },
+        : { startAt: 1, total: 3, isLast: true, values: [row(2), row(4)] },
     );
   });
   expect((await shorter.client.history(ISSUE)).complete).toBe(false);
@@ -691,13 +698,59 @@ test("a history that gets shorter, or never ends, is not whole", async () => {
     const at = Number(new URL(request.url).searchParams.get("startAt"));
     return Response.json({
       startAt: at,
-      total: at + 1,
-      values: [row(at + 1)],
+      total: at + 2,
+      values: [row(at + 1), row(at + 2)],
       isLast: false,
     });
   });
   const read = await endless.client.history(ISSUE);
-  expect([read.complete, read.entries.length]).toEqual([false, 100]);
+  expect([read.complete, read.entries.length]).toEqual([false, 101]);
+});
+
+test("a comment that takes a deleted one's place hides none", async () => {
+  for (const deleted of [1, 2]) {
+    let ids = [1, 2, 3, 4];
+    await using jira = answering((request) => {
+      const at = Number(new URL(request.url).searchParams.get("startAt"));
+      if (at > 0) ids = [1, 2, 3, 4, 5].filter((id) => id !== deleted);
+      const comments = ids.slice(at, at + 2).map((id) => ({ id: String(id) }));
+      return Response.json({ startAt: at, total: ids.length, comments });
+    });
+    const read = await jira.client.comments(ISSUE);
+    expect([deleted, idsOf(read), read.complete]).toEqual([
+      deleted,
+      [1, 2],
+      false,
+    ]);
+  }
+});
+
+test("the token goes to no address but a site's own", async () => {
+  await using jira = answering(() => Response.json({ accountId: US }));
+  const site = `/ex/jira/${F.CLOUD_ID}`;
+  const host = jira.url.replace(/\/$/, "");
+  for (const base of [
+    "",
+    host,
+    `${host}/`,
+    `${host}${site}/`,
+    `${host}${site}?a=b`,
+    `${host}${site}/../x`,
+    `${host}/ex/jira/PROJ`,
+    `${host}/xx/jira/${F.CLOUD_ID}`,
+    `${host.replace("127.0.0.1", "localhost")}${site}`,
+    `${host.replace("//", "//name@")}${site}`,
+    `https://example.com${site}`,
+    `http://api.atlassian.com${site}`,
+  ])
+    expect(() => jiraClient({ base, accountId: US }, () => TOKEN)).toThrow(
+      "This is not the address of a Jira site",
+    );
+  jiraClient(
+    { base: `https://api.atlassian.com${site}`, accountId: US },
+    () => TOKEN,
+  );
+  expect(jira.asked).toEqual([]);
 });
 
 test("what cannot be read of a change is kept as such, and never as no change", async () => {

@@ -5,6 +5,7 @@ import { isRecord } from "../../../../plugin/shared/guards.ts";
 import { retryAfterMs } from "../../../../plugin/shared/outbound/failure.ts";
 import { clip } from "../host/issue.ts";
 import { ProgramFailed } from "../host/process.ts";
+import { isSiteBase } from "./jira-settings.ts";
 import { SettingsProblem } from "./owner-files.ts";
 import { JiraRateLimited, Unanswered } from "./problem.ts";
 
@@ -159,6 +160,8 @@ function tokenNow(token: () => string): string | JiraRefusal {
  * applied nothing, and `Unanswered` when nobody knows. No error holds the
  * token, the address or what the platform said. */
 export function jiraRest(base: string, token: () => string) {
+  if (!isSiteBase(base))
+    throw new SettingsProblem("This is not the address of a Jira site");
   return async ({
     method,
     path,

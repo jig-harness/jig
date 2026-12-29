@@ -205,8 +205,10 @@ page shows Jira's refusals in its own words.
 - **A project** goes by its numeric ID, and `repository` takes the same
   `{ "default": …, "byLabel": … }` as a Linear team's. A field that the
   dispatcher does not know is refused.
-- **The token file** is private, no link, and belongs to one site; a token that
-  another setting's file holds too is refused. A file that is missing stops this
+- **The token file** is no link, only its owner has access to it, and it belongs
+  to one site. A token that another setting's file holds too is refused, at the
+  start and again before each request, because the file is written anew while the
+  dispatcher runs. A file that is missing stops this
   site's requests and not the host, because a sign-in that ends takes it away.
 - **The address** is always Atlassian's own with the cloud ID. Only a test names
   another one, on its own machine, as `api`.
@@ -224,8 +226,9 @@ page shows Jira's refusals in its own words.
 Each write has a connection of its own: on one that was used before, the
 runtime repeats a `PUT` or a `DELETE` by itself when no answer comes. A history
 or a list of comments counts as whole only when its last page was read, no entry
-came twice and the count is the one Jira names, because an entry that Jira shows
-late moves the others while they are read.
+came twice, the count is the one Jira names, and each page began with the entry
+that ended the one before. An entry that Jira shows late, or a deleted comment,
+moves the others while they are read.
 
 Nothing calls this yet: the dispatcher still refuses an issue of a Jira site.
 

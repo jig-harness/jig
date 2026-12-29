@@ -1,4 +1,4 @@
-// Scope: per-site Jira Cloud settings inside publisher.json. One private 0600
+// Scope: per-site Jira Cloud settings inside publisher.json. One private
 // token file belongs to one site, and each served project names the GitHub
 // repositories its work goes to and the status that a claim moves an issue to.
 import { sourceKindOf } from "@jig/protocol/source-kind";
@@ -42,8 +42,28 @@ const PROJECT_ID = /^[1-9]\d{0,18}$/;
 /** Never `-1`, which Jira takes for a project's default assignee. */
 const ACCOUNT_ID = /^[A-Za-z0-9][A-Za-z0-9:._-]{0,127}$/;
 
-/** Atlassian's address, or this machine's own in a test. The site is always the
- * one that the settings are keyed by. */
+/** Atlassian's address, or this machine's own in a test. */
+function isApi({ origin, protocol, hostname }: URL): boolean {
+  const isLocal =
+    protocol === "http:" && ["127.0.0.1", "[::1]"].includes(hostname);
+  return isLocal || origin === ATLASSIAN_API;
+}
+
+const SITE_PATH = "/ex/jira/";
+
+/** Whether a site's token may go to this address: one that `baseOf` makes. */
+export function isSiteBase(base: string): boolean {
+  const url = URL.parse(base);
+  return (
+    url !== null &&
+    isApi(url) &&
+    base === `${url.origin}${url.pathname}` &&
+    url.pathname.startsWith(SITE_PATH) &&
+    INSTANCE.test(`jira.${url.pathname.slice(SITE_PATH.length)}`)
+  );
+}
+
+/** The site is always the one that the settings are keyed by. */
 function baseOf(api: unknown, cloudId: string): string {
   const url =
     api === undefined
@@ -52,10 +72,8 @@ function baseOf(api: unknown, cloudId: string): string {
         ? URL.parse(api)
         : null;
   if (!url || url.href !== `${url.origin}/`) return fail("jira.api");
-  const local =
-    url.protocol === "http:" && ["127.0.0.1", "[::1]"].includes(url.hostname);
-  if (!local && url.origin !== ATLASSIAN_API) return fail("jira.api");
-  return `${url.origin}/ex/jira/${cloudId}`;
+  if (!isApi(url)) return fail("jira.api");
+  return `${url.origin}${SITE_PATH}${cloudId}`;
 }
 
 function projectOf(
