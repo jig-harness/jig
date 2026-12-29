@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, your GitHub token stays in your browser.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, the part of Jig on the machine that sends changes, holds the token that writes, and the agent never sees it. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, your GitHub token stays in your browser.",
   },
   {
     id: "records",
@@ -99,7 +99,7 @@ export const INSTALLING: readonly Point[] = [
     id: "runs",
     sign: "machine",
     title: "What runs by itself",
-    text: "Claude Code starts one small program before each tool call. It counts the session's turns in the transcript on the machine, and warns the agent before a limit ends the session. Codex runs it only after a person approves it, unless the machine's settings skip that approval. Skills run scripts as the person who uses them. Jig sets up scheduled jobs only if someone asks for them.",
+    text: "Claude Code starts one small program before each tool call. It counts the session's turns in the transcript on the machine, and warns the agent before a limit ends the session. In Codex, the command jig upgrade sets it up, and it runs only after a person approves it, unless the machine's settings skip that approval. Skills run scripts as the person who uses them. Jig sets up scheduled jobs only if someone asks for them.",
     link: {
       label: "What runs with your credentials",
       href: "SECURITY.md#what-runs-with-your-credentials",
@@ -207,7 +207,7 @@ export const POINTS: readonly Point[] = [
     id: "retention",
     sign: "score",
     title: "How long the hub keeps data",
-    text: "Single measurements stay 28 days, or as long as open work needs them. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and so are the charges for work that never merged.",
+    text: "Single measurements usually stay 28 days. Some stay longer, such as the latest scope of an issue. Daily totals stay 400 days and monthly totals 24 months. Inbox messages leave after 14 days. The log of decisions is permanent, and so are the charges for work that never merged.",
     link: {
       label: "What is kept, and how long",
       href: `${HUB_GUIDE}#how-long-measurements-are-kept`,
@@ -217,7 +217,7 @@ export const POINTS: readonly Point[] = [
     id: "backup",
     sign: "hub",
     title: "Backup and encryption",
-    text: "For a database in a file, the backup command rehearses a restore first. For PostgreSQL you use its own tools. A restore needs the log, so keep the second copy of it on another disk, outside its snapshots. You encrypt the database and the backups with the means you use elsewhere.",
+    text: "For a database in a file, the backup command rehearses a restore first. For PostgreSQL you use its own tools. A restore needs the log, so have the hub write a second copy of it to another disk, outside its snapshots. You encrypt the database and the backups with the means you use elsewhere.",
     link: {
       label: "How to back up and restore",
       href: `${HUB_GUIDE}#back-up-and-restore`,
@@ -283,6 +283,11 @@ export const SECURITY_EVIDENCE = {
       file: HUB_GUIDE,
       holds:
         "the publisher, does the rest with a credential the agent never sees",
+    },
+    {
+      says: "The publisher is a part of the dispatcher on the machine",
+      file: HUB_GUIDE,
+      holds: "The publisher is part of the installed dispatcher.",
     },
     {
       says: "A person's GitHub token stays in the browser",
@@ -369,7 +374,7 @@ export const SECURITY_EVIDENCE = {
       holds: "The objects are the repository's whole history",
     },
     {
-      says: "It reaches the address of its model and no other",
+      says: "It reaches the addresses of its model, and others only if the machine's owner allows them",
       file: PACKAGES,
       holds: "Any other address, a forge or a package registry included",
     },
@@ -417,6 +422,8 @@ export const SECURITY_EVIDENCE = {
         "so the count is the distinct request ids since the last",
     }),
     ...released("plugin/README.md", {
+      "In Codex, jig upgrade registers it":
+        "registers the guard in `$CODEX_HOME/hooks.json`",
       "Codex runs it after one approval": "so approve it once with `/hooks`",
       "Scheduled jobs are written when someone confirms them":
         "previews each component's scheduled job, and writes it with `--yes`",
@@ -539,6 +546,11 @@ export const SECURITY_EVIDENCE = {
       holds: "| A single fact | 28 days from the end of its UTC day |",
     },
     {
+      says: "Some measurements stay longer, such as the newest scope of an issue",
+      file: HUB_GUIDE,
+      holds: "A fact goes only after the totals of its day are stored.",
+    },
+    {
       says: "The log of decisions is permanent",
       file: HUB_GUIDE,
       holds: "The recovery log is permanent",
@@ -548,6 +560,12 @@ export const SECURITY_EVIDENCE = {
       file: HUB_GUIDE,
       holds:
         "Without a synchronous copy outside the snapshot (or when the snapshot rolls back the copy too)",
+    },
+    {
+      says: "The hub writes the second copy of the log itself, and a start compares the two",
+      file: HUB_GUIDE,
+      holds:
+        "When `recoveryCopyPath` sits on a second disk outside the snapshot",
     },
     {
       says: "A backup rehearses its restore, and you encrypt it",
