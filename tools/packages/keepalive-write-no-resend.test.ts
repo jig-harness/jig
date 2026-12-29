@@ -556,10 +556,10 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
     });
   });
 
-  // Checks packages/ (non-app) & plugin/ files naming fetch/RequestInit/new Request for PUT/DELETE
-  // (incl. string keys, new Request, allowlisted dynamic files), dynamic methods, & 2nd-arg spread inits
-  // without keepalive: false or <expr> === "GET"; excludes cross-file wrappers, helper vars & 5 allowlisted dynamic files.
-  test("guardrail catches unguarded PUT/DELETE, alias, inverted/var keepalive, string key, spread & skipped-file PUT", () => {
+  // Catches in packages/ (non-app) & plugin/ files naming fetch/RequestInit/new Request: literal PUT/DELETE inits (incl. string keys, new Request, allowlisted files) without keepalive: false;
+  // dynamic-method fetch/init objects without keepalive: false or <same method path> === "GET" (allowing ??/|| default on method); & 2nd-arg spread inits on fetch/fetchImpl/sendFetch/*.fetch/new Request (bare, signal, trailing) without trailing safe keepalive.
+  // Not covered: spread inits on renamed fetch aliases, bare/helper init vars, computed keys, cross-file wrappers, post-init mutations, conditional spreads, & dynamic/spread inits in 5 allowlisted files.
+  test("guardrail catches PUT/DELETE, unrelated GET keepalive, bare/signal fetch spreads & prior faults", () => {
     const root = resolve(import.meta.dir, "../..");
     const srcRe = /^(?:packages\/(?!app\/)[^/]+\/src\/|plugin\/).*\.ts$/;
     const skipRe = /(?:__tests__|fixtures)\/|\.(?:test|d)\.ts$/;
@@ -574,7 +574,12 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
       'const s = globalThis.fetch; s(u, { method: "DELETE", headers: {} })',
       'const s = globalThis.fetch; s(new Request(u, { method: "DELETE" }))',
       "fetch(u, { ...init, headers: {} })",
+      "fetch(u, { ...init })",
+      "fetch(u, { ...init, signal })",
+      "new Request(u, { ...init })",
+      "fetch(u, { keepalive: false, ...init })",
       'fetch(u, { method, keepalive: method !== "GET", headers: {} })',
+      'fetch(u, { method, keepalive: otherMethod === "GET", headers: {} })',
       'const k = true; fetch(u, { method: "PUT", keepalive: k, headers: {} })',
       'fetch(u, { "method": "DELETE", headers: {} })',
       'fetch(u, { method, keepalive: "GET" === "GET", headers: {} })',
@@ -583,7 +588,9 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
     expect(guardFetch("p.ts", 'fetch(u, { method: "PUT" })', true)).toBe(true);
     for (const c of [
       'fetch(u, { method: "PUT", keepalive: false })',
+      "fetch(u, { ...init, keepalive: false })",
       'fetch(u, { method, keepalive: method.toUpperCase() === "GET", headers: {} })',
+      'fetch(u, { method: r.method ?? "POST", keepalive: r.method === "GET", headers: {} })',
     ])
       expect(guardFetch("p.ts", c), c).toBe(false);
   });
@@ -591,54 +598,70 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
 
 const FETCH_RE =
   /(?<![-\w])(?:fetch(?:Impl)?|sendFetch|RequestInit)\b|new Request\(/;
+const CALL_RE = /(?<![-\w])(?:fetch(?:Impl)?|sendFetch)\b/;
+const SAFE_SP = /^(?:Conditional|Object)Expression$/;
 const INIT_KEYS = ["headers", "signal", "redirect"];
 const isGet = (n: Expression) =>
   n.type === "Literal" && String(n.value).toUpperCase() === "GET";
-function isSafeKa(k: Expression | undefined, l: boolean) {
-  if (k?.type === "Literal") return k.value === false;
-  if (l || k?.type !== "BinaryExpression" || k.operator !== "===") return false;
-  const s = [k.left, k.right];
-  return s.some(isGet) && s.some((x) => x.type !== "Literal");
-}
-function objInfo(obj: ObjectExpression) {
-  const o: Record<string, Expression> = {};
-  let spread = false;
+const isPutDel = (n?: Expression) =>
+  n?.type === "Literal" && /^(?:PUT|DELETE)$/i.test(String(n.value));
+const unwrap = (n?: Expression): Expression | undefined =>
+  n && /^(?:Parenthesized|TSAs|TSSatisfies)Expression$/.test(n.type)
+    ? unwrap((n as { expression: Expression }).expression)
+    : n;
+const mKey = (n: Expression | undefined, src: string, allowOr = false) => {
+  let e = unwrap(n);
+  if (allowOr && e?.type === "LogicalExpression" && e.operator !== "&&")
+    e = unwrap(e.left);
+  if (!e || e.type === "Literal") return "";
+  const s = src.slice(e.start, e.end).replace(/\s+/g, "").replace(/\?\./g, ".");
+  const b = s.replace(/\.to(?:Upper|Lower)Case\(\)$/, "");
+  return /^(?:[$A-Za-z_][$\w]*\.)*[$A-Za-z_][$\w]*$/.test(b) ? b : "";
+};
+const readObj = (obj: ObjectExpression) => {
+  const o: Record<string, Expression | undefined> = {};
+  let sp = false;
   for (const p of obj.properties) {
-    if (p.type === "SpreadElement")
-      spread ||= !/^(?:Conditional|Object)Expression$/.test(p.argument.type);
-    else if (p.key.type === "Literal") o[String(p.key.value)] = p.value;
+    if (p.type === "SpreadElement") {
+      if (SAFE_SP.test(unwrap(p.argument)?.type ?? "")) continue;
+      sp = true;
+      o.keepalive = undefined;
+      if (!isPutDel(o.method)) o.method = undefined;
+    } else if (p.key.type === "Literal") o[String(p.key.value)] = p.value;
     else if (!p.computed && p.key.type === "Identifier")
       o[p.key.name] = p.value;
   }
-  return { o, spread };
-}
-function callInit(v: { type?: string; arguments?: Expression[] }) {
-  if (!/^(?:Call|New)Expression$/.test(v.type ?? "")) return null;
-  let a = v.arguments?.[1];
-  if (a?.type === "TSAsExpression" || a?.type === "TSSatisfiesExpression")
-    a = a.expression;
-  return a?.type === "ObjectExpression" ? a : null;
-}
-function badObj(obj: ObjectExpression, allowDyn: boolean, inits: Set<object>) {
-  const { o, spread } = objInfo(obj);
-  const m = o.method;
-  const lit = m?.type === "Literal" ? String(m.value) : null;
-  if (lit !== null && !/^(?:PUT|DELETE)$/i.test(lit)) return false;
-  const isLit = lit !== null;
-  const sp = spread && inits.has(obj) && ("headers" in o || "redirect" in o);
-  const dyn = m ? INIT_KEYS.some((k) => k in o) : sp;
-  return (isLit || (!allowDyn && dyn)) && !isSafeKa(o.keepalive, isLit);
-}
+  return { o, sp };
+};
 function guardFetch(file: string, text: string, allowDyn = false) {
   if (!FETCH_RE.test(text)) return false;
   const inits = new Set<object>();
   let bad = false;
+  const safeKa = (k?: Expression, m?: Expression, l?: boolean) => {
+    if (k?.type === "Literal") return k.value === false;
+    if (l || k?.type !== "BinaryExpression" || k.operator !== "===")
+      return false;
+    const mk = mKey(m, text, true);
+    const r = isGet(k.left) ? k.right : isGet(k.right) ? k.left : undefined;
+    return Boolean(mk) && mKey(r, text) === mk;
+  };
+  const badObj = (obj: ObjectExpression) => {
+    const { o, sp } = readObj(obj);
+    const m = o.method;
+    const isLit = m?.type === "Literal";
+    const dyn = inits.has(obj) ? sp || m : m && INIT_KEYS.some((k) => k in o);
+    if (isLit ? !isPutDel(m) : allowDyn || !dyn) return false;
+    return !safeKa(o.keepalive, m, isLit);
+  };
   JSON.stringify(parseSync(file, text).program, (_, v) => {
     if (typeof v === "bigint") return 0;
     if (!v || typeof v !== "object") return v;
-    const init = callInit(v);
-    if (init) inits.add(init);
-    bad ||= v.type === "ObjectExpression" && badObj(v, allowDyn, inits);
+    const c = v.callee ? text.slice(v.callee.start, v.callee.end) : "";
+    if ((v.type === "NewExpression" ? /(?:^|\.)Request$/ : CALL_RE).test(c)) {
+      const a = unwrap(v.arguments?.[1]);
+      if (a?.type === "ObjectExpression") inits.add(a);
+    }
+    bad ||= v.type === "ObjectExpression" && badObj(v);
     return v;
   });
   return bad;
