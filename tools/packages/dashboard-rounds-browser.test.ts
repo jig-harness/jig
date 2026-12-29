@@ -10,7 +10,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, type Page } from "playwright-core";
 import { buildPackage } from "./build-package.ts";
-import { launchOptions, routeAsAlice } from "./dashboard-browser-fixture.ts";
+import {
+  hubRestarts,
+  launchOptions,
+  routeAsAlice,
+} from "./dashboard-browser-fixture.ts";
 import { ORIGIN } from "./hub-enrollment-fixture.ts";
 import { handedOff, PAGE } from "./hub-round-requests-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
@@ -64,6 +68,7 @@ test("after One more round every page says what the round waits for and that it 
     viewer: "front:bob@example.com",
     capabilities: ["work.read"],
   });
+  const restarts = hubRestarts();
   const browser = await chromium.launch(launchOptions());
   try {
     const open = async (viewer: Record<string, string>, address: string) => {
@@ -71,7 +76,7 @@ test("after One more round every page says what the round waits for and that it 
         viewport: { width: 1280, height: 800 },
         serviceWorkers: "block",
       });
-      await routeAsAlice(page, hub, viewer);
+      await routeAsAlice(page, hub, viewer, restarts);
       await page.goto(`${ORIGIN}/${address}`, {
         waitUntil: "domcontentloaded",
         timeout: SHOWS_MS,
@@ -102,7 +107,9 @@ test("after One more round every page says what the round waits for and that it 
     await shows(alice, waits);
     await picture(alice, "3-reloaded");
 
-    await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+    await restarts.during(() =>
+      hub.restart(Number(new URL(hub.pin.hubUrl).port)),
+    );
     scratch.advance(1000);
     await on.read();
     for (const page of [alice, bob])

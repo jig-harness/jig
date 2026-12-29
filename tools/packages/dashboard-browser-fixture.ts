@@ -53,18 +53,50 @@ export async function forwardAsAlice(
   });
 }
 
+/** Tells the routes of open pages when a test restarts their Hub. */
+export function hubRestarts() {
+  let begun = 0;
+  let isRunning = false;
+  return {
+    async during(restart: () => Promise<void>) {
+      begun += 1;
+      isRunning = true;
+      try {
+        await restart();
+      } finally {
+        isRunning = false;
+      }
+    },
+    /** For a request sent now: whether a restart ran at any time since. */
+    sent() {
+      const before = isRunning ? begun - 1 : begun;
+      return () => begun > before;
+    },
+  };
+}
+
+/** Answer the page's requests as `forwardAsAlice` does. A request that one of
+ * these restarts cut off fails in the page, as it does in a person's browser.
+ * One that fails at any other time ends the test. */
 export function routeAsAlice(
   page: Page,
   hub: Pick<TestHub, "listeners">,
   viewer?: Readonly<Record<string, string>>,
+  restarts?: ReturnType<typeof hubRestarts>,
 ) {
   return page.route(`${ORIGIN}/**`, async (route) => {
-    const response = await forwardAsAlice(route, hub, viewer);
-    await route.fulfill({
-      status: response.status,
-      headers: Object.fromEntries(response.headers),
-      body: Buffer.from(await response.arrayBuffer()),
-    });
+    const isCutOff = restarts?.sent();
+    const reply = await forwardAsAlice(route, hub, viewer)
+      .then(async (response) => ({
+        status: response.status,
+        headers: Object.fromEntries(response.headers),
+        body: Buffer.from(await response.arrayBuffer()),
+      }))
+      .catch((cause: unknown) => {
+        if (isCutOff?.()) return undefined;
+        throw cause;
+      });
+    await (reply ? route.fulfill(reply) : route.abort("connectionrefused"));
   });
 }
 
