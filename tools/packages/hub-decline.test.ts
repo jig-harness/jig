@@ -658,6 +658,23 @@ test("a declined dispatch whose issue stays open is offered again", async () => 
   await offers.join();
   const { offerId } = await offers.dispatch(ISSUE);
   expect(await decline(offers, offerId)).toMatchObject({ status: 200 });
+  // It goes on by itself, so Work does not ask a person to start it.
+  const reads = createRecoveredWorkProjection({
+    storage: offers.hub.hub,
+    repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+    now: offers.scratch.clock.now,
+  });
+  expect(
+    await reads["work.show"]({ workId: WORK_ID }, {
+      access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+      signal: new AbortController().signal,
+    } as unknown as ViewerReadContext),
+  ).toMatchObject({
+    ok: true,
+    value: {
+      row: { reason: expect.not.stringContaining("Choose Dispatch") },
+    },
+  });
   // The first offer was stored while its key named the source instance.
   using db = new Database(offers.hub.config.databasePath);
   const keys = () =>
