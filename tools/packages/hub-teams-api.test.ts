@@ -829,12 +829,15 @@ test("a page that would be too large ends early, and no team is left out", async
     const first: Answer = await carol.call(name, {});
     expect(first).toMatchObject({ status: 200 });
     expect(rowsOf(first).length).toBeLessThan(60);
-    const read = rowsOf(first).map(({ teamId }) => teamId);
-    for (let next = first.nextCursor; next; ) {
-      const page: Answer = await carol.call(name, { pageCursor: next });
+    const staysWithin = (page: Answer) =>
       expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(
         MAX_TEAMS_REPLY_BYTES,
       );
+    staysWithin(first);
+    const read = rowsOf(first).map(({ teamId }) => teamId);
+    for (let next = first.nextCursor; next; ) {
+      const page: Answer = await carol.call(name, { pageCursor: next });
+      staysWithin(page);
       read.push(...rowsOf(page).map(({ teamId }) => teamId));
       next = page.nextCursor;
     }
