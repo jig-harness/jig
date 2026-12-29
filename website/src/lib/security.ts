@@ -132,7 +132,7 @@ export const INSTALLING: readonly Point[] = [
     id: "rights",
     sign: "key",
     title: "Which GitHub rights it uses",
-    text: "Those of the person who is signed in to GitHub's command-line tool on the machine, in every repository they can push to. The plugin brings no GitHub account or app of its own. In unattended review rounds, a check refuses the merge commands and direct pushes it sees.",
+    text: "Those of the person who is signed in to GitHub's command-line tool on the machine, in every repository they can push to. The plugin brings no GitHub account or app of its own. In unattended review rounds, a check refuses the merge commands and direct pushes it sees. An agent can get around this check, so do not rely on it alone.",
     link: {
       label: "Sign-ins each skill needs",
       href: `${PLUGIN_GUIDE}#requirements`,
@@ -454,6 +454,10 @@ export const SECURITY_EVIDENCE = {
     ...released("plugin/CONFIGURATION.md", {
       "Merge commands and direct pushes are refused in unattended rounds":
         "direct pushes and merge commands when the harness runs it",
+    }),
+    ...released("plugin/CONFIGURATION.md", {
+      "An agent can get around that check":
+        "covers command calls the harness sends to it, while same-user bypasses outside `PATH`",
     }),
   ],
   review: [
