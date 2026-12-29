@@ -323,6 +323,8 @@ export function hostEffects(
     },
     waits: ({ workId, attempt }, cause) =>
       log("waiting", { workId, attempt, ...cause }),
+    repairs: ({ workId, attempt }, reason) =>
+      log("repairing-repository-copy", { workId, attempt, reason }),
   });
 
   const linearPort: HostPorts["linear"] = settings.linear
@@ -594,6 +596,7 @@ export function hostEffects(
         obstacle,
         recheck,
         leaseWake,
+        noted,
         proposed,
       } = finished;
       const { workId, attempt } = claim;
@@ -602,6 +605,7 @@ export function hostEffects(
         signal,
         ...(executionMeta ? { executionMeta } : {}),
         measured,
+        noted,
       };
       if (answer.kind === "asked") {
         const ended = await publisher.questions.tell(told, answer.question);
@@ -623,6 +627,7 @@ export function hostEffects(
               ...(leaseWake ? { leaseWake } : {}),
               proposed,
               signal,
+              noted,
             })
           : await publisher.fail(told, endOf(claim, answer));
       if (ended?.state === "published")

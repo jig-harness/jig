@@ -142,6 +142,8 @@ export interface OfferPosition extends Omit<CheckedHost, "nowMs"> {
   readonly deferred: readonly number[];
   /** The host takes work on pull requests that were handed over. */
   readonly takesOver: boolean;
+  /** The host checks whether a conflict is still real before launching an agent. */
+  readonly conflictPrecheck?: boolean;
   /** The host reads the GitHub pickup label in a follow-up target. */
   readonly readsPickupLabel?: boolean;
   /** Set for a host that carries its agents' questions to the Hub. */
@@ -879,7 +881,7 @@ function offerForHost(
   read: Queries,
   offer: FeedOffer,
   nowMs: number,
-  { takesOver, readsPickupLabel, questions }: OfferPosition,
+  { takesOver, conflictPrecheck, readsPickupLabel, questions }: OfferPosition,
   verified: boolean,
 ) {
   const standing = standingOf(read, offer, nowMs);
@@ -887,6 +889,8 @@ function offerForHost(
   const event = decodeEvent(offer.delta, offer.stream_seq);
   // A newer dispatcher may resume this cursor with takeover support.
   if (!takesOver && "takenOver" in event.target) return "waits";
+  if (!conflictPrecheck && decodeOffer(offer.payload).round?.comparedBaseSha)
+    return "waits";
   const { targetKind } = event.target;
   if (targetKind !== "pickup" && targetKind !== "followup") return event;
   const known = readsPickupLabel ? event : withoutLabels(event);
