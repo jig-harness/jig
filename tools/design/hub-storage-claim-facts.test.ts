@@ -1,5 +1,6 @@
 // What was in force when an attempt was claimed. Everything it copies is
 // overwritten where it stands, so the copy has to be the claim's own.
+import { packageWords } from "../../packages/hub/src/storage/claim-facts.ts";
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import type { SaidPackages } from "../../packages/hub/src/storage/claim-facts.ts";
@@ -604,45 +605,36 @@ function refusePackages(f: Fixture, digit: string) {
   };
 }
 
-test("a claim names no packages while the database refuses every word on them", async () => {
+test("a claim names no packages while the newest word on them is a refused one", async () => {
   using f = enrolledFixture();
-  let expectedFence: HubRecoveryOptions["expectedFence"];
+  const m = await world(f);
+  using _hub = m.hub;
   const lease = (attempt: number) => ({
     ...WORK,
     leaseId: attempt.toString(16).repeat(32),
   });
-  {
-    const m = await world(f);
-    using _hub = m.hub;
-    await admit(m);
-    await m.hello(packages("1"));
-    await m.readPull(WORK);
-    await m.readIssue(WORK, { itemId: "12" });
-    await m.startAttempt(lease(1));
-    const accept = refusePackages(f, "2");
-    expect(await m.hello(packages("2"))).toMatchObject({ ok: true });
-    await m.report(lease(1), { outcome: "failed" });
-    await m.startAttempt(lease(2), 2);
-    expect(factsOf(f).packages).toEqual(packages("1"));
-    expect(factsOf(f, 2)).toMatchObject({ facts: { version: 1 } });
-    expect(factsOf(f, 2).packages).toBeUndefined();
-    // The next claim that the database lets do so takes the older ones out of use.
-    accept();
-    await m.report(lease(2), { attempt: 2, outcome: "failed" });
-    await m.startAttempt(lease(3), 3);
-    expect(factsOf(f, 3).packages).toBeUndefined();
-    await m.report(lease(3), { attempt: 3, outcome: "failed" });
-    expectedFence = m.hub.fence;
-  }
-  // So the next Hub, which remembers nothing, doesn't name them either.
-  const m = await world(f, { expectedFence });
-  using _hub = m.hub;
-  await m.startAttempt(lease(4), 4);
-  expect(factsOf(f, 4).packages).toBeUndefined();
-  await m.report(lease(4), { attempt: 4, outcome: "failed" });
+  await admit(m);
   await m.hello(packages("1"));
-  await m.startAttempt(lease(5), 5);
-  expect(factsOf(f, 5).packages).toEqual(packages("1"));
+  await m.readPull(WORK);
+  await m.readIssue(WORK, { itemId: "12" });
+  await m.startAttempt(lease(1));
+  const accept = refusePackages(f, "2");
+  expect(await m.hello(packages("2"))).toMatchObject({ ok: true });
+  await m.report(lease(1), { outcome: "failed" });
+  await m.startAttempt(lease(2), 2);
+  expect(factsOf(f).packages).toEqual(packages("1"));
+  expect(factsOf(f, 2)).toMatchObject({ facts: { version: 1 } });
+  expect(factsOf(f, 2).packages).toBeUndefined();
+  // A database that takes writes again doesn't make the older ones true.
+  accept();
+  await m.report(lease(2), { attempt: 2, outcome: "failed" });
+  await m.startAttempt(lease(3), 3);
+  expect(factsOf(f, 3).packages).toBeUndefined();
+  // The host's next word does, also when it is the older one again.
+  await m.report(lease(3), { attempt: 3, outcome: "failed" });
+  await m.hello(packages("1"));
+  await m.startAttempt(lease(4), 4);
+  expect(factsOf(f, 4).packages).toEqual(packages("1"));
 });
 
 test("a word that is kept again ends what the Hub remembers of a refused one", async () => {
@@ -660,7 +652,7 @@ test("a word that is kept again ends what the Hub remembers of a refused one", a
   expect(factsOf(f).packages).toEqual(packages("3"));
 });
 
-test("a claim beside a hello that is kept again takes no newer packages out of use", async () => {
+test("a refused word that overlaps the kept one before it counts", async () => {
   using f = enrolledFixture();
   const m = await world(f);
   using _hub = m.hub;
@@ -668,60 +660,50 @@ test("a claim beside a hello that is kept again takes no newer packages out of u
   await m.hello(packages("1"));
   await m.readPull(WORK);
   await m.readIssue(WORK, { itemId: "12" });
-  const accept = refusePackages(f, "2");
-  await m.hello(packages("2"));
-  accept();
-  // Each claim, also one that is refused, first tries to take the older ones out
-  // of use. These wait for the directory right behind the hello that is kept.
-  const late = {
-    ...runner,
-    workId: WORK.workId,
-    offerId: "no-offer",
-    expectedEvidenceRevision: 1,
-    evaluationGeneration: 1,
-    authorityGeneration: 1,
-    id: "late",
-    leaseId: WORK.leaseId,
-    expiresAtMs: FOREVER,
-  };
-  await Promise.all([
-    m.hello(packages("3")),
-    ...["a", "b", "c"].map((key) =>
-      m.hub.claimWork({ ...late, idempotencyKey: `late-${key}` }),
-    ),
-  ]);
-  const bound = () =>
-    f.db
-      .query<{ binding: string; body: string }, []>(
-        "SELECT binding,body FROM event_record WHERE family='host-packages' ORDER BY revision DESC LIMIT 1",
-      )
-      .get();
-  expect(bound()).toMatchObject({ binding: runner.boot });
-  expect(bound()?.body).toContain(digest("3"));
+  refusePackages(f, "2");
+  await Promise.all([m.hello(packages("3")), m.hello(packages("2"))]);
   await m.startAttempt(WORK);
-  expect(factsOf(f).packages).toEqual(packages("3"));
+  expect(factsOf(f).packages).toBeUndefined();
 });
 
-test("once the older packages are out of use, a claim doesn't try it again", async () => {
+test("the word that was decided last counts, whichever hello ends first", () => {
+  const boots = [runner.boot, NEXT_BOOT] as const;
+  for (const isLastRefused of [true, false]) {
+    const words = packageWords(() => Promise.reject(new Error("unused")));
+    const first = words.turn();
+    const last = words.turn();
+    words.heard("host", boots[0], last, isLastRefused);
+    words.heard("host", boots[0], first, !isLastRefused);
+    expect(words.isRefused("host", boots[0])).toBe(isLastRefused);
+    // It says nothing of another process or of another host.
+    expect(words.isRefused("host", boots[1])).toBe(false);
+    expect(words.isRefused("other", boots[0])).toBe(false);
+    // The next process of the host starts anew.
+    words.heard("host", boots[1], words.turn(), false);
+    expect(words.isRefused("host", boots[0])).toBe(false);
+  }
+});
+
+test("a process that is not let in leaves standing what was refused to the active one", async () => {
   using f = enrolledFixture();
   const m = await world(f);
-  using _hub = m.hub;
+  using hub = m.hub;
   await admit(m);
   await m.hello(packages("1"));
   await m.readPull(WORK);
   await m.readIssue(WORK, { itemId: "12" });
-  const accept = refusePackages(f, "2");
+  refusePackages(f, "2");
   await m.hello(packages("2"));
-  accept();
+  expect(
+    await hub.advanceIncarnation(
+      runner.hostId,
+      NEXT_BOOT,
+      "f".repeat(32),
+      packages("3"),
+    ),
+  ).toMatchObject({ ok: false });
   await m.startAttempt(WORK);
-  // Bound again by hand, a row shows whether the next claim still tries.
-  f.db.run(
-    "UPDATE event_record SET binding=? WHERE family='host-packages' AND binding=''",
-    [runner.boot],
-  );
-  await m.report(WORK, { outcome: "failed" });
-  await m.startAttempt({ ...WORK, leaseId: "d".repeat(32) }, 2);
-  expect(factsOf(f, 2).packages).toEqual(packages("1"));
+  expect(factsOf(f).packages).toBeUndefined();
 });
 
 test("a damaged number of a host's packages refuses no hello", async () => {

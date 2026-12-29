@@ -6015,9 +6015,9 @@ it was sent.
 No fault in these facts refuses a claim. Facts that can't be written are left
 out. If the newest word of a host's process on its packages can't be kept, its
 later claims name no packages, not the older ones. If the database refuses even
-to take the older ones out of use, the running Hub remembers that and tries
-again at each claim of that process. A Hub that restarts before the first
-such try succeeds names the older ones again.
+to take the older ones out of use, only the running Hub remembers that. After a
+restart in that state claims name the older ones, until the host states its
+packages again.
 
 A purge removes the facts of every claim whose item was in the repository at the
 claim or is in it now, or whose work was offered on something in it. It also

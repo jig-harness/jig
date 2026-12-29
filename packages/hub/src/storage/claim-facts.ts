@@ -7,10 +7,9 @@ import { PLATFORMS, TOOL_IDS } from "@jig/protocol/agent-tools";
 import type { InstalledPackages } from "@jig/protocol/rolling-upgrade-host";
 import { sql } from "drizzle-orm/sql";
 import { type ClaimRules, itemAtClaim } from "./claim-item.ts";
-import { changed, first, type Queries, unchanged } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
 import { canonicalJson } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
-import { dropped } from "../../../../plugin/shared/dropped.ts";
 
 /** Its binding lists the repository of the item, or none that is known. */
 export const CLAIM_FACTS = "claim-facts";
@@ -68,67 +67,53 @@ export function keepHostPackages(
 
 /** Let no later claim name what this process said before, because its newest word
  * could not be kept. The rows stay for the attempts that name them. False when
- * there are none. With `through`, a row that was kept after it stays in use. */
+ * there are none. */
 export function forgetHostPackages(
   tx: Queries,
   hostId: string,
   boot: string,
-  through?: bigint,
 ): boolean {
-  const older = through === undefined ? sql`` : sql`AND revision<=${through}`;
   return (
     tx.all(sql`UPDATE event_record SET binding='' WHERE p='directory'
-      AND family=${HOST_PACKAGES} AND entity=${hostId} AND binding=${boot} ${older}
+      AND family=${HOST_PACKAGES} AND entity=${hostId} AND binding=${boot}
       RETURNING revision`).length > 0
   );
 }
 
-/** The newest row of a host's packages, whichever process it is of. */
-const newestPackages = (tx: Queries, hostId: string) =>
-  BigInt(
-    first<{ revision: bigint | null }>(
-      tx,
-      sql`SELECT MAX(revision) AS revision FROM event_record
-        WHERE p='directory' AND family=${HOST_PACKAGES} AND entity=${hostId}`,
-    )?.revision ?? 0n,
-  );
-
-/** The processes whose newest word the database refused whole: neither could it
- * be kept, nor could the older ones be taken out of use. Only this Hub knows of
- * them, so it goes on trying until the database takes them out. A word that is
- * kept while such a try waits for its turn is newer than `through` and stays. */
-function unkeptOf(mutate: RecoveryMutation) {
-  const refused = new Map<string, { boot: string; through: bigint }>();
-  const has = (hostId: string, boot: string) =>
-    refused.get(hostId)?.boot === boot;
+/** The newest word of each host on its packages, and whether the database
+ * refused it whole: neither could it be kept, nor could the older ones be taken
+ * out of use. Then only this Hub knows that they are out of date. */
+function newestWords() {
+  let turns = 0;
+  const words = new Map<
+    string,
+    {
+      readonly boot: string;
+      readonly turn: number;
+      readonly isRefused: boolean;
+    }
+  >();
   return {
-    has,
-    add: (tx: Queries, hostId: string, boot: string) =>
-      refused.set(hostId, { boot, through: newestPackages(tx, hostId) }),
-    delete: (hostId: string) => refused.delete(hostId),
-    async retire(hostId: string, boot: string) {
-      const word = refused.get(hostId);
-      if (word?.boot !== boot) return;
-      try {
-        const { ok } = await mutate("directory", [], (tx) =>
-          forgetHostPackages(tx, hostId, boot, word.through)
-            ? changed
-            : unchanged,
-        );
-        if (ok && refused.get(hostId) === word) refused.delete(hostId);
-      } catch (error) {
-        dropped(error, "the claim names no packages, and the next one tries");
-      }
+    /** The turn of a hello, taken while it holds the directory. */
+    turn: () => ++turns,
+    /** Hellos can end in another order than the one they were decided in. */
+    heard(hostId: string, boot: string, turn: number, isRefused: boolean) {
+      if (turn > (words.get(hostId)?.turn ?? 0))
+        words.set(hostId, { boot, turn, isRefused });
+    },
+    isRefused(hostId: string, boot: string) {
+      const word = words.get(hostId);
+      return word?.boot === boot && word.isRefused;
     },
   };
 }
-type UnkeptPackages = ReturnType<typeof unkeptOf>;
-const unkeptByHub = new WeakMap<RecoveryMutation, UnkeptPackages>();
+type PackageWords = ReturnType<typeof newestWords>;
+const wordsByHub = new WeakMap<RecoveryMutation, PackageWords>();
 
-/** What the Hub that decides through `mutate` remembers of them. */
-export function unkeptPackages(mutate: RecoveryMutation): UnkeptPackages {
-  const known = unkeptByHub.get(mutate) ?? unkeptOf(mutate);
-  unkeptByHub.set(mutate, known);
+/** What the Hub that decides through `mutate` has heard. */
+export function packageWords(mutate: RecoveryMutation): PackageWords {
+  const known = wordsByHub.get(mutate) ?? newestWords();
+  wordsByHub.set(mutate, known);
   return known;
 }
 
@@ -162,14 +147,14 @@ export function recordClaimFacts(
     hostId,
     boot,
     nowMs,
-    unkept,
+    words,
   }: {
     readonly workId: string;
     readonly attempt: number;
     readonly hostId: string;
     readonly boot: string;
     readonly nowMs: number;
-    readonly unkept: UnkeptPackages;
+    readonly words: PackageWords;
   },
   { hubDigest, rules }: HubAtClaim,
 ) {
@@ -180,7 +165,7 @@ export function recordClaimFacts(
     ...facts,
   };
   const stored = (kept: object) =>
-    unkept.has(hostId, boot)
+    words.isRefused(hostId, boot)
       ? canonicalJson(kept)
       : withPackages(hostId, boot, kept);
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)

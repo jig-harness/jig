@@ -39,7 +39,7 @@ import {
   forgetHostPackages,
   keepHostPackages,
   type SaidPackages,
-  unkeptPackages,
+  packageWords,
 } from "./claim-facts.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
@@ -155,7 +155,7 @@ function repeatedIncarnation(
 }
 
 function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
-  const unkept = unkeptPackages(mutate);
+  const words = packageWords(mutate);
   return {
     /**
      * Make `boot` the host's one active incarnation in place of `previous`.
@@ -170,9 +170,11 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
     ) {
       identifier(boot);
       let isRefused = false;
+      let turn = 0;
       const decision = await withDispensable((dispensable) =>
         mutate("directory", [], (tx) => {
           const nowMs = clock();
+          turn = words.turn();
           /** No fault in these facts refuses the hello. */
           const keepPackages = (hostId: string) =>
             packages &&
@@ -181,7 +183,6 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
               () => forgetHostPackages(tx, hostId, boot),
               () => {
                 isRefused = true;
-                unkept.add(tx, hostId, boot);
                 return false;
               },
             );
@@ -215,8 +216,8 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
           };
         }),
       );
-      if (packages && decision.ok && !isRefused)
-        unkept.delete(decision.enrollment.hostId);
+      if (packages && decision.ok)
+        words.heard(decision.enrollment.hostId, boot, turn, isRefused);
       return decision;
     },
   };

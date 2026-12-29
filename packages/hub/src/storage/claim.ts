@@ -15,7 +15,7 @@ import {
   unchanged,
   withDispensable,
 } from "./connection.ts";
-import { recordClaimFacts, unkeptPackages } from "./claim-facts.ts";
+import { packageWords, recordClaimFacts } from "./claim-facts.ts";
 import type { ClaimRules } from "./claim-item.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { checkDutyLease } from "./owner-leases.ts";
@@ -164,7 +164,7 @@ export function claimOperations(
   }: ClaimKeyConfig & Pick<ListenerStorageConfig, "repositories"> = {},
   { hubDigest }: { readonly hubDigest?: string } = {},
 ) {
-  const unkept = unkeptPackages(mutate);
+  const words = packageWords(mutate);
   return {
     /** Called under the reply's signing fence, after the claim has committed. */
     claimOwnerLive(claim: WorkGrantedReply["payload"]) {
@@ -220,7 +220,6 @@ export function claimOperations(
         },
         receivedAtMs,
       );
-      await unkept.retire(request.hostId, request.boot);
       const decision = await withDispensable((dispensable) =>
         mutate(
           "work",
@@ -269,7 +268,7 @@ export function claimOperations(
                   hostId: input.hostId,
                   boot: input.boot,
                   nowMs,
-                  unkept,
+                  words,
                 },
                 { hubDigest, rules },
               ),
