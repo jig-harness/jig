@@ -2,17 +2,16 @@
 // source are played by this process; the Hub is its own program with its own
 // listeners, database and recovery log.
 import { statSync } from "node:fs";
+import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { sendRequest } from "../hub-server-wire.ts";
 import { readHub } from "../hub-sources-fixture.ts";
-import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
 import {
   administer,
   claimEach,
   joinHost,
   type LoadHost,
-  retryJoin,
   usageReport,
 } from "./fleet.ts";
 import {
@@ -58,11 +57,13 @@ export interface LoadOptions {
     readonly preloads?: readonly string[];
     readonly env?: Readonly<Record<string, string>>;
   };
-  /** Called once preparation has ended and the measured Hub is about to start. */
+  readonly preparationHub?: (attempt: number) => LoadOptions["hub"];
   readonly onPresentStart?: () => void;
-  /** Cancels the run (for example when a test fault watcher times out). */
-  readonly signal?: AbortSignal | undefined;
+  readonly onSignupDeadline?: (program: Program) => Promise<void> | void;
+  readonly signal?: AbortSignal;
 }
+
+class SignupDeadlineError extends HubFixtureError {}
 
 /** The figures that a run records and holds to no limit. */
 export interface Costs {
@@ -169,45 +170,18 @@ async function handOut(
 
 /** Each holder says what its attempt used, and says it again on a new
  * connection, as after a lost answer. Returns how many answers were not 200. */
-const TRANSIENT_REPORT_CODES = new Set([
-  "deadline-passed",
-  "hub-busy",
-  "recovery-paused",
-]);
-
 async function reportTwice(
   program: Program,
   hostUrl: string,
   claims: Claims,
   reported = new Set<string>(),
-  retryTransient = false,
-  signal?: AbortSignal,
 ) {
   const atMs = program.clock.now();
   const sent = claims.flatMap(({ holder }) => holder ?? []);
-  const sendReport = ({
-    host,
-    lease,
-  }: NonNullable<Claims[number]["holder"]>) => {
-    const body = usageReport(lease, atMs);
-    if (!retryTransient) return host.report(hostUrl, body);
-    return retryJoin(
-      `lease ${lease.leaseId}`,
-      async () => {
-        const reply = await host.report(hostUrl, body);
-        const code = String(reply.payload.code ?? "");
-        if (reply.status !== 200 && TRANSIENT_REPORT_CODES.has(code)) {
-          throw new HubRefusal(code, String(reply.payload.reason ?? code));
-        }
-        return reply;
-      },
-      { what: "old usage report", signal },
-    );
-  };
   const say = () =>
-    inBatches(sent, REPORTS_AT_ONCE, (entry) => {
-      reported.add(entry.lease.leaseId);
-      return sendReport(entry);
+    inBatches(sent, REPORTS_AT_ONCE, ({ host, lease }) => {
+      reported.add(lease.leaseId);
+      return host.report(hostUrl, usageReport(lease, atMs));
     });
   const first = await say();
   const kept = reportsIn(program);
@@ -227,48 +201,44 @@ async function past(
   program: Program,
   sources: TeamSources,
   profile: Profile,
-  signal?: AbortSignal,
+  opt: LoadOptions,
+  n: number,
 ) {
   const { clock, serve } = program;
   const hosts: LoadHost[] = [];
   let claims: Claims = [];
+  const hub = opt.preparationHub?.(n);
+  const start = {
+    ...sources.start,
+    preload: [sources.start.preload, ...(hub?.preloads ?? [])],
+    env: { ...sources.start.env, ...hub?.env },
+  };
   await serve(async ({ host }) => {
     const slugs = sources.repositories.map(({ slug }) => slug);
-    let joinHour = 0;
     for (let at = 0; at < profile.hosts; at += 1) {
-      if (at > 0 && at % JOINS_PER_HOUR === 0) {
-        joinHour += 1;
-        clock.set(-PAST_MS + joinHour * HOUR);
-      }
+      if (at > 0 && at % JOINS_PER_HOUR === 0)
+        clock.set(-PAST_MS + (at / JOINS_PER_HOUR) * HOUR);
       const name = `host-${String(at + 1).padStart(2, "0")}`;
-      signal?.throwIfAborted();
-      hosts.push(
-        await joinHost(program, host, name, slugs, {
-          signal,
-          onRateLimited() {
-            joinHour += 1;
-            clock.set(-PAST_MS + joinHour * HOUR);
-          },
-        }),
-      );
+      try {
+        hosts.push(await joinHost(program, host, name, slugs));
+      } catch (e) {
+        if (e instanceof HubRefusal && e.code === "deadline-passed") {
+          await opt.onSignupDeadline?.(program);
+          throw new SignupDeadlineError(e.message);
+        }
+        throw e;
+      }
     }
-    if (!(await copied(program, sources, profile, signal)))
+    if (!(await copied(program, sources, profile)))
       throw new HubFixtureError(
         "the Hub did not read every issue at its start",
       );
     claims = await handOut(program, sources, hosts, host, 0);
-    const { refused } = await reportTwice(
-      program,
-      host,
-      claims,
-      new Set(),
-      true,
-      signal,
-    );
+    const { refused } = await reportTwice(program, host, claims);
     // Without them the run could not tell whether anything was pruned.
     if (refused > 0 || reportsIn(program).length !== hosts.length)
       throw new HubFixtureError("the Hub does not have every old report");
-  }, sources.start);
+  }, start);
   return { hosts, held: heldBy(claims) };
 }
 
@@ -295,8 +265,7 @@ async function copied(
   const wanted = inOrder(sources.titles());
   const end = performance.now() + copiedWithinSeconds * 1_000;
   while (inOrder(openTitles(program)) !== wanted) {
-    signal?.throwIfAborted();
-    if (performance.now() > end) return false;
+    if (signal?.aborted || performance.now() > end) return false;
     await Bun.sleep(100);
   }
   return true;
@@ -530,10 +499,11 @@ async function present(
       );
     sources.calls.clear();
     const reported = new Set<string>();
-    options.signal?.throwIfAborted();
     const over = new AbortController();
-    const cancelRun = () => over.abort(options.signal?.reason);
-    options.signal?.addEventListener("abort", cancelRun, { once: true });
+    options.signal?.addEventListener("abort", () => over.abort(), {
+      once: true,
+    });
+    if (options.signal?.aborted) over.abort();
     const calm = new AbortController();
     const ends = { calm: calm.signal, over: over.signal };
     const watching = Promise.all(
@@ -575,7 +545,7 @@ async function present(
         }),
       ]);
       // A change that never arrives is missing from the full read below.
-      await copied(program, sources, profile);
+      await copied(program, sources, profile, options.signal);
       const [final, left] = await Promise.all([
         readAll(feed, pages.at(-1) as Page),
         readAll(feed, pages[0] as Page),
@@ -587,7 +557,6 @@ async function present(
     try {
       followed = await follow();
     } finally {
-      options.signal?.removeEventListener("abort", cancelRun);
       over.abort();
       await Promise.allSettled([playing, running]);
     }
@@ -611,6 +580,7 @@ async function present(
         )
         .map(({ text }) => text),
     ].filter((text) => text.includes(hidden));
+    const list = await administer<{ status: string }[]>(program, "hosts");
     const latest = sources.titles();
     measured = {
       times: {
@@ -687,6 +657,11 @@ async function present(
           found: leaked.length,
         },
         {
+          what: "active host enrollments",
+          expected: hosts.length,
+          found: list.filter((h) => h.status === "active").length,
+        },
+        {
           what: `source queries that nothing answers (${[...sources.unanswered].join(", ") || "none"})`,
           expected: 0,
           found: sources.unanswered.size,
@@ -701,7 +676,16 @@ async function present(
   }
 
   options.onPresentStart?.();
-  const rows = await program.serve(walk, {
+  const s = options.signal;
+  const runWalk = (l: Listeners) =>
+    !s
+      ? walk(l)
+      : new Promise<void>((ok, no) => {
+          s.addEventListener("abort", () => no(s.reason), { once: true });
+          if (s.aborted) no(s.reason);
+          walk(l).then(ok, no);
+        });
+  const rows = await program.serve(runWalk, {
     ...sources.start,
     preload: [sources.start.preload, ...(options.hub?.preloads ?? [])],
     env: { ...sources.start.env, ...options.hub?.env },
@@ -731,11 +715,7 @@ async function present(
   };
 }
 
-/** Run one load on a Hub of its own. */
-export async function runLoad(
-  profile: Profile,
-  options: LoadOptions = {},
-): Promise<Measured> {
+async function runOnce(profile: Profile, opt: LoadOptions, n: number) {
   let measured: Measured | undefined;
   await withProgram(async (program) => {
     const { clock, run, serve } = program;
@@ -745,10 +725,23 @@ export async function runLoad(
     // One start and stop, so that the hold on a new Hub is over.
     await serve(() => Promise.resolve(), sources.start);
     clock.set(-PAST_MS);
-    const earlier = await past(program, sources, profile, options.signal);
+    const earlier = await past(program, sources, profile, opt, n);
     clock.set(0);
-    measured = await present(program, sources, profile, earlier, options);
+    measured = await present(program, sources, profile, earlier, opt);
   });
   if (!measured) throw new HubFixtureError("the run measured nothing");
   return measured;
+}
+
+/** Run one load, restarting once in a fresh fixture on a sign-up deadline. */
+export async function runLoad(profile: Profile, options: LoadOptions = {}) {
+  for (let n = 1; ; n += 1) {
+    try {
+      return await runOnce(profile, options, n);
+    } catch (e) {
+      if (!(e instanceof SignupDeadlineError)) throw e;
+      if (n === 2)
+        throw new HubFixtureError(`sign-up deadline twice: ${e.message}`);
+    }
+  }
 }
