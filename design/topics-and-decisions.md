@@ -239,9 +239,9 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
 - **In the first release a wait ends with the token's life,** 24 hours at most,
-  because an agent cannot renew its token. An answer that comes later is kept,
-  and the topic's next session picks it up. Once agents can renew their tokens,
-  a wait lasts seven days at most.
+  because an agent cannot renew its token. An answer that comes later, or that
+  the session has not read by then, is kept, and the topic's next session picks
+  it up. Once agents can renew their tokens, a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There
   the card says "Recorded. The agent on pine has not read it yet", and the
   person continues the chat.
