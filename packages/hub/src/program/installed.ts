@@ -61,6 +61,8 @@ const holdStart = (
 const WAITING = {
   away: "PostgreSQL is away. This start tries again until its server answers",
   held: "A session of an earlier Hub still holds the lock on the decisions. This start waits until PostgreSQL has ended that session",
+  ended:
+    "PostgreSQL was slow to end a session that this start had closed, or another Hub started. This start tries again",
 } as const;
 
 /** The wait of a start whose PostgreSQL server is away. */

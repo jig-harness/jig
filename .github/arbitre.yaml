@@ -1,0 +1,6 @@
+# arbitre (https://arbitre.jdx.dev): the lint of Jig's workflows and of the
+# workflows and the action the plugin ships, run by
+# lib/test-helpers/arbitre.ts. A file here also keeps a person's own global
+# configuration from changing what the tests check.
+profile: correctness
+strict-exit: true

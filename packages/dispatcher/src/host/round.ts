@@ -13,6 +13,7 @@ import { decodeUnfencedBacklog } from "../../../../plugin/shared/review-summary/
 import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { ghCall, type GhCallName, type GhCallValues } from "../gh-calls.ts";
 import type { HostConfig } from "./config.ts";
+import type { Workflow } from "./harness.ts";
 import { hubUnreachable } from "./hub.ts";
 import { IssueIneligible, snapshotComment } from "./issue.ts";
 import { pause } from "./lease.ts";
@@ -46,6 +47,14 @@ export function roundOf({ actionKind, target }: Offer) {
     ? { kind: actionKind as RoundKind, target }
     : undefined;
 }
+
+/** What a worker does for an offer, if this host carries it out. */
+export const workflowOf = (offer: Offer): Workflow | undefined => {
+  const { targetKind } = offer.target;
+  if (targetKind === "pickup") return "pickup";
+  if (targetKind === "followup") return "followup.execute";
+  return roundOf(offer)?.kind;
+};
 
 const BODY_LIMIT = 8_192;
 /** The longest path that a checkout can hold. */

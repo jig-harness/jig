@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { withProgram } from "../hub-program-install.ts";
+import type { Beside, FailedFlush } from "./failed-flush-process.ts";
 import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
 // The full disk replaces functions of the C library, and finds the name of an
@@ -53,38 +54,73 @@ const SWEEPS = (
   ).map(([how, mode]) => [how, what, making, mode] as const),
 );
 
+/** Run a program of this directory with the broken disk loaded, and give what it
+ * prints as JSON. */
+async function outcomeOf<T>(program: string, ...what: string[]): Promise<T> {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--no-env-file",
+      join(import.meta.dirname, program),
+      ...what,
+      directory,
+      disk,
+    ],
+    {
+      env: { ...process.env, LD_PRELOAD: disk },
+      stdout: "pipe",
+      stderr: "pipe",
+      timeout: 100_000,
+    },
+  );
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expectSpawnExit({ exitCode, stdout, stderr }, 0, what.join("-"));
+  return JSON.parse(stdout);
+}
+
 withFullDisk.each(SWEEPS)(
   "a disk that is full %s any write while it makes %s can be repaired by making room",
   async (_, __, making: Making, mode: Mode) => {
-    const program = join(import.meta.dirname, "full-disk-process.ts");
-    const child = Bun.spawn(
-      [
-        process.execPath,
-        "--no-env-file",
-        program,
-        making,
-        mode,
-        directory,
-        disk,
-      ],
-      {
-        env: { ...process.env, LD_PRELOAD: disk },
-        stdout: "pipe",
-        stderr: "pipe",
-        timeout: 100_000,
-      },
+    const { points, refused, unrepaired } = await outcomeOf<Outcome>(
+      "full-disk-process.ts",
+      making,
+      mode,
     );
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(child.stdout).text(),
-      new Response(child.stderr).text(),
-      child.exited,
-    ]);
-    expectSpawnExit({ exitCode, stdout, stderr }, 0, `${making}-${mode}`);
-    const { points, refused, unrepaired }: Outcome = JSON.parse(stdout);
     expect(unrepaired).toEqual([]);
     // The disk was full, and the command said so.
     expect(points).toBeGreaterThan(50);
     expect(refused).toBeGreaterThan(points / 2);
+  },
+  110_000,
+);
+
+withFullDisk.each([
+  ["no copy", "nothing"],
+  ["a synchronous copy", "copy"],
+  ["a copy that misses a change", "older-copy"],
+] as const)(
+  "a start of a log with %s that meets one failed flush never calls it damaged, and the next one serves",
+  async (_, beside: Beside) => {
+    const starts = await outcomeOf<FailedFlush[]>(
+      "failed-flush-process.ts",
+      beside,
+    );
+    expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
+    const refusals = starts.flatMap(({ refused }) => refused ?? []);
+    const ofLog = refusals.filter((refusal) => /\blog-[a-z]/.test(refusal));
+    expect(
+      ofLog.filter(
+        (refusal) =>
+          !/Error: log-unavailable: .*Check the disk.* run this again/.test(
+            refusal,
+          ),
+      ),
+    ).toEqual([]);
+    expect(ofLog.length).toBeGreaterThan(5);
   },
   110_000,
 );

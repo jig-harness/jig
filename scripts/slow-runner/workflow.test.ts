@@ -107,6 +107,7 @@ test("the note waits for every job it judges, writes nothing on GitHub and block
     "selection-audit",
     "slow-runner-note",
     "mirror-runner",
+    "refresh-test-timings",
   ]);
   expect([...(job?.needs ?? [])].sort()).toEqual(
     Object.keys(jobs)

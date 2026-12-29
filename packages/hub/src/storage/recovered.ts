@@ -66,6 +66,7 @@ import { connectorWriter } from "./connector-write.ts";
 import { connectorScanOperations, inventoryOperations } from "./inventory.ts";
 import { enrolledHostOperations } from "./hosts.ts";
 import { joinOperations } from "./joins.ts";
+import { keptOpenings } from "./measurement/cycle-times.ts";
 import { cycleUpkeep } from "./measurement/cycle-upkeep.ts";
 import { forgetDays } from "./measurement/day-pages.ts";
 import { measurementOperations } from "./measurement/index.ts";
@@ -183,6 +184,7 @@ function coordinatorWriter(
   now: () => number,
   cycles: ReturnType<typeof cycleUpkeep>,
 ) {
+  const openings = keptOpenings();
   const { db, store, fence, capture } = connection;
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
@@ -374,6 +376,7 @@ function coordinatorWriter(
         recordPushTransitions(db, serial, keys);
         return file.commitServing(() => {
           cycles.committed(written);
+          openings.committed(written, BigInt(serial));
           recorded = entry;
         });
       });
@@ -658,6 +661,7 @@ function coordinatorWriter(
     recordNonce,
     keepDerived,
     foldLog,
+    openings,
     withPushSeedBoundary,
     clearPushSeedBoundary,
     onDecision,

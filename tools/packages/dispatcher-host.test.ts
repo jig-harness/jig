@@ -182,6 +182,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
+      await eventually("no slot on disk", () => world.slots().length === 0);
       expect(world.slots()).toEqual([]);
     },
     SLOW,

@@ -1,9 +1,12 @@
 // Scope: company sign-in in an installed Hub: its settings and the file of its
 // client secret, both routes, and what the operator reads when the provider
-// does not answer, in the log and from `doctor`.
+// does not answer, in the log and from `doctor`. Also whose devices the program
+// forgets when it starts without a provider.
 import { expect, test } from "bun:test";
-import { chmodSync } from "node:fs";
+import { chmodSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { PushStore, pushStorePath } from "../../packages/hub/src/push/store.ts";
+import { initVapidKeyFile } from "../../packages/hub/src/push/vapid.ts";
 import { withProgram } from "./hub-program-install.ts";
 import { companySignIn, PROGRAM_CLIENT_SECRET } from "./hub-program-oidc.ts";
 
@@ -90,5 +93,75 @@ test("an installed Hub serves sign-in with its settings, and logs why it fails w
       logs.filter(({ event }) => event === "hub.sign-in-failed"),
     ).toMatchObject([{ fields: { code: "provider-unavailable" } }]);
     expect(JSON.stringify(logs)).not.toContain(PROGRAM_CLIENT_SECRET);
+  });
+}, 60_000);
+
+test("an installed Hub that starts without a provider forgets the devices of its people, and keeps the owner's", async () => {
+  await withProgram(async ({ cwd, config, clock, run, serve, enrollment }) => {
+    const { oidc, ...front } = companySignIn(cwd);
+    const off = {
+      ...front,
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    const viewers = [`oidc:${"1".repeat(64)}`, "front:owner"];
+    /** How many devices of each the stopped Hub keeps, after a change of them. */
+    const devices = (change?: (store: PushStore) => void) => {
+      using store = new PushStore(
+        pushStorePath(config.databasePath),
+        config.instanceId,
+      );
+      change?.(store);
+      return viewers.map((viewer) => store.countForViewer(viewer));
+    };
+    initVapidKeyFile(config.signingKeyFile);
+    writeFileSync(
+      join(cwd, "reader.json"),
+      JSON.stringify({
+        capabilities: ["work.read"],
+        repositories: ["sample/widgets"],
+        fleetScope: "none",
+      }),
+    );
+    const ready = async ({ feed }: { readonly feed: string }) =>
+      expect((await fetch(new URL("/ready", feed))).status).toBe(200);
+    // A Hub that is seven minutes old is out of its first quarantine.
+    clock.set(-7 * 60_000);
+    run("provision", { ...off, oidc });
+    await serve(ready, { overrides: { ...off, oidc } });
+    clock.set(0);
+    // Each is allowed by name, so no notice is refused for want of access.
+    await serve(
+      async ({ host }) => {
+        for (const viewer of viewers)
+          await enrollment(host).administer([
+            "allow",
+            viewer,
+            "--scope",
+            "reader.json",
+          ]);
+      },
+      { overrides: { ...off, oidc } },
+    );
+    const subscribed = devices((store) => {
+      for (const viewer of viewers)
+        store.upsertSubscription({
+          viewer,
+          sessionHash: null,
+          grantRevision: 1,
+          endpoint: `https://fcm.googleapis.com/${viewer}`,
+          p256dh: "key",
+          authSecret: "secret",
+          eventKinds: ["pr-ready"],
+          nowMs: clock.now(),
+          currentSerial: 0,
+        });
+    });
+    expect(subscribed).toEqual([1, 1]);
+    await serve(ready, { overrides: { ...off, oidc } });
+    expect(devices()).toEqual([1, 1]);
+    await serve(ready, { overrides: off });
+    expect(devices()).toEqual([0, 1]);
   });
 }, 60_000);

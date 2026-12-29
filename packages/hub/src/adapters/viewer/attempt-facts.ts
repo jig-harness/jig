@@ -51,7 +51,8 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
-  waiting: "Its follow-up waits for the tracker's request limit.",
+  waiting:
+    "Its follow-up waits: the tracker's request limit is used up, or its evidence could not be read.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -414,7 +415,8 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:runner-budget-exhausted": "its agent's account had no budget left",
   "released:runner-tool-unavailable": "the tool its agent needs was missing",
   "released:refused-before-launch": "its machine refused to start it",
-  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:tracker-rate-limited":
+    "the tracker's request limit was reached, or its evidence could not be read",
   "released:source-ineligible":
     "its machine found it held or closed at its source",
   "released:host-shutdown": "its machine shut down",

@@ -1,6 +1,7 @@
 // Scope: the one key the Hub reads each tracker beside GitHub with, and the
 // repositories whose viewers hear that the tracker refuses it.
 import { type SourceKind, sourceKindOf } from "@jig/protocol/source-kind";
+import { JIRA_SIGN_IN } from "./credential-refusals.ts";
 import {
   configuredSubjects,
   type SourcesConfig,
@@ -10,6 +11,7 @@ import {
 const NAMES: Readonly<Record<string, string>> = {
   github: "GitHub",
   linear: "Linear",
+  jira: "Jira",
 };
 
 /** How people write the name of a source of this kind. */
@@ -30,8 +32,10 @@ export interface TrackerCredential {
   readonly repoIds: readonly string[];
 }
 
-/** Every configured tracker. One with a namespace that goes to no repository
- * concerns the viewers of them all, so a refusal always reaches somebody. */
+/** Every configured tracker, and the Jira sign-ins of this machine, which are
+ * silent until one is heard, also where no Jira site is read. One with a
+ * namespace that goes to no repository concerns the viewers of them all, so a
+ * refusal always reaches somebody. */
 export function trackerCredentials(
   config: SourcesConfig,
 ): readonly TrackerCredential[] {
@@ -47,11 +51,15 @@ export function trackerCredentials(
     for (const id of targets?.map(({ repoId }) => repoId) ?? everyId)
       ids.add(id);
   }
-  return [...mapped].map(([kind, ids]) => ({
-    kind,
-    alarmId: `tracker:${kind}`,
-    repoIds: repositories
+  const namesOf = (ids: ReadonlySet<string>) =>
+    repositories
       .filter(({ repositoryId }) => ids.has(repositoryId))
-      .map(({ owner, name }) => `${owner}/${name}`.toLowerCase()),
-  }));
+      .map(({ owner, name }) => `${owner}/${name}`.toLowerCase());
+  return [...mapped, [JIRA_SIGN_IN, new Set(everyId)] as const].map(
+    ([kind, ids]) => ({
+      kind,
+      alarmId: `tracker:${kind}`,
+      repoIds: namesOf(ids),
+    }),
+  );
 }

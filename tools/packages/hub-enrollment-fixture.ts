@@ -78,6 +78,7 @@ import {
   pullReaderOf,
 } from "../../packages/hub/src/viewer/linked-pulls.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
+import { adoptProvider } from "../../packages/hub/src/program/adopt-provider.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import {
@@ -227,9 +228,10 @@ async function adoptedProvider(
   hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
   settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
   repositories: readonly { readonly repoId: string }[],
+  pushStore: Parameters<typeof adoptProvider>[2],
 ): Promise<OidcAccess | undefined> {
   const oidc = settings?.();
-  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [], oidc)).ok);
+  assert((await adoptProvider(hub, oidc, pushStore)).ok);
   return (
     oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
   );
@@ -387,7 +389,17 @@ export async function openHub(
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
-    const oidc = await adoptedProvider(hub, options.oidc, repositories);
+    const pushStore = openOptionalPushStore(
+      config.databasePath,
+      instanceId,
+      options.push,
+    );
+    const oidc = await adoptedProvider(
+      hub,
+      options.oidc,
+      repositories,
+      pushStore,
+    );
     assert((await hub.resumeGrants()).ok);
     assert((await hub.repairTrackerAssignees()).ok);
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -395,11 +407,6 @@ export async function openHub(
       repositories,
       now: scratch.clock.now,
     });
-    const pushStore = openOptionalPushStore(
-      config.databasePath,
-      instanceId,
-      options.push,
-    );
     let pushDelivery: PushDeliveryHandle | undefined;
     const getPushDelivery = () => pushDelivery;
     const identityOptions = {
