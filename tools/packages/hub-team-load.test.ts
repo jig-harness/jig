@@ -6,7 +6,19 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createLanes, laneFor } from "../../packages/hub/src/server/lanes.ts";
-import { retryReset } from "./hub-team-load/fleet.ts";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "../../packages/protocol/src/enrollment-failure.ts";
+import { withProgram } from "./hub-program-install.ts";
+import { logIn } from "./hub-sources-fixture.ts";
+import {
+  administer,
+  boundedApprovalSleep,
+  joinHost,
+  retryJoin,
+  retryReset,
+} from "./hub-team-load/fleet.ts";
 import {
   countProblems,
   percentile,
@@ -15,8 +27,13 @@ import {
   type Times,
   timeProblems,
 } from "./hub-team-load/profile.ts";
+import {
+  firstRenewals,
+  type LoadOptions,
+  renewalOf,
+  runLoad,
+} from "./hub-team-load/run.ts";
 import { reportOf } from "./hub-team-load.ts";
-import { firstRenewals, renewalOf, runLoad } from "./hub-team-load/run.ts";
 
 const even = (count: number, ms: number) =>
   Array.from({ length: count }, () => ms);
@@ -152,6 +169,8 @@ const FAULT_PRELOAD = join(
   import.meta.dirname,
   "hub-team-load/hub-faults-preload.ts",
 );
+const PREPARATION_WITHIN_MS = 60_000;
+const STALL_WITHIN_MS = 30_000;
 
 function faultDir() {
   const path = mkdtempSync(join(tmpdir(), "jig-team-load-fault-"));
@@ -161,27 +180,107 @@ function faultDir() {
   };
 }
 
-async function stoppedPid(file: string, withinMs: number) {
+async function waitForReady(
+  ready: Promise<void>,
+  done: AbortSignal,
+  withinMs = PREPARATION_WITHIN_MS,
+): Promise<boolean> {
+  if (done.aborted) return false;
+  const { promise: ended, resolve, reject } = Promise.withResolvers<boolean>();
+  const onAbort = () => resolve(false);
+  const timer = setTimeout(
+    () =>
+      reject(
+        new Error(
+          `preparation did not reach the measured run within ${withinMs} ms`,
+        ),
+      ),
+    withinMs,
+  );
+  done.addEventListener("abort", onAbort, { once: true });
+  void ready.then(() => resolve(true), reject);
+  try {
+    return await ended;
+  } finally {
+    clearTimeout(timer);
+    done.removeEventListener("abort", onAbort);
+  }
+}
+
+async function stoppedPid(
+  file: string,
+  withinMs: number,
+  done: AbortSignal,
+): Promise<number | undefined> {
   const end = performance.now() + withinMs;
   while (performance.now() < end) {
+    if (done.aborted) return undefined;
     if (existsSync(file)) {
       const pid = Number(readFileSync(file, "utf8"));
       if (Number.isInteger(pid) && pid > 0) return pid;
     }
     await Bun.sleep(10);
   }
-  throw new Error(`the Hub did not stall: no pid in ${file}`);
+  throw new Error(
+    `the Hub did not stall within ${withinMs} ms: no pid in ${file}`,
+  );
 }
 
-/** Resume the Hub process once it has been stopped for longer than its 2 s
- * renewal deadline. */
-async function resumeAfterStall(pidFile: string) {
-  const pid = await stoppedPid(pidFile, 30_000);
-  await Bun.sleep(3_000);
+/** Wait until preparation has ended, then resume the Hub once it has been
+ * stopped for longer than its 2 s renewal deadline. */
+async function resumeAfterStall(
+  pidFile: string,
+  ready: Promise<void>,
+  done: AbortSignal,
+  options: {
+    readonly preparationWithinMs?: number;
+    readonly stallWithinMs?: number;
+    readonly holdMs?: number;
+  } = {},
+) {
+  const {
+    preparationWithinMs = PREPARATION_WITHIN_MS,
+    stallWithinMs = STALL_WITHIN_MS,
+    holdMs = 3_000,
+  } = options;
+  if (!(await waitForReady(ready, done, preparationWithinMs))) return;
+  const pid = await stoppedPid(pidFile, stallWithinMs, done);
+  if (pid === undefined) return;
+  let resumeError: unknown;
   try {
-    process.kill(pid, "SIGCONT");
+    await Bun.sleep(holdMs);
+  } finally {
+    try {
+      process.kill(pid, "SIGCONT");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH")
+        resumeError = error;
+    }
+  }
+  if (resumeError !== undefined) throw resumeError;
+}
+
+/** Run a small load with a Hub stall fault, starting the stall watcher only
+ * once preparation has finished and stopping it if the run ends first. */
+async function runWithStallResume(
+  pidFile: string,
+  options: Omit<LoadOptions, "onPresentStart">,
+) {
+  const ready = Promise.withResolvers<void>();
+  const done = new AbortController();
+  const resumer = resumeAfterStall(pidFile, ready.promise, done.signal);
+  try {
+    const measured = await runLoad(SMALL, {
+      ...options,
+      onPresentStart: () => ready.resolve(),
+    });
+    done.abort();
+    await resumer;
+    return measured;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+    done.abort();
+    await resumer.catch(() => undefined);
+    throw error;
   }
 }
 
@@ -215,21 +314,203 @@ test("a reset request is tried once more on a new connection", async () => {
   ).rejects.toThrow("bad request");
 });
 
+test("sign-up retries transient deadline refusals within a bound and fails at once on real ones", async () => {
+  const retried: string[] = [];
+  let calls = 0;
+  const transient = [
+    new HubRefusal("deadline-passed", "The request deadline has passed"),
+    new HubRefusal("hub-busy", "busy"),
+    new HubRefusal("rate-limited", "slow down"),
+    new EnrollmentFailure("hub-unreachable", "The hub did not answer"),
+  ];
+  await expect(
+    retryJoin(
+      "host-01",
+      async (attempt) => {
+        calls = attempt;
+        const next = transient[attempt - 1];
+        if (next) throw next;
+        return "joined";
+      },
+      {
+        retryDelayMs: 0,
+        sleep: async () => undefined,
+        onRetry(error) {
+          retried.push((error as { code?: string }).code ?? "unknown");
+        },
+      },
+    ),
+  ).resolves.toBe("joined");
+  expect(calls).toBe(5);
+  expect(retried).toEqual([
+    "deadline-passed",
+    "hub-busy",
+    "rate-limited",
+    "hub-unreachable",
+  ]);
+
+  // Real refusals are never retried.
+  for (const permanent of [
+    new HubRefusal("unauthorized", "denied"),
+    new HubRefusal("host-conflict", "duplicate"),
+    new HubRefusal("invalid-request", "bad"),
+    new EnrollmentFailure("join-denied", "denied"),
+  ]) {
+    let seen = 0;
+    await expect(
+      retryJoin(
+        "host-01",
+        async () => {
+          seen += 1;
+          throw permanent;
+        },
+        { retryDelayMs: 0, sleep: async () => undefined },
+      ),
+    ).rejects.toThrow(permanent.message);
+    expect(seen).toBe(1);
+  }
+
+  // Persistent deadline refusals stop at the attempt bound with a clear sentence.
+  await expect(
+    retryJoin(
+      "host-01",
+      async () => {
+        throw new HubRefusal(
+          "deadline-passed",
+          "The request deadline has passed",
+        );
+      },
+      { maxAttempts: 3, retryDelayMs: 0, sleep: async () => undefined },
+    ),
+  ).rejects.toThrow(
+    "host-01 did not finish sign-up within 30000 ms (3 attempts): The request deadline has passed",
+  );
+
+  // Wall-clock expiry stops even before maxAttempts.
+  let clock = 0;
+  await expect(
+    retryJoin(
+      "host-02",
+      async () => {
+        clock += 50;
+        throw new HubRefusal(
+          "deadline-passed",
+          "The request deadline has passed",
+        );
+      },
+      {
+        withinMs: 40,
+        maxAttempts: 5,
+        now: () => clock,
+        sleep: async () => undefined,
+      },
+    ),
+  ).rejects.toThrow(
+    "host-02 did not finish sign-up within 40 ms (1 attempt): The request deadline has passed",
+  );
+});
+
+test("the approval wait ends on real wall time even when the fake clock stands still", async () => {
+  let now = 0;
+  const sleep = boundedApprovalSleep(
+    "host-01",
+    async () => false,
+    50,
+    () => now,
+    async (ms) => {
+      now += ms;
+    },
+  );
+  await sleep();
+  await sleep();
+  await sleep();
+  await expect(sleep()).rejects.toThrow(
+    "host-01 was not approved within 50 ms",
+  );
+});
+
+test("the stall watcher waits for preparation, aborts cleanly, and bounds a missing stall", async () => {
+  using dir = faultDir();
+  const pidFile = join(dir.path, "pid");
+
+  // Preparation does not spend the stall deadline.
+  const ready = Promise.withResolvers<void>();
+  const done = new AbortController();
+  const waiting = resumeAfterStall(pidFile, ready.promise, done.signal, {
+    preparationWithinMs: 500,
+    stallWithinMs: 40,
+  });
+  await Bun.sleep(60);
+  expect(await settled(waiting)).toBe(false);
+  done.abort();
+  await waiting;
+
+  // Missing stall after preparation ends fails with a clear sentence.
+  await expect(
+    resumeAfterStall(pidFile, Promise.resolve(), new AbortController().signal, {
+      stallWithinMs: 30,
+    }),
+  ).rejects.toThrow(`the Hub did not stall within 30 ms: no pid in ${pidFile}`);
+
+  // Preparation that never reaches the measured run fails with a clear sentence.
+  await expect(
+    resumeAfterStall(
+      pidFile,
+      new Promise(() => undefined),
+      new AbortController().signal,
+      { preparationWithinMs: 30, stallWithinMs: 30 },
+    ),
+  ).rejects.toThrow("preparation did not reach the measured run within 30 ms");
+});
+
+test("a host sign-up that passes the Hub's deadline on join and redeem is tried again without leaving an orphan", async () => {
+  await withProgram(async (program) => {
+    const overrides = logIn(program.config);
+    program.clock.set(-360_000);
+    program.run("provision", overrides);
+    await program.serve(() => Promise.resolve(), { overrides });
+    program.clock.set(0);
+    let attempts = 0;
+    await program.serve(
+      async ({ host }) => {
+        await joinHost(program, host, "host-01", ["sample/widgets"], {
+          onAttempt(attempt) {
+            attempts = attempt;
+          },
+        });
+        const enrolled = await administer<{ status: string }[]>(
+          program,
+          "hosts",
+        );
+        expect(
+          enrolled.filter(({ status }) => status === "active"),
+        ).toHaveLength(1);
+      },
+      {
+        overrides,
+        preload: FAULT_PRELOAD,
+        env: { JIG_TEST_HUB_FAULT: "expire-signup" },
+      },
+    );
+    // Attempt 1 expires on /v1/join (2 s challenge deadline), attempt 2 on
+    // /v1/join-redeem (5 s path deadline) and revokes its approval/orphan,
+    // attempt 3 finishes sign-up cleanly.
+    expect(attempts).toBe(3);
+  });
+}, 30_000);
+
 test("a stalled Hub's late renewal does not fail the small run", async () => {
   using dir = faultDir();
   const pidFile = join(dir.path, "pid");
-  const [measured] = await Promise.all([
-    runLoad(SMALL, {
-      hub: {
-        preloads: [FAULT_PRELOAD],
-        env: {
-          JIG_TEST_HUB_FAULT: "stall",
-          JIG_TEST_HUB_PID: pidFile,
-        },
+  const measured = await runWithStallResume(pidFile, {
+    hub: {
+      preloads: [FAULT_PRELOAD],
+      env: {
+        JIG_TEST_HUB_FAULT: "stall",
+        JIG_TEST_HUB_PID: pidFile,
       },
-    }),
-    resumeAfterStall(pidFile),
-  ]);
+    },
+  });
   expect(countProblems(measured.counts)).toEqual([]);
   expect(measured.costs.lateRenewals).toBeGreaterThan(0);
 }, 90_000);
@@ -239,20 +520,17 @@ test("a late first renewal still holds the usage reports back", async () => {
   // late answer to it must not let them close its attempt before it renews.
   using dir = faultDir();
   const pidFile = join(dir.path, "pid");
-  const [measured] = await Promise.all([
-    runLoad(SMALL, {
-      holdFirstRenewalMs: (SMALL.burstSeconds * 1_000) / 2,
-      hub: {
-        preloads: [FAULT_PRELOAD],
-        env: {
-          JIG_TEST_HUB_FAULT: "stall",
-          JIG_TEST_HUB_FAULT_HOSTS: String(SMALL.hosts),
-          JIG_TEST_HUB_PID: pidFile,
-        },
+  const measured = await runWithStallResume(pidFile, {
+    holdFirstRenewalMs: (SMALL.burstSeconds * 1_000) / 2,
+    hub: {
+      preloads: [FAULT_PRELOAD],
+      env: {
+        JIG_TEST_HUB_FAULT: "stall",
+        JIG_TEST_HUB_FAULT_HOSTS: String(SMALL.hosts),
+        JIG_TEST_HUB_PID: pidFile,
       },
-    }),
-    resumeAfterStall(pidFile),
-  ]);
+    },
+  });
   expect(countProblems(measured.counts)).toEqual([]);
   expect(measured.costs.lateRenewals).toBeGreaterThan(0);
 }, 90_000);
@@ -260,18 +538,15 @@ test("a late first renewal still holds the usage reports back", async () => {
 test("a reset host connection is tried again before the run ends", async () => {
   using dir = faultDir();
   const pidFile = join(dir.path, "pid");
-  const [measured] = await Promise.all([
-    runLoad(SMALL, {
-      hub: {
-        preloads: [FAULT_PRELOAD],
-        env: {
-          JIG_TEST_HUB_FAULT: "reset",
-          JIG_TEST_HUB_PID: pidFile,
-        },
+  const measured = await runWithStallResume(pidFile, {
+    hub: {
+      preloads: [FAULT_PRELOAD],
+      env: {
+        JIG_TEST_HUB_FAULT: "reset",
+        JIG_TEST_HUB_PID: pidFile,
       },
-    }),
-    resumeAfterStall(pidFile),
-  ]);
+    },
+  });
   expect(countProblems(measured.counts)).toEqual([]);
 }, 90_000);
 

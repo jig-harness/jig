@@ -4,17 +4,19 @@
 import { createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { hostLifecycle } from "../../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import {
   joinHub,
   type JoinNotice,
+  waitsItOut,
 } from "../../../packages/dispatcher/src/enrollment/join.ts";
+import { hostLifecycle } from "../../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../../packages/dispatcher/src/enrollment/state.ts";
 import { administrationSocket } from "../../../packages/hub/src/program/administration-channel.ts";
 import {
   isHostBatchReply,
   type WorkResultRequest,
 } from "../../../packages/protocol/src/contract/entry.ts";
+import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
 import {
   keyFingerprint,
   wirePublicKey,
@@ -26,6 +28,10 @@ import { frame } from "../hub-viewer-requests.ts";
 
 /** Longer than the Hub's own limit for a request that it holds. */
 export const ANSWER_WITHIN_MS = 60_000;
+/** How long one host sign-up or greeting retries transient Hub refusals. */
+export const JOIN_WITHIN_MS = 30_000;
+export const JOIN_MAX_ATTEMPTS = 6;
+const JOIN_RETRY_DELAY_MS = 250;
 
 /** One administration command of the running Hub, over its own socket. */
 export async function administer<Value>(
@@ -67,44 +73,162 @@ const hubPin = ({ config }: Program, hubUrl: string) => ({
   ),
 });
 
+export interface RetryJoinOptions {
+  readonly what?: string;
+  readonly withinMs?: number;
+  readonly maxAttempts?: number;
+  readonly retryDelayMs?: number;
+  readonly sleep?: (ms: number) => Promise<unknown>;
+  readonly now?: () => number;
+  readonly onRetry?: (error: unknown, attempt: number) => Promise<void> | void;
+}
+
+function joinTimeout(
+  name: string,
+  what: string,
+  withinMs: number,
+  attempt: number,
+  error: unknown,
+): HubFixtureError {
+  const detail = error instanceof Error ? error.message : String(error);
+  const tries = attempt === 1 ? "1 attempt" : `${attempt} attempts`;
+  return new HubFixtureError(
+    `${name} did not finish ${what} within ${withinMs} ms (${tries}): ${detail}`,
+    { cause: error },
+  );
+}
+
+const DEFAULT_RETRY_JOIN = {
+  what: "sign-up",
+  withinMs: JOIN_WITHIN_MS,
+  maxAttempts: JOIN_MAX_ATTEMPTS,
+  retryDelayMs: JOIN_RETRY_DELAY_MS,
+  sleep: (ms: number) => Bun.sleep(ms),
+  now: () => performance.now(),
+};
+
+/** Retry a host sign-up or greeting step on the transient refusals the
+ * dispatcher itself waits out, up to a wall-clock and attempt bound. */
+export async function retryJoin<Value>(
+  name: string,
+  run: (attempt: number) => Promise<Value>,
+  options: RetryJoinOptions = {},
+): Promise<Value> {
+  const settings = { ...DEFAULT_RETRY_JOIN, ...options };
+  const until = settings.now() + settings.withinMs;
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await run(attempt);
+    } catch (error) {
+      if (!waitsItOut(error)) throw error;
+      await settings.onRetry?.(error, attempt);
+      const leftMs = until - settings.now();
+      if (attempt >= settings.maxAttempts || leftMs <= 0)
+        throw joinTimeout(
+          name,
+          settings.what,
+          settings.withinMs,
+          attempt,
+          error,
+        );
+      await settings.sleep(Math.min(settings.retryDelayMs, leftMs));
+    }
+  }
+}
+
+/** Bound `joinHub`'s approval poll on real wall time, even when the test clock
+ * is held at a fixed past timestamp. */
+export function boundedApprovalSleep(
+  name: string,
+  step: () => Promise<boolean>,
+  withinMs = JOIN_WITHIN_MS,
+  now: () => number = () => performance.now(),
+  sleep: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms),
+) {
+  const until = now() + withinMs;
+  return async () => {
+    const leftMs = until - now();
+    if (leftMs <= 0)
+      throw new HubFixtureError(
+        `${name} was not approved within ${withinMs} ms`,
+      );
+    if (await step()) return;
+    await sleep(Math.min(20, Math.max(0, until - now())));
+  };
+}
+
+export interface JoinHostOptions {
+  readonly onAttempt?: (attempt: number) => void;
+  readonly onRateLimited?: () => void;
+}
+
 /** Join one host and approve it as its administrator does. */
 export async function joinHost(
   program: Program,
   hubUrl: string,
   name: string,
   repositories: readonly string[],
+  options: JoinHostOptions = {},
 ) {
   const { cwd, config, clock } = program;
   const state = openEnrollmentState(
     join(cwd, "hosts", name),
     config.instanceId,
   );
-  let notice: JoinNotice | undefined;
-  await joinHub(
-    hubPin(program, hubUrl),
-    {
-      role: "dispatcher",
-      hostKind: "shared",
-      totalSlots: SLOTS,
-      label: name,
-      scope: { repositories: [...repositories], queues: ["default"] },
+  let approvedHostId: string | undefined;
+  await retryJoin(
+    name,
+    async (attempt) => {
+      options.onAttempt?.(attempt);
+      let notice: JoinNotice | undefined;
+      approvedHostId = undefined;
+      await joinHub(
+        hubPin(program, hubUrl),
+        {
+          role: "dispatcher",
+          hostKind: "shared",
+          totalSlots: SLOTS,
+          label: name,
+          scope: { repositories: [...repositories], queues: ["default"] },
+        },
+        state,
+        (shown) => {
+          notice = shown;
+        },
+        {
+          now: clock.now,
+          sleep: boundedApprovalSleep(name, async () => {
+            const shown = notice;
+            notice = undefined;
+            if (!shown) return false;
+            const approved = await administer<{ hostId?: string }>(
+              program,
+              "approve",
+              shown,
+            );
+            approvedHostId = approved.hostId;
+            return true;
+          }),
+        },
+      );
     },
-    state,
-    (shown) => {
-      notice = shown;
-    },
     {
-      now: clock.now,
-      async sleep() {
-        const shown = notice;
-        notice = undefined;
-        if (shown) await administer(program, "approve", shown);
-        else await Bun.sleep(20);
+      what: "sign-up",
+      async onRetry(error) {
+        if (approvedHostId) {
+          const target = approvedHostId;
+          approvedHostId = undefined;
+          // Withdraw a pending approval or revoke a late redemption (OP-ID-05)
+          // so a fresh sign-up never leaves an orphaned active host behind.
+          await administer(program, "revoke-host", { target });
+        }
+        if (error instanceof HubRefusal && error.code === "rate-limited")
+          options.onRateLimited?.();
       },
     },
   );
   const host = hostOn(program, state);
-  await host.greet();
+  await retryJoin(name, () => host.greet(), { what: "greeting" });
   return host;
 }
 

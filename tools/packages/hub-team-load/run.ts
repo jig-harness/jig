@@ -6,11 +6,13 @@ import { type Program, withProgram } from "../hub-program-install.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { sendRequest } from "../hub-server-wire.ts";
 import { readHub } from "../hub-sources-fixture.ts";
+import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
 import {
   administer,
   claimEach,
   joinHost,
   type LoadHost,
+  retryJoin,
   usageReport,
 } from "./fleet.ts";
 import {
@@ -56,6 +58,8 @@ export interface LoadOptions {
     readonly preloads?: readonly string[];
     readonly env?: Readonly<Record<string, string>>;
   };
+  /** Called once preparation has ended and the measured Hub is about to start. */
+  readonly onPresentStart?: () => void;
 }
 
 /** The figures that a run records and holds to no limit. */
@@ -163,18 +167,44 @@ async function handOut(
 
 /** Each holder says what its attempt used, and says it again on a new
  * connection, as after a lost answer. Returns how many answers were not 200. */
+const TRANSIENT_REPORT_CODES = new Set([
+  "deadline-passed",
+  "hub-busy",
+  "recovery-paused",
+]);
+
 async function reportTwice(
   program: Program,
   hostUrl: string,
   claims: Claims,
   reported = new Set<string>(),
+  retryTransient = false,
 ) {
   const atMs = program.clock.now();
   const sent = claims.flatMap(({ holder }) => holder ?? []);
+  const sendReport = ({
+    host,
+    lease,
+  }: NonNullable<Claims[number]["holder"]>) => {
+    const body = usageReport(lease, atMs);
+    if (!retryTransient) return host.report(hostUrl, body);
+    return retryJoin(
+      `lease ${lease.leaseId}`,
+      async () => {
+        const reply = await host.report(hostUrl, body);
+        const code = String(reply.payload.code ?? "");
+        if (reply.status !== 200 && TRANSIENT_REPORT_CODES.has(code)) {
+          throw new HubRefusal(code, String(reply.payload.reason ?? code));
+        }
+        return reply;
+      },
+      { what: "old usage report" },
+    );
+  };
   const say = () =>
-    inBatches(sent, REPORTS_AT_ONCE, ({ host, lease }) => {
-      reported.add(lease.leaseId);
-      return host.report(hostUrl, usageReport(lease, atMs));
+    inBatches(sent, REPORTS_AT_ONCE, (entry) => {
+      reported.add(entry.lease.leaseId);
+      return sendReport(entry);
     });
   const first = await say();
   const kept = reportsIn(program);
@@ -196,18 +226,34 @@ async function past(program: Program, sources: TeamSources, profile: Profile) {
   let claims: Claims = [];
   await serve(async ({ host }) => {
     const slugs = sources.repositories.map(({ slug }) => slug);
+    let joinHour = 0;
     for (let at = 0; at < profile.hosts; at += 1) {
-      if (at > 0 && at % JOINS_PER_HOUR === 0)
-        clock.set(-PAST_MS + (at / JOINS_PER_HOUR) * HOUR);
+      if (at > 0 && at % JOINS_PER_HOUR === 0) {
+        joinHour += 1;
+        clock.set(-PAST_MS + joinHour * HOUR);
+      }
       const name = `host-${String(at + 1).padStart(2, "0")}`;
-      hosts.push(await joinHost(program, host, name, slugs));
+      hosts.push(
+        await joinHost(program, host, name, slugs, {
+          onRateLimited() {
+            joinHour += 1;
+            clock.set(-PAST_MS + joinHour * HOUR);
+          },
+        }),
+      );
     }
     if (!(await copied(program, sources, profile)))
       throw new HubFixtureError(
         "the Hub did not read every issue at its start",
       );
     claims = await handOut(program, sources, hosts, host, 0);
-    const { refused } = await reportTwice(program, host, claims);
+    const { refused } = await reportTwice(
+      program,
+      host,
+      claims,
+      new Set(),
+      true,
+    );
     // Without them the run could not tell whether anything was pruned.
     if (refused > 0 || reportsIn(program).length !== hosts.length)
       throw new HubFixtureError("the Hub does not have every old report");
@@ -637,6 +683,7 @@ async function present(
     };
   }
 
+  options.onPresentStart?.();
   const rows = await program.serve(walk, {
     ...sources.start,
     preload: [sources.start.preload, ...(options.hub?.preloads ?? [])],
