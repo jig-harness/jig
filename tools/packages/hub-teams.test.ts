@@ -228,10 +228,10 @@ test.each<[string, readonly string[] | undefined, readonly Side[]]>([
         if (status === 200) answered.add(name);
         const facts = told.get(name) ?? new Set();
         told.set(name, facts);
-        for (const each of SIDES) {
+        SIDES.forEach((each) => {
           if (body.includes(ids[each])) facts.add(`id of ${each}`);
           if (body.includes(LABELS[each])) facts.add(`name of ${each}`);
-        }
+        });
       }
     }
     expect(

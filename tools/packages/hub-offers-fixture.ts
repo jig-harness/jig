@@ -176,7 +176,7 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     sourceInstanceClaimKeys,
-    ...(payingAccounts ? { payingAccounts } : {}),
+    payingAccounts,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {

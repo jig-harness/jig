@@ -320,7 +320,7 @@ export async function openHub(
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
     /** The accounts whose payers the administrator allowed. */
-    readonly payingAccounts?: PayingAccounts;
+    readonly payingAccounts?: PayingAccounts | undefined;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;

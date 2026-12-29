@@ -6,13 +6,13 @@
   from a dispatcher of an earlier release. A stand-in pays only when every own account
   is at its limit, is paused, may not do the work, or is on no machine that is
   up. A machine that is merely busy never counts. When all own machines are
-  busy, new work waits until an agent ends. Unknown means wait. Work and the machine's card say why an account may
-  not start work, and Work says why a stand-in runs. Only people who see every
-  machine read the accounts' names there. A follow-up of a merge that the rule
-  refuses twelve times in a row goes to a person, who asks for one more with
-  `jig hub work retry` once the setting is right. The Hub checks the account
-  name in the host's file, not the sign-in behind it, and only for work that it
-  starts itself. Before you return to an earlier Hub, take `payer` out of its
-  configuration and the runners that may not pay out of each host's file. Nothing
-  changes without the setting
+  busy, new work waits until an agent ends. Unknown means wait. After a provider
+  limit ends, a machine may keep reporting its account as limited for a retry
+  wait of 1 to 60 minutes, and a stand-in may pay during that time. Work and the
+  machine's card explain refusals. Work says why a stand-in runs. Only fleet
+  readers can see account names there. After twelve refusals of a merge
+  follow-up, a person can ask again with `jig hub work retry` once the setting
+  is right. The Hub checks the machine's configured account name for work it
+  starts. Before reverting to an older Hub, remove `payer` and any runners that
+  may not pay. This rule only applies with `payer`
   ([packages/hub/README.md](../packages/hub/README.md#whose-accounts-may-pay)).

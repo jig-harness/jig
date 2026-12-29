@@ -623,6 +623,32 @@ test("a busy machine and an earlier handover leave a stand-in waiting", async ()
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
 });
 
+test("only a pause stops a whole machine: no other cause of zero slots counts", async () => {
+  using f = recoveryFixture();
+  const m = await standInHub(f);
+  await m.says(runner, SPENT.slice(1));
+  const causes = ["load", "accounts", "coding-tools", "a-later-word"];
+  for (const limitedBy of causes) {
+    await m.says(other, OWN.slice(0, 1), { ...paused, limitedBy });
+    expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+  }
+  await m.says(other, OWN.slice(0, 1), paused);
+  expect((await m.ask()).reply).toMatchObject(admitted);
+});
+
+test("a paused machine says nothing of the same account on another one", async () => {
+  using f = recoveryFixture();
+  const m = await standInHub(f);
+  for (const stopped of hosts) {
+    const free = stopped === runner ? other : runner;
+    await m.says(stopped, OWN, paused);
+    await m.says(free, [...OWN.slice(0, 1), ...SPENT.slice(1)]);
+    expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+    await m.says(free, SPENT);
+    expect((await m.ask()).reply).toMatchObject(admitted);
+  }
+});
+
 test("a stand-in waits for an own account with a running, ended or failed launch", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);

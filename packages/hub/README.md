@@ -1901,9 +1901,8 @@ metered runners.
 
 #### Whose accounts may pay
 
-Without a setting, every account that a host lists may run work, and may step in
-when another one is at its limit, whoever pays for it. To decide that yourself,
-name the payer of this Hub's work in the Hub configuration and restart the Hub:
+Without `payer`, any account a machine lists may run work, including when
+another reaches its limit. To choose who pays, set `payer` and restart the Hub.
 
 ```json
 "payer": {
@@ -1913,12 +1912,9 @@ name the payer of this Hub's work in the Hub configuration and restart the Hub:
 }
 ```
 
-`accounts` are the public names that the runners carry as `account.name`. The
-payer's own accounts stand in for each other. The Hub refuses the launch on every
-account that the setting does not list, and on a runner that names no account. So
-give each runner its `account` first, and take a runner that may not pay out of
-the host's file. List no person's own account: the Hub can't tell one from a
-shared account.
+List each payer's public runner `account.name` values in `accounts`. The payer's
+own accounts can stand in for each other. Name each runner's account and remove
+runners that may not pay. List only shared accounts.
 
 A stand-in pays only when every own account is at its limit, is paused, may not
 do the work, or is on no machine that is up. A machine that is merely busy never
@@ -1934,39 +1930,37 @@ launch and again before it starts. Unknown means wait.
 | May not do the work | The work's repository and stage, the machine's enrollment, the repository's provider policy, and the machine's reported provider routes | When those facts allow the work or no longer prove the exclusion |
 | On no machine that is up | A machine last named the account, and the Hub can account for three minutes of silence in which the machine could have reported | When a machine that may run the account reports, asks for work, or joins and has yet to report |
 
-A machine report expires after two minutes. The Hub starts counting silence
-again after a restart, a standstill or a clock jump. An unknown account name,
-an unexplained limit on the machine, or the end of a sign-in used to read usage
-does not establish any of these reasons. Work names the account that might
-still start. If its name is wrong, correct it in the machine's file or take it
-out of the setting.
+The machine decides how long its account counts as limited. After a refusal it
+holds the account back for 1, 15, 30 or 60 minutes, longer when several agents
+were refused, even when the provider's own limit ends sooner. Then one agent
+tries the account while the others still wait. A reserve that you set for the
+account counts as its limit too. In all that time a stand-in may pay.
 
-A refused launch uses up no try. But a follow-up of a merge that starts no agent
-twelve times in a row goes to a person, also when the payer rule refused it each
-time: for a stand-in that has to wait, after about an hour. Once the setting is
-right, ask for one more with `jig hub work retry`. Work and the machine's card
-name the refused account or runner and the reason: only the administrator can
-end this, or the account only stands in. While a stand-in runs, Work says why. The host passes a
-refused account over for an hour, and a stand-in for five minutes, then asks
-again. So work can start up to an hour after you allowed an account, or at once
-when you restart the host's dispatcher.
+A report expires after two minutes. A restart, standstill or clock jump resets the
+silence count. An unexplained machine limit or an expired usage sign-in leaves
+the decision unknown. Find the account name in Work and correct it in the machine's file or `payer`.
 
-Give one sign-in one name, and each account its own `quotaSource`: a host reports
-each sign-in once, under the first name. Otherwise the Hub does not see that the
-own account is free there, and a stand-in may pay as soon as another machine or
-sign-in proves that account unable. Write each name exactly as the runners do:
-`cedar` is not `Cedar`. A Hub that has heard of accounts from its machines logs
-`hub.payer-account-unknown` at the start for each listed account that no machine
-reports. `entry` is its place in the setting, counted from 1.
+A refusal uses up no try. A merge follow-up that starts no agent twelve times
+in a row goes to a person. For a waiting stand-in that takes about an hour.
+Once the setting is right, ask again with `jig hub work retry`. Work and the
+machine's card name the refused account or runner and the reason. Work also
+says why a stand-in runs. The dispatcher waits an hour to retry an account the
+administrator has held back, or five minutes for a stand-in. Restart it to
+apply a newly allowed account immediately.
+
+Give each sign-in one name and each account its own `quotaSource` so the Hub
+sees every placement. Each machine reports a sign-in once, under its first
+name. Match the runner's name exactly, including case. At startup a Hub that has
+heard of accounts logs `hub.payer-account-unknown` for each unreported account.
+`entry` is its place in the setting, counted from 1.
 
 When you take a payer out, runs under way finish on its account and nothing new
 starts there. The Hub checks the account name in the host's file, not the sign-in
 behind it, and only for work that it starts itself.
 
-The rule holds for hosts of earlier releases too. An earlier Hub refuses a
-configuration that has `payer`, and lets every account pay. Before you return to
-one, take `payer` out of the Hub configuration and the runners that may not pay
-out of each host's file.
+The rule supports older dispatchers. Before returning to an older Hub that
+lets every account pay, remove `payer` from its configuration and remove
+runners that may not pay from each machine's file.
 
 ### PostgreSQL for pickup tests
 
