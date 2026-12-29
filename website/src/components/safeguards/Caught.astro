@@ -1,0 +1,283 @@
+---
+// Where a mistake is caught: a row for each mistake an agent can make, with
+// what meets it on the way of the change. The line ends where a program holds
+// the change back, or goes on to a person. A press on a row explains it. The
+// words and what proves them are in lib/safeguards.ts.
+import { type Kind, KINDS, type Mistake, MISTAKES, PLACES } from "../../lib/safeguards.ts";
+import KindMark from "./KindMark.astro";
+
+/** The middle of a place on the way, in per cent. */
+const middle = (place: number) => ((place + 0.5) / PLACES.length) * 100;
+const last = (m: Mistake, person: boolean) =>
+  m.meets.findLastIndex((kind) => kind && (kind === "person") === person);
+const rows = MISTAKES.map((m) => {
+  const held = last(m, false);
+  const person = last(m, true);
+  const [before, after] = m.link ? m.text.split(m.link.words) : [m.text];
+  return {
+    ...m,
+    before,
+    after,
+    from: middle(held),
+    on: person < 0 ? 0 : middle(person) - middle(held),
+    who: [...new Set(m.meets.filter((k): k is Kind => k !== undefined && k !== "rule"))],
+  };
+});
+const said = (who: readonly Kind[]) =>
+  who.map((k, i) => (i ? KINDS[k].word.replace(/^A/, "a") : KINDS[k].word)).join(", ");
+---
+
+<div class="board beside caught" data-picks data-play role="group" aria-label="Mistakes an agent can make, and what catches each">
+  <div class="field">
+    <div class="places" aria-hidden="true">
+      <span>The agent…</span>
+      {PLACES.map((p) => <span>{p}</span>)}
+    </div>
+    {
+      rows.map((m, i) => (
+        <div class="row" style={`--delay:${0.15 + i * 0.16}s`}>
+          <button type="button" data-pick={m.id} disabled>
+            {m.name}
+          </button>
+          <div class="way" aria-hidden="true">
+            <i class="held" style={`width:${m.from}%`} />
+            {m.on > 0 && <i class="on" style={`left:${m.from}%;width:${m.on}%`} />}
+            {m.meets.map((kind, at) => kind && <KindMark kind={kind} class="mark" style={`left:${middle(at)}%`} />)}
+          </div>
+        </div>
+      ))
+    }
+  </div>
+  <div class="legend" aria-hidden="true">
+    {(Object.keys(KINDS) as Kind[]).map((k) => <span><KindMark kind={k} size={22} />{KINDS[k].word}</span>)}
+  </div>
+  <div class="stack">
+    {
+      rows.map((m) => (
+        <div class="entry" data-for={m.id} id={m.id}>
+          <p class="who">{m.who.map((k) => <KindMark kind={k} size={24} />)}<span>{said(m.who)}</span></p>
+          <h2 class="display"><span class="mistake">{m.name}: </span>{m.title}</h2>
+          <p class="text">{m.before}{m.link && <a href={m.link.href}>{m.link.words}</a>}{m.after}</p>
+        </div>
+      ))
+    }
+  </div>
+</div>
+
+<style>
+  .field {
+    padding: 16px 14px 14px;
+  }
+  .places,
+  .row {
+    display: grid;
+    grid-template-columns: minmax(200px, 34%) minmax(0, 1fr);
+  }
+  .places {
+    grid-template-columns: minmax(200px, 34%) repeat(4, minmax(0, 1fr));
+    align-items: end;
+    min-height: 40px;
+    margin-bottom: 6px;
+    color: var(--muted);
+    font-size: 13.5px;
+    line-height: 1.3;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .places span:first-child {
+    padding-left: 14px;
+    text-align: left;
+  }
+  .row {
+    position: relative;
+    align-items: center;
+    height: 50px;
+    border: 1px solid transparent;
+    border-radius: 12px;
+  }
+  .row:has(button:enabled:hover),
+  .row:has([aria-pressed="true"]) {
+    border-color: color-mix(in srgb, var(--accent) 34%, transparent);
+    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+  }
+  .row:has([aria-pressed="true"])::before {
+    content: "";
+    position: absolute;
+    left: -2px;
+    top: 27%;
+    width: 4px;
+    height: 46%;
+    border-radius: 8px;
+    background: var(--accent);
+  }
+  button {
+    padding: 0 8px 0 14px;
+    border: 0;
+    background: none;
+    color: var(--ink);
+    font: 670 clamp(15px, 1.16vw, 16.5px) / 1.25 var(--sans);
+    letter-spacing: -0.02em;
+    text-align: left;
+  }
+  button:enabled {
+    cursor: pointer;
+  }
+  /* The whole row can be pressed. */
+  button::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: 12px;
+  }
+  button:focus-visible {
+    outline: none;
+  }
+  button:focus-visible::after {
+    outline: 2px solid var(--focus);
+  }
+  .way {
+    position: relative;
+    height: 100%;
+  }
+  /* The rest of the way, which the mistake does not go. */
+  .way::before {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    border-top: 1.5px dotted var(--line-strong);
+    opacity: 0.6;
+  }
+  .way i {
+    position: absolute;
+    top: 50%;
+    left: 0;
+    height: 2.5px;
+    margin-top: -1.25px;
+    border-radius: 2px;
+    background: var(--accent);
+    transform-origin: left;
+    animation: grow 0.7s var(--delay) ease-out both;
+  }
+  .way .on {
+    background: var(--amber);
+    animation-delay: calc(var(--delay) + 0.6s);
+    animation-duration: 0.4s;
+  }
+  @keyframes grow {
+    from {
+      transform: scaleX(0);
+    }
+  }
+  .way :global(.mark) {
+    position: absolute;
+    top: 50%;
+    margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+    box-shadow: 0 0 0 4px var(--bg);
+  }
+  .board .legend {
+    gap: 4px 22px;
+  }
+  .legend > span::before {
+    content: none;
+  }
+  .entry {
+    padding: clamp(22px, 2.2vw, 32px) clamp(18px, 2.2vw, 30px);
+    scroll-margin-top: 420px;
+  }
+  .entry + .entry {
+    border-top: 1px solid var(--line);
+  }
+  :global(.live) .entry + .entry {
+    border-top: 0;
+  }
+  .who {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    color: var(--muted);
+    font-size: 14px;
+    line-height: 1.35;
+  }
+  .who span:last-child {
+    margin-left: 4px;
+  }
+  h2.display {
+    margin: 14px 0 12px;
+    font-size: clamp(23px, 2vw, 28px);
+    line-height: 1.18;
+    letter-spacing: -0.04em;
+  }
+  /* The row says it already, where a press shows one text. */
+  :global(.live) .mistake {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .text {
+    max-width: 58ch;
+    margin: 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  @media (width <= 760px) {
+    .board {
+      display: flex;
+      flex-direction: column;
+    }
+    .places {
+      display: none;
+    }
+    .field {
+      padding: 5px 6px;
+    }
+    .row {
+      grid-template-columns: minmax(0, 1fr) auto;
+      height: 37px;
+    }
+    button {
+      padding-left: 10px;
+      font-size: 15px;
+    }
+    /* A phone shows who catches it, without the way. */
+    .way {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      padding-right: 8px;
+    }
+    .way i,
+    .way::before {
+      display: none;
+    }
+    .way :global(.mark) {
+      --size: 24px !important;
+      position: static;
+      margin: 0;
+      box-shadow: none;
+    }
+    .legend {
+      display: none !important;
+    }
+    .entry {
+      padding: 11px 18px 10px;
+    }
+    .who {
+      font-size: 13px;
+    }
+    h2.display {
+      margin: 6px 0 5px;
+      font-size: 19px;
+    }
+    .text {
+      font-size: 15px;
+      line-height: 1.45;
+    }
+    .stack {
+      border-top: 1px solid var(--line);
+    }
+  }
+</style>

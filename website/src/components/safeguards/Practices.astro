@@ -1,0 +1,70 @@
+---
+// Jig's practice modules by what they protect, each with one thing it asks of
+// a repository and a link to its page (PRACTICES in lib/safeguards.ts).
+import { moduleMeta } from "../../lib/data/index.ts";
+import { PRACTICES } from "../../lib/safeguards.ts";
+---
+
+<div class="practices">
+  {
+    PRACTICES.map((column) => (
+      <div>
+        {column.map(({ title, modules }) => (
+          <section>
+            <h3>{title}</h3>
+            <ul>
+              {modules.map(({ id, asks }) => (
+                <li>
+                  {asks}
+                  <a href={`/modules/${id}/`}>{moduleMeta(id).title}</a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+    ))
+  }
+</div>
+
+<style>
+  .practices {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 clamp(26px, 3.4vw, 52px);
+    margin-top: clamp(26px, 2.8vw, 38px);
+  }
+  section {
+    padding-bottom: 28px;
+  }
+  h3 {
+    margin: 0 0 12px;
+    font-size: clamp(18px, 1.4vw, 20px);
+    line-height: 1.25;
+    letter-spacing: -0.03em;
+  }
+  ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+    font-size: 15.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  a {
+    display: block;
+    width: fit-content;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 14px;
+  }
+  @media (width <= 860px) {
+    .practices {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>
