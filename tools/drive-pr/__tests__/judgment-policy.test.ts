@@ -611,13 +611,15 @@ describe("a repository root below the top of the checkout", () => {
   });
 
   test("belongs to the innermost checkout of the drive's repository", () => {
-    const nested = join(repo.dir, "trees", "nested");
-    repo.git("worktree", "add", "-q", "--detach", nested, base);
-    for (const startedIn of [nested, repo.dir])
-      expect(reviewerFor(repo, join(nested, "app"), startedIn)).toBe(
-        "base:app/.config/jig.yaml",
-      );
-    repo.git("worktree", "remove", "--force", nested);
+    for (const name of ["nested", 'odd "name"\n\\']) {
+      const nested = join(repo.dir, "trees", name);
+      repo.git("worktree", "add", "-q", "--detach", nested, base);
+      for (const startedIn of [nested, repo.dir])
+        expect(reviewerFor(repo, join(nested, "app"), startedIn)).toBe(
+          "base:app/.config/jig.yaml",
+        );
+      repo.git("worktree", "remove", "--force", nested);
+    }
   });
 
   test("is the same wherever the shell of a pass stands", () => {
@@ -697,12 +699,17 @@ describe("a repository root below the top of the checkout", () => {
       rmSync(app, { recursive: true, force: true });
       symlinkSync(clone, app);
       repo.git("-C", checkout, "add", "-A");
-      expect(
+      const why = () =>
         refusal(repo, {
           ...passEnv({ base: inClone("rev-parse", "HEAD") }),
           JIG_CONSUMER_ROOT: app,
-        }),
-      ).toContain("cannot read the base branch's configuration");
+        });
+      const refused = "cannot read the base branch's configuration";
+      expect(why()).toContain(refused);
+      if (checkout === repo.dir) continue;
+      const index = repo.git("-C", moved, "rev-parse", "--git-path", "index");
+      writeFileSync(resolve(moved, index), "unreadable");
+      expect(why()).toContain(refused);
     }
   });
 

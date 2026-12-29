@@ -75,10 +75,14 @@ function checkoutOf(folder: string): string {
 /** The checkouts of the repository the drive works in, as git's own store lists them. */
 function ownCheckouts(): Set<string> {
   const here = drivePlace();
-  const listed = gitOutput(here, "worktree", "list", "--porcelain");
-  // A bare store stands in the list as well, but holds no checkout.
-  const named = [...listed.matchAll(/^worktree (.+?)\r?\n(?!bare\r?$)/gm)];
-  const folders = [checkoutOf(here), ...named.map(([, path = ""]) => path)];
+  const listed = gitOutput(here, "worktree", "list", "--porcelain", "-z");
+  const named = listed
+    .split("\0\0")
+    .map((entry) => entry.split("\0"))
+    // A bare store stands in the list as well, but holds no checkout.
+    .filter((lines) => !lines.includes("bare"))
+    .flatMap(([first = ""]) => first.split(/^worktree /).slice(1));
+  const folders = [checkoutOf(here), ...named];
   return new Set(folders.flatMap((folder) => realFolder(folder) ?? []));
 }
 
@@ -130,7 +134,8 @@ function repositoryFolder(root: string, commit: string): string {
     const [name = ""] = ahead;
     if (own !== null) {
       if (!hostLink(own, join(at, name))) return own;
-    } else if (listedAt(at, name) && inJudgedRepository(at, commit)) return at;
+    } else if (listedAt(at, name) !== "" && inJudgedRepository(at, commit))
+      return at;
   }
   return own ?? root;
 }
