@@ -82,7 +82,12 @@ export interface Point {
   text: string;
   /** `at` is the release the document is read at; main when it is absent. */
   link: { label: string; href: string; at?: string };
+  /** What the Safeguards page says about the same subject. */
+  safeguard?: { label: string; href: string };
 }
+
+/** The page on what catches an agent's mistake. */
+const SAFEGUARDS = "/factory/safeguards/";
 
 const HUB_GUIDE = "packages/hub/README.md";
 const PACKAGES = "packages/README.md";
@@ -148,6 +153,10 @@ export const INSTALLING: readonly Point[] = [
       href: `${PLUGIN_GUIDE}#requirements`,
       at: RELEASED,
     },
+    safeguard: {
+      label: "What happens when it tries to merge",
+      href: `${SAFEGUARDS}#merges`,
+    },
   },
 ];
 
@@ -181,6 +190,10 @@ export const POINTS: readonly Point[] = [
       label: "What an isolated agent has",
       href: `${PACKAGES}#the-agents-isolation`,
     },
+    safeguard: {
+      label: "What a hub adds against mistakes",
+      href: `${SAFEGUARDS}#hub`,
+    },
   },
   {
     id: "alone",
@@ -191,6 +204,10 @@ export const POINTS: readonly Point[] = [
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
       at: RELEASED,
+    },
+    safeguard: {
+      label: "What the agent leaves to a person",
+      href: `${SAFEGUARDS}#kinds`,
     },
   },
   {
@@ -252,14 +269,18 @@ export const POINTS: readonly Point[] = [
   },
 ];
 
+/** What a file on main holds: each statement with its words. */
+export const onMain = (
+  file: string,
+  held: Record<string, string>,
+): Evidence[] =>
+  Object.entries(held).map(([says, holds]) => ({ says, file, holds }));
+
 /** What a file of the released plugin holds: each statement with its words. */
-const released = (file: string, held: Record<string, string>): Evidence[] =>
-  Object.entries(held).map(([says, holds]) => ({
-    says,
-    file,
-    holds,
-    at: RELEASED,
-  }));
+export const released = (
+  file: string,
+  held: Record<string, string>,
+): Evidence[] => onMain(file, held).map((e) => ({ ...e, at: RELEASED }));
 
 export const SECURITY_EVIDENCE = {
   follow: [

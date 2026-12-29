@@ -591,6 +591,25 @@ test("adoption and Work agree when a machine stops polling, returns, or drops ta
   expect(await workPlace()).toBeUndefined();
 });
 
+test("a conflict with an older base commit is adopted only where a machine looks first whether it is real", async () => {
+  await using on = await openAdoption();
+  await on.feed.poll(null, { takenOverPulls: true });
+  await on.sees({
+    more: {
+      ...BOT,
+      mergeable: "CONFLICTING",
+      mergeStateStatus: "DIRTY",
+      baseRefOid: "e".repeat(40),
+      baseRef: { target: { oid: BASE, file: null } },
+      potentialMergeCommit: null,
+    },
+  });
+  expect(on.isTaken()).toBe(false);
+  await on.feed.poll(null, { takenOverPulls: true, conflictPrecheck: true });
+  await on.look();
+  expect(on.isTaken()).toBe(true);
+});
+
 test("a changed grant retires the last feed contact and refreshes Work", async () => {
   await using on = await openAdoption(AUTHORS, true);
   const store = on.store();

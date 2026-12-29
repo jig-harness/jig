@@ -4,7 +4,6 @@
 import {
   closeSync,
   existsSync,
-  fsyncSync,
   openSync,
   readFileSync,
   rmSync,
@@ -17,8 +16,13 @@ import {
   tokenDigestOf,
   tokenText,
 } from "@jig/protocol/token-file";
-import { JIRA_CALLBACK_PATH } from "../server/routes.ts";
-import { reasonOf, RenewalProblem, replace } from "./credential-files.ts";
+import { JIRA_CALLBACK_PATH } from "../server/jira-callback-path.ts";
+import {
+  reasonOf,
+  RenewalProblem,
+  replace,
+  syncDirectory,
+} from "./credential-files.ts";
 import { contractId, exact, fail, list, path } from "./fields.ts";
 import { signInFolder } from "./jira-folder.ts";
 import { readSecretFile } from "./secret-file.ts";
@@ -76,6 +80,9 @@ export interface SignIn {
   readonly site: string;
   readonly accountId: string;
   readonly accountName: string;
+  /** The accounts that this sign-in had before, the last one at the end. What
+   * they did in Jira stays the Hub's own. */
+  readonly earlierAccounts?: readonly string[] | undefined;
   readonly consentedAt: string;
   /** The served projects that this consent was checked against. */
   readonly projects: readonly string[];
@@ -160,12 +167,7 @@ export const tokenFile = (config: Named): string =>
 export function takeTokenAway(config: JiraSignInConfig): void {
   const file = tokenFile(config);
   for (const name of [file, `${file}.next`]) rmSync(name, { force: true });
-  const folder = openSync(folderOf(config), "r");
-  try {
-    fsyncSync(folder);
-  } finally {
-    closeSync(folder);
-  }
+  syncDirectory(folderOf(config));
 }
 
 const isSameList = (one: readonly string[], other: readonly string[]) =>
@@ -177,16 +179,24 @@ export const servesSameProjects = (
   held: SignIn,
 ): boolean => isSameList(projects, held.projects);
 
-export function readClientSecret(config: JiraSignInConfig): string {
+export const CLIENT_SECRET = "client-secret";
+/** The secret of the app that another account consents to. It takes the other
+ * one's place once that consent is kept. */
+export const NEW_CLIENT_SECRET = "new-client-secret";
+
+export function readClientSecret(
+  config: JiraSignInConfig,
+  name = CLIENT_SECRET,
+): string {
   let secret = "";
   try {
-    secret = readSecretFile(join(folderOf(config), "client-secret")).trim();
+    secret = readSecretFile(join(folderOf(config), name)).trim();
   } catch {
     // The words below say it without quoting the file.
   }
   if (SECRET.test(secret)) return secret;
   throw new RenewalProblem(
-    "The app's secret is missing, or its file client-secret is not private",
+    `The app's secret is missing, or its file ${name} is not private`,
   );
 }
 
@@ -213,6 +223,9 @@ function isInstant(value: unknown): boolean {
   return instant !== undefined;
 }
 
+const isTexts = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((one) => typeof one === "string");
+
 const isCount = (value: unknown) =>
   value === undefined || (Number.isSafeInteger(value) && Number(value) >= 0);
 
@@ -230,13 +243,13 @@ function isAttempt(attempt: Attempt | undefined): boolean {
 function isSignIn(value: unknown): value is SignIn {
   if (typeof value !== "object" || value === null) return false;
   const held = value as Partial<SignIn>;
-  const { attempt, early, endedAt, projects } = held;
+  const { attempt, early, earlierAccounts = [], endedAt, projects } = held;
   return (
     held.version === 1 &&
     TEXTS.every((name) => typeof held[name] === "string") &&
     REFRESH_TOKEN.test(held.refreshToken ?? "") &&
-    Array.isArray(projects) &&
-    projects.every((key) => typeof key === "string") &&
+    isTexts(projects) &&
+    isTexts(earlierAccounts) &&
     Number.isSafeInteger(held.lifeSeconds) &&
     isCount(early) &&
     isAttempt(attempt) &&
@@ -248,8 +261,12 @@ function isSignIn(value: unknown): value is SignIn {
   );
 }
 
-/** Undefined when no account has consented on this machine yet. */
-export function readSignIn(config: JiraSignInConfig): SignIn | undefined {
+/** Undefined when no account has consented on this machine yet. Another account
+ * may come with an app of its own, so its change takes the sign-in of `anyClient`. */
+export function readSignIn(
+  config: JiraSignInConfig,
+  { anyClient = false } = {},
+): SignIn | undefined {
   const file = signInFile(config);
   if (!existsSync(file)) return undefined;
   // A disk that does not read is no damaged file, which the operator removes.
@@ -267,7 +284,7 @@ export function readSignIn(config: JiraSignInConfig): SignIn | undefined {
   if (
     held.app !== config.app ||
     held.cloudId !== config.cloudId ||
-    held.clientId !== config.clientId
+    (!anyClient && held.clientId !== config.clientId)
   )
     throw new RenewalProblem("The sign-in file belongs to another site or app");
   return held;
@@ -304,7 +321,10 @@ export interface Tokens {
  * sign-in file, which makes the next renewal due at once. */
 export function keep(
   config: JiraSignInConfig,
-  who: Pick<SignIn, "site" | "accountId" | "accountName" | "consentedAt">,
+  who: Pick<
+    SignIn,
+    "site" | "accountId" | "accountName" | "consentedAt" | "earlierAccounts"
+  >,
   tokens: Tokens,
   early = 0,
 ): SignIn {
@@ -316,6 +336,9 @@ export function keep(
     site: who.site,
     accountId: who.accountId,
     accountName: who.accountName,
+    ...(who.earlierAccounts?.length
+      ? { earlierAccounts: who.earlierAccounts }
+      : {}),
     consentedAt: who.consentedAt,
     projects: config.projects,
     refreshToken: tokens.refreshToken,
@@ -346,13 +369,20 @@ export const needsPerson = (state: unknown): boolean =>
 
 const statusFile = (config: Named) => join(folderOf(config), "status.json");
 
-/** What the last run wrote down. A sign-in without one is still being set up. */
-export function recordedState(config: Named): unknown {
+/** What the last run wrote down, without a secret, or undefined. */
+export function recordedStatus(
+  config: Named,
+): Readonly<Record<string, unknown>> | undefined {
   const file = statusFile(config);
   return existsSync(file)
-    ? (Object(JSON.parse(readFileSync(file, "utf8"))) as Partial<Standing>)
-        .state
-    : "waiting";
+    ? Object(JSON.parse(readFileSync(file, "utf8")))
+    : undefined;
+}
+
+/** A sign-in without a status is still being set up. */
+export function recordedState(config: Named): unknown {
+  const status = recordedStatus(config);
+  return status === undefined ? "waiting" : status.state;
 }
 
 /** An earlier status must not go on saying that all is well. A full disk still

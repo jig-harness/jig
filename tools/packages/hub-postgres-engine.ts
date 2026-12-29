@@ -171,6 +171,13 @@ function copyInto(own: PostgresSession, databasePath: string) {
   copy.close();
 }
 
+/** Where the store that stands in for this file is. A Hub that starts again on
+ * the file finds what it kept. */
+export function storeUrl(databasePath: string): string {
+  if (!urls.has(databasePath)) createDatabase(databasePath).close();
+  return urls.get(databasePath) ?? "no database";
+}
+
 /** The part of a SQLite connection that the storage tests use. */
 export function postgresDatabase(databasePath: string): Database {
   return databaseOf(databasePath, createDatabase(databasePath));

@@ -512,8 +512,12 @@ const redBase = {
 };
 
 /** Run one round, and hand in these results. */
-async function runRound(on: On, results: readonly object[]) {
-  await on.read({}, redHead);
+async function runRound(
+  on: On,
+  results: readonly object[],
+  more: Record<string, unknown> = redHead,
+) {
+  await on.read({}, more);
   expect(await on.offer()).toMatchObject({ ok: true });
   const lease = await on.claim();
   assert(typeof lease === "object", String(lease));
@@ -553,6 +557,16 @@ const WAITS: Readonly<
     asks: "Comparison refused on “Add a sample”: a machine reported a move",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
+  },
+  "conflict-gone": {
+    more: { ...checked("SUCCESS"), mergeable: "CONFLICTING" },
+    names: "found none",
+    asks: "Conflict not reproduced on “Add a sample”: a machine found none",
+    prepare: (on) =>
+      runRound(on, [{ outcome: "failed", roundConflictGone: true }], {
+        ...checked("SUCCESS"),
+        mergeable: "CONFLICTING",
+      }),
   },
 };
 

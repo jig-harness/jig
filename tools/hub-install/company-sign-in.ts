@@ -40,7 +40,7 @@ export interface CompanySignIn {
   readonly secret: string;
 }
 
-function readSecret(path: string): string {
+export function readSecret(path: string): string {
   let fd: number;
   try {
     fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);

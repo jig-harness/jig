@@ -10,33 +10,65 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import {
+  DEFAULT_SECONDS,
   dealt,
+  discoverPartFiles,
+  estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
+  hasMeasuredSeconds,
+  PART_FILE_RE,
   runFiles,
+  SECONDS,
   secondsOf,
+  SLOW_RUNNER_FACTOR,
+  SLOW_RUNNER_TARGET_SECONDS,
   slowWarnings,
+  SQLITE_ONLY_STORAGE_FILES,
+  storagePartEstimatedSeconds,
+  storagePartFiles,
   storageParts,
   summaryOf,
   timingSummary,
+  validateStorageParts,
 } from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
-const storageTests = readdirSync(design)
-  .filter((name) => /^hub-storage.*\.test\.ts$/.test(name))
-  .map((name) => `tools/design/${name}`)
-  .sort();
+const storageTests = [
+  ...readdirSync(design)
+    .filter((name) => /^hub-storage.*\.test\.ts$/.test(name))
+    .map((name) => `tools/design/${name}`),
+  "tools/packages/hub-working-set.test.ts",
+].sort();
 
 test("the parts together are every storage test, each of them once", () => {
   expect(storageTests.length).toBeGreaterThan(30);
   expect(storageParts.flat().sort()).toEqual(storageTests);
 });
 
-test("each part has a test file of its own", () => {
-  const files = readdirSync(import.meta.dir).filter((name) =>
-    /^hub-postgres-storage-\d+\.test\.ts$/.test(name),
+test("each part has a test file of its own, discovered with numeric ordering", () => {
+  const files = discoverPartFiles(
+    readdirSync(import.meta.dir).map((name) => `tools/packages/${name}`),
   );
-  expect(files.sort()).toEqual(
-    storageParts.map((_, n) => `hub-postgres-storage-${n + 1}.test.ts`),
+  expect(files).toEqual(
+    storageParts.map(
+      (_, n) => `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
+    ),
   );
+
+  // Multi-digit wrappers must be discovered and sorted numerically, not
+  // dropped by a single-digit glob or ordered lexicographically.
+  const multi = discoverPartFiles([
+    "tools/packages/hub-postgres-storage-10.test.ts",
+    "tools/packages/hub-postgres-storage-2.test.ts",
+    "tools/packages/hub-postgres-storage-1.test.ts",
+    "tools/packages/hub-postgres-storage-parts.test.ts",
+  ]);
+  expect(multi).toEqual([
+    "tools/packages/hub-postgres-storage-1.test.ts",
+    "tools/packages/hub-postgres-storage-2.test.ts",
+    "tools/packages/hub-postgres-storage-10.test.ts",
+  ]);
+  expect(PART_FILE_RE.test(multi[2] ?? "")).toBe(true);
 });
 
 test("a storage test that nobody measured goes to a part by itself", () => {
@@ -101,7 +133,7 @@ test.skip("left out", () => {});
   }
 }, 60_000);
 
-test("a file that ends well without a closing summary or with no tests fails, while an all-skipped file passes", async () => {
+test("a file that ends well without a closing summary, with no tests, or with every test skipped unexpectedly fails", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
   try {
     const made = (name: string, body: string) => {
@@ -122,28 +154,45 @@ test("a file that ends well without a closing summary or with no tests fails, wh
       `import { test } from "bun:test";\ntest("made up", () => { console.log(" 1 pass"); process.exit(0); });\n`,
     );
     const empty = made("empty", "// no tests\n");
-    const allSkipped = made(
-      "all-skipped",
+    const unexpectedSkip = made(
+      "unexpected-skip",
       `import { test } from "bun:test";\ntest.skipIf(true)("left out", () => {});\n`,
     );
-    const { times, problems } = await runFiles(
-      [hookExit, afterAllExit, spoofExit, empty, allSkipped],
-      new AbortController().signal,
-      5,
+    const exemptSkip = made(
+      "exempt-skip",
+      `import { test } from "bun:test";\ntest.skipIf(true)("sqlite only", () => {});\n`,
     );
-    expect(problems).toMatch(/^4 files failed:/);
+    const { times, problems } = await runFiles(
+      [hookExit, afterAllExit, spoofExit, empty, unexpectedSkip, exemptSkip],
+      new AbortController().signal,
+      6,
+      { allowAllSkipped: (file) => file === exemptSkip },
+    );
+    expect(problems).toMatch(/^5 files failed:/);
     for (const silent of [hookExit, afterAllExit, spoofExit]) {
       expect(problems).toContain(`${silent} did not say how many tests it ran`);
       expect(times).toContain(`${silent} (failed)`);
     }
     expect(problems).toContain(`${empty} ran no tests`);
     expect(times).toContain(`${empty} (failed)`);
-    expect(problems).not.toContain(allSkipped);
-    expect(times).toContain(`${allSkipped} (1 skip)`);
+    expect(problems).toContain(`${unexpectedSkip} skipped every test`);
+    expect(times).toContain(`${unexpectedSkip} (1 skip, failed)`);
+    expect(problems).not.toContain(exemptSkip);
+    expect(times).toContain(`${exemptSkip} (1 skip)`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test("every explicitly SQLite-only storage file exists in the tracked storage tests", () => {
+  expect([...SQLITE_ONLY_STORAGE_FILES].sort()).toEqual([
+    "tools/design/hub-storage-consume-reads.test.ts",
+    "tools/design/hub-storage-report-trim-reads.test.ts",
+  ]);
+  for (const file of SQLITE_ONLY_STORAGE_FILES) {
+    expect(storageTests).toContain(file);
+  }
+});
 
 test("a file that cannot be started fails by itself, and the files beside it end first", async () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-storage-parts-"));
@@ -187,8 +236,32 @@ test("summaryOf reads ANSI-coloured summaries, ignores earlier count-like lines,
     `${esc}[0m${esc}[2m 0 fail${esc}[0m`,
     "Ran 1 test across 1 file. [3.00ms]",
   ].join("\r\n");
-  expect(summaryOf("skipped.test.ts", colouredSkip)).toEqual({
+  expect(
+    summaryOf("tools/design/hub-storage-consume-reads.test.ts", colouredSkip),
+  ).toEqual({
     tests: "1 skip",
+    problem: "",
+  });
+  expect(
+    summaryOf(
+      "tools/design/hub-storage-jira-keys-matrix.test.ts",
+      colouredSkip,
+    ),
+  ).toEqual({
+    tests: "1 skip",
+    problem: `tools/design/hub-storage-jira-keys-matrix.test.ts skipped every test\n${colouredSkip}`,
+  });
+
+  const mixedTodoPass = [
+    " 2 pass",
+    " 1 skip",
+    " 1 todo",
+    " 0 fail",
+    " 2 expect() calls",
+    "Ran 4 tests across 1 file. [3.00ms]",
+  ].join("\n");
+  expect(summaryOf("mixed.test.ts", mixedTodoPass)).toEqual({
+    tests: "2 pass, 1 skip",
     problem: "",
   });
 
@@ -218,7 +291,7 @@ test("summaryOf reads ANSI-coloured summaries, ignores earlier count-like lines,
   });
 });
 
-test("summaryOf rejects failures, errors, todo-only and incomplete closing summaries", () => {
+test("summaryOf rejects failures, errors, todo-only, mismatched Ran counts, duplicate labels, unexpected labels, and incomplete closing summaries", () => {
   const withFail = " 1 pass\n 1 fail\nRan 2 tests across 1 file. [3.00ms]\n";
   expect(summaryOf("failed.test.ts", withFail)).toEqual({
     tests: "1 pass, 1 fail",
@@ -237,6 +310,40 @@ test("summaryOf rejects failures, errors, todo-only and incomplete closing summa
   expect(summaryOf("errored2.test.ts", withErrors)).toEqual({
     tests: "1 pass",
     problem: `errored2.test.ts reported failures despite exiting 0\n${withErrors}`,
+  });
+
+  const mismatch = " 1 pass\n 0 fail\nRan 2 tests across 1 file. [3.00ms]\n";
+  expect(summaryOf("mismatch.test.ts", mismatch)).toEqual({
+    tests: "1 pass",
+    problem: `mismatch.test.ts closing summary counts (1) did not match Ran 2\n${mismatch}`,
+  });
+
+  const duplicatePass =
+    " 9 pass\n 1 pass\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-pass.test.ts", duplicatePass)).toEqual({
+    tests: "1 pass",
+    problem: `duplicate-pass.test.ts reported duplicate closing summary count "pass"\n${duplicatePass}`,
+  });
+
+  const duplicatePassRev =
+    " 1 pass\n 9 pass\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-pass-rev.test.ts", duplicatePassRev)).toEqual({
+    tests: "9 pass",
+    problem: `duplicate-pass-rev.test.ts reported duplicate closing summary count "pass"\n${duplicatePassRev}`,
+  });
+
+  const duplicateFail =
+    " 1 fail\n 0 fail\n 1 pass\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-fail.test.ts", duplicateFail)).toEqual({
+    tests: "1 pass",
+    problem: `duplicate-fail.test.ts reported duplicate closing summary count "fail"\n${duplicateFail}`,
+  });
+
+  const filtered =
+    " 1 pass\n 3 filtered out\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("filtered.test.ts", filtered)).toEqual({
+    tests: "1 pass",
+    problem: `filtered.test.ts reported unexpected closing summary count "filtered out"\n${filtered}`,
   });
 
   const todoOnly =
@@ -268,30 +375,31 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   const firstStart = "tools/design/hub-storage-first-start.test.ts";
   const portions = "tools/design/hub-storage-measurement-portions.test.ts";
 
-  expect(secondsOf(unknown)).toBe(6);
+  expect(secondsOf(unknown)).toBe(DEFAULT_SECONDS);
+  expect(secondsOf(unknown)).toBe(30);
   expect(secondsOf(ownerDuty)).toBe(15);
   expect(secondsOf(firstStart)).toBe(1);
-  expect(secondsOf(portions)).toBe(104);
+  expect(secondsOf(portions)).toBe(52);
 
   // Exact boundaries and fast files below the 30 s floor stay quiet.
   expect(
     slowWarnings([
-      { file: unknown, seconds: 30.0 },
+      { file: unknown, seconds: 90.0 },
       { file: ownerDuty, seconds: 45.0 },
       { file: firstStart, seconds: 29.9 },
-      { file: portions, seconds: 104.2 },
+      { file: portions, seconds: 92.2 },
     ]),
   ).toEqual([]);
 
   // Crossing both > 3x and > 30 s emits warnings, slowest first.
   expect(
     slowWarnings([
-      { file: unknown, seconds: 30.1 },
+      { file: unknown, seconds: 90.1 },
       { file: ownerDuty, seconds: 45.1 },
     ]),
   ).toEqual([
-    `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
-    `warning: ${unknown} took 30.1 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+    `warning: ${unknown} took 90.1 s (expected 30 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
+    `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
   ]);
 
   // A stale/wrong entry for an otherwise passing file surfaces immediately.
@@ -302,7 +410,7 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
       wrongEntry,
     ),
   ).toEqual([
-    "warning: tools/design/hub-storage-jira-keys.test.ts took 50.9 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)",
+    "warning: tools/design/hub-storage-jira-keys.test.ts took 50.9 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)",
   ]);
 });
 
@@ -329,28 +437,155 @@ test("passes slowly", async () => {
     expect(times).toContain(`${slow} (1 pass)`);
     expect(warnings).toHaveLength(1);
     expect(warnings[0]).toMatch(
-      /^warning: .*wrong-entry\.test\.ts took \d+\.\d s \(expected 0\.05 s; update SECONDS in tools\/packages\/hub-postgres-storage-parts\.ts\)$/,
+      /^warning: .*wrong-entry\.test\.ts took \d+\.\d s \(expected 0\.05 s; update SECONDS in tools\/packages\/hub-postgres-storage-plan\.ts\)$/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
 
-test("dealt balances all five parts evenly while keeping every file once", () => {
+test("storage parts cover every tracked file cleanly, allow unmeasured files at 30 s, and stay within the slow-runner target", () => {
+  const { problems, unmeasured } = validateStorageParts(
+    storageTests,
+    storageParts,
+  );
+  if (unmeasured.length > 0) {
+    console.log(formatUnmeasuredNotice(unmeasured));
+  }
+  expect(problems).toEqual([]);
+  expect(
+    hasMeasuredSeconds("tools/design/hub-storage-closing-unread.test.ts"),
+  ).toBe(true);
+
+  expect(storageParts).toHaveLength(storagePartFiles.length);
+  for (const [index, part] of storageParts.entries()) {
+    const slowWall = estimatedPartWallSeconds(part, {
+      factor: SLOW_RUNNER_FACTOR,
+    });
+    expect(
+      slowWall,
+      `part ${index + 1} slow-runner estimate ${slowWall.toFixed(1)} s`,
+    ).toBeLessThanOrEqual(SLOW_RUNNER_TARGET_SECONDS);
+    expect(
+      storagePartEstimatedSeconds[
+        `tools/packages/hub-postgres-storage-${index + 1}.test.ts`
+      ],
+    ).toBe(Math.ceil(estimatedPartWallSeconds(part)));
+  }
+
+  // Raising one file to 100 s (139.0 s at 1.39x) exceeds the 130 s slow-runner
+  // target even though the raw part sums remain balanced.
+  const inflatedExpected = (file: string) =>
+    file === "tools/design/hub-storage-measurement-charges.test.ts"
+      ? 100
+      : secondsOf(file);
+  const inflatedParts = dealt(storageTests, storageParts.length, {
+    expected: inflatedExpected,
+  });
+  const worstInflated = Math.max(
+    ...inflatedParts.map((part) =>
+      estimatedPartWallSeconds(part, {
+        expected: inflatedExpected,
+        factor: SLOW_RUNNER_FACTOR,
+      }),
+    ),
+  );
+  expect(worstInflated).toBeGreaterThan(SLOW_RUNNER_TARGET_SECONDS);
+
+  // Per-part weighting remains supported when a runner leg is measurably slower.
   const synthetic = Array.from(
     { length: 20 },
     (_, i) => `tools/design/hub-storage-synthetic-${i}.test.ts`,
   );
-  const parts = dealt(synthetic, 5);
-  expect(parts).toHaveLength(5);
-  expect(parts.flat().sort()).toEqual(synthetic.toSorted());
-  expect(parts.map((part) => part.length)).toEqual([4, 4, 4, 4, 4]);
+  const weighted = dealt(synthetic, 5, {
+    multiplier: (part) => (part === 5 ? 1.4 : 1),
+  });
+  expect(weighted).toHaveLength(5);
+  expect(weighted.flat().sort()).toEqual(synthetic.toSorted());
+  expect(weighted.map((part) => part.length)).toEqual([5, 4, 4, 4, 3]);
+});
 
-  const rawSums = storageParts.map((part) =>
-    part.reduce((sum, file) => sum + secondsOf(file), 0),
+test("validateStorageParts keeps an unmeasured file green with a named notice and rejects partition or stale-table faults", () => {
+  const added = "tools/design/hub-storage-added.test.ts";
+  expect(hasMeasuredSeconds(added)).toBe(false);
+  expect(secondsOf(added)).toBe(DEFAULT_SECONDS);
+
+  // An unmeasured file counts at DEFAULT_SECONDS (30 s), is dealt to a part,
+  // stays green, and is named in the diagnostic notice.
+  const withAddedFiles = [...storageTests, added].sort();
+  const withAddedParts = dealt(withAddedFiles, storagePartFiles.length);
+  const addedResult = validateStorageParts(withAddedFiles, withAddedParts);
+  expect(addedResult.problems).toEqual([]);
+  expect(addedResult.unmeasured).toContain(added);
+  expect(addedResult.unmeasured).toEqual(
+    withAddedFiles.filter((file) => !hasMeasuredSeconds(file)),
   );
-  expect(rawSums).toHaveLength(5);
-  expect(Math.max(...rawSums) - Math.min(...rawSums)).toBeLessThanOrEqual(5);
+  const notice = formatUnmeasuredNotice(addedResult.unmeasured);
+  expect(notice).toContain(added);
+  expect(notice).toContain(`${DEFAULT_SECONDS} s`);
+  expect(formatUnmeasuredNotice([])).toBe("");
+
+  const sample = storageParts[0]?.[0];
+  if (!sample) throw new Error("expected at least one storage test in part 1");
+
+  // File in no part.
+  const dropped = storageParts.map((part) =>
+    part.filter((file) => file !== sample),
+  );
+  expect(validateStorageParts(storageTests, dropped).problems).toContain(
+    `${sample} is in no storage part`,
+  );
+
+  // File in two parts.
+  const duplicated = storageParts.map((part, index) =>
+    index === 1 ? [...part, sample] : [...part],
+  );
+  expect(validateStorageParts(storageTests, duplicated).problems).toContain(
+    `${sample} appears in multiple storage parts (1 and 2)`,
+  );
+
+  // Part naming a file that does not exist.
+  const ghost = "tools/design/hub-storage-missing-on-disk.test.ts";
+  const withGhost = storageParts.map((part, index) =>
+    index === 0 ? [...part, ghost] : [...part],
+  );
+  expect(validateStorageParts(storageTests, withGhost).problems).toContain(
+    `storage part 1 names missing file: ${ghost}`,
+  );
+
+  // Empty part.
+  const withEmpty = [...storageParts.map((part) => [...part]), []];
+  expect(validateStorageParts(storageTests, withEmpty).problems).toContain(
+    `storage part ${storageParts.length + 1} is empty`,
+  );
+
+  // Table entry in SECONDS for a file that does not exist.
+  const withStaleEntry = { ...SECONDS, "deleted-file": 12 };
+  expect(
+    validateStorageParts(storageTests, storageParts, withStaleEntry).problems,
+  ).toContain(`SECONDS entry "deleted-file" has no matching storage test file`);
+});
+
+test("secondsOf ignores inherited Object.prototype keys such as constructor", () => {
+  const proto = "tools/design/hub-storage-constructor.test.ts";
+  expect(hasMeasuredSeconds(proto)).toBe(false);
+  expect(secondsOf(proto)).toBe(DEFAULT_SECONDS);
+
+  const withProto = [...storageTests, proto].sort();
+  const parts = dealt(withProto, storagePartFiles.length);
+  const result = validateStorageParts(withProto, parts);
+  expect(result.problems).toEqual([]);
+  expect(result.unmeasured).toContain(proto);
+  expect(result.unmeasured).toEqual(
+    withProto.filter((file) => !hasMeasuredSeconds(file)),
+  );
+  for (const part of parts) {
+    const slowWall = estimatedPartWallSeconds(part, {
+      factor: SLOW_RUNNER_FACTOR,
+    });
+    expect(Number.isFinite(slowWall)).toBe(true);
+    expect(slowWall).toBeLessThanOrEqual(SLOW_RUNNER_TARGET_SECONDS);
+  }
 });
 
 test("timingSummary reports expected and real seconds with any part multiplier", async () => {
@@ -361,8 +596,8 @@ test("timingSummary reports expected and real seconds with any part multiplier",
   expect(timingSummary(runs, 81.2, { part: 1 })).toBe(
     "Part 1: expected 89.0 s, real 127.4 s (1.43x; wall 81.2 s)",
   );
-  expect(timingSummary(runs, 81.2, { part: 5 })).toBe(
-    "Part 5: expected 89.0 s, real 127.4 s (1.43x; wall 81.2 s)",
+  expect(timingSummary(runs, 81.2, { part: 5, multiplier: 1.4 })).toBe(
+    "Part 5: expected 124.6 s (89.0 s x 1.4), real 127.4 s (1.43x; wall 81.2 s)",
   );
   expect(timingSummary([], 0)).toBe(
     "Total: expected 0.0 s, real 0.0 s (wall 0.0 s)",
@@ -381,11 +616,11 @@ test("ok", () => expect(1).toBe(1));
       [file],
       new AbortController().signal,
       1,
-      { expected: () => 1, part: 5 },
+      { expected: () => 1, part: 5, multiplier: 1.4 },
     );
     expect(problems).toBe("");
     expect(summary).toMatch(
-      /^Part 5: expected 1\.0 s, real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
+      /^Part 5: expected 1\.4 s \(1\.0 s x 1\.4\), real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

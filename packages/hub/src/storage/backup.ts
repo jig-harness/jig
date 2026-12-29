@@ -1,6 +1,15 @@
-import { randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, openSync, rmSync } from "node:fs";
-import { dirname } from "node:path";
+import { Database } from "bun:sqlite";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  linkSync,
+  mkdtempSync,
+  openSync,
+  readdirSync,
+  rmSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import {
   DamagedDatabase,
   HubStorageError,
@@ -8,7 +17,7 @@ import {
   storageFailure,
   verifyStored,
 } from "./connection.ts";
-import { copyDatabase } from "./copy.ts";
+import { copyPaced } from "./copy.ts";
 import { openToRead, writeApplicationId } from "./origin.ts";
 import { BACKUP_APPLICATION_ID } from "./version.ts";
 
@@ -39,19 +48,56 @@ function requireValid(config: ListenerStorageConfig) {
   }
 }
 
+const UNFINISHED = "hub-backup-unfinished-";
+const COPY = "hub.sqlite";
+
+/** Mark a folder as in use until this process ends, however it ends. */
+function hold(folder: string) {
+  const lock = new Database(join(folder, "lock"), { create: true });
+  try {
+    lock.run("BEGIN EXCLUSIVE");
+    return lock;
+  } catch (error) {
+    lock.close();
+    throw error;
+  }
+}
+
+/** Remove what backups to this folder left when they were killed. One without
+ * a copy may be about to begin, and one that is held still works. */
+function removeUnfinished(folder: string) {
+  for (const name of readdirSync(folder)) {
+    const left = join(folder, name);
+    if (!name.startsWith(UNFINISHED) || !existsSync(join(left, COPY))) continue;
+    try {
+      hold(left).close();
+      rmSync(left, { recursive: true, force: true });
+    } catch {
+      // Another backup works there, or another account left it.
+    }
+  }
+}
+
 /** Copy the committed state to a new file that `check` accepts. The Hub may
- * keep serving. */
+ * keep serving, and `copyPace` limits what its disk has to take. */
 export async function writeBackup(
   config: ListenerStorageConfig,
   target: string,
   check: (copy: ListenerStorageConfig) => Promise<unknown>,
 ) {
-  const partial = `${target}.${randomUUID()}.partial`;
+  removeUnfinished(dirname(target));
+  const folder = mkdtempSync(join(dirname(target), UNFINISHED));
+  const partial = join(folder, COPY);
   try {
+    using _held = hold(folder);
     const copy = { ...config, databasePath: partial };
     try {
       requireValid(config);
-      copyDatabase(config.databasePath, partial);
+      await copyPaced(
+        config.databasePath,
+        partial,
+        config.copyPace ?? { bytesPerSecond: Number.POSITIVE_INFINITY },
+      );
       requireWhole(partial);
       verifyStored(copy);
     } catch (error) {
@@ -65,6 +111,6 @@ export async function writeBackup(
     linkSync(partial, target);
     sync(dirname(target));
   } finally {
-    rmSync(partial, { force: true });
+    rmSync(folder, { recursive: true, force: true });
   }
 }

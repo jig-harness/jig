@@ -1,15 +1,22 @@
 import type { WorkListFilter, WorkListReply } from "@jig/protocol/contract";
-import { h } from "./dom.ts";
+import { button, h, notice } from "./dom.ts";
 import { relayHref } from "./routes.ts";
 
 export type WorkGroup = NonNullable<WorkListFilter["group"]>;
 type Counts = NonNullable<WorkListReply["payload"]["groupCounts"]>;
 
-export const workGroups = [
+const workGroups = [
   ["active", "Being worked on"],
   ["pulls", "Pull requests"],
   ["queue", "Queue"],
 ] as const satisfies readonly (readonly [WorkGroup, string])[];
+
+export const emptyGroup: Record<WorkGroup, string> = {
+  active: "No work in progress.",
+  pulls: "No open pull requests.",
+  queue: "Nothing in the queue.",
+  outside: "No work in progress outside Jig.",
+};
 
 const storageKey = "jig-work-group";
 const scopeKey = "jig-work-scope";
@@ -161,4 +168,34 @@ export function hasWorkSearch(filter: WorkListFilter): boolean {
     filter.issueKeys ||
     filter.epicIds
   );
+}
+
+/** An empty list, with the way out of its filters and to matches elsewhere. */
+export function emptyResults(
+  text: string,
+  reset: (() => void) | undefined,
+  filter: WorkListFilter | undefined,
+  counts: Counts | undefined,
+  current: WorkGroup,
+  onPick: (group: WorkGroup) => void,
+): HTMLElement {
+  const empty = notice(text);
+  if (reset) {
+    const back = button("Reset filters");
+    back.dataset.focus = "reset-filters";
+    back.addEventListener("click", reset);
+    empty.append(" ", back);
+  }
+  if (counts && filter && hasWorkSearch(filter)) {
+    const links = workGroups
+      .filter(([group]) => group !== current)
+      .map(([group, label]) => {
+        const go = button(`${label} (${counts[group].toLocaleString()})`);
+        go.disabled = counts[group] === 0;
+        go.addEventListener("click", () => onPick(group));
+        return go;
+      });
+    empty.append(h("span", "work-group-matches", ...links));
+  }
+  return empty;
 }

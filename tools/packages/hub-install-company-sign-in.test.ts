@@ -1,7 +1,7 @@
 // Scope: the installer turning on sign-in with the company's identity
 // provider: what it writes for the hub and the front, what it keeps and what
 // it refuses.
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import {
   chmodSync,
   existsSync,
@@ -28,6 +28,7 @@ import {
   type HubInstallPaths,
   pathsOf,
 } from "../hub-install/layout.ts";
+import { finishInstall, type MainOptions } from "../hub-install/main.ts";
 
 const ORIGIN = "https://machine.example.ts.net:8450";
 const SECRET = "fixture-client-secret";
@@ -246,4 +247,60 @@ test("a client secret others can read, or a link to one, is refused", () => {
   symlinkSync(secretFile, link);
   writeOidc({ clientSecretFile: link });
   expect(signIn).toThrow("cannot be read");
+});
+
+/** What the installer prints at its end, and whether it asked for a repository. */
+async function ending(values: MainOptions) {
+  const printed: string[] = [];
+  const log = spyOn(console, "log").mockImplementation((line: string) => {
+    printed.push(line);
+  });
+  let hasAsked = false;
+  try {
+    await finishInstall("/opt/jig/copy", values, async () => {
+      hasAsked = true;
+    });
+  } finally {
+    log.mockRestore();
+  }
+  return { hasAsked, text: printed.join("\n") };
+}
+
+test("naming only the sign-in's file ends well, and says what is left", async () => {
+  const { hasAsked, text } = await ending({ key: "k", "oidc-file": oidcFile });
+  expect(hasAsked).toBe(false);
+  expect(text).toContain("Company sign-in is on.");
+  expect(text).toContain(
+    "tools/hub-install/doctor.ts --installed /opt/jig/copy",
+  );
+  expect(text).toContain("Delete your copy of the client secret");
+  expect(text).toContain("without --oidc-file");
+  // Neither the settings nor the secret's file is told.
+  for (const told of [SECRET, secretFile, OIDC.issuer, "engineers"])
+    expect(text).not.toContain(told);
+});
+
+test("an empty name of the sign-in's file is refused before anything else", () => {
+  const installer = join(import.meta.dir, "../hub-install/main.ts");
+  const { exitCode, stdout, stderr } = Bun.spawnSync(
+    [process.execPath, installer, "--key", "/none", "--oidc-file="],
+    { env: { ...process.env, HOME: dir } },
+  );
+  expect({ exitCode, stdout: stdout.toString() }).toEqual({
+    exitCode: 2,
+    stdout: "",
+  });
+  expect(stderr.toString()).toContain("--oidc-file names no file");
+});
+
+test.each<[what: string, values: MainOptions]>([
+  ["nothing but the key", {}],
+  ["a repository", { "oidc-file": "/f", repository: "acme/app" }],
+  ["a token's file", { "oidc-file": "/f", "hub-token-file": "/t" }],
+  ["an agent", { "oidc-file": "/f", agent: "codex" }],
+])("the installer goes on to the repository with %s", async (_what, values) => {
+  expect(await ending({ key: "k", ...values })).toEqual({
+    hasAsked: true,
+    text: "",
+  });
 });

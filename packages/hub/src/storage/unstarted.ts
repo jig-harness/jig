@@ -9,7 +9,7 @@ const RELEASED =
  * launch or publication effect of the attempt may have started, it did no work
  * either. */
 const REFUSED_MOVED =
-  "a.terminal='failed' AND json_extract(a.proposal,'$.roundComparisonMoved') IS 1";
+  "a.terminal='failed' AND (json_extract(a.proposal,'$.roundComparisonMoved') IS 1 OR json_extract(a.proposal,'$.roundConflictGone') IS 1)";
 
 const UNSTARTED_END = `(${RELEASED}) OR (${REFUSED_MOVED})`;
 

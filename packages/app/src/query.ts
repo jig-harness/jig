@@ -165,6 +165,41 @@ export function displayHost(
   return hosts.get(row.hostId) ?? "";
 }
 
+/** What a list asks for, before a person's choice of repositories. */
+export function askedFilter(
+  filter: WorkListFilter,
+  section: "work" | "merge",
+  group: WorkListFilter["group"],
+  workScope: NonNullable<WorkListFilter["workScope"]>,
+): WorkListFilter {
+  if (section === "merge")
+    return { mergeReadiness: ["ready", "checking", "blocked"], ...filter };
+  return group === undefined ? filter : { ...filter, group, workScope };
+}
+
+/** What stands below a list: how many there are, or which page this is. */
+export function pageSummary(
+  section: "work" | "merge",
+  page: number,
+  single: boolean,
+  updating: boolean,
+  estimate: number | null | undefined,
+  count: number,
+): string {
+  if (section === "merge" && !single) {
+    const suffix = updating
+      ? " · Updating"
+      : estimate == null
+        ? ""
+        : ` · About ${estimate} matches`;
+    return `Page ${page}${suffix}`;
+  }
+  if (updating) return "Updating…";
+  const total = estimate ?? count;
+  const items = `${total.toLocaleString()} ${total === 1 ? "item" : "items"}`;
+  return single ? items : `${items} · Page ${page}`;
+}
+
 export class KeysetPages {
   #starts: (string | undefined)[] = [undefined];
 

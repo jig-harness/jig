@@ -91,9 +91,9 @@ export function grantReader(
   const partsOf = (session: StoredSession | undefined): GrantPart[] => {
     if (!groups || !session?.groups) return [];
     const { sessionHash, expiresAtMs } = session;
-    return groups.partsOf(session.groups).map((part) => ({
+    return groups.partsOf(session.groups).map(({ teamHostIds, ...part }) => ({
       ...part,
-      visibleHostIds: visibleHosts(hub, part),
+      visibleHostIds: visibleHosts(hub, part, teamHostIds),
       expiresAtMs,
       sessionHash,
     }));
@@ -246,7 +246,6 @@ export function createRecoveredViewerDirectory(
       return succeed({
         token,
         grant: grant.value,
-        teamIds: [],
         visibleHostIds: visibleHosts(hub, grant.value),
       });
     },
@@ -268,23 +267,39 @@ export function createRecoveredViewerDirectory(
   });
 }
 
-/** There is no personal-host owner or team directory on this Hub. */
+type Shown = Pick<
+  ReturnType<RecoveredHubStorage["enrollments"]>[number],
+  "hostId" | "hostKind" | "scope"
+>;
+
+/** The machines that a grant, or one part of it, shows. Every view of machines
+ * gets them from here. `teamHostIds` are those of the teams that name the
+ * part's group, so nobody's own terms have any. A personal machine is in no
+ * team: this Hub does not know its owner. */
 export function visibleHosts(
   hub: Pick<RecoveredHubStorage, "enrollments">,
   {
     fleetScope,
     repositories,
   }: Pick<LiveViewerGrant, "fleetScope" | "repositories">,
+  teamHostIds: readonly string[] = [],
 ): string[] {
-  if (fleetScope === "none" || fleetScope === "team-scoped") return [];
+  if (fleetScope === "none") return [];
+  const shows = ({ hostId, hostKind, scope }: Shown): boolean => {
+    switch (fleetScope) {
+      case "all":
+        return true;
+      case "team-scoped":
+        return hostKind === "shared" && teamHostIds.includes(hostId);
+      case "owned":
+        return (
+          hostKind === "shared" &&
+          scope.repositories.some((repo) => repositories.includes(repo))
+        );
+    }
+  };
   return hub
     .enrollments()
-    .filter(
-      ({ status, hostKind, scope }) =>
-        status === "active" &&
-        (fleetScope === "all" ||
-          (hostKind === "shared" &&
-            scope.repositories.some((repo) => repositories.includes(repo)))),
-    )
+    .filter((host) => host.status === "active" && shows(host))
     .map(({ hostId }) => hostId);
 }

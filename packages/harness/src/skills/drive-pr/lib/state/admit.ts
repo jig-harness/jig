@@ -35,6 +35,7 @@ const LEASED_COMMANDS: ReadonlySet<string> = new Set([
   "record-event",
   "rule",
   "record-ladder",
+  "record-grounds",
   "record-summary-answer",
   "hold",
   "claim-held",

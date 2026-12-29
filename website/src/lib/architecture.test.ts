@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import ts from "typescript";
 import { type Evidence, EVIDENCE } from "./architecture.ts";
+import { SAFEGUARD_EVIDENCE } from "./safeguards.ts";
 import { SECURITY_EVIDENCE } from "./security.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
@@ -37,11 +38,12 @@ function declares(file: string, source: string, holds: string): boolean {
   return flat(source).includes(flat(holds));
 }
 
-describe("the evidence of the architecture and security pages", () => {
-  const all = Object.entries({ ...EVIDENCE, ...SECURITY_EVIDENCE }).flatMap(
-    ([figure, evidence]) =>
-      evidence.map((one: Evidence) => ({ figure, ...one })),
-  );
+describe("the evidence of the architecture, security and safeguards pages", () => {
+  const all = [EVIDENCE, SECURITY_EVIDENCE, SAFEGUARD_EVIDENCE]
+    .flatMap((page) => Object.entries<readonly Evidence[]>(page))
+    .flatMap(([figure, evidence]) =>
+      evidence.map((one) => ({ figure, ...one })),
+    );
   test("a longer title, a comment or a longer theorem name is no declaration", () => {
     const title = "one offer has one winner";
     const said = (source: string) => declares("a.test.ts", source, title);

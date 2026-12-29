@@ -15,128 +15,68 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  DEFAULT_SECONDS,
+  dealt,
+  defaultPartMultiplier,
+  discoverPartFiles,
+  estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
+  hasMeasuredSeconds,
+  PART_FILE_RE,
+  SECONDS,
+  secondsOf,
+  SLOW_RUNNER_FACTOR,
+  SLOW_RUNNER_TARGET_SECONDS,
+  storagePartEstimatedSeconds,
+  storagePartFiles,
+  storageParts,
+  TOGETHER,
+  validateStorageParts,
+} from "./hub-postgres-storage-plan.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
+
+export {
+  DEFAULT_SECONDS,
+  dealt,
+  discoverPartFiles,
+  estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
+  hasMeasuredSeconds,
+  PART_FILE_RE,
+  SECONDS,
+  secondsOf,
+  SLOW_RUNNER_FACTOR,
+  SLOW_RUNNER_TARGET_SECONDS,
+  storagePartEstimatedSeconds,
+  storagePartFiles,
+  storageParts,
+  TOGETHER,
+  validateStorageParts,
+};
 
 export const isSkipped = !process.env.JIG_HUB_POSTGRES_TEST_URL;
 const root = join(import.meta.dir, "../..");
-const filesOf = (pattern: string) =>
-  [...new Bun.Glob(pattern).scanSync(root)].sort((a, b) => (a < b ? -1 : 1));
-const partFiles = filesOf("tools/packages/hub-postgres-storage-[0-9].test.ts");
 
-/** The hosted runner has four cores, and two halves of a shard at once. */
-const TOGETHER = 3;
 /** All of them end before the test's own limit, which would leave them behind. */
 export const LIMIT_MS = 180_000;
 const CHILDREN_MS = LIMIT_MS - 20_000;
 /** What to show of a file that the deadline ended: its last tests. */
 const LAST_LINES = 20;
 
-const DEFAULT_SECONDS = 6;
 /** Warn in the part report when a file exceeds both this multiple of its
  * expected seconds and this floor, so stale table entries show up early
  * without turning a run red. */
 const SLOW_MULTIPLE = 3;
 const SLOW_FLOOR_SECONDS = 30;
 
-/** Unbiased median seconds per file across 20 green `main` runs of `gates`
- * (11 to 20 hosted observations per file, 2026-12-28 to 2026-12-29, normalized
- * to a 1.0x median runner; `closing-unread` from 6 completed hosted runs on
- * 2026-12-28 to 2026-12-29). Unmeasured files default to `DEFAULT_SECONDS`. */
-const SECONDS: Readonly<Record<string, number>> = {
-  "measurement-portions": 104,
-  "jira-keys": 86,
-  "measurement-charges": 75,
-  "jira-listing": 74,
-  "spend-cap": 60,
-  "jira-sick-site": 59,
-  "measurement-scope": 59,
-  "measurement-retention": 58,
-  outbound: 57,
-  "measurement-day-pages": 56,
-  "approval-reads": 46,
-  "returned-dispatch": 45,
-  result: 44,
-  "measurement-lineage": 42,
-  clock: 32,
-  "closing-unread": 31,
-  "merged-hold-inbox": 31,
-  quarantine: 31,
-  "measurement-old-work": 30,
-  "standing-waits": 29,
-  recovery: 28,
-  admission: 21,
-  "prelaunch-base-move": 21,
-  "run-out": 21,
-  "effect-outcomes": 20,
-  inventory: 16,
-  "older-base-moves": 15,
-  "owner-duty": 15,
-  "stop-follows": 15,
-  "viewer-groups": 15,
-  "older-base-rounds": 12,
-  shutdown: 12,
-  "gathered-reads": 11,
-  "sent-text": 11,
-  "source-reads": 10,
-  "gathered-crash": 9,
-  "round-waits": 9,
-  lapse: 8,
-  reply: 8,
-  "source-items": 8,
-  "source-replay": 8,
-  "checkpoint-timing": 7,
-  "measurement-upkeep": 7,
-  measurement: 6,
-  "asked-retries": 5,
-  "ended-work": 5,
-  handover: 5,
-  "jira-sign-in": 5,
-  adapter: 4,
-  "closed-pulls": 4,
-  failures: 4,
-  "gathered-waiting": 4,
-  "host-day": 4,
-  partitions: 4,
-  "source-instance": 4,
-  "disk-flush": 3,
-  "feed-admitted": 3,
-  source: 3,
-  "source-links": 2,
-  "consume-reads": 1,
-  "first-start": 1,
-  "report-trim-reads": 1,
-};
-
-export const secondsOf = (file: string) =>
-  SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ??
-  DEFAULT_SECONDS;
-
-/** After #5473 and #5277 rebalanced the PostgreSQL shards, Part 5's median
- * speed across 20 green `main` runs (2026-12-28 to 2026-12-29) is 1.02x,
- * matching Parts 2-4, so all five parts deal with weight 1. */
-const HUB_POSTGRES_PART = 5;
-const HUB_POSTGRES_PART_MULTIPLIER = 1;
-
-const partMultiplier = (partNumber: number): number =>
-  partNumber === HUB_POSTGRES_PART ? HUB_POSTGRES_PART_MULTIPLIER : 1;
-
-/** Deals the longest files first, weighted by any per-part multiplier. */
-export function dealt(files: readonly string[], count: number): string[][] {
-  const parts = Array.from({ length: count }, (): string[] => []);
-  const seconds = parts.map(() => 0);
-  for (const file of files.toSorted((a, b) => secondsOf(b) - secondsOf(a))) {
-    const least = seconds.indexOf(Math.min(...seconds));
-    parts[least]?.push(file);
-    seconds[least] =
-      (seconds[least] ?? 0) + secondsOf(file) * partMultiplier(least + 1);
-  }
-  return parts;
-}
-
-export const storageParts: readonly (readonly string[])[] = dealt(
-  filesOf("tools/design/hub-storage*.test.ts"),
-  partFiles.length,
-);
+/** Storage test files that intentionally skip every case on PostgreSQL because
+ * they inspect SQLite query plans (`EXPLAIN QUERY PLAN`). Every other storage
+ * file must run at least one passing case on PostgreSQL. */
+export const SQLITE_ONLY_STORAGE_FILES: ReadonlySet<string> = new Set([
+  "tools/design/hub-storage-consume-reads.test.ts",
+  "tools/design/hub-storage-report-trim-reads.test.ts",
+]);
 
 interface FileRun {
   readonly file: string;
@@ -171,19 +111,29 @@ interface Summary {
   readonly problem: string;
 }
 
-/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`. */
+/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`.
+ * Records the first repeated label so malformed closing blocks fail closed. */
 function closingCounts(
   lines: readonly string[],
   end: number,
-): Map<string, number> {
+): {
+  readonly counts: Map<string, number>;
+  readonly duplicate: string | undefined;
+} {
   const counts = new Map<string, number>();
+  let duplicate: string | undefined;
   for (let i = end - 1; i >= 0; i--) {
     const line = /^\s*(\d+) (\S.*?)\s*$/.exec(lines[i] ?? "");
     if (!line) break;
     const label = line[2];
-    if (label && !counts.has(label)) counts.set(label, Number(line[1]));
+    if (!label) continue;
+    if (counts.has(label)) {
+      duplicate ??= label;
+      continue;
+    }
+    counts.set(label, Number(line[1]));
   }
-  return counts;
+  return { counts, duplicate };
 }
 
 /** Formats non-zero pass, skip and fail counts from Bun's closing block. */
@@ -195,28 +145,80 @@ function formatCounts(counts: ReadonlyMap<string, number>): string {
     .join(", ");
 }
 
+/** Bun test-outcome labels that add up to `Ran N tests across 1 file.`. */
+const OUTCOME_LABELS = ["pass", "skip", "todo", "fail"] as const;
+const KNOWN_SUMMARY_LABELS = new Set<string>([
+  ...OUTCOME_LABELS,
+  "expect() calls",
+  "expect() call",
+  "error",
+  "errors",
+]);
+
+function unexpectedSummaryLabel(
+  counts: ReadonlyMap<string, number>,
+): string | undefined {
+  for (const label of counts.keys()) {
+    if (!KNOWN_SUMMARY_LABELS.has(label)) return label;
+  }
+  return undefined;
+}
+
+function outcomeIntegrityProblem(
+  file: string,
+  said: string,
+  ran: number,
+  counts: ReadonlyMap<string, number>,
+): string {
+  const count = (label: string) => counts.get(label) ?? 0;
+  if (count("fail") > 0 || count("error") + count("errors") > 0)
+    return `${file} reported failures despite exiting 0\n${said}`;
+  const unexpected = unexpectedSummaryLabel(counts);
+  if (unexpected)
+    return `${file} reported unexpected closing summary count "${unexpected}"\n${said}`;
+  const accounted = OUTCOME_LABELS.reduce(
+    (sum, label) => sum + count(label),
+    0,
+  );
+  if (accounted !== ran)
+    return `${file} closing summary counts (${accounted}) did not match Ran ${ran}\n${said}`;
+  return "";
+}
+
 /** Why a zero-exit run with a closing summary still failed, or empty if clean. */
 function summaryProblem(
   file: string,
   said: string,
   ran: number,
   counts: ReadonlyMap<string, number>,
+  duplicate: string | undefined,
+  allowAllSkipped: boolean,
 ): string {
+  if (duplicate)
+    return `${file} reported duplicate closing summary count "${duplicate}"\n${said}`;
   if (!counts.has("pass") || !counts.has("fail"))
     return `${file} did not say how many tests it ran\n${said}`;
-  const count = (label: string) => counts.get(label) ?? 0;
-  if (count("fail") > 0 || count("error") + count("errors") > 0)
-    return `${file} reported failures despite exiting 0\n${said}`;
-  if (ran === 0 || count("pass") + count("skip") === 0)
+  const integrity = outcomeIntegrityProblem(file, said, ran, counts);
+  if (integrity) return integrity;
+  const passed = counts.get("pass") ?? 0;
+  const skipped = counts.get("skip") ?? 0;
+  if (ran === 0 || passed + skipped === 0)
     return `${file} ran no tests\n${said}`;
+  if (passed === 0 && !allowAllSkipped)
+    return `${file} skipped every test\n${said}`;
   return "";
 }
 
 /** Reads Bun's closing summary from a file's output, scanning backward for the
  * final `Ran` line so trailing output from a leftover descendant does not hide
- * it. A file that exits zero without counts, runs no tests, or reports failures
- * fails. */
-export function summaryOf(file: string, said: string): Summary {
+ * it. A file that exits zero without counts, disagrees with `Ran`, runs no
+ * tests, skips every test without an explicit SQLite-only exemption, or reports
+ * failures fails. */
+export function summaryOf(
+  file: string,
+  said: string,
+  options?: { readonly allowAllSkipped?: boolean },
+): Summary {
   const lines = stripVTControlCharacters(said).trimEnd().split(/\r?\n/);
   let end = lines.length - 1;
   let ran: RegExpExecArray | null = null;
@@ -230,10 +232,19 @@ export function summaryOf(file: string, said: string): Summary {
       tests: "",
       problem: `${file} did not say how many tests it ran\n${said}`,
     };
-  const counts = closingCounts(lines, end);
+  const { counts, duplicate } = closingCounts(lines, end);
+  const allowAllSkipped =
+    options?.allowAllSkipped ?? SQLITE_ONLY_STORAGE_FILES.has(file);
   return {
     tests: formatCounts(counts),
-    problem: summaryProblem(file, said, Number(ran[1]), counts),
+    problem: summaryProblem(
+      file,
+      said,
+      Number(ran[1]),
+      counts,
+      duplicate,
+      allowAllSkipped,
+    ),
   };
 }
 
@@ -243,6 +254,7 @@ async function runFile(
   file: string,
   deadline: AbortSignal,
   output: string,
+  allowAllSkipped: boolean,
 ): Promise<FileRun> {
   const start = performance.now();
   let tests = "";
@@ -260,7 +272,7 @@ async function runFile(
     const child = startFile(file, deadline, log);
     const exitCode = await child.exited;
     const said = readFileSync(output, "utf8");
-    const summary = summaryOf(file, said);
+    const summary = summaryOf(file, said, { allowAllSkipped });
     tests = summary.tests;
     if (deadline.aborted && child.signalCode === "SIGKILL")
       return ended("still running", said);
@@ -290,11 +302,14 @@ export function timingSummary(
   options?: {
     readonly expected?: (file: string) => number;
     readonly part?: number;
+    readonly multiplier?: number;
   },
 ): string {
   const expected = options?.expected ?? secondsOf;
   const part = options?.part;
-  const factor = part === undefined ? 1 : partMultiplier(part);
+  const factor =
+    options?.multiplier ??
+    (part === undefined ? 1 : defaultPartMultiplier(part));
   const raw = runs.reduce((sum, { file }) => sum + expected(file), 0);
   const weighted = raw * factor;
   const real = runs.reduce((sum, { seconds }) => sum + seconds, 0);
@@ -322,7 +337,7 @@ export function slowWarnings(
       const entry = expected(file);
       return seconds > entry * SLOW_MULTIPLE && seconds > floor
         ? [
-            `warning: ${file} took ${seconds.toFixed(1)} s (expected ${entry} s; update SECONDS in tools/packages/hub-postgres-storage-parts.ts)`,
+            `warning: ${file} took ${seconds.toFixed(1)} s (expected ${entry} s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
           ]
         : [];
     });
@@ -367,6 +382,8 @@ export async function runFiles(
     readonly expected?: (file: string) => number;
     readonly floor?: number;
     readonly part?: number;
+    readonly multiplier?: number;
+    readonly allowAllSkipped?: (file: string) => boolean;
   },
 ): Promise<{
   times: string;
@@ -376,6 +393,9 @@ export async function runFiles(
 }> {
   const outputs = mkdtempSync(join(tmpdir(), "jig-storage-part-"));
   const start = performance.now();
+  const allowAllSkipped =
+    options?.allowAllSkipped ??
+    ((file: string) => SQLITE_ONLY_STORAGE_FILES.has(file));
   try {
     const runs: FileRun[] = [];
     const waiting = files.entries();
@@ -385,7 +405,12 @@ export async function runFiles(
           runs.push(
             deadline.aborted
               ? { file, end: "not started", seconds: 0, tests: "", why: "" }
-              : await runFile(file, deadline, join(outputs, `${index}.log`)),
+              : await runFile(
+                  file,
+                  deadline,
+                  join(outputs, `${index}.log`),
+                  allowAllSkipped(file),
+                ),
           );
       }),
     );
@@ -403,7 +428,7 @@ export async function runFiles(
 
 /** Runs the part of one test file, which the file's own path names. */
 export async function runPart(testFile: string): Promise<void> {
-  const part = partFiles.findIndex(
+  const part = storagePartFiles.findIndex(
     (file) => basename(file) === basename(testFile),
   );
   const files = storageParts[part] ?? [];

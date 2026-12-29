@@ -13,4 +13,9 @@
   ([setup](../packages/hub/README.md#signing-in-to-jira)). Before an older
   release starts, an entry with the key `jira-sign-in` is taken out of
   `sources.breakers`, because an older hub refuses to start with it.
+  On a machine that the hub's installer set up, `tools/hub-install/jira.ts`
+  puts the settings, the folder with its rights and the renewal in place, asks
+  for the consent and only then lets the hub read Jira; it takes all of it away
+  again, and gives the sign-in to another account. `doctor.ts` there says how
+  the sign-in stands and what to do.
   **Consumer action:** none.

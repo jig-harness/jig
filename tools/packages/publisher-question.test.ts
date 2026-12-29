@@ -155,6 +155,7 @@ test("an older Hub refuses to hear of questions, and the host works on without",
     feed: ({ message }) => {
       const { id, payload } = message as { id: string; payload: object };
       const says = [
+        "conflictPrecheck",
         "followupPickupLabel",
         "takenOverPulls",
         "questions",
@@ -192,7 +193,9 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   };
   const both = "takenOverPulls,questions";
   const all = `followupPickupLabel,${both}`;
+  const withPrecheck = `conflictPrecheck,${all}`;
   expect(await poll()).toEqual([
+    "conflictPrecheck,followupPickupLabel,takenOverPulls",
     "followupPickupLabel,takenOverPulls",
     "takenOverPulls",
   ]);
@@ -205,22 +208,22 @@ test("an older Hub refuses to hear of questions, and the host works on without",
   expect(await poll()).toEqual([""]);
   known = ["takenOverPulls", "questions"];
   scratch.advance(600_000);
-  // The newest word is left out first, so the questions are still heard.
-  expect(await poll()).toEqual([all, both]);
+  // The newest words are left out first, so the questions are still heard.
+  expect(await poll()).toEqual([withPrecheck, all, both]);
   expect(await poll()).toEqual([both]);
   known = ["followupPickupLabel", "takenOverPulls", "questions"];
   scratch.advance(600_000);
-  expect(await poll()).toEqual([all]);
+  expect(await poll()).toEqual([withPrecheck, all]);
 
-  // The questions of follow-ups are the newest word, and are said once.
+  // The questions of follow-ups are left out after conflictPrecheck, and said once.
   client.enableQuestions("followupQuestions");
   client.enableQuestions("followupQuestions");
   const newest = `${all},followupQuestions`;
   expect(await poll()).toEqual([newest, all]);
   expect(await poll()).toEqual([all]);
-  known.push("followupQuestions");
+  known.push("followupQuestions", "conflictPrecheck");
   scratch.advance(600_000);
-  expect(await poll()).toEqual([newest]);
+  expect(await poll()).toEqual([`conflictPrecheck,${newest}`]);
 });
 
 const DIGEST = `sha256:${"b".repeat(64)}`;

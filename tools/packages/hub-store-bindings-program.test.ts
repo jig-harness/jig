@@ -201,9 +201,17 @@ test("one command binds a repository without a registry, a restart keeps it, and
 
     // The confirmation counts for this restore, and for every start after it.
     const logs = await serve(async ({ host }) => {
-      expect(
-        await enrollment(host, REPO).administer(["bind-source", "list"]),
-      ).toMatchObject([{ state: "served" }, paused]);
+      const { administer } = enrollment(host, REPO);
+      expect(await administer(["bind-source", "list"])).toMatchObject([
+        { state: "served" },
+        paused,
+      ]);
+      // A binding ends without that word, and a second removal says that none is
+      // left, which the list does not tell while the owner waits.
+      await administer(["bind-source", "remove", TEAM]);
+      expect(await administer(["bind-source", "remove", TEAM], 1)).toStartWith(
+        "not-bound: ",
+      );
     }, start);
     for (const credential of CREDENTIALS)
       expect(JSON.stringify([restored, logs])).not.toContain(credential);

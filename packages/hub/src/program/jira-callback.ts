@@ -7,7 +7,8 @@ import { createHash, randomBytes } from "node:crypto";
 import { frontPrincipal } from "../identity/viewer-names.ts";
 import { PAGE_HEADERS } from "../identity/refusal-page.ts";
 import { RequestRefusal } from "../server/refusal.ts";
-import { JIRA_CALLBACK_PATH, JIRA_CALLBACK_ROUTE } from "../server/routes.ts";
+import { JIRA_CALLBACK_PATH } from "../server/jira-callback-path.ts";
+import { JIRA_CALLBACK_ROUTE } from "../server/routes.ts";
 import type { HubHandler, HubReply } from "../server/types.ts";
 import {
   type Input,

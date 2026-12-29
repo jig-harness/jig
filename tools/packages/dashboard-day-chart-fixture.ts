@@ -1,14 +1,15 @@
-// Scope: Last 24 hours and the review rounds in a real browser. Every figure of
-// the day explains itself by hover, focus and tap, inside a phone's width; a
-// thin part keeps its target; a part of a bar links to its items in Work by
-// pointer, keyboard and finger; and the review rounds hold their room while read.
-import { expect, test } from "bun:test";
+// Scope: shared browser checks for Last 24 hours and the review rounds, run by
+// the phone (390 px) and desktop (1440 px) browser tests. Every figure of the
+// day explains itself by hover, focus and tap, inside a phone's width; a thin
+// part keeps its target; a part of a bar links to its items in Work by pointer,
+// keyboard and finger; and the review rounds hold their room while read.
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { HTMLElement, Window } from "happy-dom";
 import { type Browser, chromium, type Page, webkit } from "playwright-core";
 import { launchOptions } from "./dashboard-browser-fixture.ts";
 import { enrollmentScratch } from "./hub-enrollment-fixture.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 
 declare const document: {
   fonts: Iterable<{ family: string; status: string }> & {
@@ -230,7 +231,8 @@ async function build(directory: string) {
   const style = await built.outputs
     .find((file) => file.path.endsWith(".css"))
     ?.text();
-  if (!script || !style) throw new Error("Missing script or stylesheet");
+  if (!script || !style)
+    throw new HubFixtureError("Missing script or stylesheet");
   return { script, style };
 }
 
@@ -252,7 +254,8 @@ const popover = (page: Page) =>
     if ((node as HTMLElement).hidden) return undefined;
     const { left, right, top, bottom } = node.getBoundingClientRect();
     const text = node.querySelector("span")?.textContent;
-    return { text, left, right, top, bottom };
+    const overflows = node.scrollWidth > node.clientWidth;
+    return { text, left, right, top, bottom, overflows };
   });
 
 async function checkBottomEdge(
@@ -288,6 +291,19 @@ async function checkBottomEdge(
     fail("the popover intercepts a press");
 }
 
+async function openFigure(page: Page, input: string, key: string) {
+  // An open popover's link may stand over the next figure.
+  if (input === "hover") await page.mouse.move(0, 0);
+  await page.keyboard.press("Escape");
+  if (input === "focus") {
+    await page.locator(`[data-tip="${key}"]`).focus();
+    return;
+  }
+  const { x, y } = await atFigure(page, key);
+  if (input === "tap") await page.touchscreen.tap(x, y);
+  else await page.mouse.move(x, y);
+}
+
 async function checkFigures(
   page: Page,
   name: string,
@@ -317,14 +333,9 @@ async function checkFigures(
       fail(`${key} needs one accessible name`);
   }
   for (const input of ["hover", "focus", "tap"]) {
+    if (input !== "hover") await page.mouse.move(0, 0);
     for (const figure of figures) {
-      // An open popover's link may stand over the next figure.
-      await page.mouse.move(0, 0);
-      await page.keyboard.press("Escape");
-      const { x, y } = await atFigure(page, figure.key);
-      if (input === "tap") await page.touchscreen.tap(x, y);
-      else if (input === "hover") await page.mouse.move(x, y);
-      else await page.locator(`[data-tip="${figure.key}"]`).focus();
+      await openFigure(page, input, figure.key);
       const open = await popover(page);
       if (!open || open.text !== figure.says) {
         fail(`${input} ${figure.key}: popover says ${open?.text}`);
@@ -334,13 +345,7 @@ async function checkFigures(
         fail(`${figure.key}: popover cut off (${open.left}–${open.right})`);
       if (open.top < 0 || open.bottom > 900)
         fail(`${figure.key}: popover cut off vertically`);
-      if (
-        await page.$eval(
-          ".act-pop",
-          (node) => node.scrollWidth > node.clientWidth,
-        )
-      )
-        fail(`${figure.key}: popover text overflows`);
+      if (open.overflows) fail(`${figure.key}: popover text overflows`);
     }
   }
   if (evidence) {
@@ -568,9 +573,12 @@ async function checkPendingApproval(
   await publish
     .waitFor({ state: "detached", timeout: 10_000 })
     .catch((cause) => {
-      throw new Error("waiting for Publish to leave the approved item", {
-        cause,
-      });
+      throw new HubFixtureError(
+        "waiting for Publish to leave the approved item",
+        {
+          cause,
+        },
+      );
     });
 }
 
@@ -620,7 +628,7 @@ const pendingSettled = (page: Page, when: string) =>
       { timeout: 10_000 },
     )
     .catch((cause) => {
-      throw new Error(
+      throw new HubFixtureError(
         `waiting for the pending items' approval history and publication ${when}`,
         { cause },
       );
@@ -847,7 +855,7 @@ async function check(
         { timeout: 10_000 },
       )
       .catch((cause) => {
-        throw new Error(
+        throw new HubFixtureError(
           "waiting for Manrope and dashboard layout before measuring review rounds",
           { cause },
         );
@@ -891,14 +899,17 @@ async function check(
     await checkPendingFull(page, fail);
     await checkBottomEdge(page, width, fail);
   } catch (cause) {
-    throw new Error(`${name} ${width} ${theme}`, { cause });
+    throw new HubFixtureError(`${name} ${width} ${theme}`, { cause });
   } finally {
     await context.close();
   }
   return failures;
 }
 
-test("Last 24 hours explains every figure, and the rounds hold their room", async () => {
+export const DAY_CHART_TIMEOUT_MS = 90_000;
+
+/** Runs every Last 24 hours and review-rounds check in light and dark themes at `width`. */
+export async function checkDayChartWidth(width: number): Promise<string[]> {
   using scratch = enrollmentScratch();
   const code = await build(scratch.directory);
   const webkitPath = process.env.JIG_WORK_GROUP_WEBKIT;
@@ -912,10 +923,9 @@ test("Last 24 hours explains every figure, and the rounds hold their room", asyn
   const evidence = process.env.JIG_WORK_GROUP_EVIDENCE;
   if (evidence) await mkdir(evidence, { recursive: true });
   const failures: string[] = [];
-  for (const width of [390, 1440])
-    for (const theme of ["light", "dark"])
-      failures.push(
-        ...(await check(browser, name, width, theme, code, evidence)),
-      );
-  expect(failures).toEqual([]);
-}, 90_000);
+  for (const theme of ["light", "dark"])
+    failures.push(
+      ...(await check(browser, name, width, theme, code, evidence)),
+    );
+  return failures;
+}
