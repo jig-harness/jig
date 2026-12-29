@@ -112,12 +112,20 @@ test("the list, doctor and Health name a stopped project until the operator conf
         state: "another-hub",
         bindings: "hub",
         project: "PROJ",
-        evidence: {
-          reason: "unexplained-change",
-          id: "88001",
-          issue: "the issue with the ID 20001",
-          atMs: expect.any(Number),
-        },
+        evidence: [
+          {
+            reason: "unexplained-change",
+            id: "88001",
+            issue: "the issue with the ID 20001",
+            atMs: expect.any(Number),
+          },
+          {
+            reason: "foreign-marker",
+            id: "88002",
+            issue: "the issue with the ID 20001",
+            atMs: expect.any(Number),
+          },
+        ],
         hint: expect.stringContaining(COMMAND),
       },
       { source: OTHER_PROJECT_ID, state: "served", bindings: "hub" },
@@ -163,11 +171,13 @@ test("the list, doctor and Health name a stopped project until the operator conf
         atMs: now(),
       } as const;
       expect(await hub.tell(issue, evidence)).toBe(true);
+      const second = { ...evidence, reason: "foreign-marker", id: "88002" };
+      expect(await hub.tell(issue, second as never)).toBe(true);
       expect(await list()).toEqual(stopped);
       expect(await cards()).toEqual([card]);
       const said = await doctor();
       expect(said).toHaveLength(1);
-      for (const part of ["PROJ", "20001", "88001", COMMAND])
+      for (const part of ["PROJ", "20001", "88001", "88002", COMMAND])
         expect(said[0]).toContain(part);
       expect(
         await administer(["bind-source", "bind", PROJECT_ID], 1),
@@ -181,7 +191,11 @@ test("the list, doctor and Health name a stopped project until the operator conf
       const { administer, list, cards } = looks(host, feed);
       expect(await list()).toEqual(stopped);
       expect(await cards()).toEqual([card]);
-      await administer(["bind-source", "confirm", JIRA_INSTANCE]);
+      expect(
+        await administer(["bind-source", "confirm", JIRA_INSTANCE]),
+      ).toMatchObject({
+        settled: [{ project: "PROJ", evidence: stopped[0]?.evidence }],
+      });
       expect(await list()).toEqual([
         { source: PROJECT_ID, state: "served", bindings: "hub" },
         { source: OTHER_PROJECT_ID, state: "served", bindings: "hub" },

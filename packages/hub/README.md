@@ -4215,25 +4215,33 @@ bun main.js bind-source hub.json confirm example-owner
 
 #### A stopped Jira project
 
-A dispatcher that claims a Jira issue looks for another server at work in the
+No dispatcher of this release claims a Jira issue, so nothing reports a project
+yet. What follows is what the Hub does with a report.
+
+A dispatcher that claims a Jira issue will look for another server at work in the
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
-found, and the Hub stops that one project. It offers no issue there and refuses a
+finds, and the Hub stops that one project. It offers no issue there and refuses a
 claim of an offer made before. Work that a host has already claimed goes on, and
 so do the site's other projects. A change by a person, another app or an
 automation rule stops nothing.
 
-`list` shows `another-hub` with the project's key, the evidence and a `hint`.
-`doctor` and the page's Health name the project, the reason, the issue and the
-command too. Look at the issue in Jira and stop the other server. Then:
+`list` shows `another-hub` with the project's key, every piece of evidence and a
+`hint`. `doctor` names every piece too. The page's Health shows the first one and
+how many more there are. Each may come from a different server, so look at every
+issue in Jira and stop each other server. With 50 pieces, `list` has `mayBeMore`,
+because the Hub keeps no more than that. Then:
 
 ```sh
 bun main.js bind-source hub.json confirm "jira.<cloudId>"
 ```
 
 This confirms every project of the site, so look first at the others that the
-hint names. The same evidence does not stop the project again. Newer evidence
-does. Evidence from up to five minutes before the confirmation that the Hub had not
+hint names. The answer has every piece that it settled under `settled`: read it
+once more for one that you had not seen. The same evidence does not stop the
+project again. Newer evidence does, and so does what Jira dates after the
+confirmation, even if a report had named it before. Binding another repository
+to the project counts as a confirmation of that project's older evidence. Evidence from up to five minutes before the confirmation that the Hub had not
 seen yet counts as newer, because the Hub's clock may run ahead of Jira's.
 
 This is a detection and no guarantee. It comes after the other Hub's first pull

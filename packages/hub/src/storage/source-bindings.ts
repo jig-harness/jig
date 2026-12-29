@@ -122,6 +122,11 @@ export interface StoredSource {
   readonly handoff?: number;
 }
 
+/** The evidence that keeps a Jira project stopped. */
+export type EvidenceOf = (
+  subject: SourceSubject,
+) => readonly FoundEvidence[] | undefined;
+
 interface SourceBindingChange {
   readonly subject: SourceSubject;
   readonly instanceId: string;
@@ -524,13 +529,14 @@ function sourceBindingOperations(
     actor: string,
     nowMs: number,
     more: Pick<StoredOwner, "inRegistry" | "otherHubs" | "settled"> = {},
+    confirmedIn = epoch,
   ) {
     const owner = ownerOf(subject);
     const revision = (readOwner(db, owner)?.revision ?? 0) + 1;
     insertEvent(db, OWNER, owner, revision, owner, nowMs, {
       version: 1,
       owner,
-      recoveryEpoch: epoch,
+      recoveryEpoch: confirmedIn,
       actor,
       ...more,
     } satisfies StoredOwner);
@@ -728,8 +734,6 @@ function sourceBindingOperations(
         const bound = boundHere(db, subject);
         if (!bound) return refuse("not-found");
         const { owner, binding } = bound;
-        // Writing the owner now would confirm it after a restore.
-        if (!inEpoch(owner.record, epoch)) return unchanged;
         const { reason, id, atMs } = input.evidence;
         const more = stoppedBy(
           owner,
@@ -738,16 +742,21 @@ function sourceBindingOperations(
           confirmedAt(owner, binding),
         );
         if (!more) return unchanged;
-        keepOwner(db, subject, owner.record.actor, nowMs, more);
+        // After a restore the owner stays unconfirmed, and the operator reads
+        // this evidence too.
+        const { actor, recoveryEpoch } = owner.record;
+        keepOwner(db, subject, actor, nowMs, more, recoveryEpoch);
         return changed;
       });
     },
     /** The operator says that no other Hub works for the source's owner. The
      * time of each such word counts, because pull requests from before it do
-     * not. */
+     * not. `settles` is told what evidence the word covers of each source, also
+     * of what came in while the operator gave it. */
     confirmSourceOwner(
       subject: SourceSubject,
       actor: string,
+      settles?: (evidenceOf: EvidenceOf) => void,
     ): Promise<Decision> {
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
@@ -757,6 +766,7 @@ function sourceBindingOperations(
         const { settled, otherHubs } = owner.record;
         const known = settledBy(nowMs, settled, otherHubs?.evidence);
         keepOwner(db, subject, actor, nowMs, known);
+        settles?.((source) => otherHubs?.evidence?.[subjectKey(source)]);
         return changed;
       });
     },

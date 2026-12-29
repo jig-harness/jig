@@ -262,15 +262,29 @@ so do the site's other projects.
 - **What a report can do.** It names no project: the Hub takes the project from
   the issue that the dispatcher holds, or held last, a lease of. So whatever
   somebody writes into Jira stops one project at most, and no report starts one.
-- **What a person sees.** `bind-source list`, `doctor` and Health name the
-  project, the reason, the issue and the command that confirms.
+- **What a person sees.** `bind-source list` and `doctor` name the project, the
+  command that confirms, and every piece of evidence the Hub keeps: its reason,
+  its issue, its ID and its time. A confirmation settles exactly these pieces,
+  and its answer names them again, also one that came in at the last moment.
+  The Hub keeps 50 for a project. From then on `list` and `doctor` say that
+  there may be more, which stops the project again. Health has room for the first
+  piece and the number of the others, and refers to `doctor`. A report names no
+  server, so nobody can say from it how many other servers there are.
 - **What a confirmation covers.** One word of the operator speaks for the whole
   site, so `list` and `doctor` name the other stopped projects before it. From
   then on, evidence from more than five minutes before the confirmation is old. The
   margin is there because the Hub's clock may run ahead of Jira's: without it a
   new marker could look old. Evidence within the margin that had stopped the
   project is known by its ID. Newer evidence stops the project again, and so does
-  a known comment that was edited since.
+  a known comment that was edited since. Binding the project, also for one more
+  repository, counts as the operator's word like a confirmation.
+- **What a confirmation never covers.** Evidence is settled with its own time or
+  the time of the confirmation, whichever is earlier. So a report dated in the
+  future, by mistake or by a lie, stops the project but settles nothing that
+  Jira dates after the confirmation, not even under the same ID. The margin does
+  not count here. The Hub does not refuse such a report, because its own clock may
+  be the one that is behind. In that case the same evidence stops the project
+  again until the Hub's clock has passed its time.
 - **What the dispatcher asks first.** From when on evidence counts, what is
   settled, and which of the lease IDs it found in markers this Hub gave out.
   Only those IDs are asked for. A Hub that does not know the question refuses

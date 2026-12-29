@@ -16,6 +16,9 @@ interface World {
   /** The projects with evidence, by key. */
   readonly stopped?: readonly string[];
   readonly cloudId?: string;
+  /** How many pieces of evidence each has, every other one of the other
+   * reason, each about an issue of its own. */
+  readonly pieces?: number;
 }
 
 function projects({
@@ -26,6 +29,7 @@ function projects({
   issueKey = "PROJ-1",
   stopped = ["PROJ"],
   cloudId = CLOUD,
+  pieces = 1,
 }: World = {}) {
   const jira = {
     cloudId,
@@ -39,9 +43,20 @@ function projects({
     fence: { recoveryEpoch: 1 },
     storedSource: ({ trackerNamespace }: { trackerNamespace: string }) =>
       stopped.includes(keys[Number(trackerNamespace) - 10_001] ?? "")
-        ? { evidence: [{ reason, id, atMs, itemId: "501" }] }
+        ? {
+            evidence: Array.from({ length: pieces }, (_, n) => ({
+              reason: n % 2 ? "unexplained-change" : reason,
+              id: String(BigInt(id) - BigInt(n)),
+              atMs,
+              itemId: String(501 + n),
+            })),
+          }
         : { confirmed: true },
-    sourceItem: () => (issueKey === null ? undefined : { issueKey }),
+    sourceItem: (_: string, item: string) => {
+      const n = Number(JSON.parse(item)[1]) - 501;
+      if (issueKey === null) return undefined;
+      return { issueKey: n ? `PROJ-${1 + n}` : issueKey };
+    },
   };
   return stoppedProjects(
     { jira } as unknown as Parameters<typeof stoppedProjects>[0],
@@ -53,7 +68,7 @@ test("the hint names the project, the evidence and the command", () => {
   const [marker, ...none] = projects();
   expect(none).toEqual([]);
   expect(marker?.hint).toBe(
-    `The Jira project PROJ is stopped: PROJ-1 shows a claim marker of another server (comment 77001, 2026-12-23T04:26:40Z). Nothing new starts there, and work under way goes on. Once nothing else serves the project, run: ${COMMAND}`,
+    `The Jira project PROJ is stopped: a claim marker of another server in PROJ-1 (comment 77001, 2026-12-23T04:26:40Z). Nothing new starts there, and work under way goes on. Once nothing else serves the project, run: ${COMMAND}`,
   );
   const [change] = projects({ reason: "unexplained-change", issueKey: null });
   for (const said of [
@@ -69,14 +84,38 @@ test("the hint names the project, the evidence and the command", () => {
   );
 });
 
+test("the hint names every piece that one word settles, and says when there may be more", () => {
+  const [three] = projects({ pieces: 3 });
+  expect(three?.hint).toStartWith(
+    "The Jira project PROJ is stopped: a claim marker of another server in PROJ-1 (comment 77001, 2026-12-23T04:26:40Z), PROJ-3 (comment 76999, 2026-12-23T04:26:40Z); a change by the Hub's own Jira account that no write of this Hub explains in PROJ-2 (history entry 77000, 2026-12-23T04:26:40Z). Another server, a person or an automation rule uses that account. Nothing new starts there",
+  );
+  expect(three?.evidence.map(({ issue, id }) => [issue, id])).toEqual([
+    ["PROJ-1", "77001"],
+    ["PROJ-2", "77000"],
+    ["PROJ-3", "76999"],
+  ]);
+  expect(three?.card).toContain("(comment 77001) and 2 more (see doctor).");
+  const [almost, full] = [49, 50].map((pieces) => projects({ pieces })[0]);
+  expect(almost).toMatchObject({ isFull: false });
+  expect(almost?.hint).not.toContain("may be more");
+  expect(almost?.card).toContain(" and 48 more");
+  expect(full).toMatchObject({ isFull: true, evidence: { length: 50 } });
+  expect(full?.hint).toContain(
+    "The Hub keeps no more than 50 of these, so there may be more.",
+  );
+  expect(full?.card).toContain(" and at least 49 more");
+});
+
 test("the hint names what else one word would start again", () => {
   const both = projects({ stopped: ["PROJ", "ELSE"] });
   expect(
     both.map(({ hint }) => /stopped there: (.*?)\. /.exec(hint)?.[1]),
   ).toEqual(["ELSE", "PROJ"]);
+  for (const { hint } of both)
+    expect(hint).toContain("This confirms the whole site. Look first at");
   const keys = Array.from({ length: 9 }, (_, n) => `KEY${n}`);
   expect(projects({ keys, stopped: keys })[0]?.hint).toContain(
-    "KEY1, KEY2, KEY3, KEY4, KEY5 and 3 more.",
+    `${keys.slice(1).join(", ")}.`,
   );
 });
 
@@ -85,7 +124,7 @@ test("Health shows a card to those who see the repository, and it always fits", 
     keys: ["K".repeat(64)],
     stopped: ["K".repeat(64)],
     issueKey: `${"K".repeat(64)}-${"9".repeat(18)}`,
-    id: "9".repeat(128),
+    id: "9".repeat(19),
     cloudId: "c".repeat(64),
   };
   for (const world of [
@@ -94,6 +133,9 @@ test("Health shows a card to those who see the repository, and it always fits", 
     { reason: "unexplained-change", issueKey: null },
     long,
     { ...long, reason: "unexplained-change" },
+    { ...long, issueKey: "K".repeat(256) },
+    { ...long, issueKey: "K".repeat(256), pieces: 50 },
+    { ...long, pieces: 50, reason: "unexplained-change", issueKey: null },
   ] satisfies World[]) {
     const [card] = stoppedProjectCards(
       projects(world),
@@ -101,7 +143,16 @@ test("Health shows a card to those who see the repository, and it always fits", 
     );
     expect(card?.reason?.length).toBeLessThanOrEqual(256);
     expect(card?.name.length).toBeLessThanOrEqual(256);
-    expect(card?.reason).toContain("To confirm: ");
+    const { cloudId = CLOUD, id = "77001", reason, pieces } = world as World;
+    // Also the shortest form says why, and that there is more.
+    expect(card?.reason).toMatch(
+      reason === "unexplained-change"
+        ? /unexplained history entry|by the Hub's own account/
+        : /another server/,
+    );
+    if (pieces) expect(card?.reason).toContain("at least 49 more (see doctor)");
+    expect(card?.reason).toContain(` ${id}`);
+    expect(card?.reason).toEndWith(`confirm jira.${cloudId}`);
   }
   expect(
     stoppedProjectCards(projects(), new Set(["repository-0"]))[0]?.reason,

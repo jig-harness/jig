@@ -2,30 +2,38 @@
 // stopped: which project, why, the issue that shows it, and the command that
 // confirms. `bind-source list`, `doctor` and Health say the same.
 import type { ViewerHealthSummary } from "@jig/protocol/contract";
-import type { RecoveredHubStorage } from "../storage/index.ts";
-import { trackerPartition } from "../storage/index.ts";
-import type { FoundEvidence } from "../storage/jira-evidence.ts";
+import {
+  type EvidenceOf,
+  type RecoveredHubStorage,
+  trackerPartition,
+} from "../storage/index.ts";
+import { type FoundEvidence, MAX_KEPT } from "../storage/jira-evidence.ts";
 import { canonicalJson } from "../storage/records.ts";
 import { jiraInstanceId, type SourcesConfig } from "./sources-config.ts";
+
+/** One piece of evidence, as people see it. */
+export interface ShownEvidence
+  extends Pick<FoundEvidence, "reason" | "id" | "atMs"> {
+  /** The key of the issue, or its ID while the Hub has not read it. */
+  readonly issue: string;
+}
 
 export interface StoppedProject {
   readonly projectId: string;
   readonly projectKey: string;
   readonly repositoryId: string;
-  readonly evidence: Pick<FoundEvidence, "reason" | "id" | "atMs"> & {
-    /** As people see it, or its ID while the Hub has not read it. */
-    readonly issue: string;
-  };
+  /** All that the Hub keeps, and so all that a confirmation settles. */
+  readonly evidence: readonly ShownEvidence[];
+  /** The Hub keeps no more, so there may have been more. */
+  readonly isFull: boolean;
   /** Everything that a person has to know before they confirm. */
   readonly hint: string;
-  /** The same, as short as Health takes it. */
+  /** The first piece and how many more there are, as short as Health takes it. */
   readonly card: string;
 }
 
 /** The most that Health shows of a reason. */
 const CARD_LENGTH = 256;
-/** How many other stopped projects are named. `list` has all of them. */
-const NAMED = 5;
 
 const isoTime = (ms: number) =>
   ms <= 8_640_000_000_000_000
@@ -36,67 +44,112 @@ const WHY = {
   "foreign-marker": {
     what: "comment",
     short: "a claim marker of another server",
+    brief: "another server's comment",
     long: "a claim marker of another server",
+    so: "",
   },
   "unexplained-change": {
     what: "history entry",
     short: "a change by the Hub's own account that it did not make",
-    long: "a change by the Hub's own Jira account that no write of this Hub explains, so another server, a person or an automation rule uses that account",
+    brief: "unexplained history entry",
+    long: "a change by the Hub's own Jira account that no write of this Hub explains",
+    so: " Another server, a person or an automation rule uses that account.",
   },
 } as const satisfies Record<
   FoundEvidence["reason"],
-  { readonly what: string; readonly short: string; readonly long: string }
+  Readonly<Record<"what" | "short" | "brief" | "long" | "so", string>>
 >;
 
-const alsoStopped = (keys: readonly string[]) => {
-  if (!keys.length) return "";
-  const more = keys.length - NAMED;
-  const names = keys.slice(0, NAMED).join(", ");
-  return ` This confirms the whole site. Look first at what else is stopped there: ${names}${more > 0 ? ` and ${more} more` : ""}.`;
-};
+/** Every piece, under what it shows. */
+function shownBy(evidence: readonly ShownEvidence[]) {
+  const reasons = [...new Set(evidence.map(({ reason }) => reason))];
+  const places = (of: FoundEvidence["reason"]) =>
+    evidence
+      .filter(({ reason }) => reason === of)
+      .map(
+        ({ issue, id, atMs }) =>
+          `${issue} (${WHY[of].what} ${id}, ${isoTime(atMs)})`,
+      )
+      .join(", ");
+  const said = reasons.map((of) => `${WHY[of].long} in ${places(of)}`);
+  return `${said.join("; ")}.${reasons.map((of) => WHY[of].so).join("")}`;
+}
 
-/** The stopped projects of the configured site. */
+/** The first piece and how many more there are, with all that a person needs to
+ * find and confirm it. A long key leaves less room, and the last form always
+ * fits. */
+function cardOf(
+  { itemId, id, reason }: FoundEvidence,
+  issue: string,
+  rest: string,
+  command: string,
+) {
+  const { what, short, brief } = WHY[reason];
+  const last = `Issue ID ${itemId}, ${brief} ${id}${rest}. To confirm: ${command}`;
+  return (
+    [
+      `${issue} shows ${short} (${what} ${id})${rest}. Nothing new starts. To confirm: ${command}`,
+      `${issue}, ${brief} ${id}${rest}. To confirm: ${command}`,
+    ].find((text) => text.length <= CARD_LENGTH) ?? last
+  );
+}
+
+/** Every other project that the same word starts again. */
+const alsoStopped = (keys: readonly string[]) =>
+  keys.length
+    ? ` This confirms the whole site. Look first at what else is stopped there: ${keys.join(", ")}.`
+    : "";
+
+/** The stopped projects of the configured site. `evidenceOf` is what the store
+ * keeps now, or what a confirmation settled. */
 export function stoppedProjects(
   { jira }: Pick<SourcesConfig, "jira">,
   storage: Pick<RecoveredHubStorage, "storedSource" | "sourceItem" | "fence">,
+  evidenceOf: EvidenceOf = (subject) =>
+    storage.storedSource(subject, storage.fence.recoveryEpoch)?.evidence,
 ): readonly StoppedProject[] {
   if (!jira) return [];
   const site = jiraInstanceId(jira);
   const stopped = jira.projects.flatMap((project) => {
-    const [evidence] =
-      storage.storedSource(
-        {
-          kind: "tracker",
-          trackerInstanceId: site,
-          trackerNamespace: project.projectId,
-        },
-        storage.fence.recoveryEpoch,
-      )?.evidence ?? [];
-    return evidence ? [{ project, evidence }] : [];
+    const kept = evidenceOf({
+      kind: "tracker",
+      trackerInstanceId: site,
+      trackerNamespace: project.projectId,
+    });
+    const [first] = kept ?? [];
+    return kept && first ? [{ project, kept, first }] : [];
   });
   const keys = stopped.map(({ project }) => project.key);
   const command = `main.js bind-source <configuration> confirm ${site}`;
-  return stopped.map(({ project, evidence }) => {
-    const { itemId, reason, id, atMs } = evidence;
-    const issue =
+  return stopped.map(({ project, kept, first }) => {
+    const issueOf = (item: string) =>
       storage.sourceItem(
         trackerPartition(site),
-        canonicalJson([project.projectId, itemId]),
-      )?.issueKey ?? `the issue with the ID ${itemId}`;
-    const { what, short, long } = WHY[reason];
-    const place = `${issue} shows ${long} (${what} ${id}, ${isoTime(atMs)})`;
-    const seen = `${issue} shows ${short} (${what} ${id}).`;
-    const card = `${seen} Nothing new starts. To confirm: ${command}`;
+        canonicalJson([project.projectId, item]),
+      )?.issueKey ?? `the issue with the ID ${item}`;
+    const shown = ({ itemId, reason, id, atMs }: FoundEvidence) => ({
+      issue: issueOf(itemId),
+      reason,
+      id,
+      atMs,
+    });
+    const evidence = kept.map(shown);
+    const isFull = kept.length >= MAX_KEPT;
+    const more = kept.length - 1;
+    const rest = more
+      ? ` and ${isFull ? "at least " : ""}${more} more (see doctor)`
+      : "";
+    const unkept = isFull
+      ? ` The Hub keeps no more than ${MAX_KEPT} of these, so there may be more.`
+      : "";
     return {
       projectId: project.projectId,
       projectKey: project.key,
       repositoryId: project.repositoryId,
-      evidence: { issue, reason, id, atMs },
-      hint: `The Jira project ${project.key} is stopped: ${place}. Nothing new starts there, and work under way goes on.${alsoStopped(keys.filter((key) => key !== project.key))} Once nothing else serves the project, run: ${command}`,
-      card:
-        card.length <= CARD_LENGTH
-          ? card
-          : `${seen.slice(0, 180)} To confirm: see main.js doctor.`,
+      evidence,
+      isFull,
+      hint: `The Jira project ${project.key} is stopped: ${shownBy(evidence)}${unkept} Nothing new starts there, and work under way goes on.${alsoStopped(keys.filter((key) => key !== project.key))} Once nothing else serves the project, run: ${command}`,
+      card: cardOf(first, issueOf(first.itemId), rest, command),
     };
   });
 }

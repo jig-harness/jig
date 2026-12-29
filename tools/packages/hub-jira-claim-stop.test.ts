@@ -28,6 +28,7 @@ import {
   type World,
 } from "./hub-jira-offers.ts";
 import { claim } from "./hub-offers-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 
 // A busy machine takes longer to answer over the loopback.
@@ -57,6 +58,16 @@ async function claimed(world: World) {
     { now: world.scratch.clock.now },
     enrollment.recoveryEpoch,
   );
+  /** Whether the Hub said that the project is stopped, for each report. */
+  const stops: boolean[] = [];
+  const told: Pick<HubClient, "signed"> = {
+    async signed(path, ...rest) {
+      const answer = await client.signed(path, ...rest);
+      const { payload } = answer as { payload: { stopped?: boolean } };
+      if (payload.stopped !== undefined) stops.push(payload.stopped);
+      return answer;
+    },
+  };
   const [event] = served.events;
   assert(event && "workId" in event.payload);
   return {
@@ -71,7 +82,8 @@ async function claimed(world: World) {
         )
         .toSorted(),
     client,
-    hub: jiraClaimHub(client, () => signerOf(enrollment)),
+    stops,
+    hub: jiraClaimHub(told, () => signerOf(enrollment)),
     issue: {
       workId: event.payload.workId,
       attempt: 1,
@@ -88,6 +100,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   await using world = await openJiraHub({ hasTwoProjects: true });
   const { bindings } = world.intake;
   const on = await claimed(world);
+  const { stops } = on;
   await using _running = on.running;
   const cards = (seen = [String(REPO_ID)]) =>
     (world.intake.sourceHealth(seen).sourceReads ?? []).filter(({ name }) =>
@@ -122,13 +135,15 @@ test("a report over the wire stops one project until the operator confirms", asy
     atMs: on.now() + 1,
   } as const;
   expect(await on.hub.tell(on.issue, evidence)).toBe(true);
+  expect(stops).toEqual([true]);
   const rows = jiraRows(await bindings.list());
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatchObject({
     state: "another-hub",
     project: "PROJ",
-    evidence: { issue: "PROJ-1", reason: "foreign-marker", id: "77001" },
+    evidence: [{ issue: "PROJ-1", reason: "foreign-marker", id: "77001" }],
   });
+  expect(rows[0]).not.toHaveProperty("mayBeMore");
   expect(rows[1]).toMatchObject({ state: "served" });
   const { hint } = rows[0] as unknown as { hint: string };
   for (const said of ["PROJ-1", "comment 77001", COMMAND])
@@ -150,6 +165,22 @@ test("a report over the wire stops one project until the operator confirms", asy
   ]);
   expect(cards()[0]?.reason?.length).toBeLessThanOrEqual(256);
   expect(cards(["another"])).toEqual([]);
+  // A site that waits for the operator after a restore shows it as well.
+  const inEpoch = (epoch: number) =>
+    storeWork(world.hub, (db) => {
+      db.run(
+        "UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',?) WHERE family='source-owner'",
+        [epoch],
+      );
+    });
+  const { recoveryEpoch } = world.hub.hub.fence;
+  inEpoch(recoveryEpoch - 1);
+  expect(cards()).toHaveLength(1);
+  expect(jiraRows(await bindings.list())).toMatchObject([
+    { state: "restore-unconfirmed", project: "PROJ", hint },
+    { state: "restore-unconfirmed" },
+  ]);
+  inEpoch(recoveryEpoch);
 
   // Nothing new of this project is offered, and the other one goes on.
   put(world, 2);
@@ -157,7 +188,25 @@ test("a report over the wire stops one project until the operator confirms", asy
   await read(OTHER_PROJECT_ID, 3);
   expect(await on.offered()).toEqual([`${OTHER_PROJECT_ID}/20003`]);
 
-  await bindings.confirm(JIRA_INSTANCE, "operator");
+  // The operator reads every piece before the word, and what it settled after.
+  const second = { ...evidence, reason: "unexplained-change", id: "77002" };
+  expect(await on.hub.tell(on.issue, second as never)).toBe(true);
+  const pieces = [
+    { ...evidence, issue: "PROJ-1" },
+    { ...second, issue: "PROJ-1" },
+  ];
+  expect(jiraRows(await bindings.list())[0]).toMatchObject({
+    evidence: pieces,
+    hint: expect.stringMatching(/comment 77001.*history entry 77002/),
+  });
+  expect(cards()[0]?.reason).toContain("comment 77001) and 1 more");
+  meetClocks(world);
+  expect(await bindings.confirm(JIRA_INSTANCE, "operator")).toMatchObject({
+    settled: [{ project: "PROJ", evidence: pieces }],
+  });
+  expect(await bindings.confirm(JIRA_INSTANCE, "operator")).not.toHaveProperty(
+    "settled",
+  );
   expect(cards()).toEqual([]);
   expect(jiraRows(await bindings.list())).toMatchObject([
     { state: "served" },
@@ -174,6 +223,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   assert(known);
   expect(known.confirmedAtMs).toBeGreaterThan(evidence.atMs);
   expect(await on.hub.tell(on.issue, evidence)).toBe(true);
+  expect(stops).toEqual([true, true, false]);
   expect(cards()).toEqual([]);
 });
 
@@ -246,6 +296,13 @@ test("more lease IDs than one question takes are asked in parts, and one lost pa
     "lease-200",
   ]);
   expect(asked).toEqual([100, 100, 50]);
-  failsAt = 5;
+  // Whoever writes markers cannot keep the claim busy with them.
+  const many = Array.from({ length: 1_001 }, (_, n) => `lease-${n}`);
+  expect(await hub.facts(issue, many)).toBeUndefined();
+  expect(asked).toHaveLength(3);
+  const gone = AbortSignal.abort();
+  expect(await hub.facts(issue, ids, gone)).toBeUndefined();
+  expect(asked).toHaveLength(4);
+  failsAt = 6;
   expect(await hub.facts(issue, ids)).toBeUndefined();
 });

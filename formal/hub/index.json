@@ -2267,12 +2267,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "1037c97c383f8d17adfe74e4580cc1a1324b70d02f3b4ee5af904960c53aee34",
+      "specSha256": "cc3e09f28bf472535f8ef3761f2c1a6f134b8d519eac714657dbff281773a8f9",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The two messages beside the frozen contract read and stop one Jira project. The bounded models have no source owner, and a stopped project only refuses more: it admits no transition that a model lacks."
+      "unchangedReason": "The two messages beside the frozen contract read and stop one Jira project. The bounded models have no source owner, and a stopped project only refuses more. How much evidence a confirmation settles decides only whether later evidence stops the project again."
     },
     {
       "id": "OP-ID-12",

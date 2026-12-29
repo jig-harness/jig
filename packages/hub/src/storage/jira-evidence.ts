@@ -15,7 +15,7 @@ import { sourceItemOf } from "./work-id.ts";
 const JIRA_CLOCK_MARGIN_MS = 300_000;
 /** The most evidence kept for one project. Any beyond it stops the project
  * again after the confirmation. */
-const MAX_KEPT = 50;
+export const MAX_KEPT = 50;
 
 /** Evidence, and the issue that shows it. */
 export interface FoundEvidence extends JiraEvidence {
@@ -119,18 +119,24 @@ export const isNews = (
     (known) => isSame(known, evidence) && evidence.atMs <= known.atMs,
   );
 
-/** The project's evidence with this one. The first one stays first. */
-export const withEvidence = (
+/** The project's evidence with this one. The first one stays first, and an
+ * edited comment takes the place of what it was. */
+export function withEvidence(
   kept: readonly FoundEvidence[] = [],
   found: FoundEvidence,
-): readonly FoundEvidence[] =>
-  kept.length >= MAX_KEPT ||
-  kept.some((known) => isSame(known, found) && found.atMs <= known.atMs)
-    ? kept
-    : [...kept, found];
+): readonly FoundEvidence[] {
+  const known = kept.find((one) => isSame(one, found));
+  if (known)
+    return found.atMs <= known.atMs
+      ? kept
+      : kept.map((one) => (one === known ? found : one));
+  return kept.length >= MAX_KEPT ? kept : [...kept, found];
+}
 
 /** What has to be known by its ID after a confirmation at `confirmedAtMs`: the
- * rest is older by its time. Nothing without such evidence. */
+ * rest is older by its time. Nothing without such evidence. No evidence is
+ * settled beyond the confirmation, whatever time a dispatcher gave it: what
+ * Jira dates later under the same ID is news. */
 export function settledBy(
   confirmedAtMs: number,
   ...lists: readonly (EvidenceBySource | undefined)[]
@@ -141,7 +147,11 @@ export function settledBy(
   )) {
     const recent = [...(settled[key] ?? []), ...evidence]
       .filter(({ atMs }) => atMs >= newsFrom(confirmedAtMs))
+      .map((one) => ({ ...one, atMs: Math.min(one.atMs, confirmedAtMs) }))
       .toSorted((a, b) => b.atMs - a.atMs)
+      .filter(
+        (one, at, all) => all.findIndex((other) => isSame(one, other)) === at,
+      )
       .slice(0, MAX_KEPT);
     if (recent.length) settled[key] = recent;
   }
