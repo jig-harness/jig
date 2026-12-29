@@ -4222,22 +4222,25 @@ A dispatcher that claims a Jira issue will look for another server at work in th
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
 finds, and the Hub stops that one project. It offers no issue there and refuses a
-claim of an offer made before. Work that a host has already claimed goes on, and
-so do the site's other projects. A change by a person, another app or an
+claim of an offer made before. An attempt that has claimed an issue and not yet
+launched an agent ends without one, and costs the issue no try. An agent that is
+at work goes on, and so do the site's other projects. A change by a person, another app or an
 automation rule stops nothing.
 
 `list` shows `another-hub` with the project's key, every piece of evidence and a
 `hint`. `doctor` names every piece too. The page's Health shows the first one and
 how many more there are. Each may come from a different server, so look at every
 issue in Jira and stop each other server. With 50 pieces, `list` has `mayBeMore`,
-because the Hub keeps no more than that. Then:
+because the Hub keeps no more than that. Any other piece, also an old one, then
+stops the project after your confirmation when a host reports it. Then:
 
 ```sh
 bun main.js bind-source hub.json confirm "jira.<cloudId>"
 ```
 
-This confirms every project of the site, so look first at the others that the
-hint names. The answer has every piece that it settled under `settled`: read it
+This confirms every configured project of the site, so look first at the others
+that the hint names. A stopped project that you took out of the configuration
+stays stopped: configure it again to see and confirm it. The answer has every piece that it settled under `settled`: read it
 once more for one that you had not seen. The same evidence does not stop the
 project again. Newer evidence does, and so does what Jira dates after the
 confirmation, even if a report had named it before. Binding another repository

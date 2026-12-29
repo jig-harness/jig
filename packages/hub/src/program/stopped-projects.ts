@@ -97,7 +97,7 @@ function cardOf(
 /** Every other project that the same word starts again. */
 const alsoStopped = (keys: readonly string[]) =>
   keys.length
-    ? ` This confirms the whole site. Look first at what else is stopped there: ${keys.join(", ")}.`
+    ? ` This confirms every configured project of the site. Look first at what else is stopped there: ${keys.join(", ")}.`
     : "";
 
 /** The stopped projects of the configured site. `evidenceOf` is what the store

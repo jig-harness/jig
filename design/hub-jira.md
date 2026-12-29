@@ -290,8 +290,10 @@ comment with one line that a program can read,
 The dispatcher tells the Hub what it found, by the ID and time of the comment
 or history entry and one of two reasons: a claim marker of another server, or a
 change by the Hub's own account that no write in the ledger explains. The Hub
-then offers and claims nothing new in that project. Work under way goes on, and
-so do the site's other projects.
+then offers and claims nothing new in that project, and admits no launch of an
+attempt that had claimed an issue there and not launched yet: that attempt ends
+without an agent and costs the issue no try. What was launched goes on, and so
+do the site's other projects.
 
 - **What a report can do.** It names no project: the Hub takes the project from
   the issue that the dispatcher holds, or held last, a lease of. So whatever
@@ -301,11 +303,17 @@ so do the site's other projects.
   its issue, its ID and its time. A confirmation settles exactly these pieces,
   and its answer names them again, also one that came in at the last moment.
   The Hub keeps 50 for a project. From then on `list` and `doctor` say that
-  there may be more, which stops the project again. Health has room for the first
+  there may be more. The Hub knows nothing of those, so after a confirmation of a
+  full list the time from which on evidence counts stays the earlier one. The 50
+  are known by their IDs, and any other stops the project when a dispatcher
+  reports it. That ends with the first confirmation of a list that was not full. Health has room for the first
   piece and the number of the others, and refers to `doctor`. A report names no
   server, so nobody can say from it how many other servers there are.
-- **What a confirmation covers.** One word of the operator speaks for the whole
-  site, so `list` and `doctor` name the other stopped projects before it. From
+- **What a confirmation covers.** One word of the operator speaks for all
+  configured projects of the site, so `list` and `doctor` name the other stopped
+  ones before it. They cannot show a project that is not configured, so the word
+  does not cover it: if it is stopped, it stays so with its evidence and its
+  earlier time. Once it is configured again it is shown, and needs a word. From
   then on, evidence from more than five minutes before the confirmation is old. The
   margin is there because the Hub's clock may run ahead of Jira's: without it a
   new marker could look old. Evidence within the margin that had stopped the

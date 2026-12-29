@@ -2,16 +2,28 @@
 // its Hub over the signed connection. The Hub offers nothing new there, says
 // which project, why and what to run, and goes on once the operator confirms.
 import { strict as assert } from "node:assert";
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { join } from "node:path";
+import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { mayStartLater } from "../../packages/dispatcher/src/host/lease.ts";
 import { jiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim-hub.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import {
   createHubClient,
+  type HostClock,
   type HubClient,
 } from "../../packages/protocol/src/hub-client.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
+import { SOURCE_INELIGIBLE_COOLDOWN_MS } from "../../packages/hub/src/storage/repo-hold-labels.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
-import { signerOf } from "./hub-effects-fixture.ts";
+import {
+  launch,
+  launched,
+  openLedger,
+  PATCH,
+  signerOf,
+} from "./hub-effects-fixture.ts";
 import {
   JIRA_INSTANCE,
   JIRA_PARTITION,
@@ -25,8 +37,10 @@ import {
   optionsOf,
   put,
   started,
+  together,
   type World,
 } from "./hub-jira-offers.ts";
+import { INSTANCE_ID } from "./hub-server-data.ts";
 import { claim } from "./hub-offers-fixture.ts";
 import { storeWork } from "./hub-work-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
@@ -69,7 +83,7 @@ async function claimed(world: World) {
     },
   };
   const [event] = served.events;
-  assert(event && "workId" in event.payload);
+  assert(event?.kind === "work.offered");
   return {
     running,
     evaluate,
@@ -82,6 +96,7 @@ async function claimed(world: World) {
         )
         .toSorted(),
     client,
+    lease: event.payload,
     stops,
     hub: jiraClaimHub(told, () => signerOf(enrollment)),
     issue: {
@@ -200,6 +215,12 @@ test("a report over the wire stops one project until the operator confirms", asy
     hint: expect.stringMatching(/comment 77001.*history entry 77002/),
   });
   expect(cards()[0]?.reason).toContain("comment 77001) and 1 more");
+  // However many sources there are, each piece is looked up once, and the first
+  // one again for the card.
+  const lookedUp = spyOn(world.hub.hub, "sourceItem");
+  await bindings.list();
+  expect(lookedUp).toHaveBeenCalledTimes(3);
+  lookedUp.mockRestore();
   meetClocks(world);
   expect(await bindings.confirm(JIRA_INSTANCE, "operator")).toMatchObject({
     settled: [{ project: "PROJ", evidence: pieces }],
@@ -305,4 +326,79 @@ test("more lease IDs than one question takes are asked in parts, and one lost pa
   expect(asked).toHaveLength(4);
   failsAt = 6;
   expect(await hub.facts(issue, ids)).toBeUndefined();
+});
+
+test("the Hub ends a claimed attempt whose project was stopped before its launch", async () => {
+  for (const isStopped of [true, false]) {
+    await using world = await openJiraHub();
+    const on = await claimed(world);
+    await using _running = on.running;
+    const { workId, attempt, leaseId } = on.issue;
+    const evidence = { reason: "foreign-marker", id: "77001" } as const;
+    if (isStopped)
+      expect(await on.hub.tell(on.issue, { ...evidence, atMs: on.now() })).toBe(
+        true,
+      );
+    using ledger = openLedger(
+      join(world.scratch.directory, "host"),
+      INSTANCE_ID,
+      world.scratch.clock.now,
+    );
+    let starts = 0;
+    const { grantRevision, evidenceRevision } = on.lease;
+    const lease = {
+      ...{ workId, attempt, leaseId },
+      ...{ grantRevision, evidenceRevision },
+    };
+    const result = await ledger.perform(lease, launch, async () => {
+      starts += 1;
+      return { applied: launched };
+    });
+    const code = "code" in result ? result.code : undefined;
+    expect([result.state, code, starts]).toEqual(
+      isStopped
+        ? ["not-started", "stale-revision", 0]
+        : ["running", undefined, 1],
+    );
+    if (!isStopped) continue;
+    // A final answer: the dispatcher takes its claim back, which the Hub admits,
+    // and ends the attempt.
+    expect(mayStartLater(result)).toBe(true);
+    const back = {
+      effectKind: "tracker.write",
+      target: {
+        sourceInstanceId: JIRA_INSTANCE,
+        itemId: "20001",
+        action: "state-transition",
+        targetState: "To Do",
+        bodyDigest: PATCH,
+        bindingAuthorityGeneration: 1,
+      },
+    } as const;
+    const proof = {
+      kind: "tracker-write-applied",
+      trackerRevision: 5,
+      observedAtMs: 1,
+    } as const;
+    expect(
+      await ledger.perform(lease, back, async () => ({ applied: proof })),
+    ).toMatchObject({ state: "applied" });
+    storeWork(world.hub, (db) => {
+      expect(
+        db
+          .query("SELECT status FROM effect WHERE effect_kind='launch'")
+          .values(),
+      ).toEqual([["abandoned"]]);
+    });
+    await hostHub(
+      openEnrollmentState(join(world.scratch.directory, "host"), INSTANCE_ID),
+      { now: world.scratch.clock.now } as HostClock,
+    ).release(on.issue as Grant, "source-ineligible");
+    // It cost the issue no try, so after the word and the wait that follows such
+    // an end the issue is offered again.
+    await together(world, SOURCE_INELIGIBLE_COOLDOWN_MS);
+    expect(await on.offered()).toEqual([]);
+    await world.intake.bindings.confirm(JIRA_INSTANCE, "operator");
+    expect(await on.offered()).toEqual([`${PROJECT_ID}/20001`]);
+  }
 });

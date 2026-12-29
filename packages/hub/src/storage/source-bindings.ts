@@ -59,6 +59,7 @@ import type { ExclusiveTarget } from "./exclusive-target.ts";
 import type { JiraEvidence } from "@jig/protocol/jira-claim";
 import {
   type EvidenceBySource,
+  afterWord,
   type FoundEvidence,
   isNews,
   jiraIssueOf,
@@ -66,7 +67,6 @@ import {
   leasesGivenOut,
   newsFrom,
   reportedIssue,
-  settledBy,
   withEvidence,
 } from "./jira-evidence.ts";
 
@@ -101,6 +101,9 @@ interface StoredOwner {
   /** The evidence that the operator's last word covers although its time does
    * not say so. */
   readonly settled?: EvidenceBySource;
+  /** By Jira project, an earlier time than that word, from which on evidence
+   * still counts there. */
+  readonly earlier?: Readonly<Record<string, number>>;
 }
 
 /** What the store says of a source whose owner has its bindings here. */
@@ -390,10 +393,19 @@ interface KeptOwner {
   readonly occurredAtMs: number;
 }
 
-/** When the operator last spoke for the source: for its owner, or by binding it. */
-const confirmedAt = (owner: KeptOwner, binding: ModeRecord): number =>
+/** When the operator last spoke for the owner. */
+const wordOf = ({ record, occurredAtMs }: KeptOwner): number =>
+  record.otherHubs?.sinceMs ?? occurredAtMs;
+
+/** When the operator last spoke for the source: for its owner, or by binding it.
+ * A Jira project that the last word did not cover in full has an earlier time. */
+const confirmedAt = (
+  owner: KeptOwner,
+  subject: SourceSubject,
+  binding: ModeRecord,
+): number =>
   Math.max(
-    owner.record.otherHubs?.sinceMs ?? owner.occurredAtMs,
+    owner.record.earlier?.[subjectKey(subject)] ?? wordOf(owner),
     binding.updatedAtMs,
   );
 
@@ -413,8 +425,8 @@ function stoppedBy(
   key: string,
   found: FoundEvidence,
   confirmedAtMs: number,
-): Pick<StoredOwner, "otherHubs" | "settled"> | undefined {
-  const { settled, otherHubs } = record;
+): Pick<StoredOwner, "otherHubs" | "settled" | "earlier"> | undefined {
+  const { settled, earlier, otherHubs } = record;
   const { sinceMs = occurredAtMs, seen, evidence } = otherHubs ?? {};
   const kept = evidence?.[key];
   const all = withEvidence(kept, found);
@@ -422,6 +434,7 @@ function stoppedBy(
     return undefined;
   return {
     ...(settled ? { settled } : {}),
+    ...(earlier ? { earlier } : {}),
     otherHubs: {
       sinceMs,
       seen: { [key]: found.reason, ...seen },
@@ -435,6 +448,17 @@ const isProjectOf =
   (projects: readonly string[]) =>
   (subject: SourceSubject): boolean =>
     projects.includes(subjectId(subject));
+
+/** Whether an attempt at this Jira issue may launch nothing, because its project
+ * is stopped or its site waits for the operator. Work of any other source, and of
+ * one that a registry answers for, is not judged. */
+export const jiraLaunchStopped =
+  (epoch: number) =>
+  (db: Queries, workId: string): boolean => {
+    const subject = jiraIssueOf(workId)?.subject;
+    const owner = subject && readOwner(db, ownerOf(subject))?.record;
+    return !!owner && !owner.inRegistry && !answersFor(owner, subject, epoch);
+  };
 
 /** What anyone may ask of the store, also of a backup that is not open yet. */
 export function sourceBindingReads(
@@ -469,7 +493,7 @@ export function sourceBindingReads(
         return {
           ok: true,
           value: {
-            confirmedAtMs: newsFrom(confirmedAt(owner, binding)),
+            confirmedAtMs: newsFrom(confirmedAt(owner, subject, binding)),
             settled: settled.map(({ reason, id, atMs }) => ({
               reason,
               id,
@@ -523,12 +547,27 @@ function sourceBindingOperations(
   now: () => number,
   jiraProjects: readonly string[] = [],
 ) {
+  const configuredKeys = new Set(
+    jiraProjects.map((project) => {
+      const [trackerInstanceId = "", trackerNamespace = ""] = parseStoredJson(
+        project,
+      ) as string[];
+      return subjectKey({
+        kind: "tracker",
+        trackerInstanceId,
+        trackerNamespace,
+      });
+    }),
+  );
   function keepOwner(
     db: Queries,
     subject: SourceSubject,
     actor: string,
     nowMs: number,
-    more: Pick<StoredOwner, "inRegistry" | "otherHubs" | "settled"> = {},
+    more: Omit<
+      StoredOwner,
+      "version" | "owner" | "recoveryEpoch" | "actor"
+    > = {},
     confirmedIn = epoch,
   ) {
     const owner = ownerOf(subject);
@@ -704,7 +743,8 @@ function sourceBindingOperations(
         if (!answersFor(owner.record, subject, epoch)) return unchanged;
         const { sinceMs = owner.occurredAtMs, seen = {} } =
           owner.record.otherHubs ?? {};
-        if (openedAtMs <= confirmedAt(owner, binding)) return unchanged;
+        if (openedAtMs <= confirmedAt(owner, subject, binding))
+          return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, owner.record.actor, nowMs, {
           otherHubs: {
@@ -739,7 +779,7 @@ function sourceBindingOperations(
           owner,
           subjectKey(subject),
           { reason, id, atMs, itemId },
-          confirmedAt(owner, binding),
+          confirmedAt(owner, subject, binding),
         );
         if (!more) return unchanged;
         // After a restore the owner stays unconfirmed, and the operator reads
@@ -751,8 +791,9 @@ function sourceBindingOperations(
     },
     /** The operator says that no other Hub works for the source's owner. The
      * time of each such word counts, because pull requests from before it do
-     * not. `settles` is told what evidence the word covers of each source, also
-     * of what came in while the operator gave it. */
+     * not. Of the Jira projects it covers those that are configured, because the
+     * operator was shown no other. `settles` is told what evidence the word covers
+     * of each source, also of what came in while the operator gave it. */
     confirmSourceOwner(
       subject: SourceSubject,
       actor: string,
@@ -763,10 +804,17 @@ function sourceBindingOperations(
         if (!owner) return refuse("not-found");
         if (owner.record.inRegistry) return refuse("person-required");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
-        const { settled, otherHubs } = owner.record;
-        const known = settledBy(nowMs, settled, otherHubs?.evidence);
-        keepOwner(db, subject, actor, nowMs, known);
-        settles?.((source) => otherHubs?.evidence?.[subjectKey(source)]);
+        const { otherHubs } = owner.record;
+        const left = afterWord(owner.record, nowMs, wordOf(owner), (key) =>
+          configuredKeys.has(key),
+        );
+        keepOwner(db, subject, actor, nowMs, left);
+        settles?.((source) => {
+          const key = subjectKey(source);
+          return left.otherHubs?.evidence[key]
+            ? undefined
+            : otherHubs?.evidence?.[key];
+        });
         return changed;
       });
     },

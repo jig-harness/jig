@@ -286,9 +286,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     return giveBack ?? (answer.kind === "served" ? "served" : "not-bound");
   };
 
-  const stopOf = ({ subject }: NamedSource) =>
+  const stopOf = (
+    { subject }: NamedSource,
+    stops = stoppedProjects(config, storage),
+  ) =>
     subject.kind === "tracker"
-      ? stoppedProjects(config, storage).find(
+      ? stops.find(
           ({ projectId }) =>
             projectId === subject.trackerNamespace &&
             sourceKindOf(subject.trackerInstanceId) === "jira",
@@ -297,21 +300,29 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
 
   /** Evidence about a Jira project is said also while its site waits for the
    * operator after a restore. */
-  function stoppedBy(named: NamedSource, isStopped: boolean) {
-    const stop = stopOf(named);
+  function stoppedBy(
+    named: NamedSource,
+    isStopped: boolean,
+    stops: readonly StoppedProject[],
+  ) {
+    const stop = stopOf(named, stops);
     if (stop) return { ...shownStop(stop), hint: stop.hint };
     return isStopped ? { otherHub: stored(named)?.otherHub } : {};
   }
 
   /** One line of `list`. */
-  function listed(named: NamedSource, answer: ScopeAnswer) {
+  function listed(
+    named: NamedSource,
+    answer: ScopeAnswer,
+    stops: readonly StoppedProject[],
+  ) {
     const isStopped =
       answer.kind === "unavailable" && answer.cause === ANOTHER_HUB;
     return {
       source: named.source,
       state: stateOf(named, answer),
       bindings: placeOf(named, answer),
-      ...stoppedBy(named, isStopped),
+      ...stoppedBy(named, isStopped, stops),
       ...(isLabelled(named.subject)
         ? {
             repositories: repositoriesOf(
@@ -457,12 +468,17 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       };
     },
     /** Who serves each configured source now, and where that is written. */
-    list: () =>
-      Promise.all(
-        sources.map(async (named) =>
-          listed(named, await scope.check(named.subject)),
-        ),
-      ),
+    async list() {
+      const answers = await Promise.all(
+        sources.map(async (named) => ({
+          named,
+          answer: await scope.check(named.subject),
+        })),
+      );
+      // Read once: a site can have many projects with much evidence.
+      const stops = stoppedProjects(config, storage);
+      return answers.map(({ named, answer }) => listed(named, answer, stops));
+    },
     async confirm(owner: string, actor: string) {
       const wanted = owner.toLowerCase();
       // While a registry is named, the store's bindings still need the word of the

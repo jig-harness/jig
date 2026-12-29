@@ -139,7 +139,11 @@ import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
-import { heldSources, sourceBindings } from "./source-bindings.ts";
+import {
+  heldSources,
+  jiraLaunchStopped,
+  sourceBindings,
+} from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
@@ -873,6 +877,7 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
+        jiraLaunchStopped(fence.recoveryEpoch),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),
