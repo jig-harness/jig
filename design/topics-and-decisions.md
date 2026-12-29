@@ -71,7 +71,7 @@ is why the shelf belongs here: people decide on what they saw.
 | `inbox.post` with kind `question` | Goes. It has no options and no answer. Kind `message` stays. |
 | The notebook's lists of what waits and of links | Go. They are produced from the records. The rest of the state becomes the topic's brief. |
 | Living reports in [the notebook design](post-hub-experience.md#read-a-living-report) | Become shelf items. |
-| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. |
+| The notebook's journal | Becomes entries in the topic's timeline that only the owner sees, unless they share it. Giving somebody *May lead* is how they do. |
 | An epic's shared notebook | Becomes a topic tied to that epic. |
 
 **The brief** has four parts: next act, owed, running and cautions. It holds at
@@ -324,8 +324,8 @@ and when the topic is frozen. Every write of the lead checks the term, the role
 and the access again, and writes still waiting are then refused.
 
 - **The owner's next session** takes the lead of the owner's own topic with one
-  command, when its token may use that topic. This happens whenever an agent's
-  context fills up, so it is in the first release.
+  command, when its token is marked for an agent and may use that topic. This
+  happens whenever an agent's context fills up, so it is in the first release.
 - **Another person** with the role *May lead* can take over, also while the
   first machine is off. The new session runs on that person's machine, accounts
   and rights. It receives the brief, the open questions, answers since the last

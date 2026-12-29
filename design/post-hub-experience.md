@@ -13,7 +13,7 @@ proposed capabilities alongside the [extension catalog](hub-protocol/catalog-eff
 
 ## Decided on 2026-12-29
 
-The maintainer decided three changes to this proposal, with
+The maintainer decided changes to this proposal, with
 [ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)
 and [the design of topics](topics-and-decisions.md). None of them is built. Where
 the text below says otherwise, these hold:
@@ -30,10 +30,23 @@ the text below says otherwise, these hold:
 - **A shared entry needs access to the topic,** and each source still guards its
   own facts. An entry may link to an issue that a member cannot read, and that
   member then learns nothing about it.
+- **A question with options is asked in a topic,** and `inbox.post` keeps only
+  messages. This comes from the [design of
+  topics](topics-and-decisions.md#four-things). The procedure under [Leave a
+  note or request a decision](#leave-a-note-or-request-a-decision) still sends
+  such questions through `inbox.post`, which takes them today. It changes in the
+  same step in which `inbox.post` stops taking questions, [step 3 of the build
+  order](topics-and-decisions.md#build-order).
 
-One point is not settled: an epic's shared notebook opens by default for
-authorized participants below, while a topic is private until its owner shares
-it. That needs a decision before an epic gets a topic.
+Not settled yet:
+
+- **Who sees an epic's topic.** Below, an epic's shared notebook opens by default
+  for authorized participants, while a topic is private until its owner shares
+  it. Recommended: the rule for topics holds for an epic's topic too. This is due
+  before an epic gets a topic.
+- **How a person picks a row in a report.** Below, each row has a frame of its
+  own. The design of topics shows the whole page in one sealed frame and accepts
+  nothing from inside. This is due with the shelf.
 
 ## How it works
 

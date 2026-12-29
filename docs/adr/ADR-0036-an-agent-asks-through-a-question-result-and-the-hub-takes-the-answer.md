@@ -166,6 +166,6 @@ It is decided and not built yet.
 | --- | --- | --- |
 | Asked by | A run that the hub started, as its result | The session that leads the topic |
 | Answered by | A person who may decide on that repository's work | The person asked or the topic's owner. One about a repository's work also needs the right to decide there. |
-| A second answer | Refused | Changes the first, which stays in the history |
+| A second answer | Refused | Refused, unless it names the answer it changes. The old one stays in the history. |
 | An answer from the agent's chat | None | An ordinary one can be reported by the leading session |
 | Proof that agents cannot reach the dashboard | Required | Not required for an ordinary question. A protected one is not answered in the first release. |

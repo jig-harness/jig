@@ -243,13 +243,13 @@ delegated auto-merge remain gated on that proof and item 9. Any future GitHub Ap
 approval flow requires separate authorization, revision binding, refresh,
 confirmation and auditing.
 
-<a id="merge-on-the-hub"></a>**Merge on the Hub.** Decided on 2026-12-29 and
-not built yet: on the Hub, Merge will be a tab of the Inbox instead of a view of
-its own
+<a id="merge-on-the-hub"></a>**Merge on the Hub.** Decided on 2026-12-29 and not
+built yet: on the Hub, Merge will be a tab of the Inbox instead of a view of its
+own
 ([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md),
 [design](topics-and-decisions.md#in-the-dashboard)). The act, its words and its
-checks stay, and so does the suggested order. Until the tab is built, the Hub has
-the view described above.
+checks stay, and so does the suggested order. Until the tab is built, the Hub
+keeps [its Merge page](merge-from-dashboard.md).
 
 **Inbox view.** Inbox carries every need the board's Needs you holds, including
 needs with no choice to pick (stopped drives, double claims, forge-blocked pull

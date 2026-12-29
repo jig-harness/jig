@@ -31,9 +31,10 @@ topics are built.
 
 Agents ask people for many decisions that belong to no repository. A
 [topic](../../GLOSSARY.md) is the proposed place for them on the
-[hub](../../GLOSSARY.md): a line of work with an owner, an audience, questions
-and tasks. The [design](../../design/topics-and-decisions.md) says how it works.
-Four rules in force stand in its way:
+[hub](../../GLOSSARY.md#hub): a line of work with an owner, an audience, questions
+and tasks. The [design](../../design/topics-and-decisions.md) says how it works,
+and its [schema chapter](../../design/topics-and-decisions-schema.md) how it is
+stored. These rules in force stand in its way:
 
 - **Access is per repository.** The hub refuses a person who may read none, and
   it cannot say "these three people".
@@ -52,29 +53,42 @@ Four rules in force stand in its way:
 
 - **Topic membership is a second source of access** beside repository rights,
   **and enough to sign in.** A person without any repository gets a session that
-  reaches their topics and nothing else.
+  reaches their topics and nothing else. A person whom the administrator revoked
+  stays refused, as
+  [ADR-0016 v1.21](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)
+  says.
 - **A topic is private until its owner shares it** with named people, each with
   one role:
 
 | Role | Sees | May |
 | --- | --- | --- |
-| *Asked* | The questions and tasks addressed to them, with the evidence those cite | Answer those and comment on them |
+| *Asked* | Only the questions and tasks addressed to them, with the evidence those cite | Answer those and comment on them |
 | *Member* | The brief, all decisions and tasks, and the topic's shelf items | The same, and comment on everything |
 | *May lead* | The same, and the journal | Also let their own session lead |
 | *Owner* | Everything | Answer every question, share, end the topic |
 
+The journal is the owner's alone until they share it. Giving somebody *May lead*
+is how they share it.
+
 - **"Absent" and "hidden" give the same reply.** The check runs before anything
   is counted, sorted or paged.
 - **A topic adds no repository right.** A link in it to an issue or pull request
-  shows nothing to somebody who may not read that repository.
+  shows nothing to somebody who may not read that repository. What the hub reads
+  from a repository follows the reader's rights there, also in the evidence that
+  a question cites. What a page itself says is another matter, and part of it is
+  [open](#before-sharing-is-built).
 - **What this does not cover:** whoever runs the hub's machine can read its
-  database. Jig says so at the start.
+  database. Jig says so at the start. And the hub's running numbers move with
+  every write, so somebody who watches them can tell that something was written,
+  never where, by whom or what.
 
 ### Which tokens reach a topic
 
 - **A person issues, in the dashboard, a token that lets an agent create
   topics.** It uses only the topics it created and those the person named for
-  it. Every other private topic stays closed to it.
+  it. Every other private topic stays closed to it. A program can get a token
+  too, for topics that the person names. Each request also tests that the token
+  is live and that its person still has access to the topic.
 - **A token that an administrator made for somebody never reaches a topic.**
 - **No token can answer, share, change an audience or hand over the lead.**
 
@@ -92,9 +106,9 @@ Four rules in force stand in its way:
 ### Which questions are protected
 
 - **The hub, not the agent, decides whether a question is
-  [protected](../../GLOSSARY.md).** It holds the list of kinds that may be
-  ordinary, and the agent's kind only picks from it. A question is protected
-  when its kind is not on that list, when its act is
+  [protected](../../GLOSSARY.md#ordinary-and-protected-questions).** It holds
+  the list of kinds that may be ordinary, and the agent's kind only picks from
+  it. A question is protected when its kind is not on that list, when its act is
   [`Authorize`](../../plugin/protocol/needs-and-answers.md), or when an option
   does not say that it can be undone.
 - **An ordinary answer is never an authorization.** It gives the agent no right
@@ -115,15 +129,16 @@ Four rules in force stand in its way:
 
 ### What an agent may report
 
-The [leading session](../../GLOSSARY.md) may [report](../../GLOSSARY.md) what a
-person typed in its chat, under the design's
-[six conditions](../../design/topics-and-decisions.md#reported-answers). In
-short:
+The [leading session](../../GLOSSARY.md) may
+[report](../../GLOSSARY.md#reported-answer) what a person typed in its chat,
+under [the design's
+conditions](../../design/topics-and-decisions.md#reported-answers). In short:
 
 1. The question is ordinary.
-2. The session belongs to the person asked or to the topic's owner. A run that
-   the hub or a [dispatcher](../../GLOSSARY.md) started never reports, and
-   neither does a program's token.
+2. The session belongs to the person asked or to the topic's owner. What one
+   person types never counts as another's answer. A run that the hub or a
+   [dispatcher](../../GLOSSARY.md) started never reports, and neither does a
+   program's token.
 3. The report quotes the person's message, or names the option they pressed in
    the agent's own dialog. Only that person and the owner see the whole message.
 4. Where the agent program can hand typed messages to Jig before the agent reads
@@ -140,18 +155,25 @@ on the same machine, which is why only an ordinary answer can be reported.
 ### How the hub tells who reports
 
 A leading session and a program both call with a token of the same person. The
-hub tells them apart by three things that it wrote down itself:
+hub tells them apart by what it wrote down itself:
 
 1. **The kind of credential.** A run that the hub or a dispatcher started has no
    person's token of its own, so a report with its credential is refused first.
-2. **The token's own terms.** The right to create topics marks a token for an
-   agent's session. The person gives it when they issue the token, and the
-   hub keeps it with the token. No later step adds it, and a refresh only
-   carries it on. A program's token names topics and operations and never has
-   this right. Without the right, a token can neither take the lead nor report.
+2. **The token's own mark.** The person says, when issuing a token, whether it is
+   for an agent they talk to or for a program. Without an answer it counts as a
+   program's. The hub keeps the mark with the token. Only the person's own
+   signed-in session sets it, a refresh keeps it and never adds it, and a token
+   that an administrator made never has it. Without the mark a token can neither
+   take the lead nor report. So it cannot ask questions either, because only the
+   leading session asks.
 3. **The lead.** The report carries the key that the hub gave to the session
    when it took the lead. The hub checks that the key is that of the current
-   term, and that the token's person is the one who holds the term.
+   [term](../../GLOSSARY.md#leading-session), that the token's person is the one
+   who holds the term, and that the token may use this topic.
+
+The right to create topics stays a right of its own and is not needed to lead a
+topic that the person named. The maintainer ruled on that right on 2026-12-29.
+The mark is the choice of this record, and approving the record confirms it.
 
 A name, a label or a client type that the caller states counts for nothing. What
 the hub cannot see is who holds a token. A person who gives an agent's token to
@@ -160,11 +182,11 @@ form that issues such a token therefore has to say what it allows.
 
 ### The lead is a term
 
-**The lead of a topic is a [term](../../GLOSSARY.md) with a key.** The number
-goes up with each change of hands. The session that takes the lead gets the key,
-and every write of the lead needs it. Each write checks the term, the role and
-the person's access again. So an old session cannot write, even after it has read
-the new number.
+**The lead of a topic is a term with a key.** The number goes up with each
+change of hands. The session that takes the lead gets the key, and every write
+of the lead needs it. Each write checks the term, the role and the person's
+access again. So an old session cannot write, even after it has read the new
+number.
 
 ### What this changes in earlier decisions
 
@@ -175,8 +197,8 @@ Each of these has a dated entry that links back here.
 | [ADR-0036](ADR-0036-an-agent-asks-through-a-question-result-and-the-hub-takes-the-answer.md#amendments) | Nothing for runs the hub started. A topic's question is another kind. |
 | [ADR-0014](ADR-0014-addresses-are-derived-and-requests-are-records.md#amendments), [ADR-0016](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#amendments), [ADR-0023](ADR-0023-browser-actions-use-a-local-unlock.md#amendments) | A topic's ordinary question is a new path beside theirs. ADR-0016 also gains the second source of access. |
 | [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md#amendments) and [the chat design](../../design/chat.md#a-question-in-a-topic) | A linked Jig sign-in answers a topic's question without a login at the forge. |
-| [Notebooks and reports](../../design/post-hub-experience.md#decided-on-2026-12-29) | The orchestration notebook no longer stays on its machine, and reports may run scripts in a sealed frame. |
-| [Merging from the dashboard](../../design/merge-from-dashboard.md#decision-of-2026-12-29), [the Merge view](../../design/dispatch-dashboard.md#merge-on-the-hub) and [the dashboard on a phone](../../design/hub-mobile.md#one-number-on-the-icon) | On the hub, Merge is a tab of the Inbox, and the icon counts everything that waits for the person. |
+| [Notebooks and reports](../../design/post-hub-experience.md#decided-on-2026-12-29) | The orchestration notebook no longer stays on its machine, and reports may run scripts in a [sealed frame](../../GLOSSARY.md#sealed-frame). |
+| [Merging from the dashboard](../../design/merge-from-dashboard.md#decision-of-2026-12-29), [the Merge view](../../design/dispatch-dashboard.md#merge-on-the-hub) and [the dashboard on a phone](../../design/hub-mobile.md#one-number-on-the-icon) | On the hub, Merge will be a tab of the Inbox, and the icon will count everything that waits for the person. |
 
 ## Alternatives considered
 
@@ -195,6 +217,12 @@ Each of these has a dated entry that links back here.
   and a proof that no agent can press the button.
 - **The proof of ADR-0036 for topics too.** Rejected: no topic could then be led
   from a machine on which the person also opens the dashboard.
+- **The right to create topics as the mark of an agent's token.** Not taken,
+  although the form would have one choice less and the token one field less. It
+  only guesses who is a program: a program that may create topics could also take
+  the lead and report. And a session that is to lead one named topic would need
+  the right to create topics, a colleague with *May lead* included. A person who
+  gives an agent's token to a program lets it report either way.
 - **The lead's key alone as the mark of a leading session.** Rejected: a
   program's token could take the lead of a topic named for it, and then report.
 - **A client type that the caller states.** Rejected: any program can state it.
@@ -212,6 +240,7 @@ Each of these has a dated entry that links back here.
 
 ### Costs
 
+- The form for a token has one more choice, and the token one more field.
 - Access has two sources, so every read has to check both, and a test has to
   show that no reply gives a private topic away.
 - "Can be undone" stays the agent's claim. The hub cannot check it, and the card
@@ -224,18 +253,64 @@ Each of these has a dated entry that links back here.
 
 ## What stays open
 
+### Before sharing is built
+
+The first storage and the first release do not need these points: there each
+topic has one owner and is private. **Sharing is not built before each of them is
+settled.** The recommendations are not decisions.
+
+- **Whether an invited person is a second tenant.**
+  [ADR-0016 v1.14](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)
+  keeps a hub for several people out of scope, and sharing brings a second
+  person. Recommended: a person invited to a topic is a guest of its owner and no
+  second tenant. A hub for unrelated organizations stays out of scope.
+- **What a device keeps of a topic.** The dashboard keeps its last list on the
+  device, and
+  [the rule for clearing it](ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
+  does not cover the end of a membership. A private question could stay on the
+  device of somebody who was removed. Recommended: a device keeps nothing of a
+  topic that belongs to somebody else. The price: such a question appears only
+  once the hub has answered. Clearing the list when a membership ends is weaker,
+  because a device that is offline does not hear of it.
+- **Who shows a page to somebody who is only asked.** What a page says is for the
+  owner to share. When they share a topic, the preview and its warning cover
+  that. But somebody who is only *Asked* sees the pages that their questions cite,
+  and the leading agent chooses what it cites. So an agent could show a person a
+  page without any act of the owner, also one that repeats something from a
+  repository which that person may not read. Recommended: when a question cites a
+  page that the person asked could not see before, the owner confirms once, with
+  the page in view, before the question is sent.
+- **Notices for somebody who has only topics.** Today [the hub ends a device's
+  notices](../../design/hub-mobile.md#one-number-on-the-icon) when its person
+  can read no repository any more. A person who has topics and no repository
+  would get none. Recommended: a subscription stays while the person can read a
+  repository or belongs to a topic. It ends when both are gone, and at once when
+  the administrator revokes the person.
+- **How an owner names somebody whom the hub has never seen,** and how the hub
+  knows that person again at sign-in.
+- **Two points that this record answers, but on which the maintainer has not
+  ruled.** A revoked person stays refused although they are a member of a topic:
+  that is the rule in force. And *May lead* shares the journal: that is how this
+  record reads the design, which says both that the journal is the owner's
+  unless they share it and that this role sees it.
+
+### Other points
+
 - **Which kinds of question may be ordinary.** The design does not name them. A
   kind that is not on the list is protected.
 - **How Jig proves that no agent reaches a browser,** and what the passkey step
   looks like.
-- **How an owner names somebody whom the hub has never seen,** and how the hub
-  knows that person again at sign-in. This has to be settled before sharing is
-  built.
 - **Which agent programs can hand typed messages to Jig** before the agent reads
   them.
 - **How a chat account is linked to a Jig sign-in, and who sends a topic's chat
   message.** Both are named in
   [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md#amendments).
+- **How the permanent log names a person without their name.** This is settled
+  with the storage, and
+  [no writer ships before it is](../../design/topics-and-decisions-schema.md).
+- **Who sees an epic's topic, and how a person picks a row in a report.** Both are
+  named in
+  [the notebooks design](../../design/post-hub-experience.md#decided-on-2026-12-29).
 - **Sharing with a team.** A hub team has no list of members, so sharing is with
   named people for now.
 
@@ -245,4 +320,4 @@ Not checkable by a pattern, and the repository has no decision-rules catalog.
 The design lists [what must hold](../../design/topics-and-decisions.md#what-must-hold)
 and the test for each line. Those tests are written with the parts they cover.
 For the rule on reports, a test tries every kind of credential, with and without
-the right to create topics, and with a current, an old and no key.
+the mark for an agent, and with a current, an old and no key.

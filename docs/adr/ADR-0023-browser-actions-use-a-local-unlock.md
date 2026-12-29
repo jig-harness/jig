@@ -330,12 +330,13 @@ drive parked included.
 
 ### 2026-12-29 — the Hub takes the answer to a topic's ordinary question (v1.4)
 
-Touches the Decision section. Decided and not built yet: the answer to an
-ordinary question in a [topic](../../GLOSSARY.md) will go from the dashboard to
-the Hub, a new path beside the ones above
+Touches the Decision section and the proof about hosts of v1.1 and v1.3. Decided
+and not built yet: the answer to an ordinary question in a
+[topic](../../GLOSSARY.md) will go from the dashboard to the Hub, a new path
+beside the ones above
 ([ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)).
 It needs the person's dashboard session and the origin and cross-site request
-checks. Two rules of this record do not apply to it:
+checks. These rules of this record do not apply to it:
 
 - **No proof about hosts.** An agent that can reach the dashboard could press the
   button. It would gain no right by it, since such an answer authorizes nothing

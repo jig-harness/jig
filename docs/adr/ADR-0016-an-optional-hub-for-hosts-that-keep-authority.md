@@ -461,9 +461,11 @@ host's session is review's to hold.
 
 Touches the sign-in and grant rules of
 [v1.10](#2026-12-15--hub-native-human-sign-in-self-enrollment-contributor-mode-and-host-owner-feed-scope-v110)
-and [v1.21](#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121),
-and the rule that a person's act is never made through the hub. Both changes are
-decided in
+and
+[v1.21](#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121),
+and the rule of [v1.11](#2026-12-16--hosted-application-and-managed-mode-v111)
+that people's decisions stay on their existing paths. Both changes are decided
+in
 [ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)
 and not built yet.
 
@@ -478,6 +480,23 @@ and not built yet.
   It is no authorization. An answer to a decision that a drive parked, merging
   and `jig send` keep their paths, and the hub writes nothing to the forge or the
   tracker as the person.
+
+These rules of this record do not fit a shared topic yet. They are open, and
+sharing is not built before they are settled. The recommendations are not
+decisions:
+
+- **Several people on one hub.**
+  [v1.14](#2026-12-21--one-persons-several-github-owners-are-one-hubs-scope-v114)
+  keeps a hub that serves several people out of scope, and sharing a topic brings
+  a second person to one person's hub. Recommended: a person invited to a topic
+  is a guest of its owner and no second tenant. A hub for unrelated organizations
+  stays out of scope.
+- **The list kept on a device.**
+  [v1.15](#2026-12-21--the-dashboard-keeps-its-last-list-on-the-device-v115)
+  clears it when the hub refuses or narrows the grant. The end of a membership
+  does neither, so today's rule does not cover it. Recommended: a device keeps
+  nothing of a topic that belongs to somebody else. The price: such a question
+  appears only once the hub has answered.
 
 ### 2026-12-24 · A Jira site may sign in with a 3LO app, and that is built first (v1.22)
 
