@@ -352,6 +352,7 @@ describe("drive-status.ts round records", () => {
         unresolved: 1,
         buildFailed: true,
         conflict: true,
+        grounds: [],
         // This thread's permalink carries no comment number.
         gaps: { newComments: "not-read" },
         seenComment: null,
