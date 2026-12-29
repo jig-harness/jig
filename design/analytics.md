@@ -612,7 +612,7 @@ Rights are applied before anything is read, joined, counted or sorted.
 | --- | --- |
 | May read work in a repository (`work.read`) | Its changes, times, rounds, findings, what came back, and the model |
 | May also read its costs (a new right, `costs.read`, for each repository) | Tokens, money, the month, and trials that are decided by use |
-| May see the whole fleet (`health.read` or `fleet.read` for the whole fleet) | Also accounts, fees and caps, in Health as today. The use of a whole host is shown only when those whole-fleet grants together cover every configured repository without doubt |
+| May see the whole fleet (`health.read` or `fleet.read` for the whole fleet) | Also the accounts' budget windows and limits, in Health as today. The use of a whole host is shown only when those whole-fleet grants together cover every configured repository without doubt |
 | May export (`hub.export`, planned) | The rows of what they may read, as a file |
 
 ### Costs
@@ -957,14 +957,19 @@ He also said yes to recording now, with nothing shown to anybody:
   rejected, and whether a person or an automatic reviewer raised it. No text and
   no name.
 
-After 180 days the detail of a run leaves Results, and no run there leads to a
-single pull request. Purging a repository hides its analytics at once, cached
-answers included; upkeep then deletes these rows, and a restored hub applies
-the purge before it serves. What the hub keeps for its own work (launches,
-offers, publications, spend for the daily caps, tracker data and full
-pull-request reads), its recovery log, older backups and exports that were
-already sent can still identify the work: see [The kept row](#the-kept-row). The owner accepts that scope, or not, before the
-first of these pieces is merged. Each piece is a pull request of its own, which the
+When a run reaches its 180-day deadline, Results stops showing its detail or
+linking it to a pull request. A repository purge hides the Results data it
+covers immediately, including cached answers. Upkeep deletes the covered detail
+rows, and a restored hub applies the purge before serving. What the hub keeps
+for its own work (launches, offers, publications, spend for the daily caps,
+tracker data and full pull-request reads), its recovery log, older backups and
+exports that were already sent can still identify the work: see
+[The kept row](#the-kept-row). The owner has accepted that scope for the
+recording. Making the log erasable
+([#5531](https://github.com/jig-harness/jig/issues/5531)) comes before the first
+customer uses a hub.
+
+Each piece is a pull request of its own, which the
 owner sees before it is merged.
 
 **Still for a person to decide:** whether an export may change while it is read
