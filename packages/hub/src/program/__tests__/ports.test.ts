@@ -6,10 +6,17 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { connect, createServer, type Server } from "node:net";
+import { Server as HttpServer } from "node:http";
+import {
+  type AddressInfo,
+  connect,
+  createServer,
+  Server as NetServer,
+  type Server,
+} from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../recovery-log/port.ts";
 import { startHub } from "../../server.ts";
 import { bindUnixSocket } from "../../server/unix-socket.ts";
@@ -339,5 +346,153 @@ test.each([false, true])(
     expect(again.servers.host).toBeDefined();
     expect(again.servers.webhooks).toBeDefined();
     expect(again.servers.feed).toBeDefined();
+  },
+);
+
+async function startTestHub(
+  reserved?: Awaited<ReturnType<typeof reserveListeners>>,
+) {
+  const started = await startHub({
+    instanceId: "hub",
+    recoveryEpoch: 1,
+    startup: {
+      expectedManifestDigest: "a".repeat(64),
+      expectedPackageDigest: "b".repeat(64),
+      packageDigest: "b".repeat(64),
+      compatiblePackageDigests: [],
+      schemaVersion: HUB_SCHEMA_VERSION,
+      recovery: {
+        local: EMPTY_RECOVERY_CHECKPOINT,
+        anchor: EMPTY_RECOVERY_CHECKPOINT,
+        recoveryEpoch: 1,
+        quarantineEndsAtMs: null,
+      },
+    },
+    listeners: {
+      host: loopback(0),
+      webhooks: loopback(0),
+      feed: loopback(0),
+    },
+    ...(reserved ? { reservations: reserved.servers } : {}),
+    authMode: "front",
+    dashboardOrigin: "https://machine.example.ts.net:8450",
+    signingKey: createPrivateKey(
+      "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END PRIVATE KEY-----\n",
+    ),
+    onDefect: () => undefined,
+  });
+  expect(started.ok).toBe(true);
+  if (!started.ok) throw new Error(started.failure.reason);
+  return started.value;
+}
+
+test.each([
+  [false, 1],
+  [false, 2],
+  [true, 1],
+  [true, 2],
+] as const)(
+  "startHub stop retries only still-open listeners (reserved=%s, failures=%i)",
+  async (useReserved, failuresBeforeClose) => {
+    const reserved = useReserved
+      ? await reserveListeners({
+          host: loopback(0),
+          webhooks: loopback(0),
+          feed: loopback(0),
+        })
+      : undefined;
+    const realHttpClose = HttpServer.prototype.close;
+    const realNetClose = NetServer.prototype.close;
+    let hostTarget: HttpServer | NetServer | undefined;
+    const closeCalls = new Map<HttpServer | NetServer, number>();
+    let remainingFailures: number = failuresBeforeClose;
+    let hostPort = 0;
+
+    const matchPort = (server: HttpServer | NetServer) => {
+      const address = server.address() as AddressInfo | string | null;
+      return (
+        address !== null &&
+        typeof address !== "string" &&
+        address.port === hostPort
+      );
+    };
+
+    using _httpClose = spyOn(HttpServer.prototype, "close").mockImplementation(
+      function (this: HttpServer, callback?: (err?: Error) => void) {
+        if (!useReserved) {
+          if (!hostTarget && matchPort(this)) hostTarget = this;
+          closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
+          if (this === hostTarget && remainingFailures > 0 && callback) {
+            remainingFailures -= 1;
+            queueMicrotask(() =>
+              callback(new Error("simulated http close failure")),
+            );
+            return this;
+          }
+        }
+        return realHttpClose.call(this, callback);
+      },
+    );
+    using _netClose = spyOn(NetServer.prototype, "close").mockImplementation(
+      function (this: NetServer, callback?: (err?: Error) => void) {
+        if (useReserved) {
+          if (!hostTarget && matchPort(this)) hostTarget = this;
+          closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
+          if (this === hostTarget && remainingFailures > 0 && callback) {
+            remainingFailures -= 1;
+            queueMicrotask(() =>
+              callback(new Error("simulated reservation close failure")),
+            );
+            return this;
+          }
+        }
+        return realNetClose.call(this, callback);
+      },
+    );
+
+    const running = await startTestHub(reserved);
+    hostPort = Number(running.listeners.host.port);
+    try {
+      for (let attempt = 1; attempt <= failuresBeforeClose; attempt++) {
+        const failedStop = await running.stop(1_000);
+        expect(failedStop).toMatchObject({
+          ok: false,
+          failure: { code: "listener-close-failed" },
+        });
+        expect(hostTarget).toBeDefined();
+        if (hostTarget) expect(closeCalls.get(hostTarget)).toBe(attempt);
+        for (const [server, count] of closeCalls) {
+          if (server !== hostTarget) expect(count).toBe(1);
+        }
+        await expect(
+          reserveListeners({ host: loopback(hostPort) }),
+        ).rejects.toMatchObject({ code: "listener-bind-failed" });
+      }
+
+      const finalStop = await running.stop(1_000);
+      expect(finalStop).toEqual({ ok: true, value: undefined });
+      if (hostTarget) {
+        expect(closeCalls.get(hostTarget)).toBe(failuresBeforeClose + 1);
+      }
+      for (const [server, count] of closeCalls) {
+        if (server !== hostTarget) expect(count).toBe(1);
+      }
+      await using again = await reserveListeners({ host: loopback(hostPort) });
+      expect(again.servers.host).toBeDefined();
+    } finally {
+      remainingFailures = 0;
+      if (hostTarget?.listening) {
+        await new Promise<void>((resolve) => {
+          if (hostTarget instanceof HttpServer) {
+            realHttpClose.call(hostTarget, () => resolve());
+          } else if (hostTarget) {
+            realNetClose.call(hostTarget, () => resolve());
+          } else {
+            resolve();
+          }
+        });
+      }
+      if (reserved) await reserved[Symbol.asyncDispose]();
+    }
   },
 );

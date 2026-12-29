@@ -45,7 +45,11 @@ import {
   EMPTY_RECOVERY_CHECKPOINT,
   type HostedRecoveryLog,
 } from "../../packages/hub/src/recovery-log/port.ts";
-import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
+import {
+  HUB_SCHEMA_VERSION,
+  type RunningHub,
+  startHub,
+} from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
 import { databaseOf } from "../../packages/hub/src/storage/database.ts";
 import type {
@@ -407,69 +411,58 @@ export async function openHub(
 
   const authListener = (path?: string) => (path ? { path } : listener);
 
-  async function closeHubStorage(hub: RecoveredHubStorage) {
-    if (options.recovery || options.postgres) await hub.stop();
-    else hub[Symbol.dispose]();
-  }
+  const closeHubStorage = (hub: RecoveredHubStorage) =>
+    options.recovery || options.postgres ? hub.stop() : hub[Symbol.dispose]();
 
   type StartResources = {
     hub?: RecoveredHubStorage | undefined;
     pushStore?: ReturnType<typeof openOptionalPushStore> | undefined;
     hostOffers?: ReturnType<typeof hostFeed> | undefined;
     feed?: ReturnType<typeof feedReads> | undefined;
-    server?:
-      | Extract<Awaited<ReturnType<typeof startHub>>, { ok: true }>["value"]
-      | undefined;
-    notices?:
-      | ReturnType<ReturnType<typeof connectConnectors>["start"]>
-      | undefined;
+    server?: RunningHub | undefined;
+    notices?: AsyncDisposable | undefined;
     pushDelivery?: PushDeliveryHandle | undefined;
   };
-
-  function closedState(target: StartResources) {
-    return {
-      pushDelivery: !target.pushDelivery,
-      pushStore: !target.pushStore,
-      hostOffers: !target.hostOffers,
-      feed: !target.feed,
-      server: !target.server,
-      notices: !target.notices,
-      hub: !target.hub,
-    };
-  }
+  type ClosedKey = keyof StartResources;
+  const closedState = (target: StartResources) =>
+    new Set<ClosedKey>(
+      (Object.keys(target) as ClosedKey[]).filter((key) => target[key]),
+    );
 
   async function closeInstance(
     target: StartResources,
-    closed: ReturnType<typeof closedState>,
+    open: Set<ClosedKey>,
     errors: unknown[],
     checkDefects?: () => void,
   ) {
-    closed.pushDelivery = await runCleanupStep(
-      closed.pushDelivery,
-      errors,
-      () => target.pushDelivery?.stop(),
-    );
-    closed.pushStore = await runCleanupStep(closed.pushStore, errors, () =>
-      target.pushStore?.close(),
-    );
-    closed.hostOffers = await runCleanupStep(closed.hostOffers, errors, () =>
-      target.hostOffers?.stop(),
-    );
-    closed.feed = await runCleanupStep(closed.feed, errors, () =>
-      target.feed?.[Symbol.dispose](),
-    );
-    closed.server = await runCleanupStep(closed.server, errors, async () => {
-      const stopped = await target.server?.stop(1_000);
-      assert(stopped?.ok, JSON.stringify(stopped));
-    });
-    closed.notices = await runCleanupStep(closed.notices, errors, () =>
-      target.notices?.[Symbol.asyncDispose](),
-    );
+    const steps: readonly [ClosedKey, () => unknown][] = [
+      ["pushDelivery", () => target.pushDelivery?.stop()],
+      ["pushStore", () => target.pushStore?.close()],
+      ["hostOffers", () => target.hostOffers?.stop()],
+      ["feed", () => target.feed?.[Symbol.dispose]()],
+      [
+        "server",
+        async () => {
+          const stopped = await target.server?.stop(1_000);
+          assert(stopped?.ok, JSON.stringify(stopped));
+        },
+      ],
+      ["notices", () => target.notices?.[Symbol.asyncDispose]()],
+    ];
+    for (const [key, step] of steps) {
+      if (await runCleanupStep(!open.has(key), errors, step)) open.delete(key);
+    }
     if (checkDefects) await runCleanupStep(false, errors, checkDefects);
-    closed.hub = await runCleanupStep(closed.hub, errors, () =>
-      target.hub ? closeHubStorage(target.hub) : undefined,
-    );
-    return Object.values(closed).every(Boolean);
+    if (
+      await runCleanupStep(
+        !open.has("hub"),
+        errors,
+        () => target.hub && closeHubStorage(target.hub),
+      )
+    ) {
+      open.delete("hub");
+    }
+    return open.size === 0;
   }
 
   async function unwindStart(
@@ -764,14 +757,15 @@ export async function openHub(
     anchor[Symbol.dispose]();
     throw error;
   }
-  let forwarderClosed = false;
-  let anchorClosed = false;
+  const outerClosed = { forwarder: false, anchor: false };
   async function disposeAll(errors: unknown[]) {
-    await runCleanupStep(!running, errors, () => stop());
-    forwarderClosed = await runCleanupStep(forwarderClosed, errors, () =>
-      forwarder[Symbol.asyncDispose](),
+    await runCleanupStep(!running, errors, stop);
+    outerClosed.forwarder = await runCleanupStep(
+      outerClosed.forwarder,
+      errors,
+      () => forwarder[Symbol.asyncDispose](),
     );
-    anchorClosed = await runCleanupStep(anchorClosed, errors, () =>
+    outerClosed.anchor = await runCleanupStep(outerClosed.anchor, errors, () =>
       anchor[Symbol.dispose](),
     );
   }
