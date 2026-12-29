@@ -454,7 +454,8 @@ and the [common rules](#common-schema-and-wire-rules).
   not decided there is refused to every token. That version
   uses the JSON Schema draft that the contract already uses.
 - **`export.start`** takes the collections and returns the header: the export's
-  ID, the time, the grant, the classes left out and the first page cursor. It
+  ID, the time, the grant, the classes left out, the usage withheld for want of
+  `health.read` and the first page cursor. It
   writes one history record, and a repeated start is another export. A viewer has
   12 starts an hour, counted since the Hub last started.
   **`export.page`** returns at most 200 rows and 1 MiB, within 15 seconds, and no

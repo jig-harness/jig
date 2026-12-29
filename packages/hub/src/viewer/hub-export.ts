@@ -13,6 +13,7 @@ import {
   EXPORT_LEFT_OUT,
   type LeftOut,
   MAX_EXPORT_ROWS,
+  type Withheld,
 } from "@jig/protocol/hub-export";
 import {
   type CursorOwner,
@@ -31,7 +32,11 @@ import { measurementReader } from "../adapters/viewer/measurement-reader.ts";
 import { createRecoveredWorkList } from "../adapters/viewer/recovered-work-list.ts";
 import type { BoundRepository } from "../adapters/viewer/work-rows.ts";
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
-import { exportAccess, repositoriesWith } from "../core/viewer/access.ts";
+import {
+  exportAccess,
+  repositoriesWith,
+  usageWithheld,
+} from "../core/viewer/access.ts";
 import type { ViewerAccess } from "../core/viewer/ports.ts";
 import { accepted, viewerValue } from "../identity/refusals.ts";
 import { teamList } from "../identity/team-administration.ts";
@@ -419,7 +424,8 @@ export function hubExportHandlers(
     viewer: ViewerAccess,
     signal: AbortSignal,
   ): Promise<Page> {
-    // The rights of the four collections of an item are the same.
+    // The four collections of an item are read together. Its rows of usage are
+    // decided one by one.
     const access = exportAccess(
       viewer,
       cursor.step === "items" ? "work" : cursor.step,
@@ -457,6 +463,8 @@ export function hubExportHandlers(
       const [step] = stepsOf(collections);
       if (!step || !collections.every((one) => exportAccess(access, one)))
         throw new RequestRefusal("outside-scope");
+      const repositories =
+        !asked || asked.includes("usage") ? usageWithheld(access) : [];
       const leave = enter(access);
       try {
         begin(access);
@@ -483,6 +491,13 @@ export function hubExportHandlers(
           exportId,
           collections,
           leftOut: EXPORT_LEFT_OUT,
+          ...(repositories.length
+            ? {
+                withheld: [
+                  { collection: "usage", needs: "health.read", repositories },
+                ] satisfies Withheld[],
+              }
+            : {}),
           nextCursor: cursors.seal(PURPOSE, first),
         });
       } finally {

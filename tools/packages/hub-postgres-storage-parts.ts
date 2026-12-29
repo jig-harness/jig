@@ -87,6 +87,8 @@ const SECONDS: Readonly<Record<string, number>> = {
   "round-waits": 7,
   "gathered-crash": 7,
   reply: 7,
+  // Reckoned from one run on one machine, not yet measured on a hosted one.
+  "hub-export-usage": 12,
   "checkpoint-timing": 6,
   "source-replay": 6,
   "measurement-upkeep": 6,
@@ -137,8 +139,9 @@ export function dealt(files: readonly string[], count: number): string[][] {
 export const storageParts: readonly (readonly string[])[] = dealt(
   [
     ...filesOf("tools/design/hub-storage*.test.ts"),
-    // A whole Hub on PostgreSQL, over its real listeners.
+    // Whole Hubs on PostgreSQL, over their real listeners.
     "tools/packages/hub-working-set.test.ts",
+    "tools/packages/hub-export-usage.test.ts",
   ],
   partFiles.length,
 );

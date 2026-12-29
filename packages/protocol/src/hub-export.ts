@@ -5,6 +5,7 @@
 // Hub 1.0 contract, so an older Hub answers 404.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
 import {
+  boundedString,
   closed,
   described,
   DIGEST_PATTERN,
@@ -212,6 +213,15 @@ const leftOut = closed(
 );
 export type LeftOut = ReadShape<typeof leftOut>;
 
+/** Rows that the token may not read, although it may read the work they are of:
+ * their collection, the right it lacks, and for which repositories. */
+const withheld = closed({
+  collection: literal("usage"),
+  needs: literal("health.read"),
+  repositories: listOf(boundedString(3, 256), 1),
+});
+export type Withheld = ReadShape<typeof withheld>;
+
 const id = text(IDENTIFIER_PATTERN);
 const cursor = text(/^[A-Za-z0-9_-]{1,4096}$/);
 const collections = listOf(
@@ -242,12 +252,16 @@ const START_REPLY = closed({
   v: literal(1),
   id,
   replyTo: id,
-  payload: closed({
-    ...GRANT,
-    collections,
-    leftOut: listOf(oneOf(EXPORT_LEFT_OUT)),
-    nextCursor: cursor,
-  }),
+  payload: closed(
+    {
+      ...GRANT,
+      collections,
+      leftOut: listOf(oneOf(EXPORT_LEFT_OUT)),
+      nextCursor: cursor,
+    },
+    /** Absent if nothing that was asked for is withheld. */
+    { withheld: listOf(withheld, 1, 1) },
+  ),
 });
 export type ExportStartReply = ReadShape<typeof START_REPLY>;
 

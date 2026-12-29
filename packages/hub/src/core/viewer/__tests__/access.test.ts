@@ -14,6 +14,7 @@ import {
   holdsOn,
   hostsOn,
   joined,
+  usageWithheld,
   operatesOn,
   repositoriesWith,
   wholeFleetAccess,
@@ -174,6 +175,10 @@ describe("what an export may hold", () => {
       (one) =>
         one.capabilities.includes(right) && one.repositories.includes(repoId),
     );
+  const readsWork = (parts: readonly AccessPart[], repoId: string) =>
+    gives(parts, "hub.export", repoId) && gives(parts, "work.read", repoId);
+  const healthIn = (parts: readonly AccessPart[], repoId: string) =>
+    gives(parts, "health.read", repoId);
   const wholeHub = ({ capabilities, fleetScope }: AccessPart) =>
     capabilities.includes("hub.export") &&
     capabilities.includes("teams.configure") &&
@@ -184,6 +189,13 @@ describe("what an export may hold", () => {
     const found = exportAccess(access(...parts), collection);
     if (collection === "settings" || collection === "teams")
       return !!found === parts.some(wholeHub) ? [] : ["whole Hub"];
+    if (collection === "usage") {
+      const some = [X, Y].some(
+        (repoId) => readsWork(parts, repoId) && healthIn(parts, repoId),
+      );
+      if (!!found !== some) return ["usage"];
+      if (!found) return [];
+    }
     const right = collection === "health" ? "health.read" : "work.read";
     const wrong = [X, Y].flatMap((repoId) =>
       [right, "work.read", "health.read", "fleet.read"].flatMap((one) => {
@@ -243,9 +255,30 @@ describe("what an export may hold", () => {
           ? wholeHub(own)
           : collection === "health"
             ? holdsAll("hub.export", "health.read")
-            : holdsAll("hub.export", "work.read") && repositories.length > 0;
+            : holdsAll("hub.export", "work.read") &&
+              (collection !== "usage" || holdsAll("health.read")) &&
+              repositories.length > 0;
         expect(exportAccess(own, collection)).toBe(may ? own : undefined);
       }
+  });
+
+  test("tokens and cost are withheld for each repository without the right to read its health", () => {
+    let withheld = 0;
+    for (const own of OWN)
+      for (const group of GROUP) {
+        const parts = [own, group];
+        const without = [X, Y]
+          .filter(
+            (repoId) => readsWork(parts, repoId) && !healthIn(parts, repoId),
+          )
+          .toSorted();
+        withheld += without.length;
+        const said = usageWithheld(access(...parts)).toSorted();
+        // `expect` for each of the pairs would take most of the time.
+        if (said.join() !== without.join())
+          expect({ own, group, said }).toEqual({ own, group, said: without });
+      }
+    expect(withheld).toBeGreaterThan(1_000);
   });
 });
 

@@ -43,6 +43,7 @@ export writes JSON Lines: a header that names what is left out, one row a line, 
 line with "complete":true. Without the closing line the copy is incomplete, and the command
 fails. It also fails with "complete":false if a damaged record was left out, which a line
 names. It needs a token made with hub.export by name, and holds only what that token may read.
+Usage also needs health.read. Without it both lines say what is "withheld".
 
 A hold or stop blocks new work. A stop also ends an agent that is already running, within
 about a minute. A hold lets it finish, and nothing is published until the hold is released.

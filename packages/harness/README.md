@@ -53,6 +53,12 @@ and names what is left out, then comes a line for each row, and the last one has
 incomplete, and the command has failed. Run it again then: it does not go on
 from where it ended.
 
+Tokens and cost, in `usage`, also need `health.read` on the repository, as on the
+dashboard. If the token lacks it, the copy has no rows of usage there, and that
+does not mean zero. The first and the last line then have `withheld`, which names
+the right and the repositories. If you name `usage` and the token has the right
+for no repository, the Hub refuses the export.
+
 If the Hub cannot read a damaged record, the copy goes on without it. A line with
 `"kind":"left-out"` names the work item, and the attempt if only one is damaged.
 The last line then has `"complete":false` with the number in `leftOut`, and the

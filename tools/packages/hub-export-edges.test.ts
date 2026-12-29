@@ -48,6 +48,8 @@ import {
   DAMAGE,
 } from "./hub-export-fixture.ts";
 
+const ITEMS = ["work", "attempts", "results", "usage"] as const;
+
 /** A token that Eve makes in her own session. */
 async function exporter(
   hub: TestHub,
@@ -137,7 +139,7 @@ test("neither health nor the whole Hub is exported by adding a group's rights to
     );
   expect(hub.admin.exports().length).toBe(before);
   const { header: after, text } = await exported(hub, headers);
-  expect(after.collections).toEqual(["work", "attempts", "results", "usage"]);
+  expect(after.collections).toEqual(["work", "attempts", "results"]);
   for (const hidden of [SECRETS.repoId, ...Object.values(scene.ids)])
     expect(text).not.toContain(hidden);
 }, 60_000);
@@ -149,11 +151,12 @@ test("a damaged row is left out by name, and all the rest is exported", async ()
   await using _hub = hub;
   const { headers } = await tokenOf(hub, terms.viewer, [
     "work.read",
+    "health.read",
     "fleet.read",
     "hub.export",
   ]);
   const rowsOf = async () => {
-    const { pages, leftOut } = await exported(hub, headers);
+    const { pages, leftOut } = await exported(hub, headers, ITEMS);
     return { rows: pages.flatMap(({ rows }) => rows), leftOut };
   };
   const whole = await rowsOf();
@@ -195,6 +198,7 @@ test("damage of an item's newest attempt ends the export without a closing line"
   await using _hub = hub;
   const { headers } = await tokenOf(hub, terms.viewer, [
     "work.read",
+    "health.read",
     "hub.export",
   ]);
   storeWork(hub, (db) => {
@@ -280,6 +284,62 @@ test("somebody who sees only a team's machines gets no name of a runner", async 
   expect(team).not.toContain("birch");
   expect(text(seenBy(part("owned")))).not.toContain("birch");
   expect(text(seenBy(part("team-scoped"), part("all")))).toContain("birch");
+});
+
+test("a pull request of another repository is named only to whoever sees the machine there", () => {
+  const part = (repoId: string, visibleHostIds: string[]): AccessPart => ({
+    repositories: [repoId],
+    capabilities: ["work.read", "fleet.read", "hub.export"],
+    fleetScope: visibleHostIds.length ? "team-scoped" : "none",
+    visibleHostIds,
+  });
+  const seenBy = (...parts: AccessPart[]) =>
+    ({ ...joined(parts), parts }) as unknown as ViewerAccess;
+  const item = {
+    workId: QUEUED_ISSUE,
+    repoId: WIDGETS.repoId,
+  } as Parameters<typeof itemEntries>[0];
+  const pull = { repo: SECRETS.repoId, number: 7 };
+  const read = () =>
+    ({
+      run: {
+        attempt: 1,
+        kind: "pickup",
+        applied: {},
+        streams: null,
+        cost: { confirmed: null },
+        pull,
+        merge: { ...pull, mergeSha: "c".repeat(40) },
+      },
+      hostId: "north",
+      terminal: "completed",
+    }) as unknown as AttemptRecord;
+  const resultFor = (access: ViewerAccess) =>
+    [
+      ...itemEntries(
+        item,
+        () => [{ attempt: 1, read }],
+        ["results"],
+        access,
+        -1,
+      ),
+    ]
+      .flat()
+      .map(({ sent }) => ("row" in sent ? sent.row.row : sent));
+  const own = { workId: QUEUED_ISSUE, repoId: WIDGETS.repoId, attempt: 1 };
+  const here = part(WIDGETS.repoId, ["north"]);
+  expect(resultFor(seenBy(here, part(SECRETS.repoId, [])))).toEqual([
+    { ...own, outcome: "completed" },
+  ]);
+  expect(resultFor(seenBy(here, part(SECRETS.repoId, ["north"])))).toEqual([
+    {
+      ...own,
+      outcome: "completed",
+      pullRepoId: SECRETS.repoId,
+      pullNumber: 7,
+      mergeSha: "c".repeat(40),
+    },
+  ]);
 });
 
 test("others work between any two attempts of an item, also where none has a row", () => {
@@ -408,6 +468,7 @@ test("new work that sorts first sends no row twice", async () => {
   await using _hub = hub;
   const { headers } = await tokenOf(hub, terms.viewer, [
     "work.read",
+    "health.read",
     "hub.export",
   ]);
   const begun = (await start(hub, headers, ["work", "attempts", "usage"]))
@@ -474,7 +535,7 @@ test("damage of a repository that the reader does not see shows nowhere", async 
   const { headers } = await tokenOf(
     hub,
     terms.viewer,
-    ["work.read", "fleet.read", "hub.export"],
+    ["work.read", "health.read", "fleet.read", "hub.export"],
     [WIDGETS.repoId],
   );
   const write = (statement: string, workId: string) =>
@@ -505,7 +566,7 @@ test("damage of a repository that the reader does not see shows nowhere", async 
   for (const table of ["work_order", "offer", "attempt", "effect"])
     write(`UPDATE ${table} SET work_id='${pull}' WHERE work_id=?`, own);
   const rowsOf = async () => {
-    const { pages } = await exported(hub, headers);
+    const { pages } = await exported(hub, headers, ITEMS);
     return pages.flatMap(({ rows }) => rows);
   };
   const whole = await rowsOf();

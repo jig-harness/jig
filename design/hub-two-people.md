@@ -336,7 +336,7 @@ and a closing line. Without the closing line, the copy is incomplete.
 | `work` | A work item: the fields the export lists, from those that `work.show` states. Never its threads or the text of its reviews | `work.read` on the repository |
 | `attempts` | One attempt whose agent started, and whether it is open. Its stage, times, machine and model are for whoever sees that machine, and the name of its runner only for whoever sees every machine | The same |
 | `results` | How an attempt ended, the pull request it opened and the commit of a merge | The same, and sight of the machine it ran on |
-| `usage` | The use of an attempt: tokens and confirmed cost. The provider and the model are for whoever sees the machine | The same |
+| `usage` | The use of an attempt: tokens and confirmed cost. The provider and the model are for whoever sees the machine | The same, and `health.read` on the repository |
 | `health` | The Hub's health as the caller's own page shows it | `health.read` |
 | `settings` | One setting of the Hub: its name, its value and whether the file or a default gives it | `teams.configure`, with the whole fleet |
 | `teams` | A team, its groups, its machines and its revision | As `settings` |
@@ -345,8 +345,16 @@ and a closing line. Without the closing line, the copy is incomplete.
   person may both read and export it. Their own grant and a group's never add up:
   a machine comes only with a grant that exports, or that gives such a
   repository, and settings and teams need all their rights in one grant.
-- **Nothing beyond the page.** A row says no more than the person's own page
-  does. The account that ran an attempt is in no export.
+- **Nothing beyond the page.** What the dashboard hides from a person, their
+  export hides too. So the tokens and the cost of an attempt need `health.read`,
+  the right to Health, and a pull request of another repository is named only to
+  whoever sees the machine there too. The account that ran an attempt is in no
+  export. `settings` has no page, so only whoever may set up teams gets it.
+- **Withheld, and said so.** Without `health.read` on a repository, the usage of
+  its attempts is left out as whole rows, never as a zero. The header and the
+  closing line then have `withheld`, with the collection, the right it needs and
+  the repositories. An export that names `usage` is refused if the token has that
+  right for no repository.
 - **Only listed fields.** Each collection names the fields it may hold. A field
   that the Hub stores later stays out until somebody adds it to that list
   ([`hub-export.ts`](../packages/protocol/src/hub-export.ts)).

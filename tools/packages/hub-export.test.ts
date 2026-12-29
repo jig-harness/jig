@@ -186,7 +186,7 @@ test("each kind of person exports what their own page shows, and learns of nothi
     expect(header.collections).toEqual(
       kind === "everything" || kind === "service"
         ? ["work", "attempts", "results", "usage", "health"]
-        : ["work", "attempts", "results", "usage"],
+        : ["work", "attempts", "results"],
     );
     expect(Object.keys(header).join()).not.toMatch(/total|count|hidden/i);
     if (!header.collections.includes("health")) continue;
@@ -208,6 +208,7 @@ test("an export has attempts, results and use, and says of a machine only what i
   await using _hub = hub;
   const { headers } = await tokenOf(hub, terms.viewer, [
     "work.read",
+    "health.read",
     "fleet.read",
     "hub.export",
   ]);
@@ -273,11 +274,12 @@ test("an export has attempts, results and use, and says of a machine only what i
   await hub.admin.allowViewer({
     ...terms,
     viewer: bob,
-    capabilities: ["work.read", "hub.export"],
+    capabilities: ["work.read", "health.read", "hub.export"],
   });
   const blind = await exported(
     hub,
-    (await tokenOf(hub, bob, ["work.read", "hub.export"])).headers,
+    (await tokenOf(hub, bob, ["work.read", "health.read", "hub.export"]))
+      .headers,
   );
   expect(blind.text).not.toContain(runner.hostId);
   expect(blind.of("results")).toEqual([]);
@@ -312,7 +314,7 @@ test("an export has attempts, results and use, and says of a machine only what i
       await tokenOf(
         hub,
         terms.viewer,
-        ["work.read", "fleet.read", "hub.export"],
+        ["work.read", "health.read", "fleet.read", "hub.export"],
         [WIDGETS.repoId],
       )
     ).headers,
@@ -579,14 +581,14 @@ test("only a token made for exporting exports, and only what it may read", async
   );
   // None of that is in the history, and what began is.
   expect(hub.admin.exports()).toEqual([]);
-  const { header } = await exported(hub, reads.headers, ["usage", "work"]);
+  const { header } = await exported(hub, reads.headers, ["attempts", "work"]);
   expect(hub.admin.exports()).toEqual([
     {
       version: 1,
       exportId: header.exportId,
       principalId: "front:alice:40example.com",
       tokenId: reads.tokenId,
-      collections: ["work", "usage"],
+      collections: ["work", "attempts"],
       startedAtMs: scratch.clock.now(),
     },
   ]);
@@ -795,6 +797,7 @@ test("jig hub export ends with a closing line only when it has everything", asyn
   await using _hub = hub;
   const { token } = await tokenOf(hub, terms.viewer, [
     "work.read",
+    "health.read",
     "hub.export",
   ]);
   const run = async (
@@ -830,6 +833,9 @@ test("jig hub export ends with a closing line only when it has everything", asyn
     collections: ["work", "usage"],
   });
   expect(header).not.toHaveProperty("nextCursor");
+  // Nothing was withheld, so neither line says so.
+  expect(header).not.toHaveProperty("withheld");
+  expect(end).not.toHaveProperty("withheld");
   expect(rows.every(({ kind }) => kind === "row")).toBe(true);
   expect(end).toMatchObject({
     kind: "end",

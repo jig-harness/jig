@@ -10,7 +10,7 @@ import {
   type LeftOut,
 } from "@jig/protocol/hub-export";
 import { isRecord } from "../../../../../plugin/shared/guards.ts";
-import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
+import { fleetScopeOn, hostsOn, showsUsage } from "../../core/viewer/access.ts";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import {
   type AttemptRecord,
@@ -89,9 +89,13 @@ function attemptRows(
   access: ViewerAccess,
 ): readonly ExportRow[] {
   const { run, hostId, terminal } = record;
-  const { attempt, pull, merge } = run;
+  const { attempt } = run;
   const own = { workId, repoId, attempt };
-  const seesHost = hostsOn(access, repoId).includes(hostId);
+  const seesHostIn = (repo: string) => hostsOn(access, repo).includes(hostId);
+  const seesHost = seesHostIn(repoId);
+  // The page names a pull request of another repository only to whoever sees
+  // the machine there too.
+  const pull = run.pull && seesHostIn(run.pull.repo) ? run.pull : undefined;
   return [
     exportRow("attempts", {
       ...own,
@@ -106,12 +110,13 @@ function attemptRows(
             outcome: terminal,
             pullRepoId: pull?.repo,
             pullNumber: pull?.number,
-            mergeSha: merge?.mergeSha,
+            mergeSha: pull && run.merge?.mergeSha,
           }),
         ]
       : []),
     // Why a count is missing would tell of a repository that is not shown.
-    ...(run.streams || run.cost.confirmed
+    // Without the right to read health there is no row, so nothing reads as 0.
+    ...(showsUsage(access, repoId) && (run.streams || run.cost.confirmed)
       ? [exportRow("usage", { ...own, ...useOf(run, seesHost) })]
       : []),
   ];

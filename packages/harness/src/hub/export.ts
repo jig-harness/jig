@@ -87,6 +87,7 @@ export async function runExport(
     exportId: header.exportId,
     rows,
     leftOut,
+    ...(header.withheld ? { withheld: header.withheld } : {}),
     complete: leftOut === 0,
   });
   return leftOut === 0

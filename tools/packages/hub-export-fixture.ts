@@ -4,6 +4,7 @@ import { expect } from "bun:test";
 import type {
   ExportCollection,
   LeftOut,
+  Withheld,
 } from "../../packages/protocol/src/hub-export.ts";
 import type { Scratch, TestHub } from "./hub-enrollment-fixture.ts";
 import { seedLiveSize } from "./hub-live-size-fixture.ts";
@@ -74,6 +75,7 @@ export interface Header {
   readonly exportId: string;
   readonly collections: readonly ExportCollection[];
   readonly leftOut: readonly string[];
+  readonly withheld?: readonly Withheld[];
   readonly nextCursor: string;
 }
 export interface Rows {
