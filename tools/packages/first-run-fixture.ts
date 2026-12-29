@@ -50,6 +50,7 @@ import {
   afterApproval,
   type Item,
   openHostUnit,
+  soonerDiskRetry,
   workIdOf,
 } from "./first-run-host.ts";
 
@@ -218,6 +219,8 @@ export async function openFirstRun(
   extra?: InstalledWith & { runner: Runner },
   /** How many agents the host runs at once. */
   slots = 1,
+  /** Shorten only `diskWaits().until` retry pauses in full-disk walks. */
+  diskRetriesSooner = false,
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
@@ -401,7 +404,7 @@ const pause = ${afterApproval(cwd)};
 globalThis.setTimeout = Object.assign(
   (run, ms, ...rest) => pause(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
   wait,
-);
+);${diskRetriesSooner ? `\nglobalThis.setTimeout = ${soonerDiskRetry()};` : ""}
 `,
   );
   const unit = openHostUnit({

@@ -10,15 +10,16 @@
  * - `first-run`: an issue from its offer to one draft, also after a kill, and
  *   model-performance parity on PostgreSQL
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
- *   and an agent question
- * - `repair-base`: repairs whose base changes, the owners' first run, and a
- *   host's refusal
+ *   and the full-disk walkthrough
+ * - `repair-base`: repairs whose base changes, the owners' first run, a
+ *   host's refusal, and an agent question
  * - `after-merge`: what follows a merge, kept follow-up waits, and the private
  *   connector walkthrough
  * - `program`: the Hub's own walkthroughs and retry cases, and every other
  *   PostgreSQL test file that no shard names
  * - `hub-postgres`: outages of a host or the Hub, kept follow-up refusals,
- *   pause walkthroughs, the recovery checkpoint tests, and every
+ *   pause and full-disk control walkthroughs, the recovery checkpoint tests,
+ *   and every
  *   `hub-postgres-*` and `postgres-*` file that no shard names
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
@@ -61,7 +62,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-held.test.ts",
           "tools/packages/first-run-recovery.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
-          "tools/packages/first-run-full-disk.test.ts",
           "tools/packages/followup-kept-kills.test.ts",
           "tools/packages/hub-postgres-model-performance.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
@@ -96,10 +96,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "recover an approved attempt after SIGKILL with a stop",
             "recover an approved attempt after SIGKILL with an expired lease",
           ],
-          "tools/packages/first-run-full-disk.test.ts": [
-            "a finished result waits out a full disk, whichever write it refuses, and is published once",
-            "a stop, a hold and a restart count while and after a result waits for the disk",
-          ],
           "tools/packages/followup-kept-kills.test.ts": [
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
             "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
@@ -132,7 +128,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-store.test.ts",
           "tools/packages/hub-postgres-store-breaks.test.ts",
           "tools/packages/followup-kept-kills-postgres.test.ts",
-          "tools/packages/agent-question.test.ts",
+          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
           "tools/packages/repair-rounds.test.ts": [
@@ -168,8 +164,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/followup-kept-kills-postgres.test.ts": [
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
           ],
-          "tools/packages/agent-question.test.ts": [
-            "an agent asks, a person answers, and the next attempt has the answer",
+          "tools/packages/first-run-full-disk.test.ts": [
+            "a finished result waits out a full disk, whichever write it refuses, and is published once",
           ],
         },
       },
@@ -190,6 +186,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-base-kills-once-pushed.test.ts",
           "tools/packages/repair-base-survives.test.ts",
           "tools/packages/dispatcher-host-refusal.test.ts",
+          "tools/packages/agent-question.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
@@ -232,6 +229,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "of one attempt's evidence does so with the recovery log on PostgreSQL",
             "of one attempt's evidence does so with the Hub's store on PostgreSQL",
             "of one attempt's evidence does so with both store and recovery log on PostgreSQL",
+          ],
+          "tools/packages/agent-question.test.ts": [
+            "an agent asks, a person answers, and the next attempt has the answer",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
@@ -377,6 +377,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/followup-kept-refusals.test.ts",
           "tools/packages/followup-kept-refusals-postgres.test.ts",
           "tools/packages/hub-pause-program-postgres.test.ts",
+          "tools/packages/first-run-full-disk-controls.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
         requiredCases: {
@@ -399,6 +400,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
             "the same with the database in PostgreSQL: commit recovery-log.sqlite",
             "the same with the database in PostgreSQL: a commit whose answer is lost",
+          ],
+          "tools/packages/first-run-full-disk-controls.test.ts": [
+            "a stop, a hold and a restart count while and after a result waits for the disk",
           ],
           "tools/packages/hub-postgres-storage-5.test.ts": [
             "every storage test of part 5 passes on PostgreSQL",

@@ -1,5 +1,5 @@
 // Scope: what the dispatcher makes of a write that its disk refuses, step by
-// step. The installed programs meet the same in first-run-full-disk.test.ts.
+// step. The installed programs meet the same in first-run-full-disk*.test.ts.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import {
@@ -471,3 +471,57 @@ test.each([
     }
   },
 );
+
+test("a refused write backs off from 5 s to 30 s, resets once taken, and uses pause by default", async () => {
+  const delays: number[] = [];
+  const ending = new AbortController();
+  const disk = diskWaits(
+    () => undefined,
+    () => undefined,
+    ending.signal,
+    async (ms) => {
+      delays.push(ms);
+    },
+  );
+  // Five refusals before a write succeeds, then another refusal after `taken`.
+  const first = refusedTimes(5);
+  const second = refusedTimes(1);
+  let phase = 0;
+  expect(
+    await disk.until(grant, (taken) => {
+      if (phase === 0) {
+        first();
+        taken();
+        phase = 1;
+      }
+      second();
+    }),
+  ).toBe(true);
+  expect(delays).toEqual([5_000, 10_000, 20_000, 30_000, 30_000, 5_000]);
+
+  // Default sleep parameter wires the real 5_000 ms pause and respects abort.
+  const scheduled: number[] = [];
+  const aborting = new AbortController();
+  const realWait = globalThis.setTimeout;
+  globalThis.setTimeout = Object.assign(
+    (run: (...args: unknown[]) => void, ms?: number, ...rest: unknown[]) => {
+      if (run.name === "done" && typeof ms === "number") {
+        scheduled.push(ms);
+        queueMicrotask(() => aborting.abort());
+      }
+      return realWait(run, ms, ...rest);
+    },
+    realWait,
+  );
+  try {
+    const withDefault = diskWaits(
+      () => undefined,
+      () => undefined,
+      aborting.signal,
+    );
+    expect(await withDefault.until(grant, refusedTimes(2))).toBe(false);
+  } finally {
+    globalThis.setTimeout = realWait;
+  }
+  expect(scheduled).toEqual([5_000]);
+});
