@@ -265,8 +265,8 @@ The published site reads the files in two versions, chosen in one place
   written against. A skill that only `main` has also opens there.
 - `scripts/check-version.ts` fails the build when a page for users asks for the
   standalone harness and the installable version does not have it, and when
-  nobody has read Security and Models and learning against that version
-  (`READ_AT` in `security.ts`).
+  nobody has read Security, Safeguards, and Models and learning against that
+  version (`READ_AT` in `security.ts`).
 
 `JIG_SITE_VERSION` says which version a build describes:
 

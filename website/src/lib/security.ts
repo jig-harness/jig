@@ -99,12 +99,12 @@ const PLUGIN_GUIDE = "plugin/README.md";
 export const RELEASED = "v0.442.6";
 
 /**
- * The versions a person or an agent has read the sentences on Security and on
- * Models and learning against. A build for any other version is refused
- * (website/scripts/check-version.ts). The pages have one text, so it must hold
- * for each version here: remove one it no longer holds for. CONTRIBUTING.md
- * says when to add one. A later edit of the text does not clear this list, so
- * whoever reviews that pull request reads the page again.
+ * The versions a person or an agent has read the sentences on Security,
+ * Safeguards, and Models and learning against. A build for any other version
+ * is refused (website/scripts/check-version.ts). The pages have one text, so
+ * it must hold for each version here: remove one it no longer holds for.
+ * CONTRIBUTING.md says when to add one. A later edit of the text does not
+ * clear this list, so whoever reviews that pull request reads the page again.
  */
 export const READ_AT: readonly string[] = ["v0.442.6"];
 

@@ -1,11 +1,11 @@
 // Checks that the pages about installing and using Jig describe the version
 // the site's install command gives, not the one in development: none of them
 // may name the standalone harness, or a command only it has, while the
-// installable version's plugin does not start one. The claims on Security and
-// on Models and learning must also have been read against that version. A build
-// that describes the checkout has no such version and passes. Exit 1 says what
-// is wrong; exit 2 when there is no build, or no such page in it. A folder as
-// the only argument is checked in place of this website.
+// installable version's plugin does not start one. The claims on Security,
+// Safeguards, and Models and learning must also have been read against that
+// version. A build that describes the checkout has no such version and passes.
+// Exit 1 says what is wrong; exit 2 when there is no build, or no such page in
+// it. A folder as the only argument is checked in place of this website.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -73,7 +73,7 @@ export function problems(
     ...(readAt.includes(tag)
       ? []
       : [
-          `check-version: nobody has read Security and Models and learning against ${tag}. Read both pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`,
+          `check-version: nobody has read Security, Safeguards, and Models and learning against ${tag}. Read these pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`,
         ]),
     ...(ahead.length === 0
       ? []

@@ -42,14 +42,14 @@ test("a build is refused for a version nobody has read the claims against", () =
   const read = ["v1.2.2", "v1.2.3"];
   expect(problems("v1.2.3", true, pages, read)).toEqual([]);
   expect(problems("v1.2.4", true, pages, read)).toEqual([
-    expect.stringContaining("against v1.2.4. Read both pages"),
+    expect.stringContaining("against v1.2.4. Read these pages"),
   ]);
   expect(problems("v1.2.3", false, pages, read)).toEqual([
     expect.stringContaining("1 page(s) ask for the standalone harness"),
     "/",
   ]);
   expect(problems("v1.2.4", false, pages, read)).toEqual([
-    expect.stringContaining("against v1.2.4. Read both pages"),
+    expect.stringContaining("against v1.2.4. Read these pages"),
     expect.stringContaining("1 page(s) ask for the standalone harness"),
     "/",
   ]);

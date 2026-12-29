@@ -1261,11 +1261,11 @@ A release goes like this:
    left behind arrives with the next one.
 6. A maintainer promotes a version to `stable` once it has proven itself on
    `latest`, and rolls `stable` back when a promoted version turns out bad.
-   Before a promotion, read the site's pages Security and Models and learning
-   against that version, correct them, and add its tag to `READ_AT` in
-   `website/src/lib/security.ts`. That change must be on `main` first: the
-   site is built from there, and refuses to describe a version nobody has read
-   the pages against. If a corrected sentence no longer holds for the version
+   Before a promotion, read the site's pages Security, Safeguards, and Models
+   and learning against that version, correct them, and add its tag to
+   `READ_AT` in `website/src/lib/security.ts`. That change must be on `main`
+   first: the site is built from there, and refuses to describe a version
+   nobody has read the pages against. If a corrected sentence no longer holds for the version
    `stable` carries now, take that version's tag out of `READ_AT` in the same
    change, and raise `OLDEST` in `website/src/lib/repository.ts` if it names
    that version: the published site then stays as it is until the promotion.
