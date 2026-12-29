@@ -42,6 +42,11 @@ test("a build is refused for a version nobody has read the claims against", () =
     expect.stringContaining("1 page(s) ask for the standalone harness"),
     "/",
   ]);
+  expect(problems("v1.2.4", false, pages, read)).toEqual([
+    expect.stringContaining("against v1.2.4. Read both pages"),
+    expect.stringContaining("1 page(s) ask for the standalone harness"),
+    "/",
+  ]);
   // The gates build the site for this one.
   expect(problems(`v${OLDEST}`, true, pages)).toEqual([]);
 });
