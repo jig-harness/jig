@@ -379,8 +379,8 @@ test("Hub sanitizes and quotes adversarial external check names end-to-end", asy
   const { row } = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "[Verify CI](https://evil.example)", false, "failed"),
-    mkCheck("3", " [31mRED[0m‮evil", false, "failed"),
-    mkCheck("4", "​", false, "failed"),
+    mkCheck("3", "\u0000\u001b[31mRED\u001b[0m\u202eevil", false, "failed"),
+    mkCheck("4", "\u200b", false, "failed"),
   ]);
   expect(row?.mergeReadiness).toBe("ready");
   expect(row?.reason).toBe(
