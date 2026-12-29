@@ -483,7 +483,9 @@ function mergeReadyEntry(
       repoId,
       occurrenceId: mergeReadyOccurrence(work.workId, work.item),
       category: "merge-ready",
-      summary: clipSummary(`Ready to merge: ${itemName(work)}`),
+      summary: clipSummary(
+        `${work.pullJudgment?.readyCheckNote?.concat(" —") ?? "Ready to merge:"} ${itemName(work)}`,
+      ),
       createdAtMs: Math.max(
         0,
         work.pullJudgment?.checkedAtMs ?? work.changedAtMs,

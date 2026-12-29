@@ -9,7 +9,7 @@ import { h, link, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
-import { recordLinks } from "./record-presentation.ts";
+import { readyNote, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
 import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
@@ -132,6 +132,7 @@ export function entryRow(
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
+    readyNote(item.summary, item.category === "merge-ready"),
     h("div", "inbox-line", place(item, origin, true), stageText(stage)),
   );
 }

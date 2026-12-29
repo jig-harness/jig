@@ -1,3 +1,4 @@
+import { readyCheckNote } from "@jig/protocol/ready-check-note";
 import { once } from "./item-facts.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
@@ -5,6 +6,7 @@ import { publisherBasePending } from "./base-mergeability.ts";
 import { sql } from "drizzle-orm/sql";
 import {
   FAILED_CHECK_NAMES,
+  headChecks,
   judgePull,
   OPEN_FINDING_LENGTH,
   OPEN_FINDING_NAMES,
@@ -282,7 +284,7 @@ export function recordedVerdict(
   const last = lastRead(db, item, nowMs);
   if (!last) return undefined;
   const { event, isCurrent } = last;
-  const { verdict, expiresAtMs } = event.body;
+  const { verdict, expiresAtMs, facts, headSha } = event.body;
   if (
     !isCurrent ||
     event.body.authorityGeneration !== generationOf(db) ||
@@ -298,11 +300,15 @@ export function recordedVerdict(
       checks: null,
     };
   const { reasons, checks } = verdict as PullJudgment;
+  const ok = headSha === item.headSha && Array.isArray(reasons);
+  const f = ok && !reasons.length ? (facts as PullReadinessFacts) : null;
+  const note = f ? readyCheckNote(headChecks(f)?.optional, f.mergeState) : "";
   return {
     checkedAtMs: event.occurredAtMs,
     ...waitFacts(event.body, item),
     ...fileFacts(event.body.facts, item),
     ...blockerFacts(verdict as PullJudgment),
+    ...(note ? { readyCheckNote: note } : {}),
     reasons: Array.isArray(reasons)
       ? MERGE_REASONS.filter((reason) => reasons.includes(reason))
       : ["evidence"],

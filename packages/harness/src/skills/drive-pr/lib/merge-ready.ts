@@ -40,6 +40,7 @@
  */
 
 /** The lanes of Ready to merge, in the order of the work they ask. */
+import { readyCheckNote } from "@jig/protocol/ready-check-note";
 import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
 import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
@@ -398,6 +399,7 @@ interface Read {
   ciHeld: boolean;
   failing: HeadCheck[];
   requiredPending: boolean;
+  optional: HeadCheck[];
   /** The forge's merge state, `null` where a merge queue decides instead. */
   state: string | null;
   own: boolean;
@@ -795,6 +797,7 @@ function readOf(given: MergeFacts, rules: ReadyRules): Read {
         c.state === "pending" &&
         (runs === null || !isReviewerCheck(c, rules) || runs.includes(c)),
     ),
+    optional: checks.filter((c) => !c.required && !isReviewerCheck(c, rules)),
     state: facts.mergeQueue ? null : facts.mergeState,
     own: ownAuthor(facts) || trusted?.met === true,
     trusted,
@@ -824,12 +827,13 @@ export function readiness(facts: MergeFacts, rules: ReadyRules): Readiness {
   const matched = ROWS.map((row) => row(r)).find((row) => row !== null);
   const [place, waitsOn, says, lane = null, built = NO_COMMAND] =
     matched ?? mergeNow(facts);
+  const note = place === "ready" ? readyCheckNote(r.optional, r.state) : "";
   return {
     place,
     route: r.route,
     held: facts.held,
     lane,
-    says,
+    says: note ? `${says}. ${note}` : says,
     waitsOn,
     ...built,
     conditions: CONDITIONS.map((condition) => condition(r)),

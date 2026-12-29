@@ -7,6 +7,7 @@ import { type MergeStatus, unansweredMerge } from "./merge-evidence.ts";
 import { type Candidate, compare } from "./merge-order.ts";
 import {
   priorityName,
+  readyNote,
   recordIdentity,
   recordLinks,
   recordTitle,
@@ -76,7 +77,7 @@ function linesCell({ lines }: Candidate, most: number): HTMLElement {
 }
 
 function change(
-  { row, priority }: Candidate,
+  { row, priority, status }: Candidate,
   selected: boolean,
   icons?: RepoIcons,
 ): HTMLElement {
@@ -97,7 +98,8 @@ function change(
     );
   if (row.openedOutside)
     identity.append(h("span", "merge-outside", "Outside Jig"));
-  return h("div", "record-name", title, open, identity);
+  const note = readyNote(row.reason, status === "ready");
+  return h("div", "record-name", title, open, identity, note);
 }
 
 const className = (base: string, selected: boolean) =>

@@ -15,6 +15,7 @@
     "./enrollment-failure": "./src/enrollment-failure.ts",
     "./effect-journal": "./src/effect-journal.ts",
     "./merge-readiness": "./src/merge-readiness.ts",
+    "./ready-check-note": "./src/ready-check-note.ts",
     "./package-digest": "./src/package-digest.ts",
     "./token-file": "./src/token-file.ts",
     "./pinned-tools": "./src/pinned-tools.ts",

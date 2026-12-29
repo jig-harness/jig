@@ -3,8 +3,11 @@
 import type { AccountBudget, ViewerRowUpdate } from "@jig/protocol/contract";
 import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
+import { mergeStatus } from "./merge-evidence.ts";
 import {
+  ciOf,
   priorityMark,
+  readyNote,
   recordIdentity,
   recordTitle,
   statusBadges,
@@ -69,6 +72,7 @@ function report(
     repairRounds,
     lastContactAtMs,
     ciStatus,
+    reason,
     updatedAtMs,
   }: ViewerRowUpdate,
   host: string | undefined,
@@ -92,7 +96,7 @@ function report(
       fact("Last contact", clock(lastContactAtMs, now)),
     ciStatus &&
       ciStatus !== "unknown" &&
-      fact("Checks", words(ciStatus), ciStatus === "failed" ? "bad" : ""),
+      fact(ciOf(reason), words(ciStatus), ciStatus === "failed" ? "bad" : ""),
     fact("Last update", readableTime(age(updatedAtMs, now))),
   );
 }
@@ -149,11 +153,12 @@ export function tableRow(
     );
   state.classList.add("record-state");
   const time = elapsed(row, now);
+  const n = readyNote(row.reason, !listed && mergeStatus(row, now) === "ready");
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityMark(row.priority) ?? h("span", "record-priority none"),
-    h("div", "record-name", title, recordIdentity(row, repoIcons)),
+    h("div", "record-name", title, recordIdentity(row, repoIcons), n),
     state,
     diffCell(row),
     roundsCell(row),
