@@ -256,6 +256,9 @@ test("an undo that nobody can see the end of keeps the issue from everybody unti
   expect(world.shown()).toEqual([US.accountId, "To Do"]);
   const hold = world.work()?.refusalHold;
   expect(hold).toBeDefined();
+  // The Hub has it now, so the host keeps nothing of the attempt.
+  expect(reasonOf(host, "released")?.reason).toBe("completed");
+  expect(host.ports.slots.held()).toEqual([]);
   expect(JSON.stringify(world.work())).toContain(
     "Jig could not take back its assignee",
   );
