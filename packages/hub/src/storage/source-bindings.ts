@@ -390,10 +390,19 @@ interface KeptOwner {
   readonly occurredAtMs: number;
 }
 
-/** When the operator last spoke for the source: for its owner, or by binding it. */
-const confirmedAt = (owner: KeptOwner, binding: ModeRecord): number =>
+/** When the operator last spoke for the owner. */
+const wordOf = ({ record, occurredAtMs }: KeptOwner): number =>
+  record.otherHubs?.sinceMs ?? occurredAtMs;
+
+/** When the operator last spoke for the source: for its owner, or by binding it.
+ * A word for the owner does not count for a project that it left stopped. */
+const confirmedAt = (
+  owner: KeptOwner,
+  subject: SourceSubject,
+  binding: ModeRecord,
+): number =>
   Math.max(
-    owner.record.otherHubs?.sinceMs ?? owner.occurredAtMs,
+    owner.record.otherHubs?.ownSinceMs?.[subjectKey(subject)] ?? wordOf(owner),
     binding.updatedAtMs,
   );
 
@@ -415,7 +424,13 @@ function stoppedBy(
   confirmedAtMs: number,
 ): Pick<StoredOwner, "otherHubs" | "settled"> | undefined {
   const { settled, otherHubs } = record;
-  const { sinceMs = occurredAtMs, seen, evidence, unlisted } = otherHubs ?? {};
+  const {
+    sinceMs = occurredAtMs,
+    seen,
+    evidence,
+    unlisted,
+    ownSinceMs,
+  } = otherHubs ?? {};
   const kept = evidence?.[key];
   const all = withEvidence(kept, found);
   // The mark alone is news, once: it does not say how much more there was.
@@ -429,6 +444,7 @@ function stoppedBy(
     ...(settled ? { settled } : {}),
     otherHubs: {
       sinceMs,
+      ...(ownSinceMs ? { ownSinceMs } : {}),
       seen: { [key]: found.reason, ...seen },
       evidence: { ...evidence, [key]: all },
       ...(unlisted || isBeyond
@@ -488,7 +504,7 @@ export function sourceBindingReads(
         return {
           ok: true,
           value: {
-            confirmedAtMs: newsFrom(confirmedAt(owner, binding)),
+            confirmedAtMs: newsFrom(confirmedAt(owner, subject, binding)),
             settled: settled.map(({ reason, id, atMs }) => ({
               reason,
               id,
@@ -737,7 +753,8 @@ function sourceBindingOperations(
         if (!answersFor(owner.record, subject, epoch)) return unchanged;
         const { sinceMs = owner.occurredAtMs, seen = {} } =
           owner.record.otherHubs ?? {};
-        if (openedAtMs <= confirmedAt(owner, binding)) return unchanged;
+        if (openedAtMs <= confirmedAt(owner, subject, binding))
+          return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, owner.record.actor, nowMs, {
           otherHubs: {
@@ -772,7 +789,7 @@ function sourceBindingOperations(
           owner,
           subjectKey(subject),
           { reason, id, atMs, itemId },
-          confirmedAt(owner, binding),
+          confirmedAt(owner, subject, binding),
         );
         if (!more) return unchanged;
         // After a restore the owner stays unconfirmed, and the operator reads
@@ -798,7 +815,7 @@ function sourceBindingOperations(
         if (owner.record.inRegistry) return refuse("person-required");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         const { otherHubs } = owner.record;
-        const left = afterWord(owner.record, nowMs, (key) =>
+        const left = afterWord(owner.record, nowMs, wordOf(owner), (key) =>
           configuredKeys.has(key),
         );
         keepOwner(db, subject, actor, nowMs, left);

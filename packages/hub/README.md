@@ -4233,8 +4233,9 @@ nothing.
 how many more there are. Each may come from a different server, so look at every
 issue in Jira and stop each other server. The Hub keeps 50 pieces for a project.
 If more came, `list` has `notListed`, and `doctor` and Health say it too: the rest
-is not listed, and your confirmation covers it as well. Then look through the
-project in Jira yourself before you confirm. Then:
+is not listed, and your confirmation covers it as well, up to five minutes before
+the confirmation. Then look through the project in Jira yourself before you
+confirm. Then:
 
 ```sh
 bun main.js bind-source hub.json confirm "jira.<cloudId>"
@@ -4242,9 +4243,10 @@ bun main.js bind-source hub.json confirm "jira.<cloudId>"
 
 This confirms every configured project of the site, so look first at the others
 that the hint names. A stopped project that you took out of the configuration
-stays stopped: configure it again to see and confirm it. The answer has every
-piece that the Hub kept under `settled`, and `notListed` if more came: read it once
-more for what you had not seen. The same evidence does not stop the
+stays stopped, and your confirmation does not count for it: configure it again to
+see and confirm it. The first confirmation after that covers it. The answer has
+every piece that the Hub kept under `settled`, and `notListed` if more came: read
+it once more for what you had not seen. The same evidence does not stop the
 project again. Newer evidence does, and so does what Jira dates after the
 confirmation, even if a report had named it before. Binding another repository
 to the project counts as a confirmation of that project's older evidence. Evidence from up to five minutes before the confirmation that the Hub had not

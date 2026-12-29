@@ -215,16 +215,20 @@ in a row. What was launched goes on, and so do the site's other projects.
   51st it keeps only the mark that more came. It does not count them, because the
   same piece may be told again. `list`, `doctor`, Health and the answer to the
   confirmation then say that the rest is not listed and that the confirmation
-  covers it too. Without the mark none of them speaks of more. So one word helps
-  however much came. If it covered only the 50, the others would stop the project
+  covers it too, up to five minutes before the confirmation. Without the mark
+  none of them speaks of more. So one word helps however much came before these
+  five minutes. A piece from within them that is not listed stops the project
+  once more. If the word covered only the 50, the others would stop the project
   again after each word.
 - **What a confirmation covers.** One word of the operator speaks for all
   configured projects of the site, so `list` and `doctor` name the other stopped
   ones before it. They cannot show a project that is not configured, so the word
-  does not cover it: if it is stopped, it stays so with its evidence. Once it is
-  configured again it is shown, and needs a word. After a confirmation, evidence
-  from more than five minutes before it is old, in every project of the site. The
-  margin is there because the Hub's clock may run ahead of Jira's: without it a
+  does not cover it: if it is stopped, it stays so with its evidence, and the
+  time from which on evidence counts there stays that of the last word that
+  covered it. Once it is configured again it is shown, and needs a word. The
+  first word that covers it ends its own time, so no stop comes back after each
+  word. After a confirmation, evidence from more than five minutes before it is
+  old, in every project that it covers. The margin is there because the Hub's clock may run ahead of Jira's: without it a
   new marker could look old. Evidence within the margin that had stopped the
   project is known by its ID. Newer evidence stops the project again, and so does
   a known comment that was edited since. Binding the project, also for one more

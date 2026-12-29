@@ -5,255 +5,27 @@
 import { strict as assert } from "node:assert";
 import { expect, setDefaultTimeout, test } from "bun:test";
 import {
-  effectDigest,
-  journalGenesis,
-} from "../../packages/protocol/src/effect-journal.ts";
-import {
   type JiraEvidence,
   MAX_SETTLED,
 } from "../../packages/protocol/src/jira-claim.ts";
+import { accepted, unchanged } from "./hub-storage-fixture.ts";
+import { recoveryFixture, runner } from "./hub-storage-recovery-fixture.ts";
 import {
-  type RecoveredHubStorage,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
-import {
-  accepted,
-  branch,
-  grant,
-  observation,
-  trusted,
-  unchanged,
-} from "./hub-storage-fixture.ts";
-import {
-  offerToRunner,
-  open,
-  recoveryFixture,
-  reservationId,
-  runner,
-  chainLink,
-  journal,
-  target,
-} from "./hub-storage-recovery-fixture.ts";
+  SITE,
+  START,
+  MINUTE,
+  ELSEWHERE,
+  UNEXPLAINED,
+  NOT_FOUND,
+  SOURCE,
+  project,
+  marker,
+  site,
+  ownerRows,
+} from "./hub-storage-jira-stop-fixture.ts";
 
 // Each restart flushes to disk, which a busy machine does slowly.
 setDefaultTimeout(30_000);
-
-const CLOUD = "0a1b2c3d-1111-4222-8333-444455556666";
-const SITE = `jira.${CLOUD}`;
-const START = 1_000_000_000;
-const MINUTE = 60_000;
-/** Far beyond every clock here. */
-const LATER = START * 1_000;
-const ELSEWHERE = { ...runner, hostId: "2".repeat(32) };
-const UNEXPLAINED = "unexplained-change" as const;
-const NOT_FOUND = { ok: false, code: "not-found" } as const;
-const SOURCE = { trackerInstanceId: SITE, targetRepository: "sample/widgets" };
-
-const project = (trackerNamespace: string, trackerInstanceId = SITE) => ({
-  kind: "tracker" as const,
-  trackerInstanceId,
-  trackerNamespace,
-});
-const idOf = (trackerNamespace: string, site = SITE) =>
-  JSON.stringify([site, trackerNamespace]);
-
-const marker = (id: string, atMs: number): JiraEvidence => ({
-  reason: "foreign-marker",
-  id,
-  atMs,
-});
-
-/** A Hub with the projects 10001 and 10002 of one site, and what a test does
- * to it. `projects` are those that its configuration has. */
-async function site(
-  f: ReturnType<typeof recoveryFixture>,
-  projects: readonly string[] | null = ["10001", "10002"],
-) {
-  const clock = { nowMs: START };
-  const now = () => clock.nowMs;
-  let config = {
-    ...f.config,
-    ...(projects
-      ? { jiraProjects: projects.map((name) => idOf(name)) }
-      : undefined),
-  };
-  let hub: RecoveredHubStorage = await open({ ...f, config }, { now });
-  await offerToRunner(hub, runner, LATER);
-  // Another enrolled host, with a grant of its own.
-  await hub.recordDirectoryGrant({
-    ...grant,
-    subject: ELSEWHERE.hostId,
-    expiresAtMs: LATER,
-  });
-  await hub.applyDirectoryGrant({
-    subject: ELSEWHERE.hostId,
-    revision: grant.revision,
-    destination: "work",
-  });
-  for (const name of ["10001", "10002"])
-    expect(
-      await hub.bindSource({
-        subject: project(name),
-        instanceId: "sample",
-        actor: "operator",
-        trackerBinding: SOURCE as never,
-      }),
-    ).toEqual(accepted);
-
-  /** The offer of an issue, and its claim, as far as the Hub lets them. */
-  async function start(name: string, itemId: string, at = SITE) {
-    const partition = trackerPartition(at);
-    expect(await hub.addPartition(partition)).toMatchObject({ ok: true });
-    expect(
-      await hub.recordSourceObservation({
-        ...trusted,
-        kind: "tracker",
-        observation: {
-          ...observation,
-          sourceInstanceId: at,
-          namespace: name,
-          itemId,
-          observedAtMs: now(),
-        },
-      }),
-    ).toEqual(accepted);
-    const position = hub.nextSourceInvalidation(partition);
-    assert(position);
-    expect(await hub.applySourceInvalidation(position)).toEqual(accepted);
-    expect(await hub.confirmSourceInvalidation(position, now())).toEqual(
-      accepted,
-    );
-    const workId = `issue:${at}:${name}:${itemId}`;
-    const offered = await hub.recordWorkOffer({
-      ...runner,
-      workId,
-      offerId: `offer-${itemId}`,
-      target: JSON.stringify([partition, JSON.stringify([name, itemId])]),
-      evidenceRevision: 1,
-      evaluation: 1,
-      remaining: 2,
-      expiresAtMs: LATER,
-      targets: [
-        { ...branch, ref: `refs/heads/${itemId}` },
-        {
-          kind: "tracker-assignment",
-          sourceInstanceId: at,
-          workspaceId: name,
-          itemId,
-        },
-      ],
-      inputs: [position],
-    });
-    return { workId, offered };
-  }
-  const claim = (workId: string, leaseId = `lease-${workId.split(":")[3]}`) =>
-    hub.claimWork({
-      ...runner,
-      workId,
-      offerId: `offer-${workId.split(":")[3]}`,
-      leaseId,
-      id: leaseId,
-      idempotencyKey: leaseId,
-      expectedEvidenceRevision: 1,
-      evaluationGeneration: 1,
-      authorityGeneration: 1,
-      expiresAtMs: LATER,
-    });
-  /** An issue whose lease the runner holds. */
-  async function held(name: string, itemId: string, at = SITE) {
-    const { workId, offered } = await start(name, itemId, at);
-    expect(offered).toMatchObject({ ok: true });
-    expect(await claim(workId)).toMatchObject({
-      ok: true,
-      value: { attempt: 1 },
-    });
-    return {
-      ...runner,
-      authorityGeneration: 1,
-      workId,
-      attempt: 1,
-      leaseId: `lease-${itemId}`,
-    };
-  }
-  const stored = (name: string) =>
-    hub.storedSource(project(name), hub.fence.recoveryEpoch);
-  return {
-    clock,
-    start,
-    claim,
-    held,
-    stored,
-    get hub() {
-      return hub;
-    },
-    report: (
-      lease: Awaited<ReturnType<typeof held>>,
-      evidence: JiraEvidence,
-      more: object = {},
-    ) => hub.noteJiraEvidence({ ...lease, ...more, evidence }),
-    confirm: () => hub.confirmSourceOwner(project("10001"), "operator"),
-    /** From the next opening on the configuration has these projects. */
-    configure(names: readonly string[]) {
-      config = { ...config, jiraProjects: names.map((name) => idOf(name)) };
-    },
-    /** Whether the Hub admits the launch of this lease's attempt. */
-    async launch(lease: Awaited<ReturnType<typeof held>>) {
-      const { workId, attempt } = lease;
-      const launch = { effectKind: "launch", workId, attempt, target } as const;
-      expect(
-        await hub.reserveEffect({
-          ...lease,
-          ...launch,
-          expectedEvidenceRevision: 1,
-          id: "reserve",
-          idempotencyKey: "reserve",
-          reservationId,
-          effectDigest: effectDigest(launch),
-          evidenceDeadlineAtMs: LATER,
-        }),
-      ).toMatchObject({ ok: true });
-      const link = chainLink(1, journalGenesis(journal), "consume-pending");
-      const { invocationId } = link;
-      const consume = {
-        ...lease,
-        id: "consume",
-        idempotencyKey: "consume",
-        expectedEvidenceRevision: 1,
-        reservationId,
-        invocationId,
-        journalTipSeq: link.seq,
-        journalTipDigest: link.entryDigest,
-        anchorExtension: [link],
-      };
-      return () => hub.consumeEffect(consume);
-    },
-    /** Whether the Hub starts nothing new in the project. */
-    isStopped: (name: string) =>
-      hub.jiraProjectStopped(
-        `issue:${SITE}:${name}:1`,
-        hub.fence.recoveryEpoch,
-      ),
-    async reopen(reason: "reconcile" | "restore" = "reconcile") {
-      hub[Symbol.dispose]();
-      const fence = await f.anchor.readCoordinator("sample");
-      assert(fence.ok);
-      hub = await open(
-        { ...f, config },
-        { now, reason, expectedFence: fence.value },
-      );
-    },
-    [Symbol.dispose]: () => hub[Symbol.dispose](),
-  };
-}
-
-/** What the store holds of the site itself. */
-const ownerRows = (f: ReturnType<typeof recoveryFixture>) =>
-  f.db
-    .query(
-      "SELECT revision,body FROM event_record WHERE family='source-owner' ORDER BY revision",
-    )
-    .values()
-    .map(([, body]) => JSON.parse(String(body)) as Record<string, unknown>);
 
 for (const reason of ["foreign-marker", "unexplained-change"] as const)
   test(`${reason} stops one project, and work under way goes on`, async () => {
@@ -776,18 +548,68 @@ test("the operator's word says nothing about a stopped project that is not confi
   const joined = { authorityGeneration: 2 };
   expect(await on.report(first, missed, joined)).toEqual(unchanged);
 
-  // Configured again, it is shown and needs a word. Nothing of it was settled.
+  // Configured again, it is shown, and what the words did not cover is news.
   on.configure(["10001", "10002"]);
   await on.reopen();
   expect(on.isStopped("10002")).toBe(true);
   expect(on.stored("10002")).toMatchObject(kept);
   expect(on.hub.jiraClaimFacts({ ...second, ...joined }, [])).toMatchObject({
-    value: { confirmedAtMs: START + 115 * MINUTE, settled: [] },
+    value: { confirmedAtMs: START - 5 * MINUTE, settled: [] },
   });
+  expect(await on.report(second, missed, joined)).toEqual(accepted);
   expect(await on.confirm()).toEqual(accepted);
   expect(on.isStopped("10002")).toBe(false);
   for (const known of [hidden, missed])
     expect(await on.report(second, known, joined)).toEqual(unchanged);
+});
+
+test("of two projects left stopped, a word ends the own time of the one it covers", async () => {
+  using f = recoveryFixture();
+  using on = await site(f);
+  const first = await on.held("10001", "501");
+  const second = await on.held("10002", "601");
+  const between = marker("77002", START + 20 * MINUTE);
+  for (const lease of [first, second])
+    expect(await on.report(lease, marker("77001", START + 1))).toEqual(
+      accepted,
+    );
+  on.configure([]);
+  await on.reopen();
+  on.clock.nowMs = START + 60 * MINUTE;
+  expect(await on.confirm()).toEqual(accepted);
+  on.configure(["10001"]);
+  await on.reopen();
+  const since = (lease: typeof first) => on.hub.jiraClaimFacts(lease, []);
+  expect(since(first)).toMatchObject({
+    value: { confirmedAtMs: START - 5 * MINUTE },
+  });
+
+  const wordMs = START + 120 * MINUTE;
+  on.clock.nowMs = wordMs;
+  expect(await on.confirm()).toEqual(accepted);
+  expect([on.isStopped("10001"), on.isStopped("10002")]).toEqual([false, true]);
+  const covered = { value: { confirmedAtMs: wordMs - 5 * MINUTE } };
+  expect(since(first)).toMatchObject(covered);
+  expect(await on.report(first, between)).toEqual(unchanged);
+
+  // A new stop of the covered project leaves the other one its own time.
+  const next = marker("77003", wordMs + 1);
+  expect(await on.report(first, next)).toEqual(accepted);
+  expect(since(first)).toMatchObject(covered);
+  on.configure(["10001", "10002"]);
+  await on.reopen();
+  expect(since(second)).toMatchObject({
+    value: { confirmedAtMs: START - 5 * MINUTE },
+  });
+  expect(await on.report(second, between)).toEqual(accepted);
+  on.clock.nowMs += 60 * MINUTE;
+  expect(await on.confirm()).toEqual(accepted);
+  for (const lease of [first, second])
+    expect(await on.report(lease, between)).toEqual(unchanged);
+  expect([on.isStopped("10001"), on.isStopped("10002")]).toEqual([
+    false,
+    false,
+  ]);
 });
 
 /** The nth piece of a list, all dated within a minute. */
@@ -936,6 +758,83 @@ for (const [pieces, words] of [
       const later = marker("9001", on.clock.nowMs);
       expect(await on.report(lease, later)).toEqual(accepted);
       expect(on.isStopped("10001")).toBe(true);
+    }
+  });
+
+for (const pieces of [1, 50, 51, 100])
+  test(`a project with ${pieces} pieces that is out of the configuration and in again needs one word`, async () => {
+    using f = recoveryFixture();
+    using on = await site(f);
+    const lease = await on.held("10002", "601");
+    const joined = { authorityGeneration: 1 };
+    const second = (n: number) => marker(`${7_000 + n}`, START + 60 * MINUTE);
+    /** How many of these the Hub takes for news. */
+    async function told(piece: (n: number) => JiraEvidence) {
+      let news = 0;
+      for (let n = 1; n <= pieces; n += 1) {
+        const answer = await on.report(lease, piece(n), joined);
+        assert(answer.ok);
+        if (answer.changed) news += 1;
+      }
+      return news;
+    }
+    const at = async (minute: number) => {
+      on.clock.nowMs = START + minute * MINUTE;
+      expect(await on.confirm()).toEqual(accepted);
+    };
+    const within = async (names: readonly string[]) => {
+      on.configure(names);
+      await on.reopen();
+    };
+    const facts = () => {
+      const found = on.hub.jiraClaimFacts({ ...lease, ...joined }, []);
+      assert(found.ok);
+      return found.value;
+    };
+    const all = Math.min(pieces, 51);
+    // A word before: it covers the first pieces by their IDs.
+    expect(await told(nth)).toBe(all);
+    await at(2);
+    on.clock.nowMs = START + 60 * MINUTE;
+    expect(await told(second)).toBe(all);
+
+    // Out, a word, a restore and its word. In and out again, and a word.
+    await within(["10001"]);
+    await at(120);
+    await on.reopen("restore");
+    joined.authorityGeneration = 2;
+    await at(180);
+    await within(["10001", "10002"]);
+    await within(["10001"]);
+    await at(240);
+    await within(["10001", "10002"]);
+    expect(on.isStopped("10002")).toBe(true);
+    expect(facts().confirmedAtMs).toBe(START - 3 * MINUTE);
+
+    // What came before those words is told to the operator. What the first word
+    // covered is known.
+    const between = marker("6001", START + 90 * MINUTE);
+    expect(await on.report(lease, between, joined)).toEqual(
+      pieces > 50 ? unchanged : accepted,
+    );
+    const ids = on.stored("10002")?.evidence?.map(({ id }) => id);
+    expect(ids).toHaveLength(Math.min(pieces + 1, 50));
+    expect(ids?.includes("6001")).toBe(pieces === 1);
+    expect(on.stored("10002")?.hasUnlisted ?? false).toBe(pieces >= 50);
+    if (pieces <= 50) expect(await told(nth)).toBe(0);
+
+    // The first word that covers the project ends its own time, however often
+    // the same is told again. A later piece stops it until the next word.
+    for (const minute of [300, 360]) {
+      await at(minute);
+      expect([await told(nth), await told(second)]).toEqual([0, 0]);
+      expect(await on.report(lease, between, joined)).toEqual(unchanged);
+      expect(on.isStopped("10002")).toBe(false);
+      expect(facts().confirmedAtMs).toBe(on.clock.nowMs - 5 * MINUTE);
+      expect(JSON.stringify(ownerRows(f).at(-1))).not.toContain("ownSinceMs");
+      const later = marker("6002", on.clock.nowMs);
+      expect(await on.report(lease, later, joined)).toEqual(accepted);
+      expect(on.isStopped("10002")).toBe(true);
     }
   });
 
