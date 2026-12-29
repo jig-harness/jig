@@ -615,6 +615,44 @@ test("a machine is full by the agents that run there, not by who asks", async ()
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 
+test("an agent that has ended, or never started, takes no slot of its machine", async () => {
+  using f = recoveryFixture();
+  const m = await standInHub(f);
+  const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
+  await m.says(runner, [spent]);
+  await m.says(other, [account("Cedar")]);
+  const running = await m.start(other, on("Cedar"));
+  expect((await m.ask()).reply).toMatchObject(admitted);
+  // Its attempt goes on, and may start the next agent on the free account.
+  await m.exit(running);
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+
+  const failed = await m.ask(other, "Cedar");
+  expect(await m.consume(failed)).toMatchObject({ ok: true });
+  expect((await m.ask()).reply).toMatchObject(admitted);
+  expect(
+    await m.hub.settleEffect(
+      {
+        ...failed.base,
+        reservationId: failed.id,
+        invocationId: failed.id,
+        nowMs: m.clock.ms,
+        id: "refused",
+        idempotencyKey: "refused",
+      },
+      {
+        resolution: "definite-refusal",
+        refusalProof: {
+          kind: "launch-spawn-failed",
+          refusedAtMs: m.clock.ms,
+          reason: "no such program",
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true, state: "definite-refusal" });
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+});
+
 test("an own account whose provider may not do the work leaves it to the stand-in", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);

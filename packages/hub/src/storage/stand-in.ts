@@ -104,8 +104,9 @@ function barredFromJob(
 
 /** Whether agents take every slot that the host can use. It can use none while
  * it is paused, or while every runner is at its limit or signed out. An attempt
- * that has no launch yet may still start on the payer's own account, or give its
- * slot back. */
+ * that has no launch yet, or whose agent has ended or never started, may still
+ * start one on the payer's own account, or give its slot back. A launch that
+ * nobody knows the end of proves no agent. */
 function isFull(
   tx: Queries,
   { hostId, totalSlots }: StoredEnrollment,
@@ -116,7 +117,7 @@ function isFull(
     sql`SELECT count(*) AS agents FROM attempt AS a
       WHERE a.p='work' AND a.host_id=${hostId} AND a.terminal IS NULL AND a.proposal IS NULL
         AND EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-          AND e.attempt_no=a.attempt_no AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL)`,
+          AND e.attempt_no=a.attempt_no AND e.effect_kind='launch' AND e.status IN ('possibly-started','running'))`,
   );
   const agents = storedInteger(row?.agents, "running agents");
   return Math.min(totalSlots, usableSlots) <= agents;
