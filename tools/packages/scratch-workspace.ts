@@ -17,6 +17,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   symlinkSync,
   appendFileSync,
   writeFileSync,
@@ -273,6 +274,24 @@ export function scratchWorkspace(
     branch: (name) => {
       git(ws, ["checkout", "-q", "main"]);
       git(ws, ["checkout", "-q", "-B", name]);
+    },
+  };
+}
+
+/** Copies of this checkout for one test file: `copyOf` makes one, `remove`
+ * clears them all. */
+export function checkoutCopies() {
+  const checkout = join(import.meta.dirname, "..", "..");
+  const scratches: string[] = [];
+  return {
+    copyOf(name: string): ScratchCopy {
+      const copy = scratchWorkspace(checkout, `jig-${name}-`);
+      scratches.push(copy.scratch);
+      return copy;
+    },
+    remove() {
+      for (const scratch of scratches)
+        rmSync(scratch, { recursive: true, force: true });
     },
   };
 }

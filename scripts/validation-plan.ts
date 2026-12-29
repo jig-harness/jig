@@ -14,23 +14,38 @@ import { skippedSuites } from "./gates.ts";
 import { fileReader, testReach, testStartupFiles } from "./test-reach.ts";
 import { toResolution } from "../plugin/shared/change-areas/emit.ts";
 
-if (import.meta.main)
-  cli(async () => {
-    const root = process.cwd();
-    const files = [
-      ...new Set((await Bun.stdin.text()).split(/\r?\n/).filter(Boolean)),
-    ];
+/**
+ * Plans changes to the repository at `root` as it is now: the catalog, the
+ * file list and each file's text are read once, however many changes are
+ * planned. The result maps changed paths, one per line, to what the command
+ * prints.
+ */
+export function validationPlanner(root: string) {
+  const doc = validDocument(root);
+  const texts = new Map<string, string>();
+  const fromDisk = fileReader(root);
+  const read = (file: string) => {
+    const text = texts.get(file) ?? fromDisk(file);
+    texts.set(file, text);
+    return text;
+  };
+  let listed: { tracked: string[]; present: string[] } | undefined;
+  const list = () => {
+    const tracked = repoFiles(root);
+    const present = tracked.filter((file) => existsSync(join(root, file)));
+    return { tracked, present };
+  };
+  return (input: string) => {
+    const files = [...new Set(input.split(/\r?\n/).filter(Boolean))];
     const changed = files.map((file) => file.replaceAll("\\", "/"));
-    const doc = validDocument(root);
     const resolution = resolveAreas(files, doc.areas);
     // The same reverse-dependency walk CI's test legs use: the tests the
     // change reaches, less the suites this platform's gates leave out, and
     // whether every test run loads a changed file. Walked only when the
     // catalog alone leaves the plan short of the whole gate set.
     const reach = () => {
-      const tracked = repoFiles(root);
-      const read = fileReader(root);
-      const present = tracked.filter((file) => existsSync(join(root, file)));
+      listed ??= list();
+      const { tracked, present } = listed;
       const walked = withoutSuites(
         testReach(changed, present, read),
         skippedSuites(process.platform, {}, () => []),
@@ -55,7 +70,7 @@ if (import.meta.main)
               ],
       };
     };
-    const plan = toResolution(
+    return toResolution(
       {
         changedFiles: files,
         catalog: doc,
@@ -64,6 +79,12 @@ if (import.meta.main)
       },
       (ctx) => jigValidation(ctx, reach),
     );
+  };
+}
+
+if (import.meta.main)
+  cli(async () => {
+    const plan = validationPlanner(process.cwd())(await Bun.stdin.text());
     console.log(JSON.stringify(plan));
     return 0;
   });

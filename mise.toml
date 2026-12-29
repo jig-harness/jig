@@ -1,10 +1,12 @@
 [tools]
 bun = "1.5.0"
 lefthook = "2.3.3"
-# Lints GitHub workflows and the changelog skill's workflow template
-# (tools/plugin/changelog-workflow.test.ts), running shellcheck over their
-# scripts where it is installed.
-actionlint = "1.7.12"
+# arbitre lints GitHub workflows, the changelog skill's composite action and
+# the workflow templates (tools/plugin/changelog-workflow.test.ts and
+# state-labels-workflow.test.ts), running shellcheck over their scripts where
+# it is installed. The pin names the release repository because older mise
+# builds do not know the short name.
+"github:jdx/arbitre" = "3.1.0"
 # The gates workflow's mirror step filters GitHub's answers with jq; its test
 # (scripts/gates-mirror.test.ts) applies those filters through it.
 jq = "1.8.2"

@@ -34,6 +34,12 @@ const red = (name: string, seconds: number, over: Partial<RunJob> = {}) => ({
 const aggregators = [
   red("gates", 4, { id: 90 }),
   red("selection audit", 30, { id: 91 }),
+  // On main this one is still running when the note reads the jobs.
+  red("refresh test timings", 30, {
+    id: 92,
+    completed: false,
+    conclusion: undefined,
+  }),
 ];
 
 /** A record of one timed-out test per named file. */

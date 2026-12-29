@@ -1,9 +1,7 @@
-// Scope: publish repair rounds against an advancing base and preserve the
-// push fence across restarts, in its own test file so CI shards it in parallel
-// with repair-rounds.test.ts.
+// Scope: `repair-base-cases.ts` where the base changed under a round.
 import { afterAll, beforeAll } from "bun:test";
 import { startSuite, type Suite } from "./harness/suite.ts";
-import { repairBaseCases } from "./repair-base-cases.ts";
+import { recordedBaseCases } from "./repair-base-cases.ts";
 import { isSkipped, SLOW } from "./repair-rounds-fixture.ts";
 
 let suite: Suite;
@@ -13,4 +11,4 @@ beforeAll(async () => {
 }, SLOW);
 afterAll(() => suite?.stop());
 
-repairBaseCases(() => suite);
+recordedBaseCases(() => suite);
