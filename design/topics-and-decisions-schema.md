@@ -433,8 +433,13 @@ the part of each wait that lies inside the week. A wait that goes on keeps
 counted. For each wait that was over by the end of the week, `entry` becomes
 empty, its `pause_hold` rows go and its times are rounded to the hour. The row
 goes 28 days after that. The job writes the week's totals and removes all this
-in one transaction. It never adds up a week twice, since the second run would
-find less to count.
+in one transaction.
+
+It never adds up a week twice. The `pause_week` row for the whole topic marks
+the week as done: the job skips a week that has one, and inserts it as a new
+row, never over an old one. A second run that overlaps the first fails on the
+primary key and changes nothing. Weeks are added up oldest first, so no wait is
+cut loose before each week it lies in is counted.
 
 A weekly job writes one `pause_week` row for each kind of question in a topic,
 and one for that topic as a whole, with counts, held-up time and a spread for
