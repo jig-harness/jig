@@ -1,6 +1,7 @@
 // Scope: source items as work: each with its order, newest attempt, live offer
 // and the holds and stops in force. A read names the repositories it may see
 // first; an item outside them is found no more than one that does not exist.
+import { pickupPositions, runningWork } from "./work-places.ts";
 import { itemFacts, sourceKey, lacks } from "./item-facts.ts";
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import { sql } from "drizzle-orm/sql";
@@ -9,6 +10,7 @@ import {
   type WeightedLane,
 } from "../core/eligibility/index.ts";
 import { first, type Queries, readQuery, storedInteger } from "./connection.ts";
+import { type AskedRetryView, askedRetryField } from "./asked-retries.ts";
 import { type SkippedRunner, hostWord } from "./host.ts";
 import { type RoundView, roundView } from "./drive-rounds.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -31,14 +33,10 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
-import { type DeclineReason, lastDecline } from "./offer-declines.ts";
+import { type Unoffered, unoffered } from "./pickups.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
-import {
-  changeColumns,
-  changeReader,
-  sourceChangedAt,
-} from "./source-change.ts";
+import { changeField, changeReader, sourceChangedAt } from "./source-change.ts";
 import { prepareItems } from "./prepare-items.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
@@ -68,16 +66,21 @@ import {
 } from "./work-groups.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import {
+  trackerKeysOf,
   type WorkRepository,
   within,
   workRepositoryContains,
 } from "./work-repositories.ts";
-import { publicationFields, type SettledPull } from "./work-publication.ts";
+import {
+  publicationFields,
+  type PullState,
+  type SettledPull,
+} from "./work-publication.ts";
 
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem {
+export interface WorkItem extends PullState, Unoffered {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -98,9 +101,10 @@ export interface WorkItem {
     readonly nextDueAtMs?: number;
   };
   readonly attempt?: WorkAttempt;
+  /** A retry that a person asked for and no attempt has used yet. */
+  readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
-  readonly lastDecline?: DeclineReason;
   /** The host of that offer, and the runners it passes over now. */
   readonly offeredTo?: {
     readonly hostId: string;
@@ -108,7 +112,6 @@ export interface WorkItem {
     /** Why none of its runners takes the work. */
     readonly unplaced?: string;
   };
-  readonly baseChanged?: true;
   readonly pullJudgment?: NonNullable<ReturnType<typeof pullJudgment>>;
   /** Only for an open pull request whose last read failed. */
   readonly failedRead?: FailedRead;
@@ -127,18 +130,9 @@ export interface WorkItem {
   readonly holdLabel?: string;
   /** True when the repository's `.config/jig.yaml` hold policy was observed invalid. */
   readonly holdPolicyInvalid?: true;
-  readonly autoMergeUntilMs?: number;
-  /** The newest pull request that an attempt opened, once it has ended: this
-   * item itself, or the one this issue led to. */
   readonly settled?: SettledPull;
   /** Only for a pull request that the Hub's own work opened. */
   readonly repair?: RoundView;
-  /** Started repair rounds, measured only for a pull request opened here, and
-   * the repositories that the hosts named. */
-  readonly repairRounds?: {
-    readonly count: number;
-    readonly repoIds: readonly string[];
-  };
 }
 
 /** A link of an item, to a peer the read may see. */
@@ -184,6 +178,8 @@ export interface WorkCandidate {
   readonly priority: number | null;
   readonly prNumber: number | null;
   readonly closedAtMs: number | null;
+  /** Its place in the queue, when the read asks for it. */
+  readonly pickupPosition?: number | null;
 }
 
 interface WorkListRead {
@@ -191,6 +187,7 @@ interface WorkListRead {
   readonly rejectOverflow?: boolean;
   readonly groups?: WorkGroupSelection;
   readonly updatedTimes?: boolean;
+  readonly pickupPositions?: boolean;
   /** A query restricted to terminal workflow states cannot match source-open rows. */
   readonly endedOnly?: boolean;
   /** Read only these items, open or closed, by their keys. */
@@ -271,7 +268,7 @@ export function workItemOperations(
   const { sourceItem } = sourceItemOperations(db);
 
   function openOffer(workId: string, nowMs: number) {
-    if (lacks(db, workId, "offer")) return undefined;
+    if (lacks(db, workId, "pendingOffer")) return undefined;
     const row = first<{ expires_ms: bigint; host_id: string }>(
       db,
       sql`SELECT expires_ms,host_id FROM offer WHERE p='work' AND work_id=${workId}
@@ -297,8 +294,7 @@ export function workItemOperations(
     const offer = openOffer(workId, nowMs);
     if (offer) return offer;
     if (!hasOrder || running) return {};
-    const decline = lastDecline(db, workId, nowMs);
-    return decline ? { lastDecline: decline } : {};
+    return unoffered(db, workId, nowMs);
   }
 
   function orderOf(workId: string) {
@@ -518,6 +514,7 @@ export function workItemOperations(
     ref: SourceItemRef,
     sourceChangedMs: number,
     sourceOpen: boolean,
+    repositoryIds: readonly WorkRepository[],
     records?: RecordedWork,
     managed?: PublicationLinks,
     sharedOpenings?: SharedPullOpenings,
@@ -557,10 +554,17 @@ export function workItemOperations(
         published,
         managed,
         sharedOpenings,
+        judgment,
+        {
+          grantedAtMs: newest?.grantedAtMs,
+          remaining: ordered?.order.remaining,
+        },
+        trackerKeysOf(item, repositoryIds),
       ),
       ...(repair ? { repair } : {}),
       ...(ordered ? { order: ordered.order } : {}),
       ...(newest ? { attempt: newest.attempt } : {}),
+      ...askedRetryField(db, workId, sourceOpen, nowMs, ordered, newest),
       ...(has("offered") || ordered
         ? placement(workId, nowMs, ordered !== undefined, running)
         : {}),
@@ -572,7 +576,7 @@ export function workItemOperations(
 
   /** The work ID and last change of every item that is open at its source or
    * has an open attempt, and of those that closed since then, newest first. */
-  function candidates(
+  function* candidates(
     repositoryIds: readonly WorkRepository[],
     closedSinceMs: number | undefined,
     search: CandidateFilter | undefined,
@@ -611,7 +615,6 @@ export function workItemOperations(
       item: string;
       evidence_rev: bigint;
       changed: bigint | null;
-      stamp: string | null;
       open: bigint;
       repo: string;
       title: string | null;
@@ -623,78 +626,81 @@ export function workItemOperations(
       closed_ms: bigint | null;
       readiness_expires: bigint | null;
     }>(
-      sql`SELECT i.p,i.item,i.evidence_rev,${changeColumns(db, search)},
+      sql`SELECT i.p,i.item,i.evidence_rev,${changeField(db, search)},
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
           WHERE ${within(repositoryIds)} AND ${allowed}`,
     );
-    const changeOf = changeReader(db, search, rows);
-    const matching = rows
-      .flatMap(
-        ({
-          p,
-          item,
-          evidence_rev,
-          changed,
-          open,
-          repo,
-          title,
-          issue_key,
-          pr_number,
-          epic_id,
-          may_link,
-          priority,
-          closed_ms,
-          readiness_expires,
-        }) => {
-          const ref = { partition: p, item };
-          const workId = workIdOf(ref);
-          if (
-            workId === undefined ||
-            (open === 1n && groups?.representedByPull.has(workId))
-          )
-            return [];
-          revision = Math.max(
-            revision,
-            storedInteger(evidence_rev, "source_item.evidence_rev", 1),
-          );
-          if (
-            search &&
-            !search.matches(
-              {
-                partition: p,
-                repositoryId: repo,
-                ...(title === null ? {} : { title }),
-                ...(issue_key === null ? {} : { issueKey: issue_key }),
-                ...(epic_id === null ? {} : { epicId: epic_id }),
-                ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
-              },
-              may_link === 1n,
-            )
-          )
-            return [];
-          const sourceChangedMs = storedInteger(
-            (changeOf ? changeOf(p, item) : changed) ?? 0,
-            "item change",
-          );
-          const grantedMs = started.get(workId)?.granted_ms ?? 0;
-          const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
-          const sourceOpen = open === 1n;
-          return [
+    const listed = rows.flatMap(
+      ({
+        p,
+        item,
+        evidence_rev,
+        changed,
+        open,
+        repo,
+        title,
+        issue_key,
+        pr_number,
+        epic_id,
+        may_link,
+        priority,
+        closed_ms,
+        readiness_expires,
+      }) => {
+        const ref = { partition: p, item };
+        const workId = workIdOf(ref);
+        if (
+          workId === undefined ||
+          (open === 1n && groups?.representedByPull.has(workId))
+        )
+          return [];
+        revision = Math.max(
+          revision,
+          storedInteger(evidence_rev, "source_item.evidence_rev", 1),
+        );
+        if (
+          search &&
+          !search.matches(
             {
-              ref,
-              workId,
-              sourceChangedMs,
-              changedAtMs,
-              sourceOpen,
-              priority: priority === null ? null : Number(priority),
-              prNumber: pr_number === null ? null : Number(pr_number),
-              closedAtMs: closed_ms === null ? null : Number(closed_ms),
-              readinessExpires: readiness_expires,
+              partition: p,
+              repositoryId: repo,
+              ...(title === null ? {} : { title }),
+              ...(issue_key === null ? {} : { issueKey: issue_key }),
+              ...(epic_id === null ? {} : { epicId: epic_id }),
+              ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
             },
-          ];
-        },
-      )
+            may_link === 1n,
+          )
+        )
+          return [];
+        return [
+          {
+            p,
+            item,
+            ref,
+            workId,
+            changed,
+            sourceOpen: open === 1n,
+            priority: priority === null ? null : Number(priority),
+            prNumber: pr_number === null ? null : Number(pr_number),
+            closedAtMs: closed_ms === null ? null : Number(closed_ms),
+            readinessExpires: readiness_expires,
+          },
+        ];
+      },
+    );
+    const changeOf = yield* changeReader(db, search, listed);
+    const matching = listed
+      .map(({ p, item, changed, ...found }) => {
+        const sourceChangedMs = storedInteger(
+          (changeOf ? changeOf(p, item) : changed) ?? 0,
+          "item change",
+        );
+        const grantedMs = started.get(found.workId)?.granted_ms ?? 0;
+        const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
+        return { ...found, sourceChangedMs, changedAtMs };
+      })
       .sort(
         (a, b) =>
           b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
@@ -702,16 +708,19 @@ export function workItemOperations(
     return { matching, revision };
   }
 
-  type Candidate = ReturnType<typeof candidates>["matching"][number];
+  type Found =
+    ReturnType<typeof candidates> extends Generator<void, infer T> ? T : never;
+  type Candidate = Found["matching"][number];
   /** Latest attempt number supplies the projected time. The newest page in
    * storage instead starts from the maximum grant time of any attempt. */
   function selection(
     matching: readonly Candidate[],
     select: NonNullable<WorkListRead["select"]>,
-    updatedTimes: boolean | undefined,
+    options: WorkListRead,
   ) {
     const nowMs = now();
-    const grants = updatedTimes
+    const positions = options.pickupPositions ? pickupPositions(db) : undefined;
+    const grants = options.updatedTimes
       ? latestGrantTimes(
           db,
           matching.map(({ workId }) => workId),
@@ -728,6 +737,9 @@ export function workItemOperations(
     const { page, remaining } = select(
       matching.map((candidate, index) => ({
         ...candidate,
+        ...(positions
+          ? { pickupPosition: positions.get(candidate.workId) ?? null }
+          : {}),
         updatedAtMs: grants
           ? Math.max(
               candidate.sourceChangedMs,
@@ -761,7 +773,7 @@ export function workItemOperations(
         options.linkedRepositories,
         scope,
       ));
-    const { matching, revision } = candidates(
+    const { matching, revision } = yield* candidates(
       repositoryIds,
       closedSinceMs,
       search,
@@ -771,12 +783,12 @@ export function workItemOperations(
     const overflow = options?.rejectOverflow && matching.length > limit;
     const selected =
       options?.select && !overflow
-        ? selection(matching, options.select, options.updatedTimes)
+        ? selection(matching, options.select, options)
         : undefined;
     const shown = overflow ? [] : (selected?.items ?? matching.slice(0, limit));
     const workIds = shown.map(({ workId }) => workId);
     return {
-      count: shown.length,
+      workIds,
       fields: {
         total: matching.length,
         revision,
@@ -814,6 +826,7 @@ export function workItemOperations(
               ref,
               sourceChangedMs,
               sourceOpen,
+              repositoryIds,
               records,
               managed,
             );
@@ -849,6 +862,8 @@ export function workItemOperations(
         scope,
       );
     },
+    /** The work IDs with an open attempt, for a reader to keep its own of. */
+    runningWork: () => readQuery(() => runningWork(db, now())),
     /** One item as work, while it belongs to one of these repositories. */
     workItem(
       workId: string,
@@ -859,17 +874,16 @@ export function workItemOperations(
       if (!ref) return undefined;
       return readQuery(() => {
         const found = findItem(ref, repositoryIds);
-        return (
-          found &&
-          load(
-            workId,
-            ref,
-            storedInteger(found.changed ?? 0, "item change"),
-            found.open === 1n,
-            undefined,
-            undefined,
-            sharedOpenings,
-          )
+        if (!found) return undefined;
+        return load(
+          workId,
+          ref,
+          storedInteger(found.changed ?? 0, "item change"),
+          found.open === 1n,
+          repositoryIds,
+          undefined,
+          undefined,
+          sharedOpenings,
         );
       });
     },
@@ -896,7 +910,7 @@ export function workItemOperations(
         return {
           ...found.fields,
           ...(links ? { links } : {}),
-          items: found.items(0, found.count, managed, found.records()),
+          items: found.items(0, found.workIds.length, managed, found.records()),
         };
       });
     },

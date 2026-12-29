@@ -10,7 +10,7 @@ This directory is the **authoritative offline design reference** for the Hub and
 | [Design system and language](DESIGN.md) | Apply the layout, visual vocabulary, interaction patterns and wording. |
 | [Implementation guide](IMPLEMENTATION.md) | Map the study to live reads, permissions, action evidence and acceptance checks. |
 
-The [product design](../../dispatch-dashboard.md) describes the running dashboard. The [Stage 3 review](stage-3-review.md) is a historical snapshot. This kit supersedes its desktop-only merge interaction. The same request flow applies on phones and desktops. The current viewer contract has no operation to submit this request, so the demo simulates it locally. No new permissions are implied.
+The [product design](../../dispatch-dashboard.md) describes the running dashboard. The [Stage 3 review](stage-3-review.md) is a historical snapshot. This kit supersedes its desktop-only merge interaction. The same request flow applies on phones and desktops. The viewer contract's merge operations (`OP-VIEW-16` to `OP-VIEW-18`) are built, and the demo still simulates this request locally. No new permissions are implied.
 
 ## Open the demo
 

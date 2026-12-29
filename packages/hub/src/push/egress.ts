@@ -233,17 +233,20 @@ export function canonicalPushEndpoint(parsed: ParsedPushEndpoint): string {
   return `${parsed.origin}${parsed.url.pathname}${parsed.url.search}`;
 }
 
-function validPort(portText: string, allowUnsafe: boolean): number | undefined {
+function validPort(portText: string, anyPort: boolean): number | undefined {
   const port = portText === "" ? 443 : Number(portText);
   if (!Number.isInteger(port) || port < 1 || port > 65535) return undefined;
-  return allowUnsafe || port === 443 ? port : undefined;
+  return anyPort || port === 443 ? port : undefined;
 }
 
-/** Syntactically validates a browser push endpoint URL before DNS lookup. */
+/** Syntactically validates a browser push endpoint URL before DNS lookup.
+ * `anyPort` lifts only the rule that the port is 443: company sign-in sets it,
+ * because an identity provider may listen elsewhere. */
 export function parsePushEndpoint(
   raw: string,
   allowUnsafeLocalForTest = false,
   allowedHosts?: readonly string[],
+  anyPort = false,
 ): ParsedPushEndpoint | undefined {
   const wellFormed =
     typeof raw === "string" &&
@@ -256,7 +259,7 @@ export function parsePushEndpoint(
   const url = new URL(raw);
   if (url.protocol !== "https:" || url.username !== "" || url.password !== "")
     return undefined;
-  const port = validPort(url.port, allowUnsafeLocalForTest);
+  const port = validPort(url.port, allowUnsafeLocalForTest || anyPort);
   if (!url.hostname || port === undefined) return undefined;
   const hostname = stripBrackets(url.hostname);
   if (!isHostPermitted(hostname, allowUnsafeLocalForTest, allowedHosts))
@@ -346,13 +349,20 @@ export async function resolveAndPinPushEndpoint(
   options: {
     readonly lookup?: DnsLookup;
     readonly allowedHosts?: readonly string[];
+    /** Accept a port other than 443; every other check stays. */
+    readonly anyPort?: boolean;
     readonly timeoutMs?: number;
     readonly signal?: AbortSignal;
     readonly allowUnsafeLocalForTest?: boolean;
   } = {},
 ): Promise<PinEndpointResult> {
   const allowUnsafe = options.allowUnsafeLocalForTest === true;
-  const parsed = parsePushEndpoint(raw, allowUnsafe, options.allowedHosts);
+  const parsed = parsePushEndpoint(
+    raw,
+    allowUnsafe,
+    options.allowedHosts,
+    options.anyPort,
+  );
   if (!parsed) return { ok: false, reason: "invalid-endpoint" };
 
   const ipVersion = isIP(parsed.hostname);

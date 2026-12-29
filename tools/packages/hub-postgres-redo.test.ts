@@ -16,12 +16,14 @@ import {
   postgresRecoveryRows,
   RECORDING,
 } from "../../packages/hub/src/storage/postgres/row-changes.ts";
+import { canonicalJson } from "../../packages/hub/src/storage/records.ts";
 import {
   RECORDED_TABLES,
   recoveryRows,
 } from "../../packages/hub/src/storage/row-changes.ts";
 import { fixture, instance } from "../design/hub-storage-fixture.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
+import { change } from "./recovery-log/newer-entry.ts";
 
 const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 
@@ -295,6 +297,27 @@ test.skipIf(!address)(
     expect(() => both.postgres.decide("work", [order], false)).toThrow(
       "invalid recovery row change",
     );
+  },
+  60_000,
+);
+
+test.skipIf(!address)(
+  "a value that a constraint refuses is named the same by both engines",
+  async () => {
+    await using both = await engines();
+    const row = ["directory", "upkeep", "one", 1, "one", 1, null];
+    const payload = new TextEncoder().encode(
+      canonicalJson([change("event_record", row)]),
+    );
+    for (const { apply } of [both.sqlite, both.postgres])
+      expect(() => apply("directory", payload)).toThrow(
+        expect.objectContaining({
+          code: "invalid-database",
+          problem: "refused-value",
+          of: { kind: "event_record", family: "upkeep" },
+        }),
+      );
+    both.postgres.db.run(sql`ROLLBACK`);
   },
   60_000,
 );

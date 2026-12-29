@@ -26,7 +26,15 @@ import {
   recordText,
   unmanagedRecordText,
 } from "../../../packages/hub/src/core/source-bindings/__tests__/fixtures.ts";
-import { APP, Estate, PERSON, records, UNMANAGED } from "./github-estate.ts";
+import {
+  APP,
+  Estate,
+  PERSON,
+  records,
+  UNMANAGED,
+  NAMED,
+  NO_REGISTRY,
+} from "./github-estate.ts";
 import { type PublicGitHub, startPublicGitHub } from "./public-github.ts";
 import { agentEvent, agentLog, isAlive, planAgent } from "./session.ts";
 import {
@@ -85,7 +93,7 @@ describe.skipIf(
     estate = new Estate();
     github.asked.length = 0;
     planAgent(suite, { exitCode: 0 });
-    stateRegistries({ registries: [] });
+    stateRegistries(NAMED());
   });
 
   /** An empty checkout whose remote is `origin`. */
@@ -481,7 +489,23 @@ describe.skipIf(
         stateRegistries({ registries: [registry] });
         expectRefused(await jig(["run", "do-item", "12"]), 1, reason);
       }
+      stateRegistries(NAMED());
+      expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
+    });
+
+    test("a first setup with no registry anywhere, until the operator says so of the owner", async () => {
+      estate = new Estate({ ownerType: "User" });
+      const entry = JSON.stringify(NO_REGISTRY);
       stateRegistries({ registries: [] });
+      expectRefused(
+        await jig(["run", "do-item", "12"]),
+        1,
+        `only when there is none, add ${entry} to "ownersWithoutRegistry"`,
+      );
+      stateRegistries({
+        registries: [],
+        ownersWithoutRegistry: [JSON.parse(entry)],
+      });
       expectSpawnExit(await jig(["run", "do-item", "12"]), 0, "jig run");
     });
 
@@ -607,7 +631,7 @@ describe.skipIf(
       expectSpawnExit(home.ran, 0, "jig install");
       writeFileSync(
         join(dirname(home.recordFile), "registries.json"),
-        JSON.stringify({ registries: [] }),
+        JSON.stringify(NAMED()),
         { mode: 0o600 },
       );
       expectRefused(

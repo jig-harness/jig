@@ -24,7 +24,10 @@ import {
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { ExitError } from "../cli.ts";
 import { parseListArgs, parseRunArgs } from "../evidence.ts";
 import { type EvidenceRecord, formatBlock } from "../evidence-record.ts";
@@ -487,6 +490,19 @@ describe("what vouches", () => {
 });
 
 describe("the store", () => {
+  test("refuses a store inside the real state directory while the test state guard is on, and writes nothing there", () => {
+    const real = join(scratch, "real-state");
+    const inReal = join(real, "evidence");
+    const r = evidence(["run", "--json", "--", ...PASS], {
+      JIG__VERIFY__STORE: inReal,
+      JIG_TEST_STATE_GUARD: join(scratch, "store-guard.log"),
+      JIG_TEST_STATE_REAL_DIR: real,
+    });
+    expectSpawnExitNot(r, 0, "evidence run into the real state directory");
+    expect(r.stderr).toContain("real state directory");
+    expect(existsSync(inReal)).toBe(false);
+  });
+
   test("is namespaced by the clone, not by its folder name alone", () => {
     const r = record([], PASS, 0);
     const common = realpathSync(join(repo, ".git"));

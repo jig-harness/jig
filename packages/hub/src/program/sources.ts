@@ -39,7 +39,6 @@ import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
-import type { GithubReader } from "../intake/github-reader.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -54,7 +53,6 @@ import {
   createIssueLister,
   createPullLister,
   createLinearReader,
-  createRepoIconStore,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
@@ -82,15 +80,34 @@ import {
   type SourceTarget,
 } from "../storage/index.ts";
 import { pullItem } from "../storage/source-facts.ts";
-import { byListedAuthor } from "./adoptions.ts";
+import { byListedAuthor, verifiedFollowupThreads } from "./adoptions.ts";
+import { firstReadsOf } from "./first-reads.ts";
 import type { IssueSource } from "./issue-offers.ts";
 import { Refusal } from "./failure.ts";
 import {
   createSourceBindingCommands,
   type SourceBindingCommands,
 } from "./source-binding-commands.ts";
-import { breakerRegistry, KEYS, PROBE_LEASE_MS } from "./source-breakers.ts";
+import {
+  breakerRegistry,
+  jiraGovernance,
+  jiraHealthKeys,
+  KEYS,
+  PROBE_LEASE_MS,
+} from "./source-breakers.ts";
+import { createDeliveryTimes } from "./delivery-times.ts";
+import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
+import { optionalRepoIconStore } from "./source-icons.ts";
 import { sourceHealth } from "./source-health.ts";
+import { createSourceReads } from "./source-reads.ts";
+import { buildJiraSource } from "./jira-source.ts";
+import { trackerBudget, trackerShares } from "./tracker-shares.ts";
+import {
+  type CredentialChange,
+  createCredentialRefusals,
+  JIRA_SIGN_IN,
+  type SourceRefusals,
+} from "./credential-refusals.ts";
 import {
   createGithubReadersByOwner,
   forgeByOwner,
@@ -105,7 +122,7 @@ import {
   configuredSubjects,
   GITHUB_FORGE,
   inNamedRegistry,
-  readToken,
+  tokenReader,
   type SourcesConfig,
   type SourceSecrets,
   targetRepositoriesOf,
@@ -133,6 +150,8 @@ export interface SourceIntakeOptions {
   readonly onBudgetExhausted?: (wait: BudgetWait) => void;
   /** Told of a signed delivery of a kind the Hub does not use. */
   readonly onWebhookIgnored?: (source: WebhookSource, event: string) => void;
+  /** A source began or stopped refusing one of the Hub's credentials. */
+  readonly onCredential?: (change: CredentialChange) => void;
 }
 
 export interface SourceIntake {
@@ -147,13 +166,17 @@ export interface SourceIntake {
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
-  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly followupThreads?: ReturnType<typeof verifiedFollowupThreads>;
   readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
   readonly budgetHealth: ReturnType<typeof githubSourceBudget>["health"];
   /** The held calls and the gaps of the sources of these repositories. */
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
+  /** The credentials a source refuses now. */
+  readonly credentialRefusals: SourceRefusals;
+  /** The Jira sign-ins that a program of this machine keeps. */
+  readonly jiraStanding: JiraStanding;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -163,26 +186,12 @@ export interface SourceIntake {
 
 type SafeCheck = ProbeRequest["send"];
 
-function linearShares(linear: SourcesConfig["linear"]) {
-  const limit = linear?.callsPerHour ?? 0;
-  if (limit < 3)
-    return { limit, background: limit, delivery: 0, polling: 0, offers: 0 };
-  const tenth = Math.max(1, Math.floor(limit / 10));
-  const delivery = linear?.webhookSecretFiles.length ? tenth : 0;
-  const offers = linear?.pickupLabel ? tenth : 0;
-  const polling = Math.min(
-    limit - delivery - offers - 1,
-    Math.max(1, Math.floor(limit / 5)),
-  );
-  return {
-    limit,
-    background: limit - delivery - offers - polling,
-    delivery,
-    polling,
-    offers,
-  };
-}
-
+const LINEAR_KEYS = {
+  all: KEYS.linear,
+  background: KEYS.linearBackground,
+  delivery: KEYS.linearDelivery,
+  polling: KEYS.linearPolling,
+} as const;
 const HOUR_MS = 3_600_000;
 /** GitHub takes 5,000 requests an hour from one token. */
 const REGISTRY_CALLS_PER_HOUR = 4_500;
@@ -214,20 +223,15 @@ export function governance({
 }): GovernedDependencies {
   const registry = breakerRegistry(config);
   const trust = createTimeTrust(clock, TIME_TRUST);
-  const outbound = kept && { ...kept, clock, registry };
+  const { legacyKeys, ...jira } = jiraGovernance(config);
+  const outbound = kept && { ...kept, clock, registry, legacyKeys };
   const github = githubBudgetLimits(config);
-  const { limit, background, delivery, polling, offers } = linearShares(
-    config.linear,
-  );
-  const parent = { key: KEYS.linear, limit };
-  const reserved = delivery + offers;
-  const shared = reserved
-    ? { ...parent, reserve: { key: KEYS.linearDelivery, limit: reserved } }
-    : parent;
-  const parents = new Map(github.parents)
-    .set(KEYS.linearBackground, shared)
-    .set(KEYS.linearDelivery, parent)
-    .set(KEYS.linearPolling, shared);
+  const linear = trackerBudget(LINEAR_KEYS, trackerShares(config.linear));
+  const parents = new Map([
+    ...github.parents,
+    ...linear.parents,
+    ...jira.parents,
+  ]);
   return {
     clock,
     trust,
@@ -249,10 +253,8 @@ export function governance({
         ),
         ...github.limits,
         [KEYS.deliveries]: 600,
-        [KEYS.linear]: limit,
-        [KEYS.linearBackground]: background,
-        [KEYS.linearDelivery]: delivery,
-        [KEYS.linearPolling]: polling,
+        ...linear.perHour,
+        ...jira.perHour,
       },
     }),
   };
@@ -398,7 +400,7 @@ function buildLinearSource(
   const teamRepositories = new Map(
     Object.entries(linear.teamRepositories ?? {}),
   );
-  const { limit, background, delivery, polling } = linearShares(linear);
+  const { limit, background, delivery, polling } = trackerShares(linear);
   const reader = createLinearReader({
     ...source,
     ...(background < limit
@@ -425,23 +427,10 @@ function buildLinearSource(
   const issues = mapping && {
     ...mapping,
     startOf: createLinearStartCheck(source, linear.organizationId),
+    issueNumbered: reader.issueNumbered,
     ...(labelIssue ? { labelIssue } : {}),
   };
   return { reader, issues };
-}
-
-function optionalRepoIconStore(
-  github: SourcesConfig["github"],
-  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
-  nowMs: () => number,
-): RepoIconStore | undefined {
-  return github && githubReader
-    ? createRepoIconStore({
-        repositories: github.repositories,
-        reader: githubReader,
-        nowMs,
-      })
-    : undefined;
 }
 
 function connectWorkDiff(
@@ -495,6 +484,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         }),
     },
   });
+  const refusals = createCredentialRefusals({
+    nowMs,
+    onChange: options.onCredential,
+  });
   // A verification has no signal of its own, so a stop ends every request here.
   const stopping = new AbortController();
   const http: HttpOptions = {
@@ -516,6 +509,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         governed,
         ...owner,
         priority,
+        // A shared registry token reads every owner's registry.
+        onCredential: refusals.of("registry", ownerId || undefined),
       });
     });
   const registry = registryFor(false);
@@ -555,7 +550,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     sources,
     storage,
   });
-  const checks: [key: string, check: SafeCheck][] = registry
+  const checks: (readonly [key: string, check: SafeCheck])[] = registry
     .made()
     .map(([key, { probe }]) => [key, probe]);
   const source = (
@@ -570,6 +565,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       source: name,
       key,
       token,
+      onCredential: refusals.of(name, ownerId),
     });
     checks.push([key, transport.probe]);
     return {
@@ -598,6 +594,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
+  const trackerToken = tokenReader((error) =>
+    onDefect({ stage: "read", partition: "work", cause: faultKind(error) }),
+  );
   /** Until when an issue whose pickup or hold label changed is read ahead. */
   const relabelled = new Map<string, number>();
   const keyOf = ({ partition, target }: SourceTarget) =>
@@ -642,30 +641,44 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   const { reader: linearReader, issues: linearIssues } = linear
     ? buildLinearSource(
-        source("linear", KEYS.linear, () => {
-          try {
-            return readToken(linear.tokenFile, 0o600);
-          } catch (error) {
-            onDefect({
-              stage: "read",
-              partition: "work",
-              cause: faultKind(error),
-            });
-            return undefined;
-          }
-        }),
+        source("linear", KEYS.linear, trackerToken(linear.tokenFile)),
         github,
         linear,
       )
     : {};
+  const jira = buildJiraSource({
+    http: { ...http, onCredential: refusals.of("jira") },
+    governed,
+    scope,
+    config,
+    token: trackerToken,
+  });
+  checks.push(...jira.checks);
   const readers = [
     ...(githubReader ? [githubReader] : []),
     ...(linearReader ? [linearReader] : []),
+    ...jira.readers,
   ];
   const notice = { storage, nowMs, onDefect };
-  const refresher = createSourceRefresher({ ...notice, readers });
+  const deliveryTimes = createDeliveryTimes({
+    nowMs,
+    receivedAt: storage.coveredDeliveries,
+  });
+  const refresher = createSourceRefresher({
+    ...notice,
+    readers,
+    onCovered: deliveryTimes.covered,
+  });
+  /** The repositories that a check found bound to this Hub. */
+  const served = new Set<string>();
+  const readFirst = firstReadsOf(github, githubReader, {
+    ...notice,
+    refresher,
+    serves: (partition) => served.has(partition),
+  });
   const scanner = createInventoryScanner({
     ...notice,
+    readFirst,
     readers,
     scope,
     refresher,
@@ -692,7 +705,10 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       isMapped: (teamId) => linear.teamRepositories?.[teamId] !== undefined,
     });
 
-  const trackerListers = new Map([["linear", linearLister]]);
+  const trackerListers = new Map([
+    ["linear", linearLister],
+    ["jira", jira.lister({ ...notice, refresher })],
+  ]);
 
   const pulls =
     github &&
@@ -701,6 +717,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       ...notice,
       refresher,
       reader: githubReader,
+      readFirst,
       targets(repositoryId) {
         const repository = github.repositories.find(
           (repo) => repo.repositoryId === repositoryId,
@@ -794,6 +811,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const standing = jiraStanding({
+    budget: governed.budget,
+    hasSite: config.jira !== undefined,
+    requestId: randomUUID,
+    onVerdict: refusals.of(JIRA_SIGN_IN),
+  });
   const mergeViews = mergeabilityViews();
   const mergeRepositories = new Map(
     github?.repositories.map((repo) => [
@@ -819,10 +842,25 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       storage,
       perOwner: [KEYS.registry, KEYS.github],
       linear: KEYS.linear,
+      ...jiraHealthKeys(config),
       sources,
       short: () => schedule?.short() ?? [],
       nowMs,
+      refusedSince: refusals.githubSince,
+      signIns: standing.health,
+      reads: createSourceReads({
+        config,
+        sources,
+        storage,
+        refusals,
+        short: () => schedule?.short() ?? [],
+        readAt: (source) => schedule?.readAt(source),
+        deliveries: deliveryTimes,
+        nowMs,
+      }),
     }),
+    credentialRefusals: refusals,
+    jiraStanding: standing,
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(
@@ -830,7 +868,13 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       github?.repositories,
       stopping.signal,
     ),
-    followupThreads: githubReader?.followupThreads,
+    followupThreads: verifiedFollowupThreads(
+      storage,
+      refresher,
+      GITHUB_FORGE,
+      githubReader?.followupThreads,
+      nowMs,
+    ),
     ...(github === undefined
       ? {}
       : {
@@ -899,6 +943,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
             reader: githubReader,
             pickupLabel: github.pickupLabel,
             ...(linearIssues ? { linear: linearIssues } : {}),
+            jira: jira.issues,
           },
         }
       : {}),
@@ -913,6 +958,8 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
         ...(lister ? { lister } : {}),
         trackerListers,
         ...(pulls ? { pulls } : {}),
+        readFirst,
+        onServed: (partition) => served.add(partition),
         ...(githubReader
           ? {
               mergeability: {

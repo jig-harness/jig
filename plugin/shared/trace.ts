@@ -2,11 +2,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 
 import { withRunScope } from "./cli.ts";
 import { errnoCode, swallow } from "./errors.ts";
+import { guardRealStatePath, jigStatePath } from "./jig-home.ts";
 import { GITHUB, type GhRun, ghRunFailure } from "./outbound/github.ts";
 import { guarded } from "./outbound/hold.ts";
 import {
@@ -65,7 +65,7 @@ function inherited(): Context {
 
 /** The default trace root is independent of the consumer repository. */
 function traceDirectory(): string {
-  return join(homedir(), ".local", "state", "jig", "traces");
+  return jigStatePath("traces");
 }
 
 /** Propagate the current span even when the caller supplies a filtered environment. */
@@ -116,6 +116,7 @@ export async function span<T>(
             start.slice(0, 10),
             `${current.traceId}.jsonl`,
           );
+      guardRealStatePath(file);
       mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
       appendFileSync(
         file,

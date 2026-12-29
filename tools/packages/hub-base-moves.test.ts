@@ -255,10 +255,14 @@ test("the wait for a full readiness read lasts across restart and closes with th
   scratch.advance(600_000);
   await hub.restart();
   const lost = new Date(initial).toISOString().slice(0, 16).replace("T", " ");
+  const next = new Date(initial + 300_001)
+    .toISOString()
+    .slice(0, 16)
+    .replace("T", " ");
   expect(await snapshotPull(hub, headers, 7)).toMatchObject({
     mergeReadiness: "blocked",
     checking: false,
-    reason: `The forge gave no answer. Last asked ${lost} UTC.`,
+    reason: `The forge gave no answer. Last asked ${lost} UTC. Jig has not read the pull request since ${lost} UTC. The next try is due after ${next} UTC.`,
   });
   // A later read that was actually sent is the one the page names.
   scratch.advance(60_000);
@@ -324,10 +328,14 @@ test("a background budget refusal records an unsent full readiness attempt", asy
   ]);
   scratch.advance(600_000);
   const lost = new Date(initial).toISOString().slice(0, 16).replace("T", " ");
+  const next = new Date(initial + 300_001)
+    .toISOString()
+    .slice(0, 16)
+    .replace("T", " ");
   expect(await snapshotPull(hub, headers, 7)).toMatchObject({
     mergeReadiness: "blocked",
     checking: false,
-    reason: `The forge gave no answer. Last asked ${lost} UTC.`,
+    reason: `The forge gave no answer. Last asked ${lost} UTC. Jig has not read the pull request since ${lost} UTC. The next try is due after ${next} UTC.`,
   });
 });
 
@@ -490,8 +498,8 @@ test("a sent attempt can settle after a newer unsent refusal", async () => {
   });
   scratch.advance(600_000);
   const asked = new Date(earlier).toISOString().slice(0, 16).replace("T", " ");
-  expect((await snapshotPull(hub, headers, 7))?.reason).toBe(
-    `The forge gave no answer. Last asked ${asked} UTC.`,
+  expect((await snapshotPull(hub, headers, 7))?.reason).toStartWith(
+    `The forge gave no answer. Last asked ${asked} UTC. `,
   );
   const newer = { ...failure, atMs: scratch.clock.now(), sent: true };
   expect(await hub.hub.recordReadinessAttempt(newer)).toMatchObject({

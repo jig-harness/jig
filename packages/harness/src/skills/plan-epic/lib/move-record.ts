@@ -5,9 +5,11 @@
  * Every one is a comment carrying `<!-- plan-epic:move {…} -->` and the
  * move's token, the same on every run of that move.
  *
- * Only a comment the planner's own credential wrote, or a trusted author did,
- * counts: anyone able to comment could otherwise post a marker-shaped line
- * that makes a rerun skip its record or adopt an issue the move never filed.
+ * Only a comment the tracker verifies as written by the planner's own
+ * credential or a repository writer counts (the adapter's `CommentFact.trusted`
+ * fact, not a relationship label): anyone able to comment could otherwise post
+ * a marker-shaped line that makes a rerun skip its record or adopt an issue the
+ * move never filed.
  * Comment chronology comes strictly from the tracker adapter's `createdAt`
  * metadata, parsed as an instant, never from fields inside the marker JSON.
  * When conflicting markers tie at the same instant or lack a parseable
@@ -19,8 +21,7 @@ import { swallow } from "../../../../../../plugin/shared/errors.ts";
 import { PLAN_EPIC_MOVE_RECORD_SHAPE } from "../../../../../../plugin/shared/records/marker-shapes.ts";
 import { type Infer, matches } from "../../../../../../plugin/shared/shapes.ts";
 import { parseMs } from "../../../../../../plugin/shared/time.ts";
-import type { IssueComment } from "../../../../../../plugin/shared/tracker/port.ts";
-import { isTrustedTrackerAssociation } from "../../../shared/trusted-authors.ts";
+import type { CommentFact } from "../../../../../../plugin/shared/tracker/port.ts";
 
 /** What a validated move marker says: one closed event variant (record, destination or retraction). */
 export type MoveMarker = Infer<typeof PLAN_EPIC_MOVE_RECORD_SHAPE>;
@@ -28,7 +29,7 @@ export type MoveMarker = Infer<typeof PLAN_EPIC_MOVE_RECORD_SHAPE>;
 /** A validated move marker paired with its comment's parsed creation time from adapter metadata. */
 export interface TimedMoveMarker {
   marker: MoveMarker;
-  /** Epoch milliseconds from `IssueComment.createdAt`, or `null` when absent or unparseable. */
+  /** Epoch milliseconds from `CommentFact.createdAt`, or `null` when absent or unparseable. */
   atMs: number | null;
 }
 
@@ -55,11 +56,9 @@ export function markerLine(data: MoveMarker): string {
   return `<!-- plan-epic:move ${json} -->`;
 }
 
-/** Whether the planner's own credential or a trusted author wrote the comment. */
-export function trustedComment(c: IssueComment): boolean {
-  return (
-    c.self === true || isTrustedTrackerAssociation(c.authorAssociation ?? "")
-  );
+/** Whether the tracker verified the comment's author as a repository writer or the planner's own credential. */
+export function trustedComment(c: CommentFact): boolean {
+  return c.trusted === true && c.unverifiedAuthority !== true;
 }
 
 function markerOf(body: string): MoveMarker | null {
@@ -83,7 +82,7 @@ function parsedCommentMs(createdAt: unknown): number | null {
 
 /** The validated markers of one move that trusted comments carry, with chronology from adapter metadata only. */
 export function movesMarkers(
-  comments: readonly IssueComment[],
+  comments: readonly CommentFact[],
   token: string,
 ): TimedMoveMarker[] {
   return comments.filter(trustedComment).flatMap((c) => {

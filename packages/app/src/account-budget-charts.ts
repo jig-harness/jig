@@ -69,6 +69,7 @@ export function budgetLegend() {
     item("budget-band", "Budget lasts"),
     item("budget-gap", "Budget gap"),
     item("budget-after-reset", "After reset"),
+    item("budget-provisional", "Too early to forecast"),
     item("budget-reset-mark", "Reset"),
   );
 }

@@ -45,7 +45,11 @@ beforeAll(() => {
   scratch = realpathSync.native(mkdtempSync(join(tmpdir(), "jig-writers-")));
   const home = join(scratch, "home");
   mkdirSync(home);
-  Object.assign(env, { HOME: home, USERPROFILE: home });
+  Object.assign(env, {
+    HOME: home,
+    USERPROFILE: home,
+    JIG_HOME: join(home, ".jig"),
+  });
 });
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 

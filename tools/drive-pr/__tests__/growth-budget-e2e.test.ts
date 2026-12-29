@@ -3,7 +3,7 @@
  * answer persistence/re-arming, convergence withholding, and class fallback
  * through the real `drive-status.ts` and `drive-state.ts` CLIs.
  */
-import { afterAll, describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
@@ -32,6 +32,13 @@ import {
 import { writeState } from "./state-rows.ts";
 
 useDrivePrSuite();
+
+// Every case here builds a repository and spawns the real drive-state and
+// drive-status CLIs several times. Measured on an idle machine, the slowest
+// case takes about 4 s; a shared runner starved of CPU has taken these past
+// the suite's 30s per-test default, where bun kills them mid-scenario. This
+// is the end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const scratch = mkdtempSync(join(tmpdir(), "growth-budget-e2e-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -198,6 +205,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: r.stderr,
       },
       0,
+      "probe opening budget",
     );
     const sb = r.json.sizeBudget as Record<string, unknown>;
     expect(sb).toMatchObject({
@@ -247,6 +255,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: noCount.stderr,
       },
       0,
+      "probe --no-count",
     );
     expect(noCount.json.state).toBe("ROUND_READY");
     expect((noCount.json.sizeBudget as Record<string, unknown>).action).toBe(
@@ -267,6 +276,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: counted.stderr,
       },
       0,
+      "probe --bump-attempt",
     );
     expect(counted.json.state).toBe("ROUND_READY");
 
@@ -283,7 +293,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(wrongHead, 2);
+    expectSpawnExit(wrongHead, 2, "park-budget wrong head");
 
     const wrongLines = runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
       "park-budget",
@@ -297,7 +307,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(wrongLines, 2);
+    expectSpawnExit(wrongLines, 2, "park-budget wrong changed-lines");
 
     const parked = runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
       "park-budget",
@@ -311,7 +321,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(parked, 0);
+    expectSpawnExit(parked, 0, "park-budget");
 
     // 3. While parked, drive-status returns HITL_PARKED (exit 8) even if live threads exist.
     const fxLive = writeFixture(
@@ -351,6 +361,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: hitl.stderr,
       },
       8,
+      "probe parked with live threads",
     );
     expect(hitl.json.state).toBe("HITL_PARKED");
 
@@ -364,7 +375,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       ["unpark", "999", "--key", key1, "--stdin"],
       answerStdin(key1, "continue"),
     );
-    expectSpawnExit(unparkContinue, 0);
+    expectSpawnExit(unparkContinue, 0, "unpark continue");
 
     const afterContinue = await probeIn(
       fxLive.dir,
@@ -380,6 +391,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: afterContinue.stderr,
       },
       0,
+      "probe after continue",
     );
     expect(
       (afterContinue.json.sizeBudget as Record<string, unknown>).action,
@@ -416,6 +428,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: rearmed.stderr,
       },
       0,
+      "probe re-armed after continue",
     );
     expect((rearmed.json.sizeBudget as Record<string, unknown>).action).toBe(
       "return-under-or-park",
@@ -437,7 +450,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(park2, 0);
+    expectSpawnExit(park2, 0, "park-budget round 2");
     const key2 = sizeBudgetKey(2);
     const unparkNarrow = runDriveState(
       repo,
@@ -447,7 +460,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       ["unpark", "999", "--key", key2, "--stdin"],
       answerStdin(key2, "narrow"),
     );
-    expectSpawnExit(unparkNarrow, 0);
+    expectSpawnExit(unparkNarrow, 0, "unpark narrow");
 
     const stillBlocked = await probeIn(
       fx2.dir,
@@ -463,6 +476,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: stillBlocked.stderr,
       },
       0,
+      "probe after narrow",
     );
     expect(stillBlocked.json.state).toBe("ROUND_READY");
 
@@ -479,7 +493,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(park2b, 0);
+    expectSpawnExit(park2b, 0, "park-budget round 2 again");
     const unparkDefer = runDriveState(
       repo,
       overlayPath,
@@ -488,7 +502,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       ["unpark", "999", "--key", key2, "--stdin"],
       answerStdin(key2, "defer"),
     );
-    expectSpawnExit(unparkDefer, 0);
+    expectSpawnExit(unparkDefer, 0, "unpark defer");
 
     const converged = await probeIn(
       fx2.dir,
@@ -504,6 +518,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: converged.stderr,
       },
       3,
+      "probe after defer",
     );
     expect(converged.json.state).toBe("CONVERGED");
     expect((converged.json.sizeBudget as Record<string, unknown>).action).toBe(
@@ -561,6 +576,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: r.stderr,
       },
       0,
+      "probe fallback park class",
     );
     expect(r.json.growth).toBeNull();
     expect(r.json.sizeBudget).toMatchObject({
@@ -588,12 +604,12 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
       "--budget",
       "200",
     ]);
-    expectSpawnExit(parked, 0);
+    expectSpawnExit(parked, 0, "park-budget fallback");
     const get = runDriveState(repo, overlayPath, fx.dir, fx.stateDir, [
       "get",
       "999",
     ]);
-    expectSpawnExit(get, 0);
+    expectSpawnExit(get, 0, "drive-state get parked");
     const parsed = JSON.parse(get.stdout) as {
       parked: Array<{ key: string; class?: string }>;
     };
@@ -644,6 +660,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: unresolved.stderr,
       },
       1,
+      "probe unmeasured opening",
     );
     expect(unresolved.json.state).toBe("INDETERMINATE");
     expect(unresolved.json.sizeBudget).toMatchObject({
@@ -673,6 +690,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         "200",
       ]),
       0,
+      "park-budget unmeasured",
     );
     const freeFormStdin = JSON.stringify([
       {
@@ -697,6 +715,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         freeFormStdin,
       ),
       0,
+      "unpark free-form",
     );
     const afterFreeForm = await probeIn(
       fx.dir,
@@ -712,6 +731,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: afterFreeForm.stderr,
       },
       0,
+      "probe after free-form",
     );
     expect(afterFreeForm.json.state).toBe("ROUND_READY");
     expect(afterFreeForm.json.sizeBudget).toMatchObject({
@@ -734,6 +754,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         "200",
       ]),
       0,
+      "park-budget unmeasured again",
     );
     expectSpawnExit(
       runDriveState(
@@ -745,6 +766,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         answerStdin(key1, "defer"),
       ),
       0,
+      "unpark defer unmeasured",
     );
     const afterDefer = await probeIn(
       fx.dir,
@@ -763,6 +785,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: afterDefer.stderr,
       },
       3,
+      "probe after defer unmeasured",
     );
     expect(afterDefer.json.state).toBe("CONVERGED");
     expect(afterDefer.json.sizeBudget).toMatchObject({
@@ -799,6 +822,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: unreadable.stderr,
       },
       3,
+      "probe unreadable policy base",
     );
     expect(unreadable.json.state).toBe("CONVERGED");
     expect(unreadable.json.sizeBudget).toBeNull();
@@ -831,6 +855,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stderr: invalid.stderr,
       },
       1,
+      "probe invalid size_budget",
     );
     expect(invalid.json.state).toBe("INDETERMINATE");
     expect(String(invalid.json.reason)).toContain(

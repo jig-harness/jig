@@ -45,6 +45,9 @@ export interface RunTiming {
 /** The release's own checks of one area, run against its installed tree. */
 export interface AreaRun extends RunCounts {
   area: string;
+  /** The Bun version of a run kept from an earlier record. The record's own
+   * version covers the others. */
+  bun?: string;
   cold: RunTiming;
   warm: (RunTiming & RunCounts) | null;
 }
@@ -122,6 +125,7 @@ function isRun(value: unknown): value is AreaRun {
   return (
     isRecord(value) &&
     typeof value.area === "string" &&
+    (value.bun === undefined || typeof value.bun === "string") &&
     isCounts(value) &&
     isTiming(value.cold) &&
     (value.warm === null ||
@@ -236,6 +240,29 @@ const passed = (run: RunCounts): boolean =>
 const passes = (run: AreaRun): boolean =>
   passed(run) && (run.warm === null || passed(run.warm));
 
+/** The archived runs that still prove an area: passing ones, warm too when the
+ * replay asks for that, of the captured release's own bytes. */
+export function provenRuns(
+  parityDir: string,
+  captured: { tag: string; commit: string; digest: string },
+  areas: readonly string[],
+  warm: boolean,
+): AreaRun[] {
+  const record = readJson(replayPath(parityDir, captured.tag));
+  if (
+    !isReplayRecord(record) ||
+    record.commit !== captured.commit ||
+    record.digest !== captured.digest
+  )
+    return [];
+  return record.runs
+    .filter(
+      (run) =>
+        areas.includes(run.area) && passes(run) && (run.warm !== null || !warm),
+    )
+    .map((run) => ({ ...run, bun: run.bun ?? record.bun }));
+}
+
 /** Whether a passing run covers the area: a run of the area itself or of one containing it. */
 function covered(runs: AreaRun[], area: string): boolean {
   return runs.some((run) => inside(area, run.area) && passes(run));
@@ -253,6 +280,33 @@ function listProblems(
           `${DELETIONS_FILE}: ${d.issue} lists ${prefix}, which names no workflow of the inventory`,
       ),
   );
+}
+
+/**
+ * Every workflow a captured release installs that the tree no longer does and
+ * that is on no deletion list: its checks left with its code, and nothing asks
+ * for their replay.
+ */
+export function unlistedDeletions(
+  parityDir: string,
+  workflows: ListedWorkflow[],
+  tree: readonly string[],
+): string[] {
+  const deletions = readDeletions(parityDir);
+  if (typeof deletions === "string") return [];
+  const installed = capturedWorkflows(parityDir);
+  return workflows
+    .filter(
+      ({ id, retirement }) =>
+        retirement === undefined &&
+        installed.has(id) &&
+        !tree.includes(id) &&
+        owner(deletions, id) === null,
+    )
+    .map(
+      ({ id }) =>
+        `${id}: a captured release installs it and this tree does not, but ${DELETIONS_FILE} lists no deletion of it`,
+    );
 }
 
 /** The last captured release's replay record, or the reason it cannot be used. */

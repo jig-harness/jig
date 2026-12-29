@@ -62,12 +62,54 @@ describe("turns of at most a number", () => {
     expect(after).toBeDefined();
   });
 
-  test("refuse one that is stopped already, when it would wait", async () => {
+  test("let one that goes ahead leave its own line when stopped, without dropping the rest", async () => {
     const take = atMost(1);
+    const first = await take(never);
+    const stop = new AbortController();
+    const repair = take(stop.signal, true);
+    let gotPickup: Disposable | undefined;
+    const pickup = take(never, false).then((turn) => {
+      gotPickup = turn;
+      return turn;
+    });
+    stop.abort(new Error("stopped"));
+    await expect(repair).rejects.toThrow("stopped");
+    first[Symbol.dispose]();
+    await Promise.race([
+      pickup,
+      settled().then(() => {
+        throw new Error("The waiting pickup never got the next turn");
+      }),
+    ]);
+    expect(gotPickup).toBeDefined();
+    gotPickup?.[Symbol.dispose]();
+  });
+
+  test("give those that go ahead their turns first, in order", async () => {
+    const take = atMost(1);
+    const first = await take(never);
+    const got: string[] = [];
+    const wait = async (name: string, goesAhead: boolean) => {
+      using _turn = await take(never, goesAhead);
+      got.push(name);
+    };
+    const all = [
+      wait("pickup 1", false),
+      wait("repair 1", true),
+      wait("pickup 2", false),
+      wait("repair 2", true),
+    ];
+    first[Symbol.dispose]();
+    await Promise.all(all);
+    expect(got).toEqual(["repair 1", "repair 2", "pickup 1", "pickup 2"]);
+  });
+
+  test("refuse one that is stopped already, free or not", async () => {
+    const take = atMost(1);
+    const late = () => take(AbortSignal.abort(new Error("late")));
+    await expect(late()).rejects.toThrow("late");
     await take(never);
-    await expect(take(AbortSignal.abort(new Error("late")))).rejects.toThrow(
-      "late",
-    );
+    await expect(late()).rejects.toThrow("late");
   });
 
   test("give a turn back once, however often it is disposed", async () => {

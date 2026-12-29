@@ -123,6 +123,25 @@ async function card(
   return { ...on, show, text, named, choose, answers, list, detail, root };
 }
 
+test("an agent question is read-only where the viewer only reads the repository", async () => {
+  const on = await card();
+  try {
+    const authority = { ...hello, repositories: [REPO, "example/other"] };
+    on.show(undefined, undefined, {
+      authority: { ...authority, operateRepositories: [REPO] },
+    });
+    expect(on.named("Preview answer")).toBeDefined();
+    on.show(undefined, undefined, {
+      authority: { ...authority, operateRepositories: ["example/other"] },
+    });
+    expect(on.detail.querySelector("input[type=radio]")).toBeNull();
+    expect(on.named("Preview answer")).toBeUndefined();
+    expect(on.text()).toContain("Your access does not allow an answer here");
+  } finally {
+    on.view.dispose();
+  }
+});
+
 test("an answer goes to the Hub with what the card shows, and leaves a receipt that follows the work", async () => {
   const on = await card();
   expect(on.detail.querySelector("h2")?.textContent).toBe(
@@ -196,6 +215,37 @@ test("an option that keeps the work held says so before it is sent, and after", 
   await on.press("Send answer");
   await until(() => on.text().includes("Decision receipt"));
   expect(on.text()).toContain("stays on hold in your name");
+  on.view.dispose();
+});
+
+test("a follow-up's question names its merged pull request, and says why it ended", async () => {
+  const question = asked(undefined, {}, [{ next: "hold" }, {}]);
+  const item: ViewerInboxItem = {
+    ...question,
+    workId: "pull:github.com:1001:7",
+    decision: {
+      ...(question.decision as Decision),
+      receiver: `followup@${REPO}#7`,
+      destination: {
+        kind: "pull",
+        forgeId: "github.com",
+        repoId: REPO,
+        pullId: "7",
+        prNumber: 7,
+      },
+    },
+  };
+  const row = { ...waiting, workId: item.workId, state: "merged" as const };
+  const on = await card(item, row);
+  expect(on.detail.querySelector(".eyebrow")?.textContent).toBe(
+    "PR #7 / Product decision",
+  );
+  on.choose("A");
+  await on.press("Preview answer");
+  expect(on.text()).toContain("keeps PR #7 on hold");
+  on.show([], row);
+  expect(on.text()).toContain("someone released its hold");
+  expect(on.text()).not.toContain("issue");
   on.view.dispose();
 });
 

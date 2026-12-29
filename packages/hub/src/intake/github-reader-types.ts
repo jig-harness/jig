@@ -12,6 +12,7 @@ import type { ListedIssue } from "../storage/source-listing.ts";
 import type { SourceTarget } from "../storage/source-model.ts";
 import type { FollowupThreads } from "./github-followup-threads.ts";
 import type { PrioritiesFile } from "./github-priorities-record.ts";
+import type { MergedPullPage } from "./github-merged-pulls.ts";
 import type { HubMark } from "./github-hub-mark.ts";
 import type { ReleaseInventory } from "./github-releases.ts";
 import type { RepoIconResult } from "./github-repo-icon.ts";
@@ -106,12 +107,19 @@ export interface GithubReader extends SourceReader {
     signal?: AbortSignal,
   ): Promise<ReadOutcome<ReleaseInventory>>;
 
+  mergedPulls(
+    repositoryId: string,
+    cursor: string | null,
+    since: number,
+    enabled: Readonly<Record<string, number>>,
+    signal: AbortSignal,
+  ): Promise<ReadOutcome<MergedPullPage>>;
   followupThreads(
     repositoryId: string,
     number: number,
     mergeSha: string,
     signal: AbortSignal,
-  ): Promise<FollowupThreads | undefined>;
+  ): Promise<ReadOutcome<FollowupThreads | undefined>>;
   readPulls(
     repositoryId: string,
     targets: readonly SourceTarget[],

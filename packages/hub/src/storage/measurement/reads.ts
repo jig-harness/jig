@@ -26,6 +26,7 @@ import { isPurged, purgeOf } from "./erased.ts";
 import { type MeasuredRow, measuredRow } from "./measured-row.ts";
 import {
   countedAt,
+  countedOrder,
   countedSql,
   type Evidence,
   MEASURES,
@@ -43,6 +44,7 @@ import {
   type Resolution,
 } from "./periods.ts";
 import { progressOf } from "./publish.ts";
+import type { Openings } from "./samples.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
@@ -91,7 +93,7 @@ const REPOSITORY_KINDS: readonly MeasuredKind[] = [
 ];
 
 /** The partitions that hold the evidence of one kind. */
-function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
+export function partitionsOf(tx: Queries, kind: MeasuredKind): string[] {
   const source = REPOSITORY_KINDS.includes(kind) ? "repo" : "work";
   return tx
     .all<{ p: string }>(
@@ -107,6 +109,8 @@ function ofDay(
   partition: string,
   startMs: number,
   kind: MeasuredKind,
+  measure?: Measure,
+  openings?: Openings,
 ): Total[] {
   const stored = storedTotals(
     tx,
@@ -116,8 +120,15 @@ function ofDay(
   if (startMs < progressOf(tx, partition).dayMs) return stored;
   const live =
     kind === "merge"
-      ? mergeTotals(tx, partition, startMs)
-      : dayTotals(tx, partition, startMs);
+      ? mergeTotals(tx, partition, startMs, openings, undefined, measure)
+      : dayTotals(
+          tx,
+          partition,
+          startMs,
+          measure === "attempt-duration-ms" ? new Set(["run"]) : undefined,
+          undefined,
+          measure,
+        );
   for (const total of stored) live.set(totalKey(total), total);
   return [...live.values()];
 }
@@ -236,12 +247,31 @@ const saysSomething = (sight: Sight, total: Total) =>
   total.stats.count + total.stats.missing > 0 ||
   sight.of(boundaryOf(total.boundary)) === "mixed";
 
+/** What a reader may see in totals. Those can outlive their evidence, and a bare
+ * ID shared with an unauthorized partition cannot tell which forge contributed,
+ * so such an ID counts as resting on hidden work. */
+export function totalsSightOf(tx: Queries, sight: Sight) {
+  const ambiguous = new Set(
+    repositoryPartitions(tx)
+      .filter((partition) => !sight.seesPartition(partition))
+      .flatMap(ofRepository)
+      .filter((id) => sight.of([id]) === "visible"),
+  );
+  const totalSight: Sight = {
+    ...sight,
+    of: (boundary) =>
+      boundary.some((id) => ambiguous.has(id)) ? "mixed" : sight.of(boundary),
+  };
+  return { ambiguous, totalSight };
+}
+
 /** The totals of one measure in one day or month. */
 export function readTotals(
   tx: Queries,
   reader: MeasurementReader,
   { resolution, startMs, measure }: PeriodQuery,
   nowMs: number,
+  openings?: Openings,
 ) {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if ("ok" in sight) return sight;
@@ -254,19 +284,7 @@ export function readTotals(
   const { dailyMs, monthlyMs } = horizons(nowMs);
   const keptFromMs = isDay ? dailyMs : monthlyMs;
   const kind = MEASURES[measure];
-  // Totals can outlive their evidence. A bare ID shared with an unauthorized
-  // partition cannot tell us which forge contributed to the total.
-  const ambiguous = new Set(
-    repositoryPartitions(tx)
-      .filter((partition) => !sight.seesPartition(partition))
-      .flatMap(ofRepository)
-      .filter((id) => sight.of([id]) === "visible"),
-  );
-  const totalSight: Sight = {
-    ...sight,
-    of: (boundary) =>
-      boundary.some((id) => ambiguous.has(id)) ? "mixed" : sight.of(boundary),
-  };
+  const { ambiguous, totalSight } = totalsSightOf(tx, sight);
   const totals = partitionsOf(tx, kind)
     .flatMap((partition) => {
       const hidden =
@@ -274,7 +292,7 @@ export function readTotals(
       if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
         return [];
       const values = isDay
-        ? ofDay(tx, partition, startMs, kind)
+        ? ofDay(tx, partition, startMs, kind, measure, openings)
         : ofMonth(tx, partition, startMs, nowMs, kind);
       // A mixed total can withhold an incomplete answer for an authorized
       // repository. A hidden partition can never contribute a measured total.
@@ -324,7 +342,7 @@ export function readFirstMerge(
       tx,
       sql`SELECT min(at) AS at FROM (
         SELECT min(observed_ms) AS at FROM observation WHERE p=${partition} AND source='forge-landed'
-        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND source='forge-landed')`,
+        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND kind='merge')`,
     );
     return row?.at == null ? [] : [storedInteger(row.at, "first merge")];
   });
@@ -362,7 +380,7 @@ function nextEvidence(
   return readEvidence(
     tx,
     sql`o.p=${partition} AND ${countedSql}>=${fromMs} AND ${countedSql}<${toMs} AND ${newestSql} ${rest}
-      ORDER BY ${countedSql},o.source,o.event_id,o.revision LIMIT ${PAGE}`,
+      ${countedOrder} LIMIT ${PAGE}`,
   );
 }
 

@@ -256,7 +256,7 @@ test("folding the recovery log has its own name", async () => {
   });
 });
 
-test("lock wait, flush and fold of one append are told apart and add up in Health", async () => {
+test("lock wait, commit and fold of one append are told apart, and the loop runs before the fold", async () => {
   const lock = once("BEGIN IMMEDIATE", 150);
   const flush = once("COMMIT", 120);
   const fold = once("PRAGMA wal_checkpoint(PASSIVE)", 130);
@@ -269,8 +269,9 @@ test("lock wait, flush and fold of one append are told apart and add up in Healt
     "storage.recovery-fold",
     "storage.recovery-lock-wait",
   ]);
-  // Health shows the whole pause, not one of its parts.
-  expect(worst).toMatchObject({ name: "loop.combined", milliseconds: 400 });
+  // Health shows the longest pause. The flush, which the loop does not wait
+  // for, lies between the commit and the fold.
+  expect(worst).toMatchObject({ name: "loop.combined", milliseconds: 270 });
 });
 
 test.skipIf(onPostgres)(
@@ -409,9 +410,11 @@ for (const [statement, logName, copyName, firstWrite] of [
       [copyName, 250],
       [logName, 150],
     ]);
-    // Health shows the whole pause, not one of its parts.
-    expect(both.worst).toMatchObject({
-      name: "loop.combined",
-      milliseconds: 400,
-    });
+    // Health shows the longest pause. The copy commits once the log is on the
+    // disk, so the loop runs between their commits.
+    expect(both.worst).toMatchObject(
+      statement === "COMMIT"
+        ? { name: copyName, milliseconds: 250 }
+        : { name: "loop.combined", milliseconds: 400 },
+    );
   });

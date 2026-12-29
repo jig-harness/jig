@@ -14,17 +14,21 @@ import {
 import {
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   digestOfText,
   eventually,
   hasUserManager,
+  joinUntilAnswered,
   openExecutionHost,
 } from "./dispatcher-host-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
@@ -39,7 +43,12 @@ import {
   USAGE_LINE,
 } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
-import { signedBy } from "./hub-enrollment-fixture.ts";
+import {
+  enrollmentScratch,
+  openHost,
+  openHub,
+  signedBy,
+} from "./hub-enrollment-fixture.ts";
 import { hex } from "./hub-offer-fixture.ts";
 import { DAY, releaseKey } from "./rolling-upgrade/files-fixture.ts";
 
@@ -64,6 +73,40 @@ const PICKUP = {
   stdout: USAGE_LINE,
 };
 const STAYS = { ...PICKUP, stays: "until signalled" };
+
+test(
+  "a host of these tests joins although the Hub's disk stalled past the deadline",
+  async () => {
+    using scratch = enrollmentScratch({
+      realTime: true,
+      parent: memoryScratchRoot(),
+    });
+    let stallsNext = false;
+    let stalls = 0;
+    await using hub = await openHub(scratch, "hub", {
+      wrapLog: (log) => ({
+        ...log,
+        append(...asked) {
+          // The Hub gives a join 2 s. A slow sync holds its thread like this.
+          if (stallsNext) {
+            stallsNext = false;
+            stalls += 1;
+            Bun.sleepSync(2_100);
+          }
+          return log.append(...asked);
+        },
+      }),
+    });
+    stallsNext = true;
+    await joinUntilAnswered(openHost(scratch, hub));
+    expect(stalls).toBe(1);
+    // Two joins began. The host redeemed the second one, which closed it. The
+    // one it never heard of stays open until it expires, and enrolls nobody.
+    expect(hub.admin.joins()).toHaveLength(1);
+    expect(hub.admin.hosts()).toHaveLength(1);
+  },
+  SLOW,
+);
 
 const noIsolation = skipsIsolation("dispatcher host");
 
@@ -98,14 +141,18 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       .values();
   };
 
-  test("an attempt file being replaced or gone is not read as an attempt", async () => {
-    await using world = await openExecutionHost(suite, "replacing");
-    const attempts = world.path("host", "hub.attempts");
-    mkdirSync(attempts, { recursive: true });
-    writeFileSync(join(attempts, "half.json.next"), "");
-    symlinkSync(join(attempts, "gone"), join(attempts, "gone.json"));
-    expect(world.slots()).toEqual([]);
-  });
+  test(
+    "an attempt file being replaced or gone is not read as an attempt",
+    async () => {
+      await using world = await openExecutionHost(suite, "replacing");
+      const attempts = world.path("host", "hub.attempts");
+      mkdirSync(attempts, { recursive: true });
+      writeFileSync(join(attempts, "half.json.next"), "");
+      symlinkSync(join(attempts, "gone"), join(attempts, "gone.json"));
+      expect(world.slots()).toEqual([]);
+    },
+    SLOW,
+  );
 
   test(
     "an offer runs to a proposal in a worktree at the offered commit",
@@ -172,11 +219,12 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       ).toMatchObject({ file: "README.md", text: "The app.\n" });
       expect(existsSync(world.path("clone.hooked"))).toBe(false);
       expect(readFileSync(world.path("gh.log"), "utf8")).toContain(
-        "api --method GET repos/acme/app/issues/12",
+        "api --include --method GET repos/acme/app/issues/12",
       );
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
       expect(world.leftovers()).toEqual([]);
+      await eventually("no slot on disk", () => world.slots().length === 0);
       expect(world.slots()).toEqual([]);
     },
     SLOW,
@@ -594,6 +642,95 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await unit.event("released");
       expect(launchesOf(world)).toEqual([[1, "settled"]]);
       expect(terminalOf(world)).toEqual(["released:completed"]);
+    },
+    SLOW,
+  );
+
+  /** Prepare one attempt of a real dispatcher that starts with `rate`, after a
+   * reload with each of `reloads`, which it refuses. Its Git notes the group it
+   * runs in, and a checkout writes 20 MiB more to a disk: the kernel counts no
+   * write to memory, where this suite may keep its files. */
+  const checkedOut = async (
+    name: string,
+    rate: number | undefined,
+    reloads: readonly (number | undefined)[],
+  ) => {
+    planAgent(suite, PICKUP);
+    await using world = await openExecutionHost(suite, name);
+    const disk = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
+    try {
+      const git = world.path("noted-git");
+      const calls = world.path("git-calls");
+      writeFileSync(
+        git,
+        `#!/bin/sh
+began=$(/bin/date +%s%N)
+case " $* " in *" worktree add "*)
+  i=0; while [ $i -lt 20 ]; do /bin/head -c 1048576 /dev/zero; i=$((i+1)); /bin/sleep 0.01; done > '${disk}/filled';;
+esac
+echo "$(( ($(/bin/date +%s%N) - began) / 1000000 )) $(/bin/cat /proc/self/cgroup) $*" >> '${calls}'
+exec '${suite.git}' "$@"
+`,
+        { mode: 0o700 },
+      );
+      const configure = (preparationMiBPerSecond: number | undefined) =>
+        world.configure({}, undefined, {
+          git,
+          ...(preparationMiBPerSecond === undefined
+            ? {}
+            : { preparationMiBPerSecond }),
+        });
+      configure(rate);
+      const unit = world.startUnit();
+      await unit.event("following");
+      const refusals = () =>
+        unit.journal().split('"runner-settings-refused"').length - 1;
+      for (const [index, next] of reloads.entries()) {
+        configure(next);
+        expect(unit.reload()).toBe(true);
+        await eventually("the refusal of the reload", () => refusals() > index);
+      }
+      await world.offer();
+      await unit.event("released");
+      expect(terminalOf(world)).toEqual(["released:completed"]);
+      const noted = readFileSync(calls, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => {
+          const [ms, group, ...args] = line.split(" ");
+          return { ms: Number(ms), group, args: args.join(" ") };
+        });
+      const checkouts = noted.filter(({ args }) =>
+        args.includes("worktree add "),
+      );
+      expect(checkouts).toHaveLength(1);
+      return { checkout: checkouts[0], journal: unit.journal() };
+    } finally {
+      rmSync(disk, { recursive: true, force: true });
+    }
+  };
+
+  test.skipIf(!hasUserManager)(
+    "a host holds a checkout to the rate its file named at the start",
+    async () => {
+      const { checkout } = await checkedOut("paced", 10, [60, undefined]);
+      expect(checkout?.group).toEndWith("/prepare-1");
+      // Two seconds at the rate of 10, and a third of one at 60.
+      expect(checkout?.ms).toBeGreaterThan(1_000);
+    },
+    SLOW,
+  );
+
+  test.skipIf(!hasUserManager)(
+    "a host whose file names no rate prepares in the dispatcher's own group",
+    async () => {
+      const { checkout, journal } = await checkedOut(
+        "unpaced",
+        undefined,
+        [10],
+      );
+      expect(checkout?.group).toEndWith("/dispatcher");
+      expect(journal).not.toContain("preparation-pace");
     },
     SLOW,
   );

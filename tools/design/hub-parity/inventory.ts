@@ -26,7 +26,7 @@ import {
   releaseProblems,
 } from "./baseline.ts";
 import { type JigRunner, listWorkflows } from "./release.ts";
-import { replayProblems } from "./replay.ts";
+import { replayProblems, unlistedDeletions } from "./replay.ts";
 import { reviewProblems } from "./review.ts";
 import { timed, type Timing } from "./timing.ts";
 
@@ -192,6 +192,7 @@ function coverage(
       released,
       capturedWorkflows(parityDir),
     ),
+    ...unlistedDeletions(parityDir, workflows, released),
     ...catalogCoverage(root, workflows),
   ];
 }

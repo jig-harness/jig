@@ -91,7 +91,7 @@ with the review.
 | [Quality of a change](hub-quality-assessment.md) | 49, proposed assessment study |
 | [Sharing one account's slots across hosts](hub-slot-pools.md) | 49, proposed extension |
 | [Hosts as capacity, which host takes work and who sees it](hub-hosts-as-capacity.md) | 49, proposed extension |
-| [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md) | 63 |
+| [Enterprise hub authentication and per-contributor dispatch](hub-enterprise-auth.md), with the [acceptance scenarios for two people on one repository](hub-two-people.md) | 63 |
 | [Jira Cloud as a source of the hosted Hub](hub-jira.md) | 65 |
 | [Workload identity and isolated execution](hub-workload-identity-research.md) | 49 and 63, research for after cutover |
 | [The line in a team's chat](chat.md) | 54 |

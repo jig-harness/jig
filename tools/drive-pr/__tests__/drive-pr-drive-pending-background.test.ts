@@ -773,14 +773,71 @@ describe("a successful pass that left a background task running", () => {
     },
   );
 
-  // The session of its own is found by the token in its environment, which
-  // only `/proc` shows; elsewhere the pass's process group alone answers.
-  for (const ownSession of process.platform === "linux"
-    ? [true, false]
-    : [false])
-    it(`is restarted once rather than stopped over its unshipped fix${ownSession ? " (the task in a session of its own)" : ""}`, async () => {
-      const name = `pending-bg-once-${String(ownSession)}`;
-      const script = passScript(name, 1, ownSession);
+  // A task is shown to be the pass's by the token in its environment, which
+  // only `/proc` shows; elsewhere the driver keeps the locks beside it.
+  for (const ownSession of [true, false])
+    it.skipIf(process.platform !== "linux")(
+      `is restarted once rather than stopped over its unshipped fix${ownSession ? " (the task in a session of its own)" : ""}`,
+      async () => {
+        const name = `pending-bg-once-${String(ownSession)}`;
+        const script = passScript(name, 1, ownSession);
+        const r = await runDrive(
+          work,
+          [
+            "--no-head-sync",
+            "--max-rounds",
+            "2",
+            "--",
+            process.execPath,
+            script,
+          ],
+          trackedTree(name),
+        );
+        expectSpawnExit({ ...r, stdout: null }, 6);
+        expect(r.stderr).toContain("still running in the background");
+        expect(r.stderr).toContain("Stopped them.");
+        expect(r.stderr).toContain("pass restart 1 of 2");
+        expect(r.stderr).toContain("unfinished.txt");
+        expect(r.stderr).toContain("RESTART_NOTICE_2");
+        expect(r.stderr).not.toContain("WORKTREE_UNCLEAN");
+        expect(await backgroundGone(name, 1)).toBe(true);
+      },
+      120_000,
+    );
+
+  it.skipIf(process.platform !== "linux")(
+    "restarts only within drive.pass_deadline_retries, then stops as before",
+    async () => {
+      const name = "pending-bg-budget";
+      const script = passScript(name, 2, false);
+      const r = await runDrive(
+        work,
+        ["--no-head-sync", "--max-rounds", "3", "--", process.execPath, script],
+        trackedTree(name),
+        { env: { JIG__DRIVE__PASS_DEADLINE_RETRIES: "1" } },
+      );
+      // The second pass leaves a task as well, past the budget: its task is
+      // still stopped, and the drive stops over the unshipped fix.
+      expectSpawnExit({ ...r, stdout: null }, 12);
+      expect(r.stderr).toContain("pass restart 1 of 1");
+      expect(r.stderr).toContain("restart budget is spent (1");
+      expect(r.stderr.match(/still running in the background/g)?.length).toBe(
+        2,
+      );
+      expect(r.stderr).toContain("WORKTREE_UNCLEAN");
+      expect(r.stderr).toContain("RESTART_NOTICE_2");
+      expect(r.stderr).not.toContain("RESTART_NOTICE_3");
+      expect(await backgroundGone(name, 1)).toBe(true);
+      expect(await backgroundGone(name, 2)).toBe(true);
+    },
+    120_000,
+  );
+
+  it.skipIf(process.platform !== "linux")(
+    "is restarted even when it left no work in the tree, since the stopped task may have been validation",
+    async () => {
+      const name = "pending-bg-no-work";
+      const script = passScript(name, 1, false, false);
       const r = await runDrive(
         work,
         ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
@@ -790,49 +847,11 @@ describe("a successful pass that left a background task running", () => {
       expect(r.stderr).toContain("still running in the background");
       expect(r.stderr).toContain("Stopped them.");
       expect(r.stderr).toContain("pass restart 1 of 2");
-      expect(r.stderr).toContain("unfinished.txt");
       expect(r.stderr).toContain("RESTART_NOTICE_2");
-      expect(r.stderr).not.toContain("WORKTREE_UNCLEAN");
       expect(await backgroundGone(name, 1)).toBe(true);
-    }, 120_000);
-
-  it("restarts only within drive.pass_deadline_retries, then stops as before", async () => {
-    const name = "pending-bg-budget";
-    const script = passScript(name, 2, false);
-    const r = await runDrive(
-      work,
-      ["--no-head-sync", "--max-rounds", "3", "--", process.execPath, script],
-      trackedTree(name),
-      { env: { JIG__DRIVE__PASS_DEADLINE_RETRIES: "1" } },
-    );
-    // The second pass leaves a task as well, past the budget: its task is
-    // still stopped, and the drive stops over the unshipped fix.
-    expectSpawnExit({ ...r, stdout: null }, 12);
-    expect(r.stderr).toContain("pass restart 1 of 1");
-    expect(r.stderr).toContain("restart budget is spent (1");
-    expect(r.stderr.match(/still running in the background/g)?.length).toBe(2);
-    expect(r.stderr).toContain("WORKTREE_UNCLEAN");
-    expect(r.stderr).toContain("RESTART_NOTICE_2");
-    expect(r.stderr).not.toContain("RESTART_NOTICE_3");
-    expect(await backgroundGone(name, 1)).toBe(true);
-    expect(await backgroundGone(name, 2)).toBe(true);
-  }, 120_000);
-
-  it("is restarted even when it left no work in the tree, since the stopped task may have been validation", async () => {
-    const name = "pending-bg-no-work";
-    const script = passScript(name, 1, false, false);
-    const r = await runDrive(
-      work,
-      ["--no-head-sync", "--max-rounds", "2", "--", process.execPath, script],
-      trackedTree(name),
-    );
-    expectSpawnExit({ ...r, stdout: null }, 6);
-    expect(r.stderr).toContain("still running in the background");
-    expect(r.stderr).toContain("Stopped them.");
-    expect(r.stderr).toContain("pass restart 1 of 2");
-    expect(r.stderr).toContain("RESTART_NOTICE_2");
-    expect(await backgroundGone(name, 1)).toBe(true);
-  }, 120_000);
+    },
+    120_000,
+  );
 });
 
 it.skipIf(process.platform !== "linux").each([0, 17])(

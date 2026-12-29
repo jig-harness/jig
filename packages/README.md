@@ -119,7 +119,7 @@ of it is published yet.
 | `jig install ...` | Installs a release after checking its signature, then refreshes the machine files (below). `--bun <path>` names the Bun the `jig` command on `PATH` runs. |
 | `jig uninstall [--machine] [--yes]` | Says what removal would do; with `--machine --yes` it removes the gc job, the `jig` command and the Codex hook. The installed harness stays. |
 | `jig upgrade --release <folder> [--tool id=root,program]... [--bun path] [--json]` | Installs a newer release signed by the recorded key (the key, git, forges, dependency names and tools come from the record), then refreshes the machine files. Refuses with 4 when the installed set does not verify. |
-| `jig doctor [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
+| `jig doctor [--offline] [--json]` | Checks the harness, each tool's program and plugin (including the active copy where the tool can list it), Claude scopes, Bun, the `jig` command, the Codex hook, what a drive's pass can reach (warnings only; opens one connection to `1.1.1.1:443` and sends nothing, `--offline` leaves it out), the gc job and the config fit. Exit 0 healthy, 1 failing check, 4 when the installed set is not the tested one. |
 | `jig status [--json]` | The daily job's state: where, schedule, next run, last receipt. |
 | `jig receipts gc [<date> or <run id>]` | Lists the collection receipts, or prints one. |
 | `jig verify [--managed]` | Checks the installed set again; `--managed` checks the agent plugins as managed work does. |
@@ -401,7 +401,10 @@ The first program inside is the harness again. It reads from the running system
 whether the isolation holds: separate processes without privileges, exactly the
 expected mounts and each of them showing the file or directory it should, none
 of the private places, no variable that is not on the list or has another
-value, and a way out that refuses every installed forge. It says the result on
+value, and a way out that refuses every installed forge and one address that is
+neither a forge nor a model. That address ends in `.invalid`, which is reserved
+and names no host, and is too long to look up, so asking for it sends nothing off
+the machine. It says the result on
 standard error, as `jig: isolation verified: ...` or
 `jig: isolation refused: <property>: <reason>`, and starts the agent only after
 the first. A refusal ends the order as `dependency-unavailable`. The agent also
@@ -890,12 +893,26 @@ repository. Every place that can name it is asked at every start:
    machine's operator names the registries kept elsewhere, in
    [the form the hub reads](hub/src/core/source-bindings/README.md#the-github-registry).
    Nothing but the operator can know of those, so a missing file refuses every
-   run. Where there are none, the operator says so:
+   run, and so does a file that says nothing of the owner of a repository the
+   run is about. The refusal says what to add; the harness searches for no
+   other registry. An owner's conventional registry is named here too, because
+   a hub may use another name or branch all the same.
+
+   **A first setup, with no registry anywhere,** needs one explicit step: the
+   operator asks whoever runs a hub for that owner, and then says of the owner,
+   by the ID the refusal prints, that there is none:
 
    ```json
-   {"registries":[]}
+   {
+     "registries": [],
+     "ownersWithoutRegistry": [
+       {"forgeId": "github.com", "owner": "acme", "ownerId": "9001"}
+     ]
+   }
    ```
 
+   Such an entry is refused once a registry of that owner is found, and an
+   owner cannot be in both lists. The hub's own configuration has no such list.
    Like the installation record, the file must belong to the user and be
    writable by nobody else.
 2. The organization's `jig_authority_registry` repository property, which names
@@ -904,10 +921,15 @@ repository. Every place that can name it is asked at every start:
    (`values_editable_by: org_actors`), and when it is declared once.
 3. `<owner>/.jig-hub-authority`, by convention, on its default branch.
 
-Two that name different registries prove nothing. A conventional repository
-that GitHub does not show counts as not there only to a credential shown to
-see every repository of the owner, whichever other registry was found. An entry of the operator's file for another forge, or with
-another `ownerId` than the owner has, refuses the run.
+Two that name different registries prove nothing. So a conventional registry
+kept on another branch than its repository's default is refused even when the
+operator names it, until its owner makes that branch the default. A
+conventional repository that GitHub does not show counts as not there only to a
+credential shown to see every repository of the owner, whichever other registry
+was found. An entry of the operator's file for another forge refuses the run,
+and so does one under `registries` with another `ownerId` than the owner has.
+An entry of `ownersWithoutRegistry` counts by its `ownerId` alone; the name in
+it is for the reader.
 
 **What counts as proof.** The registry is verified as the hub verifies it: the
 rules that protect its branch, its whole history from the first commit, and
@@ -917,10 +939,10 @@ these holds:
 - the repository's record says `unmanaged`;
 - no record of the repository ever existed there, and the owner declared no
   default;
-- no registry was found, the owner is a person's own account, the token is
-  that account's own with the whole `repo` scope (a fine-grained or unreadable
-  scope does not do), and none of the 100 newest open pull requests carries a
-  hub's mark. An organization's missing registry proves nothing,
+- no registry was found, the operator's file says that the owner has none, the
+  owner is a person's own account, the token is that account's own with the
+  whole `repo` scope (a fine-grained or unreadable scope does not do), and none
+  of the 100 newest open pull requests carries a hub's mark. An organization's missing registry proves nothing,
   because an organization may restrict what a token sees; nor does an App
   installation's, which cannot show it. There the owner's registry needs an
   explicit `unmanaged` record.

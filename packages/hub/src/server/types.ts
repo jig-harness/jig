@@ -119,7 +119,9 @@ export type HubPrincipal =
       readonly session?: ViewerSession;
     }
   | { readonly kind: "webhook"; readonly source: WebhookSource }
-  | { readonly kind: "challenge" };
+  | { readonly kind: "challenge" }
+  /** A browser on a sign-in route, before anybody knows whose it is. */
+  | { readonly kind: "anonymous" };
 
 export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
@@ -215,15 +217,23 @@ export interface HubRequest extends HubRateLimitRequest {
   readonly workAttemptContact?: boolean;
   readonly attemptDecline?: boolean;
   readonly pausedLane?: boolean;
+  readonly followupWrites?: boolean;
   readonly roundReads?: boolean;
+  /** Asks for the median cycle time beside Health's daily totals. */
+  readonly cycleMedian?: boolean;
   readonly reviewOpenComments?: boolean;
   readonly partialHostMetrics?: boolean;
   readonly workRounds?: boolean;
   readonly workChangeAreas?: boolean;
+  /** Asks whether a pull request was opened outside the Hub, and since when it
+   * is ready to merge. */
+  readonly pullStanding?: boolean;
   readonly workIdentity?: boolean;
   readonly workParentRef?: boolean;
   readonly workOutside?: boolean;
   readonly activeWork?: boolean;
+  /** Asks where the viewer may act, when that is not wherever they read. */
+  readonly operateRepositories?: boolean;
   /** The client takes a whole Inbox in place of the one it has. */
   readonly inboxReplaced?: boolean;
   readonly repoIcons?: boolean;
@@ -237,14 +247,25 @@ export interface HubRequest extends HubRateLimitRequest {
   /** Asks for the refused webhooks of the last hour in Health. */
   readonly webhookRefusals?: boolean;
   readonly reviewerHealth?: boolean;
+  /** Asks for how the reads of each source are in Health. */
+  readonly sourceReads?: boolean;
   readonly mergeWaitReason?: boolean;
   /** Asks for the failed checks and unread facts a merge control names. */
   readonly mergeBlockers?: boolean;
+  /** Asks for the open findings too, which came after the other names. */
+  readonly mergeFindings?: boolean;
   readonly askMergeAgain?: boolean;
   /** Asks for the names that a press brings back, so that it acts on what was
    * shown. */
   readonly shownOccurrence?: boolean;
+  /** Asks for the text of a write whose outcome nobody saw. */
+  readonly writeText?: boolean;
   readonly query: string;
+  /** On a sign-in route only: the browser's own cookies, unchecked. */
+  readonly cookies?: {
+    readonly flow?: string | undefined;
+    readonly session?: string | undefined;
+  };
   readonly recoveryEpoch: number;
   /** The delivery ID a webhook source put in a header. No signature covers it,
    * so it only helps to find a delivery and never identifies one. */
@@ -272,6 +293,13 @@ export interface HubReply {
   readonly linearPickupLabel?: "confirmed" | "unconfirmed";
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
+  /** A page or a redirect for the browser, sent as it is and in place of the
+   * message. */
+  readonly page?: {
+    readonly headers: Readonly<Record<string, string>>;
+    readonly cookies: readonly string[];
+    readonly body: string;
+  };
 }
 
 export type HubHandler = (request: HubRequest) => Awaitable<HubReply>;
@@ -282,6 +310,7 @@ export type HubHandlers = Partial<
 /** Capacities for authenticated execution lanes, and the busy retry delay. */
 export interface HubLanes {
   readonly normal?: number;
+  readonly feed?: number;
   readonly viewer?: number;
   readonly renew?: number;
   readonly ack?: number;
@@ -289,6 +318,7 @@ export interface HubLanes {
   readonly result?: number;
   readonly challenge?: number;
   readonly webhooks?: number;
+  readonly signIn?: number;
   readonly retryMs?: number;
 }
 
@@ -313,6 +343,8 @@ export interface HubOptions {
   /** Public scheme for the signed authority when a dedicated proxy terminates TLS. */
   readonly hostScheme?: "http" | "https";
   readonly signingKey: KeyObject;
+  /** Why the Hub decides nothing, while a failure has paused it. */
+  readonly paused?: () => PauseReport | undefined;
   /** Fence host reply signing with the recovered authority for this instance. */
   readonly authority?: Pick<
     RecoveredHubStorage,
@@ -323,7 +355,8 @@ export interface HubOptions {
     | "sign"
     | "signAdmission"
     | "signReservation"
-  >;
+  > &
+    Partial<Pick<RecoveredHubStorage, "isWriting" | "serving">>;
   readonly auth?: HubAuth;
   readonly handlers?: HubHandlers;
   readonly lanes?: HubLanes;
@@ -333,6 +366,17 @@ export interface HubOptions {
   readonly onWebhookRefusal?: (refusal: WebhookRefusal) => void;
   /** Receives original errors through the supervisor's private diagnostic channel. */
   readonly onDefect?: (event: HubDefect) => Awaitable<void>;
+}
+
+/** A pause of the Hub, for its operator's log and for the dashboard. */
+export interface PauseReport {
+  readonly sinceMs: number;
+  /** One closed word: what paused it, or what it meets since for `repair`. */
+  readonly cause: string;
+  /** What ends it: the Hub itself, the Hub once a disk has room again or a
+   * person has repaired a fault that lasts, or a person who looks and starts
+   * it again. */
+  readonly needs: "nothing" | "room" | "repair" | "restart";
 }
 
 export interface RunningHub {

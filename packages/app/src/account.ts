@@ -4,6 +4,7 @@ import type { ViewerHelloReply } from "@jig/protocol/contract";
 import { closesOutside, h, link, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import type { LiveState } from "./live-viewer.ts";
+import { endSession } from "./protocol.ts";
 import { relayHref } from "./routes.ts";
 
 type Authority = ViewerHelloReply["payload"];
@@ -22,7 +23,8 @@ const SIGN_INS: Readonly<Record<string, string>> = {
   github: "GitHub",
   oidc: "Organization SSO",
 };
-const GATEWAY = SIGN_INS.front;
+export const GATEWAY = SIGN_INS.front;
+const COMPANY = SIGN_INS.oidc;
 
 /** The Hub writes each character that a principal ID lacks as `:` and its
  * bytes in hex. What is no such text stays as it came. */
@@ -70,15 +72,51 @@ function person(who: Identity | undefined): HTMLElement {
 const whoIn = ({ authority }: LiveState) =>
   authority && identity(authority.principalId);
 
-/** Ends this device's notices before the person leaves: the gateway tells the
- * Hub nothing when they sign out there. It has no address the Hub knows, so
- * the last step is said rather than taken. */
+/** How a person leaves the session the Hub keeps for a company sign-in. */
+interface SessionEnd {
+  end(): Promise<boolean>;
+  /** Take the person's work off the page, which then is whoever the browser is.
+   * Says so when this device still gets their notices. */
+  left(noticesEnded: boolean): void;
+}
+const sessionEnd: SessionEnd = {
+  end: endSession,
+  left: () => location.reload(),
+};
+
+const NOTICES_MS = 15_000;
+
+/** Whether the notices ended, also when the browser never answers. */
+async function inTime(ending: Promise<boolean>): Promise<boolean> {
+  const late = Promise.withResolvers<boolean>();
+  AbortSignal.timeout(NOTICES_MS).addEventListener(
+    "abort",
+    () => late.resolve(false),
+    { once: true },
+  );
+  return Promise.race([ending.catch(() => false), late.promise]);
+}
+
+/** Ends this device's notices before the person leaves. A gateway tells the
+ * Hub nothing when they sign out there, and has no address the Hub knows, so
+ * that last step is said rather than taken. A company's session is the Hub's
+ * own and ends here, while the one at the provider goes on. */
 class SignOut {
   readonly root = h("div", "sign-out");
   readonly #button = h("button", "button", "Sign out");
+  readonly #note = h(
+    "p",
+    "",
+    "Your company’s own sign-in stays open in this browser, so signing in again may ask for no password.",
+  );
   readonly #said = h("p", "");
+  readonly #endDevice: () => Promise<boolean>;
+  readonly #session: SessionEnd;
+  #company = false;
 
-  constructor(endDevice: () => Promise<boolean>) {
+  constructor(endDevice: () => Promise<boolean>, session: SessionEnd) {
+    this.#endDevice = endDevice;
+    this.#session = session;
     this.#button.type = "button";
     this.#button.dataset.focus = "sign-out";
     this.#said.setAttribute("role", "status");
@@ -86,14 +124,36 @@ class SignOut {
       if (this.#button.getAttribute("aria-disabled") === "true") return;
       this.#button.setAttribute("aria-disabled", "true");
       this.#said.textContent = "Ending notices on this device…";
-      void endDevice().then((ended) => {
+      const leaving = this.#company
+        ? this.#leaveCompany()
+        : this.#leaveGateway();
+      void leaving.then((said) => {
         this.#button.removeAttribute("aria-disabled");
-        this.#said.textContent = ended
-          ? "This device gets no more notices. To finish, sign out at your organization’s access gateway."
-          : "Notices could not be ended on this device. Block them in the browser’s settings for this site, then sign out at your organization’s access gateway.";
+        this.#said.textContent = said;
       });
     });
-    this.root.append(this.#button, this.#said);
+    this.root.append(this.#button, this.#said, this.#note);
+  }
+
+  async #leaveGateway(): Promise<string> {
+    return (await this.#endDevice())
+      ? "This device gets no more notices. To finish, sign out at your organization’s access gateway."
+      : "Notices could not be ended on this device. Block them in the browser’s settings for this site, then sign out at your organization’s access gateway.";
+  }
+
+  async #leaveCompany(): Promise<string> {
+    const ended = await inTime(this.#endDevice());
+    if (!(await this.#session.end().catch(() => false)))
+      return "Could not sign you out. Try again in a moment.";
+    this.#session.left(ended);
+    return "You are signed out.";
+  }
+
+  /** Only a sign-in the page knows how to leave has the button. */
+  show(via: string | undefined): void {
+    this.#company = via === COMPANY && via !== undefined;
+    this.#note.hidden = !this.#company;
+    this.root.hidden = !this.#company && via !== GATEWAY;
   }
 
   /** Forgets what it said to the person before. */
@@ -111,8 +171,12 @@ export class ProfileMenu {
   readonly #leave: SignOut;
   #key: string | undefined;
 
-  constructor(theme: HTMLElement, endDevice: () => Promise<boolean>) {
-    this.#leave = new SignOut(endDevice);
+  constructor(
+    theme: HTMLElement,
+    endDevice: () => Promise<boolean>,
+    session = sessionEnd,
+  ) {
+    this.#leave = new SignOut(endDevice, session);
     this.#open.type = "button";
     this.#open.setAttribute("aria-haspopup", "dialog");
     this.#open.addEventListener("click", () => this.#menu.showModal());
@@ -149,7 +213,7 @@ export class ProfileMenu {
     close.addEventListener("click", () => this.#menu.close());
     replaceWithFocus(this.#head, avatar(who?.initials), person(who), close);
     this.#leave.clear();
-    this.#leave.root.hidden = who?.via !== GATEWAY;
+    this.#leave.show(who?.via);
   }
 }
 
@@ -200,8 +264,8 @@ export class AccountCard {
   #folded = true;
   readonly #leave: SignOut;
 
-  constructor(endDevice: () => Promise<boolean>) {
-    this.#leave = new SignOut(endDevice);
+  constructor(endDevice: () => Promise<boolean>, session = sessionEnd) {
+    this.#leave = new SignOut(endDevice, session);
   }
 
   update(state: LiveState): void {
@@ -225,6 +289,8 @@ export class AccountCard {
 
   #access({ via }: Identity, authority: Authority): HTMLElement[] {
     const managed = via === GATEWAY;
+    const company = via === COMPANY;
+    this.#leave.show(via);
     const until = timestamp(authority.grantExpiresAtMs);
     const body = h(
       "div",
@@ -238,10 +304,14 @@ export class AccountCard {
           [
             "clock",
             "Session expiry",
-            managed ? "Managed externally" : "Unknown",
+            managed
+              ? "Managed externally"
+              : company
+                ? "12 hours after signing in"
+                : "Unknown",
           ],
         ),
-        managed && this.#leave.root,
+        (managed || company) && this.#leave.root,
       ),
       h(
         "section",

@@ -20,6 +20,11 @@ import { dashboardRows } from "./dashboard-roster.ts";
 import type { DashboardReader } from "./dashboard-state.ts";
 import type { FeedQuery } from "./feed-read-slices.ts";
 import { inConflict, isOpenPull } from "./merge-facts.ts";
+import {
+  type PartRest,
+  type PartStart,
+  snapshotPart,
+} from "./snapshot-parts.ts";
 import { type BoundRepository, workRows } from "./work-rows.ts";
 import { withReviewRounds } from "../../viewer/work-rounds.ts";
 
@@ -48,7 +53,10 @@ export function snapshotRows(
     .filter((row) => row !== undefined);
 }
 
+/** Running work first, so a reader of the first rows alone sees it however
+ * long it has been quiet. Then the newest change first. */
 const rowSort = (row: ViewerRowUpdate) =>
+  (row.state === "running" ? "0" : "1") +
   String(Number.MAX_SAFE_INTEGER - row.updatedAtMs).padStart(16, "0");
 
 /** Rows as a snapshot keeps them, in the order its pages read them. */
@@ -181,6 +189,9 @@ async function snapshotRoundsInSlices(
 
 type SnapshotRead = SnapshotContent & {
   readonly activeUntil: number | undefined;
+  /** Every member of a dashboard that is read in parts. */
+  readonly members?: readonly string[];
+  readonly rest?: PartRest;
 };
 
 export function readWorkSnapshot(
@@ -196,11 +207,12 @@ export function readWorkSnapshot(
   dashboard?: DashboardReader,
   includeRounds = false,
   linked: readonly WorkRepository[] = repositoryIds,
+  from?: PartStart,
 ) {
   let nowMs = 0;
   return storage.readViewer(
     () => (nowMs = moment()),
-    async (read, turn): Promise<SnapshotRead | undefined> => {
+    async (read, turn): Promise<SnapshotRead> => {
       const position = read.feedPosition(nowMs, repositoryIds);
       const active = await dashboard?.(
         read,
@@ -219,8 +231,13 @@ export function readWorkSnapshot(
           }).itemsInSlices(turn, access, within, nowMs)))
         : undefined;
       let rows: ViewerRowUpdate[] = [];
+      let rest: PartRest | undefined;
+      const partOf = (workIds: readonly string[]) => {
+        const part = snapshotPart(workIds, maxRows, read.runningWork, from);
+        rest = part.rest;
+        return part.page;
+      };
       if (active) {
-        if (active.members.size > maxRows) return undefined;
         const project = dashboardRows(
           read,
           turn,
@@ -230,17 +247,12 @@ export function readWorkSnapshot(
           active.inbox.candidates,
           nowMs,
         );
-        rows = await project(active.members);
-        rows.sort(
-          (a, b) =>
-            rowSort(a).localeCompare(rowSort(b)) ||
-            (a.workId < b.workId ? -1 : 1),
-        );
+        rows = await project(partOf([...active.members]));
       } else if (view.views.includes("work") || view.views.includes("merge")) {
         await turn(true);
         const { rowOf } = workRows({ storage: read, repositories });
         const mergeOnly = !view.views.includes("work");
-        const { total } = await scanWork(
+        await scanWork(
           read,
           turn,
           [
@@ -250,17 +262,19 @@ export function readWorkSnapshot(
             undefined,
             {
               linkedRepositories: linked,
-              rejectOverflow: true,
-              ...(mergeOnly
-                ? {
-                    select: (candidates) => ({
-                      page: candidates.filter(({ workId }) =>
-                        workId.startsWith("pull:"),
-                      ),
-                      remaining: 0,
-                    }),
-                  }
-                : {}),
+              select: (candidates) => {
+                const part = new Set(
+                  partOf(
+                    candidates
+                      .map(({ workId }) => workId)
+                      .filter((id) => !mergeOnly || id.startsWith("pull:")),
+                  ),
+                );
+                return {
+                  page: candidates.filter(({ workId }) => part.has(workId)),
+                  remaining: 0,
+                };
+              },
             },
           ],
           (items, links) =>
@@ -274,8 +288,12 @@ export function readWorkSnapshot(
               ),
             ),
         );
-        if (total > maxRows) return undefined;
       }
+      rows.sort(
+        (a, b) =>
+          rowSort(a).localeCompare(rowSort(b)) ||
+          (a.workId < b.workId ? -1 : 1),
+      );
       if (includeRounds)
         rows = await snapshotRoundsInSlices(
           read,
@@ -289,7 +307,10 @@ export function readWorkSnapshot(
         repositoryIds,
         rows: storedRows(rows),
         activeUntil: active?.deadline,
-        ...(inbox
+        ...(active && rest ? { members: [...active.members] } : {}),
+        ...(rest ? { rest } : {}),
+        // The first part has the Inbox of the whole snapshot.
+        ...(inbox && !from
           ? {
               inbox: inbox.items,
               inboxStamp: inboxStampOf(inbox.items),

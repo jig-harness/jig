@@ -27,6 +27,110 @@ directories, keeps a completed installation of the same commit, and
 refuses to replace an installation from a different commit. This step
 leaves service setup and hub provisioning to the caller.
 
+## Sign in with your company
+
+`--oidc-file <file>` lets people sign in with the
+[company's identity provider](../../packages/hub/README.md#people-of-the-companys-identity-provider),
+beside the private network's own way in, which the owner keeps. For Okta setup
+and the values to collect, see [Connect Okta](../../docs/runbooks/connect-okta.md).
+The file is JSON
+and holds the hub's `oidc` settings. Its `clientSecretFile` is the absolute path
+of a file with the client secret alone, mode `0600`, readable by you.
+
+```sh
+bun --no-env-file tools/hub-install/main.ts --key "$HOME/.jig-hub-install/release.key" \
+  --oidc-file "$HOME/.jig-hub-install/oidc.json"
+```
+
+The installer checks the settings before it builds. It copies the secret to a
+file that only the hub's account can read, sets `authMode` to `both`, adds the
+`auth` listener on a private socket, tells the front about it, and restarts both.
+Delete your copy of the secret afterwards.
+
+The option also works on an installation of the same commit that has no company
+sign-in yet: everything else in its settings stays. A later run without the
+option keeps the sign-in. Name the file again to replace the secret or to finish
+an interrupted run. Other changes, such as another group, go into the hub's
+`/etc/jig/hub.json`, followed by a restart; the option refuses settings that
+differ from those there.
+
+Check the result, before and after the first person signs in:
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/doctor.ts \
+  --installed "/opt/jig/$(git rev-parse HEAD)"
+```
+
+It runs the hub's own
+[`doctor`](../../packages/hub/README.md#people-of-the-companys-identity-provider)
+as the hub's account and adds a `host name` line. A browser sends the cookie of a
+signed-in person to every port of the dashboard's host name, so Tailscale Serve
+should have only the front there, on one port. The check reads Serve's own
+status. It does not see a program that listens on the machine's address by
+itself.
+
+Before the first sign-in, only `groups` may say `warn`. Then let one person of
+each group sign in, from their own device. Each must see their own repositories
+and no others, and you must still come in as before, without signing in.
+
+### Turn company sign-in off
+
+The installer only turns it on. Off takes a change of both settings files, a
+restart, and the secret's file. Everybody who signed in is out from the restart
+on. This needs `jq`:
+
+```sh
+work="$(mktemp -d)"
+jq '.authMode = "front" | del(.oidc, .listeners.auth)' /etc/jig/hub.json > "$work/hub.json" &&
+  jq 'del(.hubAuthSocketPath)' /etc/jig/front.json > "$work/front.json" &&
+  sudo install -m 644 "$work/hub.json" "$work/front.json" /etc/jig/ &&
+  sudo systemctl restart jig-hub.service &&
+  sudo systemctl restart jig-front.service
+```
+
+It is off when all four of these hold. The first two are about the hub, and the
+last two about the front, so neither pair is enough alone:
+
+1. `doctor`, as above, prints one line: `warn settings: This Hub has no oidc
+   settings: nobody signs in here.` It read only `/etc/jig/hub.json`, and says
+   the same while the running hub still has the old settings.
+2. Both services run, and started after you changed the files:
+
+   ```sh
+   systemctl show jig-hub.service jig-front.service -p Id -p ActiveState -p ActiveEnterTimestamp
+   ```
+
+3. You still come in as before, and the account page no longer offers "Sign in
+   with your company". When you do not come in, the hub may not have started, and
+   then it has ended nothing yet: see the table below.
+4. Somebody who was signed in reloads the page and is told that they have no
+   access, unless you also allowed them by their name in the private network.
+
+Then delete the secret, and remove the application at the provider if it is not
+needed again:
+
+```sh
+sudo rm /var/lib/jig-hub/oidc-client-secret
+```
+
+[What stays, and which tokens go on](../../packages/hub/README.md#turn-company-sign-in-off).
+With Okta, [Connect Okta](../../docs/runbooks/connect-okta.md#switch-okta-sign-in-off)
+also has the steps on Okta's side and what to check before you begin.
+A later run of the installer leaves it off. `--oidc-file` turns it on again, and
+everybody signs in anew.
+
+### When company sign-in goes wrong
+
+| What you see | What it means, and what to do |
+| --- | --- |
+| The installer refuses the file | Nothing has changed. It names the field or the file: correct it and run it again. |
+| `The hub has other oidc settings already` | Change `/etc/jig/hub.json` itself and restart the hub. |
+| `Existing hub configuration does not match this installation` | Something that the installer owns was changed by hand, such as a database moved to PostgreSQL. Turn sign-in on by hand, as the [front's guide](../../packages/front/README.md#sign-in-with-your-company) says. Turning it off works as above. |
+| Nobody comes in after a change by hand, you neither | The hub does not start. `sudo journalctl -u jig-hub.service` ends with `invalid-configuration`, or with `insecure-secret-file` when the secret's file is not private. Run `doctor`: its `settings` line says what is wrong with `oidc`. When you took `oidc` out, it cannot see the rest: `listeners.auth` must be out too, and `authMode` must be `"front"`. Correct it and restart the hub. Until it starts, nobody's session has ended. |
+| "Nobody can sign in at the moment" | The provider gives no answer. Whoever is signed in can go on, also after a restart of the hub. Wait, or turn it off. |
+| "This Hub could not check the answer", and `client-refused` in the log | The secret was changed at the provider. `doctor` cannot see that. Run the installer with `--oidc-file` and the new secret. People stay signed in. |
+| The page still offers the sign-in after turning it off, and it leads to an error | `/etc/jig/front.json` still has `hubAuthSocketPath`. The installer does not take it out. Remove it and restart the front. |
+
 ## Owner's chores on an installed single-machine host
 
 A fresh install joins without `--owner-eligible`. The owner role, which the

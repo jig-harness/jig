@@ -105,6 +105,8 @@ test("publisher mode requires the exact GitHub CLEAN comparison and requester wr
       "moved",
     ],
     [{ isDraft: true }, "draft"],
+    [{ labels: { ...empty, nodes: [{ name: "jig:hold" }] } }, "hold-label"],
+    [{ labels: { ...empty, nodes: [{ name: "JIG:Hold" }] } }, "hold-label"],
     [{ reviewThreads: { ...empty, totalCount: 1 } }, "github-unread"],
     [{ baseRef: { target: { oid: appCommit } } }, "moved"],
   ] as const) {

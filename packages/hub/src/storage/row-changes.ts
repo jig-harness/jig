@@ -8,13 +8,19 @@ import {
   isHashedChatLinkEntity,
   REDACTED_RECEIPT_PREFIX,
 } from "./chat-row-keys.ts";
-import { HubStorageError } from "./connection.ts";
 import {
   canonicalJson,
   OPEN_EFFECT,
   parseStoredJson,
   revokedEvidence,
 } from "./records.ts";
+import {
+  changeKind,
+  type ChangeKind,
+  type ChangeProblem,
+  namingChange,
+  RefusedChange,
+} from "./refused-change.ts";
 
 // Version 1 of the redo format, the same on both engines, covers the durable tables written by
 // these storage operations. It contains values and prior rows, never SQL.
@@ -217,16 +223,19 @@ function beforeProjection(
   return undefined;
 }
 
-function invalidChange(): never {
-  throw new HubStorageError("invalid-database", "invalid recovery row change");
+function invalidChange(problem: ChangeProblem = "malformed"): never {
+  throw new RefusedChange(problem);
 }
 
 function row(value: string | null, columns: readonly Column[]): Cell[] | null {
   if (value === null) return null;
   const parsed = parseStoredJson(value);
+  if (!Array.isArray(parsed)) invalidChange();
+  if (parsed.length !== columns.length)
+    invalidChange(
+      parsed.length > columns.length ? "unknown-column" : "missing-column",
+    );
   if (
-    !Array.isArray(parsed) ||
-    parsed.length !== columns.length ||
     !parsed.every(
       (cell: unknown) =>
         cell === null ||
@@ -304,7 +313,7 @@ export function rowCodec(rows: RecordedRows) {
   function decode(partition: string, change: RowChange) {
     const { table_name: table } = change;
     const columns = schemas.get(table);
-    if (!columns?.some(({ pk }) => pk > 0n)) invalidChange();
+    if (!columns?.some(({ pk }) => pk > 0n)) invalidChange("unknown-kind");
     const beforeRow = widened(table, change.before_row, columns);
     const afterRow = widened(table, change.after_row, columns);
     const before = row(beforeRow, columns);
@@ -320,7 +329,7 @@ export function rowCodec(rows: RecordedRows) {
         escalates(columns, before, after)
       )
     )
-      invalidChange();
+      invalidChange("other-partition");
     const key = columns.flatMap(({ name, pk }, i) => {
       if (pk === 0n) return [];
       const value = image[i];
@@ -335,6 +344,19 @@ export function rowCodec(rows: RecordedRows) {
     const projection = beforeProjection(table, columns, before, after);
     return { columns, beforeRow, afterRow, before, after, key, projection };
   }
+
+  /** What a refusal says of a row, also of one that this schema can't hold. */
+  const kindOf = (change: RowChange) => (): ChangeKind => {
+    const { table_name: table } = change;
+    const at = schemas.get(table)?.findIndex(({ name }) => name === "family");
+    const cells = parseStoredJson(
+      change.after_row ?? change.before_row ?? "null",
+    );
+    return changeKind(
+      table,
+      Array.isArray(cells) && at !== undefined ? cells[at] : undefined,
+    );
+  };
 
   function apply(partition: string, change: RowChange) {
     const decoded = decode(partition, change);
@@ -358,7 +380,7 @@ export function rowCodec(rows: RecordedRows) {
       )?.body ?? null;
     const image = rowJson(columns);
     const prior = projection ? beforeImage(change.table_name, columns) : image;
-    if (stored(prior) !== beforeRow) invalidChange();
+    if (stored(prior) !== beforeRow) invalidChange("different-row");
     if (after === null) {
       rows.run(`DELETE FROM ${table} WHERE ${where}`, args);
     } else if (before === null) {
@@ -373,7 +395,7 @@ export function rowCodec(rows: RecordedRows) {
         ...args,
       ]);
     }
-    if (stored(image) !== afterRow) invalidChange();
+    if (stored(image) !== afterRow) invalidChange("different-row");
   }
 
   function decodeAll(payload: Uint8Array): readonly RowChange[] {
@@ -402,11 +424,13 @@ export function rowCodec(rows: RecordedRows) {
     ): Uint8Array {
       if (!changes.length || counted !== BigInt(changes.length) * 2n)
         invalidChange();
-      for (const change of changes) decode(partition, change);
+      for (const change of changes)
+        namingChange(kindOf(change), () => decode(partition, change));
       return new TextEncoder().encode(canonicalJson(changes));
     },
     apply(partition: string, payload: Uint8Array) {
-      for (const change of decodeAll(payload)) apply(partition, change);
+      for (const change of decodeAll(payload))
+        namingChange(kindOf(change), () => apply(partition, change));
     },
     /** The rows an entry of this partition writes. */
     writes(partition: string, payload: Uint8Array): readonly RowWrite[] {

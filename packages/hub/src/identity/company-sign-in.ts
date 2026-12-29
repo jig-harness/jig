@@ -1,7 +1,7 @@
 // Scope: from a verified ID token to a session or a refusal. The caller has
 // checked the token; here its subject becomes the person's name, its groups
 // become access, and a person who holds none gets the page that says so.
-import { groupsOf } from "../core/viewer/group-access.ts";
+import { type GroupLack, groupsOf } from "../core/viewer/group-access.ts";
 import { RequestRefusal } from "../server/refusal.ts";
 import type { ViewerProfile } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
@@ -41,7 +41,11 @@ export type CompanySignIn =
 
 export function companySignIn(
   { oidc }: Pick<IdentityContext, "oidc">,
-  { openSession }: Pick<ViewerSessions, "openSession">,
+  {
+    openSession,
+    groups: access,
+  }: Pick<ViewerSessions, "openSession" | "groups">,
+  onGroups: (lack: GroupLack | undefined) => void,
 ) {
   /** Open a session for the person of this verified ID token, or say why not. */
   return async (
@@ -53,6 +57,11 @@ export function companySignIn(
       oidcPrincipal(oidc.issuer, claims.sub);
     if (!principalId) throw new RequestRefusal("unauthorized");
     const { groups, problem } = groupsOf(claims, oidc.groupClaim);
+    const lack =
+      oidc.groupGrants.length && !access?.partsOf(groups).length
+        ? (problem ?? "unmapped")
+        : undefined;
+    onGroups(lack);
     const profile = profileOf(claims);
     try {
       const session = await openSession(principalId, { groups, profile });
@@ -65,10 +74,8 @@ export function companySignIn(
         error.failure.code !== "grant-changed"
       )
         throw error;
-      const reason = oidc.groupGrants.length
-        ? (problem ?? "unmapped")
-        : undefined;
-      return { ok: false, page: refusalPage(principalId, profile, reason) };
+      // A revoked member of a mapped group is not kept out by their groups.
+      return { ok: false, page: refusalPage(principalId, profile, lack) };
     }
   };
 }

@@ -16,12 +16,13 @@ function userId(value: unknown): string | undefined {
   return id && /^[1-9]\d*$/.test(id) ? id : undefined;
 }
 
-async function writerId(
+/** Ask GitHub what an account may do in a repository, as background work. */
+export const readPermission = (
   pages: PageReader,
   repositoryId: string,
   login: string,
-): Promise<string | undefined> {
-  const answer = await pages.page(
+) =>
+  pages.page(
     {
       operation: PERMISSION_OPERATION,
       query: "",
@@ -29,6 +30,13 @@ async function writerId(
     },
     "background",
   );
+
+async function writerId(
+  pages: PageReader,
+  repositoryId: string,
+  login: string,
+): Promise<string | undefined> {
+  const answer = await readPermission(pages, repositoryId, login);
   if (!answer.ok) return undefined;
   const data = object(answer.value.data);
   const user = object(data?.user);
@@ -55,7 +63,8 @@ export interface ReviewPermission {
   read(actor: Json | undefined): Promise<number | undefined>;
 }
 
-/** Each reader keeps answers for its own repositories, including denials for
+/** Each list of a pull request has its own few reads and its own turn, and all
+ * of them share the answers. Each reader keeps answers for its own repositories, including denials for
  * one window so an unreadable answer is retried by a later pull refresh. */
 export function createReviewPermissionCache(now: () => number) {
   const entries = new Map<string, KeptPermission>();
@@ -72,6 +81,7 @@ export function createReviewPermissionCache(now: () => number) {
     repositoryId: string,
     pages: PageReader,
     number: number,
+    list: "threads" | "answers" = "threads",
   ): ReviewPermission => {
     let reads = 0;
     async function read(actor: Json | undefined): Promise<number | undefined> {
@@ -119,7 +129,7 @@ export function createReviewPermissionCache(now: () => number) {
       // Start farther along on the next refresh so that expired answers
       // near the start of a busy pull cannot crowd out its other authors.
       startAt(count) {
-        const key = `${repositoryId}:${number}`;
+        const key = `${repositoryId}:${number}:${list}`;
         const offset = cursors.get(key) ?? 0;
         cursors.delete(key);
         if (count <= MAX_READS_PER_PULL) return 0;

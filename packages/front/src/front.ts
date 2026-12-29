@@ -1,8 +1,11 @@
 // Scope: the trusted front for one person's private network. Tailscale names
 // the person, this program proves itself to the Hub, and the browser can do
 // neither for itself. Only what is listed here passes in either direction.
+import { WRITE_TEXT_HEADER } from "@jig/protocol/write-check";
 import {
+  FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   WORK_PARENT_REF_HEADER,
 } from "@jig/protocol/contract";
 import {
@@ -12,8 +15,18 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
+import {
+  COMPANY_OFFER_PATH,
+  COOKIE,
+  type CompanySignInOptions,
+  companyOffer,
+  type Destination,
+  signInLimit,
+  toAuthListener,
+} from "./company-sign-in.ts";
 import { encoder, encodingFor } from "./compress.ts";
 import { verifyHubSocket } from "./files.ts";
+import { callbackQuery, JIRA_CALLBACK_PATH } from "./jira-callback.ts";
 import {
   isSignInPath,
   OFFER_PATH,
@@ -22,7 +35,7 @@ import {
   signInStep,
 } from "./github-sign-in.ts";
 
-export interface FrontOptions extends SignInOptions {
+export interface FrontOptions extends SignInOptions, CompanySignInOptions {
   /** The Hub's `feed` listener. */
   readonly hubUrl: string;
   /** The Hub's private Unix `feed` socket, when it has one. */
@@ -60,7 +73,8 @@ const SERVE: WayIn = {
 };
 
 /** What a browser may tell the Hub. Both of the front's own headers, any
- * credential and every forwarding header stay behind. */
+ * credential and every forwarding header stay behind. A session's cookie goes
+ * to the Hub's `auth` listener only, as `company-sign-in.ts` says. */
 const PASSED = [
   "accept",
   "content-length",
@@ -76,18 +90,23 @@ const PASSED = [
   "x-jig-hub-questions",
   "x-jig-inbox-replaced",
   "x-jig-instance-id",
+  "x-jig-operate-repositories",
   "x-jig-token-renewals",
   "x-jig-webhook-refusals",
   "x-jig-reviewer-health",
+  "x-jig-source-reads",
   "x-jig-merge-wait-reason",
   "x-jig-merge-blockers",
   "x-jig-merge-ask-again",
   "x-jig-shown-occurrence",
   "x-jig-round-reads",
+  "x-jig-cycle-median",
   "x-jig-relay-shell",
   "x-jig-work-attempt-contact",
   "x-jig-attempt-decline",
+  FOLLOWUP_WRITES_HEADER,
   PAUSED_LANE_HEADER,
+  PULL_STANDING_HEADER,
   "x-jig-work-ran-on",
   "x-jig-work-change-areas",
   "x-jig-work-rounds",
@@ -97,6 +116,7 @@ const PASSED = [
   "x-jig-review-open-comments",
   "x-jig-partial-machine-metrics",
   "x-jig-work-run-facts",
+  WRITE_TEXT_HEADER,
 ];
 const DEVICE_HEADERS = ["sec-ch-ua-mobile", "user-agent"];
 /** Read for the front's own answer and never passed on. */
@@ -139,16 +159,24 @@ function readOnce(
   return headers;
 }
 
-/** The path to ask the Hub for: the page or a viewer call. The Hub's readiness
+/** The path to ask the Hub for: the page, a viewer call, or the answer to a
+ * consent, which alone has a query. The Hub's readiness
  * probe and its token endpoint for agents trust the loopback address, so they
  * are not passed on, and neither is a path that could mean another one. */
-function served(method = "", url = ""): string | undefined {
+function served(
+  method = "",
+  url = "",
+): Pick<Destination, "path" | "query"> | undefined {
   const [path = ""] = url.split("?");
+  if (method === "GET" && path === JIRA_CALLBACK_PATH) {
+    const query = callbackQuery(url);
+    return query ? { path, query } : undefined;
+  }
   const known =
     method === "GET"
       ? PAGE.has(path)
       : method === "POST" && /^\/feed(?:\/[\w-]+)+$/.test(path);
-  return known ? path : undefined;
+  return known ? { path } : undefined;
 }
 
 function answer(reply: ServerResponse, status: number, text: string): void {
@@ -164,6 +192,16 @@ function answer(reply: ServerResponse, status: number, text: string): void {
     ...(status === 403 ? { Connection: "close" } : {}),
   });
   reply.end(`${text}\n`);
+}
+
+function tooOften(reply: ServerResponse, seconds: number): void {
+  const minutes = Math.ceil(seconds / 60);
+  reply.setHeader("Retry-After", String(seconds));
+  answer(
+    reply,
+    429,
+    `You asked to sign in too often. Try again in ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`,
+  );
 }
 
 function watchPage(
@@ -194,14 +232,13 @@ function passOn(
   options: FrontOptions,
   incoming: IncomingMessage,
   reply: ServerResponse,
-  path: string,
   headers: Headers,
-  person: string,
+  { path, query = "", socketPath, identity, unknown }: Destination,
 ): void {
   const pageStatus = watchPage(reply, path, headers[FETCH_MODE]);
-  if (options.hubSocketPath !== undefined) {
+  if (socketPath !== undefined) {
     try {
-      verifyHubSocket(options.hubSocketPath, true);
+      verifyHubSocket(socketPath, true);
     } catch {
       answer(reply, pageStatus(502), "Can’t reach Jig. Try again in a moment.");
       return;
@@ -213,11 +250,9 @@ function passOn(
   const outgoing = request(
     options.hubUrl,
     {
-      path,
+      path: `${path}${query}`,
       method: incoming.method ?? "GET",
-      ...(options.hubSocketPath === undefined
-        ? {}
-        : { socketPath: options.hubSocketPath }),
+      ...(socketPath === undefined ? {} : { socketPath }),
       headers: {
         ...Object.fromEntries(
           passed.flatMap((name) =>
@@ -225,8 +260,7 @@ function passOn(
           ),
         ),
         host: new URL(options.dashboardOrigin).host,
-        "x-jig-front-secret": options.secret,
-        "x-jig-viewer": person,
+        ...identity,
       },
     },
     (answered) => {
@@ -244,6 +278,9 @@ function passOn(
         ...Object.fromEntries(kept),
         ...(encoding
           ? { "content-encoding": encoding, vary: ACCEPT_ENCODING }
+          : {}),
+        ...(unknown && answered.statusCode === 401
+          ? { "set-cookie": unknown }
           : {}),
       });
       answered.on("error", () => reply.destroy());
@@ -288,7 +325,9 @@ export function serveThrough(
     ...way.trusted,
     ACCEPT_ENCODING,
     FETCH_MODE,
+    ...(options.hubAuthSocketPath === undefined ? [] : [COOKIE]),
   ]);
+  const limit = signInLimit(options.signInNow);
   return async (incoming, reply) => {
     const headers = readOnce(incoming.rawHeaders, single);
     if (!headers) return answer(reply, 400, "A header came twice.");
@@ -304,9 +343,25 @@ export function serveThrough(
       return signInStep(options, incoming, reply, asked, headers.origin);
     if (incoming.method === "GET" && asked === OFFER_PATH)
       return signInOffer(options, reply);
-    const path = served(incoming.method, incoming.url);
-    if (!path) return answer(reply, 404, "Not found.");
-    return passOn(options, incoming, reply, path, headers, person);
+    if (incoming.method === "GET" && asked === COMPANY_OFFER_PATH)
+      return companyOffer(options, reply, headers[COOKIE]);
+    const target = served(incoming.method, incoming.url);
+    const auth = toAuthListener(options, incoming, headers, target?.path);
+    if (auth) {
+      const seconds = limit(auth.path, person);
+      return seconds
+        ? tooOften(reply, seconds)
+        : passOn(options, incoming, reply, headers, auth);
+    }
+    if (!target) return answer(reply, 404, "Not found.");
+    return passOn(options, incoming, reply, headers, {
+      ...target,
+      socketPath: options.hubSocketPath,
+      identity: {
+        "x-jig-front-secret": options.secret,
+        "x-jig-viewer": person,
+      },
+    });
   };
 }
 

@@ -1,11 +1,25 @@
-// Scope: a follow-up that a request limit keeps from starting. It gives its
-// attempt back at once and names the time when the limit ends, so the Hub keeps
-// that time and this host holds no slot while it waits.
-import { retryAfterMs } from "../../../../plugin/shared/outbound/failure.ts";
-import { parseHttpDateMs } from "../../../../plugin/shared/time.ts";
-import { LinearRateLimited } from "../publisher/problem.ts";
-import type { Grant } from "./hub.ts";
-import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+// Scope: GitHub reads of the host's gh that a request limit, a lost answer or
+// a fault of GitHub's refused, sorted so that the reader can wait. A pickup's
+// read waits within its lease (`retryLinearClaim`). A follow-up that a request
+// limit keeps from starting gives its attempt back at once and names the time
+// when the limit ends, so the Hub keeps that time and this host holds no slot
+// while it waits.
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
+import {
+  gitHubRateLimit,
+  gitHubWaitMs,
+  LinearRateLimited,
+  Unanswered,
+} from "../publisher/problem.ts";
+import { type Grant, mayAnswerLater } from "./hub.ts";
+import type { GhArgs } from "../gh-calls.ts";
+import {
+  AnswerUnreadable,
+  ProgramFailed,
+  runGh,
+  ToolFailed,
+} from "./process.ts";
 
 interface Limits {
   readonly signal: AbortSignal;
@@ -25,7 +39,7 @@ export class RequestLimited extends ProgramFailed {
 export class SpendCapped extends ProgramFailed {}
 
 /** GitHub refused a request of gh for its limits alone. */
-class GitHubLimited extends ToolFailed {
+export class GitHubLimited extends ToolFailed {
   readonly waitMs: number | undefined;
   constructor({ message, exit }: ToolFailed, waitMs: number | undefined) {
     super(message, exit);
@@ -33,55 +47,91 @@ class GitHubLimited extends ToolFailed {
   }
 }
 
-/** The headers and the body of what `gh api --include` printed. */
-function answerOf(printed: string): { headers: Headers; body: string } {
+/** A read of gh that got no answer, or a fault of GitHub's own. It changed
+ * nothing, and the next read may be answered. */
+export class GitHubUnanswered extends ToolFailed {
+  constructor({ message, exit }: ToolFailed) {
+    super(message, exit);
+  }
+}
+
+/** The status, the headers and the body of what `gh api --include` printed.
+ * The status is 0 where it printed none. */
+function answerOf(printed: string): {
+  status: number;
+  headers: Headers;
+  body: string;
+} {
   const headers = new Headers();
   const end = /\r?\n\r?\n/.exec(printed);
-  if (!printed.startsWith("HTTP/") || !end) return { headers, body: printed };
+  if (!printed.startsWith("HTTP/") || !end)
+    return { status: 0, headers, body: printed };
+  const status = Number(/^HTTP\/\S+\s+(\d{3})/.exec(printed)?.[1] ?? 0);
   for (const line of printed.slice(0, end.index).split(/\r?\n/).slice(1)) {
     const colon = line.indexOf(":");
     if (colon > 0)
       headers.append(line.slice(0, colon), line.slice(colon + 1).trim());
   }
-  return { headers, body: printed.slice(end.index + end[0].length) };
-}
-
-/** How long GitHub asks to wait. Its reset is a time on its own clock, which
- * the answer's date shows. */
-function waitIn(headers: Headers, now: () => number): number | undefined {
-  const dated = parseHttpDateMs(headers.get("date") ?? "");
-  const answeredAtMs = Number.isFinite(dated) ? dated : now();
-  const reset = Number(headers.get("x-ratelimit-reset") ?? "");
-  const waits = [
-    retryAfterMs(headers, () => answeredAtMs) ?? 0,
-    headers.get("x-ratelimit-remaining") === "0" && Number.isFinite(reset)
-      ? reset * 1_000 - answeredAtMs
-      : 0,
-  ];
-  const wait = Math.max(...waits);
-  return wait > 0 ? wait : undefined;
+  return { status, headers, body: printed.slice(end.index + end[0].length) };
 }
 
 const isLimit = ({ exit }: ToolFailed) =>
   /rate limit|abuse detection|HTTP 429/i.test(exit?.stderr ?? "");
 
-/** Read a path of GitHub's REST API with the host's gh. A refusal for a request
- * limit says how long that limit lasts. */
+/** No answer came, or GitHub answered with a fault of its own. */
+const isUnanswered = ({ exit }: ToolFailed) => {
+  const failure = ghRunFailure({
+    code: typeof exit?.code === "number" ? exit.code : 1,
+    stderr: exit?.stderr ?? "",
+    // The host ends a read at its deadline with a signal, not with a code.
+    timedOut: exit?.code === null,
+  });
+  return (
+    failure?.code === "unreachable" ||
+    failure?.code === "server-fault" ||
+    failure?.code === "too-costly"
+  );
+};
+
+/** Whether the caller's deadline ended a read, and not a stop of the work. */
+const isOutOfTime = ({ aborted, reason }: AbortSignal) =>
+  aborted && reason instanceof DOMException && reason.name === "TimeoutError";
+
+/** Read a GitHub REST path with the host's gh, from the argv `gh-calls.ts`
+ * built with `--include`. A refusal for a request limit says how long that
+ * limit lasts; a read that got no answer, or a fault of GitHub's, says so. */
 export async function readGitHub(
   gh: string,
-  path: string,
+  args: GhArgs,
   limits: Limits,
   now: () => number,
 ): Promise<string> {
-  const args = ["api", "--include", "--method", "GET", path];
   try {
-    return answerOf(await runTool(gh, args, limits)).body;
+    return answerOf(await runGh(gh, args, limits)).body;
   } catch (error) {
-    if (!(error instanceof ToolFailed) || !isLimit(error)) throw error;
-    const { headers } = answerOf(error.exit?.stdout ?? "");
-    throw new GitHubLimited(error, waitIn(headers, now));
+    const outOfTime = isOutOfTime(limits.signal);
+    if (!(error instanceof ToolFailed) || (limits.signal.aborted && !outOfTime))
+      throw error;
+    // The answer's status and headers name a limit that gh's words may not.
+    const { status, headers, body } = answerOf(error.exit?.stdout ?? "");
+    if (isLimit(error) || gitHubRateLimit(status, headers, body, now))
+      throw new GitHubLimited(error, gitHubWaitMs(headers, now));
+    if (outOfTime || isUnanswered(error)) throw new GitHubUnanswered(error);
+    throw error;
   }
 }
+
+/** Why an issue of Linear's could not be read, as the host tells it apart. */
+export const linearReadFailure = (error: unknown): Error =>
+  error instanceof ProgramFailed || error instanceof LinearRateLimited
+    ? error
+    : new (error instanceof Unanswered ? AnswerUnreadable : ToolFailed)(
+        error instanceof Error ? error.message : String(error),
+      );
+
+/** No answer of the tracker's that says anything of what was asked. */
+export const isUnread = (error: unknown): error is ToolFailed =>
+  error instanceof GitHubUnanswered || error instanceof AnswerUnreadable;
 
 /** Read, and let a refusal for a request limit end the attempt at no cost. */
 export async function untilLimited<T>(read: () => Promise<T>): Promise<T> {
@@ -92,6 +142,21 @@ export async function untilLimited<T>(read: () => Promise<T>): Promise<T> {
       throw new RequestLimited(error.message, error.retryAfterMs);
     if (error instanceof GitHubLimited)
       throw new RequestLimited(error.message, error.waitMs);
+    throw error;
+  }
+}
+
+/** Read evidence for work that has an agent. One that could not be read now
+ * says nothing of whether it changed, so the finished result can wait for it. */
+export async function untilReadable<T>(read: () => Promise<T>): Promise<T> {
+  try {
+    return await untilLimited(read);
+  } catch (error) {
+    if (isUnread(error) || mayAnswerLater(error))
+      throw new RequestLimited(
+        (error as Error).message,
+        error instanceof HubRefusal ? error.retryMs : undefined,
+      );
     throw error;
   }
 }

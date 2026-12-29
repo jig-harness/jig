@@ -226,9 +226,19 @@ function platformUuid(): string {
 
 const HOST_ID_TEXT = /^[0-9a-f-]{32,36}$/;
 
+/**
+ * The file that keeps the host id when the system has no machine id. It stays
+ * under the home whatever `JIG_STATE_DIR` names: every process on the machine,
+ * a test's or not, must read the same id, or a collector cannot prove another
+ * process's holders local.
+ */
+export function hostIdFile(): string {
+  return join(homedir(), ".local", "state", "jig", "host-id");
+}
+
 /** The id in `~/.local/state/jig/host-id`, created once, published whole so concurrent first readers agree. */
 function userHostId(): string {
-  const file = join(homedir(), ".local", "state", "jig", "host-id");
+  const file = hostIdFile();
   const read = (): string => {
     try {
       const text = readFileSync(file, "utf8").trim();
@@ -283,25 +293,44 @@ export async function captureIdentity(
 }
 
 let own: ProcessIdentity | undefined;
-let ownRetried = false;
+let ownReadDue = 0;
+/** The encoded forms `ownIdentity` gave out: an unsettled one and the settled one at most. */
+const ownGiven = new Set<string>();
 
 /**
- * This process's identity for a lock or a token: read once per process,
- * trying a failed read once more on the next call, with an empty start time
- * when the process table cannot be read, which leaves the record usable and
- * its reused pid untold.
+ * This process's identity for a lock or a token. While its start time is
+ * empty (the record stays usable, its reused pid untold), it is read again a
+ * second after a failed read, or after ten times what a slow read took. Once
+ * it settles it is kept, with the host name: the identity changes at most
+ * once, and `isOwnIdentity` knows both forms. Each Worker isolate settles its
+ * own; a judge finds neither form dead while the process runs.
  */
 export function ownIdentity(): ProcessIdentity {
-  if (own === undefined || (own.start === "" && !ownRetried)) {
-    if (own !== undefined) ownRetried = true;
+  if (
+    own === undefined ||
+    (own.start === "" && performance.now() >= ownReadDue)
+  ) {
+    const began = performance.now();
     const row = processRow(process.pid);
-    own = {
-      ...thisHost(),
-      pid: process.pid,
-      start: row === null || row === "absent" ? "" : row.start,
-    };
+    const took = performance.now() - began;
+    ownReadDue = began + took + (took < 1000 ? 1000 : took * 10);
+    const start = row === null || row === "absent" ? "" : row.start;
+    if (own === undefined || start !== "")
+      own = {
+        ...thisHost(),
+        host: own?.host ?? hostname(),
+        pid: process.pid,
+        start,
+      };
   }
-  return { ...own, host: hostname() };
+  ownGiven.add(encodeIdentity(own));
+  return { ...own };
+}
+
+/** Whether an encoded identity is one `ownIdentity` gave out in this isolate. */
+export function isOwnIdentity(encoded: string): boolean {
+  if (ownGiven.size === 0) ownIdentity();
+  return ownGiven.has(encoded);
 }
 
 /**
@@ -434,7 +463,7 @@ function processRowAsync(
  * One process's row, read alone: `"absent"` when the table answered and has
  * no such process, `null` when it cannot be read.
  */
-function processRow(
+export function processRow(
   pid: number,
   timeoutMs = PROBE_TIMEOUT_MS,
 ): ProcessRow | "absent" | null {

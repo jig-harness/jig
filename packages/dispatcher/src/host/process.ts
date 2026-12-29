@@ -12,6 +12,7 @@ import {
 import { join } from "node:path";
 import type { HostClock } from "@jig/protocol/hub-client";
 import { DISPATCHER_SUBGROUP } from "../effects/runtime.ts";
+import type { GhArgs } from "../gh-calls.ts";
 
 const OUTPUT_LIMIT = 4 << 20;
 
@@ -41,6 +42,10 @@ export class ToolFailed extends ProgramFailed {
     this.exit = exit;
   }
 }
+
+/** A tool ended well, but what it printed is damaged or not whole. That says
+ * nothing of what it was asked about. */
+export class AnswerUnreadable extends ToolFailed {}
 
 function startOf(pid: number): string | undefined {
   let stat: string;
@@ -103,6 +108,24 @@ function ownGroup(): string {
   if (!own?.[1]) throw new ProgramFailed("This host has no control groups v2");
   return join(GROUPS, own[1]);
 }
+
+/** The group below which this process opens others. */
+export const unitGroup = (): string => placement?.root ?? ownGroup();
+
+/** The command that runs `program` in `group` from its first moment. The shell
+ * becomes the program, so the process keeps its name. */
+export const startIn = (
+  group: string,
+  program: string,
+  args: readonly string[],
+): string[] => [
+  "/bin/sh",
+  "-c",
+  'echo $$ > "$0" && exec "$@"',
+  join(group, "cgroup.procs"),
+  program,
+  ...args,
+];
 
 const agentControllers = ({ memoryMiB, tasks }: AgentLimits) =>
   [
@@ -238,7 +261,7 @@ export interface Group {
  * environment, but that process cannot leave this one. */
 export function openGroup(name: string): Group | undefined {
   if (!isInUnit()) return undefined;
-  const at = join(placement?.root ?? ownGroup(), name);
+  const at = join(unitGroup(), name);
   const { agentLimits, cpu } = placement ?? {};
   // With memory or task limits the harness stays beside its agent, so that
   // it can end it. CPU applies to the whole attempt, including old harnesses.
@@ -282,15 +305,7 @@ export function openGroup(name: string): Group | undefined {
         return "tasks";
       return undefined;
     },
-    // The shell becomes the program, so the process keeps its name.
-    within: (program, args) => [
-      "/bin/sh",
-      "-c",
-      'echo $$ > "$0" && exec "$@"',
-      join(harness, "cgroup.procs"),
-      program,
-      ...args,
-    ],
+    within: (program, args) => startIn(harness, program, args),
     async clear(clock) {
       if (!existsSync(at)) return;
       if (!(await emptyWithin(LEAVING_MS, clock))) {
@@ -343,6 +358,15 @@ export async function endLeftover(
 }
 
 /** Run a program to its end and return what it printed. */
+/** Run the host's `gh` with a vector `ghCall` built from gh-calls.ts. It is
+ * the only way the host runs `gh`, so a credential wrapper that admits that
+ * table admits every call. */
+export const runGh = (
+  gh: string,
+  args: GhArgs,
+  options: Parameters<typeof runTool>[2],
+): Promise<string> => runTool(gh, args, options);
+
 export function runTool(
   program: string,
   args: readonly string[],

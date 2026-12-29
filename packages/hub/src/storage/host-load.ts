@@ -229,6 +229,7 @@ export function hostLoadOperations(read: Queries, now: () => number) {
     return changed;
   };
   const carries = new Set<string>();
+  const carriesFollowups = new Set<string>();
   let announced = 0;
   return {
     /** Each host's load, read at one moment. */
@@ -309,12 +310,14 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       ),
 
     /** A host asked for its feed now, and said whether it carries on a pull
-     * request that no attempt of this Hub opened, and questions for people. */
+     * request that no attempt of this Hub opened, and questions for people,
+     * those of follow-ups included. */
     feedAsked(
       hostId: string,
       takesOverPulls = false,
       carriesQuestions = false,
       grantRevision = 0,
+      carriesFollowupQuestions = false,
     ): void {
       const nowMs = safeInteger(now(), "Hub clock");
       const revision = takesOverPulls ? grantRevision : undefined;
@@ -326,6 +329,8 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       else takesOver.delete(hostId);
       if (carriesQuestions) carries.add(hostId);
       else carries.delete(hostId);
+      if (carriesFollowupQuestions) carriesFollowups.add(hostId);
+      else carriesFollowups.delete(hostId);
       if (changed || (takesOverPulls && !wasPresent)) {
         takeoverChangedAt.set(hostId, nowMs);
         for (const wake of repairListeners) wake();
@@ -350,8 +355,10 @@ export function hostLoadOperations(read: Queries, now: () => number) {
     takesOverPulls: (hostId: string, grantRevision: number): boolean =>
       takesOver.get(hostId) === grantRevision,
 
-    /** Whether the host reads the answers of people, by its last request. */
-    carriesQuestions: (hostId: string): boolean => carries.has(hostId),
+    /** Whether the host reads the answers of people to what this work asked,
+     * by its last request. Of a pull request only the follow-up asks. */
+    carriesQuestions: (hostId: string, workId: string): boolean =>
+      (workId.startsWith("pull:") ? carriesFollowups : carries).has(hostId),
 
     /** When the host last asked for its feed since this Hub started. */
     feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),

@@ -253,7 +253,13 @@ export async function viewerSessions(context: IdentityContext) {
       );
       if (!stored.ok) throw viewerRefusal(viewerDecisionFailure(stored));
       if (person) {
-        accepted(await hub.propagateGrant(viewerSubject(principalId)));
+        try {
+          accepted(await hub.propagateGrant(viewerSubject(principalId)));
+        } catch (error) {
+          // Nobody gets the token, so its session does not stay open either.
+          await hub.endSessions(principalId, secretHash(token));
+          throw error;
+        }
         directory.announce(principalId);
       }
       return { token, expiresAtMs };

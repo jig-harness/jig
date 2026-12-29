@@ -420,7 +420,7 @@ stateDiagram-v2
   PublishSettled --> Closed : work.result (terminal) + lease.release
   Uncertain --> Closed : effect.reconcile (confirmed-applied / definite-refusal / confirmed-absent)
   Uncertain --> Escalated : effect.escalate / proof invalid
-  Escalated --> Closed : Admin CLI operator-resolved
+  Escalated --> Closed : operator-resolved
   Escalated --> Closed : effect.reconcile (confirmed-applied of a write / runtime-fence of a launch)
 ```
 
@@ -673,8 +673,11 @@ Every consequential action (`launch`, `git.push`, `forge.write`, `tracker.write`
        past expected) or a self-asserted new `incarnation` after a post-handoff
        crash is **never** sufficient to clear an uncertain push or merge—those
        must call `effect.escalate` (`OP-EFF-09`) and keep exclusivity held.
-  4. **`operator-resolved` (Server Admin CLI only — `admin.effect.resolve`, never accepted on `/v1/*`):**
-     Authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
+  4. **`operator-resolved` (Server Admin CLI — `admin.effect.resolve` — or the Hub for a write, never accepted on `/v1/*`):**
+     The Hub records `applied` by itself when GitHub shows this very write, and
+     otherwise takes the answer of a dashboard operator, bound to what GitHub
+     shows (`OP-EFF-04`, path 4). For everything else an
+     authenticated hub administrator runs `jig hub resolve-effect <reservationId>`
      under a strict mutually exclusive `decision` contract:
      - **`decision: "applied"`:** Supplies authoritative application evidence
        (`appliedEvidence`: `{ proofKind, targetRef, observedAtMs }` recording

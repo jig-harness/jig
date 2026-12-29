@@ -49,13 +49,14 @@ export function refuseShared(directory: string): void {
 export function verifyHubSocket(
   socketPath: string,
   requireExisting: boolean,
+  name = "hubSocketPath",
 ): void {
   if (
     !isAbsolute(socketPath) ||
     socketPath.length < 2 ||
     socketPath.endsWith("/")
   )
-    throw new FrontError("hubSocketPath must be an absolute path");
+    throw new FrontError(`${name} must be an absolute path`);
   refuseShared(dirname(socketPath));
   const stat = lstatSync(socketPath, { throwIfNoEntry: false });
   if (stat === undefined) {

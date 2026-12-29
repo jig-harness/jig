@@ -91,7 +91,7 @@ export function narrowedFiles(
 }
 
 /** The fields Jig's catalog adds to the shipped schema. */
-const FIELDS: FieldExtensions = {
+export const FIELDS: FieldExtensions = {
   area: { reviewRisk: ["high"] },
   validation: { separateSuite: "boolean", narrowReach: "boolean" },
 };

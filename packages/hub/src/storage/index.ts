@@ -13,6 +13,7 @@ import { inventoryOperations } from "./inventory.ts";
 import { outboundOperations } from "./outbound.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { sourceGapOperations } from "./source-gaps.ts";
+import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
@@ -48,7 +49,8 @@ export type {
   WebhookDelivery,
 } from "./source.ts";
 export * from "./source-model.ts";
-export { inventoryTarget } from "./inventory.ts";
+export type { LinkedPull } from "./linked-pulls.ts";
+export { inventoryTarget } from "./inventory-records.ts";
 export type { OwnerLease } from "./owner-leases.ts";
 export type {
   ExclusiveTarget,
@@ -73,6 +75,7 @@ export function openHubStorage(config: ListenerStorageConfig) {
     ...sourceReadOperations(db, mutate),
     ...sourceItemOperations(db),
     ...sourceGapOperations(db),
+    ...deliveryReceiptOperations(db),
     ...sourceListingOperations(db),
     ...linearListingOperations(db, mutate),
     ...pullReadinessOperations(db),
@@ -139,7 +142,10 @@ export type {
   WorkResult,
   WorkResultReceipt,
 } from "./result.ts";
-export type { RequestReason } from "./request-reason.ts";
+export type {
+  RequestReason,
+  RequestReasonRemovalAudit,
+} from "./request-reason.ts";
 export type {
   StoredViewerRequest,
   StoredWorkAttribution,
@@ -166,6 +172,7 @@ export type {
   WorkItem,
   WorkItems,
 } from "./work-items.ts";
+export { asksOneMoreRound } from "./one-more-round.ts";
 export { sourceItemOf, workIdOf } from "./work-id.ts";
 export type { StoredSession, StoredViewer, ViewerTerms } from "./viewers.ts";
 export type {
@@ -173,6 +180,7 @@ export type {
   MeasurementReader,
 } from "./measurement/boundary.ts";
 export type { ConfirmedCharge } from "./measurement/charges.ts";
+export type { MedianValue } from "./measurement/cycle-times.ts";
 export type { MeasuredRow } from "./measurement/measured-row.ts";
 export type {
   EvidenceQuery,

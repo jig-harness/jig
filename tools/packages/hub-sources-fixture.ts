@@ -36,6 +36,11 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+/** The same, with a second between two reads that deliveries ask for. */
+export const SOONER_PRELOAD = join(
+  import.meta.dirname,
+  "hub-sources-sooner-preload.ts",
+);
 
 export function webhookHealth(feed: string, token: string) {
   return sendRequest(new URL(feed), {
@@ -97,14 +102,25 @@ export const pullDelivery = (
 export const issueDelivery = (
   updatedAt = "2026-12-16T10:00:00Z",
   number = 12,
+  body = "",
 ) =>
   githubDelivery(
     {
       action: "edited",
-      issue: { number, updated_at: updatedAt },
+      issue: { number, updated_at: updatedAt, body },
       repository: repository(REPO_ID),
     },
     { secret: SECRETS.github[0], deliveryId: `delivery-issue-${updatedAt}` },
+  );
+
+/** At most 60 events of one issue, a second apart, each with a text of one MiB. */
+export const longIssueDeliveries = (count: number) =>
+  Array.from({ length: count }, (_, n) =>
+    issueDelivery(
+      `2026-12-16T11:00:${String(n).padStart(2, "0")}Z`,
+      12,
+      "x".repeat(1024 * 1024),
+    ),
   );
 
 /** The same event of a repository this Hub does not read. */
@@ -516,8 +532,30 @@ export async function openSources(
         ? await appLog(request)
         : await answer(request)),
   });
+  /** What the follow-up of a merge reads of the review threads. */
+  const showThreads = (
+    read: (number: number) => Record<string, unknown> | undefined,
+  ) => {
+    answers.JigFollowupThreads = (_state, { number = 0 }) => {
+      const pull = read(number);
+      return repositoryAnswer({
+        pullRequest: pull && {
+          number,
+          merged: pull.state === "MERGED",
+          mergeCommit: pull.mergeCommit,
+          reviewThreads: pull.followupThreads ?? {
+            nodes: [],
+            totalCount: 0,
+            pageInfo: noMore,
+          },
+        },
+      });
+    };
+  };
   return {
     registry,
+    /** What each source query is answered with, by operation name. */
+    answers,
     /** The owner moves the repository to another Hub, and leaves the team. */
     async moveRepository() {
       const moved = await ownerOf(registry).transfer(REPOSITORY, {
@@ -549,21 +587,7 @@ export async function openSources(
         const baseRef = { target: { oid: pull.baseRefOid, file: null } };
         return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
       };
-      answers.JigFollowupThreads = (_state, { number = 0 }) => {
-        const pull = read(number);
-        return repositoryAnswer({
-          pullRequest: pull && {
-            number,
-            merged: pull.state === "MERGED",
-            mergeCommit: pull.mergeCommit,
-            reviewThreads: pull.followupThreads ?? {
-              nodes: [],
-              totalCount: 0,
-              pageInfo: noMore,
-            },
-          },
-        });
-      };
+      showThreads(read);
       answers.JigPulls = () =>
         repositoryAnswer({
           pullRequests: {
@@ -580,6 +604,7 @@ export async function openSources(
         text: "ci:\n  required_checks: [gates]\n",
         isTruncated: false,
       };
+      showThreads(() => pullData(read()));
       // What the Hub reads before it knows that it looks after it.
       answers.JigPull = () =>
         repositoryAnswer({ pullRequest: pullData(read()) });

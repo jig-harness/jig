@@ -13,11 +13,12 @@ import {
   isOrigin,
 } from "../server/startup.ts";
 import type { HubAddress, HubListener } from "../server/types.ts";
+import { readRunOutLeads } from "./run-out-watch.ts";
 import { readSpendCaps } from "./spend-caps.ts";
 import { sourceInstanceClaimKeysOption } from "./claim-keys.ts";
 import { ConfigurationError, exact, path } from "./fields.ts";
 import { readConnectors } from "./connectors-config.ts";
-import { readOidc } from "./oidc-config.ts";
+import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
@@ -46,7 +47,7 @@ function digests(value: unknown): readonly string[] {
 }
 function address(value: unknown, listener: HubListener): HubAddress {
   if (
-    listener === "feed" &&
+    (listener === "feed" || listener === "auth") &&
     typeof value === "object" &&
     value !== null &&
     "path" in value
@@ -90,6 +91,25 @@ export function readConfig(
   // Provisioning needs none of the secrets that a Hub serves with.
   if (command === "provision") return config;
   return readSecrets(input as Record<string, unknown>, config);
+}
+
+/** What asking the running Hub on its administration socket takes. Another
+ * account of this machine may ask too, such as root for the sign-ins it renews,
+ * and the Hub's secrets are its own account's alone. So this opens no file but
+ * the configuration. */
+export function readAdministration(file: string) {
+  const { instanceId, databasePath, databaseUrlFile, statePath } = Object(
+    JSON.parse(readFileSync(file, "utf8")),
+  ) as Record<string, unknown>;
+  if (!isId(instanceId)) throw new ConfigurationError("Invalid instanceId");
+  return {
+    storage: {
+      databasePath: path(
+        databaseUrlFile === undefined ? databasePath : statePath,
+      ),
+      instance: { instanceId },
+    },
+  };
 }
 
 function dashboardHosts(value: unknown): readonly string[] {
@@ -161,6 +181,7 @@ function splitFields(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    runOutWarning,
     oidc,
     ...input
   } = value as Record<string, unknown>;
@@ -199,7 +220,8 @@ function splitFields(value: unknown) {
       sources ? configuredSubjects(sources) : [],
     ),
     spendCaps: readSpendCaps(spendCaps),
-    oidc: readOidc(oidc, "authMode" in input ? input.authMode : undefined),
+    runOutLeads: readRunOutLeads(runOutWarning),
+    oidc: readOidc(oidc, input),
     trustsFront,
   };
 }
@@ -248,6 +270,7 @@ function readBase(value: unknown) {
     rollout,
     sourceInstanceClaimKeys,
     spendCaps,
+    runOutLeads,
     oidc,
   } = splitFields(value);
   exact(input, [
@@ -325,6 +348,7 @@ function readBase(value: unknown) {
     dashboardApprovalHosts,
     agentQuestions,
     pushFrontTermDays,
+    runOutLeads,
     rollout,
     oidc,
     connectors,
@@ -396,6 +420,13 @@ function readSecrets(
     ...(authMode === "hub"
       ? {}
       : { frontSecret: readFrontSecret(path(input.frontSecretFile)) }),
+    ...(config.oidc
+      ? {
+          oidcClientSecret: clientSecret(
+            readSecretFile(config.oidc.clientSecretFile, 0o600),
+          ),
+        }
+      : {}),
     sourceSecrets:
       config.sources === undefined
         ? undefined
@@ -413,6 +444,7 @@ export interface Config extends ProvisionConfig {
   readonly signingKey: KeyObject;
   readonly vapidKey?: VapidKeyPair;
   readonly frontSecret?: string;
+  readonly oidcClientSecret?: string;
   readonly recovery: RecoverySource;
   readonly sourceSecrets: SourceSecrets | undefined;
 }

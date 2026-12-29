@@ -8,6 +8,11 @@ import { fixtureObserver } from "./fixture-observer.ts";
 export interface ProcessRow {
   pid: number;
   ppid: number;
+  /**
+   * Windows: the recorded creator PID that a younger process holds now, where
+   * `ppid` is 0 because that process is not the parent.
+   */
+  reusedPpid?: number;
   /** Process groups are POSIX-only; Windows rows carry zero. */
   pgid: number;
   /** Opaque creation identity; empty means inaccessible and cannot authorize killing. */
@@ -199,7 +204,10 @@ function normalizeWindowsParents(rows: ProcessRow[]): void {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   for (const row of rows) {
     const parent = byPid.get(row.ppid);
-    if (row.start && parent?.start && row.start < parent.start) row.ppid = 0;
+    if (row.start && parent?.start && row.start < parent.start) {
+      row.reusedPpid = row.ppid;
+      row.ppid = 0;
+    }
   }
 }
 
@@ -318,7 +326,13 @@ export async function processTable(
         );
       // The completed native query is an observer, not owned workload. Its
       // OS child handle identifies this exact probe without command-line guesses.
-      resolve(rows?.filter((row) => row.pid !== child.pid) ?? null);
+      // Its children (on Windows, the console host of the hidden console) are
+      // the probe's too, and would otherwise list as orphans of an unseen parent.
+      resolve(
+        rows?.filter(
+          (row) => row.pid !== child.pid && row.ppid !== child.pid,
+        ) ?? null,
+      );
     };
     const timer = setTimeout(() => {
       try {

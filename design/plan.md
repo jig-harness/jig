@@ -106,11 +106,11 @@ has the design and build order. Wave 1 ships the acceptance stage:
 write-permission-checked and `editedAt`-safe verdict reads with a deterministic
 child watermark (`epic-acceptance-meta`), where an invalid newest verdict
 blocks reliance on every older one; `/jig:accept-epic`; verdict-backed
-`epic-sweep.ts --settle-followups` (tail extraction for
-`ACCEPT-WITH-FOLLOWUPS`, never closing) and `--close-accepted` (closing only a
+`epic-sweep.ts --settle-followups` (moving out what an
+`ACCEPT-WITH-FOLLOWUPS` leaves, then closing) and `--close-accepted` (closing only a
 clean `ACCEPT`); tightening `reconcile_parent_status.ts` and `/jig:do-item`
-Step 5a so child counts alone or `ACCEPT-WITH-FOLLOWUPS` never close an epic
-and `ACCEPT` closures route through `epic-sweep.ts --close-accepted`; and
+Step 5a so child counts alone never close an epic and closures on a verdict
+route through `epic-sweep.ts`; and
 teaching `jig dispatch` (owner host) to detect finished-but-open and tail-only
 epics across all open/parked states, launch `epic-accept` under `ADR-0021`
 bounds and a shared tracker claim with exit settlement, crash lease expiry and
@@ -128,8 +128,8 @@ risk recorded in
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
 a framed human close need (closing via `epic-sweep.ts --close-accepted`),
-`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need to settle its tails and
-status-page cleanup and closes only on a fresh clean `ACCEPT`, an invalid
+`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need whose one confirmation moves
+out what is left and closes the epic, an invalid
 newest verdict blocks closure, `REJECT` blocks closure and proposes gap
 sub-issues without looping until the watermark moves or a person runs
 `jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
@@ -843,14 +843,15 @@ untouched; new hub SQLite tables registered in
 `$JIG_HOME/person.yaml` or personal routines synced to the hub).
 
 **First delivery: company sign-in through OIDC, Okta first.** On the hosted
-Hub, steps O2 to O7 of
+Hub, step O7 of
 [the first delivery](hub-enterprise-auth.md#the-first-delivery-one-company-one-oidc-provider-okta-first)
-come before the waves: the OIDC core, the sign-in routes, groups to grants,
-the front's sign-in button, a two-person proof, and a live test tenant. It
-runs beside the PostgreSQL work, reached only over the private network at
-first
+comes before the waves: a live test tenant. It runs beside
+the PostgreSQL work, reached only over the private network at first
 ([ADR-0016 v1.21](../docs/adr/ADR-0016-an-optional-hub-for-hosts-that-keep-authority.md#2026-12-24--company-sign-in-through-oidc-comes-first-on-the-private-network-v121)).
-Teams follow it.
+Teams follow it, starting from the
+[scenarios for two people on one repository](hub-two-people.md), with an
+[API for agents](hub-two-people.md#the-api-for-agents) to export what the Hub has
+and set up teams.
 
 What it will build after that, one pull request per wave:
 
@@ -928,21 +929,28 @@ listener-isolation checks, and planted-secret telemetry tests all pass.
 
 ### 65. Jira Cloud as a source of the hosted Hub
 
-The hosted Hub reads issues from GitHub and Linear only, so a team that
+The hosted Hub starts work on GitHub and Linear issues only, so a team that
 tracks its work in Jira Cloud cannot use it. [design/hub-jira.md](hub-jira.md)
-has how it works: one service account per Jira site, whose read credential
-the Hub holds and whose write credential only the dispatcher holds; polling
+has how it works: one account made for the Hub per Jira site, signed in
+through an OAuth 2.0 (3LO) app first and as a service account second, whose
+read credential the Hub holds and whose write credential only the dispatcher
+holds; polling
 first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
-only; the code stays on GitHub. Steps 1 and 2 of its build order make room
-for a third source and are worth doing alone; steps 3 to 7 start when a
+only; the code stays on GitHub. Steps 1 to 4 of its build order are
+built, so the Hub reads and shows Jira's issues, and of step 5 the consent,
+the callback on the Hub's machine, the setup check and the renewal; claiming
+and writing back are open. The rest of step 5 can start now against a fake
+Jira, and step 8, the service account, after 5; steps 6 and 7 start when a
 team on Jira has a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent
 dispatchers, moved through its statuses, commented with the pull request's
-link and given a linked follow-up, on a Jira Cloud site of Jig's own, and
+link and given a linked follow-up, on a Jira Cloud site of Jig's own signed in
+through a 3LO app; the same site is read and one issue claimed with a service
+account, across a renewal of its token; and
 every GitHub and Linear suite passes unchanged.
 
 ### 54. The line in a team's chat

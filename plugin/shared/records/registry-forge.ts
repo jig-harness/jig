@@ -101,6 +101,16 @@ export const FORGE: RecordKind[] = [
       "A reply on a review thread. Its last-line marker says the thread was answered and is deliberately left unresolved, the reply asks a question and carries no outcome, or its outcome is provisional and a person may reverse it. A marker counts only as the reply's last line, and does not prove who wrote it.",
   },
   {
+    name: "agent-review-comment",
+    medium: "forge",
+    owner: `${RRC}open-thread.ts`,
+    at: "the last line of a review comment that `open-thread` posted",
+    markers: ["jig:agent-comment"],
+    version: 0,
+    meaning:
+      "The station and run that opened a review thread with a finding, for a reader who asks where it came from. It proves nothing: a person can copy it. Whether an agent posted the comment, `resolve-thread` reads from the receipt on its machine.",
+  },
+  {
     name: "deferred-section",
     medium: "forge",
     owner: `${RRC}lib/pr-body.ts`,
@@ -247,7 +257,7 @@ export const TRACKER: RecordKind[] = [
     markers: ["plan-epic:move"],
     version: 0,
     meaning:
-      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
+      "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment whose author the tracker verifies as the planner's own credential or a repository writer counts (the adapter's verified comment fact, never an association label), and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none.",
   },
   plain(
     "tracker",
@@ -405,6 +415,16 @@ export const TRACKER: RecordKind[] = [
     version: 0,
     meaning:
       "Records a person's acceptance of an epic closure proposal. The sweep closes an epic with this waiver only when it has no write-verified acceptance verdict.",
+  },
+  {
+    name: "epic-closing",
+    medium: "tracker",
+    owner: "harness:shared/epic-closure.ts",
+    at: "a comment of the epic sweep: on an epic it closes on its verdict, on a child it moves out, or with operator steps on the standing person-checks list",
+    markers: ["jig:epic-closing"],
+    version: 0,
+    meaning:
+      "Names, by digest, the confirmation an epic is being closed on; on a moved child or the standing list also the epic, and under a verdict the state the child had. Repeating an interrupted closure finds its own comments by it, whatever the text says by then. It is no evidence that the epic closed or the child moved.",
   },
   {
     name: "epic-acceptance-meta",

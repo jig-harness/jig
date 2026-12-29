@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
 import {
@@ -10,9 +11,16 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
 import { withProgram } from "./hub-program-install.ts";
-import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
+import {
+  collectProgramStderr,
+  killProgram,
+  readProgramLine,
+  waitForProgramExit,
+  waitForProgramOutput,
+} from "./hub-program-output.ts";
 
 const unexpectedReady = async () => assert.fail("Hub reported listeners");
 
@@ -22,7 +30,110 @@ test("a Hub that exits before opening its listeners reports its exit and stderr"
       /Hub start before listeners: stdout closed \(exit 1\)[\s\S]*unprovisioned-database/,
     );
   });
+}, 60_000);
+
+test("a failed start logs the configuration step without config values", async () => {
+  await withProgram(async ({ run }) => {
+    const output = run(
+      "start",
+      { databasePath: null },
+      "invalid-configuration",
+    );
+    const steps = output
+      .split("\n")
+      .filter((line) => line.includes('"hub.start-step"'));
+    expect(steps).toHaveLength(1);
+    const [line] = steps;
+    assert(line);
+    const step = JSON.parse(line);
+    expect(step.fields).toEqual({
+      name: "startup.config",
+      milliseconds: expect.any(Number),
+    });
+    expect(Number.isSafeInteger(step.fields.milliseconds)).toBe(true);
+    expect(step.fields.milliseconds).toBeGreaterThanOrEqual(0);
+    expect(output).not.toContain('"hub.started"');
+  });
 }, 30_000);
+
+/** Lock the whole database, as the last program to close it does. */
+function lockWhole(path: string): Disposable {
+  const db = new Database(path, { readwrite: true });
+  db.run("PRAGMA locking_mode=EXCLUSIVE");
+  db.run("BEGIN EXCLUSIVE");
+  let held = true;
+  return {
+    [Symbol.dispose]() {
+      if (!held) return;
+      held = false;
+      db.run("ROLLBACK");
+      db.close(true);
+    },
+  };
+}
+
+test("a start waits for a slow close of its database, and names the lock of one that never ends", async () => {
+  await withProgram(async ({ config, cwd, runBeside, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    // Only the wait for the lock is timed here. A slow disk may take its time
+    // with everything around it.
+    const provisioned = await runBeside("provision", { overrides: recovery });
+    expectSpawnExit(provisioned, 0, "provision");
+    {
+      using _held = lockWhole(config.databasePath);
+      const { stdout, stderr, exitCode } = await runBeside("start", {
+        overrides: recovery,
+      });
+      expectSpawnExit({ stdout, stderr, exitCode }, 1, "start");
+      expect(stderr).toContain(
+        "storage-unavailable: startup.verify failed with SQLITE_BUSY",
+      );
+      expect(stdout + stderr).not.toContain(config.databasePath);
+    }
+    // The Hub says that it is about to wait. The lock stays longer than one
+    // statement of a serving Hub waits.
+    const waiting = join(cwd, "waiting");
+    const preload = join(cwd, "tell-wait.js");
+    writeFileSync(
+      preload,
+      `import { Database } from "bun:sqlite";
+      import { writeFileSync } from "node:fs";
+      const run = Database.prototype.run;
+      Database.prototype.run = function (statement, ...args) {
+        const result = run.call(this, statement, ...args);
+        if (statement.startsWith("PRAGMA busy_timeout"))
+          writeFileSync(${JSON.stringify(waiting)}, "");
+        return result;
+      };`,
+    );
+    using held = lockWhole(config.databasePath);
+    let release: Timer | undefined;
+    const poll = setInterval(() => {
+      if (!existsSync(waiting)) return;
+      clearInterval(poll);
+      release = setTimeout(() => held[Symbol.dispose](), 1_500);
+    }, 5);
+    try {
+      const logs = await serve(async () => undefined, {
+        overrides: recovery,
+        preload,
+        startMs: 45_000,
+        crash: true,
+      });
+      const verified = logs.find(
+        ({ fields }) => fields.name === "startup.verify",
+      );
+      expect(verified?.fields.milliseconds).toBeGreaterThan(1_400);
+    } finally {
+      clearInterval(poll);
+      clearTimeout(release);
+    }
+  });
+}, 180_000);
 
 test("a slow shutdown commit is logged before the Hub reports its stop", async () => {
   await withProgram(async ({ cwd, run, serve }) => {
@@ -57,7 +168,70 @@ test("a slow shutdown commit is logged before the Hub reports its stop", async (
       }),
     );
   });
-}, 30_000);
+}, 60_000);
+
+test("a start logs every step and the whole start before its listeners", async () => {
+  await withProgram(async ({ cwd, run, serve }) => {
+    const recovery = {
+      recoveryLogPath: join(cwd, "recovery.sqlite"),
+      recoveryUrlFile: undefined,
+      recoveryOperatorUrlFile: undefined,
+    };
+    run("provision", recovery);
+    const logs = await serve(async () => undefined, { overrides: recovery });
+    const steps = logs.filter(({ event }) => event === "hub.start-step");
+    for (const { fields } of steps) {
+      expect(Object.keys(fields).sort()).toEqual(["milliseconds", "name"]);
+      expect(Number.isSafeInteger(fields.milliseconds)).toBe(true);
+      expect(fields.milliseconds as number).toBeGreaterThanOrEqual(0);
+    }
+    expect(steps.map(({ fields }) => fields.name)).toEqual([
+      "startup.config",
+      "startup.verify",
+      "startup.package",
+      "startup.relay",
+      "startup.listeners",
+      "startup.repositories",
+      "startup.recovery",
+      "startup.push-store",
+      "startup.push-seed",
+      "startup.admission",
+      "startup.projection",
+      "startup.webhooks",
+      "startup.sources",
+      "startup.connectors",
+      "startup.sign-in",
+      "startup.identity",
+      "startup.handlers",
+      "startup.server",
+      "startup.administration",
+      "startup.intake",
+      "startup.connector-sweep",
+      "startup.pickups",
+      "startup.adoptions",
+      "startup.rounds",
+      "startup.followups",
+      "startup.lapses",
+      "startup.unknown-writes",
+      "startup.inbox-upkeep",
+      "startup.run-out-watch",
+      "startup.measurement-upkeep",
+      "startup.push",
+    ]);
+    const started = logs.find(({ event }) => event === "hub.started");
+    expect(Object.keys(started?.fields ?? {})).toEqual(["milliseconds"]);
+    const milliseconds = started?.fields.milliseconds as number;
+    expect(Number.isSafeInteger(milliseconds)).toBe(true);
+    // Each reported step can round up by half a millisecond. Use the
+    // smallest compatible raw sum and round it once, as hub.started does.
+    const minimumRawTotal = steps.reduce(
+      (sum, { fields }) =>
+        sum + Math.max(0, (fields.milliseconds as number) - 0.5),
+      0,
+    );
+    expect(milliseconds).toBeGreaterThanOrEqual(Math.round(minimumRawTotal));
+  });
+}, 60_000);
 
 test("a Hub still running at the listener deadline reports its state and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {
@@ -70,7 +244,7 @@ test("a Hub still running at the listener deadline reports its state and stderr"
       /Hub start before listeners: deadline expired \(still running\)[\s\S]*waiting in startup/,
     );
   });
-}, 30_000);
+}, 60_000);
 
 test("a Hub that crashes after a partial readiness line reports its exit and stderr", async () => {
   await withProgram(async ({ cwd, serve }) => {
@@ -83,7 +257,206 @@ test("a Hub that crashes after a partial readiness line reports its exit and std
       /Hub start before listeners: stdout closed \(exit 4\)[\s\S]*crashed early/,
     );
   });
-}, 30_000);
+}, 60_000);
+
+test("a child whose exit is seen after a second is reported with its exit code", async () => {
+  const exited = Promise.withResolvers<number>();
+  let killed = false;
+  const child = {
+    exited: exited.promise,
+    exitCode: null as number | null,
+    signalCode: null as number | null,
+    kill() {
+      killed = true;
+    },
+  };
+  // A loaded machine can observe an already ended child this late.
+  setTimeout(() => {
+    child.exitCode = 4;
+    exited.resolve(4);
+  }, 1_500);
+  const failure = await waitForProgramOutput(
+    child,
+    Promise.resolve(undefined),
+    Promise.resolve("crashed early\n"),
+    "Hub start before listeners",
+  ).then(
+    () => assert.fail("the child reported readiness"),
+    (error: unknown) => error,
+  );
+  assert(failure instanceof Error);
+  expect(failure.message).toBe(
+    "Hub start before listeners: stdout closed (exit 4)\nstderr: crashed early",
+  );
+  expect(killed).toBe(false);
+});
+
+function stopProcess(pid: number) {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error;
+  }
+}
+
+test("a child whose stderr is held open by another process still ends on the shutdown hang-guard and reports stderr read so far", async () => {
+  const child = Bun.spawn(
+    [
+      process.execPath,
+      "--eval",
+      `const { writeSync } = require("node:fs");
+      const holder = Bun.spawn(
+        [process.execPath, "--eval", "setTimeout(() => {}, 30_000)"],
+        { stdin: "ignore", stdout: "ignore", stderr: "inherit" },
+      );
+      writeSync(2, "draining before hang\\n");
+      writeSync(1, String(holder.pid) + "\\n");
+      setInterval(() => {}, 1_000);`,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const errors = collectProgramStderr(child.stderr);
+  let grandchildPid = 0;
+  try {
+    const pidLine = await waitForProgramOutput(
+      child,
+      readProgramLine(child.stdout).then((line) => line?.trim()),
+      errors,
+      "stderr holder",
+      5_000,
+    );
+    grandchildPid = Number(pidLine);
+    expect(Number.isInteger(grandchildPid) && grandchildPid > 1).toBe(true);
+
+    const failure = await waitForProgramExit(
+      child,
+      errors,
+      "Hub shutdown exceeded its deadline",
+      20,
+      200,
+    ).then(
+      () => assert.fail("the hanging child exited on its own"),
+      (error: unknown) => error,
+    );
+    assert(failure instanceof Error);
+    expect(failure.message).toBe(
+      "Hub shutdown exceeded its deadline (still running)\nstderr: draining before hang\n(stderr stayed open after 200ms)",
+    );
+    expect(child.signalCode).toBe("SIGKILL");
+    // A subsequent finally cleanup also ends promptly while the grandchild still holds stderr.
+    const repeat = await killProgram(child, errors, 200);
+    expect(repeat.exited).toBe(true);
+  } finally {
+    if (Number.isInteger(grandchildPid) && grandchildPid > 1)
+      stopProcess(grandchildPid);
+    await killProgram(child, errors, 200);
+  }
+}, 10_000);
+
+test("waitForProgramOutput and waitForProgramExit bound cleanup when exit and stderr never settle", async () => {
+  for (const mode of ["exit", "output"] as const) {
+    const neverExits = Promise.withResolvers<number>();
+    const neverCloses = Promise.withResolvers<string>();
+    const signals: (string | number | undefined)[] = [];
+    let cancelled = 0;
+    const child = {
+      exited: neverExits.promise,
+      exitCode: null as number | null,
+      signalCode: null as NodeJS.Signals | null,
+      kill(signal?: number | NodeJS.Signals) {
+        signals.push(signal);
+      },
+    };
+    const errors = {
+      text: neverCloses.promise,
+      soFar: () => "partial stderr\n",
+      async cancel() {
+        cancelled += 1;
+      },
+    };
+    const run =
+      mode === "exit"
+        ? waitForProgramExit(
+            child,
+            errors,
+            "Hub shutdown exceeded its deadline",
+            20,
+            50,
+          )
+        : waitForProgramOutput(
+            child,
+            new Promise<string | undefined>(() => undefined),
+            errors,
+            "Hub start before listeners",
+            20,
+            50,
+          );
+    const failure = await run.then(
+      () => assert.fail("the wedged child settled on its own"),
+      (error: unknown) => error,
+    );
+    assert(failure instanceof Error);
+    expect(failure.message).toBe(
+      mode === "exit"
+        ? "Hub shutdown exceeded its deadline (still running)\nstderr: partial stderr\n(exit did not settle within 50ms; stderr stayed open after 50ms)"
+        : "Hub start before listeners: deadline expired (still running)\nstderr: partial stderr\n(exit did not settle within 50ms; stderr stayed open after 50ms)",
+    );
+    expect(signals).toEqual(["SIGKILL"]);
+    expect(cancelled).toBe(1);
+  }
+}, 10_000);
+
+test("a child that hangs past the shutdown hang-guard is killed and reports its state and stderr", async () => {
+  const exited = Promise.withResolvers<number>();
+  const stderr = Promise.withResolvers<string>();
+  const signals: (string | number | undefined)[] = [];
+  const child = {
+    exited: exited.promise,
+    exitCode: null as number | null,
+    signalCode: null as NodeJS.Signals | null,
+    kill(signal?: number | NodeJS.Signals) {
+      signals.push(signal);
+      child.signalCode = "SIGKILL";
+      exited.resolve(137);
+      stderr.resolve("still draining\n");
+    },
+  };
+  const failure = await waitForProgramExit(
+    child,
+    stderr.promise,
+    "Hub shutdown exceeded its deadline",
+    20,
+  ).then(
+    () => assert.fail("the hanging child exited on its own"),
+    (error: unknown) => error,
+  );
+  assert(failure instanceof Error);
+  expect(failure.message).toBe(
+    "Hub shutdown exceeded its deadline (still running)\nstderr: still draining",
+  );
+  expect(signals).toEqual(["SIGKILL"]);
+});
+
+test("a child that exits before the shutdown hang-guard returns its exit code without killing", async () => {
+  let killed = false;
+  const child = {
+    exited: Promise.resolve(137),
+    exitCode: 137 as number | null,
+    signalCode: "SIGKILL" as NodeJS.Signals | null,
+    kill() {
+      killed = true;
+    },
+  };
+  expect(
+    await waitForProgramExit(
+      child,
+      Promise.resolve("hub.shutdown-deadline\n"),
+      "Hub shutdown exceeded its deadline",
+      1_000,
+    ),
+  ).toBe(137);
+  expect(killed).toBe(false);
+});
 
 test("an enrollment subprocess that closes stdout but stays alive reports the closed stdout", async () => {
   const cwd = mkdtempSync(join(tmpdir(), "jig-join-closed-"));
@@ -351,5 +724,5 @@ for (const name of ["auth", "feed", "host", "webhooks"] as const) {
         await errors;
       }
     });
-  }, 30_000);
+  }, 60_000);
 }

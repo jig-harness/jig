@@ -141,7 +141,7 @@ function clampRetryDelay(delayMs: number): number {
   return Math.min(MAX_RETRY_AFTER_MS, Math.max(MIN_RETRY_AFTER_MS, delayMs));
 }
 
-function parseRetryAfterMs(
+export function parseRetryAfterMs(
   header: string | null,
   nowMs: number,
 ): number | null {
@@ -160,7 +160,7 @@ function parseRetryAfterMs(
   return null;
 }
 
-function pinnedTlsSocket(
+export function pinnedTlsSocket(
   pinned: Extract<PinEndpointResult, { ok: true }>,
   tlsCaForTest?: string | Buffer,
 ) {
@@ -176,7 +176,7 @@ function pinnedTlsSocket(
   });
 }
 
-function bindRequestAbort(
+export function bindRequestAbort(
   req: ReturnType<typeof httpsRequest>,
   signal: AbortSignal,
   reject: (reason?: unknown) => void,
@@ -397,6 +397,8 @@ export interface PushTransport {
     /** Re-checked immediately before the outbound socket write (after DNS and
      * governed admission). Returning false aborts with zero bytes written. */
     readonly authorizeBeforeWrite?: () => Promise<boolean> | boolean;
+    /** Called once the transport has taken the send for its outbound write. */
+    readonly onDispatch?: () => void;
   }): Promise<PushSendOutcome>;
 }
 
@@ -600,6 +602,7 @@ export function createPushTransport(
       signal,
       stopBeforeWrite,
       authorizeBeforeWrite,
+      onDispatch,
     }) {
       if (
         options.stopping?.aborted ||
@@ -651,6 +654,7 @@ export function createPushTransport(
               stopBeforeWrite,
               () => {
                 dispatched = true;
+                onDispatch?.();
               },
             ),
         });

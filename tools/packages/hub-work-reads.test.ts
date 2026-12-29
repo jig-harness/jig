@@ -16,6 +16,7 @@ import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import type { HubRequest } from "../../packages/hub/src/server/types.ts";
 import { workReadHandlers } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   enrollmentScratch,
   FRONT_SECRET,
@@ -725,6 +726,11 @@ test("a read that a new grant overtook on its way is refused", async () => {
     viewers: hub.viewers,
     repositories: [WIDGETS],
     now: scratch.clock.now,
+    positions: viewPositions({
+      hub: hub.hub,
+      repositories: [WIDGETS],
+      now: scratch.clock.now,
+    }),
   });
   const read = async () =>
     await handlers["work.show"]({

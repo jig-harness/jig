@@ -4,7 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -53,8 +53,8 @@ import {
 import { parseDiagText } from "../../../packages/harness/src/skills/drive-pr/lib/claim.ts";
 import { lockRow, readState } from "./state-rows.ts";
 import { useTrackedTree } from "./drive-pr-pickup-fixtures.ts";
-
-useDrivePrSuite();
+useDrivePrSuite(); // Measured: slowest case ~2.5 s idle; a starved shared runner passes 30 s; 120 s end-to-end budget.
+setDefaultTimeout(120_000);
 const tree = useTrackedTree("drive-lock-pass");
 
 describe("drive.ts loop control", () => {
@@ -780,7 +780,7 @@ describe("drive.ts loop control", () => {
       const park = readQuotaPark(attempt.stateDir);
       expect(park).not.toBeNull();
       expect(park?.vendor).toBe("claude");
-    }, 30000);
+    });
 
     it("a delayed pass-spawned progress stamp does not clobber recordQuotaPark, because drive.ts joins it first", async () => {
       // Without the join, this reproduces: the pass exits almost instantly
@@ -802,7 +802,7 @@ describe("drive.ts loop control", () => {
       const park = readQuotaPark(attempt.stateDir);
       expect(park).not.toBeNull();
       expect(park?.vendor).toBe("claude");
-    }, 30000);
+    });
 
     function portablePassTree(dir: string): string[] {
       // Keep the process tree alive past the test's deadline. A residual
@@ -1006,7 +1006,7 @@ describe("drive.ts loop control", () => {
       }
       // The pass's own loop can spin for up to 10s (100 x 0.1s)
       // before the escalation SIGKILL lands, on top of spawn/IO overhead —
-      // comfortably past bun:test's 5000ms default even without contention.
-    }, 20000);
+      // comfortably inside this file's 120s driver budget.
+    });
   });
 });

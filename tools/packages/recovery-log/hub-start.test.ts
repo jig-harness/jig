@@ -56,7 +56,7 @@ async function hub() {
         "hub.recovery-failure": FAILURE_EVENT,
       },
     });
-    const start = (port?: number) =>
+    const start = (port?: number, beforeFence?: () => Promise<void>) =>
       connectRecovery(
         {
           url: log.login("writer", port).href,
@@ -65,6 +65,8 @@ async function hub() {
         local.config,
         clock,
         logger,
+        "reconcile",
+        beforeFence ? { beforeFence } : {},
       );
     /** The pauses and stopped recoveries logged since the last call. */
     const failures = async () => {
@@ -209,6 +211,31 @@ test.skipIf(!postgresAddress)(
     expect(await world.failures()).toEqual([]);
   },
   120_000,
+);
+
+test.skipIf(!postgresAddress)(
+  "a start refuses retained PostgreSQL payload damage after rehearsal",
+  async () => {
+    await using world = await hub();
+    {
+      await using started = await world.start();
+      await decide(started);
+    }
+    await expect(
+      (async () => {
+        await using _started = await world.start(undefined, async () => {
+          await world.log.tamper();
+          await world.log
+            .owner`UPDATE public.recovery_payload SET bytes = decode('00', 'hex') WHERE digest =
+            (SELECT payload_digest FROM public.recovery_entry WHERE p = 'directory' AND seq = 1)`;
+        });
+      })(),
+    ).rejects.toMatchObject({ code: "recovery-unsafe" });
+    expect(await world.failures()).toEqual([
+      { code: "payload-digest-mismatch", partition: "directory", seq: 1 },
+    ]);
+  },
+  60_000,
 );
 
 test.skipIf(!postgresAddress)(

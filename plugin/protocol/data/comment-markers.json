@@ -200,6 +200,19 @@
     },
     {
       "kind": "active",
+      "name": "agent-review-comment",
+      "part": "marker",
+      "marker": "jig:agent-comment",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "forge",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "The station and run that opened a review thread with a finding, for a reader who asks where it came from. It proves nothing: a person can copy it. Whether an agent posted the comment, `resolve-thread` reads from the receipt on its machine."
+    },
+    {
+      "kind": "active",
       "name": "deferred-section",
       "part": "marker",
       "marker": "jig-deferred",
@@ -365,7 +378,7 @@
       "version": 0,
       "key": null,
       "writtenBy": "Jig",
-      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment the planner's own credential or a trusted author wrote counts, and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
+      "meaning": "The epic planner's record of a move a person approved, with the reason, the destination, the approved digest and a token every run of that move shares; a second comment names the follow-up epic once it is filed, and a third withdraws the record when the move was refused before the child was reparented. Only a comment whose author the tracker verifies as the planner's own credential or a repository writer counts (the adapter's verified comment fact, never an association label), and an issue found by the token counts only with the epic label and the description the planner writes. A rerun posts no second record, finds the follow-up epic by the recorded key first, and treats a withdrawn record as none."
     },
     {
       "kind": "active",
@@ -587,6 +600,19 @@
       "key": null,
       "writtenBy": "Jig",
       "meaning": "Records a person's acceptance of an epic closure proposal. The sweep closes an epic with this waiver only when it has no write-verified acceptance verdict."
+    },
+    {
+      "kind": "active",
+      "name": "epic-closing",
+      "part": "marker",
+      "marker": "jig:epic-closing",
+      "fieldType": null,
+      "fieldRequired": null,
+      "medium": "tracker",
+      "version": 0,
+      "key": null,
+      "writtenBy": "Jig",
+      "meaning": "Names, by digest, the confirmation an epic is being closed on; on a moved child or the standing list also the epic, and under a verdict the state the child had. Repeating an interrupted closure finds its own comments by it, whatever the text says by then. It is no evidence that the epic closed or the child moved."
     },
     {
       "kind": "active",

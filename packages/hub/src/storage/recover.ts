@@ -47,7 +47,9 @@ import {
 } from "./feed-changes.ts";
 import { collectPushTransitions, recordPushTransitions } from "./push-reads.ts";
 import { type PushTransitionKeys, pushTransitionReads } from "./push-seed.ts";
+import { changeKind, RefusedChange } from "./refused-change.ts";
 import { handoverUnproven } from "./rollout-handover.ts";
+import type { RowWrite } from "./row-changes.ts";
 import { type RecoveryStore, sqliteStore } from "./recovery-store.ts";
 import { readDecisionTime, readPosition } from "./recovery-position.ts";
 
@@ -64,6 +66,9 @@ export interface HubRecoveryOptions {
   readonly onFailure?: (error: unknown, context?: FailureContext) => void;
   /** A rehearsal that succeeded shows what the recovery would leave. */
   readonly onRehearsed?: (read: Queries) => void;
+  /** Told of the new fence once the log has confirmed it, before this recovery
+   * writes anything under it. */
+  readonly onFenced?: (fence: RecoveryFence) => void;
   /** Inspects the work each replayed decision changed, so Push keeps the
    * first position of a transition recorded before a crash. */
   readonly pushTransitionKeys?: PushTransitionKeys | undefined;
@@ -413,6 +418,8 @@ async function collectReplay(
   const anchorHeads = new Map<string, RecoveryCheckpoint>();
   let latest: SerialPosition = { serial: 0, opId: null };
   const seenSerials = new Set<number>();
+  // Anew for each pass: damage since the one before must stop this one.
+  const checked = await log.checkPayloads();
   for (const position of heads) {
     place.at(position.partition, position.checkpoint.seq);
     const tail = required(
@@ -421,6 +428,7 @@ async function collectReplay(
         partition: position.partition,
         localHead: position.checkpoint,
         includeLocalEntry: true,
+        checked,
       }),
     );
     verifyChain(
@@ -639,6 +647,32 @@ export async function readReplay(
 
 type Replay = Awaited<ReturnType<typeof readReplay>>;
 
+/** What an applied entry changed for a reader. An entry that this release can
+ * store but not read is refused by its kind as well. */
+function readableChange(writes: readonly RowWrite[], db: Queries) {
+  const attempt = (rows: readonly RowWrite[]) => {
+    try {
+      return { change: feedChangeOf(rows, db) };
+    } catch (error) {
+      return { error };
+    }
+  };
+  const read = attempt(writes);
+  if ("change" in read) return read.change;
+  const { error } = read;
+  const unreadable =
+    error instanceof TypeError ||
+    (error instanceof HubStorageError && error.code === "invalid-database");
+  const row = writes.find((write) => "error" in attempt([write]));
+  if (!unreadable || !row) throw error;
+  const family = (row.after ?? row.before)?.family;
+  throw new RefusedChange(
+    "unreadable-value",
+    changeKind(row.table, family),
+    error,
+  );
+}
+
 /** Write what the database misses. This checks each row it replaces. */
 export async function applyReplay(
   { db, apply, writes }: Pick<RecoveryStore, "db" | "apply" | "writes">,
@@ -658,7 +692,7 @@ export async function applyReplay(
     const serial = decodeDecision(entry.decidedTransition, entry.seq).serial;
     measureLoopWork(() => {
       apply(entry.partition, entry.payload);
-      change = feedChangeOf(writes(entry.partition, entry.payload), db);
+      change = readableChange(writes(entry.partition, entry.payload), db);
       recordFeedChange(db, serial, change);
       advanceHead(db, entry.partition, entry, entry.opId);
     });
@@ -717,8 +751,8 @@ export type OpenRecoveryStore = (
 export const openSqliteStore =
   (config: ListenerStorageConfig): OpenRecoveryStore =>
   (fence, reason) => {
-    const { databasePath } = config;
-    const files = inspectDatabase(databasePath);
+    const { databasePath, openWaitMs } = config;
+    const files = inspectDatabase(databasePath, openWaitMs);
     if (files.foreignLog) {
       if (reason === "reconcile") throw new RecoveryStopped("restore-required");
       admitAlone(databasePath, files.backup);
@@ -744,6 +778,7 @@ export async function recoverDatabase(
     const current = await currentGeneration(config, options);
     const restored = current + 1;
     const fence = await fencePrevious(config, options, restored);
+    options.onFenced?.(fence);
     store = await open(fence.coordinatorFenceToken, options.reason);
     const { run } = store;
     const db = observedQueries(store.db);

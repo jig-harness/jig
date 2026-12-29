@@ -9,9 +9,9 @@ import { type CancelReason, CLEANUP_MS } from "./harness.ts";
 import {
   type Grant,
   type HostHub,
-  hubUnreachable,
   isDisowned,
   mayAnswerLater,
+  refusesWork,
   type Renewal,
   signatureRetries,
 } from "./hub.ts";
@@ -73,40 +73,66 @@ export async function untilAnswered<T>(
     }
 }
 
-export class HubReadCancelled extends ProgramFailed {
-  readonly releaseReason: "stopped" | "host-shutdown" | "lease-lapsed";
+/** How a cancelled lease ends that has started nothing. */
+const endOfUnstarted = (reason: unknown) =>
+  reason === "host-shutdown"
+    ? "host-shutdown"
+    : reason === "work-stopped"
+      ? "stopped"
+      : "lease-lapsed";
 
-  constructor(reason: unknown) {
-    super("The attempt ended before the Hub evidence arrived");
-    this.releaseReason =
-      reason === "host-shutdown"
-        ? "host-shutdown"
-        : reason === "work-stopped"
-          ? "stopped"
-          : "lease-lapsed";
+/** The Hub gave no answer for the evidence in time. */
+export class HubReadTimeout extends ProgramFailed {}
+
+export class HubReadCancelled extends ProgramFailed {
+  readonly releaseReason: ReturnType<typeof endOfUnstarted>;
+
+  constructor(
+    reason: unknown,
+    message = "The attempt ended before the Hub evidence arrived",
+  ) {
+    super(message);
+    this.releaseReason = endOfUnstarted(reason);
   }
 }
 
-/** Read the evidence for launch again with a fresh request deadline, bounded
- * by both the evidence read's own deadline and the attempt's lease cutoff. */
+/** Call `lapsed` as soon as `lease` lapses, until disposed. */
+export function onLapse(lease: AbortSignal, lapsed: () => void): Disposable {
+  const ended = () => {
+    if (endOfUnstarted(lease.reason) === "lease-lapsed") lapsed();
+  };
+  lease.addEventListener("abort", ended, { once: true });
+  return {
+    [Symbol.dispose]: () => lease.removeEventListener("abort", ended),
+  };
+}
+
+/** Read the evidence for launch again with a fresh request deadline while the
+ * Hub may still answer, bounded by both the evidence read's own deadline and
+ * the attempt's lease cutoff. */
 export async function untilHubRead<T>(
   read: (signal: AbortSignal) => Promise<T>,
   lease: AbortSignal,
   deadline = AbortSignal.timeout(HUB_READ_MS),
 ): Promise<T> {
   const signal = AbortSignal.any([lease, deadline]);
+  const signatures = signatureRetries();
   while (!signal.aborted) {
     try {
       const evidence = await read(signal);
       if (!signal.aborted) return evidence;
     } catch (error) {
-      if (signal.aborted && error instanceof ProgramFailed) break;
-      if (!hubUnreachable(error)) throw error;
+      if (
+        signal.aborted &&
+        (error instanceof ProgramFailed || refusesWork(error))
+      )
+        break;
+      if (!mayAnswerLater(error) && !signatures.allows(error)) throw error;
       await pause(RETRY_MS, signal);
     }
   }
   if (lease.aborted) throw new HubReadCancelled(lease.reason);
-  throw new ProgramFailed("The Hub evidence read timed out");
+  throw new HubReadTimeout("The Hub evidence read timed out");
 }
 
 /** How often a report that nothing waits for may fail in the hub itself. */

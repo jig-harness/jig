@@ -1,7 +1,7 @@
 // Scope: what the eligibility evaluator knows of each issue marked for pickup,
 // read at one moment, and what it decided about the ones it does not offer.
 // Offers themselves are recorded in `offers.ts`, with the same record.
-import { type SQL, sql } from "drizzle-orm/sql";
+import { sql } from "drizzle-orm/sql";
 import {
   changed,
   first,
@@ -14,8 +14,15 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { SHUTDOWN_TRY_RETURNED } from "./lapse.ts";
-import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
+import {
+  askedDispatch,
+  claimable,
+  dispatchAccepted,
+  type PendingOffer,
+  type PickupRecord,
+  waitingDispatch,
+} from "./offers.ts";
+import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import {
   canonicalJson,
@@ -28,6 +35,12 @@ import {
 import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
+import {
+  dispatchReturned,
+  ownClaimStands,
+  returnedDispatch,
+  returnedIssues,
+} from "./returned-dispatch.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
 import { latestWatermark, readUpToDate } from "./source-reads.ts";
@@ -65,8 +78,10 @@ export interface PickupIssue {
   readonly current: boolean;
   readonly blockers: readonly PickupBlocker[];
   readonly stopped: boolean;
-  /** A host stop returned the try of the latest attempt, which a dispatch started. */
+  /** The try of a dispatch came back, so it needs no label and no allocation. */
   readonly dispatched?: boolean;
+  /** Its tracker shows it as taken only by the claim of that dispatch. */
+  readonly ownClaimStands?: boolean;
   /** A hold in force, and when the last one ends. */
   readonly hold?: { readonly untilMs: number | null };
   /** 0 before the first evaluation. */
@@ -253,34 +268,11 @@ function openAttempt(
     : {};
 }
 
-function returnedShutdownDispatch(workId: SQL) {
-  return sql`EXISTS (SELECT 1 FROM attempt AS a
-    JOIN attempt_recovery AS r ON r.p=a.p AND r.work_id=a.work_id
-      AND r.attempt_no=a.attempt_no
-    JOIN offer AS o ON o.p=r.p AND o.offer_id=r.offer_id
-    JOIN event_record AS e ON e.p=a.p AND e.family=${SHUTDOWN_TRY_RETURNED}
-      AND e.entity=a.work_id AND e.revision=a.attempt_no
-    JOIN work_order AS w ON w.p=a.p AND w.work_id=a.work_id
-    WHERE a.p='work' AND a.work_id=${workId}
-      AND a.attempt_no=(SELECT max(attempt_no) FROM attempt
-        WHERE p='work' AND work_id=a.work_id)
-      AND a.terminal='released:host-shutdown'
-      AND w.remaining>=1
-      AND o.status='claimed'
-      AND json_type(o.payload,'$.automatic') IS NULL
-      AND json_type(o.payload,'$.round') IS NULL
-      AND json_type(o.payload,'$.followup') IS NULL)`;
-}
-
 function dispatchedOf(
   db: Queries,
   workId: string,
 ): Pick<PickupIssue, "dispatched"> {
-  const dispatched = first(
-    db,
-    sql`SELECT 1 WHERE ${returnedShutdownDispatch(sql`${workId}`)}`,
-  );
-  return dispatched ? { dispatched: true } : {};
+  return returnedDispatch(db, workId) === undefined ? {} : { dispatched: true };
 }
 
 function evaluationOf(
@@ -303,6 +295,40 @@ function evaluationOf(
         record: decodeRecord(work.eligibility),
       }
     : { evaluation: 0, record: {} };
+}
+
+/** What Work knows of idle work without an open offer. */
+export interface Unoffered {
+  readonly lastDecline?: DeclineReason;
+  /** The Hub would not offer this issue as it stands, and a person may. */
+  readonly startsByHand?: true;
+}
+
+/** Whether nothing but a person starts this issue, and a dispatch would. An
+ * evaluation leaves no record of one that is not up for pickup. A dispatch that
+ * waits for its next offer, or whose try just came back, has none either. */
+function startsByHand(db: Queries, workId: string, nowMs: number): boolean {
+  const unlisted = first(
+    db,
+    sql`SELECT 1 FROM work_order AS w WHERE w.p='work' AND w.work_id=${workId}
+      AND w.eligibility='{}'
+      AND NOT EXISTS (SELECT 1 FROM offer AS o WHERE o.p=w.p AND o.work_id=w.work_id
+        AND ((${waitingDispatch}) OR (${askedDispatch})))
+      AND NOT ${dispatchReturned(sql`w.work_id`)}`,
+  );
+  return unlisted !== undefined && dispatchAccepted(db, workId, nowMs);
+}
+
+export function unoffered(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+): Unoffered {
+  const decline = lastDecline(db, workId, nowMs);
+  return {
+    ...(decline ? { lastDecline: decline } : {}),
+    ...(startsByHand(db, workId, nowMs) ? { startsByHand: true } : {}),
+  };
 }
 
 /** Keep one record, and end the offer it withdraws, unless the issue has had
@@ -339,14 +365,7 @@ function markedIssues(query: PickupQuery) {
     AND i.source_state IS NOT 'closed'
     AND COALESCE(i.source_state='open' OR i.workflow IN ('backlogged','queued','in-progress'), 0)
     AND json_extract(i.item,'$[0]') IN (SELECT value FROM json_each(${repositories}))`;
-  const returned = sql`SELECT i.p,i.item FROM event_record AS e
-    JOIN work_order AS w ON w.p=e.p AND w.work_id=e.entity
-    JOIN source_item AS i ON i.p=json_extract(w.target,'$[0]')
-      AND i.item=json_extract(w.target,'$[1]')
-    WHERE e.p='work' AND e.family=${SHUTDOWN_TRY_RETURNED}
-      AND ${returnedShutdownDispatch(sql`w.work_id`)}
-      AND i.p=${partition}
-      AND ${openInRepos}`;
+  const returned = sql`${returnedIssues(partition)} AND ${openInRepos}`;
   if (query.label === undefined) return returned;
   return sql`SELECT i.p,i.item FROM item_facet AS f
     CROSS JOIN source_item AS i ON i.p=f.p AND i.item=f.item
@@ -390,11 +409,15 @@ export function pickupReadOperations(read: Queries, now: () => number) {
         "a label without its issue",
       );
     const workId = identifier(workIdOf(item));
+    const state = workStateOf(partition, item, workId, nowMs);
     return {
       item: view,
       current: readUpToDate(read, { partition, target: item }),
       blockers: blockersOf(read, { partition, item }),
-      ...workStateOf(partition, item, workId, nowMs),
+      ...state,
+      ...(state.dispatched && ownClaimStands(read, workId, view)
+        ? { ownClaimStands: true }
+        : {}),
     };
   }
 
@@ -461,9 +484,10 @@ export function pickupReadOperations(read: Queries, now: () => number) {
       });
     },
 
-    /** The open issues with the label, and everything that decides whether one
-     * may start, all read at one moment. One behind a pull request that was
-     * taken over is not up for pickup. */
+    /** The open issues with the label or with the returned try of a dispatch,
+     * and everything that decides whether one may start, all read at one
+     * moment. One behind a pull request that was taken over is not up for
+     * pickup. */
     pickupWork(query: PickupQuery): PickupWork {
       const marked = markedIssues(query);
       const { host } = query;
@@ -480,7 +504,13 @@ export function pickupReadOperations(read: Queries, now: () => number) {
               sql`SELECT item FROM (${marked}) ORDER BY item`,
             )
             .map(({ item }) => issueOf(query, storedIdentifier(item), nowMs))
-            .filter(({ workId }) => !coveredByTakeover(read, workId)),
+            .filter(
+              ({ workId, dispatched, item }) =>
+                (dispatched ||
+                  (query.label !== undefined &&
+                    item.labels.includes(query.label))) &&
+                !coveredByTakeover(read, workId),
+            ),
         };
       });
     },

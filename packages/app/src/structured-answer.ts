@@ -179,8 +179,14 @@ function choice(decision: ViewerDecision, optionId: string) {
   } as const;
 }
 
-/** Names a retired `hold` option still answers to on some readers. */
-const HOLD_ALIASES = ["Leave it to me", "I'll handle it — hide this card"];
+/** The retired spelling a `hold` option still answers to, as the stations read
+ * it in `optionNameMatches` (plugin/shared/decisions/answer-normalize.ts): each
+ * retired name names only the other. */
+function retiredHoldNames(name: string): readonly string[] {
+  if (name === "Leave it to me") return ["I'll handle it — hide this card"];
+  if (name === "I'll handle it — hide this card") return ["Leave it to me"];
+  return [];
+}
 
 /** Whether stations would read `text` as `approve` or `choose <option>`. As
  * theirs, the named option is normalized once more after the form's. */
@@ -189,10 +195,13 @@ function readsAsChoice(decision: ViewerDecision, text: string): boolean {
   if (said === "approve") return true;
   if (!said.startsWith("choose ")) return false;
   const named = normalizeAnswer(said.slice("choose ".length));
-  return decision.framing.call.options.some(({ id, name }) =>
-    [name, ...(id === "hold" ? HOLD_ALIASES : [])].some(
-      (spelling) => normalizeAnswer(spelling) === named,
-    ),
+  return decision.framing.call.options.some(
+    ({ id, name }) =>
+      normalizeAnswer(name) === named ||
+      (id === "hold" &&
+        retiredHoldNames(name).some(
+          (spelling) => normalizeAnswer(spelling) === named,
+        )),
   );
 }
 

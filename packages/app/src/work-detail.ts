@@ -24,7 +24,12 @@ import {
   mergeStatus,
   unansweredMerge,
 } from "./merge-evidence.ts";
-import { mergeIdentity, mergeImpact, mergeProof } from "./merge-detail.ts";
+import {
+  mergeIdentity,
+  mergeImpact,
+  mergeProof,
+  mergeStanding,
+} from "./merge-detail.ts";
 import { othersReady } from "./merge-order.ts";
 import { prose, revealProse } from "./prose.ts";
 import { PublicationReview } from "./publication-review.ts";
@@ -143,6 +148,23 @@ function elsewhere(
   return links;
 }
 
+/** What a follow-up wrote to the tracker, also when it then failed. */
+const trackerWrites = (
+  writes: NonNullable<ViewerRowUpdate["followupWrites"]>,
+) =>
+  h(
+    "div",
+    "followup-writes",
+    h("p", "muted reason", "The follow-up wrote to the tracker:"),
+    h(
+      "ul",
+      "",
+      ...writes.map(({ what, url }) =>
+        h("li", "", `${revealProse(what)} `, sourceLink(url, url)),
+      ),
+    ),
+  );
+
 function recordIntroduction(
   row: ViewerRowUpdate,
   route: Route,
@@ -174,6 +196,7 @@ function recordIntroduction(
     row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
+    row.followupWrites && trackerWrites(row.followupWrites),
     h(
       "p",
       "muted",
@@ -298,14 +321,12 @@ function feedMove(
   id: string,
   before: CommittedView | undefined,
   feed: CommittedView,
-  show: Detail | undefined,
 ) {
   const row = feed.rows.get(id);
   const previous = before?.rows.get(id);
   const change = rowChangesSince(before, feed);
   const withdrew = change?.removed.has(id) === true || (!!previous && !row);
-  const unexplained =
-    !change && !row && show?.readPosition?.serial !== feed.readPosition?.serial;
+  const unexplained = !change && !row;
   const reread = withdrew || previous !== row || unexplained;
   return { row, previous, withdrew, reread };
 }
@@ -439,12 +460,7 @@ export class WorkDetail {
       !feedAfter(this.#show?.readPosition, feed)
     )
       return false;
-    const { row, previous, withdrew, reread } = feedMove(
-      id,
-      before,
-      feed,
-      this.#show,
-    );
+    const { row, previous, withdrew, reread } = feedMove(id, before, feed);
     this.#withdrawn = withdrew || (this.#withdrawn && !row);
     // A finished item leaves the active roster and can still be read.
     this.#leftFeed = this.#withdrawn && !follow && !feed.activeWork;
@@ -715,6 +731,7 @@ export class WorkDetail {
         ),
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
+        mergeStanding(row, ready, state.now),
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,

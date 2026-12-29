@@ -1,10 +1,20 @@
 import { expect, test } from "bun:test";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Runner } from "../../packages/dispatcher/src/host/config.ts";
+import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
+import { openRunners } from "../../packages/dispatcher/src/host/runners.ts";
 import { accountHealth } from "../../packages/hub/src/adapters/viewer/account-budgets.ts";
+import {
+  makeLoopConfig,
+  writeLimitsHarness,
+} from "./dispatcher-loop-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
   openHub,
   signedBy,
+  type TestHub,
 } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
 import { ISSUE, openWork, storeWork } from "./hub-work-fixture.ts";
@@ -546,4 +556,188 @@ test("the Hub keeps a host's report whose account windows name a fractional perc
       },
     },
   });
+});
+
+test("two Hubs each show one shared account with no private identity from another host or Hub", async () => {
+  using scratch = enrollmentScratch();
+  await using one = await openHub(scratch, "one");
+  await using two = await openHub(scratch, "two");
+  const nowMs = scratch.clock.now();
+  const resetsAtMs = nowMs + 7 * 86_400_000;
+  const identities = {
+    oneA: {
+      email: "one-a@example.invalid",
+      organizationId: "org_one_a_secret",
+      profile: "secret-one-a-profile",
+      credential: "sk-ant-one-a-secret",
+    },
+    oneB: {
+      email: "one-b@example.invalid",
+      organizationId: "org_one_b_secret",
+      profile: "secret-one-b-profile",
+      credential: "sk-ant-one-b-secret",
+    },
+    twoA: {
+      email: "two-a@example.invalid",
+      organizationId: "org_two_a_secret",
+      profile: "secret-two-a-profile",
+      credential: "sk-ant-two-a-secret",
+    },
+    twoB: {
+      email: "two-b@example.invalid",
+      organizationId: "org_two_b_secret",
+      profile: "secret-two-b-profile",
+      credential: "sk-ant-two-b-secret",
+    },
+  };
+  const localPaths: string[] = [];
+  const reportShared = async (
+    hub: TestHub,
+    label: string,
+    identity: (typeof identities)[keyof typeof identities],
+  ) => {
+    const dir = join(scratch.directory, `${label}-config`);
+    const quotaSource = join(dir, identity.profile);
+    localPaths.push(quotaSource);
+    mkdirSync(quotaSource, { recursive: true, mode: 0o700 });
+    writeFileSync(
+      join(quotaSource, ".credentials.json"),
+      JSON.stringify({
+        claudeAiOauth: {
+          accessToken: identity.credential,
+          email: identity.email,
+          organizationId: identity.organizationId,
+        },
+      }),
+      { mode: 0o600 },
+    );
+    const harness = writeLimitsHarness(
+      dir,
+      "limits",
+      `printf '{"schema":"jig-runner-limits/v1","state":"ok","resetsAtMs":null,"reason":"ok","windows":[{"name":"weekly","usedPercent":44,"resetsAtMs":%s}]}\\n' '${resetsAtMs}'`,
+    );
+    const runner: Runner = {
+      name: `claude-${label}`,
+      kind: "claude",
+      model: "claude-sonnet-4-5",
+      procedure: "pickup",
+      minutes: 30,
+      slots: 1,
+      quotaSource,
+      reserve: { weekly: 20 },
+      account: { name: "Team Claude", provider: "anthropic", shared: true },
+    };
+    const runners = openRunners({
+      config: makeLoopConfig(dir, label, harness, [runner]),
+      unitSignIn: {},
+      clock: scratch.clock,
+      elapsed: () => scratch.clock.now(),
+      log: () => undefined,
+      changed: () => undefined,
+    });
+    expect(await runners.refreshBudgets(new AbortController().signal)).toBe(
+      true,
+    );
+    const host = openHost(scratch, hub, `${label}-host`);
+    const enrollment = await host.join();
+    // A Hub that refuses the budget-bearing forms still answers the legacy
+    // form, which drops `accountBudgets`; this host's budget must be accepted.
+    let legacy = false;
+    await hostHub(host.state, scratch.clock).status(
+      {
+        hostSampleSeq: 1,
+        sampledAtMs: nowMs,
+        totalSlots: 1,
+        availableSlots: 1,
+        activeAttempts: 0,
+        degraded: false,
+        accountBudgets: runners.accountBudgets(),
+      },
+      () => {
+        legacy = true;
+      },
+    );
+    expect({ label, legacy }).toEqual({ label, legacy: false });
+    return enrollment;
+  };
+  const first = await reportShared(one, "one-a", identities.oneA);
+  await reportShared(one, "one-b", identities.oneB);
+  const second = await reportShared(two, "two-a", identities.twoA);
+  await reportShared(two, "two-b", identities.twoB);
+
+  const expected = {
+    name: "Team Claude",
+    provider: "anthropic",
+    shared: true,
+    readAtMs: nowMs,
+    limitUntilMs: null,
+    windows: [
+      {
+        name: "weekly",
+        usedPercent: 44,
+        resetsAtMs,
+        reservePercent: 20,
+      },
+    ],
+  };
+  const secretValues = [
+    ...Object.values(identities).flatMap((identity) => [
+      identity.email,
+      identity.organizationId,
+      identity.profile,
+      identity.credential,
+    ]),
+    ...localPaths,
+  ];
+  // Neither Hub accepts an account report carrying private identity fields.
+  for (const [hub, enrollment, identity] of [
+    [one, first, identities.oneA],
+    [two, second, identities.twoA],
+  ] as const) {
+    for (const [field, value] of [
+      ["email", identity.email],
+      ["organizationId", identity.organizationId],
+      ["localPath", identity.profile],
+      ["credential", identity.credential],
+    ] as const) {
+      const answer = await signedBy(
+        enrollment,
+        hub.pin,
+        scratch.clock,
+        "/v1/status",
+        frame("host.status", {
+          hostSampleSeq: 2,
+          sampledAtMs: nowMs,
+          totalSlots: 1,
+          availableSlots: 1,
+          activeAttempts: 0,
+          degraded: false,
+          accountBudgets: [{ ...expected, [field]: value }],
+        }),
+      )();
+      expect(answer).toMatchObject({ status: 400 });
+      expect(JSON.stringify(answer)).not.toContain(value);
+    }
+  }
+  for (const hub of [one, two]) {
+    await hub.admin.allowViewer({
+      ...terms,
+      capabilities: ["work.read", "health.read"],
+      fleetScope: "all",
+    });
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    const payload = reply.payload as unknown as {
+      health?: { accounts?: unknown };
+    };
+    expect(payload.health?.accounts).toEqual([expected]);
+    const shown = JSON.stringify(payload);
+    for (const secret of secretValues) expect(shown).not.toContain(secret);
+  }
 });

@@ -922,7 +922,7 @@ async function main(
           exit: code,
           pr: Number.parseInt(pr, 10),
           reason: report.reason,
-          ...optionalVerdictFields(report, rateLimit, ciHoldKept),
+          ...(await optionalVerdictFields(pr, report, rateLimit, ciHoldKept)),
           reflectDue: advisory.reflectionDue,
           structuralEscalationDue: advisory.escalationDue,
           // The claim the last acknowledgment recorded via

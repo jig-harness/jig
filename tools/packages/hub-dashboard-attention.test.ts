@@ -17,6 +17,7 @@ import {
   openWork,
   PULL,
   storeWork,
+  WIDGETS,
 } from "./hub-work-fixture.ts";
 
 const compact = {
@@ -292,6 +293,36 @@ test("an outside decision still has a row beyond the Inbox card limit", async ()
     );
     const last = answer.payload as unknown as ViewerSnapshotReply["payload"];
     expect(last.rows.map(({ workId }) => workId)).toContain(ISSUE);
+  }
+});
+
+test("a hold label in another case keeps its issue and pull outside Mine", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  await grantMine(hub);
+  // Beyond ASCII too, where SQLite's lower() would not fold.
+  await hub.hub.recordRepoHoldLabels(
+    WIDGETS.repositoryId,
+    ["jig:hold", "ops:h\u00f6ld"],
+    scratch.clock.now(),
+  );
+  const shown = async () =>
+    (await snapshot(hub)).rows.map(({ workId }) => workId);
+  for (const [issueLabel, pullLabel, held] of [
+    ["JIG:Hold", "Ops:H\u00d6LD", true],
+    ["Ops:H\u00d6LD", "JIG:Hold", true],
+    ["jig:holder", "hold", false],
+  ] as const) {
+    scratch.advance(1);
+    await keepIssue(hub, ISSUE, scratch.clock.now(), {
+      ...outside,
+      issueLabels: ["bug", issueLabel],
+    });
+    await keepPull(hub, scratch.clock.now(), undefined, {
+      facts: { mergeableState: "dirty", pullLabels: ["bug", pullLabel] },
+    });
+    const rows = await shown();
+    expect([rows.includes(ISSUE), rows.includes(PULL)]).toEqual([held, held]);
   }
 });
 

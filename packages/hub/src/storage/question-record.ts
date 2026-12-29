@@ -7,6 +7,9 @@ import type { ParkedDecision } from "@jig/protocol/contract";
 import { questionProblems } from "../../../../plugin/shared/decisions/question.ts";
 import { canonicalJson } from "./records.ts";
 
+/** How an attempt ended that asked a person. It cost no try. */
+export const ASKED = "asked";
+
 export const questionFits = (question: ParkedDecision): boolean =>
   questionProblems(question).length === 0;
 

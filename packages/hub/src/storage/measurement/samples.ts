@@ -6,7 +6,12 @@ import { first, type Queries, storedInteger } from "../connection.ts";
 import { agentRunOf, allOpenedPulls } from "../publication.ts";
 import { canonicalJson } from "../records.ts";
 import { workIdOf } from "../work-id.ts";
-import { type Boundary, union, workBoundary } from "./boundary.ts";
+import {
+  type Boundary,
+  ofRepository,
+  union,
+  workBoundaries,
+} from "./boundary.ts";
 import type { StoredCharge } from "./charge-row.ts";
 import {
   contentDigest,
@@ -15,8 +20,11 @@ import {
   fields,
   type Measure,
   newestSql,
+  nonNegative,
   readEvidence,
+  whole,
 } from "./model.ts";
+import { type Other, otherOf, statesTokens } from "./other-report.ts";
 import { appliedBundles, learningSignals, tokenLines } from "./run-parts.ts";
 
 type Dimensions = Readonly<Record<string, string>>;
@@ -39,14 +47,6 @@ const sample = (
   dimensions: Dimensions = {},
 ): Sample => ({ measure, dimensions, value });
 
-const whole = (value: unknown) =>
-  typeof value === "number" && Number.isSafeInteger(value) ? value : null;
-
-const nonNeg = (value: unknown) => {
-  const n = whole(value);
-  return n !== null && n >= 0 ? n : null;
-};
-
 const text = (value: unknown) =>
   typeof value === "string" ? value : "unknown";
 
@@ -58,12 +58,120 @@ const counted = (row: Evidence, measure: Measure, dimensions?: Dimensions) =>
   sample(measure, isDisputed(row) ? null : 1, dimensions);
 
 const RESULTS = sql.raw(`substr(o.event_id,1,10)='["result",'`);
+const CHARGES = sql.raw(`substr(o.event_id,1,10)='["charge",'`);
 
 export const reportsOf = (tx: Queries, runId: string) =>
   readEvidence(
     tx,
     sql`o.p='work' AND o.run_id=${runId} AND ${RESULTS} AND ${newestSql}`,
   );
+
+/** What the facts of one count ask about the runs above them and about the
+ * other claims of their charges. */
+export interface Relatives {
+  readonly claimsOf: (charge: Fields) => readonly Evidence[];
+  readonly reportsOf: (runId: string) => readonly Evidence[];
+  /** Whether a run names a charge of its own. */
+  readonly isClaimant: (run: Evidence) => boolean;
+  /** Read what these claims will ask for in a few statements, however many they
+   * are. What is not read ahead is read when it is asked for. */
+  readonly readAhead: (claims: readonly Evidence[]) => void;
+}
+
+const chargeKey = ({ provider, accountId, chargeId }: Fields) =>
+  canonicalJson([provider, accountId, chargeId]);
+
+const listed = (values: Iterable<unknown>) =>
+  sql`(SELECT value FROM json_each(${canonicalJson([...values])}))`;
+
+/** The claims of all these charges, those of one in the order of `claimsOf`. */
+function claimsOfAll(tx: Queries, charges: readonly Fields[]): Evidence[] {
+  const stems = charges.map((charge) => {
+    const { from, to } = claimEvents(charge);
+    return [from, to];
+  });
+  return readEvidence(
+    tx,
+    sql`o.p='work' AND ${newestSql} ORDER BY o.revision DESC,o.source,o.event_id`,
+    sql`json_each(${canonicalJson(stems)}) AS k CROSS JOIN observation AS o
+      ON o.event_id>=CAST(json_extract(k.value,'$[0]') AS TEXT)
+      AND o.event_id<CAST(json_extract(k.value,'$[1]') AS TEXT)`,
+  );
+}
+
+/** Many facts have the same relatives, on one day and on several, so each is
+ * read once. It must not outlive a write of evidence. */
+export function relativesOf(tx: Queries): Relatives {
+  const reports = new Map<string, readonly Evidence[]>();
+  const claimants = new Map<string | null, boolean>();
+  const claims = new Map<string, readonly Evidence[]>();
+  return {
+    claimsOf(charge) {
+      const key = chargeKey(charge);
+      const held = claims.get(key) ?? claimsOf(tx, charge);
+      claims.set(key, held);
+      return held;
+    },
+    reportsOf(runId) {
+      const held = reports.get(runId) ?? reportsOf(tx, runId);
+      reports.set(runId, held);
+      return held;
+    },
+    isClaimant({ runId }) {
+      const held =
+        claimants.get(runId) ??
+        readEvidence(
+          tx,
+          sql`o.p='work' AND o.run_id=${runId} AND ${CHARGES} LIMIT 1`,
+        ).length > 0;
+      claimants.set(runId, held);
+      return held;
+    },
+    readAhead(rows) {
+      const charges = new Map(
+        rows.map(({ details }) => {
+          const charge = fields(details.charge) ?? {};
+          return [chargeKey(charge), charge] as const;
+        }),
+      );
+      for (const key of claims.keys()) charges.delete(key);
+      const found = claimsOfAll(tx, [...charges.values()]);
+      const byCharge = Map.groupBy(found, ({ details }) =>
+        chargeKey(fields(details.charge) ?? {}),
+      );
+      for (const key of charges.keys())
+        claims.set(key, byCharge.get(key) ?? []);
+      // One turn for each generation, as far up as anything is stored.
+      for (let below = [...rows, ...found]; ; ) {
+        const runs = new Set(
+          below.flatMap(({ parentRunId }) =>
+            parentRunId === null || reports.has(parentRunId)
+              ? []
+              : [parentRunId],
+          ),
+        );
+        if (runs.size === 0) return;
+        below = readEvidence(
+          tx,
+          sql`o.p='work' AND o.run_id IN ${listed(runs)} AND ${RESULTS} AND ${newestSql}`,
+        );
+        const byRun = Map.groupBy(below, ({ runId }) => runId);
+        const claiming = new Set(
+          tx
+            .all<{ run: string }>(
+              sql`SELECT DISTINCT o.run_id AS run FROM observation AS o
+                WHERE o.p='work' AND o.run_id IN ${listed(runs)} AND ${CHARGES}`,
+            )
+            .map(({ run }) => run),
+        );
+        for (const run of runs) {
+          reports.set(run, byRun.get(run) ?? []);
+          claimants.set(run, claiming.has(run));
+        }
+      }
+    },
+  };
+}
 
 /** The run above one whose reports were all trimmed, from what is left of them. */
 const trimmedParentOf = (tx: Queries, runId: string) =>
@@ -79,13 +187,14 @@ const trimmedParentOf = (tx: Queries, runId: string) =>
  * The search goes on past a run whose reports were trimmed. */
 function inParent(
   tx: Queries,
+  relatives: Relatives,
   row: Evidence,
   states: (parent: Evidence) => boolean,
 ): Evidence | undefined {
   const seen = new Set([row.runId]);
   for (let above = row.parentRunId; above !== null && !seen.has(above); ) {
     seen.add(above);
-    const parents = reportsOf(tx, above);
+    const parents = relatives.reportsOf(above);
     const holds = parents.find(
       (parent) =>
         fields(parent.details.run)?.includesChildren === true && states(parent),
@@ -104,45 +213,15 @@ const TOKENS = [
   ["reasoning-tokens", "reasoningTokens"],
 ] as const;
 
-/** The event of the other report on the same attempt. A worker's proposal and
- * its terminal report can both say what one run used. */
-export const otherReport = (
-  workId: unknown,
-  attempt: unknown,
-  resultKind: unknown,
-) =>
-  canonicalJson([
-    "result",
-    workId,
-    attempt,
-    resultKind === "terminal" ? "proposal" : "terminal",
-  ]);
-
-/** The other report of this run, if that is the one that counts a part of it:
- * the terminal report, unless only the proposal states the part. */
-function inOtherReport(
-  tx: Queries,
-  row: Evidence,
-  states: (report: Evidence) => boolean,
-): Evidence | undefined {
-  const { resultKind } = row.details;
-  const eventId = otherReport(row.workId, row.attempt, resultKind);
-  const [other] = readEvidence(
-    tx,
-    sql`o.p='work' AND o.source=${row.source} AND o.run_id IS ${row.runId} AND o.event_id=${eventId}
-      AND ${newestSql}`,
-  );
-  if (!other) return undefined;
-  const stated = states(other);
-  const counts = stated === states(row) ? resultKind === "proposal" : stated;
-  return counts ? other : undefined;
-}
-
 const elsewhere = (samples: readonly Sample[], countedIn?: Evidence) =>
   countedIn ? samples.map((each) => ({ ...each, countedIn })) : samples;
 
-function tokenSamples(tx: Queries, row: Evidence): readonly Sample[] {
-  const states = (report: Evidence) => tokenLines(tx, report).length > 0;
+function tokenSamples(
+  tx: Queries,
+  row: Evidence,
+  relatives: Relatives,
+  other: Other,
+): readonly Sample[] {
   const lines = isDisputed(row) ? [] : tokenLines(tx, row);
   const samples =
     lines.length === 0
@@ -159,38 +238,33 @@ function tokenSamples(tx: Queries, row: Evidence): readonly Sample[] {
         );
   return elsewhere(
     samples,
-    inOtherReport(tx, row, states) ?? inParent(tx, row, states),
+    other.counts("tokens") ??
+      inParent(tx, relatives, row, (parent) => statesTokens(tx, parent)),
   );
 }
 
-function bundleSamples(tx: Queries, row: Evidence): readonly Sample[] {
+function bundleSamples(
+  tx: Queries,
+  row: Evidence,
+  other: Other,
+): readonly Sample[] {
   return elsewhere(
     [sample("applied-bundles", appliedBundles(tx, row)?.length ?? null)],
-    inOtherReport(tx, row, ({ details }) => details.bundles === true),
+    other.counts("bundles"),
   );
 }
 
-function signalSamples(tx: Queries, row: Evidence): readonly Sample[] {
+function signalSamples(
+  tx: Queries,
+  row: Evidence,
+  other: Other,
+): readonly Sample[] {
   return elsewhere(
     learningSignals(tx, row).map(({ category }) =>
       counted(row, "learning-signals", { category }),
     ),
-    inOtherReport(tx, row, (report) => learningSignals(tx, report).length > 0),
+    other.counts("signals"),
   );
-}
-
-function proposalDurationMs(tx: Queries, row: Evidence): number | null {
-  if (row.workId === null || row.attempt === null) return null;
-  const eventId = otherReport(row.workId, row.attempt, "terminal");
-  const proposals = readEvidence(
-    tx,
-    sql`o.p='work' AND o.source=${row.source} AND o.event_id=${eventId} AND ${newestSql}`,
-  );
-  const proposal =
-    proposals.find((each) => each.runId === row.runId) ??
-    (proposals.length === 1 ? proposals[0] : undefined);
-  if (!proposal || isDisputed(proposal)) return null;
-  return nonNeg(fields(proposal.details.execution)?.durationMs);
 }
 
 function launchDurationMs(tx: Queries, row: Evidence): number | null {
@@ -201,39 +275,62 @@ function launchDurationMs(tx: Queries, row: Evidence): number | null {
   return run.endedAtMs - run.startedAtMs;
 }
 
-function durationMsOf(tx: Queries, row: Evidence): number | null {
+function durationMsOf(tx: Queries, row: Evidence, other?: Other) {
   if (isDisputed(row)) return null;
   return (
-    nonNeg(fields(row.details.execution)?.durationMs) ??
-    proposalDurationMs(tx, row) ??
+    nonNegative(fields(row.details.execution)?.durationMs) ??
+    (other ?? otherOf(tx, row)).durationMs ??
     launchDurationMs(tx, row)
   );
 }
 
-function firstLaunch(
-  tx: Queries,
-  workIds: readonly string[],
-): { readonly startedAtMs: number; readonly extraBoundary: Boundary } | null {
-  let earliest: number | null = null;
-  const boundaries: Boundary[] = [];
-  for (const workId of workIds) {
-    const found = first<{ started: bigint | null }>(
-      tx,
-      sql`SELECT min(json_extract(evidence,'$.startedAtMs')) AS started
-        FROM effect
-        WHERE p='work' AND work_id=${workId} AND effect_kind='launch'
+export type LaunchMap = ReadonlyMap<
+  string,
+  { readonly startedAtMs: number; readonly boundary: Boundary }
+>;
+
+function firstLaunches(tx: Queries, workIds: Iterable<string>): LaunchMap {
+  const unique = [...new Set(workIds)];
+  if (!unique.length) return new Map();
+  const rows = tx
+    .all<{ work_id: string; started: bigint | null }>(
+      sql`SELECT work_id,min(CAST(json_extract(evidence,'$.startedAtMs') AS INTEGER)) AS started
+        FROM effect WHERE p='work' AND work_id IN ${listed(unique)} AND effect_kind='launch'
           AND json_extract(evidence,'$.startedAtMs') IS NOT NULL
-          AND json_extract(target_body,'$.workflow') IN ('pickup','conflict.resolve','review.respond','ci.repair')`,
+          AND json_extract(target_body,'$.workflow') IN ('pickup','conflict.resolve','review.respond','ci.repair')
+        GROUP BY work_id`,
+    )
+    .flatMap(({ work_id, started }) =>
+      started == null
+        ? []
+        : [[work_id, storedInteger(started, "launch start")] as const],
     );
-    if (found?.started == null) continue;
-    const ms = storedInteger(found.started, "launch start");
-    earliest = earliest === null ? ms : Math.min(earliest, ms);
-    boundaries.push(workBoundary(tx, workId));
-  }
-  return earliest === null
-    ? null
-    : { startedAtMs: earliest, extraBoundary: union(boundaries) };
+  const bounds = workBoundaries(
+    tx,
+    rows.map(([id]) => id),
+    ofRepository,
+  );
+  return new Map(
+    rows.map(([id, startedAtMs]) => [
+      id,
+      { startedAtMs, boundary: bounds.get(id) ?? [] },
+    ]),
+  );
 }
+
+export const launchesFor = (
+  tx: Queries,
+  merges: readonly Evidence[],
+  openings: Openings,
+): LaunchMap =>
+  firstLaunches(
+    tx,
+    merges.flatMap((r) => {
+      if (isDisputed(r) || r.occurredAtMs === null) return [];
+      const id = workIdOf({ partition: r.partition, item: r.binding });
+      return id ? [id, ...openings(id)] : [];
+    }),
+  );
 
 /** The work that opened a pull, by the pull's own work ID. */
 export type Openings = (pullId: string) => readonly string[];
@@ -252,62 +349,74 @@ function cycleTimeSample(
   tx: Queries,
   row: Evidence,
   openings: Openings,
+  launches?: LaunchMap,
 ): Sample {
   if (isDisputed(row) || row.occurredAtMs === null)
     return sample("cycle-time-ms", null);
   const pullId = workIdOf({ partition: row.partition, item: row.binding });
   if (!pullId) return sample("cycle-time-ms", null);
-  const launch = firstLaunch(tx, [...new Set([pullId, ...openings(pullId)])]);
-  if (launch === null) return sample("cycle-time-ms", null);
+  const ids = [...new Set([pullId, ...openings(pullId)])];
+  const map = launches ?? firstLaunches(tx, ids);
+  const found = ids.flatMap((id) => {
+    const f = map.get(id);
+    return f ? [f] : [];
+  });
+  if (!found.length) return sample("cycle-time-ms", null);
+  const startedAtMs = Math.min(...found.map((f) => f.startedAtMs));
   const value =
-    row.occurredAtMs < launch.startedAtMs
-      ? null
-      : row.occurredAtMs - launch.startedAtMs;
+    row.occurredAtMs < startedAtMs ? null : row.occurredAtMs - startedAtMs;
   return {
     ...sample("cycle-time-ms", value),
-    extraBoundary: launch.extraBoundary,
+    extraBoundary: union(found.map((f) => f.boundary)),
   };
 }
 
-function runSamples(tx: Queries, row: Evidence): Sample[] {
+function runSamples(
+  tx: Queries,
+  row: Evidence,
+  relatives: Relatives,
+): Sample[] {
   const { outcome, resultKind } = row.details;
+  const other = otherOf(tx, row);
   return [
     counted(row, "reports", { outcome: text(outcome) }),
     ...(resultKind === "terminal"
-      ? [sample("attempt-duration-ms", durationMsOf(tx, row))]
+      ? [sample("attempt-duration-ms", durationMsOf(tx, row, other))]
       : []),
-    ...tokenSamples(tx, row),
-    ...bundleSamples(tx, row),
-    ...signalSamples(tx, row),
+    ...tokenSamples(tx, row, relatives, other),
+    ...bundleSamples(tx, row, other),
+    ...signalSamples(tx, row, other),
   ];
+}
+
+/** The bounds of the events that claim one charge. */
+function claimEvents({ provider, accountId, chargeId }: Fields) {
+  const key = canonicalJson(["charge", provider, accountId, chargeId]);
+  const stem = key.slice(0, -1);
+  return { from: `${stem},`, to: `${stem}-` };
 }
 
 /** Every claim of one charge, whoever reported it. */
 export function claimsOf(tx: Queries, charge: Fields): Evidence[] {
-  const { provider, accountId, chargeId } = charge;
-  const key = canonicalJson(["charge", provider, accountId, chargeId]);
-  const stem = key.slice(0, -1);
+  const { from, to } = claimEvents(charge);
   return readEvidence(
     tx,
-    sql`o.p='work' AND o.event_id>=${`${stem},`} AND o.event_id<${`${stem}-`} AND ${newestSql}
+    sql`o.p='work' AND o.event_id>=${from} AND o.event_id<${to} AND ${newestSql}
       ORDER BY o.revision DESC,o.source,o.event_id`,
   );
 }
 
-/** Whether a run names a charge of its own. */
-const claimedBy = (tx: Queries) => (run: Evidence) =>
-  readEvidence(
-    tx,
-    sql`o.p='work' AND o.run_id=${run.runId} AND substr(o.event_id,1,10)='["charge",' LIMIT 1`,
-  ).length > 0;
-
 /** The one claim that stands for its charge. Reports of one charge may repeat
  * it, and reports that disagree leave its amount unknown. */
-function claimSamples(tx: Queries, row: Evidence): readonly Sample[] {
+function claimSamples(
+  tx: Queries,
+  row: Evidence,
+  relatives: Relatives,
+): readonly Sample[] {
+  const holderOf = (claim: Evidence) =>
+    inParent(tx, relatives, claim, relatives.isClaimant);
   const charge = fields(row.details.charge) ?? {};
-  const claims = claimsOf(tx, charge).filter(
-    (claim) => !inParent(tx, claim, claimedBy(tx)),
-  );
+  const claims = relatives.claimsOf(charge).filter((claim) => !holderOf(claim));
   const [stands] = claims;
   const said = new Set(
     claims
@@ -324,7 +433,7 @@ function claimSamples(tx: Queries, row: Evidence): readonly Sample[] {
         { currency: text(charge.currency), stage: text(row.details.stage) },
       ),
     ],
-    isStanding ? undefined : (inParent(tx, row, claimedBy(tx)) ?? stands),
+    isStanding ? undefined : (holderOf(row) ?? stands),
   );
 }
 
@@ -352,12 +461,19 @@ export function samplesOf(
   tx: Queries,
   row: Evidence,
   openings: Openings,
+  relatives: Relatives,
+  measure?: Measure,
+  launches?: LaunchMap,
 ): readonly Sample[] {
   switch (row.kind) {
     case "run":
-      return runSamples(tx, row);
+      return measure === "attempt-duration-ms"
+        ? row.details.resultKind === "terminal"
+          ? [sample("attempt-duration-ms", durationMsOf(tx, row))]
+          : []
+        : runSamples(tx, row, relatives);
     case "claim":
-      return claimSamples(tx, row);
+      return claimSamples(tx, row, relatives);
     case "receipt":
       return [
         counted(
@@ -378,7 +494,12 @@ export function samplesOf(
     case "review":
       return eventSamples(row);
     case "merge":
-      return [counted(row, "merges"), cycleTimeSample(tx, row, openings)];
+      return measure === "merges"
+        ? [counted(row, "merges")]
+        : [
+            counted(row, "merges"),
+            cycleTimeSample(tx, row, openings, launches),
+          ];
     case "check":
       return [
         counted(row, "check-runs", outcome(row, "observation", "status")),

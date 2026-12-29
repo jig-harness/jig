@@ -1,6 +1,7 @@
 // Scope: the open issues of one repository, listed in bounded, governed reads.
 // An issue that no delivery ever named becomes known this way, and so does a
 // change whose delivery was lost.
+import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
 import type {
   CapturedTarget,
   CoverageGapReason,
@@ -12,6 +13,7 @@ import { PULL_POLL_LIMIT } from "../storage/pull-readiness.ts";
 import { type OnDefect, reportReadFailure } from "./defect.ts";
 import type { ListedIssues } from "./github-reader.ts";
 import type { ReadHold, ReadOutcome } from "./read.ts";
+import { type ReadFirst, readAllFirst } from "./read-first.ts";
 import type { SourceRefresher } from "./refresh.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { PULL_BATCH_SIZE } from "./github-pull-batch.ts";
@@ -51,6 +53,8 @@ export interface ListingResult {
 
 export interface IssueLister {
   list(repositoryId: string, signal: AbortSignal): Promise<ListingResult>;
+  /** Whether a listing should begin now, before the wait for it is over. */
+  isDue?(): boolean;
 }
 
 /** Of 100 issues each, newest change first. */
@@ -65,7 +69,8 @@ export const ENDS_PASS: readonly CoverageGapReason[] = [
   "cancelled",
 ];
 
-const RETRY_PAGE: readonly CoverageGapReason[] = [
+/** After one of these, another read is likely to fail in the same way. */
+export const RETRY_PAGE: readonly CoverageGapReason[] = [
   ...ENDS_PASS,
   "unreachable",
   "server-fault",
@@ -81,26 +86,56 @@ export function createPullLister(options: {
     "refreshBatch" | "recordSkippedReadiness"
   >;
   readonly reader: Pick<GithubReader, "readPulls">;
+  readonly readFirst?: ReadFirst | undefined;
   readonly onDefect: OnDefect;
 }): IssueLister {
   const { reader, refresher } = options;
+
+  /** Let what waits for its first full read go first. Answers the pulls of
+   * `next` that are still to be read. */
+  async function unread(
+    next: readonly CapturedTarget[],
+    partition: string,
+    done: Set<string>,
+    signal: AbortSignal,
+  ) {
+    const firstRead = await readAllFirst(options.readFirst, partition, signal);
+    return measureLoopWork(() => {
+      for (const read of firstRead) done.add(read);
+      return next.filter(({ target }) => !done.has(target));
+    });
+  }
+
   return {
     async list(repositoryId, signal) {
-      const due = options.targets(repositoryId);
+      const due = observeLoopPass("source-pulls.targets", () =>
+        options.targets(repositoryId),
+      );
       const targets = due.slice(0, PULL_POLL_LIMIT);
       let read = 0;
+      const done = new Set<string>();
       for (
         let index = 0;
         index < targets.length && !signal.aborted;
         index += PULL_BATCH_SIZE
       ) {
-        const batch = targets.slice(index, index + PULL_BATCH_SIZE);
-        const first = batch[0];
+        const next = targets.slice(index, index + PULL_BATCH_SIZE);
+        const first = next[0];
         if (!first) break;
-        const results = await refresher.refreshBatch(
-          batch,
-          (idle) => reader.readPulls(repositoryId, idle, signal),
-          signal,
+        const batch = await observeLoopPass("source-pulls.first-reads", () =>
+          unread(next, first.partition, done, signal),
+        );
+        read += next.length - batch.length;
+        const results = await observeLoopPass("source-pulls.refresh", () =>
+          refresher.refreshBatch(
+            batch,
+            (idle) =>
+              observeLoopPass("source-pulls.read", () =>
+                reader.readPulls(repositoryId, idle, signal),
+              ),
+            signal,
+            "source-pulls.read",
+          ),
         );
         for (const result of results) {
           if (result.kind === "refused")
@@ -110,9 +145,14 @@ export function createPullLister(options: {
               cause: result.code,
             });
           if (result.kind === "unread" && ENDS_PASS.includes(result.reason)) {
-            await refresher.recordSkippedReadiness(
-              due.slice(index + batch.length),
-              result.reason,
+            await observeLoopPass("source-pulls.skipped-readiness", () =>
+              refresher.recordSkippedReadiness(
+                due
+                  .slice(index + next.length)
+                  .filter(({ target }) => !done.has(target)),
+                result.reason,
+                result.holdUntilAtMs,
+              ),
             );
             return { read, holdUntilAtMs: result.holdUntilAtMs, short: true };
           }

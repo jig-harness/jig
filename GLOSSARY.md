@@ -723,12 +723,25 @@ make, use the entry's term instead.
   build and test tasks by their dependencies and reuses matching
   results. The [hub proposal](design/hub-verification.md#how-to-build-and-release)
   uses it across packages managed together by Bun.
-- <a id="proof-obligation"></a>**Proof obligation** — a requirement that a
-  handler keeps a proof: an entry in the *boundary map* naming the handler's
-  path, the package that owns it and the task whose evidence proves it.
-  Moving or deleting the handler fails the package check unless the entry
-  follows it, names a replacement that takes it over, or is retired with a
-  reason ([packages](packages/README.md#the-boundary-map)).
+- <a id="proof-obligation"></a>**Proof obligation** — a requirement that
+  something keeps a proof. It takes two forms. A handler's obligation is an
+  entry in the *boundary map* naming the handler's path, the package that
+  owns it and the task whose evidence proves it; moving or deleting the
+  handler fails the package check unless the entry follows it, names a
+  replacement that takes it over, or is retired with a reason
+  ([packages](packages/README.md#the-boundary-map)). A theorem's obligation
+  is an entry in the *obligation register* naming the theorem, its expected
+  statement, the axioms and constants it may use, and the *retirement
+  records* of the tests it replaces; the compiled check fails when the
+  theorem is missing or differs
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
+- <a id="obligation-register"></a>**Obligation register** — the Lean file
+  `formal/JigFormal/Obligations.lean` that lists every theorem obligation.
+  The compiled check builds it and fails when the register is empty, a
+  listed theorem is missing or states something else, the project constants
+  its statement and proof use directly differ from the entry's list, or
+  anything it depends on rests on an axiom the entry does not allow
+  ([replacing a test with a proof](formal/README.md#replacing-a-test-with-a-proof)).
 - <a id="retirement-record"></a>**Retirement record** — the entry under a
   theorem that identifies one retired test assertion, its production replay,
   and the evidence that a deliberate defect caused a check to fail both
@@ -961,8 +974,9 @@ make, use the entry's term instead.
   choose), how branches are named, how titles and commit messages carry the
   issue key, whether they open as drafts and when they are marked Ready, how
   a pull request links its issue, and how large it may be.
-- **Merge class** — a repository rule that selects pull requests whose
-  exact reviewed head the dispatcher may merge. The default branch defines
+- **Merge class** — in release v0.442.6, a repository rule that selects pull
+  requests whose exact reviewed head the dispatcher may merge; nothing on the
+  hosted Hub reads one. The default branch defines
   the class, its checks and its exclusions. See [delegated merge](plugin/CONFIGURATION.md#delegated-merge).
 
 <a id="merge-wish"></a>
@@ -1312,9 +1326,14 @@ make, use the entry's term instead.
   reported on), not by how many children it has, and it closes on an
   *acceptance verdict*, never on a count of open children
   ([M9](modules/M9-tasks-memory/README.md#work-item-rules)).
-- **Acceptance verdict** — the recorded outcome of reviewing whether an
-  *epic*'s designed scope is delivered: accepting (with or without follow-ups)
-  or rejecting. An accepting verdict, or a *waiver*, is what lets an epic close
+- **Acceptance verdict** — the recorded outcome of reviewing an *epic*
+  against its designed scope: accepting (with or without follow-ups), or
+  rejecting because its *main promise* does not work. An accepting verdict, or a *waiver*, is what lets an epic close
+  ([M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)).
+- <a id="main-promise"></a>**Main promise** — the outcome an *epic*'s goal
+  states, in one sentence: what someone can do, or can rely on, once the epic
+  is delivered. An *acceptance verdict* rejects the epic only when this does
+  not work; every other gap is tracked outside the epic
   ([M9](modules/M9-tasks-memory/README.md#an-epic-closes-on-an-accepted-verdict)).
 - **Waiver** — a person's recorded decision, on the *epic* itself, to close it
   without an *acceptance verdict*. It stands in for a review nobody ran and
@@ -1818,6 +1837,12 @@ make, use the entry's term instead.
 - **Tiered review** — a review that runs cheap pattern checks first, contract
   checks second, and an expensive semantic review last; each tier can block
   or warn, and a change only pays for the tiers its file types need.
+- <a id="reserved-change"></a>**Reserved change** — in Jig's own repository, a
+  change that merges only after the maintainer's own approval: security,
+  sign-in or authorization, releases, workflows, the licence, governance or
+  the merge rules. A change that may be one is treated as one.
+  [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) says when an
+  agent may merge it after approval of the checked head.
 - **Red-team review** (adversarial review) — a review that reads a document
   on purpose against it, looking for what is wrong, missing or unclear
   rather than confirming what is there. The reviewer starts in **fresh
@@ -2442,11 +2467,41 @@ make, use the entry's term instead.
   the drive, whoever wrote it
   ([ADR-0027](docs/adr/ADR-0027-jig-ships-a-reference-reviewer.md),
   [drive-pr](plugin/skills/drive-pr/README.md)).
+- <a id="failure-title"></a>**Failure title** — a check-run title that says
+  the check run ended without its review: it contains one of the whole words
+  `did not complete`, `incomplete`, `fail`, `failed`, `failure` or `error`,
+  in any case, and nowhere has a phrase that names none, such as
+  `No error found` or `0 critical errors`. Such a phrase excludes the whole
+  title, so `Review failed without error details` is not a failure title.
+  The drive reads a reviewer check run's summary for gave-up words only under
+  a failure title, since a review's own summary may quote them
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
+- <a id="reviewer-gave-up-mark"></a>**Reviewer-gave-up mark** — the drive's
+  record that the reviewer's check run on the head has completed and says it
+  will not retry, in its title or in its summary under a *failure title*. A
+  run that has not completed never carries it. Its two fields are recorded
+  under different conditions. `reviewer.gaveUp` in the status JSON is `true`
+  for such a run whatever its conclusion. `reviewerGaveUp: true` on the stop
+  event, beside `reviewerHead`, is recorded only on a `REVIEWER_FAILED` (exit
+  `7`) stop whose status read reports a `neutral` conclusion and a full
+  40-character head commit: a neutral run that says it will not retry stops
+  the drive on its first read when the reviewer has no review of that head. A
+  stop on any other conclusion, such as `failure`, records no reviewer
+  evidence, even when `reviewer.gaveUp` is `true`. No code in this repository
+  reads the stop-event field; it stays in the drive's state and ledger as a
+  record
+  ([drive-pr](plugin/skills/drive-pr/README.md),
+  [round gate](plugin/skills/drive-pr/references/round-gate.md)).
 - <a id="managed-review"></a>**Managed review** — a proposed mode in which
   the hosted hub schedules a review and reserves its budget. A separate
   reviewer analyzes the change. The *drive* handles the findings alongside
   feedback from other reviewers.
   See [managed review](design/hub-managed-review.md).
+- <a id="sarif"></a>**SARIF (Static Analysis Results Interchange
+  Format)** — a published JSON format in which analysis tools report what
+  they found and where.
+  See [managed review](design/hub-managed-review.md#what-a-reviewer-hands-over).
 - **Reference reviewer** — the reviewer Jig plans to ship to implement the
   *reviewer-evidence contract*, so a team with no AI reviewer of its own has
   one to drive against. It is ai-review, planned as `jig-harness/ai-review`
@@ -3799,7 +3854,7 @@ make, use the entry's term instead.
   encrypted. A phone reads
   the *dispatch dashboard* through its encrypted private-network front for this reason. See
   [MDN's secure-context definition](https://developer.mozilla.org/en-US/docs/Web/Security/Defenses/Secure_Contexts).
-- **Private-network front** — a layer that publishes a
+- <a id="private-network-front"></a>**Private-network front** — a layer that publishes a
   machine's *dispatch dashboard* from its loopback address to a private network, with a
   certificate, so a phone can open the page; called a front for short.
   Tailscale Serve is its first implementation: it can name the viewer in a
@@ -3894,9 +3949,16 @@ make, use the entry's term instead.
   optional. See [tighten security later](packages/hub/README.md#tighten-security-later).
 - <a id="service-account"></a>**Service account** — an account in a
   tracker's or forge's organization that belongs to no person, so it keeps
-  working when people leave. On Jira Cloud the hub reads a served site with
-  one service account's read credential, and only the dispatcher holds its
-  read-and-write credential. See [Jira as a source](design/hub-jira.md).
+  working when people leave. On Jira Cloud it is the second way to sign the
+  hub in, beside a [3LO app](#3lo-app): the hub holds its read credential,
+  and only the dispatcher holds its read-and-write credential. See
+  [Jira as a source](design/hub-jira.md#signing-in).
+- <a id="3lo-app"></a>**3LO app** — an app registered with Atlassian that acts
+  for an account which agreed to it once in a browser ("three-legged OAuth",
+  the OAuth 2.0 authorization code flow). The app gets an access token that
+  ends soon and a refresh token that is replaced at every use. The hub signs
+  in to Jira Cloud this way with an account made for it. See
+  [Jira as a source](design/hub-jira.md#signing-in).
 - <a id="checkpoint"></a>**Checkpoint** — a signed snapshot in a protected
   [source-binding](#source-binding) registry. Its root file `checkpoint.json`
   holds the snapshot or lists its parts. The snapshot records every subject

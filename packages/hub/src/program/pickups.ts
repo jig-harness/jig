@@ -2,7 +2,7 @@ import { reviewerHoldMessage } from "../storage/reviewer-health.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
 // when a stored deadline passes, the Hub evaluates every open issue with the
-// pickup label (GitHub and Linear), offers each eligible one to a host that may
+// pickup label (of every configured tracker), offers each eligible one to a host that may
 // take it, and keeps why each of the others waits. Nothing else starts an
 // evaluation.
 import {
@@ -26,7 +26,7 @@ import type {
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
-import type { PickupQuery } from "../storage/pickups.ts";
+import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
@@ -38,11 +38,14 @@ import {
 import {
   type InTurn,
   type IssueSource,
+  isWorkReadable,
   pickupTerms,
   repoName,
+  trackerSources,
 } from "./issue-offers.ts";
 import type { Priorities, PriorityOrder } from "./priorities.ts";
 import { BINDING_WAIT_MS, createPickupBindings } from "./pickup-bindings.ts";
+import { createPickupConfirmation } from "./pickup-confirmation.ts";
 import {
   type Answers,
   eligibilityInput,
@@ -52,12 +55,14 @@ import {
   keptPickup,
   linearIssueNames,
   notForPickupText,
+  refusedPickup,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
   withoutBase,
   withoutHost,
 } from "./pickup-input.ts";
+import type { RetryTurns } from "./retry-turns.ts";
 
 export interface PickupOptions {
   readonly storage: RecoveredHubStorage;
@@ -67,6 +72,8 @@ export interface PickupOptions {
   /** The label a person puts on a GitHub issue that the Hub may start. */
   readonly label?: string | undefined;
   readonly inTurn: InTurn;
+  /** Lets the retries that a person asked for go before automatic work. */
+  readonly retries?: RetryTurns | undefined;
   /** The declared priorities. Without them the tracker's priority decides. */
   readonly priorities?: Priorities | undefined;
   /** How long one evaluation waits for binding checks; the rest stay with a later one. */
@@ -132,8 +139,8 @@ interface UnboundCandidate {
   readonly refusal?: RouteRefusal;
 }
 
-/** Split candidates into those eligible for evaluation and Linear items whose
- * team is unbound, or whose labels choose no confirmed repository. */
+/** Split candidates into those eligible for evaluation and tracker items whose
+ * team or project is unbound, or whose labels choose no confirmed repository. */
 function partitionByTeam(
   candidates: readonly PickupCandidate[],
   servedTeams: ReadonlyMap<string, ReadonlySet<string>>,
@@ -198,22 +205,23 @@ export function decidePickups(
 }
 
 export function createPickups(options: PickupOptions) {
-  const { storage, clock, random, source, priorities } = options;
+  const { storage, clock, random, source, priorities, retries } = options;
   const bindingWaitMs = options.bindingWaitMs ?? BINDING_WAIT_MS;
   const bindings = createPickupBindings({
     source,
     clock,
     waitMs: bindingWaitMs,
   });
-  const { repositories, linear } = source;
+  const confirmation = createPickupConfirmation({
+    storage,
+    source,
+    clock,
+    retryMs: RETRY_MS,
+  });
+  const { repositories } = source;
   const githubLabel = options.label;
   let lastOfferedRepo: string | undefined;
-  const linearLabel =
-    linear && linear.teams.length > 0 ? linear.pickupLabel : undefined;
   const githubNames = issueNames(source);
-  const linearNames = linear
-    ? linearIssueNames(source.forgeId, linear)
-    : undefined;
   const githubQuery =
     repositories.length > 0
       ? {
@@ -223,36 +231,43 @@ export function createPickups(options: PickupOptions) {
           workIdOf: githubNames.workIdOf,
         }
       : undefined;
-  const linearQuery =
-    linear && linearNames && linear.teams.length > 0
-      ? {
-          partition: linearNames.partition,
-          repositoryIds: linear.teams.map(({ teamId }) => teamId),
-          ...(linearLabel === undefined ? {} : { label: linearLabel }),
-          workIdOf: linearNames.workIdOf,
-        }
-      : undefined;
+  const trackers = trackerSources(source).flatMap((tracker) => {
+    const { teams, pickupLabel: label } = tracker;
+    if (teams.length === 0) return [];
+    const names = linearIssueNames(source.forgeId, tracker);
+    const query: PickupQuery = {
+      partition: names.partition,
+      repositoryIds: teams.map(({ teamId }) => teamId),
+      ...(label === undefined ? {} : { label }),
+      workIdOf: names.workIdOf,
+    };
+    return [{ names, query }];
+  });
 
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
     const github = githubQuery && storage.pickupWork(githubQuery);
-    const linearWork = linearQuery && storage.pickupWork(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      work: storage.pickupWork(query),
+    }));
     const base = github ??
-      linearWork ?? {
+      tracked[0]?.work ?? {
         nowMs: clock.wallMs(),
         quarantine: storage.quarantine(),
       };
     const githubIssues = github?.issues ?? [];
-    const linearIssues = linearWork?.issues ?? [];
     const candidates: PickupCandidate[] = [
       ...githubIssues.map((issue) => ({ names: githubNames, issue })),
-      ...(linearNames
-        ? linearIssues.map((issue) => ({
-            names: linearNames,
-            issue,
-            teamId: linearNames.nameOf(issue.item.item).repositoryId,
-          }))
-        : []),
+      ...tracked.flatMap(({ names, work }) =>
+        work.issues.map((issue) => ({
+          names,
+          issue: confirmation.waits(issue.workId)
+            ? { ...issue, current: false }
+            : issue,
+          teamId: names.nameOf(issue.item.item).repositoryId,
+        })),
+      ),
     ];
     return {
       meta: {
@@ -299,11 +314,15 @@ export function createPickups(options: PickupOptions) {
    * issue that was closed before the Hub knew its repository or team. */
   async function readBlockers(signal: AbortSignal): Promise<void> {
     const github = githubQuery && storage.unreadPickupBlockers(githubQuery);
-    const tracker = linearQuery && storage.unreadPickupBlockers(linearQuery);
+    const tracked = trackers.map(({ names, query }) => ({
+      names,
+      query,
+      unread: storage.unreadPickupBlockers(query),
+    }));
     if (github && githubQuery)
       await readPartitionBlockers(githubNames, githubQuery, github, signal);
-    if (tracker && linearQuery && linearNames)
-      await readPartitionBlockers(linearNames, linearQuery, tracker, signal);
+    for (const { names, query, unread } of tracked)
+      await readPartitionBlockers(names, query, unread, signal);
   }
 
   async function persistBaseHolds(
@@ -361,11 +380,14 @@ export function createPickups(options: PickupOptions) {
         allowedProviders: base.allowedProviders,
         testPostgres: base.testPostgres,
       },
-      (host, lifetimeMs) =>
-        storage.offerWork({
+      async (host, lifetimeMs) => {
+        const watermark = await confirmation.confirm(own.source, issue);
+        if (watermark === undefined || !isWorkReadable(source, issue.workId))
+          return { ok: false };
+        const offered = await storage.offerWork({
           ...pickupTerms(own, host, {
             offerId: random(16).toString("hex"),
-            watermark: issue.watermark,
+            watermark,
             repo,
             number,
             ...base,
@@ -379,7 +401,11 @@ export function createPickups(options: PickupOptions) {
             ...(pickupPosition === undefined ? {} : { pickupPosition }),
             ...(wait ? { wait } : {}),
           },
-        }),
+        });
+        if (offered.ok) confirmation.offered(issue.workId);
+        return offered;
+      },
+      retries,
     );
   }
 
@@ -399,6 +425,16 @@ export function createPickups(options: PickupOptions) {
         holds.set(repository, reviewerHoldMessage(health.reviewer));
     }
     return holds;
+  }
+
+  /** The offers and the place of each issue, with the retries that a person
+   * asked for first. */
+  function askedOrder({ offers, pickupOrder }: EligibilityResult) {
+    const placed = retries?.askedFirst(pickupOrder, (id) => id) ?? pickupOrder;
+    return {
+      offers: retries?.askedFirst(offers, ({ workId }) => workId) ?? offers,
+      positions: new Map(placed.map((id, position) => [id, position])),
+    };
   }
 
   /** Look again, evaluate, and record what came of it. Answers when stored
@@ -422,19 +458,18 @@ export function createPickups(options: PickupOptions) {
       },
     );
     const { result } = decision;
-    const positions = new Map(
-      result.pickupOrder.map((id, position) => [id, position]),
-    );
+    const { offers, positions } = askedOrder(result);
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
     const offered: string[] = [];
+    const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
       names.resolve(issue.item).repository;
     let failed = false;
-    for (const offer of result.offers) {
+    for (const offer of confirmation.inOrder(offers)) {
       const { workId, target } = offer;
       const candidate = byWorkId.get(workId);
       if (!candidate || target.targetKind !== "pickup") continue;
@@ -454,7 +489,10 @@ export function createPickups(options: PickupOptions) {
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
-      } else offered.push(workId);
+      } else {
+        offered.push(workId);
+        refused.push(...refusedPickup(candidate.issue, ok));
+      }
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
@@ -491,7 +529,7 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups(kept, offered);
+    const stored = await storage.keepPickups([...kept, ...refused], offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
@@ -519,6 +557,8 @@ export function createPickups(options: PickupOptions) {
   /** Evaluate every marked issue once. Answers when to do it again if nothing
    * is decided until then. */
   async function evaluate(signal: AbortSignal): Promise<number | null> {
+    retries?.begins("pickups");
+    confirmation.begins(signal);
     const choice = hostChoice(storage, clock.wallMs());
     await readBlockers(signal);
     const looked = look(choice);
@@ -565,11 +605,12 @@ export function createPickups(options: PickupOptions) {
       bases,
       holdLabels: readHoldLabels(),
     });
+    await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited
         ? clock.wallMs() + (pending ? bindingWaitMs : RETRY_MS)
         : null;
-    return earlier(dueAtMs, again);
+    return earlier(earlier(dueAtMs, again), confirmation.retryAtMs());
   }
 
   return { evaluate };
@@ -613,7 +654,7 @@ export function startPickups(
     readonly onDefect: () => void;
   },
 ): AsyncDisposable | undefined {
-  const { storage, clock, source, onDefect } = options;
+  const { storage, clock, source, retries, onDefect } = options;
   const githubLabel = source?.pickupLabel;
   if (!source) return undefined;
   const { evaluate } = createPickups({
@@ -642,6 +683,8 @@ export function startPickups(
             decisions !== seen ||
             (dueAtMs !== null && dueAtMs <= clock.wallMs())
           ) {
+            // Not counted as a look, so this asks again in a second.
+            if (retries?.letsFirst("pickups")) return;
             // Read before the evaluation, so one made during it counts as new.
             seen = decisions;
             dueAtMs = await evaluateWaiting(from);

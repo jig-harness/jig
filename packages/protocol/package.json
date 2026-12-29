@@ -8,6 +8,7 @@
     "./contract": "./src/contract/entry.ts",
     "./worker-file-schemas": "./src/worker-file-schemas.ts",
     "./worker-files": "./src/worker-files.ts",
+    "./author-trust": "./src/author-trust.ts",
     "./host-proof": "./src/host-proof.ts",
     "./hub-client": "./src/hub-client.ts",
     "./enrollment-file": "./src/enrollment-file.ts",
@@ -20,6 +21,7 @@
     "./protected-paths": "./src/protected-paths.ts",
     "./hold-labels": "./src/hold-labels.ts",
     "./source-kind": "./src/source-kind.ts",
+    "./followup-writes": "./src/followup-writes.ts",
     "./snapshot-comments": "./src/snapshot-comments.ts",
     "./publication-preview": "./src/publication-preview.ts",
     "./repo-icon": "./src/repo-icon.ts",
@@ -36,6 +38,8 @@
     "./priorities-status": "./src/priorities-status.ts",
     "./inbox-post": "./src/inbox-post.ts",
     "./work-diff": "./src/work-diff.ts",
+    "./write-check": "./src/write-check.ts",
+    "./sent-text": "./src/sent-text.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./bindings/browser": "./src/bindings/browser.ts",
@@ -53,6 +57,6 @@
     "typecheck": "bun ../../tools/packages/task.ts typecheck"
   },
   "dependencies": {
-    "typebox": "1.4.9"
+    "typebox": "1.4.12"
   }
 }

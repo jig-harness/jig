@@ -14,6 +14,7 @@ import {
 import type { RepoIcons } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { wallNow } from "./wall-time.ts";
+import { clock } from "./work-time.ts";
 
 type Tone = "ready" | "pending" | "stopped";
 
@@ -53,6 +54,8 @@ function stateCell({ row, status }: Candidate, now: number): HTMLElement {
     cell.replaceChildren("Auto-merge on", h("small", "", label));
   }
   if (blockers) cell.append(h("small", "", blockers));
+  if (status === "ready" && row.readySinceMs !== undefined)
+    cell.append(h("small", "", "for ", clock(row.readySinceMs, now)));
   return cell;
 }
 
@@ -92,6 +95,8 @@ function change(
         h("span", "sr-only", " priority"),
       ),
     );
+  if (row.openedOutside)
+    identity.append(h("span", "merge-outside", "Outside Jig"));
   return h("div", "record-name", title, open, identity);
 }
 
@@ -117,8 +122,11 @@ function suggestedRow(
   );
 }
 
-function sectionHead(title: string, note: string): HTMLElement {
-  return h("div", "merge-section", h("h2", "", title), h("span", "", note));
+function sectionHead(
+  title: string,
+  ...note: readonly (string | HTMLElement)[]
+): HTMLElement {
+  return h("div", "merge-section", h("h2", "", title), h("span", "", ...note));
 }
 
 function list(name: string, rows: HTMLLIElement[]): HTMLElement {
@@ -136,6 +144,27 @@ export interface MergeListState {
   /** Whether the order covers more than this page shows. */
   readonly paged: boolean;
   readonly repoIcons?: RepoIcons | undefined;
+}
+
+/** What stands beside the order: how it goes, and the longest wait in it. */
+function orderNote(
+  { suggested, ranked, paged }: MergeListState,
+  now: number,
+): (string | HTMLElement)[] {
+  const waits = suggested.flatMap(({ row, status }) =>
+    status === "ready" && row.readySinceMs !== undefined
+      ? [row.readySinceMs]
+      : [],
+  );
+  return [
+    ranked ? `Heavier work first${paged ? " on this page" : ""}` : "",
+    ...(waits.length
+      ? [
+          ranked ? " · longest ready for " : "Longest ready for ",
+          clock(Math.min(...waits), now),
+        ]
+      : []),
+  ];
 }
 
 /** The first that can merge now. One that stopped being ready keeps its place,
@@ -203,7 +232,7 @@ function reason({
     h(
       "p",
       "",
-      "Compare issue priority first, then total additions and deletions. Unknown values sort last in each comparison. Jig does not report waiting pickups, high-risk lines or the time a pull request has been ready yet, so they do not count.",
+      "Compare issue priority first, then total additions and deletions. Unknown values sort last in each comparison. Jig does not report waiting pickups or high-risk lines yet, so they do not count. Neither does how long a pull request has been ready.",
     ),
     paged &&
       h(
@@ -236,7 +265,7 @@ export function mergeList(
   state: MergeListState,
   now = wallNow(),
 ): HTMLElement[] {
-  const { suggested, tracking, selected, ranked, paged, repoIcons } = state;
+  const { suggested, tracking, selected, ranked, repoIcons } = state;
   const parts: HTMLElement[] = [];
   if (suggested.length) {
     const title = ranked ? "Suggested order" : "Your order";
@@ -250,10 +279,7 @@ export function mergeList(
     );
     head.setAttribute("aria-hidden", "true");
     parts.push(
-      sectionHead(
-        title,
-        ranked ? `Heavier work first${paged ? " on this page" : ""}` : "",
-      ),
+      sectionHead(title, ...orderNote(state, now)),
       head,
       list(
         title,

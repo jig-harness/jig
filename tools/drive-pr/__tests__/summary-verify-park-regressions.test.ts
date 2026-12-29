@@ -13,7 +13,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
-import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { stateDirIdentityToken } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
 import { ANSWER_VERIFIED_MARKER } from "../../../plugin/shared/summary-answer-blocks.ts";
 import { freshState } from "../../../packages/harness/src/skills/drive-pr/lib/state/schema.ts";

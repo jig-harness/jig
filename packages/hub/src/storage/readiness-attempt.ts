@@ -20,6 +20,12 @@ interface ReadinessAttempt {
   /** When the last full readiness request actually left the Hub, or null when
    * none is known to have been sent. */
   readonly asked: number | null;
+  /** When the next full read is due after one that brought no answer, or null
+   * when nothing holds it. Absent when the last full read was answered. */
+  readonly next?: number | null;
+  /** When the current run of reads without an answer started. An answer that
+   * lacks evidence ends it, but not `since`. */
+  readonly unreadSince?: number;
 }
 
 const isPull = (target: string) => target.startsWith('["pull",');
@@ -45,9 +51,22 @@ function sameAttempt(
     prior?.watermark === next.watermark &&
     prior.headSha === next.headSha &&
     prior.since === next.since &&
-    prior.asked === next.asked
+    prior.asked === next.asked &&
+    prior.next === next.next &&
+    prior.unreadSince === next.unreadSince
   );
 }
+
+/** The run of reads without an answer that this attempt starts or goes on
+ * with. An answer ends it. */
+const unreadRun = (
+  next: number | null | undefined,
+  prior: ReadinessAttempt | undefined,
+  beganAtMs: number,
+): Pick<ReadinessAttempt, "next" | "unreadSince"> =>
+  next === undefined
+    ? {}
+    : { next, unreadSince: prior?.unreadSince ?? beganAtMs };
 
 /** Keep one full readiness read's outcome. A successful read clears the run of
  * failures; an unsuccessful one keeps its start. Only a request that left the
@@ -59,6 +78,8 @@ export function noteReadinessAttempt(
     readonly atMs: number;
     readonly askedAtMs: number | null;
     readonly failed: boolean;
+    /** Only for a read that brought no answer. */
+    readonly nextAtMs?: number | null;
   },
 ): boolean {
   if (!isPull(target)) return false;
@@ -77,16 +98,23 @@ export function noteReadinessAttempt(
   ) ?? { headSha: null, observedAt: 0n };
   // An old request can fail after a trusted read has learned a new head.
   const began = Math.max(change.atMs, Number(observedAt));
-  const since = change.failed
-    ? (prior?.headSha === headSha ? prior.since : 0) || (overtaken ? 0 : began)
-    : 0;
+  const sameHead = prior?.headSha === headSha ? prior : undefined;
+  const since = change.failed ? sameHead?.since || (overtaken ? 0 : began) : 0;
   // A newer failed attempt can have been refused before sending. A delayed
   // answer may still teach us when the last request actually went out.
   const asked =
     change.askedAtMs === null
       ? (prior?.asked ?? null)
       : Math.max(change.askedAtMs, prior?.asked ?? 0);
-  const body = { watermark, headSha, since, asked };
+  // The hold of an older request says nothing about the newest one.
+  const next = overtaken ? prior?.next : change.nextAtMs;
+  const body = {
+    watermark,
+    headSha,
+    since,
+    asked,
+    ...unreadRun(next, sameHead, began),
+  };
   if (sameAttempt(prior, body)) return false;
   appendEvent(tx, {
     partition,
@@ -97,6 +125,24 @@ export function noteReadinessAttempt(
     body,
   });
   return true;
+}
+
+/** When the reads of a pull began to bring no answer after its last read, or
+ * undefined when the last one was answered. An attempt of an earlier Hub
+ * version does not say so. One later than that read was not answered, and
+ * where its run began before the read, the read itself is the safe bound. */
+export function unreadSince(
+  db: Queries,
+  { partition, item }: SourceItemRef,
+  readAtMs: number,
+): number | undefined {
+  const latest = latestReadinessAttempt(db, { partition, target: item });
+  if (!latest) return undefined;
+  const { since, unreadSince: began } = latest.attempt;
+  if (began !== undefined) return began;
+  return since > 0 && latest.atMs > readAtMs
+    ? Math.max(since, readAtMs)
+    : undefined;
 }
 
 export function failedReadinessSince(
@@ -113,18 +159,17 @@ export function failedReadinessSince(
     : undefined;
 }
 
-/** How long full reads have been unsuccessful, and the last request actually
- * sent, once the wait has reached ten minutes. */
+/** How long full reads have been unsuccessful, the last request actually sent
+ * and when an unread pull is tried again, once the wait has reached ten
+ * minutes. */
 export function unansweredReadiness(
   db: Queries,
   { partition, target }: SourceTarget,
   nowMs: number,
-): { readonly since: number; readonly asked: number | null } | undefined {
+): Pick<ReadinessAttempt, "since" | "asked" | "next"> | undefined {
   const attempt = latestReadinessAttempt(db, { partition, target })?.attempt;
   if (!attempt || attempt.since <= 0) return undefined;
-  return nowMs - attempt.since >= READINESS_UNANSWERED_MS
-    ? { since: attempt.since, asked: attempt.asked }
-    : undefined;
+  return nowMs - attempt.since >= READINESS_UNANSWERED_MS ? attempt : undefined;
 }
 
 /** Each open pull with the newest event of one family, as `i` and `e`. It goes

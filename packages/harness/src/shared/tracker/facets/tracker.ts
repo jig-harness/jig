@@ -29,9 +29,7 @@ import {
   FACETS,
   type Facet,
   type FacetReadOptions,
-  type FacetStores,
   type FacetValues,
-  type FacetStoreReport,
   type IncompleteIssue,
   type IncompletePage,
   type IncompleteQuery,
@@ -71,6 +69,9 @@ import {
   type PriorityName,
 } from "../../../../../../plugin/shared/tracker/facets/values.ts";
 import { isEpic } from "../../../../../../plugin/shared/tracker-labels.ts";
+import type { CoreFacetReport } from "./report.ts";
+
+export type { CoreFacetReport } from "./report.ts";
 
 /**
  * An issue as an adapter's core reads it: the facets it keeps, at most, and
@@ -117,14 +118,6 @@ function incompletePage(
     next: from.length > issues.length ? (issues.at(-1)?.cursor ?? null) : null,
     counts,
   };
-}
-
-/** The adapter's own part of `facetStores`. */
-export interface CoreFacetReport {
-  facets: Partial<
-    Record<Facet, Pick<FacetStoreReport, "health" | "detection" | "moveTo">>
-  >;
-  discovery: FacetStores["discovery"];
 }
 
 /** What an adapter implements; `withFacets` makes it a `Tracker`. */

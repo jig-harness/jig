@@ -8,7 +8,7 @@
  */
 
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
   mkdirSync,
@@ -49,6 +49,12 @@ import { readProbeStop } from "../../../packages/harness/src/skills/drive-pr/lib
 import { DRIVE_EXIT } from "../../../packages/harness/src/skills/drive-pr/lib/status/terminal-states.ts";
 
 useDrivePrSuite();
+
+// Every case starts a real driver or its doctor/state helper. Measured on an
+// idle machine, the slowest case takes about 2 s; a shared runner starved of
+// CPU has taken these past the suite's 30s per-test default. This is the
+// end-to-end budget the suite's other driver cases declare.
+setDefaultTimeout(120_000);
 
 const NOOP = ["sh", "-c", ": pass for 999"];
 

@@ -321,3 +321,45 @@ test("a failed health refresh is shown, not silently kept current", async () => 
     view.fleet.dispose();
   }
 });
+
+test("a health read ending after dispose paints nothing and arms no timer", async () => {
+  const gate = Promise.withResolvers<void>();
+  const view = setup({
+    health: {
+      hubCircuitBreakers: {
+        complete: true,
+        holds: [
+          {
+            scopeId: "forge-a",
+            cause: "unreachable",
+            heldSinceAtMs: NOW - 90 * minute,
+            recovery: { state: "open", nextProbeAtMs: NOW + 2 * minute },
+          },
+        ],
+      },
+    },
+  });
+  const refresh = spyOn(view.viewer, "refreshHealth").mockImplementation(
+    () => gate.promise,
+  );
+  try {
+    await view.settled();
+    view.change({ now: NOW + 2 * minute });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    view.fleet.dispose();
+    const paint = spyOn(document, "createElement");
+    const timers = spyOn(globalThis, "setTimeout");
+    try {
+      gate.resolve();
+      await Bun.sleep(0);
+      expect(paint).not.toHaveBeenCalled();
+      expect(timers).not.toHaveBeenCalled();
+    } finally {
+      paint.mockRestore();
+      timers.mockRestore();
+    }
+  } finally {
+    refresh.mockRestore();
+    view.fleet.dispose();
+  }
+});

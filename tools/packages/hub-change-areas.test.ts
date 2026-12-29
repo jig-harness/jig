@@ -391,6 +391,7 @@ test("a viewer that does not ask for change areas gets rows its schema accepts",
     workIdentity: true,
     workParentRef: true,
     pausedLane: true,
+    followupWrites: true,
   };
   const [without] = (reply(asking).message as { payload: { items: object[] } })
     .payload.items;

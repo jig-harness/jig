@@ -19,10 +19,11 @@
 export const PARKED_DECISION_SCHEMA = "parked-decision/v1";
 
 /**
- * What the dispatcher does when a person chooses an option of a decision a
- * dispatched pickup pass framed: `pass` starts another pass on the item, handed the
- * option; `hold` holds the item, so no pass starts until a person releases
- * the hold; `person` holds it the same way, for a person who takes the next
+ * What the dispatcher or the hub does when a person chooses an option of a
+ * decision that a dispatched pickup, or the follow-up of a merged pull request,
+ * framed: `pass` starts another pass on the item, handed the option; `hold`
+ * holds the item, so no pass and no further follow-up starts until a person
+ * releases the hold; `person` holds it the same way, for a person who takes the next
  * step. An option that names none is `pass`.
  */
 export const OPTION_NEXT_STEPS = ["pass", "hold", "person"] as const;
@@ -129,7 +130,7 @@ export const PARKED_DECISION_FIELDS = {
     type: "string",
     carried: "sometimes",
     meaning:
-      "For a decision a dispatched pickup pass framed, what the dispatcher does when a person chooses the option: `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item.",
+      "For a decision that a dispatched pickup, or the follow-up of a merged pull request, framed: what the dispatcher or the hub does when a person chooses the option. `pass` starts another pass on the item, handed the option; `hold` holds the item, so no pass and no further follow-up starts until a person releases the hold; `person` holds it the same way, for a person who takes the next step. An option that names none is `pass`; a reader that meets another value holds the item.",
   },
   "call.options[].reversible": {
     type: "boolean",

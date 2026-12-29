@@ -26,6 +26,7 @@ import {
   union,
   workInputs,
 } from "./boundary.ts";
+import { isFinishedAttempt } from "./finished-attempt.ts";
 import { readCharges } from "./charge-row.ts";
 import { countingReport } from "./delivered.ts";
 import { isPurged, purgedSince } from "./erased.ts";
@@ -74,8 +75,7 @@ export type FailureClass =
   | "not-run"
   | "unclassified";
 
-const FAILURES: Readonly<Record<string, FailureClass | null>> = {
-  "released:completed": null,
+const FAILURES: Readonly<Record<string, FailureClass>> = {
   "released:runner-budget-exhausted": "account",
   "released:tracker-rate-limited": "tracker-limit",
   "released:runner-tool-unavailable": "runner",
@@ -341,12 +341,16 @@ function observedOf(
   return { models, evidence };
 }
 
-function failureOf(terminal: string | null, unknown: Unknowns) {
+function failureOf(
+  terminal: string | null,
+  unknown: Unknowns,
+): FailureClass | null {
   if (terminal === null) {
     unknown.failure = "running";
     return null;
   }
-  return terminal in FAILURES ? (FAILURES[terminal] ?? null) : "unclassified";
+  if (isFinishedAttempt(terminal)) return null;
+  return FAILURES[terminal] ?? "unclassified";
 }
 
 /** A confirmed charge belongs to a run only when no other run shares its work. */

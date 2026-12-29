@@ -2,9 +2,9 @@
  * `push-hold-recheck.ts` and the pre-push hook entry that runs it.
  *
  * The end-to-end probe — a hold sent DURING a guarded push's hook window
- * aborts that push — lives in `drive-pr-round.test.ts`'s `guarded-push.ts`
- * block, next to the fake-`git` harness it needs. This file owns the two
- * halves that need no such harness: the script's own contract, and the
+ * aborts that push — lives in `drive-pr-guarded-push.test.ts`, next to the
+ * fake-`git` harness it needs. This file owns the two halves that need no
+ * such harness: the script's own contract, and the
  * documented hook entry run the way a hook manager runs it. Where the entry
  * sits in a repository's hook order is that repository's wiring (it must run
  * last, so nothing after it reopens the window it closes).

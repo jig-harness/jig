@@ -8,12 +8,12 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fingerprintOf } from "../../../packages/harness/src/skills/drive-pr/lib/finding-fingerprint.ts";
+import { fingerprintOf } from "../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import {
   parseCodeRabbitBody,
   type ReviewBodyEntry,
-  reviewBodyReport,
-} from "../../../packages/harness/src/skills/drive-pr/lib/review-body.ts";
+} from "../../../plugin/shared/review-summary/coderabbit-body.ts";
+import { reviewBodyReport } from "../../../packages/harness/src/skills/drive-pr/lib/review-body.ts";
 import type { ReviewObject } from "../../../packages/harness/src/skills/drive-pr/lib/status/review-object.ts";
 
 const LOGIN = "coderabbitai[bot]";

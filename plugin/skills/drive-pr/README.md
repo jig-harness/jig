@@ -461,9 +461,10 @@ pass installs later into an already searched directory faces no shim where
 the hook does not cover the pass. Those shims
 enforce the same Git and forge refusal rules — direct pushes, direct
 merges (other than `--abort` and `--quit`), `git pull` (it fetches and
-merges), inline `alias.*` definitions in both their detached and attached
-spellings and in every casing git accepts for the section name, and
-`hub`'s git-forwarded push, merge and pull — for OpenCode
+merges), inline Git alias definitions, configuration renames involving an
+alias section on either side, and `hub`'s git-forwarded push, merge and pull.
+An argument that starts with `alias.` passes only as a message, branch, path or
+configuration value of a command the guard can read. These rules apply to OpenCode
 passes, custom pass commands, Codex passes whose hook is not loaded, and
 commands invoked from script files inside a pass, while still allowing
 test operations in positively identified scratch repositories, those
@@ -485,6 +486,11 @@ pass-guard shim directory is active even without the guard marker; the
 merge invokes the real binary by absolute path so the
 children it launches keep the shimmed `PATH`. Commands from a person's
 own session are outside both layers.
+
+In a guarded pass, base sync checks the forge again after converting the
+changelog. A failed read-only preflight preserves local edits when it stops
+base sync before any writes.
+
 Claude Code uses the plugin hook; Codex loads the registered hook according
 to its [hook trust settings](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass).
 Same-user bypasses outside `PATH` (absolute executable paths, modifying
@@ -593,9 +599,12 @@ GitHub quota pacing leaves local controls and the fresh checks required for a
 verdict or a pass active. See [`drive.status_poll`](../../CONFIGURATION.md#drive).
 A completed neutral check whose title starts `Review did not complete`, or
 says the reviewer will not retry (in its title, or in its summary under a
-failure title), stops the drive with
+[failure title](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#failure-title)),
+stops the drive with
 [`REVIEWER_FAILED`](../../protocol/drive-exits.md) on its first read if the
-reviewer has no review of that head.
+reviewer has no review of that head; when the check says it will not retry,
+the stop records the
+[reviewer-gave-up mark](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reviewer-gave-up-mark).
 
 ### The background time limit
 
@@ -611,8 +620,10 @@ below). A `claude -p` run whose prompt is passed as text
 rather than with `--input-format stream-json` uses 10 minutes instead of 30.
 From Claude Code 2.1.288, a local terminal session, the desktop app and the
 editor extensions have no such limit; from 2.1.285 to 2.1.287 the limit
-applies in every session. A drive runs as many rounds as its round budget
-allows (`drive.max_rounds`, 10 by default), each up to 90 minutes, so
+applies in every session. A drive runs up to the smaller of its round budget
+(`drive.max_rounds`, 10 by default) and the pull request's round ceiling
+(`drive.max_total_rounds`, 8 by default; [below](#the-round-ceiling-and-the-divergence-stop)),
+each round up to 90 minutes, so
 an agent that starts it without a `timeout` sees it stopped at the default
 limit, partway through a round, with no exit state of its own.
 
@@ -687,6 +698,8 @@ When the status probe stops a drive, its state and reason are recorded in the dr
 
 **The pass arguments.** A pass started without a terminal has no one to answer Claude Code's permission prompts, so whatever would ask is denied, every write under a protected path such as `.claude/skills/**` among them in a prompting mode (`auto` lets a classifier approve some). `drive.pass_args`, a list of words such as `[--permission-mode, bypassPermissions]`, adds extra arguments to the pass command before `-p`. It is the host's to set, in its [user file](../../CONFIGURATION.md#a-hosts-opt-in-to-bypass) or one run's environment, and empty unless it does. `bypassPermissions` means a pass can do anything the host's account can (explicit ask rules, tools that need a person and checks before removing critical paths still apply), so a host opts in after checking what the account reaches. The drive's command hook refuses direct pushes and merge commands when the harness runs it. The account's own settings can add Claude Code `permissions.deny` rules or hooks. A repository's file that sets the field, an empty list included, stops the drive with an error naming it, since a drive reads that file from the pull request's own checkout. A list that ends in an option left without its value, such as `--permission-mode`, stops the drive too. `--pass-args "<words>"` overrides it for one run (one value, split on spaces; empty for none). `drive.ts` adds the setting only to a pass command with no arguments of its own, so a re-arm or takeover command a stopped drive printed runs the arguments it shows. The driver log's `pass args:` and `permission mode:` lines and `drives.ts` name the [permission mode](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) each pass runs in. A Codex pass takes `drive.codex_pass_args` instead, such as `[--dangerously-bypass-hook-trust]`, by the same rules: the host's alone, written after the bypass and before the prompt by an arm and by the dispatcher, added by `drive.ts` only to a Codex command with no arguments of its own, and named on the log's `pass args:` line. It has no flag for one run (`--pass-args`'s words are Claude Code's; its empty value means none for either), and it refuses the words Codex would read as the model (`-m`, `--model`, `-c model=…`), as the prompt or a subcommand, or as the bypass, which is `drive.codex_bypass`'s. A pass command of any other tool ignores both settings and the log says so.
 
+**The pass's guard.** Before a Claude Code pass starts, the driver runs the plugin's turn-budget guard once, as the pass would, and does not start the pass when the guard gives no answer; the log line names what is missing, such as `bun` or the guard's file. The guard starts in the plugin's folder, so Bun reads no `bunfig.toml` or `.env` of the checkout for it. The pass also gets the guard as a hook of its own through `--settings`, with [`onFailure: "block"`](https://code.claude.com/docs/en/hooks#block-the-action-when-a-hook-fails), so Claude Code refuses the next call when the guard no longer starts, fails or runs into its time limit. That needs Claude Code 2.1.295 or later; an older one runs the call. Settings you pass with `--settings` stay in force beside it. A pass does not start when your own settings turn hooks off (`disableAllHooks` in your user settings, a `settings.local.json` or `--settings`) or it would run in a mode without hooks (`--bare`, `--safe-mode` or their environment variables, also from the `env` block of your settings), because the guard would be off too; the log line names the file. The same holds when the pull request's own `.claude/settings.json` turns hooks off. If you want such a repository driven, set `disableAllHooks` to `false` in your own `--settings`, on the command line or in a file outside the checkout: the checkout's own hooks then run too. A `false` in a file inside the checkout, `settings.local.json` included, does not count, because the pull request may have written it. A pull request that turns the plugin off does not switch the pass's hook off. Once a pass runs, hooks stay on to its end: the same `--settings` hold `disableAllHooks: false` and set the variables of those modes to `0`, and Claude Code puts them before your user, shared and local settings files. Switching hooks off in a file no longer reaches a running pass; stop the drive instead. Any other change of settings counts at once, as before. If you switch hooks off only in a script around Claude Code, by one of those variables or a config folder of its own, a pass runs them all the same, the pull request's own included. Your own sessions do not get this hook and these settings. Three cases have neither check. When Claude Code records no installed copy of the plugin for the pass (a plugin seed, `CLAUDE_CODE_PLUGIN_SEED_DIR`, is not read) or your user or managed settings turn the plugin off, the pass starts and the log says that the guard was not checked. Native Windows has none. The rounds of the [small local loop](#without-a-dispatcher-or-hub) start their agent another way. An organization's managed settings can still switch every hook off (`disableAllHooks`, `allowManagedHooksOnly`): the pass starts then, without its guard.
+
 ### Without a dispatcher or hub
 
 On a pull request no dispatcher or hub manages, you can run the small local loop instead of the driver:
@@ -706,6 +719,10 @@ then CI repair, then review comments. The task commits and drafts replies. The
 loop checks ledger ownership before the task and before each push, reply and
 thread resolution. It publishes only while the branch still has the expected
 head. An unreadable ledger or a refused write ends the loop with exit 1.
+
+Each task's agent runs as a drive pass, with the guard and limits of a driver's
+pass. If the guard cannot be set up, no agent starts and the loop parks with the
+reason. A session you start by hand in the same folder is not a pass.
 
 `drive-local --detach` runs the loop in its own session. The launcher waits up
 to `DRIVE_PR_ARM_CONFIRM_SEC` for both the lease and ledger admission, then
@@ -829,7 +846,7 @@ Running `mark-ready.ts` by hand releases the session leases it acquired after a
 confirmed successful transition, so you can start a drive in the same tree
 immediately. Calls from a running drive keep its leases.
 
-`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
+`--bots-only` keeps it off human-authored threads (recommended for unattended runs). `--keep-draft` stops it marking the PR Ready (`pull_requests.mark_ready: never` does the same for every drive). `--max-rounds N` bounds the loop (default `drive.max_rounds`, else 10), within the pull request's round ceiling (`drive.max_total_rounds`, else 8; [below](#the-round-ceiling-and-the-divergence-stop)). `--dry-run` reports what each round would do and never invokes the pass. `--take-over` and `--window-reopened` pick a stopped drive up ([below](#picking-up-a-stopped-drive)). Starting it twice **in the same clone** is safe — see [the lock or lease refusal](../../protocol/drive-exits.md). The lock lives in the drive's database, keyed by this clone, so it covers this clone and its linked worktrees and nothing further. Another clone — another machine, a CI checkout — is held off by the [drive ledger](#where-its-state-lives) instead: while the ledger names a running driver in another clone, an arm is refused with [`DRIVE_HELD_BY_OTHER_WORKTREE`](../../protocol/drive-exits.md).
 
 `--settle-worktree` asks for a pass to settle a [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md) stop in the tree
 that holds its leftovers, even if review has already converged. The pass
@@ -892,6 +909,17 @@ work left in the checkout. The dispatcher can re-drive that stop once per
 pull request head. If the pass left edits or unpushed commits, the re-drive
 uses the original checkout and tells the next pass what it inherits.
 
+The driver has Claude Code keep a pass's prompt cache for an hour
+(`CLAUDE_CODE_PROMPT_CACHE_TTL=1h`). A pass waits on gates and pushes, and an
+account on an API key or usage credits otherwise gets five minutes and pays
+for the whole context again after each longer wait. To choose for yourself,
+set `CLAUDE_CODE_PROMPT_CACHE_TTL`, `ENABLE_PROMPT_CACHING_1H` or
+`FORCE_PROMPT_CACHING_5M` in the environment that arms the drive; with any
+value but an empty one, the driver then sets nothing. It also sets nothing
+when `ANTHROPIC_BASE_URL` names another endpoint. A `promptCacheTtl` in Claude
+Code's settings file does not count, since
+[Claude Code puts the variable before it](https://code.claude.com/docs/en/env-vars).
+
 The driver disables Claude Code's background tasks in its spawned passes
 with `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1`. A pass can still leave a
 process running when it exits (a command sent to the background in the
@@ -899,7 +927,9 @@ shell, or a Codex background terminal), and nothing would ever report that
 process's result. The driver gives each pass a token in its environment.
 When the pass exits, the driver waits a moment, then looks for a live process
 that still carries the token or is still in the pass's process group, and
-stops it. The driver then starts the pass again in the same tree, whether or
+stops it. A process group whose own leader has gone and in which no process
+carries the token may be a stranger's: the driver leaves it alone and keeps its
+locks. After a pass that finished, the driver then starts the pass again in the same tree, whether or
 not the pass left work there (uncommitted edits, unpushed commits, an
 unfinished git operation), with a notice saying what it stopped and what the
 tree holds, since the stopped process's result was never read.
@@ -932,8 +962,9 @@ ancestry proof, so it clears such unrelated processes while they are still
 running. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
 Use a Jig version that understands the retained-pass check in each clone
-that can drive the pull request. On other POSIX hosts the driver sees only
-the pass's process group. A successful pass that leaves
+that can drive the pull request. On other POSIX hosts (macOS) the driver sees
+only that the pass's process group is empty or not: it ends nothing there and
+keeps its locks until the group is empty. A successful pass that leaves
 uncommitted edits and this tree's unverified holds from the current round
 stops immediately with [`WORKTREE_UNCLEAN`](../../protocol/drive-exits.md), naming the unfinished
 held fixes. Validate, commit and push them, then re-arm in that tree. Other
@@ -974,8 +1005,8 @@ Dispatch reports a failed read as **read failed** and other tool errors as
 ### Picking up a stopped drive
 
 A drive that stopped holds no lock, except one that stopped with [`PASS_DEADLINE`](../../protocol/drive-exits.md)
-on a kill it could not witness, which keeps its locks until what the pass
-started is gone. So you pick a stopped drive up by running the arm command
+on a kill it could not witness, or over processes its pass left, which keeps
+its locks until what the pass started is gone. So you pick a stopped drive up by running the arm command
 again, from any session of the clone. These stops let it through on a
 mechanical state rather than on anyone's judgement:
 

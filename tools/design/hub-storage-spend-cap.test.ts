@@ -3,6 +3,7 @@
 // whether the next launch of the day fits.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { join } from "node:path";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import {
   type RecoveredHubStorage,
@@ -29,6 +30,8 @@ import {
 import { DAY, DAY_ONE, HOUR, NOON } from "./hub-measurement-fixture.ts";
 
 const DOLLAR = 1_000_000;
+/** How long a restored Hub admits nothing. */
+const RESTORE_HOLD = 360_000;
 const FOREVER = DAY_ONE + 2_000 * DAY;
 const other = { ...runner, hostId: "2".repeat(32) };
 const hosts = [runner, other];
@@ -66,17 +69,12 @@ async function cappedHub(
   clock = { ms: NOON },
 ) {
   const { databasePath, instance } = f.config;
-  const hub = await open(
-    {
-      ...f,
-      config: {
-        databasePath,
-        instance,
-        ...(spendCaps ? { spendCaps } : {}),
-      },
-    },
-    { now: () => clock.ms },
-  );
+  const config = {
+    databasePath,
+    instance,
+    ...(spendCaps ? { spendCaps } : {}),
+  };
+  let hub = await open({ ...f, config }, { now: () => clock.ms });
   for (const { hostId } of hosts) {
     expect(
       await hub.recordDirectoryGrant({
@@ -111,6 +109,7 @@ async function cappedHub(
     accepted,
   );
   let count = 0;
+  let authorityGeneration = 1;
   const seqs = new Map<string, { seq: number; prev: string }>();
 
   /** Claim a new piece of work on `host` and ask for its launch. */
@@ -149,7 +148,7 @@ async function cappedHub(
       workId,
       attempt: 1,
       leaseId: id,
-      authorityGeneration: 1,
+      authorityGeneration,
       expectedEvidenceRevision: 1,
       id: `wire-${count}`,
     };
@@ -167,7 +166,7 @@ async function cappedHub(
       model,
       ...(route ? { route } : {}),
       workspaceDigest: `sha256:${"1".repeat(64)}`,
-      bindingAuthorityGeneration: 1,
+      bindingAuthorityGeneration: authorityGeneration,
     } as const;
     const effect = { effectKind: "launch", target } as const;
     const request = {
@@ -204,9 +203,29 @@ async function cappedHub(
   };
 
   return {
-    hub,
+    get hub() {
+      return hub;
+    },
     clock,
     ask,
+    /** Go on from this backup, and wait until the restored Hub admits work
+     * again. */
+    async restore(backup: string) {
+      hub[Symbol.dispose]();
+      const fence = await f.anchor.readCoordinator(initial.instanceId);
+      assert(fence.ok);
+      hub = await open(
+        { ...f, config: { ...config, databasePath: backup } },
+        {
+          now: () => clock.ms,
+          expectedFence: fence.value,
+          reason: "restore",
+        },
+      );
+      authorityGeneration += 1;
+      clock.ms += RESTORE_HOLD;
+      expect(hub.quarantine().active).toBe(false);
+    },
     /** Ask for a launch that must be admitted, and start its worker. */
     async start(host = runner, route = metered) {
       const launch = await ask(host, route);
@@ -617,4 +636,33 @@ test("a pickup that the cap kept from starting gets its try back", async () => {
       .query("SELECT remaining FROM work_order WHERE work_id=?")
       .get(base.workId),
   ).toEqual({ remaining: 1 });
+});
+
+test("an old backup neither forgets nor repeats what the day already spent", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, capsOf(10));
+  // Two copies of one moment, since the first restore writes to its own.
+  const [backup, sameBackup] = ["first", "second"].map((name) => {
+    const path = join(f.dir, `backup-${name}.sqlite`);
+    f.db.query("VACUUM INTO ?").run(path);
+    return path;
+  });
+  assert(backup && sameBackup);
+  const reported = await m.start();
+  await m.report(reported, { input: 5_000_000 });
+  await m.exit(reported);
+  // Without a report a run counts at its ceiling of $2.50.
+  await m.exit(await m.start(other));
+
+  await m.restore(backup);
+  // Of $10, $7.50 is spent. Forgetting a run, or only the price of the first,
+  // would let two more start, and counting either twice would let none.
+  await m.exit(await m.start());
+  expect((await m.ask(other)).reply).toMatchObject({ reason: REACHED });
+
+  await m.restore(sameBackup);
+  expect((await m.ask(other)).reply).toMatchObject({ reason: REACHED });
+  // The next day starts with nothing spent.
+  m.clock.ms = NOON + DAY;
+  expect((await m.ask(other)).reply).toMatchObject(admitted);
 });

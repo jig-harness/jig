@@ -2,11 +2,21 @@ import { expect } from "bun:test";
 import { SQL } from "bun";
 import { createPublicKey, generateKeyPairSync } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { LEAST_RUN_MS } from "../../packages/hub/src/program/pause-watch.ts";
 import { EMPTY_RECOVERY_CHECKPOINT } from "../../packages/hub/src/recovery-log/port.ts";
 import {
   keyFingerprint,
@@ -15,11 +25,15 @@ import {
 import { installEnv } from "./artifact-check.ts";
 import { buildPackage } from "./build-package.ts";
 import { enrollmentPrograms } from "./hub-enrollment-programs.ts";
-import { readProgramLine, waitForProgramOutput } from "./hub-program-output.ts";
+import {
+  collectProgramStderr,
+  killProgram,
+  readProgramLine,
+  waitForProgramExit,
+  waitForProgramOutput,
+} from "./hub-program-output.ts";
 import { signInInside } from "./hub-program-sign-in.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
 import { prepareProtocol } from "./hub-server-install.ts";
-import { within } from "./hub-server-inbox.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 import { documentedGrants } from "./recovery-log/documented-grants.ts";
 
@@ -85,6 +99,44 @@ export async function refuseAppends(ownerUrl: string) {
   }
 }
 
+/** A burst of deliveries with a long text each. The webhook lane has four
+ * places, and its line holds fewer than 32 such bodies. */
+export const BURST = 50;
+const SURELY_REFUSED = BURST - 4 - 32;
+
+/** Send a burst while no append of the running Hub gets through, until the Hub
+ * has refused what is too much. Gives the answers in the order sent. */
+export async function sendBurst<Message>(
+  ownerUrl: string,
+  messages: readonly Message[],
+  send: (message: Message) => Promise<number>,
+): Promise<number[]> {
+  const owner = new SQL(ownerUrl, { max: 1 });
+  const refused = Promise.withResolvers<void>();
+  let answered = 0;
+  let answers: Promise<number[]> | undefined;
+  try {
+    await owner.begin(async (tx) => {
+      await tx`SELECT 1 FROM public.coordinator FOR UPDATE`;
+      answers = Promise.all(
+        messages.map(async (message, index) => {
+          // The Hub takes four uploads at a time and cuts off older ones.
+          await Bun.sleep(index * 25);
+          const status = await send(message);
+          answered += 1;
+          if (answered >= SURELY_REFUSED) refused.resolve();
+          return status;
+        }),
+      );
+      // An append gives up after five seconds.
+      await Promise.race([refused.promise, answers, Bun.sleep(4_000)]);
+    });
+    return (await answers) ?? [];
+  } finally {
+    await owner.close();
+  }
+}
+
 /** The anchor's coordinator fence token, read through the owner's URL. */
 export async function readFenceToken(ownerUrl: string) {
   return (await readCoordinator(ownerUrl)).fence;
@@ -105,12 +157,14 @@ export async function readCoordinator(ownerUrl: string) {
 }
 
 /** An enrolled host keeps its URL while the installed program restarts.
- * Hold that loopback port in the fixture and forward to the current process. */
-async function openHostForwarder() {
+ * Hold that loopback port in the fixture and forward to the current process.
+ * Without a connection the host reaches no process, also not the next one. */
+export async function openHostForwarder() {
   let target: URL | undefined;
+  let connected = true;
   const clients = new Set<Socket>();
   const server = createServer((client) => {
-    if (!target) {
+    if (!target || !connected) {
       client.destroy();
       return;
     }
@@ -137,6 +191,10 @@ async function openHostForwarder() {
   return {
     origin,
     forwardTo,
+    connect(isConnected: boolean) {
+      connected = isConnected;
+      if (!connected) for (const client of clients) client.destroy();
+    },
     [Symbol.asyncDispose]() {
       forwardTo();
       return new Promise<void>((resolve) => server.close(() => resolve()));
@@ -144,11 +202,71 @@ async function openHostForwarder() {
   };
 }
 
-export async function withProgram(check: (hub: Program) => Promise<void>) {
+type CheckProgram = (hub: Program) => Promise<void>;
+
+async function buildPrograms(cwd: string) {
+  await prepareProtocol();
+  const [relay, hub, dispatcher] = await Promise.all([
+    buildPackage(root, "packages/app", join(cwd, "relay")),
+    buildPackage(root, "packages/hub", join(cwd, "hub")),
+    buildPackage(root, "packages/dispatcher", join(cwd, "dispatcher")),
+  ]);
+  return { relay, hub, dispatcher };
+}
+
+async function snapshotPrograms() {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-build-"));
+  try {
+    const builds = await buildPrograms(cwd);
+    const files = Object.entries(builds).map(([directory, build]) => ({
+      directory,
+      files: build.files.map((file) => {
+        const path = join(cwd, directory, file);
+        return {
+          file,
+          bytes: readFileSync(path),
+          mode: statSync(path).mode & 0o777,
+        };
+      }),
+    }));
+    return { builds, files };
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}
+
+let sharedSnapshot: ReturnType<typeof snapshotPrograms> | undefined;
+
+/** Reuse the built bytes across cases in this test process. Each case still
+ * installs its own copies with original modes so it can mutate its program or
+ * relay without affecting any other test. Databases, signing keys, clocks,
+ * listeners and subprocesses are created afresh by withProgram. */
+async function installSharedPrograms(cwd: string) {
+  sharedSnapshot ??= snapshotPrograms().catch((error) => {
+    sharedSnapshot = undefined;
+    throw error;
+  });
+  const { builds, files } = await sharedSnapshot;
+  for (const { directory, files: artifacts } of files) {
+    const destination = join(cwd, directory);
+    mkdirSync(destination);
+    for (const { file, bytes, mode } of artifacts) {
+      const path = join(destination, file);
+      writeFileSync(path, bytes);
+      chmodSync(path, mode);
+    }
+  }
+  return builds;
+}
+
+export async function withProgram(
+  check: CheckProgram,
+  prepare = installSharedPrograms,
+) {
   const cwd = mkdtempSync(join(tmpdir(), "jig-hub-program-"));
   try {
     await using forwarder = await openHostForwarder();
-    await check(await install(cwd, forwarder));
+    await check(await install(cwd, forwarder, await prepare(cwd)));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -157,15 +275,18 @@ export async function withProgram(check: (hub: Program) => Promise<void>) {
 interface ServeOptions {
   /** Configuration fields that differ for this start. */
   readonly overrides?: object;
-  /** A module the program loads first, to stand in for the network. */
-  readonly preload?: string;
+  /** A module, or modules, the program loads first, to stand in for the
+   * network or inject a fault. */
+  readonly preload?: string | readonly string[];
   readonly env?: Record<string, string>;
   /** End the program without a chance to finish anything. */
   readonly crash?: boolean;
   readonly fault?: (
-    child: Pick<Bun.Subprocess, "exited" | "signalCode">,
+    child: Pick<Bun.Subprocess, "exitCode" | "exited" | "signalCode">,
     stderr: Promise<string>,
   ) => Promise<void>;
+  /** How long the start may take, for a case whose start itself has to wait. */
+  readonly startMs?: number;
 }
 
 interface LogRow {
@@ -174,10 +295,17 @@ interface LogRow {
   readonly fields: Record<string, unknown>;
 }
 
-/** Every whole line the program logged. A crash can cut the last one. */
+/** What a start tells the operator while its PostgreSQL does not answer: the
+ * cause, and that it waits. A slow server is enough for it. */
+const AWAY_NOTICE =
+  /^[\w-]+: .*\nPostgreSQL is away\. This start tries again until its server answers, and ends once it has run for 20 minutes, so that its service manager does not give up on it\.\n/gm;
+
+/** Every whole line the program logged. A crash can cut the last one. Any other
+ * line that is no row of the log fails here. */
 function logRows(stderr: string): LogRow[] {
   return stderr
     .slice(0, stderr.lastIndexOf("\n") + 1)
+    .replace(AWAY_NOTICE, "")
     .split("\n")
     .filter((line) => line !== "")
     .map((line) => JSON.parse(line));
@@ -189,17 +317,9 @@ export type Program = Awaited<ReturnType<typeof install>>;
 async function install(
   cwd: string,
   forwarder: Awaited<ReturnType<typeof openHostForwarder>>,
+  { relay, hub, dispatcher }: Awaited<ReturnType<typeof buildPrograms>>,
 ) {
-  await prepareProtocol();
   const relayPath = join(cwd, "relay");
-  const installed = join(cwd, "hub");
-  const relay = await buildPackage(root, "packages/app", relayPath);
-  const hub = await buildPackage(root, "packages/hub", installed);
-  const dispatcher = await buildPackage(
-    root,
-    "packages/dispatcher",
-    join(cwd, "dispatcher"),
-  );
   const config = {
     instanceId: "hub",
     generation: 1,
@@ -220,7 +340,7 @@ async function install(
       feed: loopback,
       auth: loopback,
     },
-    shutdownMs: 2000,
+    shutdownMs: 10_000,
   };
   const signer = generateKeyPairSync("ed25519").privateKey;
   const hubKeyFingerprint = keyFingerprint(
@@ -244,25 +364,48 @@ async function install(
   function command(
     action: string,
     overrides: object = {},
-    preload?: string,
+    preload?: string | readonly string[],
     args: readonly string[] = [],
   ) {
     writeFileSync(
       join(cwd, "config.json"),
       JSON.stringify({ ...config, ...overrides }),
     );
+    const preloads =
+      preload === undefined
+        ? []
+        : typeof preload === "string"
+          ? [preload]
+          : preload;
     return [
       process.execPath,
       "--no-install",
       "--no-env-file",
       ...clock.preload,
       ...signIn.preload,
-      ...(preload === undefined ? [] : ["--preload", preload]),
+      ...preloads.flatMap((path) => ["--preload", path]),
       "hub/main.js",
       action,
       "config.json",
       ...args,
     ];
+  }
+  /** A start whose log is away waits for it. This one has run for as long as
+   * it may, so it ends with its first refusal. */
+  function late() {
+    const path = join(cwd, "late.js");
+    writeFileSync(
+      path,
+      `const now = performance.now.bind(performance);
+let late = 0;
+Object.defineProperty(performance, "now", { value: () => {
+  const at = now() + late;
+  late = ${LEAST_RUN_MS};
+  return at;
+} });
+`,
+    );
+    return path;
   }
   function run(
     action: string,
@@ -275,7 +418,9 @@ async function install(
     const ports =
       error && error !== "listener-bind-failed" ? freeListeners : {};
     const configured = { ...ports, ...overrides };
-    const result = Bun.spawnSync(command(action, configured, undefined, args), {
+    const isAway = action === "start" && error === "recovery-unavailable";
+    const preload = isAway ? late() : undefined;
+    const result = Bun.spawnSync(command(action, configured, preload, args), {
       cwd,
       env,
       timeout: 15000,
@@ -346,14 +491,14 @@ async function install(
       stdout: "pipe",
       stderr: "pipe",
     });
-    const errors = child.stderr.text();
+    const errors = collectProgramStderr(child.stderr);
     try {
       const stdout = await waitForProgramOutput(
         child,
         readProgramLine(child.stdout),
         errors,
         "Hub start before listeners",
-        10_000,
+        options.startMs ?? 10_000,
       );
       const { listeners, keyFingerprint } = JSON.parse(stdout);
       expect(keyFingerprint).toBe(hubKeyFingerprint);
@@ -366,22 +511,25 @@ async function install(
       using _listeners = primary ? exposeListeners(listeners) : undefined;
       await walk(listeners);
       if (options.fault) {
-        await options.fault(child, errors);
+        await options.fault(child, errors.text);
         return [];
       }
       if (options.crash) {
         child.kill("SIGKILL");
         await child.exited;
-        return logRows(await errors);
+        return logRows(await errors.text);
       }
       child.kill("SIGTERM");
-      // The child enforces its shutdown budget after receiving SIGTERM.
-      // A 2.2 s scheduling stall reproduced a false timeout. Allow the
-      // parent another 3 s to observe delivery and exit on a busy runner.
-      const exitCode = await within(child.exited, config.shutdownMs + 3_000);
-      if (exitCode === undefined)
-        throw new HubFixtureError("Hub shutdown exceeded its deadline");
-      const stderr = await errors;
+      // The child enforces its own shutdown budget after receiving SIGTERM.
+      // The parent waits for its exit; this guard only bounds a hang.
+      const { shutdownMs } = { ...config, ...overrides };
+      const exitCode = await waitForProgramExit(
+        child,
+        errors,
+        "Hub shutdown exceeded its deadline",
+        shutdownMs + 15_000,
+      );
+      const stderr = await errors.text;
       expectSpawnExit({ exitCode, stdout, stderr }, 0, "stop");
       expect(stderr + stdout).not.toMatch(/PRIVATE KEY|postgres:\/\//);
       const logs = logRows(stderr);
@@ -397,10 +545,7 @@ async function install(
       }
       return logs;
     } finally {
-      if (child.exitCode === null && child.signalCode === null)
-        child.kill("SIGKILL");
-      await child.exited;
-      await errors;
+      await killProgram(child, errors);
     }
   }
   /** The installed programs of one host that trusts this Hub's key. */
@@ -428,10 +573,15 @@ async function install(
     enrollment,
     clock,
     signIn,
-    hostConnection: (connected: boolean) =>
-      forwarder.forwardTo(connected ? activeHost : undefined),
+    hostConnection: forwarder.connect,
   };
 }
+
+/** The shortest timer that a moved clock can end. */
+const MOVED_TIMER_MS = 5_000;
+/** How long the Hub waits for one write to PostgreSQL. */
+const DATABASE_LIMIT_MS = 5_000;
+const SPARES_DATABASE = "spares-database";
 
 /** The wall clock of the installed programs, set from outside them: a preload
  * shifts what each one reads by the offset in a file, or stops it at the time
@@ -439,6 +589,7 @@ async function install(
  * share wall time so that their signed requests agree on the time. */
 function controlledClock(cwd: string) {
   const file = join(cwd, "clock-offset");
+  const moved = join(cwd, "clock-moves-timers");
   const real = () => Temporal.Now.instant().epochMilliseconds;
   let now = real;
   const write = (text: string) => {
@@ -457,9 +608,21 @@ function controlledClock(cwd: string) {
   set(0);
   writeFileSync(
     join(cwd, "clock.js"),
-    `const { readFileSync } = require("node:fs");
+    `const { existsSync, readFileSync } = require("node:fs");
 const real = Date.now;
-const setting = () => readFileSync(${JSON.stringify(file)}, "utf8");
+const moved = ${JSON.stringify(moved)};
+const spares =
+  existsSync(moved) && readFileSync(moved, "utf8") === ${JSON.stringify(SPARES_DATABASE)};
+let shown;
+const setting = () => {
+  if (shown !== undefined) return shown;
+  const text = readFileSync(${JSON.stringify(file)}, "utf8");
+  if (spares) {
+    shown = text;
+    setImmediate(() => { shown = undefined; });
+  }
+  return text;
+};
 const read = () => {
   const text = setting();
   return text.startsWith("=") ? Number(text.slice(1)) : real() + Number(text);
@@ -478,12 +641,34 @@ Object.defineProperty(performance, "now", { value: () => {
 } });
 Temporal.Now.instant = () => Temporal.Instant.fromEpochMilliseconds(read());
 Date.now = read;
+if (existsSync(moved)) {
+  const wait = globalThis.setTimeout;
+  globalThis.setTimeout = Object.assign((run, ms, ...rest) => {
+    if (!(ms >= ${MOVED_TIMER_MS}) || (spares && ms === ${DATABASE_LIMIT_MS}))
+      return wait(run, ms, ...rest);
+    const due = performance.now() + ms;
+    const timer = setInterval(() => {
+      if (performance.now() < due) return;
+      clearInterval(timer);
+      run(...rest);
+    }, 100);
+    return timer;
+  }, wait);
+}
 `,
   );
   return {
     preload: ["--preload", "./clock.js"],
     set,
     freeze,
+    /** Programs that start from now on also end a long timer once a forward
+     * offset has moved the clock past it. */
+    movesTimers: () => writeFileSync(moved, ""),
+    /** As `movesTimers`, but no step ends a database write that is under way:
+     * its limit stays on real time, and a program sees a step only between two
+     * turns of its event loop, as the Hub blocks while it waits for PostgreSQL.
+     * A step beside a write would otherwise pause the Hub. */
+    movesTimersBesideWrites: () => writeFileSync(moved, SPARES_DATABASE),
     now: () => now(),
   };
 }

@@ -472,6 +472,29 @@ test("a replacement snapshot without the open item has it read again", async () 
   await untilDom(() => text().includes("not-found"));
 });
 
+test("a replacement snapshot can refresh an open item with no storage write", async () => {
+  using item = await openItem();
+  const { work, asked, show, text } = item;
+  const before = work.feed(10, undefined);
+  const view = before.view;
+  if (!view) throw new Error("Missing test snapshot");
+  show(before);
+  asked[0]?.answer(10);
+  await untilDom(() => text().includes("Read at 10"));
+
+  show({
+    ...before,
+    view: {
+      ...view,
+      cursor: "replacement",
+      readPosition: { serial: 10, atMs: before.now + 1 },
+    },
+  });
+  await untilDom(() => asked.length === 2);
+  asked[1]?.miss();
+  await untilDom(() => text().includes("not-found"));
+});
+
 test("a withdrawal of an item the feed never listed has it read again", async () => {
   using item = await openItem();
   const { work, asked, show, text } = item;

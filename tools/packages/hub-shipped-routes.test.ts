@@ -10,6 +10,8 @@ import {
   readSignatures,
 } from "../design/hub-controllers/signatures.ts";
 import { REQUEST_DIRECTIONS } from "../design/hub-controllers/codec.ts";
+import { readsQuery } from "../../packages/hub/src/server/routes.ts";
+import { companySignIn } from "./hub-program-oidc.ts";
 import { provisionAnchor, withProgram } from "./hub-program-install.ts";
 import { sendRequest, type WireRequest } from "./hub-server-wire.ts";
 import {
@@ -31,6 +33,8 @@ const viewer = (route: string) => [`feed ${route}`, `auth ${route}`];
 /** Operations the registry defers that the Hub already serves. Any other
  * deferred operation must stay absent. */
 const AHEAD = new Set([
+  "auth GET /auth/callback",
+  "auth GET /auth/login",
   "auth GET /auth/me",
   "host POST /v1/merge/send",
   ...["wish", "withdraw", "show"].flatMap((name) =>
@@ -47,6 +51,9 @@ const BESIDE = new Map<string, string>([
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
+  // The front brings the browser here after a consent at Atlassian.
+  ["feed GET /sources/jira/callback", "jira.consent.callback"],
+  ["host POST /v1/effect/sent-text", "effect.sent-text"],
   ...Object.entries({
     "/feed/health/deliveries": "health.deliveries",
     "/feed/health/stall": "health.stall",
@@ -59,6 +66,8 @@ const BESIDE = new Map<string, string>([
     "/feed/rollout/status": "rollout.status",
     "/feed/work/diff": "work.diff",
     "/feed/work/rounds": "work.rounds",
+    "/feed/write/check": "write.check",
+    "/feed/write/settle": "write.settle",
   }).flatMap(([path, name]) =>
     viewer(`POST ${path}`).map((route) => [route, name] as const),
   ),
@@ -192,7 +201,10 @@ test.skipIf(!postgres)(
     await withProgram(async (program) => {
       const { cwd, config, run, serve, enrollment, clock, signIn } = program;
       await using apis = await openSources(config.instanceId);
-      const overrides = { sources: sourcesConfig(cwd, apis.registry) };
+      const overrides = {
+        ...companySignIn(cwd),
+        sources: sourcesConfig(cwd, apis.registry),
+      };
       await using anchor = await provisionAnchor(postgres ?? "");
       writeFileSync(config.recoveryUrlFile, anchor.writer);
       writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
@@ -356,3 +368,10 @@ test.skipIf(!postgres)(
   },
   60_000,
 );
+
+test("only the browser that comes back from Atlassian brings the feed a query", () => {
+  const path = "/sources/jira/callback";
+  expect(readsQuery("feed", path)).toBe(true);
+  expect(readsQuery("feed", "/feed/snapshot")).toBe(false);
+  expect(readsQuery("webhooks", path)).toBe(false);
+});

@@ -1,26 +1,16 @@
 // Scope: what the publisher says in a pull request's review: one reply to each
 // thread a round answered, and the resolution its owner allows. A reply carries
 // a hidden mark, so that one whose answer was lost is found and never repeated.
+import { githubGraphql, type Json, list, object } from "./github-graphql.ts";
 import { person, Unanswered } from "./problem.ts";
-
-const ANSWER_BYTES = 16 << 20;
-const DEADLINE_MS = 20_000;
-
-type Json = Readonly<Record<string, unknown>>;
-const object = (value: unknown): Json =>
-  typeof value === "object" && value !== null ? (value as Json) : {};
-const list = (value: unknown): readonly Json[] =>
-  Array.isArray(value) ? value.map(object) : [];
-
-/** GitHub's words for a request that it read and will not carry out. */
-const REFUSALS = ["NOT_FOUND", "FORBIDDEN", "UNPROCESSABLE"];
 
 const COMMENTS =
   "comments(last: 100) { totalCount nodes { id body viewerDidAuthor } }";
 const PULL = "id number repository { nameWithOwner }";
 const LOOK = `query JigThread($id: ID!) { node(id: $id) { __typename
   ... on PullRequestReviewThread { isResolved ${COMMENTS} pullRequest { ${PULL} } }
-  ... on PullRequestReview { pullRequest { ${PULL} ${COMMENTS} } } } }`;
+  ... on PullRequestReview { pullRequest { ${PULL} ${COMMENTS} } }
+  ... on IssueComment { pullRequest { ${PULL} ${COMMENTS} } } } }`;
 const REPLY = `mutation JigReply($id: ID!, $body: String!) {
   made: addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $id, body: $body }) { comment { id } } }`;
 const COMMENT = `mutation JigComment($id: ID!, $body: String!) {
@@ -37,44 +27,14 @@ export interface ThreadPlace {
 export type Written = { readonly id: string } | { readonly refused: string };
 
 export function githubThreads(api: string, repo: string, token: () => string) {
-  const url = `${api.replace(/\/v3$/, "")}/graphql`;
+  const ask = githubGraphql(
+    api,
+    token,
+    "GitHub did not answer about the review",
+  );
 
-  async function ask(
-    query: string,
-    variables: Readonly<Record<string, string>>,
-  ): Promise<{ readonly data: Json } | { readonly refused: string }> {
-    const unanswered = () =>
-      new Unanswered("GitHub did not answer about the review");
-    const bearer = `Bearer ${token()}`;
-    let answer: Json;
-    try {
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          Authorization: bearer,
-          "Content-Type": "application/json",
-          "User-Agent": "jig-dispatcher",
-        },
-        body: JSON.stringify({ query, variables }),
-        redirect: "manual",
-        signal: AbortSignal.timeout(DEADLINE_MS),
-      });
-      const text = await response.text();
-      if (response.status !== 200 || text.length > ANSWER_BYTES)
-        throw unanswered();
-      answer = object(JSON.parse(text));
-    } catch {
-      throw unanswered();
-    }
-    const errors = list(answer.errors);
-    if (!errors.length) return { data: object(answer.data) };
-    const refused = errors.find(({ type }) => REFUSALS.includes(String(type)));
-    if (!refused) throw unanswered();
-    return { refused: String(refused.type) };
-  }
-
-  /** The thread as it is, if it is one of this pull request. A review that
-   * asked for changes without a thread is answered on the pull request. */
+  /** The thread as it is, if it is one of this pull request. A review or a
+   * summary comment has no thread, and is answered on the pull request. */
   async function look({ prNumber, threadId }: ThreadPlace) {
     const answer = await ask(LOOK, { id: threadId });
     if ("refused" in answer) return undefined;

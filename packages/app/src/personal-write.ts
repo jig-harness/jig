@@ -40,6 +40,8 @@ import {
 } from "./direct-dispatch.ts";
 import {
   CONFIRM_RESERVE,
+  carriedLabel,
+  carriesAnyLabel,
   GitHubError,
   type GitHubTarget,
   sameLogin,
@@ -758,10 +760,7 @@ export class PersonalWrites {
     await this.#actor(account, confirm);
     const live = await this.#target(place, account);
     if (!live.open) refuse("This issue is closed.");
-    if (
-      pickup &&
-      (live.labels?.includes(pickup.label) || live.labels?.includes("jig:hold"))
-    )
+    if (pickup && carriesAnyLabel(live.labels, [pickup.label, "jig:hold"]))
       refuse("GitHub already shows the pickup label or a hold.");
     if (!pickup && live.assignees.length)
       refuse(`Already assigned to ${live.assignees.join(", ")}.`);
@@ -1046,7 +1045,7 @@ export class PersonalWrites {
     if (attempt.kind === "dispatch") {
       const { assignees, labels } = await this.#target(place, account);
       const found = place.pickup
-        ? labels?.includes(place.pickup.label)
+        ? carriedLabel(labels, place.pickup.label) !== undefined
         : assignees.some((who) => sameLogin(who, attempt.sender.dispatchTo));
       return found ? {} : undefined;
     }

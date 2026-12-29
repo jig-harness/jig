@@ -487,6 +487,14 @@ export const MACHINE: RecordKind[] = [
   ),
   plain(
     "machine",
+    "agent-comment-receipt",
+    "harness:shared/review-threads/agent-receipts.ts",
+    "~/.jig/agent-comments/<digest of the comment's ID>.json",
+    1,
+    "One review comment an agent on this machine posted: its node ID, a digest of its text and, for an answer, the fixing commit and the test. A comment without one, or changed since, counts as a person's.",
+  ),
+  plain(
+    "machine",
     "reflection-pending",
     "harness:shared/reflection/journal.ts",
     "~/.jig/pending/<repo>-<hash>/<time>-<16 hex>.jsonl",

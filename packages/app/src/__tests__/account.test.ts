@@ -1,10 +1,10 @@
 // Scope: what the menu under the initials and the Account page say about the
 // person the Hub knows, and what they leave out where it says nothing.
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { AccountCard, identity, ProfileMenu } from "../account.ts";
 import { h } from "../dom.ts";
 import type { LiveState } from "../live-viewer.ts";
-import { useDocument } from "./dom.ts";
+import { until, useDocument } from "./dom.ts";
 
 useDocument();
 
@@ -109,6 +109,76 @@ test("Sign out ends this device's notices first, then names the gateway", async 
     // The next person does not read what the last one was told.
     menu.update(stateOf({ ...maya, principalId: "front:bob" }), false);
     expect(menu.root.querySelector(".sign-out > p")?.textContent).toBe("");
+  }
+});
+
+test("Sign out ends a company's session, and says that the provider's goes on", async () => {
+  const ada = { ...maya, principalId: "oidc:0a1b" };
+  for (const [ended, left, words] of [
+    [true, true, "You are signed out."],
+    [false, true, "You are signed out."],
+    [true, false, "Could not sign you out"],
+    [true, "unreachable", "Could not sign you out"],
+  ] as const) {
+    const steps: string[] = [];
+    const session = {
+      end: async () => {
+        steps.push("session");
+        if (left === "unreachable") throw new TypeError("offline");
+        return left;
+      },
+      left: (notices: boolean) => void steps.push(`left ${notices}`),
+    };
+    const endDevice = async () => {
+      steps.push("notices");
+      return ended;
+    };
+    const menu = new ProfileMenu(h("label"), endDevice, session);
+    const card = new AccountCard(endDevice, session);
+    for (const view of [menu, card]) {
+      view.update(stateOf(ada), false);
+      const leave = view.root.querySelector<HTMLElement>(".sign-out");
+      expect(leave?.hidden).toBe(false);
+      const said = leave?.querySelector<HTMLElement>("p:last-child");
+      expect(said?.hidden).toBe(false);
+      expect(said?.textContent).toContain("own sign-in stays open");
+      leave?.querySelector("button")?.click();
+      await until(() => leave?.textContent?.includes(words) === true);
+      // The notices need the session, so they end before it.
+      expect(steps.splice(0)).toEqual([
+        "notices",
+        "session",
+        ...(left === true ? [`left ${ended}`] : []),
+      ]);
+      expect(leave?.textContent).not.toContain("gateway");
+    }
+    menu.update(stateOf(maya), false);
+    const note = menu.root.querySelector<HTMLElement>(
+      ".sign-out > p:last-child",
+    );
+    expect(note?.hidden).toBe(true);
+  }
+});
+
+test("notices that never end do not keep a person signed in", async () => {
+  const deadline = new AbortController();
+  const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(
+    deadline.signal,
+  );
+  try {
+    const left: boolean[] = [];
+    const card = new AccountCard(() => new Promise(() => undefined), {
+      end: async () => true,
+      left: (notices) => void left.push(notices),
+    });
+    card.update(stateOf({ ...maya, principalId: "oidc:0a1b" }));
+    card.root.querySelector<HTMLElement>(".sign-out button")?.click();
+    expect(timeout).toHaveBeenCalledWith(15_000);
+    deadline.abort();
+    await until(() => left.length > 0);
+    expect(left).toEqual([false]);
+  } finally {
+    timeout.mockRestore();
   }
 });
 

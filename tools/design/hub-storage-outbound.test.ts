@@ -280,7 +280,7 @@ test("a restore reopens an inherited probe, and its late success changes nothing
   await clock.advance((nextProbeAtMs ?? 0) - clock.wallMs());
   const { send, release, sends } = controlledSend<ProbeSend>();
   const probing = runProbe(first, probeRequest({ send }));
-  while (sends() === 0) await Promise.resolve();
+  while (sends() === 0) await Bun.sleep(1);
   const { probe } = await record(first);
   f.db.query("VACUUM INTO ?").run(backup);
 
@@ -315,7 +315,7 @@ test("a restart waits out an inherited probe and then opens the hold again", asy
   await clock.advance((nextProbeAtMs ?? 0) - clock.wallMs());
   const { send, sends } = controlledSend<ProbeSend>();
   void runProbe(first, probeRequest({ send }));
-  while (sends() === 0) await Promise.resolve();
+  while (sends() === 0) await Bun.sleep(1);
   first[Symbol.dispose]();
 
   using second = await startOutbound(f, clock);
@@ -624,7 +624,7 @@ test.each(["open", "half-open"])(
       await clock.advance((nextProbeAtMs ?? 0) - clock.wallMs());
       const { send, sends } = controlledSend<ProbeSend>();
       void runProbe(first, probeRequest({ send }));
-      while (sends() === 0) await Promise.resolve();
+      while (sends() === 0) await Bun.sleep(1);
     }
     expect(await record(first)).toMatchObject({ state });
     first[Symbol.dispose]();

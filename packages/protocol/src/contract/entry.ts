@@ -13,6 +13,12 @@ export const ACTIVE_WORK_HEADER = "x-jig-active-work";
 export const WORK_PARENT_REF_HEADER = "x-jig-work-parent-ref";
 /** Work rows can name a weighted priority lane that holds a pickup. */
 export const PAUSED_LANE_HEADER = "x-jig-paused-lane";
+/** Work rows can link what a follow-up wrote to the tracker. */
+export const FOLLOWUP_WRITES_HEADER = "x-jig-followup-writes";
+
+/** Work rows can say that a pull request was opened outside the Hub, and since
+ * when one is ready to merge. */
+export const PULL_STANDING_HEADER = "x-jig-pull-standing";
 
 /** HTTP clients opt in before receiving the optional Work timing fields. */
 export const WORK_TIMING_ACCEPT =

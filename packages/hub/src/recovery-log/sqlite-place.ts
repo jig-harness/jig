@@ -11,6 +11,7 @@ import {
   writeSync,
 } from "node:fs";
 import { dirname } from "node:path";
+import { rewriteFlushed, settleFlushed } from "../storage/disk-flush.ts";
 
 // SQLite proves that its pages are whole, never that they are the newest ones.
 // So the log says which file it is, and a note beside it says how this file
@@ -45,6 +46,65 @@ export class RecoveryLogFault extends Error {
   }
 }
 
+/** A refusal that rests on a look at both the log and its copy. A read that
+ * failed during that look can have changed what it found. */
+export class PairFault extends RecoveryLogFault {}
+
+/** The synchronous copy is damaged or no log. No damage was found in the log itself. */
+export class UnusableCopy extends PairFault {
+  constructor(copyPath: string, cause: unknown) {
+    super("log-invalid", copyPath, cause);
+    this.name = "UnusableCopy";
+  }
+}
+
+/** The synchronous copy looks whole by itself, but lost something or was put
+ * back. The log beside it is whole and holds all that the copy tells of. */
+export class PoorerCopy extends PairFault {
+  constructor(copyPath: string, cause: unknown) {
+    super("log-replaced", copyPath, cause);
+    this.name = "PoorerCopy";
+  }
+}
+
+/** One of the two files is whole, but the other one tells of something that it
+ * lacks. Nothing in the files shows whether the Hub ever acknowledged that, so
+ * only a person can decide to go on with the whole one. */
+export class LossyWay extends PairFault {
+  readonly source: "log" | "copy";
+  constructor(fault: RecoveryLogFault, source: "log" | "copy") {
+    super(fault.code, fault.path, fault);
+    this.name = "LossyWay";
+    this.source = source;
+  }
+}
+
+/** Neither the log nor its copy is a whole file that a command could make the
+ * other one from. */
+export class NoWholeLog extends PairFault {
+  /** Only the copy was looked at, because there is no log. */
+  readonly isAlone: boolean;
+  constructor(fault: RecoveryLogFault, isAlone = false) {
+    super(fault.code, fault.path, fault);
+    this.name = "NoWholeLog";
+    this.isAlone = isAlone;
+  }
+}
+
+/** Whether a refusal may come from a read that failed and not from what the file
+ * holds. SQLite reports a read that ends with EIO inside a statement as
+ * SQLITE_CORRUPT, exactly like a damaged page. */
+export function mayBeFailedRead(fault: RecoveryLogFault): boolean {
+  let at: unknown = fault;
+  while (at instanceof RecoveryLogFault) at = at.cause;
+  const primary = at instanceof SQLiteError ? at.errno & 0xff : undefined;
+  if (primary === 11) return true;
+  // Any other error of SQLite is certain about the one file that it was met in.
+  if (fault instanceof NoWholeLog && fault.isAlone)
+    return primary === undefined;
+  return fault instanceof PairFault;
+}
+
 /** The fault behind an error of SQLite or of the file system. */
 export function faultOf(error: unknown, path: string): RecoveryLogFault {
   if (error instanceof RecoveryLogFault) return error;
@@ -53,7 +113,9 @@ export function faultOf(error: unknown, path: string): RecoveryLogFault {
     const primary = error.errno & 0xff;
     if (primary === 5 || primary === 6)
       return new RecoveryLogFault("log-busy", path, error);
-    if (primary === 11 || primary === 26)
+    // 1 is a statement that does not fit the tables. The Hub's own statements
+    // never change, so the tables are not those of a log.
+    if (primary === 1 || primary === 11 || primary === 26)
       return new RecoveryLogFault("log-invalid", path, error);
     if (primary === 13) return new RecoveryLogFault("log-full", path, error);
   }
@@ -139,6 +201,27 @@ export function syncDirectory(of: string) {
   }
 }
 
+/** Make a log's last entries durable before anything relies on them. An earlier
+ * process may have ended after a flush that failed. What it wrote last can then
+ * be read and is on no disk, and a power cut would take it with every entry
+ * behind it. The caller holds the write lock. */
+export function rewriteWal(path: string) {
+  try {
+    rewriteFlushed(`${path}-wal`);
+  } catch (error) {
+    throw faultOf(error, path);
+  }
+}
+
+/** The same for a log that a Hub may serve from. */
+export function settleWal(path: string) {
+  try {
+    settleFlushed(`${path}-wal`);
+  } catch (error) {
+    throw faultOf(error, path);
+  }
+}
+
 export const noteFile = (path: string) => `${path}-note`;
 
 function writeNote(path: string, text: string) {
@@ -154,11 +237,36 @@ function writeNote(path: string, text: string) {
   syncDirectory(path);
 }
 
+function readNote(path: string): string | undefined {
+  try {
+    return readFileSync(noteFile(path), "utf8").trim();
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT")
+      return undefined;
+    throw error;
+  }
+}
+
+/** How many changes the main file held before a change that was announced and
+ * has not ended. */
+export function announcedChange(
+  path: string,
+  note = readNote(path),
+): number | undefined {
+  const settled = /^changing (\d+)$/.exec(note ?? "")?.[1];
+  return settled === undefined ? undefined : Number(settled);
+}
+
 /** Announce a change of the main file, which holds `settled` changes by itself
  * until then. A process that dies during the change leaves this note. Then a
- * file that holds fewer is an older copy. */
-export const noteChanging = (path: string, settled: number) =>
-  writeNote(path, `changing ${settled}`);
+ * file that holds fewer is an older copy. A note that such a process left stays:
+ * no disk may have what it wrote, so a power cut can take the file back to the
+ * count in that note. The name of the note may be on no disk either. */
+export function noteChanging(path: string, settled: number) {
+  if (announcedChange(path) === undefined)
+    writeNote(path, `changing ${settled}`);
+  else syncDirectory(path);
+}
 
 /** Record the main file after its change. SQLite has synced it by then, with
  * its times, so a power cut cannot leave a note that is newer than the file. */
@@ -171,16 +279,9 @@ export function matchesNote(
   path: string,
   settledChanges: (path: string) => number | undefined,
 ): boolean {
-  let note: string;
-  try {
-    note = readFileSync(noteFile(path), "utf8").trim();
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return false;
-    throw error;
-  }
-  const changing = /^changing (\d+)$/.exec(note);
-  if (!changing) return note === `changed ${stamp(path)}`;
+  const note = readNote(path);
+  const announced = announcedChange(path, note);
+  if (announced === undefined) return note === `changed ${stamp(path)}`;
   const settled = settledChanges(path);
-  return settled === undefined || settled >= Number(changing[1]);
+  return settled === undefined || settled >= announced;
 }

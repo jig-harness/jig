@@ -149,6 +149,7 @@ export const MARKER_SCHEMAS = {
 export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "summary-answer": "A fingerprint in a marker line.",
   "thread-reply": "A marker at the end of a prose reply.",
+  "agent-review-comment": "A station and a run in a marker line.",
   "deferred-section": "A prose section with space-separated entry attributes.",
   "ai-review-summary": "Reviewer prose and commit marker text.",
   "ai-review-round": "Reviewer round and backlog marker text.",
@@ -167,6 +168,8 @@ export const NON_JSON_MARKERS: Readonly<Record<string, string>> = {
   "epic-acceptance-verdict": "A verdict word on a marker line.",
   "epic-sweep": "A digest on an epic closure proposal marker.",
   "epic-waiver": "A marker on a person's epic closure decision.",
+  "epic-closing":
+    "A marker with the digest of the confirmation an epic is closed on, and on a moved child or the standing list the epic's key and the child's state.",
 };
 
 /** The media whose kinds the chapter covers. */

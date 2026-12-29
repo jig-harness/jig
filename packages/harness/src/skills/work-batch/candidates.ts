@@ -226,7 +226,7 @@ function score(
   total += sizeScore;
   reasons.push(`${size} (+${sizeScore})`);
 
-  if (issue.labels.includes(policy.followupLabel)) {
+  if (lower(issue.labels).includes(policy.followupLabel.toLowerCase())) {
     total += policy.ranking.provenance;
     reasons.push(`review follow-up (+${policy.ranking.provenance})`);
   }
@@ -589,9 +589,9 @@ async function runIssueAnchor(
     };
     // No gap read: the children are read whatever their size, so one with
     // no size is held back in `excluded`, naming the size to set.
-    const children = await tracker.openChildren(key);
-    const checked = await batchScreens(tracker, policy, children, allowance);
-    return buildProposal(anchor, checked, policy, opts, warnings, []);
+    const kids = await tracker.openChildren(key);
+    const checked = batchScreens(tracker, policy, kids, allowance, warnings);
+    return buildProposal(anchor, await checked, policy, opts, warnings, []);
   }
 
   const poolLabels = seedPoolLabels(key, seed, policy, opts);
@@ -779,12 +779,12 @@ const REVALIDATION_FIELDS: ReadonlyArray<{
   {
     key: "type",
     render: (c, p) =>
-      `type: ${listed(p.typeFacet ? (c.type === null ? [] : [c.type]) : c.labels.filter((l) => p.typeLabels?.includes(l)))}`,
+      `type: ${listed(p.typeFacet ? (c.type === null ? [] : [c.type]) : c.labels.filter((l) => p.typeLabels !== null && lower(p.typeLabels).includes(l.toLowerCase())))}`,
   },
   {
     key: "repo",
     render: (c, p) =>
-      `repo: ${listed(c.labels.filter((l) => p.repoLabels.includes(l)))}`,
+      `repo: ${listed(c.labels.filter((l) => lower(p.repoLabels).includes(l.toLowerCase())))}`,
   },
   {
     key: "context",

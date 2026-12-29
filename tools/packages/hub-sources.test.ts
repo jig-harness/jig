@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
 import type { IntakeDefect } from "../../packages/hub/src/intake/index.ts";
+import type { CredentialChange } from "../../packages/hub/src/program/credential-refusals.ts";
 import { createSourceBindings } from "../../packages/hub/src/core/source-bindings/service.ts";
 import { generateCheckpointKeyPair } from "../../packages/hub/src/core/source-bindings/signing.ts";
 import { connectSources } from "../../packages/hub/src/program/sources.ts";
@@ -97,6 +98,7 @@ async function open(
     wallMs: Temporal.Now.instant().epochMilliseconds,
   });
   const defects: IntakeDefect[] = [];
+  const credentials: CredentialChange[] = [];
   const added: string[] = [];
   const sent: { url: string; method: string; credential: string | null }[] = [];
   // The recovered storage adds what the SQLite one leaves to its coordinator.
@@ -168,6 +170,7 @@ async function open(
         });
     },
     onDefect: (defect) => defects.push(defect),
+    onCredential: (change) => credentials.push(change),
   });
   /** Wait with a deadline for every in-flight loopback request to finish. */
   async function settle(deadlineMs = 5_000) {
@@ -202,6 +205,7 @@ async function open(
     clock,
     storage,
     defects,
+    credentials,
     added,
     sent,
     intake,
@@ -742,6 +746,135 @@ test("a token that ended sends nothing, and the Hub reads again soon after its r
   hub.trackScopeChecks();
   await hub.pass(() => hasRow(hub.db), 120_000);
   expect(gap(hub.db).status).toBe("closed");
+});
+
+test("a token GitHub refuses shows on Health with what to do until GitHub answers it again", async () => {
+  // One owner and its only repository: the notice cannot go through it.
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  const { github } = hub.sources;
+  const renewals = () =>
+    hub.intake.sourceHealth([String(REPO_ID)]).tokenRenewals;
+  // A static token has nothing to renew, so Health says nothing of it.
+  expect(renewals()).toBeUndefined();
+  await hub.deliver();
+  writeFileSync(github.tokenFile, "revoked-token\n");
+  await using _running = hub.intake.start();
+  await hub.pass(() => gap(hub.db).status === "open", 60_000);
+  expect(gap(hub.db).reason).toBe("access-missing");
+  expect(renewals()).toEqual([
+    expect.objectContaining({
+      ownerId: LOCATION.ownerId,
+      state: "failed",
+      reason: expect.stringMatching(/GitHub refuses.*replace or renew/i),
+    }),
+  ]);
+  expect(JSON.stringify(renewals())).not.toContain(github.tokenFile);
+  expect(hub.credentials).toEqual([
+    expect.objectContaining({
+      source: "github",
+      ownerId: LOCATION.ownerId,
+      refused: true,
+    }),
+  ]);
+
+  // The next delivery is read with the replaced token, and Health clears.
+  writeFileSync(github.tokenFile, `${TOKENS.github}\n`);
+  await hub.deliver({ action: "labeled" });
+  await hub.pass(() => renewals() === undefined, 120_000);
+  expect(hub.credentials.map(({ refused }) => refused)).toEqual([true, false]);
+});
+
+test("a registry token GitHub refuses at the start shows on Health though no read runs", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { registryToken: "revoked-token\n" },
+  );
+  const renewals = () =>
+    hub.intake.sourceHealth([String(REPO_ID)]).tokenRenewals;
+  await using _running = hub.intake.start();
+  await hub.pass(() => renewals() !== undefined, 60_000);
+  expect(renewals()).toEqual([
+    expect.objectContaining({
+      ownerId: LOCATION.ownerId,
+      state: "failed",
+      reason: expect.stringContaining("shared registry token file"),
+    }),
+  ]);
+  expect(hub.credentials).toEqual([
+    expect.objectContaining({
+      source: "registry",
+      ownerId: null,
+      refused: true,
+    }),
+  ]);
+});
+
+const readsOf = (hub: OpenHub) =>
+  hub.intake.sourceHealth([String(REPO_ID)]).sourceReads ?? [];
+const readOf = (hub: OpenHub, kind: string) =>
+  readsOf(hub).find(({ source }) => source === kind);
+
+test("a key Linear refuses shows on Health with what to do until Linear answers it again", async () => {
+  await using hub = await open();
+  const { tokenFile } = hub.sources.linear;
+  const { JigLinearOpenIssues: openIssues } = hub.answers;
+  if (!openIssues) throw new Error("the fixture lists a team's issues");
+  hub.answers.JigLinearChangedIssues = openIssues;
+  writeFileSync(tokenFile, "revoked-key\n");
+  expect(readOf(hub, "linear")).toMatchObject({ state: "waiting" });
+  await using _running = hub.intake.start();
+  await hub.pass(() => readOf(hub, "linear")?.state === "refused", 120_000);
+  expect(readOf(hub, "linear")?.reason).toMatch(
+    /Linear refuses.*Replace the Linear token file/,
+  );
+  // GitHub's reads go on, and Health says so.
+  await hub.pass(() => readOf(hub, "github")?.state === "ok", 120_000);
+  expect(JSON.stringify(readsOf(hub))).not.toContain("revoked-key");
+  expect(JSON.stringify(readsOf(hub))).not.toContain(tokenFile);
+
+  writeFileSync(tokenFile, `${TOKENS.linear}\n`);
+  await hub.pass(() => readOf(hub, "linear")?.state === "ok", 1_200_000);
+  expect(readOf(hub, "linear")?.readAtMs).toBeGreaterThan(0);
+});
+
+test("the time to an effect counts from the delivery's receipt, not from the start that read it", async () => {
+  await using hub = await open((sources) => ({
+    ...sources,
+    linear: undefined,
+  }));
+  // Received while nothing reads: the Hub was stopping.
+  await hub.deliver();
+  await hub.clock.advance(180_000);
+  await using _running = hub.intake.start();
+  await hub.pass(
+    () => readOf(hub, "github")?.deliveries !== undefined,
+    180_000,
+  );
+  const took = readOf(hub, "github")?.deliveries;
+  expect(took?.count).toBe(1);
+  expect(took?.slowestMs).toBeGreaterThanOrEqual(180_000);
+  expect(took?.averageMs).toBe(took?.slowestMs);
+});
+
+test("a stop waits for no delivery that has had no effect yet", async () => {
+  await using hub = await open(
+    (sources) => ({ ...sources, linear: undefined }),
+    { silent: true },
+  );
+  const receipt = '{"kind":"delivery","entity":"waiting","version":1}';
+  hub.db
+    .query("INSERT OR IGNORE INTO partition_head VALUES (?,'repo',0,NULL,NULL)")
+    .run(REPO_PARTITION);
+  hub.db
+    .query("INSERT INTO event_record VALUES (?,'delivery','waiting',1,?,1,?)")
+    .run(REPO_PARTITION, PULL, receipt);
+  const running = hub.intake.start();
+  // The scripted clock stands still, so only the stop itself can end this.
+  await running[Symbol.asyncDispose]();
+  expect(readOf(hub, "github")?.deliveries).toBeUndefined();
 });
 
 const shortOf = (hub: OpenHub, repositoryId = REPO_ID) =>

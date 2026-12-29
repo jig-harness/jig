@@ -677,13 +677,12 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill resolve-r
 ```
 
 An accepted fix that fails formatting, types, tests, or build is not a fix yet.
-`resolve-thread.ts` exits `6` (`REPLY_REQUIRED`) unless the resolving login
-posted a reply after the last substantive reviewer comment. With `drive-pr`
-installed, the canonical transparent bot confirmation or chat acknowledgement
-after that reply does not require another answer; without it, every later
-reviewer comment requires a fresh reply. Unreadable reply evidence exits
-`1`; neither exit resolves the thread. This checks the script's caller only:
-direct forge mutations remain outside this guard.
+`resolve-thread.ts` exits `6` (`REPLY_REQUIRED`) unless the resolving login posted a reply after the last substantive
+reviewer comment. With `drive-pr` installed, a canonical transparent bot confirmation or chat acknowledgement after
+that reply needs no other answer; without it, every later reviewer comment does. It also exits `6` where only that
+login wrote in the thread, unless an agent opened and answered it as [references/agent-threads.md](references/agent-threads.md)
+says: read that before posting a finding of your own. Unreadable evidence exits `1`.
+Neither exit resolves the thread; direct forge mutations remain outside this guard.
 Resolving its thread here closes the one place the finding was tracked, and a
 converged-looking PR can then carry broken code. The same risk applies to a
 `moot` thread whose only reason is an unpushed sibling fix in this round: if

@@ -23,12 +23,13 @@ import { storedReadinessBody } from "../../packages/hub/src/storage/pull-readine
 import { storedSettlementBody } from "../../packages/hub/src/storage/pull-settlement.ts";
 import { takenNumbers } from "../../packages/hub/src/storage/pull-takeover.ts";
 import {
-  changeColumns,
+  changeField,
   changeReader,
   KEPT_CHANGES,
   keptChangeTimes,
   sourceChangedAt,
 } from "../../packages/hub/src/storage/source-change.ts";
+import { completeWorkRead } from "../../packages/hub/src/storage/work-read-rows.ts";
 import { HELD_READ_GAP_MS } from "../../packages/hub/src/viewer/feed-reads.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
 import { asAlice, ask, frame, terms } from "./hub-viewer-requests.ts";
@@ -59,6 +60,7 @@ const VIEWS = ["work", "merge", "inbox", "health"];
 function countRuns() {
   const runs = new Map<string, number>();
   const rows = new Map<string, number>();
+  const given: { readonly text: string; readonly rows: unknown[] }[] = [];
   const wrapped = new WeakSet<object>();
   type Statement = ReturnType<Database["prepare"]>;
   const count = (statement: Statement, text: string) => {
@@ -68,8 +70,13 @@ function countRuns() {
       ((...values: never[]) => {
         runs.set(text, (runs.get(text) ?? 0) + 1);
         const found = run.apply(statement, values);
-        const given = Array.isArray(found) ? found.length : found ? 1 : 0;
-        rows.set(text, (rows.get(text) ?? 0) + given);
+        const gave: unknown[] = Array.isArray(found)
+          ? found
+          : found
+            ? [found]
+            : [];
+        given.push({ text, rows: gave });
+        rows.set(text, (rows.get(text) ?? 0) + gave.length);
         return found;
       }) as never;
     statement.all = counted(statement.all);
@@ -96,6 +103,7 @@ function countRuns() {
   return {
     runs,
     rows,
+    given,
     [Symbol.dispose]: () => {
       for (const spy of spies) spy.mockRestore();
     },
@@ -104,8 +112,11 @@ function countRuns() {
 
 /** Each row a statement gives with an item's change time walked that item's
  * confirmations and hints. */
-const histories = (rows: ReadonlyMap<string, number>) =>
-  runsOf(rows, /sourceUpdatedAtMs'\),0\)/);
+const BODIES = /sourceUpdatedAtMs'\),0\)/;
+const histories = (rows: ReadonlyMap<string, number>) => runsOf(rows, BODIES);
+
+/** A statement that reads items' confirmations and hints, or counts them. */
+const HISTORY = /sourceUpdatedAtMs'\),0\)|count\(\*\)\|\|':'/;
 
 const runsOf = (runs: ReadonlyMap<string, number>, match: RegExp) =>
   [...runs].filter(([text]) => match.test(text)).reduce((n, [, c]) => n + c, 0);
@@ -126,6 +137,20 @@ function effectWalks(hub: TestHub, runs: ReadonlyMap<string, number>) {
         ),
     )
     .reduce((sum, [, count]) => sum + count, 0);
+}
+
+/** How each run that looks for the unsettled effects finds them. */
+function unsettledSeeks(hub: TestHub, runs: ReadonlyMap<string, number>) {
+  using db = new Database(hub.config.databasePath, { readonly: true });
+  return [...runs]
+    .filter(([text]) => text.includes("effect AS unsettled"))
+    .flatMap(([text, count]) =>
+      db
+        .query<{ detail: string }, []>(`EXPLAIN QUERY PLAN ${text}`)
+        .all()
+        .filter(({ detail }) => / unsettled\b/.test(detail))
+        .flatMap(({ detail }) => Array<string>(count).fill(detail)),
+    );
 }
 
 async function openDashboard(scratch: ReturnType<typeof enrollmentScratch>) {
@@ -191,6 +216,10 @@ test("reading what changed walks the effects a fixed number of times, not per re
   // One walk each finds the openings, the managed pulls and the links of the
   // work, for both repositories together.
   expect(effectWalks(hub, counted.runs)).toBeLessThanOrEqual(3);
+  // The Inbox and its next deadline each look for writes under way. The index
+  // leads to those few, so the settled ones are not read.
+  const seek = "SEARCH unsettled USING INDEX expiry_due (p=? AND status=?)";
+  expect(unsettledSeeks(hub, counted.runs)).toEqual([seek, seek]);
 }, 60_000);
 
 test("a Work list read again reads the history only of what changed since", async () => {
@@ -237,6 +266,124 @@ test("a Work list read again reads the history only of what changed since", asyn
   using counted = countRuns();
   await list();
   expect(histories(counted.rows)).toBeLessThanOrEqual(2);
+}, 60_000);
+
+test("the first Work list reads long histories in parts, with a pause before each", async () => {
+  // The Hub starts with no kept times, so the first list reads each history.
+  // Records lie scattered over the file, and one statement holds the loop
+  // until the disk gave the last of them.
+  using scratch = enrollmentScratch();
+  await using hub = await openDashboard(scratch);
+  const long = [101, 102, 103, 104];
+  storeWork(hub, (db) => {
+    db.run(
+      `WITH RECURSIVE reads(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM reads WHERE n<300)
+      INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+      SELECT i.p,'trusted-confirmation',i.item,n,i.item,n,
+        json_object('sourceUpdatedAtMs',1000+n)
+      FROM reads,source_item AS i WHERE i.source_kind='issue'
+        AND i.evidence_rev IN (SELECT value FROM json_each(?))`,
+      [JSON.stringify(long)],
+    );
+    // One item alone has more than a statement may read, in both families,
+    // and its newest change is neither its first record nor its last.
+    db.run(
+      `WITH RECURSIVE reads(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM reads WHERE n<1300)
+      INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+      SELECT i.p,CASE WHEN n<=1200 THEN 'trusted-confirmation' ELSE 'connector-hint' END,
+        i.item,n,i.item,n,json_object('sourceUpdatedAtMs',9000-abs(n-700))
+      FROM reads,source_item AS i WHERE i.source_kind='issue' AND i.evidence_rev=105`,
+    );
+  });
+  const items = long.map((n) => JSON.stringify(["1001", String(n)]));
+  const isLong = (row: unknown) =>
+    Object.values(row as object).some((value) => items.includes(value));
+  using counted = countRuns();
+  const reply = await ask(
+    hub,
+    "feed",
+    "/feed/work/list",
+    page,
+    frame("work.list", { filter: {}, limit: 50 }),
+  );
+  expect(reply.status).toBe(200);
+  const reads = counted.given.filter(({ text }) => HISTORY.test(text));
+  expect(reads.length).toBeGreaterThan(0);
+  expect(Math.max(...reads.map(({ rows }) => rows.length))).toBeLessThan(201);
+  const bodies = reads
+    .filter(({ text }) => BODIES.test(text))
+    .map(({ rows }) => rows.filter(isLong).length);
+  // Two of them have more records together than one statement may read.
+  expect(bodies.reduce((sum, n) => sum + n, 0)).toBe(long.length);
+  expect(Math.max(...bodies)).toBe(1);
+
+  // Between two pauses runs no more than one of these statements.
+  kept = keptChangeTimes();
+  using db = readers(hub.config.databasePath);
+  const listed = db.plain.all<{ p: string; item: string }>(
+    sql`SELECT p,item FROM source_item WHERE source_kind='issue' ORDER BY evidence_rev LIMIT 200`,
+  );
+  const reading = changeReader(db.pinned, undefined, listed);
+  const pieces: number[] = [];
+  let changeOf: ReturnType<typeof changeReader> extends Generator<void, infer T>
+    ? T
+    : never;
+  for (let isDone = false; !isDone; ) {
+    const before = counted.given.length;
+    const next = reading.next();
+    isDone = next.done === true;
+    if (next.done) changeOf = next.value;
+    pieces.push(
+      counted.given.slice(before).filter(({ text }) => HISTORY.test(text))
+        .length,
+    );
+  }
+  expect(pieces.length).toBeGreaterThan(long.length);
+  expect(Math.max(...pieces)).toBe(1);
+  for (const { p, item } of listed)
+    expect(changeOf?.(p, item)).toEqual(sourceChangedAt(db.plain, p, item));
+  expect(changeOf?.("tracker:github.com", '["1001","105"]')).toBe(9000n);
+  // Its records came 500 at a time: three parts and an end, one and an end.
+  const parts = counted.given.filter(({ text }) => /LIMIT/.test(text));
+  expect(parts.filter(({ text }) => BODIES.test(text)).length).toBe(2 * 6);
+}, 60_000);
+
+test("a time that damage made a text counts the same in one part and in several", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  const p = "tracker:github.com";
+  // The first record and the last one are damaged, in either order.
+  const texts = [
+    ["first", "later"],
+    ["later", "first"],
+  ];
+  const items = [499, 500, 501, 1001].flatMap((length) =>
+    texts.map(([first, last]) => ({
+      p,
+      item: `${length} ${first}`,
+      length,
+      first,
+      last,
+    })),
+  );
+  storeWork(hub, (db) => {
+    for (const { item, length, first, last } of items)
+      db.run(
+        `WITH RECURSIVE reads(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM reads WHERE n<?1)
+        INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+        SELECT ?2,'trusted-confirmation',?3,n,'b',n,
+          json_object('sourceUpdatedAtMs',CASE n WHEN 1 THEN ?4 WHEN ?1 THEN ?5 ELSE 1000+n END)
+        FROM reads`,
+        [length, p, item, first, last] as never,
+      );
+  });
+  kept = keptChangeTimes();
+  using db = readers(hub.config.databasePath);
+  const changeOf = completeWorkRead(changeReader(db.pinned, undefined, items));
+  for (const { item } of items) {
+    expect(sourceChangedAt(db.plain, p, item)).toEqual("later" as never);
+    expect(changeOf?.(p, item)).toEqual("later" as never);
+  }
 }, 60_000);
 
 test("a burst of decisions the viewer cannot see wakes its held poll at most once a second", async () => {
@@ -396,12 +543,14 @@ test("a kept change time is the one the history gives, over random histories", a
     });
     using db = readers(hub.config.databasePath);
     // A list keeps the times of all its items through one statement.
-    const listed = changeReader(
-      db.pinned,
-      undefined,
-      db.pinned.all<{ p: string; item: string; stamp: string | null }>(
-        sql`SELECT i.p,i.item,${changeColumns(db.pinned, undefined)} FROM (SELECT ${partition} AS p,
-          value AS item FROM json_each(${JSON.stringify(items)})) AS i`,
+    const listed = completeWorkRead(
+      changeReader(
+        db.pinned,
+        undefined,
+        db.pinned.all<{ p: string; item: string }>(
+          sql`SELECT i.p,i.item,${changeField(db.pinned, undefined)} FROM (SELECT ${partition} AS p,
+            value AS item FROM json_each(${JSON.stringify(items)})) AS i`,
+        ),
       ),
     );
     for (const each of items) {
@@ -489,7 +638,8 @@ test("Health finds a window's merges by key and as a read of every observation d
         `event-${random(200)}`,
         1 + random(2),
         `["pull",${random(12)}]`,
-        random(5) === 0 ? null : 1_000 + random(1_000) * 10,
+        // Few enough times that several merges share one.
+        random(5) === 0 ? null : 1_000 + random(20) * 500,
         5_000,
         "complete",
         random(6) === 0 ? '{"disputedBy":"other"}' : "{}",
@@ -497,13 +647,17 @@ test("Health finds a window's merges by key and as a read of every observation d
   });
   using db = readers(hub.config.databasePath);
   for (const sinceMs of [0, 1_000, 5_000, 9_000, 20_000]) {
-    const found = mergesSince(db.plain, sinceMs);
+    const found = completeWorkRead(mergesSince(db.plain, sinceMs));
     expect(found).toEqual(mergesFromEveryObservation(db.plain, sinceMs));
+    for (const part of [1, 2, 3])
+      expect(completeWorkRead(mergesSince(db.plain, sinceMs, part))).toEqual(
+        found,
+      );
     if (sinceMs === 1_000) expect(found.length).toBeGreaterThan(2);
   }
   // No statement reads the whole table of observations.
   using counted = countRuns();
-  mergesSince(db.plain, 1_000);
+  completeWorkRead(mergesSince(db.plain, 1_000));
   using plans = new Database(hub.config.databasePath, { readonly: true });
   const walks = [...counted.runs.keys()]
     .filter((text) => text.includes("forge-landed"))

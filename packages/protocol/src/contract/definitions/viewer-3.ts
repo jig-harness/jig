@@ -16,6 +16,7 @@ export const viewerPart3 = {
       "checks",
       "check-failed",
       "threads",
+      "findings",
       "approval",
       "review",
       "conflict",
@@ -186,6 +187,15 @@ export const viewerPart3 = {
           uniqueItems: true,
         }),
       ),
+      // The severe findings of the reviewer's summary that nobody answered, by
+      // severity and place, beside `findings`.
+      openFindings: Type.Optional(
+        Type.Array(Type.String({ minLength: 1, maxLength: 256 }), {
+          minItems: 1,
+          maxItems: 20,
+          uniqueItems: true,
+        }),
+      ),
       // What the Hub's last read could not see, beside `evidence`.
       unread: Type.Optional(
         Type.Array(
@@ -196,13 +206,14 @@ export const viewerPart3 = {
               "checks",
               "policy",
               "threads",
+              "findings",
               "reviews",
               "mergeability",
               "branch-rules",
             ],
             { type: "string" },
           ),
-          { minItems: 1, maxItems: 8, uniqueItems: true },
+          { minItems: 1, maxItems: 9, uniqueItems: true },
         ),
       ),
       comparison: Type.Optional(

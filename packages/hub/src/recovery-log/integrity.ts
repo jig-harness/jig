@@ -243,6 +243,22 @@ export interface EntryRow {
   payload_digest: string;
   decided_transition: string;
   bytes: Uint8Array | null;
+  /** This pass has already read the payload and found it to have its digest,
+   * so the row comes without the bytes. */
+  checked?: boolean;
+}
+
+/** An entry whose payload is left out when this pass checked it before. */
+export type VerifiedEntry = Omit<RecoveryEntry, "payload"> &
+  Partial<Pick<RecoveryEntry, "payload">>;
+
+function payloadFault(row: EntryRow, seq: number) {
+  if (row.checked) return undefined;
+  if (!(row.bytes instanceof Uint8Array))
+    return failure("payload-missing", seq);
+  return digestBytes(row.bytes) === row.payload_digest
+    ? undefined
+    : failure("payload-digest-mismatch", seq);
 }
 
 export function verifyEntry(
@@ -250,7 +266,7 @@ export function verifyEntry(
   previous: RecoveryCheckpoint,
   head: RecoveryCheckpoint,
   row: EntryRow,
-): RecoveryResult<RecoveryEntry> {
+): RecoveryResult<VerifiedEntry> {
   const seq = storedCounter(row.seq);
   const expectedPrevSeq = storedCounter(row.prev_seq);
   const due = previous.seq + 1;
@@ -258,11 +274,9 @@ export function verifyEntry(
     return failure("history-gap", due);
   }
   if (row.version !== 1) return failure("unsupported-version", seq);
-  if (!(row.bytes instanceof Uint8Array))
-    return failure("payload-missing", seq);
-  if (digestBytes(row.bytes) !== row.payload_digest)
-    return failure("payload-digest-mismatch", seq);
-  const entry: RecoveryEntry = {
+  const fault = payloadFault(row, seq);
+  if (fault) return fault;
+  const entry: VerifiedEntry = {
     instanceId: request.instanceId,
     partition: request.partition,
     coordinatorFenceToken: storedCounter(row.coordinator_fence_token),
@@ -274,7 +288,7 @@ export function verifyEntry(
     opId: row.op_id,
     retryKey: row.retry_key,
     payloadDigest: row.payload_digest,
-    payload: row.bytes,
+    ...(row.bytes ? { payload: row.bytes } : {}),
     decidedTransition: row.decided_transition,
   };
   if (!matchesEntry(request, previous, entry)) {
@@ -286,7 +300,7 @@ export function verifyEntry(
 function matchesEntry(
   request: ReadRecoveryTail,
   previous: RecoveryCheckpoint,
-  entry: RecoveryEntry,
+  entry: VerifiedEntry,
 ): boolean {
   return (
     validCounter(entry.coordinatorFenceToken, 1) &&
@@ -332,7 +346,12 @@ export function tailVerifier(
             decidedTransition: entry.decidedTransition,
           };
       }
-      if (entry.seq > request.localHead.seq) entries.push(entry);
+      if (entry.seq > request.localHead.seq) {
+        // The caller applies it, so it needs the payload itself.
+        const { payload } = entry;
+        if (!payload) return failure("payload-missing", entry.seq);
+        entries.push({ ...entry, payload });
+      }
       previous = { seq: entry.seq, digest: entry.digest };
       return checked;
     },

@@ -390,7 +390,8 @@ case "$1 $2" in
         else
           cat > "$FIX/graphql-input-$((n + 1)).json"
         fi
-        echo "https://github.com/acme/widgets/pull/1#discussion_r1" ;;
+        echo "https://github.com/acme/widgets/pull/1#discussion_r1"
+        echo '{"id":"PRRC_'"$RANDOM$RANDOM"'","body":"posted"}' ;;
       *"resolveReviewThread"*|*"unresolveReviewThread"*)
         echo resolution >> "$FIX/thread-events.log"
         # resolve-thread.ts / unresolve-thread.ts pass the mutation through
@@ -543,6 +544,8 @@ export function runScript(
     ...gitCleanEnv(),
     HOME: join(tmpRoot, "home"),
     USERPROFILE: join(tmpRoot, "home"),
+    // The posting scripts leave their receipts in the Jig home.
+    JIG_HOME: join(tmpRoot, "jig-home"),
     PATH: `${binDir}${delimiter}${process.env.PATH}`,
     RRC_FIX: fix.dir,
     GH_CALL_TIMEOUT: "20",

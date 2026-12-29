@@ -99,7 +99,11 @@ function writeFrame(
   close: boolean,
 ): void {
   if (response.destroyed) return;
-  const headers = Object.fromEntries(frame.headers);
+  const headers: Record<string, string | string[]> = Object.fromEntries(
+    frame.headers,
+  );
+  const cookies = frame.headers.getSetCookie();
+  if (cookies.length) headers["set-cookie"] = cookies;
   if (close) headers.Connection = "close";
   response.writeHead(frame.status, headers);
   response.end(frame.bytes);
@@ -483,12 +487,16 @@ function startupContext(options: HubOptions, accepting: () => boolean) {
     handlers: copyHandlers(options.handlers),
     compatibleDigests,
     expectedManifestDigest,
-    lanes: createLanes(options.lanes),
+    lanes: createLanes(
+      options.lanes,
+      () => options.authority?.isWriting?.() === true,
+    ),
     challengeQuota: createChallengeQuota(),
     serviceWorker: options.serviceWorker !== false,
     quarantine: quarantineSource(options, now),
     signer: createHubReplySigner(options.signingKey),
     authority: options.authority,
+    paused: options.paused,
     refusals: { waiting: 0 },
     now,
     accepting,

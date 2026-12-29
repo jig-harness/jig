@@ -1,6 +1,6 @@
 // Scope: one line of the Work table: what an item is, where it stands and how
 // big its change is. Everything else it has to say is in its details.
-import type { ViewerRowUpdate } from "@jig/protocol/contract";
+import type { AccountBudget, ViewerRowUpdate } from "@jig/protocol/contract";
 import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import {
@@ -9,6 +9,7 @@ import {
   recordTitle,
   statusBadges,
 } from "./record-presentation.ts";
+import { accountName, accountProviders } from "./provider-mark.ts";
 import type { RepoIcons } from "./repo.ts";
 import { roundsCell } from "./round-spark.ts";
 import { relayHref } from "./routes.ts";
@@ -72,6 +73,7 @@ function report(
   }: ViewerRowUpdate,
   host: string | undefined,
   now: number,
+  accounts?: readonly AccountBudget[],
 ): HTMLElement {
   const fact = (name: string, value: string | HTMLElement, style = "") =>
     h("span", "", `${name} `, h("b", style, value));
@@ -80,7 +82,11 @@ function report(
     "record-report",
     host !== undefined && fact("Machine", host),
     agentModel && fact("Model", agentModel),
-    agentAccount && fact("Account", agentAccount),
+    agentAccount &&
+      fact(
+        "Account",
+        accountName(agentAccount, accountProviders(accounts).get(agentAccount)),
+      ),
     repairRounds !== undefined && fact("Repair rounds", String(repairRounds)),
     lastContactAtMs !== undefined &&
       fact("Last contact", clock(lastContactAtMs, now)),
@@ -100,11 +106,22 @@ export interface RowContext {
   readonly hosts: ReadonlyMap<string, string>;
   readonly selected: string | undefined;
   readonly repoIcons?: RepoIcons | undefined;
+  /** Health's accounts, which say the provider of a row's account. */
+  readonly accounts?: readonly AccountBudget[] | undefined;
 }
 
 export function tableRow(
   row: ViewerRowUpdate,
-  { now, listed, hosts, selected, repoIcons, outside, ended }: RowContext,
+  {
+    now,
+    listed,
+    hosts,
+    selected,
+    repoIcons,
+    accounts,
+    outside,
+    ended,
+  }: RowContext,
 ): HTMLLIElement {
   const active = selected === row.workId;
   const title = recordTitle(
@@ -146,7 +163,12 @@ export function tableRow(
       h("span", "column-word", "Elapsed "),
       time ?? readableTime("—"),
     ),
-    report(row, (row.hostId && hosts.get(row.hostId)) || undefined, now),
+    report(
+      row,
+      (row.hostId && hosts.get(row.hostId)) || undefined,
+      now,
+      accounts,
+    ),
   );
 }
 

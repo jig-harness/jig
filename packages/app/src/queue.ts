@@ -34,7 +34,8 @@ const pullOpen = (row: ViewerRowUpdate) =>
 
 /** GitHub has no state for this. Its queue is what the Hub has offered, with or
  * without the label, and what carries the pickup label and has not begun; an
- * attempt that ended or opened a pull request has. */
+ * attempt that ended or opened a pull request has. The Hub offers only the
+ * exact pickup label, so one in another case queues nothing. */
 function queuedOnGitHub(row: ViewerRowUpdate, label: string | undefined) {
   return (
     (row.state === "queued" ||

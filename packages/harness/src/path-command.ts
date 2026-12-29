@@ -10,6 +10,7 @@ import { lstatSync, readFileSync, rmSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { errnoCode } from "../../../plugin/shared/errors.ts";
+import { jigStatePath } from "../../../plugin/shared/jig-home.ts";
 import { shellWords } from "./shared/shell-words.ts";
 import {
   LAUNCHER_CONFIG,
@@ -51,8 +52,10 @@ export function commandPath(
 }
 
 /** The launcher copy an earlier release's command ran, which a removal deletes too. */
-const earlierLauncherDirectory = (home = homedir()): string =>
-  join(home, ".local", "state", "jig", "launcher");
+const earlierLauncherDirectory = (home?: string): string =>
+  home === undefined
+    ? jigStatePath("launcher")
+    : join(home, ".local", "state", "jig", "launcher");
 
 const shellQuote = (value: string): string =>
   `'${value.replace(/'/g, "'\\''")}'`;

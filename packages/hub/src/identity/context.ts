@@ -14,7 +14,8 @@ import {
 } from "@jig/protocol/host-proof";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
-import type { GithubReader } from "../intake/github-reader.ts";
+import type { FollowupThreadsRead } from "../program/adoptions.ts";
+import type { OidcSignIn } from "./sign-in.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -32,6 +33,8 @@ export interface OidcAccess {
   readonly groupGrants: readonly GroupGrant[];
   /** The repositories this Hub serves now, for a group that is given `all`. */
   readonly served: () => readonly string[];
+  /** How people sign in. Without it the two sign-in routes answer nothing. */
+  readonly signIn?: OidcSignIn | undefined;
 }
 
 export interface HubIdentityOptions {
@@ -46,7 +49,7 @@ export interface HubIdentityOptions {
   readonly now: () => number;
   /** Where the Hub reads what became of a push or a pull request. */
   readonly forge?: ForgeReader;
-  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly followupThreads?: FollowupThreadsRead | undefined;
   readonly githubParking?: (
     repositoryId: string,
     scope: readonly string[],

@@ -7,6 +7,7 @@ import { sql } from "drizzle-orm/sql";
 import { READINESS_ATTEMPT } from "./readiness-attempt.ts";
 import { REPO_PROVIDER_POLICY } from "./repo-provider-policy.ts";
 import { REPAIR_PLACE_WAIT } from "./round-waits.ts";
+import { STANDING_WAIT } from "./standing-waits.ts";
 import { ATTEMPT_CONTACT } from "./attempt-contact.ts";
 import { first, type Queries } from "./connection.ts";
 import { lastReports } from "./host-reports.ts";
@@ -35,6 +36,9 @@ export interface FeedChange {
   readonly work: readonly string[];
   /** What a hold or a stop names: work, or the target of some. */
   readonly targets: readonly string[];
+  /** The orders that waited for one of those targets at the decision. An entry
+   * of an earlier version does not say. */
+  readonly held?: readonly string[];
   /** Only existing issue observations changed. The Inbox may reuse its read
    * if none of its subjects changed. */
   readonly onlyIssueReads?: true;
@@ -70,6 +74,8 @@ const orderFacts = (eligibility: unknown) => {
     String(eligibility ?? "null"),
   ) as PickupRecord | null;
   return JSON.stringify([
+    // Work says of an issue without a record that only a person starts it.
+    !value || Object.keys(value).length === 0,
     value?.waitingStage,
     value?.pickupPosition,
     value?.baseRefusal,
@@ -99,6 +105,15 @@ const READ_COLUMNS: ReadonlySet<string> = new Set([
 /** An approval holds for ten minutes from its read. An open page learns of a
  * later end once per step, and so before the end it knows. */
 const APPROVAL_STEP_MS = 300_000;
+
+/** Records of a pull request whose every change shows on its row. */
+const ROW_EVENTS: ReadonlySet<string> = new Set([
+  "pull-takeover",
+  "pull-settlement",
+  "mergeability-attempt",
+  REPAIR_PLACE_WAIT,
+  STANDING_WAIT,
+]);
 
 /** Whether each group of facts is confirmed, without the read that did it. */
 const confirmed = (families: unknown) =>
@@ -342,6 +357,21 @@ function hostRepositoryScopes(row: StoredCells | null): readonly string[] {
   return body?.scope?.filter((entry) => entry.startsWith("repository:")) ?? [];
 }
 
+/** The orders that wait for one of these targets now. */
+export function ordersOn(db: Queries, targets: ReadonlySet<string>) {
+  if (!targets.size) return [];
+  return db.all<{ workId: string; target: string }>(
+    sql`SELECT work_id AS "workId",target FROM work_order WHERE p='work'
+      AND target IN (SELECT value FROM json_each(${JSON.stringify([...targets])}))`,
+  );
+}
+
+/** The orders that a decision on these targets holds, also when there are none. */
+const heldOrders = (db: Queries, targets: ReadonlySet<string>) =>
+  targets.size
+    ? { held: ordersOn(db, targets).map(({ workId }) => workId) }
+    : {};
+
 export function feedChangeOf(
   writes: readonly RowWrite[],
   db: Queries,
@@ -397,13 +427,7 @@ export function feedChangeOf(
     if (row.family === REPO_PROVIDER_POLICY)
       providerPolicyScopes.add(`repository:${row.entity}`);
     if (row.family === ATTEMPT_CONTACT) attempt(String(row.entity));
-    if (
-      row.family === "pull-takeover" ||
-      row.family === "pull-settlement" ||
-      row.family === "mergeability-attempt" ||
-      row.family === REPAIR_PLACE_WAIT
-    )
-      touch(row.p, row.entity);
+    if (ROW_EVENTS.has(String(row.family))) touch(row.p, row.entity);
     if (row.family === READINESS_ATTEMPT) add(waiting, row.p, row.entity);
     const isPull = String(row.entity).startsWith('["pull",');
     if (row.family === "coverage-gap" && isPull) add(rounds, row.p, row.entity);
@@ -502,6 +526,7 @@ export function feedChangeOf(
       ]),
   );
   return {
+    ...heldOrders(db, targets),
     ...(hostGrantScopes.size ? { hostGrantScopes: [...hostGrantScopes] } : {}),
     ...(providerPolicyScopes.size
       ? { providerPolicyScopes: [...providerPolicyScopes] }

@@ -9,6 +9,7 @@ import {
   COMPARE_OPERATION,
   TREE_OPERATION,
 } from "../../intake/github-changed-files.ts";
+import { THREAD_REPLAY_OPERATION } from "../../intake/github-pull-parts.ts";
 import { BLOB_OPERATION } from "../../intake/github-repo-icon.ts";
 import {
   GITHUB_LOGIN,
@@ -21,6 +22,7 @@ import {
   type HttpOptions,
   type HttpRequest,
   linearQuotaReset,
+  onCurrentCredential,
   sendOnce,
   sendRead,
 } from "./http.ts";
@@ -106,16 +108,20 @@ const PULL_FAULTS: ReadonlyMap<string, "split" | "isolate"> = new Map([
   ["JigPullBatch", "split"],
   ["JigPullReadiness", "isolate"],
   [PULL_CHECK_REPLAY_OPERATION, "isolate"],
+  [THREAD_REPLAY_OPERATION, "isolate"],
 ]);
 
-export function createGraphqlTransport(options: GraphqlTransportOptions): {
+export function createGraphqlTransport(given: GraphqlTransportOptions): {
   readonly send: SourceTransport;
   readonly write: SourceTransport;
   readonly probe: (input: { deadline: Deadline }) => Promise<ProbeSend>;
   readonly quotaResetAtMs: () => number | undefined;
 } {
+  const authorization = AUTHORIZATION[given.source];
+  const options = onCurrentCredential(given, () =>
+    authorization(given.token()),
+  );
   const { source, key, token, clock } = options;
-  const authorization = AUTHORIZATION[source];
   /** GitHub's budget keeps its waits; Linear's readers share this one. */
   const quota =
     source === "linear"

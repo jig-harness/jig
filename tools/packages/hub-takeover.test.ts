@@ -6,6 +6,13 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
+import { pullReaderOf } from "../../packages/hub/src/viewer/linked-pulls.ts";
+import { createRecoveredViewerWorkStore } from "../../packages/hub/src/adapters/viewer/recovered-work-store.ts";
+import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
+import {
+  createWorkRequests,
+  type WorkRequest,
+} from "../../packages/hub/src/core/viewer/work-requests.ts";
 import { followupState } from "../../packages/hub/src/storage/followup.ts";
 import {
   describeMergePull,
@@ -25,6 +32,8 @@ import {
   BRANCH,
   ISSUE_WORK,
   ledger,
+  mayDo,
+  MEMBER,
   MERGE,
   merged,
   openTakeover,
@@ -32,8 +41,10 @@ import {
   REPO,
   show,
   type Shown,
+  STRANGER,
 } from "./hub-takeover-fixture.ts";
 import {
+  outage,
   issueAnswer,
   list,
   linearAnswer,
@@ -157,6 +168,134 @@ test("a person's retry waits for such a pull request too", async () => {
   expect(await retry("retry-once-closed")).toBeUndefined();
 });
 
+const viewer = (on: On): ViewerAccess => ({
+  instanceId: on.store().fence.instanceId,
+  principalId: "owner",
+  principalKind: "human",
+  audience: "cli",
+  grantRevision: 1,
+  grantExpiresAtMs: on.scratch.clock.now() + 3_600_000,
+  scopeDigest: `sha256:${"a".repeat(64)}`,
+  repositories: [REPO],
+  capabilities: ["work.read", "work.operate"],
+  fleetScope: "none",
+  teamIds: [],
+  visibleHostIds: [],
+});
+
+/** How many times the pull request was read since `before` requests. */
+const pullReadsSince = (on: On, before: number) =>
+  on.reads.requests
+    .slice(before)
+    .filter(({ operation }) => operation.startsWith("JigPull")).length;
+
+/** A webhook says the pull request changed; the Hub has not read it since. */
+async function changed(on: On) {
+  on.scratch.advance(1_000);
+  const decision = await on.store().recordWebhookDelivery({
+    ...PULL,
+    authenticatedIdentity: `delivery-${on.scratch.clock.now()}`,
+    bodyDigest: `sha256:${"d".repeat(64)}`,
+    receivedAtMs: on.scratch.clock.now(),
+  });
+  expect(decision.ok).toBe(true);
+}
+
+test("a refused dispatch names the pull request in the way", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  const before = on.reads.requests.length;
+  await expect(on.dispatch()).rejects.toMatchObject({
+    code: "pull-open",
+    message: expect.stringContaining(`${REPO}#7 is open`),
+  });
+  // Its state is up to date, so it is not read again.
+  expect(pullReadsSince(on, before)).toBe(0);
+});
+
+test("a pull request that changed since its read is read again before a dispatch is refused", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  // It was closed unmerged, and only the webhook has told the Hub so far.
+  await changed(on);
+  show(on.reads, { more: { ...CLOSES, state: "CLOSED" } });
+  const before = on.reads.requests.length;
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  expect(pullReadsSince(on, before)).toBe(1);
+});
+
+test("a pull request that changed and cannot be read again keeps the issue from starting, by name", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  on.reads.answer("JigPull", () => pullAnswer({ ...CLOSES, state: "CLOSED" }));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  // Closed, but it may have been reopened since.
+  await changed(on);
+  on.reads.answer("JigPull", () => outage);
+  on.reads.answer("JigPullReadiness", () => outage);
+  await expect(on.dispatch()).rejects.toMatchObject({
+    code: "pull-open",
+    message: expect.stringContaining(
+      `${REPO}#7 changed and could not be read again`,
+    ),
+  });
+});
+
+test("a person's retry reads a changed pull request again, and names one that is open", async () => {
+  await using on = await openTakeover();
+  await on.seedIssue();
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
+  const lease = await on.claim(ISSUE_WORK);
+  assert(typeof lease === "object", String(lease));
+  expect(await on.end(lease, "failed")).toMatchObject({ ok: true });
+  const requests = createWorkRequests(
+    createRecoveredViewerWorkStore({
+      storage: on.store(),
+      verifyAccess: () => ({ ok: true, value: undefined }),
+      repositoryOf: () => REPO,
+      pullReader: pullReaderOf(on.source),
+    }),
+  );
+  const evidence = async () => {
+    const seen = await on.store().decideViewerWork("evidence", (rows) => ({
+      keep: false,
+      value: rows.workState(ISSUE_WORK)?.evidenceRevision,
+    }));
+    assert(seen.ok && seen.value !== undefined);
+    return seen.value;
+  };
+  const retry = async (idempotencyKey: string) =>
+    requests.record(
+      viewer(on),
+      {
+        kind: "work.retry",
+        payload: {
+          workId: ISSUE_WORK,
+          attempt: 1,
+          expectedEvidenceRevision: await evidence(),
+          idempotencyKey,
+        },
+      } as WorkRequest,
+      AbortSignal.timeout(10_000),
+    );
+  on.reads.answer("JigPull", () => pullAnswer(CLOSES));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await retry("retry-while-open")).toMatchObject({
+    ok: false,
+    reason: expect.stringContaining(`${REPO}#7 is open`),
+  });
+  // It was closed unmerged; the retry reads it before it answers.
+  await changed(on);
+  show(on.reads, { more: { ...CLOSES, state: "CLOSED" } });
+  const before = on.reads.requests.length;
+  expect(await retry("retry-after-change")).toMatchObject({ ok: true });
+  expect(pullReadsSince(on, before)).toBe(1);
+});
+
 test("a pull request that closes another issue leaves this one free", async () => {
   await using on = await openTakeover();
   await on.seedIssue();
@@ -231,7 +370,8 @@ test("a pull request that was handed over gets rounds, and one follow-up", async
   assert(typeof again === "object", String(again));
   expect(await on.complete(again)).toMatchObject({ ok: true });
   expect(on.followups()).toEqual([]);
-  await expect(on.dispatch()).rejects.toEqual(refusal("already-published"));
+  // The issue stayed open, so a person may start the rest of it.
+  expect(await on.dispatch()).toMatchObject({ workId: ISSUE_WORK });
 });
 
 test("what another read finds wrong is refused by name, and nothing is recorded", async () => {
@@ -247,6 +387,8 @@ test("what another read finds wrong is refused by name, and nothing is recorded"
     ["earlier-line-driven", { comments: [ledger("soon")] }],
     ["earlier-line-asked", { labels: ["jig:drive"] }],
     ["earlier-line-asked", { labels: ["jig:rearm"] }],
+    ["earlier-line-asked", { labels: ["JIG:DRIVE"] }],
+    ["earlier-line-asked", { labels: ["Jig:Rearm"] }],
     ["earlier-line-unread", { comments: Array(2_001).fill("Hello.") }],
   ];
   for (const [code, shown] of cases) {
@@ -587,6 +729,118 @@ test("somebody who cannot write there does not settle a follow-up by a comment",
   expect(state()).toBe("done");
   await on.read({ comments: ["Thanks."], more: merged });
   expect(state()).toBe("due");
+});
+
+/** The follow-up of the taken-over pull request, as the Hub stores it. */
+const followupOf = (on: Awaited<ReturnType<typeof openTakeover>>) => {
+  using db = new Database(on.hub.config.databasePath, { readonly: true });
+  return followupState(drizzle(db), PULL_WORK, on.scratch.clock.now())?.kind;
+};
+const permissionsAsked = ({
+  reads,
+}: Awaited<ReturnType<typeof openTakeover>>) =>
+  reads.requests.flatMap(({ operation, variables }) =>
+    operation === "JigReviewPermission" ? [variables] : [],
+  );
+
+test.each([
+  // A private member, as an app without members: read may see one.
+  ["CONTRIBUTOR", "write", "done"],
+  ["NONE", "maintain", "done"],
+  ["NONE", "admin", "done"],
+  ["MEMBER", "read", "person"],
+  ["OWNER", "none", "person"],
+  ["COLLABORATOR", "triage", "person"],
+])(
+  "a marked comment counts by the permission, not the association (%s, %s)",
+  async (by, permission, state) => {
+    await using on = await openTakeover();
+    await on.takeOver();
+    await on.read({
+      comments: [{ body: FOLLOWUP, by, author: MEMBER }],
+      permission: (login) => mayDo(permission, login, MEMBER.databaseId),
+      more: merged,
+    });
+    expect(followupOf(on)).toBe(state as "done");
+    expect(on.followups()).toEqual([]);
+    expect(permissionsAsked(on)).toEqual([
+      { repositoryId: String(REPO_ID), login: MEMBER.login },
+    ]);
+  },
+);
+
+const refusedAs = (code: "access-missing" | "cancelled" | "quota-wait") =>
+  ({ kind: "refused", code }) as unknown as ReturnType<typeof success>;
+test.each([
+  ["403 or 404", () => refusedAs("access-missing")],
+  ["time-out", () => refusedAs("cancelled")],
+  ["budget spent", () => refusedAs("quota-wait")],
+  ["an unknown permission", () => mayDo("owner", MEMBER.login, 42)],
+  ["no user", () => success({ permission: "admin", user: null })],
+  ["another account", () => mayDo("admin", MEMBER.login, 99)],
+])(
+  "a permission that is not read is asked again later (%s)",
+  async (_label, permission) => {
+    await using on = await openTakeover();
+    await on.takeOver();
+    const shown = {
+      comments: [{ body: FOLLOWUP, by: "MEMBER", author: MEMBER }],
+      more: merged,
+    };
+    on.scratch.advance(1_000);
+    show(on.reads, { ...shown, permission });
+    expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+      kind: "unread",
+    });
+    expect(followupOf(on)).toBeUndefined();
+    expect(on.followups()).toEqual([]);
+    on.scratch.advance(3_600_000);
+    const due = on
+      .store()
+      .pendingSourceRefreshes(PULL.partition, 10, on.scratch.clock.now());
+    expect(due).toContainEqual(expect.objectContaining(PULL));
+    await on.read(shown);
+    expect(followupOf(on)).toBe("done");
+  },
+);
+
+test("an outage during the permission question proves nothing", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  on.scratch.advance(1_000);
+  show(on.reads, {
+    comments: [{ body: FOLLOWUP, by: "OWNER", author: MEMBER }],
+    more: merged,
+  });
+  on.reads.answer("JigReviewPermission", () => outage);
+  // It holds every read of the source, like an outage of any other request.
+  expect(await on.reads.refresher.refresh(PULL)).toMatchObject({
+    kind: "unread",
+    reason: "unreachable",
+  });
+  expect(followupOf(on)).toBeUndefined();
+  expect(on.followups()).toEqual([]);
+});
+
+test("one reading asks once for each author of a marked comment, after the merge", async () => {
+  await using on = await openTakeover();
+  await on.takeOver();
+  const stranger = { body: FOLLOWUP, by: "MEMBER", author: STRANGER };
+  const comments = [
+    stranger,
+    { body: "Hello.", by: "NONE", author: { ...STRANGER, login: "other" } },
+    ...Array(120).fill(FOLLOWUP),
+    stranger,
+    { body: FOLLOWUP, by: "OWNER", author: null },
+  ];
+  await on.read({ comments });
+  expect(permissionsAsked(on)).toEqual([]);
+  await on.read({ comments, more: merged });
+  expect(permissionsAsked(on).map(({ login }) => login)).toEqual([
+    "stranger",
+    "member",
+  ]);
+  expect(followupOf(on)).toBe("done");
 });
 
 test("nobody merges it from the dashboard while the earlier line drives it", async () => {

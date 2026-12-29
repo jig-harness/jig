@@ -8,7 +8,7 @@
  * a declared context window.
  */
 
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,8 +29,8 @@ import {
 import { FAILING_RUN } from "./drive-loop-harness.ts";
 import { runDrive, runDriveIn } from "./scratch-policy.ts";
 
-useDrivePrSuite();
-
+useDrivePrSuite(); // Measured: slowest case ~5 s idle; a starved shared runner passes 30 s; 120 s end-to-end budget.
+setDefaultTimeout(120_000);
 const ROUND_READY = {
   threads: [
     {
@@ -93,7 +93,7 @@ function probeChild(
     stdout: "pipe",
     stderr: "pipe",
   });
-  expectSpawnExit(result, 0);
+  expectSpawnExit(result, 0, "pass-model probe");
   return JSON.parse(String(result.stdout)) as Record<string, unknown>;
 }
 
@@ -559,13 +559,13 @@ describe("the pass model", () => {
       "-c",
       ": pass for 999",
     ]);
-    expectSpawnExit({ ...r, stdout: null }, 2);
+    expectSpawnExit({ ...r, stdout: null }, 2, "drive.ts --pass-model");
     expect(r.stderr).toContain("--pass-model applies to a Claude Code pass");
   });
 
   it("refuses a drive.pass_model that is not one word", async () => {
     const r = await dryRun([], { JIG__DRIVE__PASS_MODEL: "two words" });
-    expectSpawnExit({ ...r, stdout: null }, 1);
+    expectSpawnExit({ ...r, stdout: null }, 1, "drive.ts drive.pass_model");
     expect(r.stderr).toContain("drive.pass_model");
   });
 });
@@ -708,7 +708,7 @@ async function runRedCiDrive(
         },
       },
     );
-    expectSpawnExit({ ...result, stdout: null }, 0);
+    expectSpawnExit({ ...result, stdout: null }, 0, "red-CI drive");
     const log = /driver log → (\S+)/.exec(result.stderr)?.[1] ?? "";
     return { argv: ranArgv(stub.log), log: readFileSync(log, "utf8") };
   } finally {

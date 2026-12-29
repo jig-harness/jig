@@ -1,12 +1,18 @@
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
 import { InboxView } from "../inbox-view.ts";
+import type { LiveState } from "../live-viewer.ts";
 import { relayHref } from "../routes.ts";
 import { WorkActions } from "../work-actions.ts";
 import { WorkDetail } from "../work-detail.ts";
 import { until, useDocument } from "./dom.ts";
 import { NOW } from "./fixtures.ts";
 import { question, REPO, writesFixture } from "./personal-fixtures.ts";
+
+type Capabilities = NonNullable<LiveState["authority"]>["capabilities"];
+
+/** A person who may operate and merge. */
+const MERGES: Capabilities = ["work.read", "work.operate", "work.merge"];
 
 useDocument();
 
@@ -47,13 +53,19 @@ async function open(
   items: ViewerInboxItem[],
   rows: ViewerRowUpdate[] = [],
   selected?: string,
+  capabilities?: Capabilities,
 ) {
   const fixture = await writesFixture();
   fixture.rows(...rows);
-  const { view: seen } = fixture.state;
+  const { view: seen, authority } = fixture.state;
   if (!seen) throw new Error("No view");
   const inbox = new Map(items.map((item) => [item.inboxId, item]));
-  fixture.set({ view: { ...seen, inbox } });
+  fixture.set({
+    view: { ...seen, inbox },
+    ...(capabilities && authority
+      ? { authority: { ...authority, capabilities: [...capabilities] } }
+      : {}),
+  });
   const view = new InboxView(fixture.state, fixture.writes);
   const show = (first = true, chosen = selected) =>
     view.update(fixture.state, chosen, first);
@@ -454,7 +466,7 @@ test("action items appear in priority order with plain-language labels and direc
       createdAtMs: NOW - 5 * 60_000,
     },
   ];
-  const { view, show, said } = await open(items);
+  const { view, show, said } = await open(items, [], undefined, MERGES);
   // Action items come first when present, in strict priority order.
   expect(said(view.root, "h2")).toEqual([
     "Needs your action · 5",
@@ -464,7 +476,7 @@ test("action items appear in priority order with plain-language labels and direc
   expect(said(view.root, ".inbox-row .record-title")).toEqual([
     "Did the branch push for “Auth fix” arrive?",
     "Publish “Export guide”?",
-    "Take over “Fix cache”?",
+    "Repairs stopped on “Fix cache”",
     "Merge “Add theme”?",
     "Try “Retry loop” again?",
   ]);
@@ -557,10 +569,10 @@ test("escalated merge, agent launch, and write each give their accurate next ste
     "reconnect",
   );
 
-  // Ordinary write still points to destination check + resolve-effect.
+  // Ordinary write is settled on its own card.
   show(true, "effect:push-1");
   expect(view.detail.querySelector(".inbox-guidance")?.textContent).toContain(
-    "resolve-effect",
+    "looks at the destination again",
   );
   view.dispose();
 });
@@ -688,10 +700,12 @@ test("an action says why it waits before the evidence, and an unknown summary st
     summary: "Ready to merge: PR #5 · Fix: keep the theme",
     createdAtMs: NOW - 60_000,
   };
-  const { view, show, said } = await open([
-    ready,
-    { ...ready, inboxId: "merge-ready:y", summary: "A later wording" },
-  ]);
+  const { view, show, said } = await open(
+    [ready, { ...ready, inboxId: "merge-ready:y", summary: "A later wording" }],
+    [],
+    undefined,
+    MERGES,
+  );
   expect(said(view.detail, "h2")).toEqual(["Merge “Fix: keep the theme”?"]);
   expect(view.detail.querySelector(".inbox-why")?.textContent).toBe(
     "Its checks and review requirements are met for this commit.",
@@ -749,4 +763,64 @@ test("Inbox and Work show a decline as literal text", async () => {
     view.dispose();
     detail.dispose();
   }
+});
+
+test("Work links what a failed follow-up already wrote, and only web addresses", async () => {
+  const fixture = await writesFixture();
+  const url = "https://github.com/example/app/issues/31";
+  const row = {
+    workId: "pull:github.com:1:7",
+    repoId: REPO,
+    state: "waiting" as const,
+    evidenceRevision: 1,
+    updatedAtMs: NOW,
+    reason: "Follow-up attempt 1 failed.",
+    followupWrites: [
+      { what: "Filed", url },
+      { what: "Commented", url: "javascript:alert(1)" },
+    ],
+  };
+  fixture.rows(row);
+  const detail = new WorkDetail(
+    fixture.viewer,
+    new WorkActions(fixture.viewer, fixture.writes),
+  );
+  detail.update(fixture.state, { section: "work", workId: row.workId });
+  try {
+    const written = detail.root.querySelector(".followup-writes");
+    const lines = [...(written?.querySelectorAll("li") ?? [])];
+    expect(lines.map((line) => line.textContent)).toEqual([
+      `Filed ${url}`,
+      "Commented javascript:alert(1)",
+    ]);
+    const links = [...(written?.querySelectorAll("a") ?? [])];
+    expect(links.map((link) => link.href)).toEqual([url]);
+  } finally {
+    detail.dispose();
+  }
+});
+
+test("a pause has one card on top of the Inbox, also without a view, until it ends", async () => {
+  const { state, writes } = await writesFixture();
+  const view = new InboxView(state, writes);
+  const cards = (next: Partial<LiveState>) => {
+    view.update({ ...state, ...next }, undefined, true);
+    return [...view.root.children].flatMap(({ className, textContent }) =>
+      className === "jig-pause" ? [textContent] : [],
+    );
+  };
+  const pause = {
+    sinceMs: NOW,
+    cause: "storage-error",
+    needs: "room",
+  } as const;
+  expect(cards({})).toEqual([]);
+  for (const seen of [state.view, undefined]) {
+    const [card, ...others] = cards({ view: seen, pause });
+    expect(others).toEqual([]);
+    expect(view.root.firstElementChild?.className).toBe("jig-pause");
+    expect(card).toContain("Jig is paused");
+    expect(card).toContain("Free space there");
+  }
+  expect(cards({})).toEqual([]);
 });

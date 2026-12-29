@@ -129,7 +129,7 @@ describe.skipIf(skipsIsolation("codex"))("a managed Codex", () => {
       kind: "conflict.proposed",
       payload: {
         usage: {
-          inputTokens: 120,
+          inputTokens: 113,
           tokenBreakdown: [{ provider: "openai", model: CODEX.model }],
         },
       },

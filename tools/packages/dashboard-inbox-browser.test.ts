@@ -400,7 +400,7 @@ test("Inbox displays real Hub items in priority order at 390 and 1280 px in ligh
           "Did the branch push for “Fix auth header” arrive?",
           "Publish “Export weekly report”?",
           "Check the follow-up of “Repair cache invalidation”?",
-          "Merge “Ship clean export”?",
+          "“Ship clean export” can’t be merged here now",
           "Try “Retry billing job” again?",
         ]);
         const listText =

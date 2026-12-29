@@ -10,11 +10,19 @@ import type { RecoveryMutation } from "./recovered.ts";
 import type { RecoveryStore, StoreReader } from "./recovery-store.ts";
 import { KEPT_CHANGES, keptChangeTimes } from "./source-change.ts";
 import type { MeasurementReader } from "./measurement/boundary.ts";
+import {
+  type CycleQuery,
+  type KeptOpenings,
+  keptOpenings,
+  readHealthTotals,
+} from "./measurement/cycle-times.ts";
+import { readDeliveredUsage } from "./measurement/delivered.ts";
 import { readRowRounds, type RowRounds } from "./measurement/row-rounds.ts";
 import {
   type EndedOutcome,
   readEndedWork,
 } from "./measurement/host-metrics.ts";
+import { prepareFrom } from "./prepare-items.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
@@ -33,6 +41,15 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       hostId: string,
       outcome: EndedOutcome,
     ) => ReturnType<typeof readEndedWork>;
+    /** What the merges of the last days used, one merge after another. */
+    readonly deliveredUsage: (
+      reader: MeasurementReader,
+      days: 7 | 14,
+    ) => ReturnType<typeof readDeliveredUsage>;
+    readonly healthTotals: (
+      reader: MeasurementReader,
+      query: CycleQuery,
+    ) => ReturnType<typeof readHealthTotals>;
   };
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
@@ -51,10 +68,17 @@ export type ReadTurn = ReturnType<typeof readTurn>;
 
 /** Admit one reader at a time, in arrival order. Readers that share the thread
  * would all finish last, and many of them together would all miss their
- * deadline. A caller whose signal ends leaves the queue at once. */
+ * deadline. A caller whose signal ends leaves the queue at once. A reader that
+ * gives way is ended by the next one to arrive, waiting or reading. */
 export function readerQueue() {
   let last = Promise.resolve();
-  return async (signal?: AbortSignal): Promise<() => void> => {
+  let givingWay: AbortController | undefined;
+  return async (
+    signal?: AbortSignal,
+    giveWay?: AbortController,
+  ): Promise<() => void> => {
+    givingWay?.abort();
+    givingWay = giveWay;
     const previous = last;
     const done = Promise.withResolvers<void>();
     last = previous.then(() => done.promise);
@@ -64,8 +88,12 @@ export function readerQueue() {
     try {
       signal?.throwIfAborted();
       await Promise.race([previous, ended.promise]);
-      return done.resolve;
+      return () => {
+        if (givingWay === giveWay) givingWay = undefined;
+        done.resolve();
+      };
     } catch (error) {
+      if (givingWay === giveWay) givingWay = undefined;
       done.resolve();
       throw error;
     } finally {
@@ -84,6 +112,7 @@ export function viewerRead(
   foldLog: () => Promise<void>,
   presence: RepairPresence,
   admitted = readerQueue(),
+  openings: KeptOpenings = keptOpenings(),
 ) {
   // Stored facts this Hub's readers keep between reads; never shared with
   // another Hub in the same process.
@@ -93,9 +122,15 @@ export function viewerRead(
      * in the same turn that pins what it reads. */
     at: number | (() => number),
     run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
-    signal?: AbortSignal,
+    given?: AbortSignal,
+    /** Read only while nobody else asks: the next reader ends this one. */
+    givesWay = false,
   ): Promise<T> => {
-    const leave = await admitted(signal);
+    const yielding = givesWay ? new AbortController() : undefined;
+    const signal = yielding
+      ? AbortSignal.any([yielding.signal, ...(given ? [given] : [])])
+      : given;
+    const leave = await admitted(signal, yielding);
     let reader: StoreReader | undefined;
     try {
       await foldLog();
@@ -128,6 +163,10 @@ export function viewerRead(
         hostId: string,
         outcome: EndedOutcome,
       ) => readQuery(() => readEndedWork(db, reader, hostId, outcome, nowMs));
+      const deliveredUsage = (reader: MeasurementReader, days: 7 | 14) =>
+        readDeliveredUsage(db, reader, days, nowMs);
+      const healthTotals = (reader: MeasurementReader, query: CycleQuery) =>
+        readHealthTotals(db, reader, query, nowMs, openings);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
         db,
         keep,
@@ -147,6 +186,8 @@ export function viewerRead(
           ...operator,
           rowRounds,
           endedWork,
+          deliveredUsage,
+          healthTotals,
         },
         turn,
       );
@@ -161,13 +202,14 @@ export function viewerRead(
 }
 
 export async function scanWork(
-  storage: Pick<ReadStorage, "prepareWorkItems">,
+  storage: Pick<ReadStorage, "prepareWorkItems" | "prepareItems">,
   turn: ReadTurn,
   args: Parameters<ReadStorage["prepareWorkItems"]>,
   visit: (items: WorkItems["items"], links: WorkItems["links"]) => void,
 ) {
   const found = await sliceWorkRead(storage.prepareWorkItems(...args), turn);
-  if (!found.count) return found.fields;
+  const { workIds } = found;
+  if (!workIds.length) return found.fields;
   await turn(true);
   const records = found.records();
   await turn(true);
@@ -176,7 +218,8 @@ export async function scanWork(
   await turn(true);
   const linked = found.links(managed);
   const links = linked && (await sliceWorkRead(linked, turn));
-  for (let start = 0; start < found.count; start += 4) {
+  for (let start = 0; start < workIds.length; start += 4) {
+    await sliceWorkRead(prepareFrom(storage, workIds, start), turn);
     await turn();
     measureLoopWork(() =>
       visit(found.items(start, start + 4, managed, records), links),

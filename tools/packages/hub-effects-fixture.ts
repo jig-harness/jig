@@ -25,6 +25,7 @@ import {
   type AttemptLease,
   type Effect,
   effectLedger,
+  type LedgerOptions,
   type Observation,
 } from "../../packages/dispatcher/src/effects/ledger.ts";
 import {
@@ -47,8 +48,10 @@ import {
   observation,
   trusted,
 } from "../design/hub-storage-fixture.ts";
+import { memoryScratchRoot } from "../design/memory-scratch.ts";
 import {
   enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   openHub,
   request,
@@ -196,6 +199,9 @@ export function machine(directory: string) {
 export interface LedgerParts {
   readonly wrap?: (hub: EffectHub) => EffectHub;
   readonly observe?: (effect: EffectTry) => Observation;
+  /** The text that an effect sent, as the publisher tells it. */
+  readonly sentText?: LedgerOptions["sentText"];
+  readonly onTextLost?: LedgerOptions["onTextLost"];
   /** The machine itself, instead of its stand-in. */
   readonly runtime?: Runtime;
   readonly isolatedModels?: ReadonlySet<string>;
@@ -211,6 +217,8 @@ export function openLedger(
     observe = () => undefined,
     runtime = machine(directory).runtime,
     isolatedModels,
+    sentText,
+    onTextLost,
   }: LedgerParts = {},
 ) {
   const enrollment = openEnrollmentState(directory, instanceId).current();
@@ -236,6 +244,8 @@ export function openLedger(
     observe: async (effect) => observe(effect),
     runtime,
     ...(isolatedModels ? { isolatedModels } : {}),
+    ...(sentText ? { sentText } : {}),
+    ...(onTextLost ? { onTextLost } : {}),
   });
   return {
     ...ledger,
@@ -338,6 +348,9 @@ export async function claimed(
 /** Stands in for `work.result`, which records the attempt's proposal. */
 export function recordProposal(hub: TestHub, { workId }: AttemptLease) {
   using db = new Database(hub.config.databasePath, { readwrite: true });
+  // A checkpoint from here would change the main file under the running Hub,
+  // which then pauses as if its database had been replaced.
+  db.run("PRAGMA wal_autocheckpoint=0");
   db.query(
     "UPDATE attempt SET patch_digest=?,proposal='{}' WHERE work_id=?",
   ).run(PATCH, workId);
@@ -359,7 +372,13 @@ export async function attemptOnHub({
   NonNullable<Parameters<typeof openHub>[2]>,
   "recovery" | "repositories"
 > = {}) {
-  const scratch = enrollmentScratch({ realTime });
+  // The Hub and the host flush each commit to disk, and on a busy disk that
+  // alone passes the deadlines between them. Nothing here loses power, so the
+  // files are kept in memory where the machine has it.
+  const scratch = enrollmentScratch({
+    realTime,
+    parent: memoryScratchRoot(),
+  });
   /** What GitHub answers to the Hub's reads, by path. */
   const github: Record<string, unknown> = {};
   const hub = await openHub(scratch, "hub", {
@@ -373,24 +392,34 @@ export async function attemptOnHub({
     },
   });
   const host = openHost(scratch, hub);
-  const enrollment = await host.join(
-    repositories && {
-      ...request,
-      scope: {
-        ...scope,
-        repositories: repositories.map(({ repoId }) => repoId),
+  const setUp = async () => {
+    const enrollment = await joinUntilAnswered(
+      host,
+      repositories && {
+        ...request,
+        scope: {
+          ...scope,
+          repositories: repositories.map(({ repoId }) => repoId),
+        },
       },
-    },
-  );
-  const lease = await claimed(
-    hub,
-    enrollment,
-    scratch.clock.now(),
-    workId,
-    undefined,
-    forge,
-  );
-  recordProposal(hub, lease);
+    );
+    const lease = await claimed(
+      hub,
+      enrollment,
+      scratch.clock.now(),
+      workId,
+      undefined,
+      forge,
+    );
+    recordProposal(hub, lease);
+    return { enrollment, lease };
+  };
+  const { enrollment, lease } = await setUp().catch(async (error: unknown) => {
+    // A setup that fails hands back nothing to dispose, so it lets go here.
+    await hub[Symbol.asyncDispose]();
+    scratch[Symbol.dispose]();
+    throw error;
+  });
   const directory = join(scratch.directory, "host");
   return {
     scratch,

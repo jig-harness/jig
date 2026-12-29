@@ -14,9 +14,18 @@ type WorkflowStep = {
   if?: string;
   env?: Record<string, string>;
   run?: string;
+  uses?: string;
   name?: string;
   with?: Record<string, unknown>;
 };
+
+// The formal proof job's legs, one per runner, and the condition a step
+// carries for them. A step without one runs in every leg.
+const LEGS = ["lean", "models", "faults"];
+const LEAN_LEG = `\${{ matrix.part == 'lean' }}`;
+const MODELS_LEG = `\${{ matrix.part == 'models' }}`;
+const FAULTS_LEG = `\${{ matrix.part == 'faults' }}`;
+const QUINT_LEGS = `\${{ matrix.part != 'lean' }}`;
 
 // The formal proof job and the gate job that waits for it: the workflow's
 // formal-proofs area, its CI hold, and the Lean toolchain it must not skip.
@@ -24,8 +33,10 @@ async function gatesJobs(): Promise<
   Record<
     string,
     {
+      name?: string;
       if?: string;
       needs?: string | string[];
+      strategy?: { "fail-fast"?: boolean; matrix?: Record<string, unknown> };
       outputs?: Record<string, string>;
       steps?: WorkflowStep[];
     }
@@ -49,6 +60,489 @@ test("the formal proof job runs only for the formal-proofs area, under the CI ho
   expect(formal?.if).toBe(
     `\${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
   );
+});
+
+const WITH_JAVA = [
+  'export JAVA_HOME="$JAVA_HOME_21_X64"',
+  'export PATH="$JAVA_HOME/bin:$PATH"',
+];
+/** The environment that makes a leg's tests write the failure records the
+    selection audit reads. */
+const RECORDS_ENV = {
+  JIG_SELECTION_AUDIT_RESULTS: `\${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}`,
+  JIG_SELECTION_AUDIT_PRODUCER: `formal proofs (linux, \${{ matrix.part }})`,
+};
+
+// The whole job as the workflow holds it, but for what `readable` leaves out.
+// A leg stays green when a step loses its condition, moves behind the check it
+// serves, checks out another revision, or uploads under a name its sibling
+// legs share, so every value of every step is compared.
+const FORMAL_JOB = {
+  name: `formal proofs (linux, \${{ matrix.part }})`,
+  needs: "areas",
+  if: `\${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}`,
+  // Every leg reports, so one failure does not hide another.
+  strategy: { "fail-fast": false, matrix: { part: LEGS } },
+  "runs-on": "ubuntu-latest",
+  "timeout-minutes": 10,
+  steps: [
+    // No `ref`: every leg checks the revision the run is for.
+    { uses: "actions/checkout" },
+    { uses: "jdx/mise-action" },
+    {
+      name: "Install locked dependencies, scripts off",
+      run: ["bun install --frozen-lockfile --ignore-scripts"],
+    },
+    {
+      name: "Restore the pinned Lean 4 toolchain",
+      if: LEAN_LEG,
+      uses: "actions/cache",
+      with: {
+        path: `\${{ github.workspace }}/.context/lean4`,
+        key: `lean4-\${{ runner.os }}-\${{ hashFiles('formal/lean-toolchain', 'formal/lean-toolchain.sha256') }}`,
+      },
+    },
+    {
+      name: "Fetch pinned Lean 4 toolchain",
+      if: LEAN_LEG,
+      // The digest is checked before the archive is unpacked.
+      run: [
+        "set -euo pipefail",
+        "toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)",
+        `tag=\${toolchain##*:}`,
+        `version=\${tag#v}`,
+        "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
+        'dir="$GITHUB_WORKSPACE/.context/lean4"',
+        `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
+        '  mkdir -p "$dir"',
+        "  # Both the request and every redirect it follows must stay HTTPS:",
+        "  # a redirect to plain HTTP would fetch an archive over a channel",
+        "  # the digest check below cannot tell from the pinned one.",
+        "  curl -fsSL --proto '=https' --proto-redir '=https' \\",
+        `    "https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
+        '    -o "$dir/lean.tar.zst"',
+        `  printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
+        '  tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
+        '  rm "$dir/lean.tar.zst"',
+        "fi",
+        `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
+        "",
+      ],
+    },
+    {
+      name: "Verify Lean 4 proofs and vector freshness",
+      if: LEAN_LEG,
+      env: { JIG_REQUIRE_LEAN: "1" },
+      run: ["bun tools/formal/check-formal.ts --check"],
+    },
+    {
+      name: "Test the proof-dependency checks",
+      if: LEAN_LEG,
+      env: { JIG_REQUIRE_LEAN: "1", ...RECORDS_ENV },
+      run: ["bun run test tools/formal/check-formal.test.ts"],
+    },
+    {
+      name: "Read pinned Quint and Apalache versions",
+      if: QUINT_LEGS,
+      id: "quint-tools",
+      run: ["bun tools/formal/fetch-quint-evaluator.ts --github-outputs"],
+    },
+    {
+      name: "Restore the pinned Quint and Apalache tools",
+      if: QUINT_LEGS,
+      id: "quint-cache",
+      uses: "actions/cache",
+      with: {
+        path: "~/.quint",
+        key: `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
+        "restore-keys": `quint-\${{ runner.os }}-\${{ runner.arch }}-\n`,
+      },
+    },
+    {
+      name: "Fetch the pinned Quint Rust evaluator",
+      if: QUINT_LEGS,
+      env: {
+        QUINT_CACHE_HIT: `\${{ steps.quint-cache.outputs.cache-hit }}`,
+      },
+      run: ["bun tools/formal/fetch-quint-evaluator.ts"],
+    },
+    {
+      name: "Install the pinned Apalache",
+      if: QUINT_LEGS,
+      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts", ""],
+    },
+    {
+      name: "Check the hosted Hub's bounded models",
+      if: MODELS_LEG,
+      env: { JIG_REQUIRE_APALACHE: "1" },
+      run: [
+        ...WITH_JAVA,
+        "bun tools/formal/check-hub-models.ts",
+        "bun tools/formal/generate-hub-storage-traces.ts --verify",
+        "bun tools/formal/generate-hub-replay.ts --verify",
+        "",
+      ],
+    },
+    {
+      name: "Test the bounded-model checker against real faults",
+      if: FAULTS_LEG,
+      env: { JIG_REQUIRE_APALACHE: "1", ...RECORDS_ENV },
+      run: [
+        ...WITH_JAVA,
+        "bun run test --parallel=2 tools/formal/hub-models/run",
+        "",
+      ],
+    },
+    {
+      name: "Upload selection-audit failure records",
+      if: `\${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}`,
+      uses: "actions/upload-artifact",
+      with: {
+        // One name per leg: a second upload under one name is refused. The
+        // audit downloads by the `selection-audit-results-` prefix.
+        name: `selection-audit-results-formal-proofs-\${{ matrix.part }}`,
+        path: `\${{ runner.temp }}/selection-audit-results`,
+        "if-no-files-found": "ignore",
+        "retention-days": 7,
+      },
+    },
+    {
+      name: "Upload the model run record and traces",
+      if: `\${{ always() && matrix.part == 'models' }}`,
+      uses: "actions/upload-artifact",
+      with: {
+        name: "hub-model-run-record",
+        path: ".context/hub-models",
+        "include-hidden-files": true,
+        "if-no-files-found": "ignore",
+        "retention-days": 7,
+      },
+    },
+  ],
+};
+
+const VERBATIM_SCRIPT =
+  /\r|\$\{\{|<<|\b(?:alias|shopt|caller|history|verbose)\b|LINENO|\bset\b[^\n]*-[A-Za-z]*v/;
+const BASH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^(?:SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$/i.test(k),
+  ),
+);
+/** Drop `#` lines only when `bash -n` accepts the kept prefix with no stderr
+    and it does not end in `\`; scripts matching `VERBATIM_SCRIPT` stay as-is. */
+function readableScript(run: string): string[] {
+  const lines = run.split("\n");
+  const flat = run.replace(/\\\n/g, "");
+  if (VERBATIM_SCRIPT.test(run) || VERBATIM_SCRIPT.test(flat)) return lines;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^[ \t]*#/.test(line) && !kept.at(-1)?.endsWith("\\")) {
+      if (kept.length === 0) continue;
+      const r = Bun.spawnSync(["bash", "-n"], {
+        stdin: Buffer.from(`${kept.join("\n")}\n`),
+        stdout: "ignore",
+        stderr: "pipe",
+        env: BASH_ENV,
+      });
+      if (r.exitCode === 0 && r.stderr.length === 0) continue;
+    }
+    kept.push(line);
+  }
+  return kept;
+}
+
+/** A step without what may change on its own: an action's pinned commit, and
+    top-level standalone comments of a script. */
+function readable(step: WorkflowStep) {
+  const { uses, run, ...rest } = step;
+  return {
+    ...rest,
+    ...(uses === undefined ? {} : { uses: uses.replace(/@[0-9a-f]{40}$/, "") }),
+    ...(run === undefined ? {} : { run: readableScript(run) }),
+  };
+}
+
+test("the formal proof job splits over one leg per check, and holds each step as written here", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  // An action named by a tag or a branch keeps its `@`, and so differs.
+  expect({ ...formal, steps: formal?.steps?.map(readable) }).toEqual(
+    FORMAL_JOB,
+  );
+});
+
+type ReadableCase = {
+  name: string;
+  left: string;
+  right: string;
+  same: boolean;
+};
+
+// Every `same: true` case below was checked against bash to behave identically;
+// `same: false` covers every case where bash differs plus conservative cases
+// where the helper keeps `#` lines rather than guessing.
+const READABLE_CASES: readonly ReadableCase[] = [
+  {
+    name: "a comment alone may differ",
+    left: "# first note\nprintf '[%s]' ok",
+    right: "# second note\nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a comment after a continued line differs",
+    left: "printf '[%s]' a \\\n# comment\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued line differ from the uncommented command",
+    left: "printf '[%s]' a \\\n# first\n# second\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued word where the first ends in a backslash differ",
+    left: "printf '[%s]' a\\\n# first \\\n# second\nb",
+    right: "printf '[%s]' a\\\n# first \\\nb",
+    same: false,
+  },
+  {
+    name: "a backslash at the end of a comment continues nothing",
+    left: "# comment ending in \\\n# second comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' ok",
+    same: true,
+  },
+  {
+    // Conservative: bash does not continue after \\, but the helper keeps #
+    // after any trailing backslash rather than counting backslashes by hand.
+    name: "a line ending in two backslashes is not continued",
+    left: "printf '[%s]' \\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a line ending in three backslashes is continued",
+    left: "printf '[%s]' \\\\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\\\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a backslash followed by a space is not continued",
+    left: "printf '[%s]' a \\ \n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' a \\ \nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a backslash followed by a space differs from a line continuation",
+    left: "printf '[%s]' a \\ \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a # inside a word stays significant",
+    left: "printf '[%s]' foo#bar",
+    right: "printf '[%s]' foo",
+    same: false,
+  },
+  {
+    name: "a # inside single-line quoted text stays significant",
+    left: "printf '[%s]' '# not a comment'",
+    right: "printf '[%s]' ''",
+    same: false,
+  },
+  {
+    name: "a # line inside single-quoted text stays significant",
+    left: "printf '[%s]' 'a\n# not a comment\nb'",
+    right: "printf '[%s]' 'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # line inside double-quoted text stays significant",
+    left: "printf '[%s]' \"a\n# not a comment\nb\"",
+    right: "printf '[%s]' \"a\nb\"",
+    same: false,
+  },
+  {
+    name: "a # line inside ANSI-C quoted text after an escaped quote stays significant",
+    left: "printf '[%s]' $'it\\'s\n# not a comment\nend'",
+    right: "printf '[%s]' $'it\\'s\nend'",
+    same: false,
+  },
+  {
+    name: "a # line inside a heredoc stays significant",
+    left: "cat <<'EOF'\na\n# not a comment\nEOF",
+    right: "cat <<'EOF'\na\nEOF",
+    same: false,
+  },
+  {
+    name: "a # line inside nested quotes in a double-quoted command substitution stays significant",
+    left: "printf '[%s]' \"$(printf '%s' \"a\n# not a comment\nb\")\"",
+    right: "printf '[%s]' \"$(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    name: "an empty line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a whitespace-only line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n   \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "leading whitespace after an operator continuation stays significant",
+    left: "echo err >&2 &\\\n >/dev/null; wait",
+    right: "echo err >&2 &\\\n>/dev/null; wait",
+    same: false,
+  },
+  {
+    name: "a heredoc opener split across a line continuation stays significant",
+    left: "cat <\\\n<EOF\n# data\nEOF",
+    right: "cat <\\\n<EOF\nEOF",
+    same: false,
+  },
+  {
+    name: "a # quote attached to an unquoted command substitution stays significant",
+    left: "printf '[%s]' $(echo x)#'a\n# data\nb'",
+    right: "printf '[%s]' $(echo x)#'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # quote attached to a process substitution stays significant",
+    left: "printf '[%s]' <(echo a)#'x\n# data\ny'",
+    right: "printf '[%s]' <(echo a)#'x\ny'",
+    same: false,
+  },
+  {
+    name: "a complex unquoted parameter expansion with a heredoc stays significant",
+    left: `printf '[%s]' \${v:-$(cat <<EOF # }\n# data\nEOF\n)}`,
+    right: `printf '[%s]' \${v:-$(cat <<EOF # }\nEOF\n)}`,
+    same: false,
+  },
+  {
+    name: "a # line inside bare arithmetic (( ... )) stays significant",
+    left: "(( 1 +\n# comment\n2 ))",
+    right: "(( 1 +\n2 ))",
+    same: false,
+  },
+  {
+    name: "a command substitution split across a backslash inside double quotes stays significant",
+    left: "printf '[%s]' \"$\\\n(printf '%s' \"a\n# data\nb\")\"",
+    right: "printf '[%s]' \"$\\\n(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    // Conservative: bash treats <<< as a here-string, but any script with <<
+    // stays verbatim so open here-documents never rely on bash -n warnings.
+    name: "a here-string <<< does not hide a standalone comment after it",
+    left: "cat <<< x\n# comment\nprintf '[%s]' ok",
+    right: "cat <<< x\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a # line inside a multi-line extended glob pattern stays significant",
+    left: "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\n# data\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    right:
+      "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    same: false,
+  },
+  {
+    name: "a standalone comment between complete commands is dropped",
+    left: "printf '[%s]' a\n# standalone note\nprintf '[%s]' b",
+    right: "printf '[%s]' a\nprintf '[%s]' b",
+    same: true,
+  },
+  {
+    name: "a # line inside multi-line $[...] arithmetic stays significant",
+    left: "printf '%s\\n' $[1 +\n# data\n2]",
+    right: "printf '%s\\n' $[1 +\n2]",
+    same: false,
+  },
+  {
+    // Under extglob, @( spans lines so # data is pattern text; bash -n rejects @(a directly.
+    name: "a # line inside an unclosed @( extended glob stays significant",
+    left: "echo @(a\n# data\nb)",
+    right: "echo @(a\nb)",
+    same: false,
+  },
+  {
+    // Conservative: bash ignores comments inside an open if, but the prefix is
+    // incomplete for bash -n so the comment stays as text.
+    name: "a # comment inside an open if block stays as text",
+    left: "if true; then\n  # note\n  printf '[%s]' ok\nfi",
+    right: "if true; then\n  printf '[%s]' ok\nfi",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using set -v stays significant",
+    left: "set -v\n# note\nprintf '[%s]' ok",
+    right: "set -v\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using LINENO stays significant",
+    left: "# note\nprintf '[%s]' \"$LINENO\"",
+    right: "printf '[%s]' \"$LINENO\"",
+    same: false,
+  },
+  {
+    // Conservative: alias can alter parsing, so scripts naming alias stay verbatim.
+    name: "a # comment in a script using alias stays as text",
+    left: "alias greet='printf ok'\n# note\nprintf '[%s]' ok",
+    right: "alias greet='printf ok'\nprintf '[%s]' ok",
+    same: false,
+  },
+];
+
+for (const { name, left, right, same } of READABLE_CASES) {
+  test(`readable: ${name}`, () => {
+    const a = readable({ run: left });
+    const b = readable({ run: right });
+    if (same) expect(a).toEqual(b);
+    else expect(a).not.toEqual(b);
+  });
+}
+
+test("readable: a # comment carrying a GitHub Actions expression is preserved", () => {
+  // Actions evaluates `${{ ... }}` before bash sees the script, so a comment
+  // line bearing an expression is not inert.
+  expect(
+    readable({ run: `# \${{ github.ref }}\nprintf '[%s]' ok` }),
+  ).not.toEqual(readable({ run: "printf '[%s]' ok" }));
+});
+
+test("a comment placed between a backslash-continued line and the next line fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "curl -fsSL --proto '=https' --proto-redir '=https' \\\n";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return {
+      ...step,
+      run: step.run.replace(
+        target,
+        `${target}            # comment inserted inside a continued command\n`,
+      ),
+    };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
+});
+
+test("changing one word in a formal proof step fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "--parallel=2";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return { ...step, run: step.run.replace(target, "--parallel=3") };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {
@@ -155,14 +649,12 @@ test("the Quint and Apalache cache keys on pinned tool versions with restore-key
 
   const versions = steps[versionsIdx];
   expect(versions?.id).toBe("quint-tools");
-  expect(versions?.if).toBeUndefined();
   expect(versions?.run).toBe(
     "bun tools/formal/fetch-quint-evaluator.ts --github-outputs",
   );
 
   const cache = steps[cacheIdx];
   expect(cache?.id).toBe("quint-cache");
-  expect(cache?.if).toBeUndefined();
   expect(cache?.with?.path).toBe("~/.quint");
   expect(cache?.with?.key).toBe(
     `quint-\${{ runner.os }}-\${{ runner.arch }}-\${{ steps.quint-tools.outputs.quint }}-\${{ steps.quint-tools.outputs.apalache }}`,
@@ -172,7 +664,6 @@ test("the Quint and Apalache cache keys on pinned tool versions with restore-key
   );
 
   const fetcher = steps[fetchIdx];
-  expect(fetcher?.if).toBeUndefined();
   expect(fetcher?.run).toBe("bun tools/formal/fetch-quint-evaluator.ts");
   expect(fetcher?.env?.QUINT_CACHE_HIT).toBe(
     `\${{ steps.quint-cache.outputs.cache-hit }}`,
@@ -183,6 +674,8 @@ test("the model run record is uploaded from its hidden directory", async () => {
   const upload = ((await gatesJobs())["formal-proofs"]?.steps ?? []).find(
     (step) => step.with?.name === "hub-model-run-record",
   );
+  // Only this leg writes the record, and it is kept when a check fails.
+  expect(upload?.if).toBe(`\${{ always() && matrix.part == 'models' }}`);
   expect(upload?.with?.path).toBe(".context/hub-models");
   // The uploader skips a dot-prefixed directory unless told to include it.
   expect(upload?.with?.["include-hidden-files"]).toBe(true);
@@ -266,10 +759,11 @@ function proofEntries(
   );
 }
 
-test("the formal-proofs area holds every file the job's checks import, and nothing implies it", async () => {
+test("the formal-proofs area holds every file the job's checks import, and only proof obligations imply it", async () => {
   const { resolveAreas, readCatalog } = await import("./change-areas.ts");
   const areas = await catalogAreas();
-  expect(areas["formal-proofs"]?.impliedBy).toEqual([]);
+  // A change that may retire a test runs the compiled check with Lean.
+  expect(areas["formal-proofs"]?.impliedBy).toEqual(["proof-obligations"]);
   for (const [id, area] of Object.entries(areas))
     expect(area.impliedBy, id).not.toContain("formal-proofs");
   const doc = readCatalog(join(root, ".config/change-areas.yaml")) as {
@@ -323,4 +817,18 @@ test("a change only the formal area's own tests read leaves the formal proof job
   expect(
     planChange(["formal/JigFormal.lean"], doc, tree.files(), tree.read).areas,
   ).toContain("formal-proofs");
+});
+
+test("a test-only change that may retire a test selects the formal proof job", () => {
+  const doc = validDocument(root);
+  const tree = workingTree(root);
+  for (const file of [
+    "scripts/validation-plan.test.ts",
+    "design/example_spec.mjs",
+    "formal/lakefile.toml",
+  ]) {
+    const plan = planChange([file], doc, tree.files(), tree.read);
+    expect(plan.areas, file).toContain("proof-obligations");
+    expect(plan.areas, file).toContain("formal-proofs");
+  }
 });

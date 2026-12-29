@@ -14,13 +14,21 @@ import type { HostConfig, RunnerTier } from "./config.ts";
 import { prepareWorkspace, removeTree } from "./dependencies.ts";
 import type { Grant } from "./hub.ts";
 import { readOpenIssueWithLabels } from "./issue.ts";
+import { HubReadCancelled } from "./lease.ts";
 import { ProgramFailed, runTool, ToolFailed } from "./process.ts";
+import { readGitHub } from "./request-limit.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 import { readHoldLabels, readReviewSizeBounds, readSetup } from "./setup.ts";
 import type { Offer } from "./slot.ts";
 import { atMost, takeTurns } from "../turns.ts";
+import { openPacedGroup, type PacedGroup } from "./write-pace.ts";
 
-/** Waits for the turn to prepare a workspace, and gives it back when disposed. */
-export type PreparationTurns = (signal: AbortSignal) => Promise<Disposable>;
+/** Waits for the turn to prepare a workspace, and gives it back when disposed.
+ * One that goes ahead waits only for the running one and others like it. */
+export type PreparationTurns = (
+  signal: AbortSignal,
+  goesAhead?: boolean,
+) => Promise<Disposable>;
 const always: PreparationTurns = () =>
   Promise.resolve({ [Symbol.dispose]: () => undefined });
 
@@ -96,27 +104,46 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
   // A hook of the repository would run as this host, outside every boundary.
   // Several attempts share the clone, and git may not prune the worktrees of
   // one while it adds another's.
-  const inClone = (
-    args: readonly string[],
-    signal: AbortSignal,
-    env?: Readonly<Record<string, string>>,
-    guard?: () => boolean,
-  ) =>
-    raceAbort(
-      inTurn(clone, () => {
-        if (signal.aborted) throw new ToolFailed("The read timed out");
-        if (guard?.() === false)
-          throw new ProgramFailed(
-            "The attempt directory changed before Git ran",
-          );
-        return runTool(
-          git,
-          ["-C", clone, "-c", "core.hooksPath=/dev/null", ...args],
-          { signal, timeoutMs, ...(env === undefined ? {} : { env }) },
-        );
-      }),
-      signal,
-    );
+  const inLine =
+    (line: string) =>
+    (
+      args: readonly string[],
+      signal: AbortSignal,
+      env?: Readonly<Record<string, string>>,
+      guard?: () => boolean,
+      pace?: PacedGroup,
+    ) =>
+      raceAbort(
+        inTurn(line, () => {
+          if (signal.aborted) throw new ToolFailed("The read timed out");
+          if (guard?.() === false)
+            throw new ProgramFailed(
+              "The attempt directory changed before Git ran",
+            );
+          const inHere = [
+            "-C",
+            clone,
+            "-c",
+            "core.hooksPath=/dev/null",
+            ...args,
+          ];
+          const [program = git, ...rest] = pace?.within(git, inHere) ?? [
+            git,
+            ...inHere,
+          ];
+          return runTool(program, rest, {
+            signal,
+            timeoutMs,
+            ...(env === undefined ? {} : { env }),
+          });
+        }),
+        signal,
+      );
+
+  const inClone = inLine(clone);
+  // A fetch waits for the origin, so it is in turn with other fetches alone. It
+  // moves no branch and no worktree, and a checkout goes on beside it.
+  const fetching = inLine(`fetch ${clone}`);
 
   /** Have a commit in the clone, from its origin if it must be. */
   async function have(sha: string, signal: AbortSignal) {
@@ -124,7 +151,7 @@ function cloneAccess(git: string, clone: string, timeoutMs = GIT_MS) {
       await inClone(["cat-file", "-e", `${sha}^{commit}`], signal);
     } catch (error) {
       if (!(error instanceof ProgramFailed) || signal.aborted) throw error;
-      await inClone(["fetch", "--no-tags", "origin", sha], signal);
+      await fetching(["fetch", "--no-tags", "origin", sha], signal);
     }
   }
 
@@ -280,10 +307,13 @@ export function holdLabelReads(
 
 /** Reads open GitHub issues against the hold labels configured at the offer's
  * base commit. Those cannot change, so git is asked once: again, after the
- * claim, it would wait behind whatever another attempt does in the clone. */
+ * claim, it would wait behind whatever another attempt does in the clone. A
+ * read reads the answer's headers too, so that a refusal for a request limit
+ * says how long it lasts. */
 export function issueReads(
   config: Pick<HostConfig, "gh" | "git" | "repositories">,
   withHolds = holdLabelReads(config),
+  now: () => number = currentMs,
 ) {
   return (
     repo: string,
@@ -297,7 +327,17 @@ export function issueReads(
       baseSha,
       limits,
       (holdLabels, remaining) =>
-        readOpenIssueWithLabels(config.gh, repo, itemId, remaining, holdLabels),
+        readOpenIssueWithLabels(
+          config.gh,
+          repo,
+          itemId,
+          remaining,
+          holdLabels,
+          {
+            includeHeaders: true,
+            run: (args) => readGitHub(config.gh, args, remaining, now),
+          },
+        ),
       isRunning,
     );
 }
@@ -313,17 +353,21 @@ export function attemptWorkspace(
 ) {
   const { inClone, have } = cloneAccess(git, clone);
 
-  const checkout = (sha: string, signal: AbortSignal) =>
+  const checkout = (sha: string, signal: AbortSignal, pace?: PacedGroup) =>
     inClone(
       ["worktree", "add", "--detach", join(root, WORKSPACE), sha],
       signal,
+      undefined,
+      undefined,
+      pace,
     );
 
   return {
     /** Read repository routing from the offered commit without running setup. */
     async checkout(sha: string, signal: AbortSignal) {
       await have(sha, signal);
-      await checkout(sha, signal);
+      using pace = openPacedGroup();
+      await checkout(sha, signal, pace);
       return join(root, WORKSPACE);
     },
 
@@ -336,20 +380,28 @@ export function attemptWorkspace(
     ): Promise<void> {
       mkdirSync(join(root, OUTPUT), { recursive: true, mode: 0o700 });
       mkdirSync(join(root, "snapshots"), { mode: 0o700 });
-      await have(sha, signal);
-      if (base !== sha) await have(base, signal);
-      const setup = await readSetup(inClone, base, signal);
-      const at = join(root, WORKSPACE);
       // The checkout and the install write much in a short time, so they wait
       // for the host's other preparations.
-      using _turn = await preparing(signal).catch(() => {
-        throw new ProgramFailed(
+      const beforeTurn = async () => {
+        await have(sha, signal);
+        if (base !== sha) await have(base, signal);
+        const setup = await readSetup(inClone, base, signal);
+        return { setup, turn: await preparing(signal) };
+      };
+      const { setup, turn } = await beforeTurn().catch((error: unknown) => {
+        if (!signal.aborted) throw error;
+        // It started nothing, so a pickup gets its try back for having waited.
+        throw new HubReadCancelled(
+          signal.reason,
           "The workspace was stopped before its turn to be prepared",
         );
       });
-      await checkout(sha, signal);
+      using _turn = turn;
+      const at = join(root, WORKSPACE);
+      using pace = openPacedGroup();
+      await checkout(sha, signal, pace);
       checkedOut?.();
-      await prepareWorkspace(root, at, setup, signal, { registries });
+      await prepareWorkspace(root, at, setup, signal, { registries, pace });
     },
 
     /** Freeze what the evidence says now, and how an order names the file. */

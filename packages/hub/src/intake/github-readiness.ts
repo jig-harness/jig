@@ -16,6 +16,8 @@ import {
 } from "../core/pull-readiness.ts";
 import { object } from "../server/wire.ts";
 import { checkRun, commitStatus } from "./github-facts.ts";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
+import { parseSeverityFormats } from "../../../../plugin/shared/review-summary/severity.ts";
 import type { ReviewPermission } from "./github-review-permission.ts";
 import { reviewedHead, type ReviewWitness } from "./github-review-witness.ts";
 import { members, wholeList } from "./graphql.ts";
@@ -132,6 +134,20 @@ function dashboardMerge(root: Json): Pick<MergePolicy, "dashboardMerge"> {
   };
 }
 
+/** How the repository says its reviewers write a severity, or undefined when
+ * that cannot be read. */
+function severityFormats(
+  review: Json | undefined,
+): Pick<MergePolicy, "severityFormats"> | undefined {
+  if (review?.severity_formats === undefined) return {};
+  try {
+    return { severityFormats: parseSeverityFormats(review.severity_formats) };
+  } catch (error) {
+    dropped(error, "merge settings that cannot be read are no settings");
+    return undefined;
+  }
+}
+
 function reviewerHealthSettings(
   root: Json,
   review: Json | undefined,
@@ -170,7 +186,8 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
   if (!requiredChecks || !holds || app === undefined || app?.trim() === "")
     return undefined;
   const health = reviewerHealthSettings(root, review);
-  if (!health) return undefined;
+  const formats = severityFormats(review);
+  if (!health || !formats) return undefined;
   const pattern = reviewPattern(app, review?.reviewer_check_pattern);
   if (pattern === undefined) return undefined;
   const witness = pattern === null ? null : reviewWitness(review, app);
@@ -181,6 +198,7 @@ function settings(value: unknown): Omit<MergePolicy, "revision"> | undefined {
     reviewerApp: app,
     reviewerPattern: pattern,
     ...health,
+    ...formats,
     reviewWitness: witness,
     holdLabels: holds,
     ...driveLabels(root),
@@ -417,6 +435,9 @@ const ownFields = new Set([
   "createdAt",
   "reviewActor",
   "pullRequestReview",
+  "path",
+  "line",
+  "originalLine",
 ]);
 
 /** Keep the same fingerprint as publishers that do not request them. */
@@ -460,6 +481,8 @@ export function readReadiness(
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   const repositoryId = stableId(object(pull.headRepository)?.databaseId);
   const name = text(pull.headRefName, 256);
+  const earlierComparison =
+    mergeable === "UNKNOWN" ? earlierOf(pull) : undefined;
   return {
     ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
     fingerprint: fingerprint(pull),
@@ -474,6 +497,7 @@ export function readReadiness(
       mergeable === "UNKNOWN"
         ? mergeable
         : null,
+    ...(earlierComparison ? { earlierComparison } : {}),
     mergeState:
       typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
     ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
@@ -508,17 +532,43 @@ export function currentMergeComparison(pull: Json): boolean {
   return pull.baseRefOid === tip;
 }
 
+const EARLIER = Symbol("earlierComparison");
+type Earlier = NonNullable<PullReadinessFacts["earlierComparison"]>;
+const earlierOf = (pull: Json) =>
+  (pull as { readonly [EARLIER]?: Earlier })[EARLIER];
+
+function comparedBase(pull: Json, head: string): string | undefined {
+  if (pull.potentialMergeCommit == null) return commitSha(pull.baseRefOid);
+  const parents = object(object(pull.potentialMergeCommit)?.parents)?.nodes;
+  return Array.isArray(parents) && object(parents[1])?.oid === head
+    ? commitSha(object(parents[0])?.oid)
+    : undefined;
+}
+
+function earlierMerge(pull: Json): Earlier | undefined {
+  const { mergeable } = pull;
+  if (mergeable !== "MERGEABLE" && mergeable !== "CONFLICTING") return;
+  const tip = commitSha(object(object(pull.baseRef)?.target)?.oid);
+  const head = commitSha(pull.headRefOid);
+  const headTip = object(object(pull.headRef)?.target)?.oid;
+  if (!tip || !head || (headTip !== undefined && headTip !== head)) return;
+  const base = comparedBase(pull, head);
+  return base && base !== tip ? { mergeable, baseRefOid: base } : undefined;
+}
+
 /** The pull against the tip of its base branch, which a merge would meet.
  * GitHub's `baseRefOid` stays behind when another pull merges first. */
 export function againstBaseTip(pull: Json): Json {
   const tip = object(object(pull.baseRef)?.target)?.oid;
   if (pull.state !== "OPEN") return pull;
+  if (currentMergeComparison(pull)) return { ...pull, baseRefOid: tip };
+  const earlier = earlierMerge(pull);
   return {
     ...pull,
     baseRefOid: tip,
-    ...(currentMergeComparison(pull)
-      ? {}
-      : { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" }),
+    mergeable: "UNKNOWN",
+    mergeStateStatus: "UNKNOWN",
+    ...(earlier ? { [EARLIER]: earlier } : {}),
   };
 }
 

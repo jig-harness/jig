@@ -1,15 +1,17 @@
 // Scope: Inbox items derived from recorded Hub state, ordered by urgency for a
 // person: escalated writes, publications waiting for approval, rounds and
-// follow-ups handed to a person, merge-ready pull requests, then remaining
-// exhausted work. Every item stays strictly within the viewer's repositories
-// and visible hosts.
+// follow-ups handed to a person beside results whose machine stays away,
+// merge-ready pull requests, then remaining exhausted work. Every item stays
+// strictly within the viewer's repositories and visible hosts.
 import { fleetScopeOn, hostsOn } from "../../core/viewer/access.ts";
 import { createHash } from "node:crypto";
 import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
+import { RESULT_AWAY_MS } from "../../storage/lapse.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
+import { sharedCheckKey } from "../../storage/standing-waits.ts";
 import type { ReadTurn } from "../../storage/viewer-read.ts";
 import {
   holdIdOf,
@@ -25,13 +27,16 @@ import {
   awaitsApproval,
   isFollowup,
   isPublished,
+  isSettled,
   ROUND_WAIT_EXPIRED,
+  time,
 } from "./attempt-facts.ts";
 import {
   inConflict,
   isLiveAttempt,
   isOpenPull,
   readinessOf,
+  sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
@@ -75,9 +80,14 @@ export type InboxStorage = Pick<
   | "dashboardUnfinishedWork"
 >;
 
+type Attempt = NonNullable<WorkItem["attempt"]>;
+
 interface RankedItem {
   readonly rank: number;
   readonly item: ViewerInboxItem;
+  /** Set on a card that speaks for every pull request waiting for one check of
+   * a base branch. */
+  readonly shared?: { readonly lead: string; readonly prNumber: number };
 }
 
 /** Clip text cleanly to the contract's 256-character summary limit. */
@@ -161,10 +171,10 @@ export function inboxStampOf(items: readonly ViewerInboxItem[]): string {
 type DescribedEffect = NonNullable<ReturnType<InboxStorage["describedEffect"]>>;
 
 /** Whether whoever sees these hosts beside the work sees this effect. */
-const effectVisible = (
+export const effectVisible = (
   access: ViewerAccess,
   repoId: string,
-  { hostId, hostRevoked }: DescribedEffect,
+  { hostId, hostRevoked }: Pick<DescribedEffect, "hostId" | "hostRevoked">,
 ): boolean =>
   hostsOn(access, repoId).includes(hostId) ||
   (hostRevoked && fleetScopeOn(access, repoId) === "all");
@@ -206,7 +216,8 @@ function publicationEntry(
 }
 
 function questionEntry(work: WorkItem, repoId: string): RankedItem | undefined {
-  const item = work.open ? questionItem(work, repoId) : undefined;
+  const item =
+    work.open || isFollowup(work) ? questionItem(work, repoId) : undefined;
   return (
     item && {
       rank: 1,
@@ -228,9 +239,96 @@ const ROUND_HANDOFFS: Record<
     "Machines find it held or closed, Jig does not — needs a person",
 };
 
-function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+const MAX_CHECK_NAME = 80;
+const quoted = (name: string) => `“${clipSummary(name, MAX_CHECK_NAME)}”`;
+
+type SharedWait = Extract<RoundDecision, { readonly checks: unknown }>;
+
+/** One entry for each check of the base branch that the pull request waits for.
+ * The entries of all pull requests about one check have the same ID. */
+const baseRedEntries = (
+  work: WorkItem,
+  repoId: string,
+  { checks, baseBranch }: SharedWait,
+): RankedItem[] =>
+  checks.map((check) => {
+    const inboxId = inboxSubjectId(
+      "base-red",
+      sharedCheckKey(repoId, baseBranch, check),
+    );
+    const branch = baseBranch
+      ? clipSummary(baseBranch, MAX_CHECK_NAME)
+      : "the base branch";
+    const lead = `${quoted(check.name)} also fails on ${branch} and did not pass there in time — needs a person`;
+    return {
+      rank: 2,
+      shared: { lead, prNumber: work.item.prNumber ?? 0 },
+      item: {
+        inboxId,
+        workId: work.workId,
+        repoId,
+        occurrenceId: inboxId,
+        category: "budget-exhausted",
+        summary: clipSummary(`${lead}: ${itemName(work)}`),
+        createdAtMs: check.sharedDeadlineAtMs,
+      },
+    };
+  });
+
+/** One card for each check of a base branch, on the oldest pull request that
+ * waits for it, with how many do. */
+function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
+  const alone = entries.filter(({ shared }) => !shared);
+  const byCard = Map.groupBy(
+    entries.filter(({ shared }) => shared),
+    ({ item }) => item.inboxId,
+  );
+  return [
+    ...alone,
+    ...[...byCard.values()].flatMap((cards) => {
+      // A pull request can wait for several runs of the check.
+      const pulls = [
+        ...new Map(cards.map((card) => [card.item.workId, card])).values(),
+      ];
+      const [oldest] = pulls.toSorted(
+        (a, b) => (a.shared?.prNumber ?? 0) - (b.shared?.prNumber ?? 0),
+      );
+      if (!oldest?.shared || pulls.length === 1) return pulls;
+      const { lead, prNumber } = oldest.shared;
+      const summary = clipSummary(
+        `${lead}: ${pulls.length} pull requests wait, the oldest is PR #${prNumber}`,
+      );
+      return [{ ...oldest, item: { ...oldest.item, summary } }];
+    }),
+  ];
+}
+
+type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
+
+/** Which wait ended without a change, and the checks it waited for. A pull
+ * request that Jig could not read says nothing about its repairs, so its card
+ * says since when. */
+function expiredText({ repair }: WorkItem, expired: ExpiredWait): string {
+  if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
+    return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
+  const checks = "checks" in expired ? expired.checks : [];
+  const names = checks.map(({ name }) => quoted(name)).join(", ");
+  return `${ROUND_WAIT_EXPIRED[expired.waitingFor]}${names ? ` (${names})` : ""} — needs a person`;
+}
+
+const isBaseRed = (decision: RoundDecision): decision is SharedWait =>
+  "checks" in decision &&
+  decision.waitingFor === "base-red" &&
+  decision.checks.length > 0;
+
+function roundEntries(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+): RankedItem[] {
   const decision = work.repair?.decision;
-  if (!work.open || decision?.kind !== "person") return undefined;
+  if (!work.open || decision?.kind !== "person") return [];
+  if (isBaseRed(decision)) return baseRedEntries(work, repoId, decision);
   const { reason } = decision;
   const attemptNo = work.attempt?.number ?? 0;
   const expired = reason === "wait-expired" ? decision : undefined;
@@ -243,20 +341,25 @@ function roundEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   );
   const summary =
     decision.reason === "wait-expired"
-      ? `${ROUND_WAIT_EXPIRED[decision.waitingFor]} — needs a person`
+      ? expiredText(work, decision)
       : ROUND_HANDOFFS[decision.reason];
-  return {
-    rank: 2,
-    item: {
-      inboxId,
-      workId: work.workId,
-      repoId,
-      occurrenceId: inboxId,
-      category: "budget-exhausted",
-      summary: clipSummary(`${summary}: ${itemName(work)}`),
-      createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
+  return [
+    {
+      rank: 2,
+      item: {
+        inboxId,
+        workId: work.workId,
+        repoId,
+        // A request for one more round names this, so without it the card asks
+        // for none.
+        occurrenceId: work.repair?.oneMoreRound ?? inboxId,
+        category: "budget-exhausted",
+        summary: clipSummary(`${summary}: ${itemName(work)}`),
+        ...attemptDeclineOf(work, hostVisible),
+        createdAtMs: expired?.deadlineAtMs ?? Math.max(0, work.changedAtMs),
+      },
     },
-  };
+  ];
 }
 
 function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
@@ -274,8 +377,68 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
       repoId,
       occurrenceId: inboxId,
       category: "budget-exhausted",
-      summary: clipSummary(`Follow-up needs a person: ${itemName(work)}`),
+      summary: clipSummary(
+        `${
+          work.settled.followupRefused
+            ? "Machines find the issue of its follow-up held or closed, Jig does not — needs a person"
+            : "Follow-up needs a person"
+        }: ${itemName(work)}`,
+      ),
       createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+/** What an attempt still owes that only its host can say or do. A stop gives
+ * up an unpublished result, but settles no write. An unknown write counts also
+ * after the work was closed, because it still keeps other work waiting, and
+ * only a viewer is told of it who may see the host. One that opened its pull
+ * request and owes nothing more is ended by the Hub. */
+function owedByHost(
+  { item, settled, controls }: WorkItem,
+  { terminal, publication, hasUnknownWrite }: Attempt,
+  hostVisible: boolean,
+): string | undefined {
+  if (!publication) return undefined;
+  const isGivenUp = terminal !== null || controls.includes("stop");
+  if (!isGivenUp && publication.state !== "opened")
+    // A merged pull request counts while its follow-up is owed.
+    return !sourceEnd(item) || settled?.followup
+      ? "an unpublished result"
+      : undefined;
+  return hasUnknownWrite && hostVisible
+    ? "a write of unknown outcome"
+    : undefined;
+}
+
+/** An unpublished result, or a write of unknown outcome beside an open pull
+ * request or after a stop, whose host stayed away. The Hub starts nothing in
+ * its place, so a person waits for the host, or stops the work of an
+ * unpublished result, or revokes the host of an unknown write. */
+function awayEntry(
+  work: WorkItem,
+  repoId: string,
+  hostVisible: boolean,
+  nowMs: number,
+): RankedItem | undefined {
+  const { attempt } = work;
+  const owed = attempt && owedByHost(work, attempt, hostVisible);
+  if (!owed || nowMs < attempt.leaseExpiresAtMs + RESULT_AWAY_MS)
+    return undefined;
+  const inboxId = inboxSubjectId("away", `${work.workId}:${attempt.number}`);
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: inboxSubjectId(
+        "away",
+        `${work.workId}:${attempt.number}:${attempt.leaseExpiresAtMs}`,
+      ),
+      category: "budget-exhausted",
+      summary: clipSummary(`Machine away with ${owed}: ${itemName(work)}`),
+      createdAtMs: attempt.leaseExpiresAtMs,
     },
   };
 }
@@ -288,7 +451,12 @@ const AUTO_OR_HELD_REASONS = new Set([
   "review",
   "jig-working",
 ]);
-const AUTO_REPAIR_REASONS = new Set(["check-failed", "conflict", "threads"]);
+const AUTO_REPAIR_REASONS = new Set([
+  "check-failed",
+  "conflict",
+  "threads",
+  "findings",
+]);
 const AUTO_CI_STATUS = new Set(["failed", "running", "queued"]);
 
 function mergeReadyEntry(
@@ -418,10 +586,56 @@ function refusalHoldEntry(
   };
 }
 
+function personHoldEntry(
+  work: WorkItem,
+  repoId: string,
+): RankedItem | undefined {
+  if (
+    work.item.kind !== "pull" ||
+    work.settled?.settlement.outcome !== "merged"
+  )
+    return undefined;
+  const hold = work.holds?.find(
+    ({ kind, placedBy }) => kind === "hold" && placedBy !== "hub",
+  );
+  if (!hold) return undefined;
+  const { followup } = work.settled;
+  const finishedWaiting =
+    followup === "working" &&
+    work.attempt?.terminal === null &&
+    isFollowup(work) &&
+    work.attempt.publication !== undefined &&
+    work.attempt.publication.state !== "opened" &&
+    !work.controls.includes("stop");
+  const notBegun =
+    followup === "held" &&
+    work.attempt?.terminal !== null &&
+    work.attempt?.question === undefined;
+  if (!finishedWaiting && !notBegun) return undefined;
+  const lead = finishedWaiting ? "Follow-up result held" : "Follow-up held";
+  return {
+    rank: 2,
+    item: {
+      inboxId: hold.holdId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: hold.holdId,
+      category: "budget-exhausted",
+      summary: clipSummary(`${lead}: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        Math.trunc(hold.placedAtMs ?? 0),
+        work.changedAtMs,
+      ),
+    },
+  };
+}
+
 function exhaustedEntry(
   work: WorkItem,
   repoId: string,
   hostVisible: boolean,
+  writeVisible: boolean,
 ): RankedItem | undefined {
   const { attempt } = work;
   const eligible =
@@ -430,9 +644,11 @@ function exhaustedEntry(
     work.controls.length === 0 &&
     attempt !== undefined &&
     attempt.terminal !== null &&
-    work.settled === undefined &&
+    !isSettled(work) &&
     work.order?.remaining === 0 &&
-    !(hostVisible && isPublished(work));
+    !(hostVisible && isPublished(work)) &&
+    // The Hub refuses a retry while the outcome of a write is unknown.
+    !(writeVisible && attempt.hasUnknownWrite);
   if (!eligible) return undefined;
   const inboxId = retryInboxId(work.workId, attempt.number);
   return {
@@ -448,6 +664,14 @@ function exhaustedEntry(
       createdAtMs: Math.max(0, work.changedAtMs),
     },
   };
+}
+
+/** Work for which this viewer already has a card about a write with an unknown
+ * outcome. One who may not see the write's host has none, and still learns that
+ * the machine is away. */
+interface Escalated {
+  readonly escalatedMerges: ReadonlySet<string>;
+  readonly escalatedWork: ReadonlySet<string>;
 }
 
 type ManagedPullRoster = ReturnType<
@@ -561,7 +785,7 @@ export function createInboxItems({
     repoId: string,
     access: ViewerAccess,
     nowMs: number,
-    escalatedMerges: ReadonlySet<string>,
+    { escalatedMerges, escalatedWork }: Escalated,
   ): RankedItem[] {
     const { attempt } = work;
     const hostVisible =
@@ -573,12 +797,23 @@ export function createInboxItems({
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
+      personHoldEntry(work, repoId),
       questionEntry(work, repoId),
-      roundEntry(work, repoId),
+      ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
+      // The card of a write with an unknown outcome comes first.
+      escalatedWork.has(work.workId)
+        ? undefined
+        : awayEntry(work, repoId, hostVisible, nowMs),
       mergeReadyEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
       humanMergeBlockerEntry(work, repoId, nowMs, escalatedMerges, hasLiveWish),
-      exhaustedEntry(work, repoId, hostVisible),
+      exhaustedEntry(
+        work,
+        repoId,
+        hostVisible,
+        // The write of a revoked host is seen by whoever sees the whole fleet.
+        hostVisible || escalatedWork.has(work.workId),
+      ),
     ].filter((entry): entry is RankedItem => entry !== undefined);
   }
 
@@ -593,11 +828,13 @@ export function createInboxItems({
   ): Generator<void, InboxSnapshot> {
     if (!repositoryIds.length) return { items: [], truncated: false };
     const works = new Map<string, WorkItem | undefined>();
-    const entries: RankedItem[] = [
+    const found: RankedItem[] = [
       ...(yield* escalatedEffectEntries(access, repositoryIds, works)),
     ];
+    const escalatedWork = new Set(found.map(({ item }) => item.workId));
     const merges = yield* escalatedMergeEntries(repositoryIds, works);
-    entries.push(...merges.entries);
+    found.push(...merges.entries);
+    const escalated = { escalatedMerges: merges.pullIds, escalatedWork };
     const stored = keepCandidates
       ? storage.dashboardUnfinishedWork(
           repositoryIds,
@@ -618,14 +855,15 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      entries.push(...workEntries(work, repoId, access, nowMs, merges.pullIds));
+      found.push(...workEntries(work, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
-      entries.forEach(({ item }) => {
+      found.forEach(({ item }) => {
         attention.add(item.workId);
       });
     const reusableSubjects = independentInbox(managedPulls, attention, works);
+    const entries = withSharedCards(found);
     entries.sort(
       (a, b) =>
         a.rank - b.rank ||

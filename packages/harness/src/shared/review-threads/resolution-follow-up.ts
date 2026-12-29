@@ -3,6 +3,8 @@ import { isTransparentFollowUp } from "../drive/bot-confirmation.ts";
 import { qualifyingOutcome } from "../drive/outcome.ts";
 
 export interface ResolutionComment {
+  /** The comment's node ID; null where the answer held none. */
+  id: string | null;
   author: string;
   at: number;
   body: string | null;

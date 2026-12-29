@@ -22,6 +22,7 @@ import { VERDICT } from "../../packages/harness/src/isolation.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { openForge } from "./first-run-forge.ts";
+import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import {
   FORGE_HOST,
   homeEnv,
@@ -40,10 +41,16 @@ import {
   openSources,
   pullDelivery,
   readHub,
+  SOONER_PRELOAD,
   sourcesConfig,
 } from "./hub-sources-fixture.ts";
 
-import { registerPackageTestUnit } from "./package-test-units.ts";
+import {
+  afterApproval,
+  type Item,
+  openHostUnit,
+  workIdOf,
+} from "./first-run-host.ts";
 
 export const REPO = "example-owner/sample";
 const FORGE_TOKEN = "example-publisher-token";
@@ -51,35 +58,31 @@ const OWNER = "front:owner@example.com";
 const RENEW_MS = 60_000;
 
 /** A request of the dispatcher to the Hub whose body holds `has`. The
- * dispatcher dies before it is sent, or once its answer is there. */
+ * dispatcher dies before it is sent, or once its answer is there. The path
+ * `ANSWER` is the line in which the harness hands over the agent's result: the
+ * dispatcher dies as soon as it did all it does at once with that line. */
 export interface Cut {
   readonly path: string;
   readonly has?: string;
   readonly after?: true;
 }
 
-interface Proposal {
-  readonly id: string;
-  readonly workId: string;
-  readonly attempt: number;
-  readonly approved: boolean;
-  readonly waiting?: { readonly for: string; readonly reason: string };
-}
-
-type Event = Record<string, unknown> & { event: string };
-
+const ANSWER = "harness answer";
 const RESULT = "/v1/work/result";
 const RECONCILE = "/v1/effect/reconcile";
 
-/** Every request between the end of an agent and the end of its attempt that
+/** Every step between the end of an agent and the end of its attempt that
  * publishes `effects`, by a word of each and the proof of its end. The journal
  * gives an effect three tries, so one run cuts either how each is reserved or
- * how it is consumed. */
+ * how it is consumed. One run begins with the agent's answer, so that a later
+ * process sees the agent's end, and the other with the end that the first
+ * process saw. */
 export const cutsOf = (
   effects: readonly (readonly [effect: string, proof: string])[],
   admission: "reserve" | "consume",
 ): readonly Cut[] =>
   [
+    { path: RECONCILE, has: '"kind":"launch-exited"' },
     { path: RESULT, has: '"resultKind":"proposal"' },
     ...effects.flatMap(([effect, proof]) => [
       {
@@ -91,29 +94,50 @@ export const cutsOf = (
     ]),
     { path: RESULT, has: '"resultKind":"terminal"' },
     { path: "/v1/lease/release" },
-  ].flatMap((cut) => [cut, { ...cut, after: true as const }]);
+  ]
+    .flatMap((cut): Cut[] => [cut, { ...cut, after: true }])
+    .toSpliced(0, 0, ...(admission === "reserve" ? [{ path: ANSWER }] : []));
 
-const has =
-  <Key extends string>(key: Key) =>
-  (value: unknown): value is Record<Key, string> =>
-    typeof value === "object" && value !== null && key in value;
-const isEvent = (value: unknown): value is Event => has("event")(value);
-const isProposal = (value: unknown): value is Proposal => has("id")(value);
+/** What the next agent leaves of an issue, at once or when it is told to. */
+export function planChange(
+  suite: Suite,
+  { forge }: Pick<FirstRun, "forge">,
+  text: string,
+  stays = false,
+  base = "main",
+) {
+  planAgent(suite, {
+    files: {
+      "a.patch": forge.patchOf(text, base),
+      "pr.json": JSON.stringify({
+        title: text.trim(),
+        body: "Why.",
+        draft: true,
+      }),
+      "jig-result.json": JSON.stringify({
+        schema: "jig-worker-result/v1",
+        summary: "Said more.",
+        artifacts: [
+          { artifactId: "patch", kind: "patch", relativePath: "a.patch" },
+          { artifactId: "pr", kind: "pr-draft", relativePath: "pr.json" },
+        ],
+        proposedBranch: "main",
+      }),
+    },
+    stdout: USAGE_LINE,
+    ...(stays ? { stays: "until signalled" } : {}),
+  });
+}
 
-/** The JSON lines of a program's output. The program may still be writing the
- * last one, which has no line end yet. */
-const parsed = <T>(text: string, isOne: (value: unknown) => value is T) =>
-  text
-    .split("\n")
-    .slice(0, -1)
-    .filter((line) => line.startsWith("{"))
-    .map((line): unknown => JSON.parse(line))
-    .filter(isOne);
-
-function systemctl(...args: string[]) {
-  const ran = Bun.spawnSync(["systemctl", "--user", ...args]);
-  expectSpawnExit(ran, 0, `systemctl ${args[0]}`);
-  return ran.stdout.toString().trim();
+/** Writes the database's two logins where the Hub reads them and provisions it. */
+export function provisionHub(
+  { config, run }: Program,
+  { writer, operator }: { writer: string; operator: string },
+  sources: object,
+) {
+  writeFileSync(config.recoveryUrlFile, writer);
+  writeFileSync(config.recoveryOperatorUrlFile, operator);
+  run("provision", { sources });
 }
 
 /** `publisher` is what its owner sets beside the least. */
@@ -122,10 +146,13 @@ export async function openFirstRun(
   program: Program,
   publisher: object = {},
   extra?: InstalledWith & { runner: Runner },
+  /** How many agents the host runs at once. */
+  slots = 1,
 ) {
   const { cwd, config, enrollment } = program;
   const at = (...parts: string[]) => join(cwd, ...parts);
   const apis = await openSources(config.instanceId);
+  apis.start.preload = SOONER_PRELOAD;
   const forgeRoot = at("forge");
   mkdirSync(forgeRoot);
   const forge = openForge(forgeRoot, REPO, FORGE_TOKEN);
@@ -164,10 +191,12 @@ export async function openFirstRun(
   // The owner's own `gh`, which the agent never sees, reads the issue.
   const gh = at("gh");
   const env = at("gh.env");
+  const slowGh = at("gh-slow");
   writeFileSync(
     gh,
     `#!/bin/sh
 /usr/bin/env >> '${env}'
+[ ! -e '${slowGh}' ] || /bin/sleep "$(/bin/cat '${slowGh}')"
 for last; do :; done
 case "$2 $last" in
   graphql*) exec /bin/cat '${cwd}/threads.json' ;;
@@ -187,7 +216,7 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
     model: "claude-sonnet-5-5",
     procedure: "do-item",
     minutes: 5,
-    slots: 1,
+    slots,
     ...(name === "unsigned" ? { signIn: at("no-sign-in.env") } : {}),
   }));
   if (extra) runners.splice(1, 0, extra.runner);
@@ -204,24 +233,14 @@ exec /bin/cat "${cwd}/issue-\${last##*/}.json"
       },
       repositories: { [REPO]: forge.clone },
       runners,
-      limit: 1,
+      limit: slots,
       git: suite.git,
       gh,
     }),
   );
 
-  function cli(args: string[], code = 0) {
-    const ran = Bun.spawnSync(
-      [process.execPath, "--no-install", "dispatcher/main.js", ...args],
-      { cwd, env: { PATH: "/usr/bin:/bin", HOME: cwd } },
-    );
-    expectSpawnExit(ran, code, args.join(" "));
-    return ran.stdout.toString();
-  }
-  const proposals = () =>
-    parsed(cli(["proposals", "--state", state]), isProposal);
-
-  // A minute between two renewals is three seconds here. No other time differs.
+  // A minute between two renewals is three seconds here, and an approval ends
+  // the pause of the publication that waits for it. No other time differs.
   const clock = at("renews-sooner.js");
   const killBeforeReport = at("kill-before-pull-report");
   const killPushAt = at("kill-push-at");
@@ -237,6 +256,21 @@ const { appendFileSync, existsSync, readFileSync, renameSync, unlinkSync, writeF
 const restartGate = ${JSON.stringify(restartGate)};
 const restartBy = performance.now() + 20_000;
 while (existsSync(restartGate) && performance.now() < restartBy) await Bun.sleep(20);
+const parse = JSON.parse;
+const cutsAt = ${JSON.stringify(cutsFile)};
+JSON.parse = (text, ...rest) => {
+  const value = parse(text, ...rest);
+  if (/^[a-z]+[.][a-z.]*proposed$/.test(value?.kind) && existsSync(cutsAt)) {
+    const [cut, ...later] = parse(readFileSync(cutsAt, "utf8"));
+    if (cut?.path === ${JSON.stringify(ANSWER)})
+      setImmediate(() => {
+        writeFileSync(cutsAt + ".tmp", JSON.stringify(later));
+        renameSync(cutsAt + ".tmp", cutsAt);
+        process.kill(process.pid, "SIGKILL");
+      });
+  }
+  return value;
+};
 const fetch = globalThis.fetch;
 globalThis.fetch = Object.assign((url, options) => {
   const heldReads = ${JSON.stringify(heldReads)};
@@ -290,52 +324,25 @@ globalThis.fetch = Object.assign((url, options) => {
   return fetch(url, options);
 }, fetch);
 const wait = globalThis.setTimeout;
+const pause = ${afterApproval(cwd)};
 globalThis.setTimeout = Object.assign(
-  (run, ms, ...rest) => wait(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
+  (run, ms, ...rest) => pause(run, ms === ${RENEW_MS} ? 3_000 : ms, ...rest),
   wait,
 );
 `,
   );
-  const unit = `jig-first-run-${crypto.randomUUID()}.service`;
-  const units = join(process.env.XDG_RUNTIME_DIR ?? "", "systemd", "user");
-  const output = at("dispatcher.jsonl");
-
-  /** Install the unit the program prints, and start it. */
-  function startUnit() {
-    registerPackageTestUnit(unit);
-    mkdirSync(join(units, `${unit}.d`), { recursive: true });
-    writeFileSync(join(units, unit), cli(["unit", "--config", hostFile]));
-    const {
-      CLAUDE_CODE_OAUTH_TOKEN: _,
-      PATH: __,
-      ...isolated
-    } = homeEnv(suite, home.home);
-    const variables = Object.entries({
-      ...isolated,
-      PATH: "/usr/bin:/bin",
-      BUN_OPTIONS: `--preload=${clock}`,
-    }).map(([name, value]) => `Environment="${name}=${value}"`);
-    writeFileSync(
-      join(units, `${unit}.d`, "test.conf"),
-      [
-        // A test may kill the dispatcher many times in a row, and the
-        // service manager removes the unit after it ends, even when it failed.
-        "[Unit]",
-        "StartLimitIntervalSec=0",
-        "CollectMode=inactive-or-failed",
-        "[Service]",
-        ...variables,
-        // Model the user manager's default cwd using the disposable home.
-        ...(extra ? [`WorkingDirectory=${home.home}`] : []),
-        "RestartSec=100ms",
-        `StandardOutput=append:${output}`,
-        `StandardError=append:${at("dispatcher.err")}`,
-        "",
-      ].join("\n"),
-    );
-    systemctl("daemon-reload");
-    systemctl("start", unit);
-  }
+  const unit = openHostUnit({
+    cwd,
+    state,
+    hostFile,
+    preload: clock,
+    output: at("dispatcher.jsonl"),
+    errors: at("dispatcher.err"),
+    env: homeEnv(suite, home.home),
+    // Model the user manager's default cwd using the disposable home.
+    ...(extra ? { workingDirectory: home.home } : {}),
+  });
+  const { mainPid } = unit;
 
   let token = "";
   let feedUrl = "";
@@ -401,16 +408,8 @@ globalThis.setTimeout = Object.assign(
     assert.equal(answer.status, 202);
   }
 
-  /** An issue by its number, or other work by its ID. */
-  type Item = number | string;
-  const workIdOf = (item: Item) =>
-    typeof item === "string" ? item : `issue:github.com:1001:${item}`;
-  const mainPid = () =>
-    Number(systemctl("show", "--property=MainPID", "--value", unit));
-  const events = () =>
-    existsSync(output) ? parsed(readFileSync(output, "utf8"), isEvent) : [];
-
   return {
+    ...unit,
     /** Where the stand-ins of the owner's programs find what they print. */
     cwd,
     /** The frozen evidence of the attempt that runs now. */
@@ -420,8 +419,6 @@ globalThis.setTimeout = Object.assign(
       ),
     apis,
     forge,
-    proposals,
-    events,
     /** What the harness itself says of its launches: the record of each attempt
      * under way, and what every isolation check so far found. */
     launches: () => {
@@ -438,7 +435,6 @@ globalThis.setTimeout = Object.assign(
       };
     },
     control,
-    startUnit,
     sources: sourcesConfig(cwd, apis.registry),
     publisherToken: settings.tokenFile,
     /** What git and gh were started with. */
@@ -489,7 +485,12 @@ globalThis.setTimeout = Object.assign(
     },
     /** Enroll the host, and give its owner a token for the controls. */
     async enroll() {
-      await programs().join();
+      await programs().join({
+        role: "dispatcher",
+        label: "runner",
+        scope: { repositories: [REPO], queues: ["default"] },
+        slots,
+      });
       writeFileSync(
         at("owner.json"),
         JSON.stringify({
@@ -552,25 +553,6 @@ globalThis.setTimeout = Object.assign(
         "The forge refused the request",
       ]);
     },
-    /** The one proposal of an issue, once it waits for `reason`. */
-    waiting: (issue: Item, reason: string) =>
-      eventually(`issue ${issue} waits for ${reason}`, () =>
-        proposals().find(
-          ({ workId, waiting }) =>
-            workId === workIdOf(issue) && waiting?.for === reason,
-        ),
-      ),
-    approve: ({ id }: Proposal, code?: number) =>
-      cli(["approve", id, "--state", state], code),
-    event: (name: string, issue?: Item, count = 1) =>
-      eventually(`event ${name} of ${issue ?? "the host"}`, () => {
-        const found = events().filter(
-          ({ event, workId }) =>
-            event === name &&
-            (issue === undefined || workId === workIdOf(issue)),
-        );
-        return found.length >= count && found.at(-1);
-      }),
     /** The runners the host passes over, as the Hub last heard. */
     passedOver: () =>
       readHub(config.databasePath, (db) =>
@@ -611,9 +593,6 @@ globalThis.setTimeout = Object.assign(
           )
           .values(workIdOf(issue)),
       ).map((row) => row.join(" ")),
-    /** Everything the dispatcher wrote. */
-    output: () =>
-      readFileSync(output, "utf8") + readFileSync(at("dispatcher.err"), "utf8"),
     async duringRestart(action: () => void | Promise<void>) {
       writeFileSync(restartGate, "");
       try {
@@ -643,6 +622,21 @@ globalThis.setTimeout = Object.assign(
     holdExitReport: () => writeFileSync(exitReport, ""),
     releaseExitReport: () => rmSync(exitReport, { force: true }),
     exitReportWaiting: () => existsSync(`${exitReport}.waiting`),
+    /** Each call of the host's gh takes `seconds` longer until released. */
+    slowGh(seconds = 0.4) {
+      writeFileSync(slowGh, String(seconds));
+      return {
+        [Symbol.dispose]: () => rmSync(slowGh, { force: true }),
+      };
+    },
+    /** Change the issue file that the host's gh reads, without telling the Hub. */
+    editIssue(issue: number, edit: object) {
+      const file = at(`issue-${issue}.json`);
+      writeFileSync(
+        file,
+        JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ...edit }),
+      );
+    },
     /** Hold world reads until their real request deadlines or until released. */
     holdHubReads() {
       writeFileSync(heldReads, "");
@@ -674,27 +668,8 @@ globalThis.setTimeout = Object.assign(
           .query("SELECT resource_kind FROM exclusive_target WHERE work_id=?")
           .values(workIdOf(issue)),
       ),
-    restartUnit: () => systemctl("restart", unit),
-    /** Stop the dispatcher in order, and start it after `action`. */
-    async whileStopped(action: () => unknown) {
-      systemctl("stop", unit);
-      await action();
-      systemctl("start", unit);
-    },
-    /** The patches of attempts that ended before they were published. */
-    unpublished: () =>
-      [...new Bun.Glob("unpublished/*/a.patch").scanSync(state)].map((file) =>
-        readFileSync(join(state, file), "utf8"),
-      ),
-    mainPid,
     async [Symbol.asyncDispose]() {
-      Bun.spawnSync(["systemctl", "--user", "stop", unit]);
-      Bun.spawnSync(["systemctl", "--user", "reset-failed", unit]);
-      // With a failed test these say how far the host came.
-      if (existsSync(output)) console.error(readFileSync(output, "utf8"));
-      rmSync(join(units, unit), { force: true });
-      rmSync(join(units, `${unit}.d`), { recursive: true, force: true });
-      Bun.spawnSync(["systemctl", "--user", "daemon-reload"]);
+      unit[Symbol.dispose]();
       await forge.stop();
       await apis[Symbol.asyncDispose]();
     },

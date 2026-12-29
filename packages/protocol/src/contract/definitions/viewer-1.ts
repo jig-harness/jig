@@ -5,7 +5,12 @@ import { AssigneeNames, OneOf, OpaqueMap } from "../portable.ts";
 import { capacityEntry } from "./viewer-capacity.ts";
 import { endedOn, workFilters } from "./viewer-ended.ts";
 import { viewerRowParts } from "./viewer-holds.ts";
+import { sourceReads } from "./viewer-source-reads.ts";
 import { webhookRefusals } from "./viewer-webhooks.ts";
+
+const repoSlugs = Type.Optional(
+  Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), { maxItems: 500 }),
+);
 
 export const viewerPart1 = {
   viewerMergeTarget: Type.Object(
@@ -228,6 +233,7 @@ export const viewerPart1 = {
       attemptDecline: Type.Optional(
         Type.String({ minLength: 1, maxLength: 512 }),
       ),
+      followupWrites: Type.Optional(Type.Ref("#/$defs/followupWrites")),
       checking: Type.Optional(Type.Boolean()),
       readinessExpiresAtMs: Type.Optional(
         Type.Ref("common.schema.json#/$defs/nullableEpochMs"),
@@ -590,6 +596,7 @@ export const viewerPart1 = {
         ),
       ),
       webhookRefusals,
+      sourceReads,
       reviewersOmitted: Type.Optional(
         Type.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
       ),
@@ -730,11 +737,8 @@ export const viewerPart1 = {
             Type.Ref("common.schema.json#/$defs/base64UrlToken"),
           ),
           workIdentities: Type.Optional(Type.Ref("#/$defs/workIdentities")),
-          repositories: Type.Optional(
-            Type.Array(Type.Ref("common.schema.json#/$defs/repoSlug"), {
-              maxItems: 500,
-            }),
-          ),
+          repositories: repoSlugs,
+          operateRepositories: repoSlugs,
           githubPickupLabel: Type.Optional(
             Type.String({ minLength: 1, maxLength: 64 }),
           ),

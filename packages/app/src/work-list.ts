@@ -267,7 +267,6 @@ export class WorkList {
     const caughtUp = state.current && !this.#state.current;
     this.#visible = visible;
     this.#opensFirst = opensFirst;
-    const rowsChanged = state.view?.rows !== this.#state.view?.rows;
     if (state.scopeEpoch !== this.#state.scopeEpoch) {
       this.#page = undefined;
       this.#confirmed = false;
@@ -280,7 +279,7 @@ export class WorkList {
       this.#workOrder = [];
       this.keepCurrentOrder();
     }
-    if (rowsChanged) this.#rowsChanged(state);
+    if (state.view?.rows !== this.#state.view?.rows) this.#rowsChanged(state);
     this.#state = state;
     this.#selection = selection;
     if (!workReadReady(state) || !visible) {
@@ -292,23 +291,23 @@ export class WorkList {
       !this.#signal &&
       (resumed || this.#needsRefresh || this.#outsideReadDue(state))
     ) {
-      this.#request(true);
+      this.#request(true, !resumed && !this.#needsRefresh);
     }
     if (caughtUp && visible) this.#keepDefaultPage();
     this.#render();
   };
 
   #outsideReadDue(state: LiveState): boolean {
-    const filter = this.#query.filter;
     return (
       this.#section === "work" &&
-      !this.#signal &&
       onDemandReadDue(state, this.#askedAt) &&
       (this.#scope === "everyone" ||
         this.#ended !== undefined ||
         this.#group === "outside" ||
-        hasWorkSearch(filter) ||
-        filter.includeRecentlyDone === true)
+        (this.#group === "queue" &&
+          this.#groupCounts?.outsideProgress !== undefined) ||
+        hasWorkSearch(this.#query.filter) ||
+        this.#query.filter.includeRecentlyDone === true)
     );
   }
 
@@ -447,12 +446,16 @@ export class WorkList {
     this.#pendingRead = undefined;
   }
 
+  get #updating(): boolean {
+    return this.#pendingRead?.quiet === false;
+  }
+
   /** A Hub without feeds has one page and no filters: the rows already here. */
   get #listed(): boolean {
     return this.#state.view?.listed !== undefined;
   }
 
-  #request(preserve = false): void {
+  #request(preserve = false, quiet = false): void {
     this.#cancelRead();
     if (!workReadReady(this.#state) || !this.#visible) {
       this.#render();
@@ -492,7 +495,7 @@ export class WorkList {
     }
     const query = { ...this.#query, filter };
     const askedAgainst = completeFeed(this.#state);
-    const pending = new PendingWorkRead();
+    const pending = new PendingWorkRead(quiet);
     this.#pendingRead = pending;
     this.#render();
     void this.#viewer
@@ -744,18 +747,16 @@ export class WorkList {
       if (listed) rows.push(listed);
       if (fallback && rows.length >= this.#query.limit) break;
     }
-    if (this.#section === "merge" && this.#page && this.#defaultPage()) {
+    if (this.#section === "merge" && this.#page && this.#defaultPage())
       this.#appendUnclassified(rows, roster);
-    }
     return rows;
   }
 
   #renderPager(live: boolean, count: number): void {
     const index = this.#pages.index;
     const page = this.#shownPage;
-    const estimating = !!this.#signal;
-    this.#back.disabled = !live || index <= 1 || estimating;
-    this.#next.disabled = !live || !page?.page.hasMore || estimating;
+    this.#back.disabled = !live || index <= 1 || this.#updating;
+    this.#next.disabled = !live || !page?.page.hasMore || this.#updating;
     const single = index === 1 && !page?.page.hasMore;
     this.#back.hidden = single;
     this.#next.hidden = single;
@@ -766,7 +767,7 @@ export class WorkList {
           this.#section,
           index,
           single,
-          estimating,
+          this.#updating,
           page?.page.totalEstimate,
           count,
         );
@@ -787,7 +788,7 @@ export class WorkList {
 
   #emptyMessage(): string {
     if (this.#message) return this.#message;
-    if (this.#signal) return "Loading work…";
+    if (this.#updating) return "Loading work…";
     const ended = this.#ended && endedEmpty(this.#page);
     if (ended) return ended;
     const plain = this.#section === "work" && this.#page && this.#defaultPage();
@@ -874,6 +875,7 @@ export class WorkList {
         hosts,
         selected: this.#selected,
         repoIcons: this.#state.view?.repoIcons,
+        accounts: this.#state.view?.health.accounts,
         outside: !this.#ended && this.#group === "outside",
         ended: this.#ended,
       };
@@ -909,13 +911,12 @@ export class WorkList {
   }
 
   #renderOutside(): void {
-    const counts = this.#shownPage?.groupCounts;
+    const outside = this.#shownPage?.groupCounts?.outsideProgress;
     const searching = this.#pageQuery && hasWorkSearch(this.#pageQuery.filter);
-    const outside = counts?.outsideProgress;
-    const showOutside =
-      outside !== undefined &&
-      (this.#group === "queue" || (!!searching && this.#group !== "outside"));
-    this.#outside.hidden = !showOutside || !!this.#signal;
+    this.#outside.hidden =
+      outside === undefined ||
+      this.#updating ||
+      (this.#group !== "queue" && (!searching || this.#group === "outside"));
     const outsideText = `In progress outside Jig (${outside?.toLocaleString() ?? "0"})`;
     if (this.#outside.textContent !== outsideText)
       this.#outside.textContent = outsideText;

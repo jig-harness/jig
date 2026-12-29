@@ -42,6 +42,7 @@ import {
   type TrackerSubject,
 } from "./subjects.ts";
 import { type Registry, readSubjectState, requireBinding } from "./verify.ts";
+import { verifySubjects } from "./verify-many.ts";
 
 export interface SourceBindings {
   /** Whether this registry holds `subject`, from its location alone (no read). */
@@ -51,6 +52,14 @@ export interface SourceBindings {
     subject: SourceSubject,
     signal?: AbortSignal,
   ): Promise<VerifiedBinding | Refusal>;
+  /** Verifies several subjects in one pass of the registry's head, reading a
+   * bounded number of their histories at once. Each result is what `verify`
+   * would return for that subject, in the input's order; the one pass deadline
+   * covers them all, and a subject it does not reach is refused. */
+  verifyMany(
+    subjects: readonly SourceSubject[],
+    signal?: AbortSignal,
+  ): Promise<readonly (VerifiedBinding | Refusal)[]>;
   /** Inspect a tracker before enrollment. Null means no record and confers no authority. */
   inspectTrackerEnrollment(
     subject: TrackerSubject,
@@ -232,6 +241,8 @@ export function createSourceBindings(options: {
       settle(async () =>
         requireBinding(await readSubjectState(registry, subject, signal)),
       ),
+    verifyMany: (subjects, signal) =>
+      verifySubjects(registry, subjects, signal),
     inspectTrackerEnrollment: (subject) =>
       settle(async () => (await readSubjectState(registry, subject)).binding),
     history: (subject) =>

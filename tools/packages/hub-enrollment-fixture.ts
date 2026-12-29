@@ -2,6 +2,7 @@
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
@@ -22,6 +23,7 @@ import type {
 import {
   joinHub,
   type JoinRequest,
+  waitsItOut,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
@@ -45,12 +47,11 @@ import {
 } from "../../packages/hub/src/recovery-log/port.ts";
 import { HUB_SCHEMA_VERSION, startHub } from "../../packages/hub/src/server.ts";
 import type { HubHandler } from "../../packages/hub/src/server/types.ts";
-import {
-  type HubRecoveryOptions,
-  type RecoveredHubStorage,
-  recoverHubStorage,
+import { databaseOf } from "../../packages/hub/src/storage/database.ts";
+import type {
+  HubRecoveryOptions,
+  RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
-import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -58,6 +59,7 @@ import {
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { answerActions } from "../../packages/hub/src/viewer/answer-actions.ts";
 import { publicationActions } from "../../packages/hub/src/viewer/publication-actions.ts";
+import { writeActions } from "../../packages/hub/src/viewer/write-actions.ts";
 import { workDispatchActions } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import {
   type FeedReadOptions,
@@ -71,7 +73,12 @@ import { inboxPostHandlers } from "../../packages/hub/src/viewer/inbox-post.ts";
 import { prioritiesStatusHandler } from "../../packages/hub/src/viewer/priorities-status.ts";
 import { workDiffHandler } from "../../packages/hub/src/viewer/work-diff.ts";
 import type { PullDiffReader } from "../../packages/hub/src/adapters/sources/pull-diff.ts";
+import {
+  type PullReader,
+  pullReaderOf,
+} from "../../packages/hub/src/viewer/linked-pulls.ts";
 import { workRoundsHandler } from "../../packages/hub/src/viewer/work-rounds.ts";
+import { adoptProvider } from "../../packages/hub/src/program/adopt-provider.ts";
 import type { SourcesConfig } from "../../packages/hub/src/program/sources-config.ts";
 import { rolloutStatusHandler } from "../../packages/hub/src/viewer/rollout-status.ts";
 import {
@@ -89,12 +96,14 @@ import {
   workReadHandlers,
   type WorkReadOptions,
 } from "../../packages/hub/src/viewer/work-reads.ts";
+import { viewPositions } from "../../packages/hub/src/viewer/view-positions.ts";
 import {
   keyFingerprint,
   type SignedComponents,
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
 const systemNow = () => Temporal.Now.instant().epochMilliseconds;
@@ -104,6 +113,20 @@ const MANIFEST = "a".repeat(64);
 export const FRONT_SECRET = "f".repeat(32);
 export const ORIGIN = "https://hub.example.test";
 const listener = { hostname: "127.0.0.1", port: 0 };
+
+/** Reads and names pull requests as the source of the moment does. */
+const pullReaderNow = (
+  source: IssueSource | (() => IssueSource | undefined) | undefined,
+): PullReader => {
+  const now = () =>
+    pullReaderOf(typeof source === "function" ? source() : source);
+  return {
+    get refresher() {
+      return now().refresher;
+    },
+    nameOf: (repositoryId) => now().nameOf(repositoryId),
+  };
+};
 
 /** The same bytes for the same seed, so two Hubs can name everything alike. */
 function seededRandom(seed: string) {
@@ -117,9 +140,13 @@ function seededRandom(seed: string) {
   };
 }
 
-/** Time stands still until a test advances it, unless it is the real time. */
-export function enrollmentScratch({ realTime = false } = {}) {
-  const directory = mkdtempSync(join(tmpdir(), "jig-enrollment-"));
+/** Time stands still until a test advances it, unless it is the real time.
+ * `parent` is where its directory goes, by default the temporary directory. */
+export function enrollmentScratch({
+  realTime = false,
+  parent = tmpdir(),
+} = {}) {
+  const directory = mkdtempSync(join(parent, "jig-enrollment-"));
   let nowMs = 1_800_000_000_000;
   let advancedMs = 0;
   const clock: HostClock = {
@@ -129,7 +156,9 @@ export function enrollmentScratch({ realTime = false } = {}) {
   return {
     directory,
     clock,
-    elapsedMs: () => advancedMs,
+    /** Goes on with `clock`: a Hub trusts no wall time that stands still while
+     * more than a few seconds pass. */
+    elapsedMs: () => (realTime ? performance.now() : 0) + advancedMs,
     advance(ms: number) {
       nowMs += ms;
       if (ms > 0) advancedMs += ms;
@@ -142,8 +171,20 @@ export type Scratch = ReturnType<typeof enrollmentScratch>;
 
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
-function endFirstStartHold(databasePath: string) {
-  using db = new Database(databasePath, { readwrite: true });
+async function endFirstStartHold(config: {
+  readonly databasePath: string;
+  readonly postgres?: { readonly url: string };
+}) {
+  if (config.postgres) {
+    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
+    try {
+      await db`UPDATE instance_root SET quarantine_until=1`;
+    } finally {
+      await db.close({ timeout: 1 });
+    }
+    return;
+  }
+  using db = new Database(config.databasePath, { readwrite: true });
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -199,9 +240,10 @@ async function adoptedProvider(
   hub: Pick<RecoveredHubStorage, "adoptGroupGrants">,
   settings: (() => Omit<OidcAccess, "served"> | undefined) | undefined,
   repositories: readonly { readonly repoId: string }[],
+  pushStore: Parameters<typeof adoptProvider>[2],
 ): Promise<OidcAccess | undefined> {
   const oidc = settings?.();
-  assert((await hub.adoptGroupGrants(oidc?.groupGrants ?? [])).ok);
+  assert((await adoptProvider(hub, oidc, pushStore)).ok);
   return (
     oidc && { ...oidc, served: () => repositories.map(({ repoId }) => repoId) }
   );
@@ -217,6 +259,8 @@ export async function openHub(
     readonly signingKey?: KeyObject;
     readonly hostPackage?: string;
     readonly recovery?: Pick<HubRecoveryOptions, "log" | "coordinator">;
+    /** When set, the Hub keeps its own store in this PostgreSQL database. */
+    readonly postgres?: { readonly url: string };
     readonly offeredTarget?: Parameters<
       typeof createHubIdentity
     >[0]["offeredTarget"];
@@ -225,6 +269,8 @@ export async function openHub(
     readonly withoutDeclines?: boolean;
     readonly status?: (handle: HubHandler) => HubHandler;
     readonly release?: (handle: HubHandler) => HubHandler;
+    /** Wraps each handler for hosts, to see what a host asks. */
+    readonly watched?: (kind: string, handle: HubHandler) => HubHandler;
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
     /** What the configuration says about connectors, and the Hub's readers. */
     readonly connectors?: Partial<
@@ -239,6 +285,8 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    /** A private Unix socket for the `auth` listener, as behind a front. */
+    readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
     readonly dashboardOrigin?: string;
     readonly merge?: Omit<
@@ -288,9 +336,11 @@ export async function openHub(
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
+    ...(options.postgres ? { postgres: options.postgres } : {}),
   };
-  provision(config);
-  if (!options.quarantine) endFirstStartHold(config.databasePath);
+  const database = databaseOf(config);
+  await database.provision();
+  if (!options.quarantine) await endFirstStartHold(config);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
     { instanceId, partitions: ["directory", "work"] },
@@ -318,6 +368,20 @@ export async function openHub(
     return options.withoutDeclines ? earlierHost : handlers;
   }
 
+  function watchedHandlers(handlers: Readonly<Record<string, HubHandler>>) {
+    const { watched } = options;
+    return watched
+      ? Object.fromEntries(
+          Object.entries(handlers).map(([kind, handle]) => [
+            kind,
+            watched(kind, handle),
+          ]),
+        )
+      : handlers;
+  }
+
+  const authListener = (path?: string) => (path ? { path } : listener);
+
   async function start(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
@@ -329,7 +393,7 @@ export async function openHub(
     const log = options.recovery?.log ?? anchor;
     const repositories = options.repositories ?? [];
 
-    const recovered = await recoverHubStorage(config, {
+    const recovered = await database.recover({
       log: options.wrapLog?.(log) ?? log,
       coordinator,
       expectedFence: fence.value,
@@ -341,7 +405,17 @@ export async function openHub(
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
     await starting.settle(hub);
-    const oidc = await adoptedProvider(hub, options.oidc, repositories);
+    const pushStore = openOptionalPushStore(
+      config.databasePath,
+      instanceId,
+      options.push,
+    );
+    const oidc = await adoptedProvider(
+      hub,
+      options.oidc,
+      repositories,
+      pushStore,
+    );
     assert((await hub.resumeGrants()).ok);
     assert((await hub.repairTrackerAssignees()).ok);
     const { repositoryOf } = createRecoveredWorkProjection({
@@ -349,11 +423,6 @@ export async function openHub(
       repositories,
       now: scratch.clock.now,
     });
-    const pushStore = openOptionalPushStore(
-      config.databasePath,
-      instanceId,
-      options.push,
-    );
     let pushDelivery: PushDeliveryHandle | undefined;
     const getPushDelivery = () => pushDelivery;
     const identityOptions = {
@@ -380,6 +449,7 @@ export async function openHub(
         ...options.merge,
       },
       githubPickupLabel: options.githubPickupLabel,
+      pullReader: pullReaderNow(options.dispatchSource),
       ...pushCleanupHooks(pushStore, getPushDelivery),
     };
     const identity = await createHubIdentity(identityOptions);
@@ -398,6 +468,11 @@ export async function openHub(
       viewers: identity.viewers,
       repositories,
       now: scratch.clock.now,
+      positions: viewPositions({
+        hub,
+        repositories,
+        now: scratch.clock.now,
+      }),
     };
     const feed = feedReads({
       ...views,
@@ -433,6 +508,7 @@ export async function openHub(
             verifiedHosts: options.dashboardApprovalHosts,
           })
         : {}),
+      ...writeActions({ ...views, repositoryOf, forge: options.forge }),
       ...answerActions({
         ...views,
         repositoryOf,
@@ -471,7 +547,7 @@ export async function openHub(
         host: { ...listener, port },
         webhooks: listener,
         feed: listener,
-        auth: listener,
+        auth: authListener(options.authSocket),
       },
       authMode: "both",
       dashboardOrigin,
@@ -482,12 +558,12 @@ export async function openHub(
       auth: identity.auth,
       handlers: {
         ...identity.handlers,
-        host: {
+        host: watchedHandlers({
           ...hostHandlers(identity.handlers.host),
           ...hostOffers.handlers,
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),
-        },
+        }),
         feed: { ...identity.handlers.feed, ...viewReads },
         auth: { ...identity.handlers.auth, ...viewReads },
       },
@@ -498,11 +574,10 @@ export async function openHub(
     });
     assert(started.ok, JSON.stringify(started));
     const notices = connectors.start();
-    const sysClock = createSystemClock();
     const pushClock = {
-      ...sysClock,
+      ...createSystemClock(),
       wallMs: scratch.clock.now,
-      monotonicMs: () => sysClock.monotonicMs() + scratch.elapsedMs(),
+      monotonicMs: scratch.elapsedMs,
     };
     pushDelivery = startOptionalPushDelivery({
       instanceId,
@@ -539,7 +614,7 @@ export async function openHub(
     await running.server.stop(1_000);
     await running.notices[Symbol.asyncDispose]();
     assert.deepEqual(running.defects, []);
-    if (options.recovery) await running.hub.stop();
+    if (options.recovery || options.postgres) await running.hub.stop();
     else running.hub[Symbol.dispose]();
   }
   return {
@@ -625,6 +700,7 @@ export function signedBy(
   path: string,
   message: object,
   changed: Partial<SignedComponents> = {},
+  sending: Pick<RequestInit, "keepalive" | "signal"> = {},
 ) {
   const body = JSON.stringify(message);
   const createdSec = Math.floor(clock.now() / 1_000);
@@ -655,6 +731,7 @@ export function signedBy(
   );
   return async () => {
     const response = await fetch(`${hub.hubUrl}${path}`, {
+      ...sending,
       method: "POST",
       body,
       headers: {
@@ -685,6 +762,38 @@ export const hello = (previousIncarnation?: string) => ({
   },
 });
 
+/** Join as a person does, who asks again when the Hub was too slow to answer.
+ * The Hub commits a join on its own thread, so one slow sync of a busy disk
+ * takes the request past its deadline. A Hub that enrolled the host before its
+ * answer came too late is not asked again: that would leave two hosts. */
+export async function joinUntilAnswered(
+  host: ReturnType<typeof openHost>,
+  asked?: JoinRequest,
+) {
+  const until = performance.now() + 30_000;
+  const active = () =>
+    host.hub.admin
+      .hosts()
+      .filter(({ status }) => status === "active")
+      .map(({ hostId }) => hostId);
+  for (;;) {
+    const before = active();
+    try {
+      return await host.join(asked);
+    } catch (error) {
+      if (!waitsItOut(error)) throw error;
+      const late = active().filter((hostId) => !before.includes(hostId));
+      if (late.length > 0)
+        throw new HubFixtureError(
+          `The Hub enrolled ${late.join(", ")} but answered too late; a second join would leave two hosts`,
+          { cause: error },
+        );
+      if (performance.now() >= until) throw error;
+      await Bun.sleep(250);
+    }
+  }
+}
+
 /** A host with its own private directory and the program's own client. */
 export function openHost(
   scratch: Scratch,
@@ -698,6 +807,7 @@ export function openHost(
   );
   return {
     state,
+    hub,
     ...hostLifecycle(state, hostPackage, scratch.clock),
     /** Join and let the administrator approve what the host displays. */
     join: (

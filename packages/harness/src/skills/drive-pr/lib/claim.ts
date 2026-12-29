@@ -25,6 +25,11 @@ import {
   isHarnessName,
 } from "../../../../../../plugin/shared/agent-harness/index.ts";
 import {
+  isAliveSync,
+  judge,
+  type Liveness,
+  type ProcessIdentity,
+  processRow,
   SESSION_LEASE_MIN,
   sameHost,
   thisHost,
@@ -32,6 +37,7 @@ import {
 import { isDigits } from "../../../../../../plugin/shared/drive/cli.ts";
 import { type AccountIdentity, formatAccountIdentity } from "./identity.ts";
 import { pidAlive } from "../../../../../../plugin/shared/drive/pid-alive.ts";
+import { currentMs, parseMs } from "../../../../../../plugin/shared/time.ts";
 
 /** The diagnostics line — every field required, either a string or (for
  * `account`) a shape-checked nested object, except `model` and
@@ -349,23 +355,68 @@ export function heartbeatStaleMs(): number {
 
 /**
  * Is the recorded owner alive, by the SAME rule `drive.ts` recovers by: a
- * dead pid is dead however young the claim; a live pid on this host counts
- * only while its refresh is inside the staleness window (a pid that answers
- * but stopped refreshing is a recycled pid, not a driver); a foreign host is
- * unanswerable and counts as alive. `ageMs === null` — an age nothing can
+ * dead pid is dead however young the claim; a live pid on this host whose
+ * identity is not confirmed counts only while its refresh is inside the
+ * staleness window (it may be a recycled pid, not the driver); a foreign host
+ * is unanswerable and counts as alive. `ageMs === null` — an age nothing can
  * read — stays alive, since an unreadable answer is not evidence of
  * abandonment.
+ *
+ * `identified` says the recorded holder's process identity (the boot and
+ * start time it was acquired with) was positively confirmed as the process
+ * still at `pid`. Then a recycled pid is already ruled out, and an aged
+ * heartbeat alone is not evidence of abandonment: fail closed, so a live
+ * driver whose heartbeat cannot be written — a retention loop keeping its
+ * locks while it retries recording an unwitnessed pass — cannot have them
+ * recovered beneath it.
  */
 export function claimLive(
   record: ClaimHost & {
     pid: number;
     platform?: string | null;
     ageMs: number | null;
+    identified?: boolean;
   },
 ): boolean {
   if (!samePidNamespace(record)) return true;
   return (
     pidAlive(record.pid, "") &&
-    (record.ageMs === null || record.ageMs <= heartbeatStaleMs())
+    (record.identified === true ||
+      record.ageMs === null ||
+      record.ageMs <= heartbeatStaleMs())
   );
+}
+
+/**
+ * `isAliveSync`, reading the holder's creation time on Windows too: a
+ * PowerShell start that only an aged lock is worth.
+ */
+function judgeAgedHolder(claim: ProcessIdentity): Liveness {
+  if (process.platform !== "win32") return isAliveSync(claim);
+  const row = processRow(claim.pid);
+  // A pid that answers but is not listed is a table that cannot be trusted.
+  if (row === "absent")
+    return judge(claim, pidAlive(claim.pid, "") ? null : []);
+  return judge(claim, row === null ? null : [row]);
+}
+
+/**
+ * Whether the holder one lock row records is alive: judged by its recorded
+ * identity first, then by `claimLive`. Once the heartbeat has aged out, its
+ * creation time is read on Windows too, and a recorded one that cannot be
+ * read now keeps the lock: it does not show another process. The drive's admission and the host's
+ * listing share it, so neither calls a lock live that the other would take.
+ */
+export function recordedHolderLive(
+  claim: ProcessIdentity & { platform: string; renewedAt: string },
+): boolean {
+  const age = currentMs() - parseMs(claim.renewedAt);
+  const verdict =
+    age > heartbeatStaleMs() ? judgeAgedHolder(claim) : isAliveSync(claim);
+  if (verdict.ok && verdict.value.state === "dead") return false;
+  return claimLive({
+    ...claim,
+    ageMs: Number.isFinite(age) ? age : null,
+    identified: verdict.ok || verdict.failure.code === "unreadable",
+  });
 }

@@ -372,7 +372,7 @@ describe("reconcileParentStatus", () => {
         ],
       });
       expect(r.verdict).toBe("extract_and_close_eligible");
-      expect(r.reason).toContain("extract each tail");
+      expect(r.reason).toContain("extracts each tail");
       expect(r.reason).toContain('transition it to "Ops Pending"');
       expect(r.reason).not.toContain("sweep-epic");
     });
@@ -390,7 +390,7 @@ describe("reconcileParentStatus", () => {
           postMergeState: "in_review",
         },
       );
-      expect(r.reason).toContain("extract each tail");
+      expect(r.reason).toContain("extracts each tail");
       expect(r.reason).toContain('post_merge_state "In Review"');
       expect(r.reason).not.toContain("sweep-epic");
     });

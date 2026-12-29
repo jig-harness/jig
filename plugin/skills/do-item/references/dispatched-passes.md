@@ -135,7 +135,9 @@ report. In such a pass:
   full run of the repository's gates costs a large share of this pass's
   deadline: run the full gate command at most twice for each validation
   the repository's plan and the skill's workflow require, each in the
-  foreground and never in the background polled with sleeps; a pre-push
+  foreground (one command, or the launch and waits of
+  [Long checks](claim-and-delegation.md#delegation-installed-dependencies-and-footprint))
+  and never in the background polled with sleeps; a pre-push
   hook that runs the full gates counts as a run, and a failed run counts
   too. A validation required before a commit or the pre-PR review runs and
   passes before it, and no pre-push hook run can satisfy it: a hook run

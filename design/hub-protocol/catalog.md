@@ -182,7 +182,7 @@ thread write. Withdrawal ends at the first consumption.
 | `OP-EFF-01` | `effect.reserve` | `new` | `cutover` | `keyed-replay` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/reserve` (`host`) |
 | `OP-EFF-02` | `effect.consume` | `new` | `cutover` | `at-most-once-no-retry` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/consume` (`host`) |
 | `OP-EFF-03` | `effect.status` | `new` | `cutover` | `read-idempotent` | Trusted Publisher / Dispatcher → Hub | `POST /v1/effect/status` (`host`) |
-| `OP-EFF-04` | `effect.reconcile` | `new` | `cutover` | `keyed-replay` | Trusted Publisher → Hub (and Admin CLI for `operator-resolved`) | `POST /v1/effect/reconcile` (`host`) / server admin CLI |
+| `OP-EFF-04` | `effect.reconcile` | `new` | `cutover` | `keyed-replay` | Trusted Publisher → Hub (and Admin CLI or dashboard for `operator-resolved`) | `POST /v1/effect/reconcile` (`host`) / server admin CLI |
 | `OP-EFF-05` | `merge.delegate` | `replaced` | `cutover` | `at-most-once-no-retry` | Trusted Publisher → Hub + GitHub Merge App | `effect.*` (`pr.merge`) + governed GitHub App (`ADR-0030`) |
 | `OP-EFF-06` | `authority.transfer` | `new` | `cutover` | `state-idempotent` | Operator + Old Hub → Registry → New Hub | Admin CLI + protected forge/tracker registry |
 | `OP-EFF-07` | `grant.propagate` | `new` | `cutover` | `state-idempotent` | Hub Directory → Partitions & Feeds | Internal ordered transaction + `grant.changed` / `scopeInvalidation` |

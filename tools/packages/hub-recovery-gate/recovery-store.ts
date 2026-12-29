@@ -2,6 +2,7 @@
 // a file or a PostgreSQL database. The owner reads what the Hub wrote there, can
 // damage it as no Hub can, and can take it out of reach.
 import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
@@ -16,6 +17,10 @@ import {
   openSqliteRecoveryCoordinator,
   openSqliteRecoveryLog,
 } from "../../../packages/hub/src/recovery-log/sqlite.ts";
+import {
+  digestBytes,
+  entryDigest,
+} from "../../../packages/hub/src/recovery-log/integrity.ts";
 import { damageLog } from "../recovery-log/local-anchor.ts";
 import {
   postgresAddress,
@@ -145,6 +150,33 @@ async function openRemote(_cwd: string, files: Files) {
   };
 }
 
+/** The newest decision about work as a later release would have written it: one
+ * row more, of a table that this release lacks, with every digest right. */
+function laterDecision(entry: Row) {
+  const text = Buffer.from(entry.bytes as Uint8Array).toString("utf8");
+  assert(text.endsWith("}]"), text);
+  const row = `{"after_row":"[1]","before_row":null,"table_name":"later_release"}`;
+  const payload = Buffer.from(`${text.slice(0, -1)},${row}]`);
+  const payloadDigest = digestBytes(payload);
+  return {
+    payload: payload.toString("hex"),
+    payloadDigest,
+    digest: entryDigest({
+      instanceId: INSTANCE,
+      partition: "work",
+      coordinatorFenceToken: Number(entry.coordinator_fence_token),
+      seq: Number(entry.seq),
+      expectedPrevSeq: Number(entry.prev_seq),
+      expectedPrevDigest: String(entry.prev_digest),
+      version: Number(entry.version),
+      opId: String(entry.op_id),
+      retryKey: entry.retry_key === null ? null : String(entry.retry_key),
+      payloadDigest,
+      decidedTransition: String(entry.decided_transition),
+    }),
+  };
+}
+
 export type RecoveryStore = Awaited<ReturnType<typeof openStore>>;
 
 export async function openStore(kind: StoreKind, cwd: string, files: Files) {
@@ -175,6 +207,35 @@ export async function openStore(kind: StoreKind, cwd: string, files: Files) {
       return Object.fromEntries(
         rows.map(({ p, seq, digest }) => [p, `${seq}:${digest}`]),
       );
+    },
+    /** Put a later release's decision in the place of the newest one about
+     * work, and return what takes it back. */
+    async fromLaterRelease() {
+      const [entry] = await query(
+        `SELECT e.*,b.bytes FROM recovery_entry e JOIN recovery_payload b
+           ON b.instance_id=e.instance_id AND b.digest=e.payload_digest
+         WHERE e.p='work' AND e.seq=${last}`,
+      );
+      assert(entry);
+      const later = laterDecision(entry);
+      const bytes =
+        kind === "SQLite"
+          ? `x'${later.payload}'`
+          : `'\\x${later.payload}'::bytea`;
+      const point = async (digest: string, payloadDigest: string) => {
+        for (const text of [
+          `UPDATE recovery_entry SET entry_digest='${digest}',payload_digest='${payloadDigest}'
+             WHERE p='work' AND seq=${Number(entry.seq)}`,
+          `UPDATE anchor_head SET digest='${digest}' WHERE p='work'`,
+        ])
+          assert.equal(await change(text), 1);
+      };
+      await change(
+        `INSERT INTO recovery_payload VALUES ('${INSTANCE}','${later.payloadDigest}',${bytes})`,
+      );
+      await point(later.digest, later.payloadDigest);
+      return () =>
+        point(String(entry.entry_digest), String(entry.payload_digest));
     },
     /** Damage the newest decision about work, as no role of the Hub can. */
     damage: {

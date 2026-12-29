@@ -77,6 +77,9 @@ const REDUCED = { skill: "priorities", without: " | shortlist | review" };
 const withoutReduced = (text: string): string =>
   text.replace(/^ *priorities\.ts (?:shortlist|review) .*\n/gm, "");
 
+/** The skill described anew since the record: it judges an epic with open children too. */
+const REWORDED = "accept-epic";
+
 /** A person's home and repository, each run's own. */
 interface Machine {
   readonly root: string;
@@ -366,6 +369,8 @@ describe.skipIf(
         expect(now.arguments).toEqual(
           want.arguments.map((hint) => hint.replace(REDUCED.without, "")),
         );
+      } else if (skill === REWORDED) {
+        expect({ ...now, result: want.result }).toEqual(want);
       } else expect(now).toEqual(want);
     });
 
@@ -570,6 +575,13 @@ docs: {root: docs}
         ],
         [["decide", "decision-sheet", "render", "decision.json"]],
       ],
+      CONFIG,
+      // The DOM-based tray changes this fixture's document size by 105 bytes (#311).
+      (text) =>
+        text.replace(
+          '"filename":"ENG-210-decision-sheet.html","contentType":"text/html","size":60241',
+          '"filename":"ENG-210-decision-sheet.html","contentType":"text/html","size":60346',
+        ),
     );
     expect(ran[0]?.stdout).toContain("ADR-0001");
     expect(ran[1]?.stdout).toContain("seamless");

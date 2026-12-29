@@ -18,10 +18,12 @@ import {
 import { DeliveredUsageSection } from "./delivered-usage-section.ts";
 import { HealthStallSection } from "./health-stall-section.ts";
 import { HealthTotalsSection } from "./health-totals-section.ts";
+import { refusedSourceAlerts } from "./health-source-reads.ts";
 import { tokenRenewalAlerts } from "./health-token-renewals.ts";
 import { HealthUseSection } from "./health-use-section.ts";
 import { hostCard } from "./host-card.ts";
 import type { LiveState, LiveViewer } from "./live-viewer.ts";
+import { pauseText } from "./pause-words.ts";
 import { diagnostic, ViewerError } from "./protocol.ts";
 import { PrioritiesSection } from "./priorities-section.ts";
 import { hostFilterable, hostInScope, KeysetPages } from "./query.ts";
@@ -124,6 +126,7 @@ export class FleetHealth {
   #retryAt = 0;
   #readAt = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;
+  #disposed = false;
 
   constructor(viewer: LiveViewer, hostId?: string) {
     this.#viewer = viewer;
@@ -267,6 +270,7 @@ export class FleetHealth {
   }
 
   dispose(): void {
+    this.#disposed = true;
     this.#signal?.abort();
     this.#signal = undefined;
     this.#healthSignal?.abort();
@@ -593,8 +597,8 @@ export class FleetHealth {
   }
 
   #renderAlerts(): void {
-    const { authority, phase, view } = this.#state;
-    const alerts: string[] = [];
+    const { authority, pause, phase, view } = this.#state;
+    const alerts: string[] = pause ? [pauseText(pause)] : [];
     if (!view || !(authority || keptHealth(this.#state)))
       alerts.push("Waiting for Jig.");
     else if (!readsHealth(this.#state))
@@ -608,7 +612,10 @@ export class FleetHealth {
             ? "Jig is in quarantine. It offers no new work."
             : "At the last report Jig was in quarantine and offered no new work.",
         );
-      alerts.push(...tokenRenewalAlerts(view.health, phase === "live"));
+      alerts.push(
+        ...tokenRenewalAlerts(view.health, phase === "live"),
+        ...refusedSourceAlerts(view.health, phase === "live"),
+      );
       if (this.#healthProblem) alerts.push(this.#healthProblem);
     }
     paint(this.#alerts, alerts.map(notice));
@@ -637,6 +644,7 @@ export class FleetHealth {
         ? healthFacts(shown, hosts, {
             ...scope,
             live: phase === "live",
+            rows: view?.rows.values() ?? [],
             known: authority?.capabilities.includes("health.read") ?? false,
           })
         : [],
@@ -716,6 +724,7 @@ export class FleetHealth {
   }
 
   #render(): void {
+    if (this.#disposed) return;
     paintAccountBudgets(
       this.#accounts,
       this.#state.view?.health,

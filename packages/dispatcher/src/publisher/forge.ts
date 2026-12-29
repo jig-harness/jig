@@ -1,15 +1,24 @@
 // Scope: how the publisher asks GitHub's REST API, and three of its requests:
 // which repository this is, whether a branch has a pull request, and opening
 // one as a draft. A redirect is never followed, so a renamed repository is refused.
+// A refusal for a rate limit applied nothing, and throws `GitHubRateLimited`.
 import { withoutHubMark } from "@jig/protocol/hub-mark";
 import {
-  type EarlierComment,
+  type AuthoredComment,
+  claimsFollowup,
   type EarlierLine,
   earlierLineOf,
-  isVouched,
+  vouchedComments,
 } from "@jig/protocol/earlier-line";
-import { person, PublicationProblem, Unanswered } from "./problem.ts";
+import {
+  GitHubRateLimited,
+  gitHubRateLimit,
+  person,
+  PublicationProblem,
+  Unanswered,
+} from "./problem.ts";
 import { rememberOAuthScopes } from "./workflow-right.ts";
+import { currentMs } from "../../../../plugin/shared/time.ts";
 
 const ANSWER_BYTES = 4 << 20;
 const DEADLINE_MS = 20_000;
@@ -73,6 +82,23 @@ function shownPull(value: unknown): ShownPull | undefined {
     : undefined;
 }
 
+/** The text of an answer, which is at most `ANSWER_BYTES` long. Throws when
+ * GitHub refused the request for a rate limit. */
+async function answerText(response: Response): Promise<string> {
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body ?? []) {
+    size += chunk.byteLength;
+    if (size > ANSWER_BYTES) throw new Unanswered("The answer is too large");
+    chunks.push(chunk);
+  }
+  const text = Buffer.concat(chunks).toString("utf8");
+  const { status, headers } = response;
+  const limited = gitHubRateLimit(status, headers, text, currentMs);
+  if (limited) throw limited;
+  return text;
+}
+
 /** GitHub's REST API for one repository. */
 export function githubApi(api: string, repo: string, token: () => string) {
   async function ask(
@@ -101,15 +127,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
           : AbortSignal.timeout(DEADLINE_MS),
       });
       rememberOAuthScopes(rawToken, response.headers.get("x-oauth-scopes"));
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      for await (const chunk of response.body ?? []) {
-        size += chunk.byteLength;
-        if (size > ANSWER_BYTES)
-          throw new Unanswered("The answer is too large");
-        chunks.push(chunk);
-      }
-      const text = Buffer.concat(chunks).toString("utf8");
+      const text = await answerText(response);
       return {
         status: response.status,
         body:
@@ -117,7 +135,8 @@ export function githubApi(api: string, repo: string, token: () => string) {
             ? JSON.parse(text)
             : undefined,
       };
-    } catch {
+    } catch (error) {
+      if (error instanceof GitHubRateLimited) throw error;
       throw new Unanswered("GitHub did not answer");
     }
   }
@@ -171,6 +190,37 @@ export function githubForge(api: string, repo: string, token: () => string) {
       .find((shown) => shown && matches(shown, branch, baseBranch));
   }
 
+  /** A permission that cannot be read never counts as one. Where it could still
+   * decide, this throws, and the host asks again later. */
+  async function provenLine(
+    comments: readonly AuthoredComment[],
+    forFollowup: boolean,
+    signal: AbortSignal,
+  ): Promise<EarlierLine> {
+    let failure: Unanswered = new Unanswered(
+      "GitHub did not say who can write",
+    );
+    const judged = await vouchedComments(
+      comments,
+      (body) => forFollowup && claimsFollowup(body),
+      async (login) => {
+        // Every further question would meet the same limit.
+        if (failure instanceof GitHubRateLimited) return undefined;
+        const path = `/collaborators/${encodeURIComponent(login)}/permission`;
+        try {
+          return readable(await ask(path, undefined, "GET", signal));
+        } catch (error) {
+          if (!(error instanceof Unanswered)) throw error;
+          failure = error;
+          return undefined;
+        }
+      },
+    );
+    const line = earlierLineOf(judged.comments);
+    if (judged.isUnread && line.followupUnproven) throw failure;
+    return line;
+  }
+
   async function create(pull: PullRequest): Promise<Opened> {
     const { status, body } = await ask("/pulls", {
       title: pull.title,
@@ -219,24 +269,30 @@ export function githubForge(api: string, repo: string, token: () => string) {
     create,
 
     /** What the earlier dispatcher line has recorded on a pull request by now.
-     * All pages together get the time of one request. */
-    async earlierLine(prNumber: number): Promise<EarlierLine> {
-      const comments: EarlierComment[] = [];
+     * All requests together get the time of one. Only `forFollowup` asks who
+     * may say that the follow-up is made: without it, nobody counts. */
+    async earlierLine(
+      prNumber: number,
+      forFollowup = false,
+    ): Promise<EarlierLine> {
+      const comments: AuthoredComment[] = [];
       const signal = AbortSignal.timeout(DEADLINE_MS);
       for (let page = 1; page <= COMMENT_PAGES; page += 1) {
         const path = `/issues/${prNumber}/comments?per_page=${COMMENTS}&page=${page}`;
         const shown = readable(await ask(path, undefined, "GET", signal));
         if (!Array.isArray(shown)) throw new Unanswered("GitHub sent no list");
         comments.push(
-          ...shown
-            .map(object)
-            .map(({ body, created_at, author_association, user }) => ({
+          ...shown.map(object).map(({ body, created_at, user }) => {
+            const { type: kind, id, login } = object(user);
+            return {
               body: String(body ?? ""),
               createdAt: String(created_at ?? ""),
-              vouched: isVouched(author_association, object(user).type),
-            })),
+              author: { kind, id, login },
+            };
+          }),
         );
-        if (shown.length < COMMENTS) return earlierLineOf(comments);
+        if (shown.length < COMMENTS)
+          return await provenLine(comments, forFollowup, signal);
       }
       throw new Unanswered(`#${prNumber} has too many comments to read`);
     },

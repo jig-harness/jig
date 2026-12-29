@@ -261,6 +261,15 @@ test("a repeated report keeps only its newest revision and is not counted twice"
   expect(pickup?.streams?.[0]).toMatchObject({ inputTokens: 100 });
 });
 
+test("a run that the Hub ended as published counts as no failure", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup", { terminal: "published" });
+  const [run] = readOf(db)().runs;
+  expect(run).toBeDefined();
+  expect(run?.failure).toBeNull();
+});
+
 test("legacy runs, an account refusal and a mixed-model run keep their gaps visible", () => {
   using db = new Database(":memory:");
   migrateHub(db);
@@ -633,4 +642,27 @@ test("a run from before the evidence the Hub keeps says so, and is no zero", () 
   const [run] = readRunRecords(drizzle(db), everything, ISSUE, yearLater).runs;
   expect(run?.streams).toBeNull();
   expect(run?.unknown.streams).toBe("beyond-kept");
+});
+
+test("every finished terminal reports no failure while failed runs stay unclassified", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  launch(db, ISSUE, 1, "pickup", { terminal: "completed" });
+  launch(db, ISSUE, 2, "pickup", { terminal: "published" });
+  launch(db, ISSUE, 3, "pickup", { terminal: "released:completed" });
+  launch(db, ISSUE, 4, "pickup", { terminal: "failed" });
+  launch(db, ISSUE, 5, "pickup", { terminal: "released:host-shutdown" });
+  const failures = readRunRecords(
+    drizzle(db),
+    everything,
+    ISSUE,
+    600_000,
+  ).runs.map(({ attempt, failure }) => ({ attempt, failure }));
+  expect(failures).toEqual([
+    { attempt: 1, failure: null },
+    { attempt: 2, failure: null },
+    { attempt: 3, failure: null },
+    { attempt: 4, failure: "unclassified" },
+    { attempt: 5, failure: "interrupted" },
+  ]);
 });

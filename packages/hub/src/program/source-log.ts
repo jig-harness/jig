@@ -5,8 +5,12 @@ import type {
   LogField,
   LogInput,
 } from "../core/log-record.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import { safeIdentifier } from "../core/redact.ts";
 import type { IntakeDefect } from "../intake/index.ts";
+import type { Config } from "./config.ts";
+import { type CredentialChange, JIRA_SIGN_IN } from "./credential-refusals.ts";
+import { type BreakerKeyWarning, breakerRegistry } from "./source-breakers.ts";
 import { parseTarget } from "../intake/targets.ts";
 import { commitSha, stableId } from "../intake/values.ts";
 import { parseStoredJson } from "../storage/records.ts";
@@ -39,7 +43,47 @@ export const SOURCE_LOG_EVENTS = {
     targetKind: { labels: ["pull", "commit", "issue", "pulls", "issues"] },
     itemId: "identifier",
   },
+  "hub.source-credential": {
+    source: {
+      labels: ["github", "registry", "linear", "jira", "jira-sign-in"],
+    },
+    ownerId: "identifier",
+    state: { codes: ["refused", "answered"] },
+    action: { codes: ["replace-token", "read-sign-in-status"] },
+    sinceMs: "finite",
+  },
+  "hub.source-breaker-key": {
+    declaredKey: "identifier",
+    activeKey: "identifier",
+    state: { codes: ["applied", "ignored"] },
+  },
 } satisfies LogEventRegistry;
+
+/** A source began or stopped refusing one of the Hub's credentials, with
+ * what the operator does about it. It names no token or file. */
+export function sourceCredential({
+  source,
+  ownerId,
+  refused,
+  sinceMs,
+}: CredentialChange): LogInput {
+  return {
+    level: refused ? "warn" : "info",
+    event: "hub.source-credential",
+    fields: {
+      source,
+      ...(ownerId === null ? {} : { ownerId }),
+      state: refused ? "refused" : "answered",
+      ...(refused
+        ? {
+            action:
+              source === JIRA_SIGN_IN ? "read-sign-in-status" : "replace-token",
+          }
+        : {}),
+      sinceMs,
+    },
+  };
+}
 
 /** Preserve a readable identifier when the shared logger accepts it, or emit a
  * bounded deterministic digest for valid stable IDs the scrubber rejects. */
@@ -106,4 +150,38 @@ export function sourceDefect({
       ...(target === undefined ? {} : targetFields(partition, target)),
     },
   };
+}
+
+/** Say whether GitHub is asked to send the deliveries this Hub missed again. */
+/** An operator-configured Jira breaker key was legacy or from another site. */
+export function sourceBreakerKeyWarning({
+  key,
+  activeKey,
+  applied,
+}: BreakerKeyWarning): LogInput {
+  return {
+    level: "warn",
+    event: "hub.source-breaker-key",
+    fields: {
+      declaredKey: key,
+      activeKey,
+      state: applied ? "applied" : "ignored",
+    },
+  };
+}
+
+export function logDeliveryRepair(
+  logger: Pick<BoundedLogger, "log">,
+  { sources }: Pick<Config, "sources">,
+) {
+  if (sources?.github)
+    logger.log({
+      level: "info",
+      event: "hub.delivery-repair",
+      fields: { state: sources.github.app ? "on" : "off" },
+    });
+  if (sources?.jira)
+    breakerRegistry(sources, (warning) =>
+      logger.log(sourceBreakerKeyWarning(warning)),
+    );
 }

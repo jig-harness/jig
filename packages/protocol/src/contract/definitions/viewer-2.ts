@@ -5,6 +5,16 @@ import { BoundedCode, OneOf } from "../portable.ts";
 import { endedAttempts } from "./viewer-ended.ts";
 
 export const viewerPart2 = {
+  followupWrites: Type.Array(
+    Type.Object(
+      {
+        what: Type.String({ minLength: 1, maxLength: 128 }),
+        url: Type.String({ minLength: 1, maxLength: 1024 }),
+      },
+      { additionalProperties: false },
+    ),
+    { minItems: 1, maxItems: 8 },
+  ),
   workListSortSpec: Type.Object(
     {
       field: Type.Enum(
@@ -259,6 +269,11 @@ export const viewerPart2 = {
             "common.schema.json#/$defs/posSeq",
           ),
           idempotencyKey: Type.Ref("common.schema.json#/$defs/subjectId"),
+          // The newest attempt that the page showed, null when it showed
+          // none. Without it the Hub decides as it did before the field.
+          attempt: Type.Optional(
+            OneOf([Type.Ref("common.schema.json#/$defs/posSeq"), Type.Null()]),
+          ),
         },
         { additionalProperties: false },
       ),

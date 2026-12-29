@@ -1,9 +1,8 @@
+import { MARKER_SAFE_FINGERPRINT } from "../../../../../../plugin/shared/review-summary/finding-fingerprint.ts";
 import { OUTCOMES } from "../../../shared/drive/outcome.ts";
 
 const ANSWER_MARKER_NAMES = /^drive-pr-(?:summary-answer|addressed)\b/i;
 const COMMENT_OPENER = /<!--\s*/;
-
-export const MARKER_SAFE_FINGERPRINT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 export function summaryAnswerProblem(
   fingerprint: string,

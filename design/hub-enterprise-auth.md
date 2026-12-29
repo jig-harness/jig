@@ -127,25 +127,27 @@ The maintainers decided both on 2026-12-24.
 
 | Part | Where | State |
 | --- | --- | --- |
-| Browser sessions: the `__Host-jig_session` cookie, `/auth/me`, `/auth/logout`, `/auth/logout-all` | `packages/hub/src/server/routes.ts`, `packages/hub/src/identity/viewer-handlers.ts` | Live. Nothing opens a session yet. |
+| Browser sessions: the `__Host-jig_session` cookie, `/auth/me`, `/auth/logout`, `/auth/logout-all` | `packages/hub/src/server/routes.ts`, `packages/hub/src/identity/viewer-handlers.ts` | Live. `logout-all` also ends the tokens made from the person's sessions. |
+| Signing in: `/auth/login` and `/auth/callback`, and the sign-ins under way | `packages/hub/src/identity/sign-in.ts`, `packages/hub/src/identity/sign-in-flows.ts`, `packages/hub/src/program/provider-sign-in.ts` | Live where `oidc` is configured. The front passes them on when it names the `auth` listener's socket. |
 | Opening a session for a person whose sign-in was verified | `openSession` in `packages/hub/src/identity/viewer-sessions.ts` | Live, called by `companySignIn` only. A session lasts 12 hours. |
 | Storing a session: only its hash, as a credential of the directory, through the recovery log | `admitSession` in `packages/hub/src/storage/viewers.ts` | Live. Refuses a person who is revoked, or has neither a current grant nor a mapped group. |
-| Access by provider group: the mapping `oidc.groupGrants`, applied to the groups kept with the session, beside the per-person grant | `packages/hub/src/core/viewer/access.ts`, `packages/hub/src/core/viewer/group-access.ts`, `packages/hub/src/program/oidc-config.ts` | Live. `openSession` applies it when a session opens, and every request of that session again. The sign-in routes are not built yet, so no person comes with groups. |
-| From checked claims to a session or the refusal page | `companySignIn` in `packages/hub/src/identity/company-sign-in.ts` | Live. No route calls it yet: the sign-in routes are not built. |
-| A separate `auth` listener that reads only the session cookie | `authenticateViewer` in `packages/hub/src/server/auth.ts`; `authMode` (`front`, `hub`, `both`) in `packages/hub/src/program/config.ts` | Live. The installer writes `front` (`tools/hub-install/config.ts`). |
+| Access by provider group: the mapping `oidc.groupGrants`, applied to the groups kept with the session, beside the per-person grant | `packages/hub/src/core/viewer/access.ts`, `packages/hub/src/core/viewer/group-access.ts`, `packages/hub/src/program/oidc-config.ts` | Live. `openSession` applies it when a session opens, and every request of that session again. |
+| From checked claims to a session or the refusal page | `companySignIn` in `packages/hub/src/identity/company-sign-in.ts` | Live, called by `/auth/callback`. |
+| A separate `auth` listener that reads only the session cookie | `authenticateViewer` in `packages/hub/src/server/auth.ts`; `authMode` (`front`, `hub`, `both`) in `packages/hub/src/program/config.ts` | Live. The installer writes `front`, or `both` with `--oidc-file` (`tools/hub-install/company-sign-in.ts`). |
 | CSRF check on every state-changing request: exact `Origin` and a per-session token | `verifyCsrf` in `packages/hub/src/server/auth.ts` | Live. |
 | Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. An `oidc:` name is made from a checked sign-in or, with `oidc-subject:`, from the subject at the provider. |
 | A grant per person: repositories, capabilities (`work.read`, `work.operate`, `work.merge`, `health.read`, `fleet.read`, `fleet.admin`), a host scope, a revision and an end date | `LiveViewerGrant` in `packages/hub/src/core/viewer/ports.ts` | Live. |
+| `doctor`: the settings, the secret's file and the provider's discovery document, and from the running Hub the names of another issuer, the front grants and what became of the groups of each sign-in | `packages/hub/src/program/doctor.ts`, `packages/hub/src/identity/sign-in-report.ts`; `tools/hub-install/doctor.ts` adds the dashboard's host name | Live. |
 | The administrator's commands: `allow`, `revoke viewer`, `viewers`, `token` | `packages/hub/src/program/administration-cli.ts` | Live. Revoking ends a person's sessions and tokens at once. |
-| The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie to the Hub today. |
+| The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie with that name. |
+| "Sign in with your company": the offer on the page, `/auth/*` and session requests passed to the `auth` listener without the front's identity, a limit per person | `packages/front/src/company-sign-in.ts`, `packages/app/src/company-sign-in.ts` | Live where `hubAuthSocketPath` is set in `front.json`. |
 | Sign-in to GitHub from the page (device flow), for merging as the person | `packages/front/src/github-sign-in.ts` | Live. It gives the browser a GitHub token; it does not tell the Hub who the person is. |
-| Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints. |
+| Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints; the OIDC core uses them too. |
 | Governed outbound calls: budget, circuit breaker, closed failure classes | `packages/hub/src/core/governed-call.ts` | Live. |
+| [OIDC](../GLOSSARY.md#oidc) core: discovery, key-set cache, code exchange, ID token check | `packages/hub/src/oidc/` | Live, called by the sign-in routes. |
 | A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | In the contract; the Hub shows such a viewer no hosts. |
 
-Not built: the check of an OpenID Connect ([OIDC](../GLOSSARY.md#oidc)) ID
-token, the `/auth/login` and `/auth/callback` routes, teams, host
-self-enrollment and contributor mode.
+Not built: teams, host self-enrollment and contributor mode.
 
 ### The first delivery: one company, one OIDC provider, Okta first
 
@@ -167,7 +169,8 @@ provider or per person.
 
 The steps are tracked as #5033 to #5039 under #3585. O3 and O4 can be built
 side by side after O2. O5 can start against a fake
-provider once O3's routes are fixed. Teams follow O7, as #3809, #5040,
+provider once O3's routes are fixed. Teams follow O7, as #3809
+([scenarios for two people on one repository](hub-two-people.md)), #5040,
 #3849 and #3586 under #3539.
 
 **The settings.** The Hub's configuration gains `oidc` (the sections below
@@ -183,10 +186,14 @@ which only a per-person grant names, and administering the fleet stays a
 per-person decision. The redirect address is derived from `dashboardOrigin` as
 `<dashboardOrigin>/auth/callback`, never configured apart from it. Startup
 refuses `oidc` unless `authMode` is `both` (the first delivery is reached
-through the front only), an issuer that is not HTTPS, and a secret file
-another user can read. The Hub reads
+through the front only), a `dashboardOrigin` or an issuer that is not HTTPS,
+and a secret file whose mode is not `0600`. The Hub reads
 its settings and the secret file at startup, so a changed mapping or a
-rotated secret takes effect when the Hub starts with it.
+rotated secret takes effect when the Hub starts with it. The groups kept with a
+session are those of one issuer and one claim, so a start with another `issuer`
+or `groupClaim` ends every session that signing in opened, with the tokens made
+in them. So does a start without `oidc`: turning it on again brings nobody back.
+A token that an administrator made on the server goes on until its own end.
 
 With Okta, the first delivery uses the organization's own authorization
 server: the issuer is the Okta domain itself. It puts a `groups` claim in the
@@ -195,8 +202,9 @@ the sign-in asks for the `groups` scope; the scope alone is not enough. The
 keys of `groupGrants` are the values the provider sends. Okta's organization
 server sends group names, which are not unique everywhere and may come from
 another directory; the app's groups claim filter narrows the claim to the
-groups meant for the Hub, and `doctor` and the live step check that it is
-set. Okta fails the request when more than 100 of a person's groups match the
+groups meant for the Hub. The provider does not say whether it is set, so
+`doctor` judges it by the sign-ins since the Hub started, and the live step
+checks it. Okta fails the request when more than 100 of a person's groups match the
 filter. On a provider where people can create groups, the mapping names group
 IDs. A missing claim, a claim that is not a list of strings, and a provider's
 "too many groups" marker all count as no groups, and the refusal page and
@@ -210,7 +218,8 @@ person, and the digest fits the characters and the 128-character limit of
 for access. A change of issuer (another authorization server) or of app
 registration, at a provider whose subjects differ per app, gives everyone a
 new name and leaves every per-person grant behind; `doctor` warns when the
-configured issuer differs from the one the stored names were made under.
+configured issuer differs from the one the stored names were made under: the
+issuer of the last start before the name was first written.
 `allow` and `revoke viewer` also take the provider's subject (Okta's user ID)
 and compute the name from it, so the administrator ties the name to a person
 they can see at the provider, never only to what a person sent them.
@@ -285,8 +294,9 @@ routes on the `auth` listener served without a session.
    It binds the flow to a `__Host-jig_flow` cookie (`HttpOnly`, `Secure`,
    `SameSite=Lax`, `Path=/`) and redirects to the provider's authorization
    endpoint with `response_type=code`, `code_challenge_method=S256` and the
-   answer in the query. A provider whose discovery does not list `S256` gets
-   no sign-in, and `doctor` says why.
+   answer in the query. `?return=` names the page to go back to. A provider
+   whose discovery does not list `S256` gets no sign-in, and the Hub's log and
+   `doctor` say why.
 2. `GET /auth/callback` requires that cookie, deletes the flow in the same
    step that reads it, and only then exchanges the code at the token endpoint
    with the verifier and the client secret. A callback carrying `error`
@@ -340,9 +350,9 @@ routes on the `auth` listener served without a session.
 | **Unknown person** (a valid sign-in, no access) | No session is opened. No viewer record or grant is created. The refusal page shows the person's `oidc:` name with the email and display name the provider verified. The administrator grants by the subject seen at the provider (`allow` by subject), never by a name a person sent. `viewers` shows the email and display name of each OIDC person's last sign-in; besides the groups kept with each session, that is all the Hub keeps from the provider. | O3, O4 |
 | **A revoked person** signing in again | `revoke viewer` ends every session and token at once and marks the person revoked, also a person with group access only. `admitSession` refuses a revoked person in the same step, whatever their groups; only `allow` lifts it. | O4, O6 |
 | **A removed group**, or a person deactivated at the provider | The group part comes from the groups verified at sign-in and ends with the session, at most 12 hours later, for its tokens too; the next sign-in finds the group gone. A per-person grant does not follow the provider: a person deactivated there cannot sign in again, but a token already issued keeps its per-person part until its own end, at most 24 hours. A narrowed mapping applies at the first request after the Hub starts with it. For an immediate end, `revoke viewer`. | O4, O6 |
-| **Two names for one person** | In `both`, a front grant is meant for the owner. `doctor` warns about any other front grant, and taking a person's access away means revoking every name they hold. | O6 |
-| **Sign-out** | `POST /auth/logout` ends this session and `POST /auth/logout-all` every session of the person (live), and from O3 also every token made from the person's sessions (each token names its session); each is behind the CSRF check and clears the cookie. The provider's own session is not ended, so the next sign-in may ask for no password; the page says so. | live, O3, O5 |
-| **Denial of sign-in** | The front limits sign-in requests per person of the private network. The Hub caps open flows in total and per flow cookie. Provider calls have their own breaker key and budget share, and refused codes never open the breaker. | O3, O5 |
+| **Two names for one person** | In `both`, a front grant is meant for the owner. `doctor` names everyone with a front grant and warns when there is more than one, because the Hub does not know who the owner is, and taking a person's access away means revoking every name they hold. | O6 |
+| **Sign-out** | `POST /auth/logout` ends this session and `POST /auth/logout-all` every session of the person and every token made from the person's sessions (each token names its session); each is behind the CSRF check and clears the cookie. The provider's own session is not ended, so the next sign-in may ask for no password; the page says so. | live, O3, O5 |
+| **Denial of sign-in** | The front limits sign-in requests per person of the private network. The Hub caps open flows in total (1,000) and per flow cookie (5), before it asks the provider for anything, and serves the two routes in places of their own, so they never take one from a signed-in person. Provider calls have their own breaker key and budget share, and refused codes never open the breaker. | O3, O5 |
 
 Also held: the client secret and the session token never reach a log, a
 record or the page; `/auth/*` answers carry `Cache-Control: no-store` and

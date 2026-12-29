@@ -3,7 +3,10 @@
 // go through ONE ledger with one journal, so each is made at most once whatever
 // ends this process.
 import type { WorkPublicationApprovedEvent } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { hubEffects } from "../effects/hub.ts";
@@ -14,15 +17,20 @@ import {
   linearRoute,
   parseLinearWorkId,
 } from "../publisher/linear.ts";
+import { issueAuthors } from "../publisher/issue-authors.ts";
 import { publisherMergeCycle } from "../publisher/merge-send.ts";
 import { privateFiles } from "../publisher/merge-proof.ts";
 import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import { LinearRateLimited, Unanswered } from "../publisher/problem.ts";
+import { GitHubRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
-import { publisherDirectory } from "../publisher/publications.ts";
+import {
+  openPublications,
+  publisherDirectory,
+} from "../publisher/publications.ts";
+import { keepResult } from "../publisher/recovery.ts";
 import { hubResults, measuredResult } from "../publisher/results.ts";
 import {
   checkTokens,
@@ -31,7 +39,7 @@ import {
   SettingsProblem,
 } from "../publisher/settings.ts";
 import type { HostPorts } from "./attempt.ts";
-import type { Finished } from "./finished.ts";
+import { type Finished, moveLeftOutput, unpublishedFiles } from "./finished.ts";
 import type { HostConfig } from "./config.ts";
 import {
   type HostHub,
@@ -50,12 +58,22 @@ import {
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  linearReadFailure,
+} from "./request-limit.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
 
+/** How long the next process looks for the end of an agent whose result is
+ * kept. The attempt's lease is not renewed meanwhile. */
+const EXIT_MS = 30_000;
+const EXIT_LOOK_MS = 1_000;
+
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured"
+  "answer" | "files" | "executionMeta" | "measured" | "description"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -74,6 +92,7 @@ type Effects = Pick<
   | "ledger"
   | "finish"
   | "asked"
+  | "proposed"
   | "refused"
   | "measure"
   | "refuses"
@@ -81,6 +100,7 @@ type Effects = Pick<
   | "over"
   | "outlives"
   | "linear"
+  | "ownIssues"
   | "mergeTick"
   | "mergePrivatePaths"
   | "publicationApproved"
@@ -205,6 +225,17 @@ export function hostEffects(
         ? await publisher.observe({ request } as Published)
         : undefined;
     },
+    sentText: ({ request }) =>
+      request.effectKind === "forge.write"
+        ? publisher.sentText({ request } as Published)
+        : undefined,
+    /** Only the code, because a message can quote the text. */
+    onTextLost({ request: { workId, attempt } }, error) {
+      const isCoded =
+        error instanceof HubRefusal || error instanceof EnrollmentFailure;
+      const reason = isCoded ? error.code : "unreadable-record";
+      log("sent-text-unknown", { workId, attempt, reason });
+    },
   });
   /** An effect whose end could not be looked for is named, and the others go
    * on. */
@@ -215,6 +246,30 @@ export function hostEffects(
         const reason = String(error);
         log("recovery-failed", { workId, attempt, effectKind, reason });
       }
+  }
+  /** Whether nothing of an attempt still runs. The process that kept its result
+   * may have ended before it saw the agent's session end. Nothing here waits
+   * for the Hub, which hears of the end before it admits any write. */
+  async function agentEnded(
+    { workId, attempt }: PublicationClaim,
+    signal: AbortSignal,
+  ) {
+    const wasLaunched = ledger
+      .history(workId, attempt)
+      .some(({ slot }) => slot === "launch");
+    if (!wasLaunched || ledger.launchEnded(workId, attempt)) return true;
+    const failed = (error: unknown) =>
+      log("recovery-failed", { workId, attempt, reason: String(error) });
+    const until = now() + EXIT_MS;
+    while (now() < until) {
+      await sleep(EXIT_LOOK_MS, signal);
+      if (signal.aborted) return false;
+      if (await ledger.lookForLaunchEnd(workId, attempt).catch(failed)) {
+        void recover().catch(failed);
+        return true;
+      }
+    }
+    return false;
   }
   const report = hubResults(hub.client, hub.self);
   const publisher = createPublisher({
@@ -288,14 +343,7 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (
-              error instanceof ProgramFailed ||
-              error instanceof LinearRateLimited
-            )
-              throw error;
-            throw new ToolFailed(
-              error instanceof Error ? error.message : String(error),
-            );
+            throw linearReadFailure(error);
           }
         },
         async undoClaim(grant, record, ended, lease) {
@@ -369,6 +417,11 @@ export function hostEffects(
     const history = () => ledger.history(workId, attempt);
     if (!publisher.canResume({ claim }, history())) return undefined;
     return async (lease) => {
+      if (!(await agentEnded(claim, lease.signal))) {
+        log("unpublished", { workId, attempt, reason: "agent-may-run" });
+        return "host-shutdown";
+      }
+      moveLeftOutput(config, leaseId);
       const ended = await publisher
         .resume(
           {
@@ -394,7 +447,7 @@ export function hostEffects(
         });
       if (ended === "refused") return "host-shutdown";
       if (ended?.state === "published")
-        rmSync(join(config.unpublished, leaseId), {
+        rmSync(unpublishedFiles(config, leaseId), {
           recursive: true,
           force: true,
         });
@@ -406,6 +459,21 @@ export function hostEffects(
   };
 
   return {
+    async ownIssues(repo, nodeIds, { signal, timeoutMs }) {
+      const token = tokenUse.for(settings, repo);
+      const ending = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
+      try {
+        return await issueAuthors(settings.forge.api, token)(nodeIds, ending);
+      } catch (error) {
+        if (error instanceof SettingsProblem)
+          throw new ProgramFailed(error.message);
+        if (!(error instanceof Unanswered)) throw error;
+        const failed = new ToolFailed(error.message);
+        throw error instanceof GitHubRateLimited
+          ? new GitHubLimited(failed, error.retryAfterMs)
+          : new GitHubUnanswered(failed);
+      }
+    },
     ...(linearPort ? { linear: linearPort } : {}),
     ...(mergeTick ? { mergeTick } : {}),
     ...(privatePaths.length ? { mergePrivatePaths: privatePaths } : {}),
@@ -462,7 +530,7 @@ export function hostEffects(
     },
     async measure(grant, measured) {
       try {
-        await report(measuredResult(grant, measured));
+        await report(measuredResult(grant, measured, publisher.written(grant)));
       } catch (error) {
         // The attempt had closed with a report of its own.
         if (!(error instanceof HubRefusal) || error.code !== "key-reused")
@@ -472,6 +540,17 @@ export function hostEffects(
     asked(held, { question }) {
       const claim = claimOf(held);
       if (claim) publisher.questions.keep(claim, question);
+    },
+    proposed(held, { proposal }, executionMeta) {
+      const claim = claimOf(held);
+      if (!claim) return;
+      const files = unpublishedFiles(config, claim.leaseId);
+      const publications = openPublications(publisherDirectory(state));
+      keepResult(claim, publications.of(instanceId, claim), {
+        proposal,
+        files,
+        ...(executionMeta ? { executionMeta } : {}),
+      });
     },
     async refused(held, refused, signal) {
       const claim = claimOf(held);
@@ -508,6 +587,7 @@ export function hostEffects(
         grant,
         executionMeta,
         measured,
+        description,
         files,
         signal,
         obstacle,
@@ -533,6 +613,7 @@ export function hostEffects(
               proposal: answer.proposal,
               ...(executionMeta ? { executionMeta } : {}),
               measured,
+              ...(description === undefined ? {} : { description }),
               files,
               lease: () => grant,
               obstacle,

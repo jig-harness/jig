@@ -158,8 +158,18 @@ Jig's own form of [M7's loop](modules/M7-pr-lifecycle-review/templates/PR-LIFECY
    run.
 4. The pull request may merge once a round after Ready has settled: every
    reviewer has reported on the current head, no thread or summary finding is
-   left unanswered, and the required checks are green. A person merges,
-   or the dispatcher on `main`'s release admits the head under
+   left unanswered, and the required checks are green. Read
+   [ADR-0003](docs/adr/ADR-0003-a-person-merges.md#decision) from `main` to
+   determine who merges. It requires an independent check of the current
+   head and allows the checker to merge after repairs limited to tests or
+   wording. A change that is or may be reserved waits for the maintainer's
+   own approval at that head before an agent may merge it. A maintainer
+   merges a pull request from outside the maintainers.
+   `/jig:drive-pr`, a pickup and the other passes
+   Jig starts never merge. `jig:hold` keeps the dispatcher off a pull
+   request and does not say who may merge it; one the maintainer wants left
+   open says so in words, and no agent merges it. The dispatcher on `main`'s
+   release merges only a head admitted under
    [ADR-0030](docs/adr/ADR-0030-delegate-merges-at-the-certified-head.md).
 5. Maintainers: after the merge, run `/jig:followup <PR>`
    ([followup](plugin/skills/followup/README.md)), or let a scheduler
@@ -472,14 +482,17 @@ what it skips and why: the Markdown gates leave vendored material (`seeds/`),
 everything, vendored material and templates included, except test `fixtures/`
 and its own pattern file.
 
-`main`'s ruleset requires a pull request with the `gates` check green and
+`main`'s ruleset requires a pull request with the `gates` check green, the AI
+review finished and
 every review thread resolved, and forbids force-pushes and deleting the
 branch. It requires nothing more: no approving review and
 no up-to-date branch, which would cost a pull, a push and a full CI run on
-every open pull request at each merge. Only the `jig-release` GitHub App,
-which pushes the release commit after a merge
-([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)),
-and repository administrators may bypass it.
+every open pull request at each merge. Only the `jig-release` GitHub App may
+bypass it, to push the release commit after a merge
+([ADR-0004](docs/adr/ADR-0004-change-notes-released-after-the-merge.md)).
+Repository administrators may not: every required check has to be green for
+them too. The ruleset itself says who may bypass it; the policy below does not
+name administrators.
 The intended policy lives in `.config/external-preconditions.yaml`.
 `.github/workflows/external-preconditions.yml` checks it daily under the
 release App identity with a token limited to Contents read and Administration
@@ -595,6 +608,32 @@ while the daily comparison keeps its own verdict and the step its exit
 status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
+
+On Linux, shards take files by measured time, not by count
+([`scripts/test-timings.ts`](scripts/test-timings.ts)): each full run on `main`
+whose test legs all pass blends the times it took into one map. The map lives
+in GitHub's cache, never in the repository, and a pull request's run only reads
+it. Which files a shard takes depends on the map, so the `areas` job picks it
+once for the whole run. When it finds none, every shard splits by file count;
+when it found one and a shard cannot read it, that shard fails, and only a
+re-run of all jobs picks again. The nightly run on macOS and Windows splits by
+file count. To see a split locally, set `JIG_TEST_TIMINGS` to a map and run
+`bun run test --shard=<k>/<n>`.
+
+A slow hosted runner can turn a whole test shard red. When a red `gates` run
+on `main` or a pull request ends its first attempt,
+[`scripts/slow-runner/`](scripts/slow-runner/classify.ts) puts a red test job
+down to its runner only when tests ran into time limits in three or more files
+(or five or more tests did in two files), nothing else failed in it, and it
+took at least 1.8 times the median of the green runs on `main` just before. The run's page then carries a "Slow runner" note, and the
+verdict stays 90 days as the artifact `slow-runner-verdict`, also when nothing
+is re-run; compare their number with that of the `gates` runs of the same days
+to see a rate. When that explains every red job,
+`.github/workflows/rerun-slow-runner.yml` re-runs the failed jobs once. These
+stay red for a person to settle: a release commit's run, a pull request's run
+that a newer one replaced, a fork's run (GitHub links it to no pull request), a
+mirror run, and the test shards of a narrowed pull request, which have no
+counterpart on `main` and so no median.
 
 ### Local validation in dispatched passes
 

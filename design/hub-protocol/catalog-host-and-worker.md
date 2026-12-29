@@ -68,6 +68,13 @@ option and the note. `decidedBy` and `withinOrder` say that a person decided and
 that the order stays as wide as it was. Work with an answer is offered to no
 host that does not say `questions: true`.
 
+A dispatcher that also carries the questions of follow-ups says so with
+`followupQuestions: true`, under the same rule for an older Hub. Only then can
+the offer of a `followup` target say `mayAsk: true` or hold `answers`, and an
+answered follow-up is offered to no other host. A follow-up asks at most twice
+in all, and its answers stay in later offers when a try fails. Repair rounds
+ask nothing.
+
 ### `OP-HOST-02` — `host.ack` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -148,7 +155,8 @@ Older offers can omit either field.
 - **Preconditions:** Local attempt or owner duty has finished or aborted (dispatcher reports any still-unresolved effects separately via `OP-EFF-04` / `OP-EFF-09`); sends either a work-lease payload (`idempotencyKey`, `leaseId`, `workId`, `attempt`, `reason`) or an owner-lease payload (`idempotencyKey`, `ownerLeaseId`, `repo`, `ownerGeneration`, `reason`)
 - **State transition / Durable decision point:** Under work-partition lock: marks lease released and returns `lease.released` carrying either `leaseId` (for work-lease release) or `ownerLeaseId` (for owner-lease release), `releasedAtMs`, and `exclusivityStillHeld: boolean`. If any `possibly-started`, `running`, `possibly-sent` or `escalated` effect still exists on `(workId, attempt)`, the lease closes while `exclusivityStillHeld` stays `true` until `OP-EFF-04` settles every effect (including `launch-exited` for running launches).
 - **Pickup account limit:** The dispatcher releases with `runner-budget-exhausted` after the harness refused with `budget-exhausted` and exited without a proposal. Closing that lease returns one try to the pickup when its launch was recorded and no proposal was filed. The dispatcher uses the same reason when the Hub refused the launch itself with `budget-exhausted`; that end also returns the pickup's try, and it counts neither as a repair round nor as a follow-up try.
-- **Follow-up request limit:** With `tracker-rate-limited` the dispatcher of a follow-up can add `retryAtMs`, on the Hub's clock. The Hub keeps it, at least a minute and at most a day after the release, and offers that follow-up to no host before it. It also takes the time for an attempt whose lease lapsed, then without the least wait of a minute, but for none that ended otherwise. A Hub that does not know the field refuses the message, and the dispatcher sends it again without the field.
+- **Follow-up request limit:** With `tracker-rate-limited` the dispatcher of a follow-up can add `retryAtMs`, on the Hub's clock. The Hub keeps it, at least a minute and at most a day after the release, and offers that follow-up to no host before it. It also takes the time for an attempt whose lease lapsed, then without the least wait of a minute, but for none that ended otherwise. A Hub that does not know the field refuses the message, and the dispatcher sends it again without the field. The dispatcher sends the same reason when the agent of a follow-up was done and its evidence could not be read before the deadline.
+- **Follow-up tries:** A follow-up that ends with `host-shutdown`, with a lapsed lease, or with `tracker-rate-limited` after its launch costs no try, unless the end before it was one of these too.
 - A known startup failure uses `runner-tool-unavailable`. Once the harness has exited, the same recorded-launch and no-proposal checks return the pickup try.
 - **Allowed effects:** Frees host claim cleanly; triggers hub re-evaluation only when `exclusivityStillHeld === false` and work remains open
 - **Transport / Route & Proof:** `POST /v1/lease/release` on `host` · Dedicated non-blocking lane; Layer 1 `RFC 9421`; hub-signed reply (`lease.released`)
@@ -179,8 +187,9 @@ fails it or holds control or direction characters. A question that it takes
 closes the attempt, gives back the try and holds the work until a person answers
 (`OP-VIEW-22`) or the issue changes or closes. Any other question closes the
 attempt as `failed` and keeps its words: from a host that does not pass the
-isolation check of `OP-VIEW-19`, the third in a row, for work other than an
-issue, or after a publication began.
+isolation check of `OP-VIEW-19`, the third in a row (of a follow-up: the third), for work other than an
+issue or the follow-up of a merge, or after a publication began. A follow-up's
+question does not end with its issue.
 
 A dispatcher that has seen the Hub accept the new status fields can include
 `executionMeta.place` in a proposal. It chooses the result payload before
@@ -250,7 +259,15 @@ available for a result without a preview.
 - **Allowed effects:** Feeds local worker snapshot file; facts gating a write are still rechecked at the source before `OP-EFF-02`
 - **Transport / Route & Proof:** `POST /v1/read` on `host` · Layer 1 `RFC 9421`; hub-signed reply (`world.snapshot`)
 - **Limits, Timeouts & Retries:** Response max 1 MiB; p95 target 500 ms; 2s deadline; max 30 read-throughs/minute per host; safe idempotent retry
-- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `recovery-paused`, `hub-busy`, `internal-defect`
+- **Unread evidence:** For a follow-up, `stale-revision` says that the merge or its issue changed or is held, and `not-found` with `retryMs` says that the Hub could not read the merge, its issue, or the review threads. The reason names the cause, and `retryMs` says when to ask again. A host that knows only `not-found` goes on without the threads
+- **Coded failure modes:** `invalid-request`, `signature-invalid`, `credential-revoked`, `outside-scope`, `grant-stale`, `not-found`, `unknown-target`, `stale-recovery-epoch`, `incarnation-fenced`, `rate-limited`, `stale-revision`, `recovery-paused`, `hub-busy`, `internal-defect`
+
+**Levels of trust.** A host adds `authorTrust: true` to its request to get
+`authorTrust` and `clipped` with each comment of a merge's review threads
+([`OP-WORK-01`](#op-work-01--harnesshandshake-v-1) says what they mean). The Hub
+sends them to no other host, because an older one refuses the reply. An older
+Hub refuses the field with `invalid-request`, and the host asks again without
+it.
 
 **Complete review inventory.** Request `include: ["review"]` without a
 continuation to start at zero. A `threads` projection alone cannot establish
@@ -612,7 +629,33 @@ A dispatcher can add `questions: true` to its request to learn whether the
 harness lets an agent ask a person. A harness that does answers with
 `questions: true`, and only to a request that has it. A harness of an older
 release refuses the request with `invalid-request`. The dispatcher then says
-nothing of questions in `OP-HOST-01`.
+nothing of questions in `OP-HOST-01`. `followupQuestions: true` asks the same
+of the agent of a follow-up, in a request of its own.
+
+`authorTrust: true` asks in the same way whether the harness takes a snapshot
+with the fields that say who speaks. In such a snapshot each comment has
+`authorTrust`, which is what its source vouches for about the author:
+
+| Level | Meaning |
+|-------|---------|
+| `writer` | The author can write to the repository. |
+| `app` | The author is an installed app. |
+| `outside` | The author is neither. |
+| `unknown` | The source did not say, or could not be read. It is never read as trusted. |
+
+A comment without `authorTrust` reads as `unknown`. The level informs triage and
+grants nothing: a comment is untrusted data at every level. GitHub says of a
+review's author whether they can push, so review comments have an exact level.
+Of an issue comment it gives only the author association, which proves no
+write access except the owner's, so other people there are `unknown`. So are
+the authors of Linear comments.
+
+What Jig itself says has fields of its own, and is never in a comment's body or
+under an author's name: `isSummary` marks a thread that is a reviewer's summary,
+`rawPath` holds the path of a thread that does not have the form of `path`,
+`clipped` marks a comment whose end was cut off, and `followup.alreadyFiled`
+lists what an earlier follow-up of the merge filed. A harness of an older
+release gets the snapshot without these fields.
 
 ### `OP-WORK-02` — `pickup.execute` (`v: 1`)
 
@@ -734,6 +777,10 @@ of occurrences does not imply resolution or approval.
 - **Limits, Timeouts & Retries:** Order max 64 KiB, reply max 64 KiB; bounded by `deadlineAtMs`
 - **Coded failure modes:** `invalid-request`, `version-incompatible`, `stale-revision`, `effect-forbidden`, `deadline-passed`, `internal-defect`
 
+`mayAsk` and `answers` follow the rules of `OP-WORK-02`. An order with
+`mayAsk: true` can end with `followup.asked`, which carries `question` and
+nothing else. No arm is settled and nothing is published by that attempt.
+
 ### `OP-WORK-07` — `owner.duty` (`v: 1`)
 
 - **Disposition / Scope:** `new` · `cutover`
@@ -759,6 +806,7 @@ of occurrences does not imply resolution or approval.
 - **State transition / Durable decision point:** If prerequisites still match (`headSha`, `baseSha`, `evidenceRevision` compatible), dispatcher stages a new immutable `workerSnapshotFile` and returns `worker.evidence.updated` (`workId`, `attempt`, `snapshot` carrying `evidenceRevision`, `snapshotDigest`, `snapshotRef`); if a prerequisite changed, dispatcher returns `worker.evidence.superseded` (`workId`, `attempt`, `currentEvidenceRevision`, `reason`), sends `OP-WORK-10` if worker does not exit promptly, and reports `work.result (terminal, aborted)`
 - **Allowed effects:** Keeps worker evidence current without exposing hub or forge credentials to the worker
 - **Transport / Route & Proof:** Local `stdin`/`stdout` JSON request/reply
+- **Unread evidence:** When nobody could read the evidence now, the dispatcher answers with the error `dependency-unavailable` and `retryMs`. The harness keeps its finished proposal, waits and asks again. It spreads its calls over the time up to the attempt's deadline. A call without an answer in time counts as unread too, and a late answer to an earlier call is dropped. When the Hub says that the evidence changed, the error is `stale-revision`, and the harness refuses the proposal.
 - **Limits, Timeouts & Retries:** Max 10 refresh calls per attempt; 5s deadline
 - **Coded failure modes:** `invalid-request`, `outside-scope`, `stale-revision`, `dependency-unavailable`, `deadline-passed`
 

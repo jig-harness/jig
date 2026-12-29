@@ -1,4 +1,12 @@
-import { afterEach, beforeAll, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  mock,
+  test,
+} from "bun:test";
 import {
   cpSync,
   mkdirSync,
@@ -11,7 +19,10 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import type { Codec } from "./hub-controllers/codec.ts";
-import { generatorInputDigest } from "./hub-controllers/codec.ts";
+import {
+  ensureGenerated,
+  generatorInputDigest,
+} from "./hub-controllers/codec.ts";
 import { failureCatalog, refusalIssues } from "./hub-controllers/failures.ts";
 import {
   buildSkeleton,
@@ -20,6 +31,7 @@ import {
 } from "./hub-controllers/exercise.ts";
 import { fixtureFor, sampleOf } from "./hub-controllers/fixtures.ts";
 import { readInventory } from "./hub-controllers/inventory.ts";
+import { isolationIssues } from "./hub-controllers/isolation.ts";
 import {
   capabilityIssues,
   exerciseAbsent,
@@ -41,6 +53,9 @@ import { buildRig, verifyHubControllers } from "./verify-hub-controllers.ts";
 
 const ROOT = resolve(import.meta.dir, "..", "..");
 const SCRIPT = join(ROOT, "tools/design/verify-hub-controllers.ts");
+const SCAN = join(ROOT, "tools/design/hub-controllers/isolation.ts");
+/** The real scan, kept under a name that `mock.module` does not rebind. */
+const scanImports = isolationIssues;
 const COVERAGE = "design/hub-controllers/coverage.md";
 const LISTENERS = new Set(["webhooks", "host", "feed", "auth"]);
 const HTTP_ROUTE = /^(?:GET|POST|PUT|PATCH|DELETE) \//u;
@@ -118,17 +133,19 @@ function copyRoot(): string {
   return dir;
 }
 
-/** A preload that answers for the import scan of the shipped files. */
-function withoutImportScan(): string {
+/** A preload that hands a started check the result `scan` of this checkout's import scan. */
+function withImportScan(scan: ReturnType<typeof scanImports>): string {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-controllers-"));
   temps.push(dir);
   const path = join(dir, "preload.ts");
-  const scan = join(ROOT, "tools/design/hub-controllers/isolation.ts");
   writeFileSync(
     path,
     `import { mock } from "bun:test";
-mock.module(${JSON.stringify(scan)}, () => ({
-  isolationIssues: () => ({ files: 0, issues: [] }),
+mock.module(${JSON.stringify(SCAN)}, () => ({
+  isolationIssues: (root) => {
+    if (root !== ${JSON.stringify(ROOT)}) throw new Error("scanned " + root);
+    return ${JSON.stringify(scan)};
+  },
 }));
 `,
   );
@@ -668,6 +685,23 @@ describe("the skeleton", () => {
 });
 
 describe("the check", () => {
+  // The import scan reads this checkout whatever `--root` says and takes most
+  // of a check's time, so it runs once here and every check below gets its
+  // real result.
+  let scan: ReturnType<typeof scanImports>;
+  beforeAll(() => {
+    // The scan follows the generated bindings, so they must be there first.
+    expect(ensureGenerated(ROOT)).toBeUndefined();
+    scan = scanImports(ROOT);
+    mock.module(SCAN, () => ({
+      isolationIssues: (root: string) =>
+        root === ROOT ? structuredClone(scan) : scanImports(root),
+    }));
+  });
+  afterAll(() => {
+    mock.module(SCAN, () => ({ isolationIssues: scanImports }));
+  });
+
   test("exercises every endpoint on the tree and finds nothing wrong", async () => {
     const report = await verifyHubControllers({ root: ROOT });
     expect(report.failures).toEqual([]);
@@ -857,16 +891,14 @@ describe("the check", () => {
     });
 
   test("exits 0 on the tree", () => {
-    const ok = run([]);
+    const ok = run(["--preload", withImportScan(scan)]);
     expectSpawnExit(ok, 0);
     expect(ok.stdout.toString()).toContain("hub controllers: OK");
   });
 
   test("exits 1 on a broken copy", () => {
     const broken = run(
-      // The import scan reads this checkout whatever `--root` says, so the
-      // run on the tree covers it.
-      ["--preload", withoutImportScan()],
+      ["--preload", withImportScan(scan)],
       "--root",
       changedMap((lines) =>
         lines.filter((l) => !l.startsWith(rowStart("OP-HOST-04"))),

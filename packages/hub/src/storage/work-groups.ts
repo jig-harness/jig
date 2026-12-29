@@ -123,20 +123,28 @@ type Recorded = {
   readonly handed: bigint;
 };
 
-function workRecords(db: Queries, nowMs: number, labels: readonly string[]) {
+export function workRecords(
+  db: Queries,
+  nowMs: number,
+  labels: readonly string[],
+) {
   return db.all<Recorded>(sql`SELECT id,MAX(started) AS started,MAX(handed) AS handed FROM (
       SELECT a.work_id AS id,1 AS started,0 AS handed FROM attempt AS a
-      WHERE a.p='work' AND (a.terminal IS NULL OR EXISTS (
-        SELECT 1 FROM work_order w WHERE w.p=a.p AND w.work_id=a.work_id
+      WHERE a.p='work' AND a.terminal IS NULL
+      UNION ALL SELECT w.work_id,1,0 FROM work_order w WHERE w.p='work'
         AND (w.next_due IS NOT NULL OR json_extract(w.eligibility,'$.waitingStage') IS NOT NULL)
-      ))
+        AND EXISTS (SELECT 1 FROM attempt a WHERE a.p=w.p AND a.work_id=w.work_id)
       UNION ALL SELECT c.target,1,0 FROM control_request c WHERE c.p='work'
         AND ${controlInForce(nowMs)}
         AND EXISTS (SELECT 1 FROM attempt a WHERE a.p=c.p AND a.work_id=c.target)
       UNION ALL SELECT o.work_id,
         EXISTS (SELECT 1 FROM attempt a WHERE a.p=o.p AND a.work_id=o.work_id),1
-      FROM offer o JOIN work_order w USING (p,work_id) WHERE o.p='work'
-        AND ((o.status='pending' AND o.expires_ms>${nowMs}) OR ${waitingDispatch} OR ${askedDispatch})
+      FROM offer o CROSS JOIN work_order w USING (p,work_id) WHERE o.p='work'
+        AND o.status IN ('declined','pending','invalidated')
+        AND ((o.status='pending' AND o.expires_ms>${nowMs}) OR ${waitingDispatch})
+      UNION ALL SELECT w.work_id,1,1 FROM work_order w CROSS JOIN offer o USING (p,work_id)
+        WHERE w.p='work' AND w.work_id IN (SELECT work_id FROM attempt WHERE p='work' AND terminal='asked')
+        AND ${askedDispatch}
       UNION ALL SELECT work_id,0,1 FROM work_order WHERE p='work'
         AND (json_extract(eligibility,'$.waitingStage')='pickup'
           OR json_type(eligibility,'$.pickupPosition')='integer')
