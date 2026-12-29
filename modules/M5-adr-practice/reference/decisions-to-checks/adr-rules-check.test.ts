@@ -274,3 +274,22 @@ test("authoring and enforcement both refuse unknown fields", () => {
     expectSpawnExit(run(rules, []), 2);
   }
 });
+
+test("authoring and enforcement refuse a multiline pattern in the YAML template", async () => {
+  const template = await Bun.file(
+    join(import.meta.dir, "../../templates/adr-rules.yaml"),
+  ).text();
+  writeFileSync(
+    rules,
+    template.replace(
+      /^ {4}pattern: .*$/m,
+      "    pattern: |\n      marker\n      next",
+    ),
+  );
+  const check = run(rules, [target]);
+  expectSpawnExit(check, 2);
+  expect(check.stderr.toString()).toContain("pattern contains a line break");
+  const author = Bun.spawnSync([process.execPath, validator, rules]);
+  expectSpawnExit(author, 1);
+  expect(author.stdout.toString()).toContain("pattern contains a line break");
+});

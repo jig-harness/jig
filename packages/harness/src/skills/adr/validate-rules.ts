@@ -131,15 +131,23 @@ export interface Summary {
   counts: Record<string, number>;
 }
 
-function unknownFields(
+function patternRuleProblems(
   section: string,
   where: string,
   fields: Record<string, unknown>,
 ) {
   if (section !== "pattern_rules") return [];
-  return Object.keys(fields)
+  const problems = Object.keys(fields)
     .filter((key) => !patternField(key))
     .map((key) => `${where}: unknown field ${key}`);
+  if (
+    typeof fields.pattern === "string" &&
+    /[\r\n\u0085\u2028\u2029]/.test(fields.pattern)
+  )
+    problems.push(
+      `${where}: pattern contains a line break. Write a single-quoted value on one line.`,
+    );
+  return problems;
 }
 
 export function validateRules(
@@ -167,7 +175,7 @@ export function validateRules(
         return;
       }
       const fields = rule as Record<string, unknown>;
-      problems.push(...unknownFields(section, where, fields));
+      problems.push(...patternRuleProblems(section, where, fields));
       const id = fields.id;
       if (typeof id !== "string" || id.trim() === "")
         problems.push(`${where} has no id`);

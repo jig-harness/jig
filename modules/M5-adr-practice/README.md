@@ -30,9 +30,10 @@ invariant:
 > contracts and are owned by people, from **tissue**, the implementation
 > agents may change freely. Skeleton files are listed in a machine-readable
 > inventory. A change to one merges only with recorded authority: the change
-> updates the matching inventory entry, or a commit trailer names an *approved* decision
-> record. The gate fails closed when the inventory is stale or a skeleton file
-> is renamed, and agents treat skeleton files as read-only.
+> updates the matching inventory entry, extends coverage to a previously
+> uncovered destination on a move, or names an *approved* decision record in
+> a commit trailer. The gate fails closed when the inventory is stale or a
+> move leaves a file unprotected, and agents treat skeleton files as read-only.
 
 ## Core pieces
 
@@ -94,8 +95,8 @@ invariant:
 - **Strict** — pattern-checkable decisions are extracted into `adr-rules.yaml`
   and enforced by a checker in pre-commit + CI, each rule citing its ADR; the
   numbering gate is mirrored client- and server-side. Contract files
-  are inventoried, and a change to one needs a matching entry change or an approved
-  record, checked in CI and in a `commit-msg` hook.
+  are inventoried. CI and a `commit-msg` hook check for a matching entry change,
+  new coverage of a move's destination or an approved record.
 
 ## Adoption steps
 
@@ -137,8 +138,8 @@ What this module provides:
   generic interpreter that applies the rules catalog to changed files.
 - [`templates/skeleton.yaml`](templates/skeleton.yaml) and
   [`reference/skeleton-gate/`](reference/skeleton-gate/) — the skeleton
-  inventory and the gate that requires a matching entry change or an approved
-  decision record for a change to a listed file. The practice of keeping a
+  inventory and gate require a matching entry change, new coverage of a
+  move's destination or an approved record. The practice of keeping a
   contract set that only people change is long established where it was
   observed; this blocking gate is young, so it is the Strict rung and its
   first weeks should be read as feedback on the inventory's breadth.

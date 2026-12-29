@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // Require recorded authority for a change to a skeleton file: the change
-// updates its inventory entry, or a commit trailer names an approved decision
+// updates its inventory entry, extends coverage to a previously uncovered
+// destination on a move, or a commit trailer names an approved decision
 // record. Fails closed on a stale inventory and on an unresolvable record.
 import { readFileSync } from "node:fs";
 import { isDeepStrictEqual } from "node:util";

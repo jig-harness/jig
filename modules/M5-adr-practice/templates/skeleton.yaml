@@ -6,7 +6,8 @@
 # agents. Everything else is tissue, which agents may change freely.
 #
 # A change that touches a file below merges only with recorded authority:
-#   - the change adds, removes or changes the entry for that file, or
+#   - the change adds, removes or changes the entry for that file,
+#   - a move extends coverage to a previously uncovered destination, or
 #   - a commit trailer names an approved decision record, e.g.
 #       Decision-Record: ADR-0007
 #

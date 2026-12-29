@@ -124,7 +124,11 @@ adr-rules:
       if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
         rules_ref="$CI_MERGE_REQUEST_TARGET_BRANCH_SHA"
       else
-        git fetch -q origin -- "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        target="${CI_MERGE_REQUEST_PROJECT_URL:?}.git"
+        if [ "${CI_PROJECT_URL:-}" = "$CI_MERGE_REQUEST_PROJECT_URL" ]; then
+          target=origin
+        fi
+        git fetch -q -- "$target" "refs/heads/${CI_MERGE_REQUEST_TARGET_BRANCH_NAME:?}" || exit 1
         rules_ref=FETCH_HEAD
       fi
       git show "$rules_ref:.adr-rules.yaml" > "$rules"
@@ -151,6 +155,11 @@ in an ordinary merge-request pipeline) rather than from the older diff base, so
 rules merged after the branch diverged are enforced. It compares the checked
 tree, `HEAD`, with `CI_MERGE_REQUEST_TARGET_BRANCH_SHA` when set (where `HEAD`
 is the synthetic merge) and with the merge base otherwise.
+
+Use trusted CI configuration and GitLab's predefined project URLs. In a fork
+pipeline, `origin` points to the fork, so fetch from the merge request's
+target project (`CI_MERGE_REQUEST_PROJECT_URL`). The runner needs read access
+to that project. If the target cannot be read, the job must fail.
 
 The skeleton job compares the merge request's diff base and source head.
 Each job selects `merge_request_event` explicitly.

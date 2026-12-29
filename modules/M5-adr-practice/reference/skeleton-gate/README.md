@@ -17,7 +17,8 @@ without that authority. It checks only; it changes nothing.
 ## Invariant
 
 > A change to a skeleton file merges only with recorded authority: it adds,
-> removes or changes the inventory entry that covers that file, or a commit
+> removes or changes the inventory entry that covers that file, extends
+> coverage to a previously uncovered destination on a move, or a commit
 > trailer names an approved decision record. The gate fails closed: on an
 > inventory entry that matches no file (stale, or a skeleton file renamed
 > away), on a record that does not resolve or is not approved, and on input it
@@ -68,7 +69,7 @@ lacks a `why`, a git failure, bad usage).
 
 | Rule | Fails when |
 |------|------------|
-| `skeleton-change-unauthorized` | a skeleton file is added, changed or deleted, the entry that covers it was not added, removed or changed in the same change, and no commit names a record |
+| `skeleton-change-unauthorized` | a skeleton file changes without a change to its covering entries or a trailer naming a record, unless a move extends coverage to a previously uncovered destination |
 | `skeleton-record-not-approved` | a named record is malformed (`../ADR-1`), does not resolve to exactly one file under `decision_records`, has no readable `status`, is superseded, has a `superseded_by` that is neither a record id nor null, or its status is not in `approved_statuses` (a draft or deprecated record authorizes nothing) |
 | `skeleton-inventory-stale` | an inventory entry matches no file in the tree: the file was renamed, moved or deleted without updating the list |
 | `skeleton-file-moved-out` | git detects a file renamed from a path a current inventory entry covers to a path no current entry covers (a file leaving a listed directory): the file would silently stop being protected. An inventory edit settles it only by covering the destination, or by removing the entry that covers the source |

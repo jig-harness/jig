@@ -209,14 +209,16 @@ criteria:
       The files that hold the architecture's contracts are listed in a
       machine-readable inventory, and a check blocks a change to one unless
       the change adds, removes or changes the inventory entry that covers that
-      file or a commit trailer names an approved decision record. Comments,
-      entry order and another file's entry give no authority. The check fails
-      when an inventory entry matches no file, and the agent instructions tell
-      agents to read the inventory before modifying and treat those files as
-      read-only.
+      file or a commit trailer names an approved decision record. A move can
+      also be recorded by extending coverage to a previously uncovered
+      destination. Comments, entry order and unrelated edits give no
+      authority. The check fails when an inventory entry matches no file, and
+      the agent instructions tell agents to read the inventory before
+      modifying and treat those files as read-only.
     observe:
       - "a machine-readable inventory lists skeleton files, each with the contract it holds"
-      - "a commit-msg hook and a required CI check fail a change to a listed file that neither changes its own inventory entry nor names an approved decision record"
-      - "a comment, a reordering and an edit to another file's entry in the inventory fail to authorize a skeleton change"
+      - "a commit-msg hook and a required CI check block a change unless it edits the file's own inventory entry, extends coverage to a previously uncovered destination on a move, or includes a trailer naming an approved decision record"
+      - "editing only the reason for an already covered destination does not authorize the move for the source"
+      - "a comment, a reordering and an unrelated inventory edit fail to authorize a skeleton change"
       - "the check fails closed on an inventory entry that matches no file and on a named record that does not resolve or is not approved"
       - "the agent instructions say to read the inventory before modifying and to treat listed files as read-only"
