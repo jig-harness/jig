@@ -5,7 +5,7 @@
 // With `JIG_TEST_HUB_FAULT_HOSTS` set to N, only the first renewal of the
 // N-th host to renew is stalled: the last first answer the run waits for.
 import { AsyncLocalStorage } from "node:async_hooks";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import type { IncomingMessage, Server, ServerResponse } from "node:http";
 
@@ -15,7 +15,13 @@ const fault = process.env.JIG_TEST_HUB_FAULT;
 const pidFile = process.env.JIG_TEST_HUB_PID;
 const nthHost = Number(process.env.JIG_TEST_HUB_FAULT_HOSTS ?? 1);
 
-if ((fault === "stall" || fault === "reset") && pidFile) {
+const isRenewal = (fault === "stall" || fault === "reset") && Boolean(pidFile);
+const isSignup =
+  fault === "expire-join" ||
+  fault === "expire-redeem" ||
+  fault === "refuse-join";
+const path = fault === "expire-redeem" ? "/v1/join-redeem" : "/v1/join";
+if (isRenewal || isSignup) {
   const http: typeof import("node:http") = createRequire(import.meta.url)(
     "node:http",
   );
@@ -36,7 +42,9 @@ if ((fault === "stall" || fault === "reset") && pidFile) {
       const host = request.headers["x-jig-credential-id"];
       const first = renewal && !renewing.has(host);
       if (first) renewing.add(host);
-      const target = first && renewing.size === nthHost;
+      const target = isRenewal
+        ? first && renewing.size === nthHost
+        : !injected && request.url === path;
       return current.run(target ? request : undefined, () =>
         (handler as Listener)(request, response),
       );
@@ -46,15 +54,45 @@ if ((fault === "stall" || fault === "reset") && pidFile) {
       : create.call(http, options, wrapped);
   }) as typeof http.createServer;
 
+  let pending: [ReturnType<typeof setTimeout>, () => void] | undefined;
+  if (fault === "expire-join" || fault === "expire-redeem") {
+    const clear = globalThis.clearTimeout;
+    globalThis.clearTimeout = ((t: ReturnType<typeof setTimeout>) => {
+      if (pending && t === pending[0]) {
+        const [, fn] = pending;
+        pending = undefined;
+        fn();
+      }
+      return clear(t);
+    }) as typeof clearTimeout;
+  } else if (fault === "refuse-join") {
+    const parse = JSON.parse;
+    JSON.parse = ((...a: Parameters<typeof JSON.parse>) => {
+      const v = parse(...a);
+      if (!injected && current.getStore() && v?.payload?.hostMode) {
+        injected = true;
+        v.payload.hostMode = "integration";
+      }
+      return v;
+    }) as typeof JSON.parse;
+  }
   const originalSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = ((...args: Parameters<typeof originalSetTimeout>) => {
     const timer = originalSetTimeout(...args);
     const request = current.getStore();
-    if (!injected && request && args[1] === 2_000) {
+    if (injected || !request) return timer;
+    if (isRenewal && args[1] === 2_000 && pidFile) {
       injected = true;
-      writeFileSync(pidFile, String(process.pid));
+      writeFileSync(`${pidFile}.tmp`, String(process.pid));
+      renameSync(`${pidFile}.tmp`, pidFile);
       process.kill(process.pid, "SIGSTOP");
       if (fault === "reset") request.socket.destroy();
+    } else if (
+      (fault === "expire-join" && args[1] === 2_000) ||
+      (fault === "expire-redeem" && args[1] === 5_000)
+    ) {
+      injected = true;
+      pending = [timer, args[0] as () => void];
     }
     return timer;
   }) as typeof setTimeout;

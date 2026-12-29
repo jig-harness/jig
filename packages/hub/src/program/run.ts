@@ -10,7 +10,11 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { openAdministration } from "./administration-channel.ts";
+import {
+  ADMINISTRATION_LOG_EVENTS,
+  logAdministration,
+  openAdministration,
+} from "./administration-channel.ts";
 import {
   fenceChecks,
   proveStart,
@@ -80,7 +84,7 @@ import { connectSources } from "./sources.ts";
 import {
   familyOf,
   faultFields,
-  logStartSettings,
+  logDeliveryRepair,
   SOURCE_LOG_EVENTS,
   sourceCredential,
   sourceDefect,
@@ -625,12 +629,7 @@ async function serve(
           takeOver,
           priorities: priorities.command,
         },
-        () =>
-          logger.log({
-            level: "error",
-            event: "hub.defect",
-            fields: { phase: "administration" },
-          }),
+        ...logAdministration(logger),
       ),
     ),
   );
@@ -835,7 +834,7 @@ async function serve(
     "shutdown.stop-viewer-row-check",
     startViewerRowCheck(authority, logger),
   );
-  logStartSettings(logger, config, authority, clock.wallMs());
+  logDeliveryRepair(logger, config);
   console.log(
     JSON.stringify({
       listeners: hub.listeners,
@@ -940,6 +939,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.recovery-failure": FAILURE_EVENT,
         "hub.recovery-pause": PAUSE_EVENT,
+        ...ADMINISTRATION_LOG_EVENTS,
       },
     });
     const startup = createStartupLog({

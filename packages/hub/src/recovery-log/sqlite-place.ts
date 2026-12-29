@@ -46,8 +46,12 @@ export class RecoveryLogFault extends Error {
   }
 }
 
+/** A refusal that rests on a look at both the log and its copy. A read that
+ * failed during that look can have changed what it found. */
+export class PairFault extends RecoveryLogFault {}
+
 /** The synchronous copy is damaged or no log. No damage was found in the log itself. */
-export class UnusableCopy extends RecoveryLogFault {
+export class UnusableCopy extends PairFault {
   constructor(copyPath: string, cause: unknown) {
     super("log-invalid", copyPath, cause);
     this.name = "UnusableCopy";
@@ -56,7 +60,7 @@ export class UnusableCopy extends RecoveryLogFault {
 
 /** The synchronous copy looks whole by itself, but lost something or was put
  * back. The log beside it is whole and holds all that the copy tells of. */
-export class PoorerCopy extends RecoveryLogFault {
+export class PoorerCopy extends PairFault {
   constructor(copyPath: string, cause: unknown) {
     super("log-replaced", copyPath, cause);
     this.name = "PoorerCopy";
@@ -66,7 +70,7 @@ export class PoorerCopy extends RecoveryLogFault {
 /** One of the two files is whole, but the other one tells of something that it
  * lacks. Nothing in the files shows whether the Hub ever acknowledged that, so
  * only a person can decide to go on with the whole one. */
-export class LossyWay extends RecoveryLogFault {
+export class LossyWay extends PairFault {
   readonly source: "log" | "copy";
   constructor(fault: RecoveryLogFault, source: "log" | "copy") {
     super(fault.code, fault.path, fault);
@@ -77,11 +81,28 @@ export class LossyWay extends RecoveryLogFault {
 
 /** Neither the log nor its copy is a whole file that a command could make the
  * other one from. */
-export class NoWholeLog extends RecoveryLogFault {
-  constructor(fault: RecoveryLogFault) {
+export class NoWholeLog extends PairFault {
+  /** Only the copy was looked at, because there is no log. */
+  readonly isAlone: boolean;
+  constructor(fault: RecoveryLogFault, isAlone = false) {
     super(fault.code, fault.path, fault);
     this.name = "NoWholeLog";
+    this.isAlone = isAlone;
   }
+}
+
+/** Whether a refusal may come from a read that failed and not from what the file
+ * holds. SQLite reports a read that ends with EIO inside a statement as
+ * SQLITE_CORRUPT, exactly like a damaged page. */
+export function mayBeFailedRead(fault: RecoveryLogFault): boolean {
+  let at: unknown = fault;
+  while (at instanceof RecoveryLogFault) at = at.cause;
+  const primary = at instanceof SQLiteError ? at.errno & 0xff : undefined;
+  if (primary === 11) return true;
+  // Any other error of SQLite is certain about the one file that it was met in.
+  if (fault instanceof NoWholeLog && fault.isAlone)
+    return primary === undefined;
+  return fault instanceof PairFault;
 }
 
 /** The fault behind an error of SQLite or of the file system. */

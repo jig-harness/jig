@@ -109,16 +109,6 @@ function runnerToolHolds(sample: Sample | undefined) {
   });
 }
 
-/** The runners whose account the Hub refused. No time ends that. */
-const payerHolds = (
-  runners: ReadonlyMap<string, { readonly standIn: boolean }>,
-) =>
-  [...runners].map(([runner, { standIn }]) => ({
-    dependency: `${standIn ? "stand-in" : "payer"}:${runner}`,
-    state: "open" as const,
-    opensUntilAtMs: null,
-  }));
-
 /** How long a host's last day is kept. It moves slowly and takes a read of every
  * attempt in it, while a health summary is built for each page of a snapshot. */
 const METRICS_MS = 60_000;
@@ -222,7 +212,7 @@ export function createHostCapacity({
         ? () => true
         : readableWork(storage, repositories, access);
       const { hostId, hostKind, boot } = host;
-      const { label, sample, payerBarred, attempts, effects, ownerLeaseRepos } =
+      const { label, sample, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
       const lastSeenAtMs = sample?.seen ?? 0;
       const report = sample?.report;
@@ -255,14 +245,8 @@ export function createHostCapacity({
         packageSetStatus: "compatible" as const,
         ...capacityReason(boot, sample),
         ...(metrics24h ? { metrics24h } : {}),
-        // A runner whose account may not pay is held: it has no limit to reset.
-        accountWalls: (fleetSample?.report.accountWalls ?? []).filter(
-          ({ provider }) => !payerBarred.has(provider),
-        ),
-        circuitBreakerStates: [
-          ...(fleetSample ? payerHolds(payerBarred) : []),
-          ...runnerToolHolds(fleetSample),
-        ].slice(0, 32),
+        accountWalls: fleetSample?.report.accountWalls ?? [],
+        circuitBreakerStates: runnerToolHolds(fleetSample),
         activeAttemptCount,
         unresolvedEffectCount: Math.min(
           1000,

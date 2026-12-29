@@ -746,40 +746,6 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
   }
 });
 
-test("a runner whose account may not pay names who ends that, and no time", async () => {
-  const view = setup({
-    health: {
-      hosts: [
-        {
-          ...mine,
-          circuitBreakerStates: [
-            { dependency: "payer:beta", state: "open", opensUntilAtMs: null },
-            {
-              dependency: "stand-in:gamma",
-              state: "open",
-              opensUntilAtMs: null,
-            },
-          ],
-        },
-      ],
-    },
-  });
-  try {
-    await view.settled();
-    expect(view.text()).toContain(
-      "beta may not start work until the administrator allows its account in Jig's setting payer",
-    );
-    expect(view.text()).toContain(
-      "gamma only stands in: it starts work when none of the payer's own accounts can",
-    );
-    expect(view.text()).not.toMatch(
-      /payer:beta|stand-in:gamma|Next check|Limit reached/,
-    );
-  } finally {
-    view.fleet.dispose();
-  }
-});
-
 test("paging moves both ways and says when a lost cursor restarts it", async () => {
   let lost = false;
   const view = setup({

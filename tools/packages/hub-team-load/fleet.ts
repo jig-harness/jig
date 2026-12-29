@@ -1,9 +1,11 @@
 // Scope: the enrolled hosts of a Team load run. Each joins with the program's
 // own client and signs every request with its own key. They run in this
 // process, since the run measures the Hub and not fifty dispatchers.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { hostLifecycle } from "../../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import {
   joinHub,
@@ -26,28 +28,108 @@ import { frame } from "../hub-viewer-requests.ts";
 
 /** Longer than the Hub's own limit for a request that it holds. */
 export const ANSWER_WITHIN_MS = 60_000;
+export class WalkTimeout extends HubFixtureError {}
+type G = { s: AbortSignal; close(e?: unknown): void; q: Set<Promise<unknown>> };
+const gates = new AsyncLocalStorage<G>();
+const sig = (a?: AbortSignal, b?: AbortSignal) =>
+  a && b && a !== b ? AbortSignal.any([a, b]) : (a ?? b);
+function send<T>(
+  fn: (s: AbortSignal) => Promise<T>,
+  ms = ANSWER_WITHIN_MS,
+  extra?: AbortSignal,
+) {
+  const g = gates.getStore();
+  const a = sig(g?.s, extra);
+  if (a?.aborted) return Promise.reject(a.reason);
+  const p = fn(sig(AbortSignal.timeout(ms), a) as AbortSignal);
+  if (!g) return p;
+  const d: Promise<unknown> = p.finally(() => g.q.delete(d)).catch(() => 0);
+  g.q.add(d);
+  return p;
+}
+function nap(ms: number, extra?: AbortSignal) {
+  const a = sig(gates.getStore()?.s, extra);
+  if (a?.aborted) return Promise.reject(a.reason);
+  if (ms <= 0) return Promise.resolve();
+  const rej = () => Promise.reject(a?.reason);
+  return delay(ms, undefined, { signal: a }).catch(rej);
+}
+async function all<const T extends readonly Promise<unknown>[]>(
+  ps: T,
+  over?: AbortSignal,
+) {
+  let first: [unknown] | undefined;
+  const on = (e: unknown) => {
+    if (!over?.aborted && !first) {
+      first = [e];
+      gates.getStore()?.close(e);
+    }
+    throw e;
+  };
+  const r = await Promise.allSettled(ps.map((p) => p.catch(on)));
+  if (first) throw first[0];
+  const v = r.map((x) => (x as PromiseFulfilledResult<unknown>).value);
+  return (over ? [] : v) as { [K in keyof T]: Awaited<T[K]> };
+}
+async function run(
+  ext: AbortSignal | undefined,
+  ms: number,
+  fn: (s: AbortSignal) => Promise<void>,
+) {
+  if (ext?.aborted) throw ext.reason;
+  const [ac, q] = [new AbortController(), new Set<Promise<unknown>>()];
+  const s = ac.signal;
+  let first: [unknown] | undefined;
+  const close = (e?: unknown) => {
+    if (e !== undefined) first ??= [e];
+    if (!s.aborted) ac.abort(e ?? new HubFixtureError("closed"));
+  };
+  const onExt = { once: true, signal: s };
+  ext?.addEventListener("abort", () => close(ext.reason), onExt);
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const cap = new Promise<"cap">((r) => {
+    s.onabort = () => {
+      t = setTimeout(() => r("cap"), ms);
+    };
+  });
+  const drain = async () => {
+    close();
+    while (q.size) await Promise.allSettled([...q]);
+  };
+  const p = gates.run({ s, close, q }, () => fn(s));
+  const out = await Promise.race([p.catch(close).finally(drain), cap]);
+  clearTimeout(t);
+  const c = first ? first[0] : s.reason;
+  const m = c instanceof Error ? c.message : String(c);
+  if (out === "cap")
+    throw new WalkTimeout(`${m}; walk did not end within ${ms} ms; port kept`);
+  if (first) throw first[0];
+}
+export const gate = { all, nap, run, send };
 
 /** One administration command of the running Hub, over its own socket. */
-export async function administer<Value>(
+export function administer<Value>(
   { config }: Pick<Program, "config">,
   command: string,
   fields: object = {},
 ): Promise<Value> {
-  const answer = await fetch("http://administration/", {
-    unix: administrationSocket(config.databasePath),
-    method: "POST",
-    signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
-    body: JSON.stringify({
-      command,
-      instanceId: config.instanceId,
-      actor: "operator",
-      ...fields,
-    }),
+  return send(async (signal) => {
+    const answer = await fetch("http://administration/", {
+      unix: administrationSocket(config.databasePath),
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        command,
+        instanceId: config.instanceId,
+        actor: "operator",
+        ...fields,
+      }),
+    });
+    const reply = (await answer.json()) as { value?: Value };
+    if (!answer.ok || reply.value === undefined)
+      throw new HubFixtureError(`${command}: ${JSON.stringify(reply)}`);
+    return reply.value;
   });
-  const reply = (await answer.json()) as { value?: Value };
-  if (!answer.ok || reply.value === undefined)
-    throw new HubFixtureError(`${command}: ${JSON.stringify(reply)}`);
-  return reply.value;
 }
 
 const SLOTS = 4;
@@ -99,7 +181,7 @@ export async function joinHost(
         const shown = notice;
         notice = undefined;
         if (shown) await administer(program, "approve", shown);
-        else await Bun.sleep(20);
+        else await nap(20);
       },
     },
   );
@@ -122,25 +204,18 @@ function hostOn(
     const enrollment = state.current();
     const pin = { ...enrollment, hubUrl: new URL(hubUrl).origin };
     const message = { ...frame(kind, payload), id: crypto.randomUUID() };
-    const send = (newConnection: boolean) => {
-      const sign = signedBy(
-        enrollment,
-        pin,
-        clock,
-        path,
-        message,
-        {
-          "x-jig-recovery-epoch": String(enrollment.recoveryEpoch),
-          "x-jig-authority-generation": String(enrollment.authorityGeneration),
-        },
-        {
-          keepalive: !reconnects && !newConnection,
-          signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
-        },
-      );
-      return sign();
+    const hdr = {
+      "x-jig-recovery-epoch": String(enrollment.recoveryEpoch),
+      "x-jig-authority-generation": String(enrollment.authorityGeneration),
     };
-    return (await retryReset(send)) as {
+    const askOnce = (fresh: boolean) =>
+      send((signal) =>
+        signedBy(enrollment, pin, clock, path, message, hdr, {
+          keepalive: !reconnects && !fresh,
+          signal,
+        })(),
+      );
+    return (await retryReset(askOnce)) as {
       status: number;
       kind: string;
       payload: Record<string, unknown>;
@@ -150,7 +225,7 @@ function hostOn(
   const [packageDigest = ""] = config.compatiblePackageDigests;
   const { status: greet } = hostLifecycle(state, packageDigest, {
     now: clock.now,
-    sleep: (ms) => Bun.sleep(ms),
+    sleep: (ms) => nap(ms),
   });
 
   let samples = 0;
@@ -234,7 +309,7 @@ export async function retryReset<Value>(
   try {
     return await send(false);
   } catch (error) {
-    if (!isConnectionReset(error)) throw error;
+    if (gates.getStore()?.s.aborted || !isConnectionReset(error)) throw error;
     return await send(true);
   }
 }
@@ -251,7 +326,7 @@ export async function claimEach(
 ) {
   const read = async () =>
     (
-      await Promise.all(
+      await all(
         hosts.map(async (host) => {
           const { events } = await host.feed(hubUrl, null, 0);
           return events.flatMap((event) =>
@@ -265,13 +340,14 @@ export async function claimEach(
   const end = performance.now() + OFFERED_WITHIN_MS;
   let offers = await read();
   while (
+    !gates.getStore()?.s.aborted &&
     performance.now() < end &&
     workIds.some((id) => !offers.some(({ workId }) => workId === id))
   ) {
-    await Bun.sleep(500);
+    await nap(500);
     offers = await read();
   }
-  return await Promise.all(
+  return await all(
     workIds.map(async (workId) => {
       const offer = offers.find((each) => each.workId === workId);
       if (!offer) return { workId, granted: 0, holder: undefined };
@@ -283,7 +359,7 @@ export async function claimEach(
         grantRevision: offer.grantRevision,
       };
       const rival = hosts[(hosts.indexOf(offer.host) + 1) % hosts.length];
-      const replies = await Promise.all(
+      const replies = await all(
         [rival, offer.host].map(async (host) => {
           const reply = await host?.ask(
             hubUrl,

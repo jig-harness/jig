@@ -116,60 +116,6 @@ test("the ledger's signed write rechecks the owner lease between reservation and
   });
 });
 
-const BARRED =
-  "Account Cedar may not pay for work here until the administrator allows it in Jig's setting payer";
-
-test("a launch whose payer is taken out after its reservation is told so and starts nothing", async () => {
-  using scratch = enrollmentScratch();
-  const paying = new Set(["Cedar"]);
-  await using hub = await openHub(scratch, "hub", {
-    payingAccounts: { own: paying, standIns: new Set() },
-  });
-  const host = openHost(scratch, hub);
-  const enrollment = await host.join();
-  const lease = await claimed(hub, enrollment, scratch.clock.now());
-  let refused: HubRefusal | undefined;
-  let sent = false;
-  using ledger = openLedger(
-    join(scratch.directory, "host"),
-    "hub",
-    scratch.clock.now,
-    {
-      wrap: (client) => ({
-        ...client,
-        async consume(request) {
-          paying.delete("Cedar");
-          try {
-            return await client.consume(request);
-          } catch (error) {
-            if (error instanceof HubRefusal) refused = error;
-            throw error;
-          }
-        },
-      }),
-    },
-  );
-  const route = { runner: "sample", account: "Cedar" };
-  const outcome = await ledger.perform(
-    lease,
-    { ...launch, target: { ...launch.target, route } },
-    async () => {
-      sent = true;
-      return { applied: launched };
-    },
-  );
-  // The code is the one with which every host passes an account over.
-  expect(outcome).toMatchObject({
-    state: "not-started",
-    code: "budget-exhausted",
-    reason: BARRED,
-    retryMs: 3_600_000,
-    reported: true,
-  });
-  expect(refused?.message).toBe(BARRED);
-  expect(sent).toBe(false);
-});
-
 test("one attempt launches, pushes and opens its pull request, each once", async () => {
   await using on = await attemptOnHub();
   const { lease, destination } = on;

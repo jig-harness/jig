@@ -212,7 +212,6 @@ test("Health counts every host of a large fleet, and builds a row only for those
       const report = { totalSlots: 1, availableSlots: 1, activeAttempts: 0 };
       return {
         sample: { report, seen: reportedAt(hostId), boot: "boot" },
-        payerBarred: new Map(),
         attempts: [],
         effects: [],
         ownerLeaseRepos: [],

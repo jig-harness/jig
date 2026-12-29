@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { anchorFor, entriesFor, parseGlossary } from "./glossary.ts";
 import { REPO_URL, resolveHref, siteRoute } from "./routes.ts";
-import { headingId } from "./view.ts";
+import { headingId } from "./source.ts";
 
 const repoRoot = join(import.meta.dir, "../../..");
 

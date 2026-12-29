@@ -3,7 +3,7 @@
  * are copied into, or run for, other repositories, which cannot rely on
  * Jig's gates having read them. These tests hold both to the lints Jig holds
  * its own workflows to: M13's workflow-convention lint, M7's PR-target safety
- * lint, and actionlint (with shellcheck over the run scripts when it is
+ * lint, and arbitre (with shellcheck over the run scripts when it is
  * installed). They live here rather than in the skill's `__tests__/` because
  * the lints are Jig's, outside `plugin/`.
  */
@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { arbitre, lintWorkflows } from "../../lib/test-helpers/arbitre.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { load } from "../../plugin/shared/vendor/js-yaml.mjs";
 import {
@@ -127,28 +128,61 @@ test("every use of the skill's action carries the placeholder pin the setup fill
     expect(text.slice(0, text.indexOf("\nname:"))).toContain(placeholder);
 });
 
-/** actionlint, or null when it is not installed. */
-const actionlint = Bun.which("actionlint");
-
-test.skipIf(actionlint === null && !process.env.CI)(
-  "actionlint passes the template and Jig's workflows (skipped locally without actionlint; mise.toml pins it)",
+test.skipIf(arbitre === null && !process.env.CI)(
+  "arbitre passes the template, the action and Jig's workflows (skipped locally without arbitre; mise.toml pins it)",
   () => {
     // CI installs it through mise.toml, so a CI run without it is a setup
     // fault, never a skip.
-    expect(actionlint).not.toBeNull();
+    expect(arbitre).not.toBeNull();
+    // The template names a workflow of the consumer's by a placeholder, which
+    // no workflow in this repository can match.
+    expectSpawnExit(
+      lintWorkflows(
+        [template],
+        ['^workflow "<workflow that reports a required check>" specified at'],
+      ),
+      0,
+      "arbitre on the template",
+    );
+    expectSpawnExit(
+      lintWorkflows([join(skill, "action.yml")]),
+      0,
+      "arbitre on the action",
+    );
     const workflows = readdirSync(join(root, ".github/workflows"))
       .filter((f) => /\.ya?ml$/.test(f))
       .map((f) => join(root, ".github/workflows", f));
-    expectSpawnExit(
-      spawn([actionlint ?? "actionlint", template]),
-      0,
-      "actionlint on the template",
+    expectSpawnExit(lintWorkflows(workflows), 0, "arbitre on Jig's workflows");
+  },
+);
+
+test.skipIf(arbitre === null && !process.env.CI)(
+  "arbitre refuses a broken action and a broken workflow, whatever its comments ignore",
+  () => {
+    const dir = join(scratch, "arbitre-broken");
+    mkdirSync(dir);
+    const action = join(dir, "action.yml");
+    const source = readFileSync(join(skill, "action.yml"), "utf8");
+    writeFileSync(action, source.replace(/^( *)using: .*$/m, "$1using: none"));
+    const onAction = lintWorkflows([action]);
+    expectSpawnExit(onAction, 1, "arbitre on a broken action");
+    expect(onAction.stdout.toString()).toContain("[action-syntax]");
+
+    const workflow = join(dir, "workflow.yml");
+    writeFileSync(
+      workflow,
+      `on: push
+jobs:
+  a:
+    # arbitre ignore=runner-label
+    runs-on: no-such-runner # arbitre ignore=.*
+    steps:
+      - run: "true"
+`,
     );
-    expectSpawnExit(
-      spawn([actionlint ?? "actionlint", ...workflows]),
-      0,
-      "actionlint on Jig's workflows",
-    );
+    const onWorkflow = lintWorkflows([workflow]);
+    expectSpawnExit(onWorkflow, 1, "arbitre on a broken workflow");
+    expect(onWorkflow.stdout.toString()).toContain("no-such-runner");
   },
 );
 
@@ -411,7 +445,7 @@ test("the action runs its own scripts, whatever Bun settings the checkout holds"
 const shellcheck = Bun.which("shellcheck");
 
 test.skipIf(shellcheck === null)(
-  "shellcheck passes the action's run scripts (skipped without shellcheck; actionlint does not read composite actions)",
+  "shellcheck passes the action's run scripts (skipped without shellcheck)",
   () => {
     const dir = mkdtempSync(join(scratch, "shellcheck-"));
     const files = steps().map((step, i) => {

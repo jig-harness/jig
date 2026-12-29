@@ -23,8 +23,6 @@ export type Decline = {
   readonly legacy: "refused" | "no-runner" | "interrupted";
 };
 
-const UNAVAILABLE = "An eligible account is unavailable.";
-
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
@@ -139,15 +137,6 @@ export function offerRefusals(
     );
   }
 
-  /** Why every account that fits must wait. What the Hub keeps back is named
-   * first: only the administrator's settings or a new day end that. */
-  function accountWait(candidates: readonly Runner[], detail = UNAVAILABLE) {
-    const capped = runners.spendCapOn(candidates);
-    if (capped) return capped;
-    const kept = runners.keptBackOf(candidates);
-    return kept ? clip(`${kept}. ${detail}`, REASON_LIMIT) : detail;
-  }
-
   function unavailableRunner(
     offer: Offer,
     wish: string | undefined,
@@ -183,10 +172,13 @@ export function offerRefusals(
       reason === "account-wall"
         ? candidates.map(({ name }) => name)
         : undefined;
+    const capped = accounts && runners.spendCapOn(candidates);
     if (
       place(
         workId,
-        accounts ? accountWait(candidates, detail) : detail,
+        capped ??
+          detail ??
+          (accounts ? "An eligible account is unavailable." : undefined),
         untilMs,
         accounts,
       ) &&

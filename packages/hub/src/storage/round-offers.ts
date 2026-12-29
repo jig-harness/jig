@@ -87,6 +87,15 @@ export function roundOfferOperations(
   now: () => number,
   held: HeldSources,
 ) {
+  const nextRoundOf = (workId: string) =>
+    readQuery(() => {
+      const d = roundState(
+        read,
+        workId,
+        safeInteger(now(), "Hub clock"),
+      )?.decision;
+      return d?.kind === "round" ? d.round : undefined;
+    });
   return {
     /** The pull requests of a repository whose next round can be offered. */
     roundsToOffer(forgeId: string, repositoryId: string): readonly string[] {
@@ -105,16 +114,13 @@ export function roundOfferOperations(
 
     /** The stage of the next round of a pull request, when one is due. */
     roundStage(workId: string): "review" | "repair" | undefined {
-      return readQuery(() => {
-        const decision = roundState(
-          read,
-          workId,
-          safeInteger(now(), "Hub clock"),
-        )?.decision;
-        if (decision?.kind !== "round") return undefined;
-        return stageOfRound(decision.round.task);
-      });
+      const next = nextRoundOf(workId);
+      return next && stageOfRound(next.task);
     },
+
+    /** Whether the next round requires pre-launch conflict checking on the host. */
+    roundNeedsPrecheck: (workId: string): boolean =>
+      nextRoundOf(workId)?.comparedBaseSha !== undefined,
 
     /** Offer the next round of a pull request, if there is one now. */
     offerRound(terms: PullOfferTerms) {

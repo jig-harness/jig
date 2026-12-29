@@ -5,15 +5,11 @@ import { sql } from "drizzle-orm/sql";
 const RELEASED =
   "a.terminal LIKE 'released:%' AND a.terminal<>'released:completed'";
 
-/** The end of an attempt whose account the Hub or its provider refused before
- * the launch. */
-export const UNFUNDED = "released:runner-budget-exhausted";
-
 /** A repair round that its host refused because its comparison moved. When no
  * launch or publication effect of the attempt may have started, it did no work
  * either. */
 const REFUSED_MOVED =
-  "a.terminal='failed' AND json_extract(a.proposal,'$.roundComparisonMoved') IS 1";
+  "a.terminal='failed' AND (json_extract(a.proposal,'$.roundComparisonMoved') IS 1 OR json_extract(a.proposal,'$.roundConflictGone') IS 1)";
 
 const UNSTARTED_END = `(${RELEASED}) OR (${REFUSED_MOVED})`;
 

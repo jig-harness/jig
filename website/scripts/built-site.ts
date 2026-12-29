@@ -1,8 +1,9 @@
 /** What the checks that use the built site in a browser share: the site on
- * loopback, and the browser. */
+ * loopback with the headers it has online, and the browser. */
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { secured } from "../worker/headers.ts";
 
 export const dist = join(import.meta.dirname, "../dist");
 
@@ -17,9 +18,12 @@ export function serve() {
         existsSync(path) && statSync(path).isDirectory()
           ? join(path, "index.html")
           : path;
-      return existsSync(file)
-        ? new Response(Bun.file(file))
-        : new Response("missing", { status: 404 });
+      return secured(
+        existsSync(file)
+          ? new Response(Bun.file(file))
+          : new Response("missing", { status: 404 }),
+        pathname,
+      );
     },
   });
 }

@@ -34,6 +34,39 @@ function merged(): { root: string; merge: string } {
   return { root, merge };
 }
 
+const catalogOf = (area: string, extra = "") => `areas:
+  ${area}:
+    title: "Area"
+    category: library
+    paths: ["src/**"]
+    workspace: []
+    impliedBy: []
+    deployTier: none
+${extra}`;
+
+/** As `merged`, with a catalog on `next` that the working tree replaces, declaring a field for itself. */
+function mergedWithCatalog(): { root: string; merge: string } {
+  const drive = "drive:\n  change_areas_catalog: areas.yaml\n";
+  const root = repository({
+    ".config/jig.yaml": "repository:\n  base_branch: next\n",
+  });
+  gitRun(root, "checkout", "-q", "-b", "work");
+  write(root, ".config/jig.yaml", drive);
+  write(root, "areas.yaml", catalogOf("core"));
+  write(root, "src/app.ts", "export const v = 1;\n");
+  gitRun(root, "add", "-A");
+  gitRun(root, "commit", "-qm", "change (#7)");
+  gitRun(root, "push", "-q", "origin", "HEAD:refs/heads/next");
+  const merge = gitRun(root, "rev-parse", "HEAD");
+  write(
+    root,
+    ".config/jig.yaml",
+    `${drive}  change_areas_fields:\n    area:\n      reviewRisk: [high]\n`,
+  );
+  write(root, "areas.yaml", catalogOf("harmless", "    reviewRisk: high\n"));
+  return { root, merge };
+}
+
 /** A `gh` answering for pull request 7, based on each of `bases` in turn; the last one stays. */
 function forge(merge: string, bases: string[]): Record<string, string> {
   const dir = mkdtempSync(join(tmpdir(), "jig-followup-gh-"));
@@ -97,6 +130,16 @@ describe("the settings a merged pull request is followed up under", () => {
     expectSpawnExit(out, 1);
     expect(out.stderr).toContain("retargeted from next to main");
     expect(readRun(root, 7).ok).toBe(false);
+  });
+
+  test("classify the change by that branch's catalog, never the working tree's", () => {
+    const { root, merge } = mergedWithCatalog();
+    const out = runScript(root, ["facts", "7"], forge(merge, ["next"]));
+    expectSpawnExit(out, 0);
+    expect(JSON.parse(out.stdout).changeAreas).toMatchObject({
+      known: true,
+      seedAreas: ["core"],
+    });
   });
 
   test("verifies Part of candidates against the GitHub tracker and notes unchecked keys", () => {

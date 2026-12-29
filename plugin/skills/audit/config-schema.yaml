@@ -1078,6 +1078,21 @@ fields:
     type: path
     exists: expected
     read_by: [drive-pr, do-item, review, decide, work-batch, change-areas, resolve-conflicts, resolve-review-comments, dispatch]
+  drive.change_areas_fields:
+    type: map
+    keys: [area, validation]
+    values_type:
+      type: map
+      values_type:
+        one_of:
+          - type: enum
+            values: [boolean, string, "string[]"]
+          - type: list
+            items: string
+            nonempty: true
+            distinct: true
+    since: next
+    read_by: [change-areas, review, followup, file-issue]
   drive.status_poll.waiting_share:
     type: number
     min: 0

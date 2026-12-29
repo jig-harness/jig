@@ -35,10 +35,8 @@ import { openPullWorld, ROUND } from "./hub-hold-rounds-fixture.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import { merged, openTakeover, PULL_WORK } from "./hub-takeover-fixture.ts";
-import { storeWork } from "./hub-work-fixture.ts";
 
 const MINUTE = 60_000;
-const UNFUNDED = "runner-budget-exhausted";
 
 async function mergedPull(behind: { issue?: string } = {}) {
   const on = await openTakeover();
@@ -116,26 +114,6 @@ test("a follow-up that its agent's account had no budget for costs no try", asyn
   }
 }, 60_000);
 
-test("a follow-up whose launch was reserved and then refused costs no try, and twelve in a row reach a person", async () => {
-  await using on = await mergedPull();
-  for (let ends = 0; ends < 12; ends += 1) {
-    expect(on.followups()).toEqual([PULL_WORK]);
-    const lease = await on.claimed();
-    // The host gives up the reservation that the Hub refused to hand over.
-    storeWork(on.hub, (db) =>
-      db.run(
-        `INSERT INTO effect(p,reservation,work_id,attempt_no,effect_kind,target_body,digest,expires_ms,status,evidence)
-          VALUES ('work',?,?,?,'launch','{"workflow":"followup.execute"}','digest',1,'abandoned','{}')`,
-        [lease.leaseId, lease.workId, lease.attempt],
-      ),
-    );
-    expect(
-      await on.release(lease, undefined, lease.leaseId, UNFUNDED),
-    ).toMatchObject({ ok: true });
-  }
-  expect(on.state()).toEqual({ kind: "person" });
-}, 60_000);
-
 test("a wait that reaches the Hub after the lease lapsed still holds every host back", async () => {
   await using on = await mergedPull();
   for (let ends = 0; ends < 4; ends += 1) {
@@ -192,6 +170,7 @@ test("a wait that is named for an attempt that ended otherwise gives back no try
 
 const CUT = "host-shutdown";
 const REFUSED = "refused-before-launch";
+const UNFUNDED = "runner-budget-exhausted";
 
 test.each([
   ["is cut off on its last try", [REFUSED, REFUSED, CUT, CUT]],

@@ -16,10 +16,13 @@ import {
   canonicalText,
   effectDigest,
 } from "@jig/protocol/effect-journal";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
 import { RateLimited } from "../publisher/problem.ts";
-import { type EffectHub, hubCode } from "./hub.ts";
+import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
   DECIDED,
@@ -99,7 +102,7 @@ type EffectOutcome =
       readonly state: "not-started" | "uncertain";
       readonly code: string;
       readonly reported: boolean;
-      /** Why the hub refused the effect, in its own words. */
+      /** Why the hub refused the reservation, in its own words. */
       readonly reason?: string;
       /** When the hub says that asking again can help. */
       readonly retryMs?: number;
@@ -132,6 +135,13 @@ export interface LedgerOptions {
 }
 
 const hex = () => randomBytes(16).toString("hex");
+
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
 
 const refusedWith = (error: unknown, code: string) =>
   error instanceof HubRefusal && error.code === code;
@@ -773,10 +783,7 @@ export function effectLedger(options: LedgerOptions) {
         ...(admitted ? { expiresAtMs: receipt.receiptExpiresAtMs } : {}),
       };
     } catch (error) {
-      return {
-        effect: journal.burn(effect, now(), hubCode(error)),
-        ...(error instanceof HubRefusal ? { refusal: error } : {}),
-      };
+      return { effect: journal.burn(effect, now(), hubCode(error)) };
     }
   }
 

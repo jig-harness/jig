@@ -161,35 +161,22 @@ function holdDependency(dependency: string): string {
     : dependency;
 }
 
-type Hold = HostCapacityEntry["circuitBreakerStates"][number];
-
-function holdTiming(
-  { state, opensUntilAtMs: opens }: Hold,
-  now: number,
-): string {
-  if (state === "half-open") return "Checking recovery";
-  if (opens == null) return "Held. Next check unknown";
-  return opens > now
-    ? `Held. Next check in ${wait(opens, now)}`
-    : "Held. Check was due";
-}
-
-function holdText(hold: Hold, now: number): string {
-  // A runner whose account the Hub refused: no check and no time ends that.
-  const [, kind, runner] =
-    /^(payer|stand-in):(.+)$/.exec(hold.dependency) ?? [];
-  if (kind === "payer")
-    return `${runner} may not start work until the administrator allows its account in Jig's setting payer`;
-  if (kind)
-    return `${runner} only stands in: it starts work when none of the payer's own accounts can`;
-  return `${holdDependency(hold.dependency)}: ${holdTiming(hold, now)}`;
-}
-
 function hostHolds(host: HostCapacityEntry, now: number): HTMLElement {
   const list = h("ul", "health-list");
-  for (const hold of host.circuitBreakerStates)
-    if (hold.state !== "closed")
-      list.append(h("li", "checking-text", holdText(hold, now)));
+  for (const breaker of host.circuitBreakerStates) {
+    if (breaker.state === "closed") continue;
+    const opens = breaker.opensUntilAtMs;
+    const timing =
+      breaker.state === "half-open"
+        ? "Checking recovery"
+        : opens == null
+          ? "Held. Next check unknown"
+          : opens > now
+            ? `Held. Next check in ${wait(opens, now)}`
+            : "Held. Check was due";
+    const dependency = holdDependency(breaker.dependency);
+    list.append(h("li", "checking-text", `${dependency}: ${timing}`));
+  }
   if (list.childElementCount) return list;
   return h(
     "p",

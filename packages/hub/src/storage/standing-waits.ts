@@ -43,9 +43,12 @@ const REASONS: Readonly<Record<StandingWait, true>> = {
   "base-red": true,
   "unrelated-check": true,
   "comparison-refused": true,
+  "conflict-gone": true,
 };
 const isStanding = (reason: string): reason is StandingWait =>
   Object.hasOwn(REASONS, reason);
+const isWholeComparison = (reason: StandingWait) =>
+  reason === "comparison-refused" || reason === "conflict-gone";
 
 function standingOf(db: Queries, ref: SourceItemRef) {
   const event = latestEvent(db, ref.partition, STANDING_WAIT, ref.item);
@@ -97,7 +100,7 @@ function stillWaiting(
   facts: RoundFacts,
   prior: Standing | undefined,
 ): Standing | undefined {
-  if (!prior || prior.reason === "comparison-refused") return prior;
+  if (!prior || isWholeComparison(prior.reason)) return prior;
   const checks = standingChecks(facts, prior.reason);
   if (!checks) return prior;
   const waits = prior.waits.filter(({ check }) =>
@@ -136,10 +139,9 @@ function waitingNow(
   if (decision.kind !== "wait" || !isStanding(decision.reason))
     return stillWaiting(facts, prior);
   const { reason } = decision;
-  const checks =
-    reason === "comparison-refused"
-      ? [null]
-      : (standingChecks(facts, reason) ?? []);
+  const checks = isWholeComparison(reason)
+    ? [null]
+    : (standingChecks(facts, reason) ?? []);
   const before = prior?.reason === reason ? prior.waits : [];
   return {
     reason,
