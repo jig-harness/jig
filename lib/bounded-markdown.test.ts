@@ -210,6 +210,16 @@ async function gone(
   expect(await waitUntil(() => isGone(pid), 5_000), `${label} gone`).toBe(true);
   await noKids(pid, cap, label);
 }
+// Keep calibration, single run (<= limitMs), many run (<= limitMs + 5 s slack),
+// and setup/spawns (4 s) inside the 30 s test timeout: calMs + 2*limitMs + 9 s <= 30 s.
+const MANY_TEST_TIMEOUT_MS = 30_000;
+const MANY_MIN_LIMIT_MS = 1_000;
+const MANY_MAX_LIMIT_MS = 8_000;
+const MANY_OVERHEAD_MS = 9_000;
+const MANY_MIN_MARGIN = 6;
+const MANY_MAX_BYTES = 40_000_000;
+const MANY_MAX_FILES = 1_200;
+
 // Calibrate in a plain `bun` subprocess (not `bun test`, which runs ~2x slower
 // than the spawned script) with wide margins on both sides so a >5x speed swing
 // between calibration and run still passes one file and times out across many.
@@ -227,7 +237,7 @@ const tail = ${JSON.stringify(tail)};
 fn("- ".repeat(256) + tail);
 let n = 256;
 let ms = 0;
-for (let step = 256; step <= 16_384; step = Math.round(step * Math.SQRT2)) {
+for (let step = 256; step <= 131_072; step = Math.round(step * Math.SQRT2)) {
   n = step;
   const content = "- ".repeat(n) + tail;
   const t = [0, 1, 2].map(() => {
@@ -239,25 +249,46 @@ for (let step = 256; step <= 16_384; step = Math.round(step * Math.SQRT2)) {
   if (ms >= 60) break;
 }
 console.log(JSON.stringify({ n, ms }));`;
+  const calStart = performance.now();
   const proc = Bun.spawnSync([process.execPath, "-e", script], {
     stdout: "pipe",
     stderr: "pipe",
   });
+  const calMs = performance.now() - calStart;
   if (proc.exitCode !== 0)
     throw new Error(`calibrateSmall failed: ${proc.stderr.toString()}`);
   const { n, ms } = JSON.parse(proc.stdout.toString()) as {
     n: number;
     ms: number;
   };
-  const limitMs = Math.max(1_000, Math.round(ms * 12));
-  return {
-    content: `${"- ".repeat(n)}${tail}`,
-    limitMs,
-    count: Math.min(
-      500,
-      Math.max(40, Math.ceil((limitMs * 30) / Math.max(ms, 1))),
-    ),
-  };
+  const maxLimitMs = Math.min(
+    MANY_MAX_LIMIT_MS,
+    Math.floor((MANY_TEST_TIMEOUT_MS - calMs - MANY_OVERHEAD_MS) / 2),
+  );
+  if (maxLimitMs < MANY_MIN_LIMIT_MS || ms * MANY_MIN_MARGIN > maxLimitMs) {
+    throw new Error(
+      `this machine is too slow to judge: one file measured ${ms.toFixed(1)} ms (calibration ${Math.round(calMs)} ms), leaving at most ${Math.max(0, maxLimitMs)} ms for the shared limit inside the ${MANY_TEST_TIMEOUT_MS / 1_000} s test`,
+    );
+  }
+  const limitMs = Math.min(
+    maxLimitMs,
+    Math.max(MANY_MIN_LIMIT_MS, Math.round(ms * 12)),
+  );
+  const content = `${"- ".repeat(n)}${tail}`;
+  const maxCount = Math.min(
+    MANY_MAX_FILES,
+    Math.floor(MANY_MAX_BYTES / content.length),
+  );
+  const wanted =
+    ms > 0 ? Math.max(40, Math.ceil((limitMs * 30) / ms)) : maxCount;
+  const count = Math.min(maxCount, wanted);
+  const measuredWorkMs = count * ms;
+  if (!(measuredWorkMs >= limitMs * MANY_MIN_MARGIN)) {
+    throw new Error(
+      `cannot reach ${MANY_MIN_MARGIN}x the ${limitMs} ms limit within ${MANY_MAX_FILES} files / ${MANY_MAX_BYTES / 1_000_000} MB: ${count} files at ${ms.toFixed(2)} ms per file measure only ${measuredWorkMs.toFixed(1)} ms`,
+    );
+  }
+  return { content, limitMs, count };
 }
 
 test("default reading limit is 60 seconds", () => {
