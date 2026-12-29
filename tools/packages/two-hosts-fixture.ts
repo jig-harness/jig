@@ -5,6 +5,7 @@ import { cpSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { openFirstRun, REPO, type FirstRun } from "./first-run-fixture.ts";
+import { PRELOAD } from "./hub-sources-fixture.ts";
 import { openHostUnit, type Item, workIdOf } from "./first-run-host.ts";
 import { homeEnv, installInto, type Suite } from "./harness/suite.ts";
 import {
@@ -119,6 +120,8 @@ export const withTwoHosts = (
     const { config, clock } = program;
     clock.movesTimers();
     await using world = await openFirstRun(suite, program);
+    // Outage walkthroughs keep the ordinary source-read collapse pause, as on main.
+    world.apis.start.preload = PRELOAD;
     using second = await openSecondHost(suite, program);
     await using link = await openHostForwarder();
     const { sources } = world;

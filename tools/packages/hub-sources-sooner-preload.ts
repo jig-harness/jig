@@ -9,12 +9,16 @@ import "./hub-sources-preload.ts";
 const COLLAPSE_MS = 10_000;
 const SOONER_MS = 1_000;
 
-/** The loop that waits so. No other timer that short is set in it, and under
- * another name the walkthroughs would only be slower. */
+/** Only `refreshLoop`'s own `clock.sleep(early, signal)` collapse wait: timers
+ * set deeper under `refreshOnce` (such as PostgreSQL recovery-log deadlines)
+ * must keep their real delay. Under another name the walkthroughs would only
+ * be slower. */
 const isCollapse = (ms = 0) =>
   ms > 0 &&
   ms <= COLLAPSE_MS &&
-  new Error("who waits").stack?.includes("refreshLoop");
+  /\bat sleep\d* \([^\n]*\n\s*at (?:async )?refreshLoop\d* \(/.test(
+    new Error("who waits").stack ?? "",
+  );
 
 const wait = globalThis.setTimeout;
 globalThis.setTimeout = Object.assign(

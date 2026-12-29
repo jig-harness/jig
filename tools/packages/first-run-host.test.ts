@@ -47,3 +47,59 @@ process.exit();
     rmSync(cwd, { recursive: true, force: true });
   }
 }, 30_000);
+
+const SOONER = join(import.meta.dir, "hub-sources-sooner-preload.ts");
+const CLOCK = join(
+  import.meta.dir,
+  "../../packages/hub/src/adapters/system-clock.ts",
+);
+
+test("the sooner-intake preload shortens only refreshLoop's collapse sleep", async () => {
+  const cwd = mkdtempSync(join(tmpdir(), "jig-sooner-preload-"));
+  try {
+    writeFileSync(
+      join(cwd, "waits.ts"),
+      `import { createSystemClock } from ${JSON.stringify(CLOCK)};
+const clock = createSystemClock();
+function bounded() {
+  return new Promise<string>((resolve) => {
+    setTimeout(() => resolve("recovery-deadline"), 5_000);
+  });
+}
+async function refreshOnce() {
+  await Promise.resolve();
+  return bounded();
+}
+async function step(run: () => Promise<string>) {
+  return await run();
+}
+async function refreshLoop() {
+  const deadline = step(refreshOnce);
+  const collapse = clock.sleep(10_000).then(() => "collapse");
+  return await Promise.race([deadline, collapse]);
+}
+const began = performance.now();
+const first = await refreshLoop();
+console.log(first, performance.now() - began < 4_000 ? "sooner" : "late");
+process.exit();
+`,
+    );
+    const child = Bun.spawn(
+      [process.execPath, "--preload", SOONER, "waits.ts"],
+      {
+        cwd,
+        env: { ...process.env, JIG_TEST_SOURCES_URL: "http://127.0.0.1:1" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const [stdout, stderr] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]);
+    expectSpawnExit({ exitCode: await child.exited, stdout, stderr }, 0);
+    expect(stdout.trim()).toBe("collapse sooner");
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+}, 30_000);
