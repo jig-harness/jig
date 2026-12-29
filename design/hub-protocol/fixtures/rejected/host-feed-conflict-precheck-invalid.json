@@ -1,0 +1,10 @@
+{
+  "kind": "host.feed",
+  "v": 1,
+  "id": "hf-conflict-precheck-02",
+  "payload": {
+    "cursor": null,
+    "conflictPrecheck": false,
+    "waitMs": 30000
+  }
+}

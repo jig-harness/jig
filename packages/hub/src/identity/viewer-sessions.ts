@@ -95,7 +95,8 @@ export interface SignedInPerson {
 export async function viewerSessions(context: IdentityContext) {
   const { hub, instance, now, random, frontSecret, oidc } = context;
   const { instanceId } = instance;
-  const groups = oidc && groupAccess(oidc.groupGrants, oidc.served);
+  const groups =
+    oidc && groupAccess(oidc.groupGrants, oidc.served, () => hub.teams());
   const directory = createRecoveredViewerDirectory(hub, { groups, now });
   const authority = createViewerAuthority(instanceId, directory, now);
   const csrfKey = derivedKey(context, "viewer-csrf");
@@ -145,7 +146,7 @@ export async function viewerSessions(context: IdentityContext) {
         session?.expiresAtMs ?? Number.POSITIVE_INFINITY,
       ),
       ...(session ? { sessionHash: session.sessionHash } : {}),
-      ...(await effectiveScope(grant, grant, { teamIds: [], visibleHostIds })),
+      ...(await effectiveScope(grant, grant, { visibleHostIds })),
     };
     // A session's token lasts as long as the session, so the page can always
     // sign out. Every request still gets only what the current grant allows.

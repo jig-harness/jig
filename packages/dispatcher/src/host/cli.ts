@@ -35,7 +35,7 @@ import { accountWaitKey, quotaWindows, reportLimit } from "./quotas.ts";
 import { SIGN_IN_VARS, signInFile } from "./runners.ts";
 import { accountUses, followSignIns } from "./sign-in-moves.ts";
 import { openSlots } from "./slot.ts";
-import { hostUnit, REPLACED } from "./unit.ts";
+import { checkUnit, hostUnit, REPLACED } from "./unit.ts";
 
 const COMMANDS = [
   "run",
@@ -103,6 +103,7 @@ export async function follow(
   effects: Effects,
   file?: string,
 ): Promise<void> {
+  checkUnit(log);
   const signIn = takeSignIn();
   const state = openEnrollmentState(config.state, config.instance);
   const digest = measureProgram(import.meta.dir);
@@ -263,7 +264,8 @@ function perform(
       const program = realpathSync(process.argv[1] ?? "");
       const runtime = [process.execPath, "--no-install", "--no-env-file"];
       const command = [...runtime, program, "run", "--config", resolve(file)];
-      process.stdout.write(hostUnit(command, join(config.state, "agent.env")));
+      const signInFile = join(config.state, "agent.env");
+      process.stdout.write(hostUnit({ command, program, signInFile }));
     }
   }
 }

@@ -22,6 +22,7 @@ interface StoredProposal {
   readonly publicationPreview?: PublicationPreview;
   readonly decision?: PublicationDecision;
   readonly roundComparisonMoved?: true;
+  readonly roundConflictGone?: true;
   /** A repair round failed, and its host said nothing of why. */
   readonly gaveNoReason?: true;
   /** Failed checks that the round's agent found outside the pull request's change. */

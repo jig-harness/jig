@@ -61,6 +61,7 @@ type Storage = Pick<
   | "expiredOfferTurns"
   | "declinedHosts"
   | "takesOverPulls"
+  | "prechecksConflicts"
   | "carriesQuestions"
   | "hasAnswers"
 >;
@@ -119,9 +120,13 @@ export function hostChoice(storage: Storage, nowMs: number) {
     host: StoredEnrollment,
     takenOver: boolean,
     stage: HostStage,
+    precheck = false,
   ) =>
     loadOf(host.hostId).ready &&
-    present(host, takenOver && (stage === "repair" || stage === "review"));
+    present(
+      host,
+      precheck || (takenOver && (stage === "repair" || stage === "review")),
+    );
 
   /** Apply repository requirements before ranking the hosts with free slots. */
   function capableHosts(
@@ -165,19 +170,21 @@ export function hostChoice(storage: Storage, nowMs: number) {
     allowedProviders?: AllowedProviders | null,
     testPostgres?: TestPostgres,
     avoid?: string,
+    conflictPrecheck = false,
   ): HostChoice {
     if (!hosts.length) return { why: "no-host" };
     const serving = servingRepo(repo);
     if (!serving.length) return { why: "outside-scope" };
     const connected = serving.filter((host) =>
-      connectedFor(host, takenOver, stage),
+      connectedFor(host, takenOver, stage, conflictPrecheck),
     );
     if (!connected.length) return { why: "grant-unavailable" };
     const answers = workId !== undefined && storage.hasAnswers(workId);
     const ready = connected.filter(
       ({ hostId, grantRevision }) =>
         (!takenOver || storage.takesOverPulls(hostId, grantRevision)) &&
-        (!answers || storage.carriesQuestions(hostId, workId)),
+        (!answers || storage.carriesQuestions(hostId, workId)) &&
+        (!conflictPrecheck || storage.prechecksConflicts(hostId)),
     );
     if (!ready.length) return { why: "hosts-outdated" };
     const capability = capableHosts(
@@ -228,6 +235,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
     prefer,
     workId,
     takenOver,
+    conflictPrecheck,
     stage = "pickup",
     allowedProviders,
     testPostgres,
@@ -242,6 +250,7 @@ export function hostChoice(storage: Storage, nowMs: number) {
       allowedProviders,
       testPostgres,
       avoid,
+      conflictPrecheck,
     );
     if (host)
       keptSlots.set(host.hostId, [
@@ -327,6 +336,7 @@ export function hostFor(
     needs.allowedProviders,
     needs.testPostgres,
     needs.avoid,
+    needs.conflictPrecheck,
   );
   return { ...chosen, lifetimeMs };
 }

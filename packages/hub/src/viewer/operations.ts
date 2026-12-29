@@ -1,4 +1,5 @@
 import { cli, type CliCalls } from "@jig/protocol/bindings/cli";
+import { tokenMay } from "@jig/protocol/token-calls";
 import type {
   RequestShowRequest,
   ViewerHelloRequest,
@@ -140,12 +141,7 @@ export function createViewerOperations(
         "not-found",
         "The Hub viewer does not serve this operation.",
       );
-    if (
-      spec.capabilities &&
-      !spec.capabilities.some((capability) =>
-        access.capabilities.some((granted) => granted === capability),
-      )
-    )
+    if (!tokenMay(spec, access.capabilities))
       return route === "receipt.get"
         ? refuse("not-found", "No such receipt is visible to the viewer.")
         : refuse(

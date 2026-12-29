@@ -38,6 +38,8 @@ export interface Finished {
   readonly leaseWake?: KeptLease["wakeSignal"];
   /** Told each time the disk took a note of what the publication waits for. */
   readonly noted?: () => void;
+  /** Told once the Hub holds the proposal. */
+  readonly proposed?: () => void;
 }
 
 /** What the host does with an attempt whose agent has ended. */
@@ -302,7 +304,13 @@ export async function finishExecution(
   >,
   result: Pick<
     Finished,
-    "offer" | "grant" | "answer" | "signal" | "executionMeta" | "description"
+    | "offer"
+    | "grant"
+    | "answer"
+    | "signal"
+    | "executionMeta"
+    | "description"
+    | "proposed"
   >,
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,

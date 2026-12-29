@@ -52,6 +52,7 @@ import type { TrackerKeys } from "../../storage/awaited-issue.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { changeAreasOf } from "./change-area-row.ts";
 import { askedRetryText } from "./retry-text.ts";
+import { withoutNames } from "./shown-names.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -514,25 +515,11 @@ export function repositoryScope(
   );
 }
 
-/** The bound repositories that one of these capabilities is given for. */
-function repositoriesGiven<T extends Pick<BoundRepository, "repoId">>(
-  repositories: readonly T[],
-  access: ViewerAccess,
-  among: readonly string[] | undefined,
-  ...capabilities: readonly ViewerCapability[]
-): readonly T[] {
-  const held = repositoriesWith(access, ...capabilities);
-  return repositories.filter(
-    ({ repoId }) => held.includes(repoId) && (among?.includes(repoId) ?? true),
-  );
-}
-
-/** The bound repositories whose work the viewer reads on the Work page. */
-export const readableWork = <T extends Pick<BoundRepository, "repoId">>(
-  repositories: readonly T[],
-  access: ViewerAccess,
-  among?: readonly string[],
-) => repositoriesGiven(repositories, access, among, "work.read");
+type RowDetails = [
+  nowMs: number,
+  lastSentence?: string,
+  loadedLinks?: LinkedItems,
+];
 
 /** The rows of the repositories bound to this Hub. */
 export function workRows({ storage, repositories }: WorkRowOptions) {
@@ -558,9 +545,15 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     access: ViewerAccess,
     among: readonly string[] | undefined,
     ...capabilities: readonly ViewerCapability[]
-  ) => repositoriesGiven(repositories, access, among, ...capabilities);
+  ) => {
+    const held = repositoriesWith(access, ...capabilities);
+    return repositories.filter(
+      ({ repoId }) =>
+        held.includes(repoId) && (among?.includes(repoId) ?? true),
+    );
+  };
   const allowed = (access: ViewerAccess, among?: readonly string[]) =>
-    readableWork(repositories, access, among);
+    given(access, among, "work.read");
   const visible = (access: ViewerAccess, among?: readonly string[]) =>
     allowed(access, among).map(({ repositoryId }) => repositoryId);
   const scope = (
@@ -656,7 +649,20 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
-  return { names, nameOf, given, visible, scope, rowOf };
+  return {
+    names,
+    nameOf,
+    given,
+    visible,
+    scope,
+    /** The row, made of what this reader may know of the work. */
+    rowOf(work: WorkItem, access: ViewerAccess, ...more: RowDetails) {
+      const repoId = nameOf(work.item);
+      return repoId === undefined
+        ? undefined
+        : rowOf(withoutNames(work, access, repoId), access, ...more);
+    },
+  };
 }
 
 /** A row as it was copied. The server checks the whole reply once more. */

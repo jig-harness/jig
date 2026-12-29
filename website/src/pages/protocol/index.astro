@@ -4,8 +4,7 @@ import { md } from "../../lib/markdown.ts";
 import { protocolChapters } from "../../lib/protocol-source.ts";
 import { indexBody } from "../../lib/protocol.ts";
 import { read } from "../../lib/site.ts";
-import { sections } from "../../lib/source.ts";
-import { headingId } from "../../lib/view.ts";
+import { headingId, sections } from "../../lib/source.ts";
 
 const from = "plugin/protocol/README.md";
 const body = indexBody(read(from), protocolChapters());

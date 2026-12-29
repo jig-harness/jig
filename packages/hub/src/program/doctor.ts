@@ -9,10 +9,11 @@ import type { GroupTally, SignInReport } from "../identity/sign-in-report.ts";
 import { createOidcProvider, type OidcFailure } from "../oidc/provider.ts";
 import type { OidcTransportOptions } from "../oidc/transport.ts";
 import { isOrigin } from "../server/startup.ts";
-import { askHub, printable } from "./administration-cli.ts";
+import { askHub } from "./administration-cli.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { ConfigurationError } from "./fields.ts";
+import { type Finding, findingLine } from "./finding.ts";
 import {
   clientSecret,
   type OidcSettings,
@@ -20,22 +21,6 @@ import {
   wrongFields,
 } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
-
-export interface Finding {
-  /** A `fail` keeps people from signing in, or from what their groups give. */
-  readonly level: "ok" | "warn" | "fail";
-  readonly check:
-    | "settings"
-    | "redirect"
-    | "secret"
-    | "provider"
-    | "hub"
-    | "issuer"
-    | "front"
-    | "groups"
-    | "host name";
-  readonly text: string;
-}
 
 type SignInAnswer =
   | { readonly ok: true; readonly value: SignInReport }
@@ -227,6 +212,45 @@ function frontOf({ frontViewers }: SignInReport): Finding {
       );
 }
 
+/** Whether company sign-in can let anybody in, without a name of theirs. A Hub that
+ * started without it is told to restart by its issuer already. */
+function peopleOf(
+  { groupGrants }: OidcSettings,
+  { issuer, letsIn }: SignInReport,
+): Finding[] {
+  if (issuer === null) return [];
+  if (!letsIn)
+    return [
+      warn(
+        "people",
+        "The running Hub is of an earlier release and does not say whether company sign-in lets anybody in. Restart it with this release.",
+      ),
+    ];
+  const { groups, people: named } = letsIn;
+  if (groups || named)
+    return [
+      ok(
+        "people",
+        `Company sign-in can let people in. Groups in groupGrants: ${groups}. People allowed by name: ${named}. Whether a group has members, and is sent, shows only when one of them signs in.`,
+      ),
+    ];
+  const [why, repair] = groupGrants.length
+    ? [
+        "the running Hub started without the groups that groupGrants has now",
+        "Restart the Hub",
+      ]
+    : [
+        "groupGrants is empty",
+        "Add a group to groupGrants and restart the Hub, or allow a person by oidc-subject",
+      ];
+  return [
+    warn(
+      "people",
+      `Company sign-in is on and lets nobody in: ${why}, and nobody is allowed by name. ${repair}.`,
+    ),
+  ];
+}
+
 const LACKS = {
   missing: "named no groups",
   malformed: "named groups in a form that the Hub does not read",
@@ -273,6 +297,37 @@ function groupsOf(settings: OidcSettings, groups?: GroupTally): Finding {
   return unread === signIns ? fail("groups", text) : warn("groups", text);
 }
 
+/** A team gives nothing that `groupGrants` does not open, and a damaged one
+ * gives nothing at all. A running Hub of an earlier release names neither. */
+function teamsOf({
+  teams = [],
+  damagedTeams = [],
+}: Partial<SignInReport>): Finding[] {
+  const lacks = teams.flatMap(({ team, withoutGrant, gone }) => [
+    ...(withoutGrant.length
+      ? [
+          `${team} shows no machine to ${withoutGrant.join(", ")}: groupGrants gives the group no "fleetScope": "team-scoped".`,
+        ]
+      : []),
+    ...(gone.length
+      ? [
+          `${team} names machines that are no longer enrolled as shared ones: ${gone.join(", ")}.`,
+        ]
+      : []),
+  ]);
+  return [
+    ...(damagedTeams.length
+      ? [
+          fail(
+            "teams",
+            `The stored record of ${damagedTeams.join(", ")} is damaged, so the team shows no machine to anybody. Set the team again, or remove it.`,
+          ),
+        ]
+      : []),
+    ...(lacks.length ? [warn("teams", lacks.join(" "))] : []),
+  ];
+}
+
 /** Only a Hub of an earlier release does not know the question. */
 const refusedOf = (code: string): Finding =>
   code === "invalid-request"
@@ -313,7 +368,9 @@ async function hubFindings(
   return [
     issuerOf(settings, report),
     frontOf(report),
+    ...peopleOf(settings, report),
     groupsOf(settings, report.groups),
+    ...teamsOf(report),
   ];
 }
 
@@ -337,10 +394,6 @@ export async function signInFindings(
     ...(await hubFindings(file, oidc, ask)),
   ];
 }
-
-/** One finding as a line for a terminal. */
-export const findingLine = ({ level, check, text }: Finding) =>
-  printable(`${level.padEnd(4)} ${check}: ${text}`);
 
 /** Print a line for each check. The exit code is 1 when one of them failed. */
 export async function runDoctor(args: readonly string[]): Promise<void> {

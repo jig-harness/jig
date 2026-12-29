@@ -804,22 +804,28 @@ const olderBaseCases: [string, Partial<RoundFacts>, object][] = [
     },
     { kind: "wait", reason: "reviewer" },
   ],
-  // CONFLICTING / older base — stays as on main (part 1a only)
+  // CONFLICTING / older base — part 1b
   [
-    "older-base CONFLICTING with open threads (normal) stays wait: evidence",
+    "older-base CONFLICTING with open threads (normal) starts conflict.resolve with comparedBaseSha",
     {
       isDraft: false,
       readiness: olderConflicting([check("passed")], { points }),
     },
-    { kind: "wait", reason: "evidence" },
+    {
+      kind: "round",
+      round: { task: "conflict.resolve", comparedBaseSha: earlierBase },
+    },
   ],
   [
-    "older-base CONFLICTING with failed checks (draft) stays wait: evidence",
+    "older-base CONFLICTING with failed checks (draft) starts conflict.resolve with comparedBaseSha",
     {
       isDraft: true,
       readiness: olderConflicting([check("failed")]),
     },
-    { kind: "wait", reason: "evidence" },
+    {
+      kind: "round",
+      round: { task: "conflict.resolve", comparedBaseSha: earlierBase },
+    },
   ],
   [
     "older-base CONFLICTING (hold) starts none",

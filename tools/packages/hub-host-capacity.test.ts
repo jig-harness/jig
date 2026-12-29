@@ -683,3 +683,150 @@ test("a host whose disk is full names the results it holds up, to who may read t
   expect(long("1")).toHaveLength(128);
   expect(long("1")).not.toBe(long("2"));
 });
+
+test("a machine's card names a held result only by the parts that show this machine, and only work the viewer may open", () => {
+  type Part = Pick<
+    ViewerAccess,
+    "repositories" | "capabilities" | "fleetScope" | "visibleHostIds"
+  >;
+  const repositories = ["own", "other", "foreign"].map((name) => ({
+    repoId: `o/${name}`,
+    repositoryId: name,
+  }));
+  /** One result of each repository, and one of none, waits for the disk. */
+  const HELD = ["own", "other", "foreign", "none"];
+  const storage = {
+    enrollments: () =>
+      ["a", "b"].map((hostId) => ({
+        hostId,
+        hostKind: "shared",
+        boot: "boot",
+        label: "Host",
+        totalSlots: 4,
+        status: "active",
+      })),
+    quarantine: () => ({ active: false }),
+    feedAskedAt: () => 0,
+    hostReportedAt: () => 0,
+    hostCapacityFacts: () => ({
+      sample: {
+        seen: 0,
+        boot: "boot",
+        report: {
+          availableSlots: 0,
+          activeAttempts: 4,
+          limitedBy: "disk",
+          unplacedWork: HELD.map((workId) => ({ workId, reason: "The disk" })),
+        },
+      },
+      attempts: HELD.map((work_id) => ({ work_id })),
+      effects: [],
+      ownerLeaseRepos: [],
+    }),
+    hostMetrics24h: () => ({ ok: false }),
+    workItem: (workId: string, among: readonly string[]) =>
+      among.includes(workId) ? {} : undefined,
+  } as unknown as FleetOptions["storage"];
+  const fleet = createHostCapacity({
+    storage,
+    repositories,
+    cursorKey: new Uint8Array(32),
+    recoveryEpoch: 0,
+    now: () => 0,
+  });
+  /** What the card of machine `a` names, and undefined without a card. */
+  function named(parts: readonly Part[], isGroups: boolean) {
+    const access = {
+      principalId: "viewer",
+      grantRevision: 1,
+      scopeDigest: "scope",
+      ...joined(parts),
+      ...(isGroups ? { parts } : {}),
+    } as unknown as ViewerAccess;
+    const card = fleet
+      .summary(access)
+      .hosts.find(({ hostId }) => hostId === "a");
+    const page = fleet.page({}, access);
+    expect(page.ok && page.value.items.find((x) => x.hostId === "a")).toEqual(
+      card as never,
+    );
+    return card?.circuitBreakerStates.map(({ dependency }) => dependency);
+  }
+  const part = (
+    fleetScope: Part["fleetScope"],
+    visibleHostIds: string[],
+    names: string[],
+    ...capabilities: Part["capabilities"][number][]
+  ): Part => ({
+    repositories: names.map((name) => `o/${name}`),
+    capabilities,
+    fleetScope,
+    visibleHostIds,
+  });
+  const all = (names: string[], ...more: Part["capabilities"][number][]) =>
+    part("all", ["a", "b"], names, "fleet.read", ...more);
+  const team = (
+    host: string,
+    names: string[],
+    ...more: Part["capabilities"][number][]
+  ) => part("team-scoped", [host], names, "fleet.read", ...more);
+  const reader = (...names: string[]) => part("none", [], names, "work.read");
+
+  const cases: Readonly<
+    Record<string, readonly [readonly Part[], readonly string[] | undefined]>
+  > = {
+    "the whole fleet, may read": [
+      [all(["own", "other"], "work.read")],
+      ["own", "other"],
+    ],
+    "the whole fleet, may not read": [[all(["own", "other"])], []],
+    "the whole fleet, reads by a second group": [
+      [all(["own", "other"]), reader("own")],
+      ["own"],
+    ],
+    "the whole fleet, reads by a second group what this one does not have": [
+      [all(["own"], "work.read"), reader("other")],
+      ["own"],
+    ],
+    // A team learns of no hold of a machine at all.
+    "one team, may read": [[team("a", ["own"], "work.read")], []],
+    "one team, may not read": [[team("a", ["own"])], []],
+    "one team of another machine": [
+      [team("b", ["own"], "work.read")],
+      undefined,
+    ],
+    "two teams of the machine": [
+      [team("a", ["own"], "work.read"), team("a", ["other"], "work.read")],
+      [],
+    ],
+    "the whole fleet, and a team of this machine that reads the other work": [
+      [all(["own"], "work.read"), team("a", ["other"], "work.read")],
+      ["own", "other"],
+    ],
+    "the whole fleet, and a team of this machine that may not read": [
+      [all(["own"], "work.read"), team("a", ["other"])],
+      ["own"],
+    ],
+    "the whole fleet, and a team of another machine that reads the other work":
+      [[all(["own"], "work.read"), team("b", ["other"], "work.read")], ["own"]],
+    "the whole fleet without reading, and a team of another machine": [
+      [all(["own"]), team("b", ["other"], "work.read")],
+      [],
+    ],
+  };
+  expect(
+    Object.fromEntries(
+      Object.entries(cases).map(([who, [parts]]) => [who, named(parts, true)]),
+    ),
+  ).toEqual(
+    Object.fromEntries(
+      Object.entries(cases).map(([who, [, names]]) => [
+        who,
+        names?.map((name) => `disk:${name}`),
+      ]),
+    ),
+  );
+  // A grant of the administrator has no parts.
+  expect(named([all(["own"], "work.read")], false)).toEqual(["disk:own"]);
+  expect(named([all(["own"])], false)).toEqual([]);
+});

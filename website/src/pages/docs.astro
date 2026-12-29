@@ -8,9 +8,9 @@ import FormerAnchors from "../components/FormerAnchors.astro";
 import SkillCommand from "../components/SkillCommand.astro";
 import Reading from "../layouts/Reading.astro";
 import { modules, skills } from "../lib/data/index.ts";
-import { currentRelease, hasPage, shownMenu } from "../lib/site.ts";
+import { installable, hasPage, shownMenu } from "../lib/site.ts";
 
-const { version } = currentRelease();
+const { version } = installable();
 /** How Jig works, page by page: the menu's pages, then those only this index lists. */
 const works = [
   ...(shownMenu().find((n) => n.href === "/factory/")?.pages ?? []),
@@ -99,7 +99,7 @@ const works = [
   <section class="part" id="updates">
     <FormerAnchors ids={["ref-more"]} />
     <h2>Updates</h2>
-    <p class="note">The current release is v{version}.</p>
+    <p class="note">The version you can install is v{version}.</p>
     <p class="row">
       <a class="go" href="/whats-new/">What's new</a>
       <a class="go" href="/whats-new/#roadmap">Roadmap</a>

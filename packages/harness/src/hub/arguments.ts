@@ -1,7 +1,6 @@
 import { parseArgs } from "node:util";
+import { tokenCalls, type TokenCalls } from "@jig/protocol/bindings/token";
 import {
-  cli,
-  type CliCalls,
   isJsonObject,
   VIEWER_BODY_BYTES,
   viewerError,
@@ -27,6 +26,11 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   request show <requestId>
   fleet hosts
   token list | token revoke <tokenId> --key <key>
+  api
+  call <operation> [--payload '<object>']
+
+api prints the Hub's description of every call that a token can make, as OpenAPI 3.1. Each
+operationId in it is an <operation> for call.
 
 A hold or stop blocks new work. A stop also ends an agent that is already running, within
 about a minute. A hold lets it finish, and nothing is published until the hold is released.
@@ -69,7 +73,7 @@ const options = {
   attempt: { type: "string" },
 } as const;
 
-type Route = keyof CliCalls;
+export type Route = keyof TokenCalls;
 type Flag = keyof typeof options;
 type Payload = Record<string, unknown>;
 type ParsedArgs = ReturnType<
@@ -87,6 +91,7 @@ const revise = {
   reason: "reason",
 } as const;
 const commands: Readonly<Record<string, Command>> = {
+  api: { route: "api.describe" },
   hello: { route: "viewer.hello" },
   health: { route: "health.check" },
   snapshot: {
@@ -189,9 +194,11 @@ export function requestProblem(
 ): ErrorEnvelope | undefined {
   const peer = {
     versions: [1],
-    capabilities: cli.routes[route]?.capabilities ?? [],
+    capabilities: tokenCalls.routes[route]?.capabilities ?? [],
   };
-  const written = writeRequest(cli, route, request, peer, { listener: "feed" });
+  const written = writeRequest(tokenCalls, route, request, peer, {
+    listener: "feed",
+  });
   if (!written.ok) return viewerError("invalid-request", written.reason);
   if (
     new TextEncoder().encode(written.wire.body).byteLength > VIEWER_BODY_BYTES
@@ -286,14 +293,24 @@ function flagCall(
   return checkedCall(command.route, payload);
 }
 
+const isRoute = (name: string): name is Route =>
+  Object.hasOwn(tokenCalls.routes, name);
+
+/** Any call a token can make, by the name the description gives it. */
+function commandNamed(name: string, [first, operation = ""]: string[]) {
+  if (first === "call")
+    return isRoute(operation) ? { route: operation } : undefined;
+  return Object.hasOwn(commands, name) ? commands[name] : undefined;
+}
+
 function parseCall(words: string[], flags: ParsedArgs["values"]): Invocation {
   const sub = words.slice(0, 2).join(" ");
   const name = Object.hasOwn(commands, sub) ? sub : (words[0] ?? "");
-  const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
+  const command = commandNamed(name, words);
   if (command === undefined)
     return invalid("Unknown Hub command. See jig hub --help.");
 
-  const args = words.slice(name.includes(" ") ? 2 : 1);
+  const args = words.slice(name.includes(" ") || name === "call" ? 2 : 1);
   const flagsForCommand = command.flags ?? {};
   const inputOptions = Object.keys(flags).filter(
     (flag) => flag !== "json" && flag !== "jsonl" && flag !== "payload",

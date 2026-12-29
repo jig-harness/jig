@@ -4441,6 +4441,11 @@ make, use the entry's term instead.
   workspaces, paths, receipts). A viewer whose grant lists repositories reads
   their public facts only, and counts made from those
   ([configuration](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/CONFIGURATION.md#the-hubs-settings-file)).
+- **Team** (Hub) — groups of the identity provider and shared *machines* that
+  their members see in the *hub*. A group's entry in `groupGrants` turns this
+  view on with `"fleetScope": "team-scoped"` and `health.read` or `fleet.read`,
+  showing those machines' slots and work on that group's repositories while
+  hiding accounts and runner names ([Teams](packages/hub/README.md#teams)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running

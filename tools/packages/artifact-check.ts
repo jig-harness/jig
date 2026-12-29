@@ -469,6 +469,8 @@ function hubImports(specifier: string): string[] | undefined {
   if (name === "https") return ["request"];
   if (name === "tls") return ["connect"];
   if (specifier === "bun:sqlite") return ["Database", "SQLiteError"];
+  // A backup copies the database in steps, which `bun:sqlite` cannot do.
+  if (specifier === "node:sqlite") return ["backup", "DatabaseSync"];
   return undefined;
 }
 

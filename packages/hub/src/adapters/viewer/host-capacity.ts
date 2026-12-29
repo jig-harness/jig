@@ -1,7 +1,7 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
 import { createHash } from "node:crypto";
 import { measurementReader } from "./measurement-reader.ts";
-import { fleetAccess, holds } from "../../core/viewer/access.ts";
+import { fleetAccess, holdsOn, hostAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -16,7 +16,7 @@ import {
   viewerCursors,
   type CursorOwner,
 } from "./cursor.ts";
-import { type BoundRepository, readableWork } from "./work-rows.ts";
+import type { BoundRepository } from "./work-rows.ts";
 
 const STALE_MS = 120_000;
 const PURPOSE = "host.capacity";
@@ -126,14 +126,14 @@ function diskHold(workId: string) {
 function diskHolds(
   sample: Sample | undefined,
   attempts: readonly { readonly work_id: string }[],
-  mayRead: (workId: string) => boolean,
+  mayRead: ReturnType<typeof readableWork>,
 ) {
   if (sample?.report.limitedBy !== "disk") return [];
   const named = new Set(
     (sample.report.unplacedWork ?? []).map(({ workId }) => workId),
   );
   return attempts
-    .filter(({ work_id }) => named.has(work_id) && mayRead(work_id))
+    .filter((attempt) => named.has(attempt.work_id) && mayRead(attempt))
     .map(({ work_id }) => ({
       dependency: diskHold(work_id),
       state: "open" as const,
@@ -199,6 +199,20 @@ function slotsOf(
   };
 }
 
+/** Which work of a machine this viewer may be told of, by its ID. The rest is
+ * neither named nor counted. */
+export function readableWork(
+  storage: Pick<RecoveredHubStorage, "workItem">,
+  repositories: readonly BoundRepository[],
+  access: Pick<ViewerAccess, "repositories">,
+) {
+  const repoIds = repositories
+    .filter(({ repoId }) => access.repositories.includes(repoId))
+    .map(({ repositoryId }) => repositoryId);
+  return ({ work_id }: { readonly work_id: string }): boolean =>
+    storage.workItem(work_id, repoIds) !== undefined;
+}
+
 export function createHostCapacity({
   storage,
   repositories,
@@ -213,27 +227,28 @@ export function createHostCapacity({
   function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
     const fleet = fleetAccess(viewer);
     if (!fleet) return { items: [], total: 0, rest: [] };
-    const access: ViewerAccess = fleet;
     const nowMs = now();
-    const allowed = new Set(access.visibleHostIds);
+    const allowed = new Set(fleet.visibleHostIds);
     const visible = storage
       .enrollments()
       .filter(({ hostId }) => allowed.has(hostId));
     const quarantined = storage.quarantine().active;
-    const all = access.fleetScope === "all";
-    const repoIds = repositories
-      .filter(({ repoId }) => access.repositories.includes(repoId))
-      .map(({ repositoryId }) => repositoryId);
-    // The capability that opened this page says nothing about reading work.
-    const readableIds = holds(viewer, "work.read")
-      ? readableWork(repositories, viewer, access.repositories).map(
-          ({ repositoryId }) => repositoryId,
-        )
-      : [];
-    const includesWork = ({ work_id }: { work_id: string }) =>
-      all || storage.workItem(work_id, repoIds) !== undefined;
 
-    function row(host: (typeof visible)[number]): HostCapacityEntry {
+    /** `access` is of the parts that show this machine, and of no other. */
+    function row(
+      host: (typeof visible)[number],
+      access: ViewerAccess,
+    ): HostCapacityEntry {
+      const all = access.fleetScope === "all";
+      const includesWork = all
+        ? () => true
+        : readableWork(storage, repositories, access);
+      // The capability that opened this page says nothing about reading work.
+      const mayRead = readableWork(storage, repositories, {
+        repositories: access.repositories.filter((repoId) =>
+          holdsOn(viewer, "work.read", repoId),
+        ),
+      });
       const { hostId, hostKind, boot } = host;
       const { label, sample, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
@@ -270,11 +285,7 @@ export function createHostCapacity({
         ...(metrics24h ? { metrics24h } : {}),
         accountWalls: fleetSample?.report.accountWalls ?? [],
         circuitBreakerStates: [
-          ...diskHolds(
-            fleetSample,
-            attempts,
-            (workId) => storage.workItem(workId, readableIds) !== undefined,
-          ),
+          ...diskHolds(fleetSample, attempts, mayRead),
           ...runnerToolHolds(fleetSample),
         ].slice(0, 32),
         activeAttemptCount,
@@ -306,7 +317,10 @@ export function createHostCapacity({
     const next = visible.filter(({ hostId }) => hostId > after);
     return {
       total: visible.length,
-      items: next.slice(0, limit).map(row),
+      items: next.slice(0, limit).flatMap((host) => {
+        const access = hostAccess(fleet, host.hostId);
+        return access ? [row(host, access)] : [];
+      }),
       rest: next.slice(limit),
     };
   }

@@ -73,7 +73,7 @@ const EXIT_LOOK_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured" | "description"
+  "answer" | "files" | "executionMeta" | "measured" | "description" | "proposed"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -596,6 +596,7 @@ export function hostEffects(
         recheck,
         leaseWake,
         noted,
+        proposed,
       } = finished;
       const { workId, attempt } = claim;
       const told = {
@@ -623,6 +624,7 @@ export function hostEffects(
               obstacle,
               recheck,
               ...(leaseWake ? { leaseWake } : {}),
+              proposed,
               signal,
               noted,
             })

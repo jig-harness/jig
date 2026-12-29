@@ -37,6 +37,8 @@ export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
 export const BASE_REWRITTEN =
   "The base branch no longer contains the round's recorded base commit";
+export const NO_CONFLICT =
+  "The base branch now merges into the pull request without conflicts";
 /** The lines by which Git marks a conflict in a file, at each of these widths. */
 const markerOf = (widths: Iterable<number>) =>
   `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
@@ -523,6 +525,12 @@ export function gitRepository(
     ];
   }
 
+  const fetchRef = (spec: string, signal?: AbortSignal) =>
+    remote(
+      ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, spec],
+      signal,
+    );
+
   /** Fetch one branch into `BASE` without checking any ancestor. */
   async function fetchBase(baseBranch: string): Promise<void> {
     inCopy(copy.repairs, () =>
@@ -619,6 +627,39 @@ export function gitRepository(
         return tip;
       } finally {
         // A private ref that stays behind changes nothing for anybody.
+        await git(["update-ref", "-d", ref]).catch(() => undefined);
+      }
+    },
+
+    /** Report whether merging `base` into `head` on `branch` still conflicts,
+     * with the branch's merge attributes or without them: the forge may not
+     * read them, and the round's own checkout does. */
+    async hasConflict(
+      branch: string,
+      head: string,
+      base: string,
+      sig?: AbortSignal,
+    ) {
+      const src = `refs/heads/${branch}`;
+      if ((await git(["check-ref-format", src])).code !== 0)
+        throw new PublicationProblem("failed", MOVED);
+      const ref = `refs/jig/head/${randomUUID()}`;
+      try {
+        if ((await fetchRef(`+${src}:${ref}`, sig)).code !== 0)
+          throw new Unanswered("The pull request branch could not be fetched");
+        if ((await done(["rev-parse", ref])) !== head)
+          throw new PublicationProblem("failed", MOVED);
+        const merge = ["merge-tree", "--write-tree", "--no-messages"];
+        for (const attributes of [[], [`--attr-source=${head}`]]) {
+          const args = [...attributes, ...merge, head, base];
+          const { code, stdout } = await git(args, {}, LOCAL_MS, "", sig);
+          if (code > 1 || !SHA.test(stdout.split("\n", 1)[0] ?? ""))
+            throw person("git-merge-failed");
+          if (code === 1) return true;
+        }
+        return false;
+      } finally {
+        // A cleanup that is cut off must not hide what the look found.
         await git(["update-ref", "-d", ref]).catch(() => undefined);
       }
     },
