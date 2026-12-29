@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. The only sign-in an agent can have is the one to its own model. If you review in the dashboard, your GitHub token stays in your browser.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. At most, an agent can read the sign-in to its own model. If you review in the dashboard, your GitHub token stays in your browser.",
   },
   {
     id: "records",
@@ -110,7 +110,7 @@ export const INSTALLING: readonly Point[] = [
     id: "fetches",
     sign: "internet",
     title: "What it fetches and sends",
-    text: "Installing copies the plugin from GitHub. Its scripts load no packages. They connect to GitHub, to your issue tracker and to services you set up. Jig does not report to its maker how you use it. Bun, Git and GitHub's command-line tool come from you.",
+    text: "Installing copies the plugin from GitHub. Its scripts load no packages. They connect to GitHub, to your issue tracker and to services you set up. Jig has no function that reports to its maker how you use it. Bun, Git and GitHub's command-line tool come from you.",
     link: {
       label: "What a machine needs",
       href: `${PLUGIN_GUIDE}#requirements`,
@@ -176,7 +176,7 @@ export const POINTS: readonly Point[] = [
     id: "alone",
     sign: "machine",
     title: "Unattended work without a hub",
-    text: "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot. Once it is lifted, the agent can do what the account can. A repository can also allow a class of checked changes to merge without a person.",
+    text: "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot. Once it is lifted, the agent can do what the account can. Start unattended work only on pull requests you trust: hooks in their own settings can run on your machine. A repository can also allow a class of checked changes to merge without a person.",
     link: {
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
@@ -187,7 +187,7 @@ export const POINTS: readonly Point[] = [
     id: "access",
     sign: "merge",
     title: "Who may see and do what",
-    text: "An administrator grants each person repositories and rights by name, for 90 days by default. People can sign in through your company's OpenID Connect provider, and its groups can give rights as well. Revoking a grant ends its sessions and tokens at once. Asking for a merge is a separate right.",
+    text: "An administrator grants each person repositories and rights by name, for 90 days by default. People can sign in through your company's OpenID Connect provider, and its groups can give rights as well. Revoking a grant ends its sessions and tokens at once; leaving a company group takes effect within 12 hours. Asking for a merge is a separate right.",
     link: {
       label: "How access is granted",
       href: `${HUB_GUIDE}#let-a-viewer-in`,
@@ -217,7 +217,7 @@ export const POINTS: readonly Point[] = [
     id: "backup",
     sign: "hub",
     title: "Backup and encryption",
-    text: "For a database in a file, the backup command rehearses a restore first. For PostgreSQL you use its own tools. A restore needs the log, so keep the second copy of it on another disk. You encrypt the database and the backups with the means you use elsewhere.",
+    text: "For a database in a file, the backup command rehearses a restore first. For PostgreSQL you use its own tools. A restore needs the log, so keep the second copy of it on another disk, outside its snapshots. You encrypt the database and the backups with the means you use elsewhere.",
     link: {
       label: "How to back up and restore",
       href: `${HUB_GUIDE}#back-up-and-restore`,
@@ -497,6 +497,10 @@ export const SECURITY_EVIDENCE = {
       file: CONFIGURATION,
       holds: "With bypass on, a pass can do anything this host's account can",
     },
+    ...released("plugin/CONFIGURATION.md", {
+      "Hooks in a pull request's own settings can run on the machine":
+        "Treat a drive of a pull request you do not trust as running that pull request's code on this host",
+    }),
     {
       says: "Grants name repositories and rights, and last 90 days by default",
       file: HUB_GUIDE,
@@ -512,6 +516,12 @@ export const SECURITY_EVIDENCE = {
       file: HUB_GUIDE,
       holds:
         "Each entry of `groupGrants` names one group value as the provider sends it",
+    },
+    {
+      says: "Who leaves a group keeps its rights until the session ends, within 12 hours",
+      file: HUB_GUIDE,
+      holds:
+        "They end with that session, at most 12 hours later, also for the tokens made in it",
     },
     {
       says: "Each decision goes to the log before the database",
@@ -532,6 +542,12 @@ export const SECURITY_EVIDENCE = {
       says: "The log of decisions is permanent",
       file: HUB_GUIDE,
       holds: "The recovery log is permanent",
+    },
+    {
+      says: "A snapshot takes the log back with the database, unless a copy is outside it",
+      file: HUB_GUIDE,
+      holds:
+        "Without a synchronous copy outside the snapshot (or when the snapshot rolls back the copy too)",
     },
     {
       says: "A backup rehearses its restore, and you encrypt it",
