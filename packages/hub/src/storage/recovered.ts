@@ -817,10 +817,8 @@ export async function recoverStorage(
       joinOperations(writer.mutate, read, fence.recoveryEpoch, now),
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
-        Object.assign(
-          namedViewerOperations(writer.mutate, read, now),
-          teamOperations(writer.mutate, read, now),
-        ),
+        namedViewerOperations(writer.mutate, read, now),
+        teamOperations(writer.mutate, read, now),
         viewerWorkingSetOperations(writer.mutate, read, now),
       ),
       Object.assign(
