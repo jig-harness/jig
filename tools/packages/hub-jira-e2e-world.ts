@@ -58,7 +58,7 @@ export async function runChild(input: ChildInput) {
 export async function openJiraWorld(
   fields: Parameters<typeof F.jiraIssue>[2] = {},
   /** Which of the two sides have their settings for the Jira site. */
-  settings = { hub: true, host: true },
+  { hub = true, host = true } = {},
 ) {
   await using setup = new AsyncDisposableStack();
   /** Which account Jira sees behind a token. None: the consent has ended. */
@@ -99,7 +99,7 @@ export async function openJiraWorld(
       partition: F.JIRA_PARTITION,
       projects: [JSON.stringify([F.JIRA_INSTANCE, F.PROJECT_ID])],
       sources: (dir) => {
-        if (!settings.hub) return {};
+        if (!hub) return {};
         const { projects, ...config } = F.jiraConfig(
           file(dir, "jira-read", F.JIRA_TOKEN),
         );
@@ -112,7 +112,7 @@ export async function openJiraWorld(
         };
       },
       publisher: (dir) =>
-        settings.host
+        host
           ? {
               jira: {
                 [F.JIRA_INSTANCE]: {
@@ -144,7 +144,7 @@ export async function openJiraWorld(
       hostId,
     );
   };
-  if (settings.hub) {
+  if (hub) {
     await world.intake.bindings.bind(F.PROJECT_ID, "operator", REPO);
     await offer();
   }
@@ -254,7 +254,7 @@ export function checkSettled(world: JiraWorld, at: string, isLapsed = false) {
   expect({ at, writes }).toEqual({ at, writes: [...new Set(writes)] });
   const effects = world.effects();
   const isLocked = effects.some((state) =>
-    /^possibly|running|escalated/.test(String(state)),
+    /(?:^possibly)|running|escalated/.test(String(state)),
   );
   const isHeld = world.work()?.refusalHold !== undefined;
   const isFree = Bun.deepEquals(world.shown(), [null, "To Do"]);

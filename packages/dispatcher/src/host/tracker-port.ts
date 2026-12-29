@@ -22,7 +22,8 @@ export type HeldClaim = ClaimRecord & JiraClaimRecord;
 type Undone =
   /** The agent may still run. This process looks again. */
   | "worker-exit-pending"
-  /** This process ends first. The next one goes on from the slot. */
+  /** This process ends first, or the Hub did not take what it was told while
+   * the lease held. The next process goes on from the slot. */
   | "unsettled"
   /** Something of the claim stands. The Hub knows, and keeps the issue until a
    * person has looked. */

@@ -315,6 +315,8 @@ while it still holds the lease. Each part is done or left by itself.
   words, somebody's change, or the value that an undo replaced. Beside another
   server's marker or an unexplained change by the Hub's account everything stays,
   and the Hub hears of it. The issue is held then, and only a person releases it.
+  While the lease holds, a Hub that does not take the hold is told again by
+  the host's next process.
   An issue that somebody took over is theirs, and needs no other word.
 
 **After a restart.** The next process never goes on with a claim. It settles each

@@ -81,7 +81,7 @@ async function readJiraIssue(
     state: clip(issue.statusName, 64),
     labels: issue.labels
       .map((label) => clip(label, 64))
-      .toSorted()
+      .toSorted((left, right) => (left < right ? -1 : 1))
       .slice(0, 64),
     title: clip(issue.summary, 256) || "(no title)",
     body: snapshotBody(issue.description),
@@ -213,6 +213,20 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       : new IssueIneligible(end.reason);
   }
 
+  /** Have the Hub hold an issue on which something of a claim stands. */
+  async function askPerson(
+    held: Parameters<typeof refuse>[0],
+    reason: string,
+    signal: AbortSignal,
+    live: () => boolean,
+  ) {
+    if (signal.aborted && STOPS.has(signal.reason)) return "unsettled";
+    if (await refuse(held, reason, signal)) return "refused";
+    // Nobody was told. The next process tells the Hub again. Once the lease is
+    // over no slot helps, and the next claim finds what this one left.
+    return live() ? "unsettled" : undefined;
+  }
+
   return {
     async readIssue(workId, repo, { signal, timeoutMs }, { openOnly }) {
       const ending = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
@@ -278,10 +292,7 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       // An issue that somebody took over is theirs, and needs no other word.
       if (!reason || (!alone && left.every(({ isOthers }) => isOthers)))
         return undefined;
-      if (signal.aborted && STOPS.has(signal.reason)) return "unsettled";
-      return (await refuse({ offer, grant }, reason, signal))
-        ? "refused"
-        : undefined;
+      return await askPerson({ offer, grant }, reason, signal, live);
     },
   };
 }
