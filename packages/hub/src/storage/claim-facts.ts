@@ -68,37 +68,54 @@ export function keepHostPackages(
 
 /** Let no later claim name what this process said before, because its newest word
  * could not be kept. The rows stay for the attempts that name them. False when
- * there are none. */
+ * there are none. With `through`, a row that was kept after it stays in use. */
 export function forgetHostPackages(
   tx: Queries,
   hostId: string,
   boot: string,
+  through?: bigint,
 ): boolean {
+  const older = through === undefined ? sql`` : sql`AND revision<=${through}`;
   return (
     tx.all(sql`UPDATE event_record SET binding='' WHERE p='directory'
-      AND family=${HOST_PACKAGES} AND entity=${hostId} AND binding=${boot}
+      AND family=${HOST_PACKAGES} AND entity=${hostId} AND binding=${boot} ${older}
       RETURNING revision`).length > 0
   );
 }
 
+/** The newest row of a host's packages, whichever process it is of. */
+const newestPackages = (tx: Queries, hostId: string) =>
+  BigInt(
+    first<{ revision: bigint | null }>(
+      tx,
+      sql`SELECT MAX(revision) AS revision FROM event_record
+        WHERE p='directory' AND family=${HOST_PACKAGES} AND entity=${hostId}`,
+    )?.revision ?? 0n,
+  );
+
 /** The processes whose newest word the database refused whole: neither could it
  * be kept, nor could the older ones be taken out of use. Only this Hub knows of
- * them, so it goes on trying until the database takes them out. */
+ * them, so it goes on trying until the database takes them out. A word that is
+ * kept while such a try waits for its turn is newer than `through` and stays. */
 function unkeptOf(mutate: RecoveryMutation) {
-  const bootOf = new Map<string, string>();
-  const has = (hostId: string, boot: string) => bootOf.get(hostId) === boot;
+  const refused = new Map<string, { boot: string; through: bigint }>();
+  const has = (hostId: string, boot: string) =>
+    refused.get(hostId)?.boot === boot;
   return {
     has,
-    add: (hostId: string, boot: string) => bootOf.set(hostId, boot),
-    delete: (hostId: string) => bootOf.delete(hostId),
+    add: (tx: Queries, hostId: string, boot: string) =>
+      refused.set(hostId, { boot, through: newestPackages(tx, hostId) }),
+    delete: (hostId: string) => refused.delete(hostId),
     async retire(hostId: string, boot: string) {
-      if (!has(hostId, boot)) return;
+      const word = refused.get(hostId);
+      if (word?.boot !== boot) return;
       try {
-        await mutate("directory", [], (tx) =>
-          has(hostId, boot) && forgetHostPackages(tx, hostId, boot)
+        const { ok } = await mutate("directory", [], (tx) =>
+          forgetHostPackages(tx, hostId, boot, word.through)
             ? changed
             : unchanged,
         );
+        if (ok && refused.get(hostId) === word) refused.delete(hostId);
       } catch (error) {
         dropped(error, "the claim names no packages, and the next one tries");
       }

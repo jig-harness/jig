@@ -173,6 +173,13 @@ const CASES: readonly Case[] = [
     kept: { size: null, areas: [] },
   },
   {
+    name: "a rank of an earlier read says nothing once the field can't be read",
+    config: { issue_tracker: NATIVE },
+    issue: { issueLabels: [], priority: 2 },
+    rest: { issueType: null, priorityGap: "unread" },
+    kept: { type: null, size: null, areas: [] },
+  },
+  {
     name: "a priority field that nobody read, and no label",
     config: { issue_tracker: NATIVE },
     issue: { issueLabels: [], priority: null },

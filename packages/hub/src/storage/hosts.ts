@@ -181,7 +181,7 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
               () => forgetHostPackages(tx, hostId, boot),
               () => {
                 isRefused = true;
-                unkept.add(hostId, boot);
+                unkept.add(tx, hostId, boot);
                 return false;
               },
             );

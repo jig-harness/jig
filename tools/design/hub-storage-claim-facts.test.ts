@@ -660,6 +660,70 @@ test("a word that is kept again ends what the Hub remembers of a refused one", a
   expect(factsOf(f).packages).toEqual(packages("3"));
 });
 
+test("a claim beside a hello that is kept again takes no newer packages out of use", async () => {
+  using f = enrolledFixture();
+  const m = await world(f);
+  using _hub = m.hub;
+  await admit(m);
+  await m.hello(packages("1"));
+  await m.readPull(WORK);
+  await m.readIssue(WORK, { itemId: "12" });
+  const accept = refusePackages(f, "2");
+  await m.hello(packages("2"));
+  accept();
+  // Each claim, also one that is refused, first tries to take the older ones out
+  // of use. These wait for the directory right behind the hello that is kept.
+  const late = {
+    ...runner,
+    workId: WORK.workId,
+    offerId: "no-offer",
+    expectedEvidenceRevision: 1,
+    evaluationGeneration: 1,
+    authorityGeneration: 1,
+    id: "late",
+    leaseId: WORK.leaseId,
+    expiresAtMs: FOREVER,
+  };
+  await Promise.all([
+    m.hello(packages("3")),
+    ...["a", "b", "c"].map((key) =>
+      m.hub.claimWork({ ...late, idempotencyKey: `late-${key}` }),
+    ),
+  ]);
+  const bound = () =>
+    f.db
+      .query<{ binding: string; body: string }, []>(
+        "SELECT binding,body FROM event_record WHERE family='host-packages' ORDER BY revision DESC LIMIT 1",
+      )
+      .get();
+  expect(bound()).toMatchObject({ binding: runner.boot });
+  expect(bound()?.body).toContain(digest("3"));
+  await m.startAttempt(WORK);
+  expect(factsOf(f).packages).toEqual(packages("3"));
+});
+
+test("once the older packages are out of use, a claim doesn't try it again", async () => {
+  using f = enrolledFixture();
+  const m = await world(f);
+  using _hub = m.hub;
+  await admit(m);
+  await m.hello(packages("1"));
+  await m.readPull(WORK);
+  await m.readIssue(WORK, { itemId: "12" });
+  const accept = refusePackages(f, "2");
+  await m.hello(packages("2"));
+  accept();
+  await m.startAttempt(WORK);
+  // Bound again by hand, a row shows whether the next claim still tries.
+  f.db.run(
+    "UPDATE event_record SET binding=? WHERE family='host-packages' AND binding=''",
+    [runner.boot],
+  );
+  await m.report(WORK, { outcome: "failed" });
+  await m.startAttempt({ ...WORK, leaseId: "d".repeat(32) }, 2);
+  expect(factsOf(f, 2).packages).toEqual(packages("1"));
+});
+
 test("a damaged number of a host's packages refuses no hello", async () => {
   using f = enrolledFixture();
   f.db.run(

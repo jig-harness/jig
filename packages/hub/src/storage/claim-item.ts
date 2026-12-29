@@ -207,9 +207,10 @@ function priorityOf(
   listed: ListedValues | undefined,
   label: string | Withheld | null | undefined,
 ): number | string | Withheld | null | undefined {
-  if (priority !== null) return keptRank(priority);
   const gap = facets.get(PRIORITY_GAP_FACET)?.[0];
+  // A rank that an earlier read left says nothing of the field now.
   if (gap === "unread") return undefined;
+  if (priority !== null) return keptRank(priority);
   if (gap === "no-field") return presence && label;
   if (gap !== undefined) return keptName(gap, listed);
   const wasRead = ["null", "empty"].includes(String(presence?.priority));

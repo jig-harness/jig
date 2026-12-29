@@ -231,6 +231,10 @@ test("a read tells a priority without a rank from none, and from one it could no
     expect((await gap(answer("issue", named("High"), policy)))?.[0]).toBe(
       "no-field",
     );
+  // So a field that GitHub refuses to show hides nothing there.
+  expect(
+    (await gap(answer("issue", null, "issue_tracker: {}", true)))?.[0],
+  ).toBe("no-field");
   expect((await gap(noPolicy("NOT_FOUND")))?.[0]).toBe("no-field");
 });
 

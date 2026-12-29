@@ -155,13 +155,14 @@ export function readIssuePriority(
   readonly priority: number | null | undefined;
   readonly priorityGap: PriorityGap | null | undefined;
 } {
-  // A configuration that GitHub says does not exist names no field.
+  const { rank, gap } = priorityReader(repository.priorityPolicy)(issue);
+  // A configuration that GitHub says does not exist names no field, and where
+  // none is named, a field that GitHub does not show hides nothing.
   const hides = (error: GraphqlError) =>
     priorityPolicyError(error)
       ? !missing(error, ISSUE_POLICY_PATH)
-      : error.path[1] === "issue";
+      : error.path[1] === "issue" && gap !== "no-field";
   if (errors.some(hides)) return { priority: null, priorityGap: "unread" };
-  const { rank, gap } = priorityReader(repository.priorityPolicy)(issue);
   return {
     priority: rank,
     priorityGap: gap ?? (rank === undefined ? undefined : null),
