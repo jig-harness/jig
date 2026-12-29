@@ -10,7 +10,7 @@ import { isRecord } from "../../lib/record.ts";
 import {
   type Finding,
   findingLine,
-} from "../../packages/hub/src/program/doctor.ts";
+} from "../../packages/hub/src/program/finding.ts";
 import { runCommand, type Runner } from "./commands.ts";
 import { readJson } from "./config.ts";
 import { type HubInstallLayout, layoutWith, pathsOf } from "./layout.ts";

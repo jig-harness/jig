@@ -9,10 +9,11 @@ import type { GroupTally, SignInReport } from "../identity/sign-in-report.ts";
 import { createOidcProvider, type OidcFailure } from "../oidc/provider.ts";
 import type { OidcTransportOptions } from "../oidc/transport.ts";
 import { isOrigin } from "../server/startup.ts";
-import { askHub, printable } from "./administration-cli.ts";
+import { askHub } from "./administration-cli.ts";
 import { readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { ConfigurationError } from "./fields.ts";
+import { type Finding, findingLine } from "./finding.ts";
 import {
   clientSecret,
   type OidcSettings,
@@ -20,22 +21,6 @@ import {
   wrongFields,
 } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
-
-export interface Finding {
-  /** A `fail` keeps people from signing in, or from what their groups give. */
-  readonly level: "ok" | "warn" | "fail";
-  readonly check:
-    | "settings"
-    | "redirect"
-    | "secret"
-    | "provider"
-    | "hub"
-    | "issuer"
-    | "front"
-    | "groups"
-    | "host name";
-  readonly text: string;
-}
 
 type SignInAnswer =
   | { readonly ok: true; readonly value: SignInReport }
@@ -337,10 +322,6 @@ export async function signInFindings(
     ...(await hubFindings(file, oidc, ask)),
   ];
 }
-
-/** One finding as a line for a terminal. */
-export const findingLine = ({ level, check, text }: Finding) =>
-  printable(`${level.padEnd(4)} ${check}: ${text}`);
 
 /** Print a line for each check. The exit code is 1 when one of them failed. */
 export async function runDoctor(args: readonly string[]): Promise<void> {

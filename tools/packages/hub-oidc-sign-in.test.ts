@@ -320,6 +320,8 @@ test("when the old session cannot be ended, no new one stays open", async () => 
   expectPage(await browser.signIn(provider), 503, "Nobody can sign in");
   expect(browser.session()).toBe(held);
   expect(openSessions(hub.config.databasePath)).toBe(1);
+  // The provider did its part here too, and no quarantine is the reason.
+  expect(provider.failures).toEqual(["hub-paused"]);
 });
 
 /** A callback whose browser hangs up once `reached`, when the Hub has seen it. */
@@ -494,7 +496,65 @@ test("a callback with an error shows the Hub's page and none of the provider's w
   expect(page.body).not.toContain("access_denied");
   // The flow ended with it, though a code came too.
   expectPage(await browser.get(provider.agree(address)), 403, ENDED);
+  // The operator learns which refusal it was, and nothing else of the answer.
+  expect(provider.failures).toEqual(["provider-said-access-denied"]);
   expect(provider.paths()).not.toContain("/oauth2/v1/token");
+});
+
+test("the operator learns what the provider refused, from a list and never in its words", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const browser = newBrowser(hub);
+  const refusedAs = async (answer: Record<string, string>) => {
+    const sent = provider.agree(await browser.login(), answer);
+    expectPage(await browser.get(sent), 403, "did not let you in");
+    return provider.failures.splice(0);
+  };
+  expect(await refusedAs({ error: "invalid_scope" })).toEqual([
+    "provider-said-invalid-scope",
+  ]);
+  expect(await refusedAs({ error: "toString" })).toEqual([
+    "provider-said-something-else",
+  ]);
+  // Sent twice, it is not to be believed.
+  const twice = provider.agree(await browser.login(), {
+    error: "invalid_scope",
+  });
+  await browser.get(`${twice}&error=access_denied`);
+  expect(provider.failures.splice(0)).toEqual(["provider-said-something-else"]);
+  // No error and no code either: there is nothing to name.
+  expect(await refusedAs({ code: "" })).toEqual([
+    "provider-said-something-else",
+  ]);
+});
+
+test("whoever the provider or the Hub refuses can sign in as somebody else", async () => {
+  using scratch = enrollmentScratch();
+  const provider = await signInProvider();
+  await using hub = await open(scratch, provider);
+  const browser = newBrowser(hub);
+  const promptAt = (address: string) =>
+    new URL(address).searchParams.get("prompt");
+  const usual = await browser.login();
+  // Usually the provider may let in who is signed in there already.
+  expect(promptAt(usual)).toBeNull();
+  const pages = [
+    await browser.get(provider.agree(usual, { error: "access_denied" })),
+  ];
+  provider.person.groups = ["nobody's"];
+  pages.push(await browser.signIn(provider));
+  for (const page of pages) {
+    expect(page.status).toBe(403);
+    const [, link = ""] =
+      /<a href="([^"]*)">[^<]*somebody else/.exec(page.body) ?? [];
+    const { status, location } = await browser.get(link);
+    expect(status).toBe(303);
+    expect(promptAt(location ?? "")).toBe("login");
+  }
+  // A sign-in that merely ended says nothing against the person.
+  const ended = await browser.get("/auth/callback");
+  expect(ended.body).not.toContain("somebody else");
 });
 
 test("an answer in another issuer's name is refused before its code is used", async () => {
@@ -611,6 +671,8 @@ test("a Hub in recovery quarantine opens no session", async () => {
   const browser = newBrowser(hub);
   expectPage(await browser.signIn(provider), 503, "Nobody can sign in");
   expect(browser.session()).toBeUndefined();
+  // The provider did its part, so the operator must not look there.
+  expect(provider.failures).toEqual(["hub-quarantined"]);
 });
 
 test("a Hub without a provider has no sign-in, and both routes only read", async () => {
