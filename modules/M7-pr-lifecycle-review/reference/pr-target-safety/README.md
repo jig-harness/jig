@@ -43,12 +43,13 @@ The lint flags a workflow only when **all three** hold:
    that makes `refs/pull/…` untrusted, and under `workflow_run` it makes the
    head of the triggering run (`head_sha`, `head_branch` or
    `head_repository`) untrusted; and
-3. that job, or any downstream job connected through `needs:` (transitively,
-   covering cross-job artifact or cache transfers), has an execution path — a
+3. any job reachable under a privileged trigger has an execution path — a
    `run:` step, a local action (`uses: ./…`) loaded from the checkout, or a
-   reusable-workflow call (`uses:`). Unconnected jobs with no `needs:` edge
-   (such as a data-only `pull_request` job beside an unrelated base-only
-   `workflow_run` job) do not combine.
+   reusable-workflow call (`uses:`). Pairing spans all jobs that can run under
+   the privileged trigger (whether or not connected by `needs:`, so cross-job
+   artifact or cache transfers are caught); only a job whose `if:` strictly
+   pins `github.event_name` to a single non-privileged event (such as
+   `github.event_name == 'pull_request'`) is excluded.
 
 Omit any one and it passes: a workflow on any of these triggers that checks out
 only the base passes; plain `pull_request` workflows (which by default withhold
@@ -104,10 +105,10 @@ It parses the workflow but does not evaluate it. What it does not see:
 - untrusted code a `run:` script fetches itself (`git fetch` of a pull
   request ref, `gh pr checkout`), or a third-party action that executes the
   checkout with no `run:` step and no local action;
-- whether a downstream `needs:` job actually executes what an upstream job
-  checked out (any `needs:` chain from an untrusted checkout to an executing
-  job is flagged conservatively, so cross-job artifact transfers cannot slip
-  past).
+- which privileged-reachable job a checkout and an execution path belong to:
+  any untrusted checkout and any execution path across jobs that can run on
+  the privileged trigger count together (so cross-job artifact and cache
+  transfers cannot slip past).
 
 The last one over-flags, which is the right direction for a security gate; the
 first is a gap to close by review. The lint also runs from the tree it checks,

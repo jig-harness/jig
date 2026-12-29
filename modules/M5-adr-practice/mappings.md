@@ -47,7 +47,7 @@ jobs:
           (cd "$RUNNER_TEMP/jig" && bun test modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
           : > "$RUNNER_TEMP/bunfig.toml"
           git show "$BASE_SHA:.adr-rules.yaml" > "$RUNNER_TEMP/adr-rules.yaml"
-          git diff --name-only -z --no-renames --diff-filter=ACMT "$BASE_SHA...HEAD" > "$RUNNER_TEMP/changed"
+          git diff --name-only -z --no-renames --diff-filter=ACMT "$BASE_SHA...HEAD" -- <code-paths> > "$RUNNER_TEMP/changed"
           RULES="$RUNNER_TEMP/adr-rules.yaml" xargs -0 bun --config="$RUNNER_TEMP/bunfig.toml" --no-env-file \
             "$RUNNER_TEMP/jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$RUNNER_TEMP/changed"
   skeleton:
@@ -95,9 +95,12 @@ person reviews it. The file list is written to a file first, so a failed
 `git diff` fails the step rather than handing the checker no files. It is
 NUL-delimited, so every name reaches the checker as one argument. With an
 empty list, `xargs` still runs the checker once, so it checks the catalog.
-`--diff-filter=ACMT` with `--no-renames` passes every file the change adds,
-modifies or changes the type of (a rename counts as an addition), and leaves
-out deletions. The checker refuses a named path that is not a regular file.
+`--diff-filter=ACMT` with `--no-renames` and `-- <code-paths>` (replace with
+your repository's source directories or pathspecs, such as `src/ packages/` or
+`'*.ts'`) selects only changed code files that the change adds, modifies or
+changes the type of (a rename counts as an addition), leaving out deletions and
+documentation examples. The checker refuses a named path that is not a regular
+file.
 The list compares the base with the merge commit the run checks out, so it
 names exactly the files the checked tree changes.
 
@@ -134,7 +137,7 @@ adr-rules:
         rules_ref=FETCH_HEAD
       fi
       git show "$rules_ref:.adr-rules.yaml" > "$rules"
-    - git diff --name-only -z --no-renames --diff-filter=ACMT "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD > "$changed"
+    - git diff --name-only -z --no-renames --diff-filter=ACMT "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD -- <code-paths> > "$changed"
     - RULES="$rules" xargs -0 bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$changed"
 
 skeleton:

@@ -26,11 +26,10 @@ import {
 import { randomUUID } from "node:crypto";
 import { dirname, join, isAbsolute } from "node:path";
 import {
-  anyJobReaches,
+  privilegedJobs,
   readYaml,
   workflowFiles as listWorkflows,
   workflowEvents,
-  workflowJobs,
 } from "./workflows.ts";
 
 export interface Result {
@@ -609,18 +608,15 @@ function unsafeWorkflow(path: string): boolean | Result {
   );
   if (!privileged.length) return false;
   const prBase = privileged.every((t) => t === "pull_request_target");
-  const shapeOf = (job: unknown) => {
-    const s = { untrusted: false, executes: false };
-    workflowShape(job, s, new Set(), prBase);
-    return s;
-  };
-  return anyJobReaches(
-    workflowJobs(read.doc),
-    ({ job }) => shapeOf(job).untrusted,
-    ({ job }) =>
-      shapeOf(job).executes ||
-      typeof (job as { uses?: unknown } | null)?.uses === "string",
-  );
+  const jobs = privilegedJobs(read.doc, PRIVILEGED);
+  const shape = { untrusted: false, executes: false };
+  let calls = false;
+  for (const job of jobs) {
+    workflowShape(job, shape, new Set(), prBase);
+    if (typeof (job as { uses?: unknown } | null)?.uses === "string")
+      calls = true;
+  }
+  return shape.untrusted && (shape.executes || calls);
 }
 export function prTargetSafety(args: string[], env: Environment): Result {
   const files = args.length

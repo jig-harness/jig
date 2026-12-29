@@ -2,7 +2,7 @@
 // Interpret the small pattern_rules catalog without YAML scalar coercion.
 // Fails closed on a catalog it cannot read or that has no usable rules, and on
 // a named file that does not exist unless the change deletes it.
-import { readFileSync, statSync } from "node:fs";
+import { accessSync, constants, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { couldNotCheck } from "../../../../lib/findings.ts";
 
@@ -76,16 +76,25 @@ function finishRule(state: ParseState): void {
 const REGEX_FIELDS = new Set(["pattern", "follow_check"]);
 const isBlockScalar = (raw: string) =>
   /^[|>](?:[+-]?\d*|\d*[+-]?)(?:\s+#.*)?$/.test(raw);
+/** Unquoted YAML null or comment-only value (YAML reads both as null). */
+const isNullOrComment = (raw: string) => /^(?:#.*|null|Null|NULL|~)$/.test(raw);
 
-/** Whether an unquoted regex-field value is a YAML flow sequence (`[]`,
- * `[x, y]`, `['x']`) rather than an unquoted regex character class such as
- * `[[:space:]]foo`, `[A-Z]+` or `[a-z]`. */
+/** Whether an unquoted regex-field value is a single bracketed expression
+ * (`[]`, `[console]`, `[x, y]`, `['x']`, `[[x], [y]]`) that YAML reads as a
+ * flow sequence rather than a scalar; quote such a character class (`'[a-z]'`).
+ * Unquoted regexes with text after `]` (`[[:space:]]foo`, `[A-Z]+`, `[A-Z][a-z]`)
+ * have bracket depth return to 0 before the end and stay accepted. */
 function isFlowSequence(raw: string): boolean {
   if (!raw.startsWith("[") || !raw.endsWith("]")) return false;
-  const inner = raw.slice(1, -1).trim();
-  if (!inner) return true;
-  if (/^["']/.test(inner) && /["']$/.test(inner)) return true;
-  return inner.includes(",") && !inner.includes("][");
+  let depth = 0;
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === "[") depth++;
+    else if (raw[i] === "]") {
+      depth--;
+      if (depth === 0) return i === raw.length - 1;
+    }
+  }
+  return false;
 }
 
 /** Validate and normalize a one-line YAML flow list for `exclude`. */
@@ -113,7 +122,7 @@ function parseExclude(raw: string, number: number): string {
       items.push(value.replace(/\s/g, ""));
       continue;
     }
-    if (/^[[{|\]>]|["'\s]/.test(item))
+    if (/(?:^[[{|\]>])|["'\s]/.test(item))
       throw new Unreadable(
         `field \`exclude\` at line ${number} has an unreadable entry \`${item}\``,
       );
@@ -129,13 +138,17 @@ function parseExclude(raw: string, number: number): string {
 function fieldValue(key: string, line: string, number: number): string {
   const raw = rawValue(line);
   if (key === "exclude") return parseExclude(raw, number);
+  if (isNullOrComment(raw))
+    throw new Unreadable(
+      `field \`${key}\` at line ${number} has no value (\`${raw}\` is YAML null/comment; quote it if literal)`,
+    );
   if (isBlockScalar(raw) || raw.startsWith("{"))
     throw new Unreadable(
       `field \`${key}\` at line ${number} must be a one-line value, not \`${raw}\``,
     );
   if (REGEX_FIELDS.has(key) ? isFlowSequence(raw) : raw.startsWith("["))
     throw new Unreadable(
-      `field \`${key}\` at line ${number} must be a one-line value, not \`${raw}\``,
+      `field \`${key}\` at line ${number} looks like a YAML flow list (\`${raw}\`); quote it if it is a literal pattern`,
     );
   return stripQuote(line);
 }
@@ -356,23 +369,38 @@ function compileRules(rules: Rule[]): Compiled[] {
 }
 /** The checked files among the named ones; a path the change deletes is
  * skipped and any other missing or non-file path is refused. */
+function statIfPresent(file: string): ReturnType<typeof statSync> | undefined {
+  try {
+    return statSync(file, { throwIfNoEntry: false });
+  } catch (error) {
+    throw new Unreadable(
+      `cannot inspect named file ${file}: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+}
+function assertReadableFile(
+  file: string,
+  stats: NonNullable<ReturnType<typeof statSync>>,
+): void {
+  if (!stats.isFile())
+    throw new Unreadable(`named path is not a file: ${file}`);
+  try {
+    accessSync(file, constants.R_OK);
+  } catch (error) {
+    throw new Unreadable(
+      `cannot read named file ${file}: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+}
 function namedFiles(args: string[]): string[] {
   const files: string[] = [];
   for (const file of args) {
-    let stats: ReturnType<typeof statSync> | undefined;
-    try {
-      stats = statSync(file);
-    } catch {
-      stats = undefined;
-    }
+    const stats = statIfPresent(file);
     if (stats) {
-      if (!stats.isFile())
-        throw new Unreadable(`named path is not a file: ${file}`);
+      assertReadableFile(file, stats);
       files.push(file);
-      continue;
-    }
-    if (deletedInChange(file)) continue;
-    throw new Unreadable(`named file does not exist: ${file}`);
+    } else if (!deletedInChange(file))
+      throw new Unreadable(`named file does not exist: ${file}`);
   }
   return files;
 }

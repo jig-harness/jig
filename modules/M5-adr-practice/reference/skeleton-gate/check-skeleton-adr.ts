@@ -180,22 +180,39 @@ const entriesFor = (owned: Owned[], path: string): string[] =>
     .map((entry) => JSON.stringify([entry.path, entry.glob, entry.why]))
     .sort((a, b) => a.localeCompare(b));
 
-/** Previous inventory state when the inventory was edited. */
-function priorState(
+const ownEntries = (inv: Inventory): Owned[] =>
+  inv.entries.map((entry) => ({ ...entry, matches: matcher(entry) }));
+
+/** Previous and target-branch inventory state for coverage and baseline policy. */
+function baselineState(
   edited: boolean,
   previous: Source | undefined,
+  target: Source | undefined,
   inventoryPath: string,
-): { prior?: Inventory; previousOwned?: Owned[] } {
-  if (!edited || previous === undefined) return {};
-  const oldText = previous.read(inventoryPath);
-  if (oldText === undefined) return { previousOwned: [] };
-  const prior = parseInventory(oldText);
+): {
+  prior?: Inventory | undefined;
+  previousOwned?: Owned[] | undefined;
+  targetInv?: Inventory | undefined;
+  targetOwned: Owned[];
+} {
+  let prior: Inventory | undefined;
+  let previousOwned: Owned[] | undefined;
+  if (edited && previous !== undefined) {
+    const oldText = previous.read(inventoryPath);
+    if (oldText === undefined) previousOwned = [];
+    else {
+      prior = parseInventory(oldText);
+      previousOwned = ownEntries(prior);
+    }
+  }
+  const targetText = target?.read(inventoryPath);
+  const targetInv =
+    targetText !== undefined ? parseInventory(targetText) : undefined;
   return {
     prior,
-    previousOwned: prior.entries.map((entry) => ({
-      ...entry,
-      matches: matcher(entry),
-    })),
+    previousOwned,
+    targetInv,
+    targetOwned: targetInv ? ownEntries(targetInv) : [],
   };
 }
 
@@ -247,6 +264,7 @@ export function check(
   change: Change,
   source: Source,
   previous?: Source,
+  target?: Source,
 ): Finding[] {
   const findings: Finding[] = [];
   const present = source.files();
@@ -266,20 +284,21 @@ export function check(
     });
   }
 
-  const { prior, previousOwned } = priorState(
+  const { prior, previousOwned, targetInv, targetOwned } = baselineState(
     touched.has(repoRelative(inventoryPath)),
     previous,
+    target,
     inventoryPath,
   );
-  const covered = previousOwned ? [...owned, ...previousOwned] : owned;
+  const covered = [...owned, ...(previousOwned ?? []), ...targetOwned];
   const skeleton = [...touched].filter((path) =>
     covered.some((entry) => entry.matches(path)),
   );
   if (!skeleton.length) return findings;
 
-  // Evaluate trailer authority under the baseline policy when an existing
-  // inventory was edited, so policy edits cannot authorize untouched entries.
-  const policy = prior ?? inventory;
+  // Evaluate trailer authority under the target/baseline policy so policy edits
+  // or stale branch bases cannot weaken protection for touched entries.
+  const policy = targetInv ?? prior ?? inventory;
   const authorizedByInventory = inventoryAuthority(
     owned,
     previousOwned,
@@ -468,7 +487,10 @@ function stagedChange(messageFile: string): [Change, Source, Source] {
 }
 
 /** A range of commits taken as one change (CI's view of a pull request). */
-function rangeChange(base: string, head: string): [Change, Source, Source] {
+function rangeChange(
+  base: string,
+  head: string,
+): [Change, Source, Source, Source] {
   const touched = names(
     git(["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`]),
   );
@@ -497,6 +519,7 @@ function rangeChange(base: string, head: string): [Change, Source, Source] {
       `${head}:`,
     ),
     treeSource(mergeBase),
+    treeSource(base),
   ];
 }
 
@@ -532,9 +555,9 @@ export function main(argv = process.argv.slice(2)): number {
     // A merge brings in changes already checked on the branch they came from;
     // the range form reads them from the merge-base, so the hook leaves it be.
     if (!range && mergeInProgress()) return 0;
-    const [change, source, previous] = range
+    const [change, source, previous, target] = range
       ? rangeChange(values.base as string, values.head as string)
-      : stagedChange(positionals[0] as string);
+      : [...stagedChange(positionals[0] as string), undefined];
     const text = source.read(inventoryPath);
     if (text === undefined)
       throw new Unreadable(
@@ -546,6 +569,7 @@ export function main(argv = process.argv.slice(2)): number {
       change,
       source,
       previous,
+      target,
     );
     if (!findings.length) return 0;
     reportFindings(findings);

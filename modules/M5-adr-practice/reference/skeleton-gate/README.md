@@ -52,7 +52,10 @@ and edits to another file's entry authorize nothing. When an existing
 inventory is edited, coverage includes both the previous and current entries
 (so named decision records are still validated when an entry is removed or
 narrowed) and trailer authority (`trailer`, `decision_records`,
-`approved_statuses`) is evaluated under the previous inventory's policy.
+`approved_statuses`) is evaluated under the previous inventory's policy. In
+range mode, coverage and trailer policy also include the target branch's
+(`--base`) current inventory so a branch that diverged before a contract was
+added cannot bypass it.
 
 Exit codes follow [M1](../../../M1-gates-enforcement-ladder/README.md)'s three
 outcomes: `0` passed, `1` violations (each names the rule, the problem and the

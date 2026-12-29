@@ -103,120 +103,57 @@ test("a rules catalog that cannot be read fails closed with could-not-check", ()
       writeFileSync(path, content);
       return path;
     };
-    const bad: [string, string][] = [
-      ["empty", ""],
-      ["misspelt section", "pattern_rulez:\n  - id: PM-1\n    pattern: 'x'\n"],
-      [
-        "misspelt field",
-        "pattern_rules:\n  - id: PM-1\n    patten: 'x'\n    severity: critical\n",
-      ],
-      [
-        "unknown field",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severty: critical\n",
-      ],
-      [
-        "unknown severity",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severity: crtical\n",
-      ],
-      [
-        "rule without a pattern",
-        "pattern_rules:\n  - id: PM-1\n    severity: critical\n",
-      ],
-      ["no rules", "pattern_rules:\n"],
-      ["flow header", "pattern_rules: []\n  - id: PM-1\n    pattern: 'x'\n"],
-      [
-        "second section",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\npattern_rules:\n  - id: PM-2\n    pattern: 'y'\n",
-      ],
-      [
-        "empty severity",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severity: ''\n",
-      ],
-      [
-        "repeated field",
-        "pattern_rules:\n  - id: PM-1\n    severity: critical\n    pattern: 'x'\n    severity: info\n",
-      ],
-      [
-        "repeated id field",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    id: PM-2\n",
-      ],
-      [
-        "duplicate rule id",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n  - id: PM-1\n    pattern: 'y'\n",
-      ],
-      [
-        "block scalar pattern",
-        "pattern_rules:\n  - id: PM-1\n    pattern: |\n      x\n",
-      ],
-      [
-        "flow list pattern",
-        "pattern_rules:\n  - id: PM-1\n    pattern: [x, y]\n",
-      ],
-      [
-        "quoted key",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    \"severity\": critical\n",
-      ],
-      [
-        "hyphenated key",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    fix-hint: y\n",
-      ],
-      [
-        "exclude block scalar",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'console\\.log\\('\n    severity: critical\n    exclude: |\n      **/*.test.*\n",
-      ],
-      [
-        "exclude folded scalar",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: >\n",
-      ],
-      [
-        "exclude empty value",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude:\n",
-      ],
-      [
-        "exclude bare scalar",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: **/*.test.*\n",
-      ],
-      [
-        "exclude unclosed list",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: ['**/*.test.*'\n",
-      ],
-      [
-        "exclude flow map",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: {a: b}\n",
-      ],
-      [
-        "exclude trailing comma",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: ['a', ]\n",
-      ],
-      [
-        "exclude empty item",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: ['']\n",
-      ],
-      [
-        "exclude trailing comment",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: ['a'] # note\n",
-      ],
-      [
-        "empty flow list pattern",
-        "pattern_rules:\n  - id: PM-1\n    pattern: []\n",
-      ],
-      [
-        "quoted flow list pattern",
-        "pattern_rules:\n  - id: PM-1\n    pattern: ['x']\n",
-      ],
-      [
-        "flow map pattern",
-        "pattern_rules:\n  - id: PM-1\n    pattern: {a: b}\n",
-      ],
-      [
-        "metadata block scalar",
-        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    fix_hint: |\n      severity: info\n",
-      ],
-      ["block scalar id", "pattern_rules:\n  - id: |\n    pattern: 'x'\n"],
-      ["whitespace id", "pattern_rules:\n  - id: '   '\n    pattern: 'x'\n"],
-      ["flow list id", "pattern_rules:\n  - id: [PM-1]\n    pattern: 'x'\n"],
-    ];
-    for (const [label, content] of bad) {
+    const r = (fields: string) => `pattern_rules:\n  - id: PM-1\n${fields}\n`;
+    const bad: Record<string, string> = {
+      empty: "",
+      "misspelt section": "pattern_rulez:\n  - id: PM-1\n    pattern: 'x'\n",
+      "misspelt field": r("    patten: 'x'\n    severity: critical"),
+      "unknown field": r("    pattern: 'x'\n    severty: critical"),
+      "unknown severity": r("    pattern: 'x'\n    severity: crtical"),
+      "rule without a pattern": r("    severity: critical"),
+      "no rules": "pattern_rules:\n",
+      "flow header": "pattern_rules: []\n  - id: PM-1\n    pattern: 'x'\n",
+      "second section": `${r("    pattern: 'x'")}pattern_rules:\n  - id: PM-2\n    pattern: 'y'\n`,
+      "empty severity": r("    pattern: 'x'\n    severity: ''"),
+      "repeated field": r(
+        "    severity: critical\n    pattern: 'x'\n    severity: info",
+      ),
+      "repeated id field": r("    pattern: 'x'\n    id: PM-2"),
+      "duplicate rule id": `${r("    pattern: 'x'")}  - id: PM-1\n    pattern: 'y'\n`,
+      "block scalar pattern": r("    pattern: |\n      x"),
+      "flow list pattern": r("    pattern: [x, y]"),
+      "quoted key": r("    pattern: 'x'\n    \"severity\": critical"),
+      "hyphenated key": r("    pattern: 'x'\n    fix-hint: y"),
+      "exclude block scalar": r(
+        "    pattern: 'console\\.log\\('\n    severity: critical\n    exclude: |\n      **/*.test.*",
+      ),
+      "exclude folded scalar": r("    pattern: 'x'\n    exclude: >"),
+      "exclude empty value": r("    pattern: 'x'\n    exclude:"),
+      "exclude bare scalar": r("    pattern: 'x'\n    exclude: **/*.test.*"),
+      "exclude unclosed list": r(
+        "    pattern: 'x'\n    exclude: ['**/*.test.*'",
+      ),
+      "exclude flow map": r("    pattern: 'x'\n    exclude: {a: b}"),
+      "exclude trailing comma": r("    pattern: 'x'\n    exclude: ['a', ]"),
+      "exclude empty item": r("    pattern: 'x'\n    exclude: ['']"),
+      "exclude trailing comment": r(
+        "    pattern: 'x'\n    exclude: ['a'] # note",
+      ),
+      "empty flow list pattern": r("    pattern: []"),
+      "quoted flow list pattern": r("    pattern: ['x']"),
+      "single-element flow list pattern": r("    pattern: [console]"),
+      "comment-only pattern": r("    pattern: # missing"),
+      "null pattern": r("    pattern: null"),
+      "tilde null pattern": r("    pattern: ~"),
+      "flow map pattern": r("    pattern: {a: b}"),
+      "metadata block scalar": r(
+        "    pattern: 'x'\n    fix_hint: |\n      severity: info",
+      ),
+      "block scalar id": "pattern_rules:\n  - id: |\n    pattern: 'x'\n",
+      "whitespace id": "pattern_rules:\n  - id: '   '\n    pattern: 'x'\n",
+      "flow list id": "pattern_rules:\n  - id: [PM-1]\n    pattern: 'x'\n",
+    };
+    for (const [label, content] of Object.entries(bad)) {
       const result = Bun.spawnSync(
         [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), clean],
         {
@@ -317,15 +254,25 @@ test("a rules catalog that cannot be read fails closed with could-not-check", ()
         "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n",
       );
       const lockedTarget = join(root, "locked.ts");
+      const lockedExcluded = join(root, "locked.test.ts");
       writeFileSync(lockedTarget, "const a = 1;\n");
+      writeFileSync(lockedExcluded, "const a = 1;\n");
       chmodSync(lockedRules, 0);
       chmodSync(lockedTarget, 0);
+      chmodSync(lockedExcluded, 0);
       try {
         expectSpawnExit(check(lockedRules, clean), 2);
         expectSpawnExit(check(goodRules, lockedTarget), 2);
+        // Even when every rule excludes a named file, unreadable input fails closed.
+        const excludedRes = check(goodRules, lockedExcluded);
+        expectSpawnExit(excludedRes, 2);
+        expect(excludedRes.stderr.toString()).toContain(
+          "cannot read named file",
+        );
       } finally {
         chmodSync(lockedRules, 0o644);
         chmodSync(lockedTarget, 0o644);
+        chmodSync(lockedExcluded, 0o644);
       }
     }
   } finally {
@@ -361,23 +308,24 @@ test("a named file the change deletes passes while a merely missing file fails",
     writeFileSync(join(root, "gone.ts"), "console.log('x');\n");
     git("add", "-A");
     git("commit", "-q", "-m", "base");
-    git("rm", "-q", "gone.ts");
-    const result = Bun.spawnSync(
-      [
-        process.execPath,
-        join(import.meta.dir, "adr-rules-check.ts"),
-        "gone.ts",
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
-          STRICT: "0",
+    const checkIn = (cwd: string, target: string) =>
+      Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), target],
+        {
+          cwd,
+          env: {
+            ...process.env,
+            RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
+            STRICT: "0",
+          },
         },
-      },
-    );
+      );
+    git("rm", "-q", "gone.ts");
+    const result = checkIn(root, "gone.ts");
     expectSpawnExit(result, 0);
+    expect(result.stdout.toString()).toContain(
+      "checked 2 rules against 0 files;",
+    );
     // From a subdirectory, git prints root-relative names while the argument
     // is relative to the subdirectory.
     mkdirSync(join(root, "src"));
@@ -386,41 +334,13 @@ test("a named file the change deletes passes while a merely missing file fails",
     git("commit", "-q", "-m", "sub");
     git("rm", "-q", "src/old.ts");
     mkdirSync(join(root, "src"), { recursive: true });
-    const nested = Bun.spawnSync(
-      [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), "old.ts"],
-      {
-        cwd: join(root, "src"),
-        env: {
-          ...process.env,
-          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
-          STRICT: "0",
-        },
-      },
-    );
-
-    expect(result.stdout.toString()).toContain(
-      "checked 2 rules against 0 files;",
-    );
+    const nested = checkIn(join(root, "src"), "old.ts");
     expectSpawnExit(nested, 0);
     expect(nested.stdout.toString()).toContain(
       "checked 2 rules against 0 files;",
     );
     // A merely missing file in the same repo still fails closed.
-    const absent = Bun.spawnSync(
-      [
-        process.execPath,
-        join(import.meta.dir, "adr-rules-check.ts"),
-        "never-existed.ts",
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
-          STRICT: "0",
-        },
-      },
-    );
+    const absent = checkIn(root, "never-existed.ts");
     expectSpawnExit(absent, 2);
     expect(absent.stderr.toString()).toContain("could not check");
     // A directory replacing a previously tracked file must not be skipped as deleted.
@@ -429,21 +349,7 @@ test("a named file the change deletes passes while a merely missing file fails",
     git("commit", "-q", "-m", "add replaced");
     rmSync(join(root, "replaced.ts"));
     mkdirSync(join(root, "replaced.ts"));
-    const dirReplaced = Bun.spawnSync(
-      [
-        process.execPath,
-        join(import.meta.dir, "adr-rules-check.ts"),
-        "replaced.ts",
-      ],
-      {
-        cwd: root,
-        env: {
-          ...process.env,
-          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
-          STRICT: "0",
-        },
-      },
-    );
+    const dirReplaced = checkIn(root, "replaced.ts");
     expectSpawnExit(dirReplaced, 2);
     expect(dirReplaced.stderr.toString()).toContain("named path is not a file");
   } finally {
@@ -469,8 +375,12 @@ test("unquoted patterns starting with character classes are enforced while flow 
         "    message: no secret constant",
         "  - id: PM-3",
         "    severity: critical",
-        "    pattern: [a-z]",
+        "    pattern: '[a-z]'",
         "    message: no lowercase",
+        "  - id: PM-4",
+        "    severity: critical",
+        "    pattern: 'null'",
+        "    message: literal null quoted",
         "",
       ].join("\n"),
     );
@@ -494,7 +404,7 @@ test("unquoted patterns starting with character classes are enforced while flow 
     const cleanRes = run(cleanNum);
     expectSpawnExit(cleanRes, 0);
     expect(cleanRes.stdout.toString()).toContain(
-      "checked 3 rules against 1 file;",
+      "checked 4 rules against 1 file;",
     );
   } finally {
     rmSync(root, { recursive: true, force: true });

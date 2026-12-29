@@ -514,13 +514,28 @@ test("workflow lint flags cross-job untrusted transfers and reusable workflow ca
     `on: workflow_run\njobs:\n  fetch:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: actions/upload-artifact@v4\n  mid:\n    needs: [FETCH]\n    steps:\n      - uses: actions/setup-node@v4\n  exec:\n    needs: mid\n    steps:\n      - uses: actions/download-artifact@v4\n      - run: make test\n`,
   );
   expect(prTargetSafety([transitive], {}).code).toBe(1);
-  // Independent jobs with no needs: edge (e.g. pull_request check beside a
-  // base-only workflow_run job) do not combine.
-  const independent = written(
-    "independent.yml",
-    `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n  check:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: org/tool@v1\n  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`,
+  // Two jobs without a needs: edge can still transfer via cache/artifacts when
+  // both are reachable on a privileged trigger, so that shape is flagged.
+  for (const on of ["pull_request_target", "issue_comment", "workflow_run"]) {
+    const cacheTransfer = written(
+      "cache-transfer.yml",
+      `on: ${on}\njobs:\n  fetch:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: actions/cache/save@v4\n  exec:\n    steps:\n      - uses: actions/cache/restore@v4\n      - run: make test\n`,
+    );
+    expect([on, prTargetSafety([cacheTransfer], {}).code]).toEqual([on, 1]);
+  }
+  // A job strictly gated to a non-privileged event (e.g. changelog.yml's
+  // pull_request check) cannot run under workflow_run, so it does not combine
+  // with a base-only workflow_run job; a compound if: stays included.
+  const nonPrivOnly = written(
+    "non-priv-only.yml",
+    `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n  check:\n    if: github.event_name == 'pull_request'\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: org/tool@v1\n  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`,
   );
-  expect(prTargetSafety([independent], {}).code).toBe(0);
+  expect(prTargetSafety([nonPrivOnly], {}).code).toBe(0);
+  const compoundIf = written(
+    "compound-if.yml",
+    `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n  check:\n    if: github.event_name == 'pull_request' || github.event_name == 'workflow_run'\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`,
+  );
+  expect(prTargetSafety([compoundIf], {}).code).toBe(1);
   const callSafe = written(
     "call-safe.yml",
     `on: workflow_run\njobs:\n  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: { ref: main }\n`,

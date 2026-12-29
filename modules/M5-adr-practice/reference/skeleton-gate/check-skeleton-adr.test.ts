@@ -288,6 +288,7 @@ describe("commit-msg form", () => {
       "docs: edit\n",
     );
     expectSpawnExit(result, 0);
+    expect(err(result)).toBe("");
   });
 
   test("a comment, a reordering or another file's entry in the inventory authorizes nothing", () => {
@@ -785,6 +786,47 @@ describe("range form", () => {
       branch(repo(), [[files, message]]),
     );
     expect(inventory).toContain("decision_records: docs/adr");
+  }, 30_000);
+
+  test("target-branch inventory additions after divergence still protect touched files", () => {
+    const dir = repo();
+    git(dir, "checkout", "-q", "-b", "topic");
+    put(dir, { "src/app/impl.ts": "export const a = 2;\n" });
+    git(dir, "add", "-A");
+    git(
+      dir,
+      "commit",
+      "-q",
+      "-m",
+      "feat: edit impl before target protected it",
+    );
+    // Target branch adds src/app/impl.ts (and an unrelated new contract file)
+    // to .config/skeleton.yaml after topic diverged.
+    git(dir, "checkout", "-q", "main");
+    put(dir, {
+      "docs/new-contract.md": "new\n",
+      ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: newly protected\n  - path: docs/new-contract.md\n    why: added on main\n`,
+    });
+    git(dir, "add", "-A");
+    git(dir, "commit", "-q", "-m", "chore: protect impl and new contract");
+    const blocked = run(dir, ["--base", "main", "--head", "topic"]);
+    expectSpawnExit(blocked, 1);
+    expect(err(blocked)).toContain("skeleton-change-unauthorized");
+    expect(err(blocked)).toContain("src/app/impl.ts");
+    // Adding an approved trailer authorizes the change, without false stale findings
+    // for docs/new-contract.md that only exists on main.
+    git(dir, "checkout", "-q", "topic");
+    git(
+      dir,
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "docs: link\n\nDecision-Record: ADR-0001",
+    );
+    const allowed = run(dir, ["--base", "main", "--head", "topic"]);
+    expectSpawnExit(allowed, 0);
+    expect(err(allowed)).toBe("");
   }, 30_000);
 });
 
