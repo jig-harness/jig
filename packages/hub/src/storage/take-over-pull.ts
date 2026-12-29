@@ -351,7 +351,8 @@ function inEligibilityWindow(
  * permission to push to the old head branch. Its evidence must still
  * identify the author, merge, labels and all its linked issues. One that names
  * an issue the Hub has not read waits for it, so it is not read again itself.
- * `to-wait` lets an older read say only what the merge waits for. */
+ * `to-wait` lets an older read say only what the merge waits for. Without a
+ * complete read nobody knows that, so the merge still waits, with no key. */
 function mergeStanding(
   tx: Queries,
   ref: SourceItemRef,
@@ -380,7 +381,10 @@ function mergeStanding(
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   if (item?.state !== "merged") return "later";
   const facts = completeMergeRead(tx, item, nowMs, mayBeOlder !== false);
-  if (!facts || !item.approval) return "later";
+  if (!facts || !item.approval)
+    return mayBeOlder === "to-wait"
+      ? { keys: [], mergedAtMs: item.closedAtMs }
+      : "later";
   if (item.approval.baseRef !== terms.baseBranch) return "never";
   if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
@@ -738,7 +742,8 @@ export function takeOverOperations(
 
     /** The recent merges that name an issue the Hub has not read, with its key
      * and the time of the merge, and those to adopt now. An older read of a
-     * merge shows for what it waits as well as a new one. */
+     * merge shows for what it waits as well as a new one. One without a key has no
+     * complete read: it keeps the record that it has. */
     mergesToSettle(
       forgeId: string,
       repositoryId: string,
