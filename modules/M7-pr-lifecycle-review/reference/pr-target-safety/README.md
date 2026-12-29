@@ -10,7 +10,9 @@ The lint reports a workflow when it finds all of the following anywhere in
 the file, even in separate jobs. It does not evaluate `if` or `needs`.
 
 1. The parsed `on` names `pull_request_target`, `issue_comment` or
-   `workflow_run`.
+   `workflow_run`, or the text mentions `pull_request_target` anywhere.
+   A reusable workflow runs on its caller's event, which its own `on`
+   does not name.
 2. A `with` input named `ref` or `repository` selects a pull ref such as
    `refs/pull/42/head` or uses an untrusted expression. These include the
    triggering run's `head_sha`, `head_branch` and `head_repository`,

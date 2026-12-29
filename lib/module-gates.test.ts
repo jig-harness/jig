@@ -848,3 +848,26 @@ jobs:
     ),
   ).toBe(1);
 });
+
+test("a reusable workflow naming pull_request_target is judged as its caller's event", () => {
+  const lint = (ref: string) =>
+    prTargetSafety(
+      [
+        written(
+          "called.yml",
+          `on: workflow_call
+jobs:
+  review:
+    if: github.event_name == 'pull_request_target'
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '\${{ github.event.pull_request.${ref}.sha }}'}
+      - run: make
+`,
+        ),
+      ],
+      {},
+    ).code;
+  expect(lint("head")).toBe(1);
+  expect(lint("base")).toBe(0);
+});

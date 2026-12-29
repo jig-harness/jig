@@ -612,6 +612,9 @@ function unsafeWorkflow(path: string): boolean | Result {
   const read = readYaml(path);
   if ("error" in read) return error(read.error);
   const events = workflowEvents(read.doc);
+  // A reusable workflow runs on its caller's event, so on: does not name it.
+  if (read.raw.includes("pull_request_target"))
+    events.push("pull_request_target");
   if (!events.some((event) => PRIVILEGED.includes(event))) return false;
   const shape = { events, untrusted: false, executes: false };
   workflowShape(read.doc, shape, new Set());

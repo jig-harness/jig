@@ -135,18 +135,30 @@ function patternRuleProblems(
   section: string,
   where: string,
   fields: Record<string, unknown>,
+  interpreter: Interpreter,
 ) {
   if (section !== "pattern_rules") return [];
   const problems = Object.keys(fields)
     .filter((key) => !patternField(key))
     .map((key) => `${where}: unknown field ${key}`);
+  for (const key of ["pattern", "follow_check", "exclude"])
+    if (
+      [fields[key]]
+        .flat()
+        .some(
+          (value) =>
+            typeof value === "string" && /[\r\n\u0085\u2028\u2029]/.test(value),
+        )
+    )
+      problems.push(
+        `${where}: ${key} contains a line break. Write a single-quoted value on one line.`,
+      );
   if (
-    typeof fields.pattern === "string" &&
-    /[\r\n\u0085\u2028\u2029]/.test(fields.pattern)
+    interpreter === "yaml" &&
+    fields.exclude !== undefined &&
+    !Array.isArray(fields.exclude)
   )
-    problems.push(
-      `${where}: pattern contains a line break. Write a single-quoted value on one line.`,
-    );
+    problems.push(`${where}: exclude must be a list of globs`);
   return problems;
 }
 
@@ -175,7 +187,9 @@ export function validateRules(
         return;
       }
       const fields = rule as Record<string, unknown>;
-      problems.push(...patternRuleProblems(section, where, fields));
+      problems.push(
+        ...patternRuleProblems(section, where, fields, interpreter),
+      );
       const id = fields.id;
       if (typeof id !== "string" || id.trim() === "")
         problems.push(`${where} has no id`);

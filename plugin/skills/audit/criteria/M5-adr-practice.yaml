@@ -217,7 +217,7 @@ criteria:
       modifying and treat those files as read-only.
     observe:
       - "a machine-readable inventory lists skeleton files, each with the contract it holds"
-      - "a commit-msg hook and a required CI check block a change unless it edits the file's own inventory entry, extends coverage to a previously uncovered destination on a move, or includes a trailer naming an approved decision record"
+      - "a commit-msg hook and a required CI check block a change to a listed file unless it edits the file's own inventory entry, extends coverage to a previously uncovered destination on a move, or includes a trailer naming an approved decision record"
       - "editing only the reason for an already covered destination does not authorize the move for the source"
       - "a comment, a reordering and an unrelated inventory edit fail to authorize a skeleton change"
       - "the check fails closed on an inventory entry that matches no file and on a named record that does not resolve or is not approved"
