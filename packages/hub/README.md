@@ -959,8 +959,17 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. After a merge, a person may [resume the rest](#after-the-merge). |
-| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. It also stands while the Hub could not read [every issue that a pull request closes](#reading-the-sources) and the issue itself names that pull request, or an earlier read showed that it closes the issue. If that pull request only may close the issue, the dispatch goes ahead, as described below this table. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
+
+Sometimes GitHub completes neither the list of issues that a pull request closes
+nor the issue's own list of pull requests. Work that starts by itself then waits.
+A person's own dispatch, by this command or from Work, reads both once more and
+then goes ahead. The answer names the pull requests that could not be read, as
+`unreadPulls` here and as a line under "Dispatched by Jig" in Work. The host can
+claim that offer unless one of them turns out to be open and to close the issue,
+or another pull request that may close it is announced before the claim.
+If the host declines the offer, the Hub's own next one waits again.
 
 A Linear issue is named by the key that Linear shows:
 
@@ -4838,10 +4847,26 @@ An answer is kept as the source gave it. A value the source left out or
 failed to give stays absent, which differs from an empty list and from a
 confirmed "none". A list that was cut short or partly hidden makes the read
 partial. It never takes back a known label, reviewer, blocker or link: such a
-list is left out. The last known value then stays, and its coverage becomes
+list is left out, except that the issues a pull request is seen to close are
+always kept. The last known value then stays, and its coverage becomes
 `unknown` until a read sees the whole list again. The forge's review decision
 is recorded beside the reviews, never computed from them, and it holds for ten
 minutes after the read.
+
+When a pull request closes more issues than its first page shows, the reader
+asks for the other pages. If the Hub still does not know every issue that an
+open pull request closes, it treats none as proven free. When the Hub reads one
+issue by itself, not in a listing, the answer also names the open pull requests
+that close it, and that list decides: the issue waits while it names the pull request, is older than the failed read, or
+is cut short itself. No other issue waits. The Hub reads a pull request with a
+cut list again after one minute, then after two, four and so on up to an hour,
+and a whole list ends the wait at once. It reads an issue that it would
+otherwise start again after the same growing times, to get a newer list. So a
+closed pull request frees the issue even if the Hub can no longer read the
+pull request's repository, also when an earlier read had shown the issue. The
+issue's newer list also decides once a later read of a cut list no longer shows
+the issue.
+
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull
 request an issue links to, it records none of these links.

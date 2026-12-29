@@ -3,7 +3,11 @@ import { reviewerHold } from "./reviewer-health.ts";
 // with its place in the host's feed, and the read that serves those still open.
 import type { HostStage } from "./host-stages.ts";
 import { closedPullStep, type StartOfWork } from "./closed-pulls.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import {
+  linkedPullOpen,
+  linkedPullsInTheWay,
+  pullName,
+} from "./linked-pulls.ts";
 import { madeEffect } from "./publication.ts";
 import { attemptBranch } from "@jig/protocol/attempt-branch";
 import type { WorkOfferedEvent } from "@jig/protocol/contract";
@@ -111,6 +115,9 @@ export interface OfferTerms
   readonly checkTrackerQueue?: true;
   /** The pickup label that a dispatch from the dashboard adds afterwards. */
   readonly addedLabel?: string;
+  /** A person asked for this very offer. It goes past the pull requests that
+   * only may close the issue. An offer that the Hub renews waits for them. */
+  readonly byPerson?: true;
   /** The repository that gets the branch of the attempt. */
   readonly publishTo: {
     readonly sourceInstanceId: string;
@@ -211,15 +218,15 @@ function standingOf(
   return followup || isMerged ? "passed" : "waits";
 }
 
+type ObstacleTerms = Pick<
+  OfferTerms,
+  "workId" | "target" | "targets" | "evaluated" | "byPerson"
+>;
+
 /** Why this work cannot be offered now, whatever its source says. */
 function obstacle(
   tx: Queries,
-  {
-    workId,
-    target,
-    targets,
-    evaluated,
-  }: Pick<OfferTerms, "workId" | "target" | "targets" | "evaluated">,
+  { workId, target, targets, evaluated, byPerson }: ObstacleTerms,
   nowMs: number,
   keys = targets.map(targetKey),
 ): Decision {
@@ -255,7 +262,8 @@ function obstacle(
     )
       return refuse("already-published");
   }
-  if (linkedPullOpen(tx, workId)) return refuse("pull-open");
+  if (linkedPullOpen(tx, workId, () => byPerson === true))
+    return refuse("pull-open");
   if (
     first(
       tx,
@@ -335,16 +343,24 @@ export function announce(
   { hostId }: Pick<OfferTerms, "hostId">,
   {
     offeredAtMs,
+    pastUnread,
     ...event
   }: Omit<OfferedWork, "streamSeq"> & {
     readonly offeredAtMs?: number;
+    /** The pull requests that the offer goes past: they only may close the
+     * issue. */
+    readonly pastUnread?: readonly string[];
   },
 ) {
   if (offeredAtMs !== undefined) {
+    const body = canonicalJson({
+      version: 1,
+      ...(pastUnread?.length ? { pastUnread, offerId: event.offerId } : {}),
+    });
     tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
-      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},'{"version":1}')
+      VALUES ('work','issue-offer-clock',${event.workId},1,${event.offerId},${offeredAtMs},${body})
       ON CONFLICT(p,family,entity,revision) DO UPDATE SET
-        binding=excluded.binding, occurred_ms=excluded.occurred_ms`);
+        binding=excluded.binding, occurred_ms=excluded.occurred_ms, body=excluded.body`);
   }
   tx.run(sql`INSERT INTO stream_delta (p,audience,stream_seq,part,revision,binding,delta)
     SELECT p,${AUDIENCE},applied_seq+1,0,${event.evaluationGeneration},${hostId},${canonicalJson(event)}
@@ -425,6 +441,8 @@ function recordOffer(
     grantRevision,
     offerExpiresAtMs: expiresAtMs,
     offeredAtMs: nowMs,
+    // Nothing else was let past them, and the person was told of them.
+    pastUnread: linkedPullsInTheWay(tx, workId).map(pullName),
   });
   return stored;
 }
@@ -715,7 +733,7 @@ export function offerOperations(
     /** Refuses what `offerWork` would refuse before it looks at the source.
      * Reading an item again ends the offers made on its earlier evidence, so
      * a caller asks this first. */
-    offerObstacle: (work: Pick<OfferTerms, "workId" | "target" | "targets">) =>
+    offerObstacle: (work: Omit<ObstacleTerms, "evaluated">) =>
       readQuery(() => obstacle(read, work, now())),
 
     /** The next write that carries a closed pull request of this work over to
