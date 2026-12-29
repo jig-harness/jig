@@ -5,8 +5,7 @@
 // lists open over the text from the row above it.
 import DocsTree from "../components/DocsTree.astro";
 import { docsPlace } from "../lib/docs-nav.ts";
-import { REPO_URL } from "../lib/routes.ts";
-import type { NavLink } from "../lib/site.ts";
+import { type NavLink, sourceHref, versionOf } from "../lib/site.ts";
 import Relay from "./Relay.astro";
 
 interface Props {
@@ -27,6 +26,7 @@ interface Props {
   wide?: boolean;
 }
 const { title, description, heading, code = false, lead, sections = [], crumb, source, wide = false } = Astro.props;
+const version = source && versionOf(source);
 const place = docsPlace(Astro.url.pathname);
 const here = Astro.url.pathname.replace(/\/?$/, "/");
 const trail = [
@@ -74,11 +74,12 @@ const trail = [
       }
       <h1 class:list={["display", { mono: code }]} set:html={heading ?? title} />
       {lead && <div class="lead" set:html={lead} />}
+      {version && <p class="version">This page describes v{version}, the version you can install. <a href={`/whats-new/#v${version}`}>What's new in v{version}</a></p>}
       <slot />
       {
         source && (
           <p class="source">
-            <a class="out" href={`${REPO_URL}/blob/main/${source}`}>Source: {source}</a>
+            <a class="out" href={sourceHref(source)}>Source: {source}</a>
           </p>
         )
       }
@@ -209,6 +210,12 @@ const trail = [
   }
   .reading .lead p {
     margin: 0 0 12px;
+  }
+  .reading .version {
+    margin: 12px 0;
+    color: var(--muted);
+    font-size: 14.5px;
+    line-height: 1.55;
   }
   .reading .part {
     padding-top: 48px;

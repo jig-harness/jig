@@ -12,7 +12,13 @@ export class SummaryProtocolError extends JigError<"invalid-protocol"> {
   }
 }
 
-/** The declared count, 0 without a declaration. Throws on one it cannot read. */
+/**
+ * The declared count, 0 without a declaration. Throws on one it cannot read. A
+ * reviewer declares it on a quoted line (`> 2 findings without a
+ * diff-anchorable line`) or, as Jig's own does, on an emphasized one
+ * (`_2 finding(s) without a diff-anchorable line are in …_`). Prose is
+ * emphasized too, so there only a word that starts as a number declares one.
+ */
 export function parseDeclaredUnanchored(body: string): number {
   // Declarations are protocol prose, not examples. Mask complete inline code
   // spans without changing line structure so a quoted sample cannot affect the
@@ -27,12 +33,12 @@ export function parseDeclaredUnanchored(body: string): number {
     .join("");
   const declarations = [
     ...prose.matchAll(
-      /^[ \t]*>[ \t]*([^\s]+)\s+findings?(?:\(s\))?\s+without\s+a\s+diff-anchorable\s+line\b/gim,
+      /^[ \t]*(?:>[ \t]*([^\s]+)|_([-−]?\d[^\s]*))\s+findings?(?:\(s\))?\s+without\s+a\s+diff-anchorable\s+line\b/gim,
     ),
   ];
   if (declarations.length === 0) return 0;
   const values = declarations.map((match) => {
-    const token = match[1] ?? "";
+    const token = match[1] ?? match[2] ?? "";
     if (!/^-?\d+$/.test(token))
       throw new SummaryProtocolError(
         "declared unanchored finding count is invalid",

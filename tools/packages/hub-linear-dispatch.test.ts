@@ -952,3 +952,48 @@ test("dispatch refusal messages match main when Jira is off and include Jira whe
     "the Hub has read several issues with this key; dispatch one from Work",
   ]);
 });
+
+test("Work advises a dispatch of a Linear issue only where the Hub knows that it is free", async () => {
+  const { env, workId, seed } = await openLinearDispatch();
+  await using _env = env;
+  const { evaluate } = createPickups({
+    storage: env.storage,
+    clock: { wallMs: env.scratch.clock.now, sleep: async () => "elapsed" },
+    source: env.source,
+    inTurn: env.inTurn,
+    label: PICKUP_LABEL,
+    random: randomBytes,
+  });
+  const isAdvised = async (type: string, facts = {}) => {
+    const revision = await seed(type, facts);
+    await evaluate(AbortSignal.timeout(5_000));
+    const work = env.hub.hub.workItem(workId, [String(REPO_ID)]);
+    return { revision, advised: work?.startsByHand ?? false };
+  };
+  const dispatch = async (expectedEvidenceRevision: number) =>
+    env.dispatchRequest({ workId, expectedEvidenceRevision });
+  expect((await dispatch(await seed("unstarted"))).status).toBe(200);
+  env.scratch.advance(3_600_000);
+
+  const person = { id: "person-1", name: "A person" };
+  for (const [type, facts] of [
+    ["started", { assignee: person }],
+    ["unstarted", { assignee: person }],
+    ["started", {}],
+  ] as const) {
+    const { revision, advised } = await isAdvised(type, facts);
+    expect(advised).toBe(false);
+    const refused = await dispatch(revision);
+    expect(refused.status).toBe(409);
+    expect(await codeOf(refused)).toBe("exclusivity-held");
+  }
+  // The Hub keeps Triage as a backlog, and Dispatch refuses it.
+  const triage = await isAdvised("triage");
+  expect(triage.advised).toBe(false);
+  expect(await codeOf(await dispatch(triage.revision))).toBe(
+    "effect-forbidden",
+  );
+  const free = await isAdvised("unstarted");
+  expect(free.advised).toBe(true);
+  expect((await dispatch(free.revision)).status).toBe(200);
+}, 30_000);

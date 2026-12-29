@@ -2,6 +2,7 @@
 import {
   closeSync,
   constants,
+  fdatasyncSync,
   fsync as fsyncFile,
   fstatSync,
   fsyncSync,
@@ -9,6 +10,7 @@ import {
   openSync,
   readSync,
   realpathSync,
+  statfsSync,
   writeSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
@@ -17,11 +19,19 @@ import { observeWait } from "../adapters/loop-stalls.ts";
 
 const fsync = promisify(fsyncFile);
 
-/** The one call that waits for the disk. A test puts a slow or a broken disk
- * in its place, and tells the files apart by their path. */
+/** The calls that wait for the disk or ask it for its room. A test puts a slow,
+ * a broken or a full disk in their place, and tells the files apart by their
+ * path. */
 export const disk = {
   flush: ({ file }: { readonly file: number; readonly path: string }) =>
     fsync(file),
+  /** For a program of its own, which may wait on its thread. */
+  settle: (file: number) => fdatasyncSync(file),
+  /** The bytes that this account may still write in a folder. */
+  free(folder: string) {
+    const { bavail, bsize } = statfsSync(folder);
+    return bavail * bsize;
+  },
 };
 
 /** The commit stands in the file, and nobody knows whether it is on the disk.

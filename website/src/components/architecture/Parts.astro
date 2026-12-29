@@ -1,40 +1,44 @@
 ---
 // What runs where: Jig in your session over Jig with a hub, each on one
 // wire, with a light for what travels. Every part is a button; the panel
-// beside the maps, on a phone between them, says what the chosen one does, holds and may not do. What
-// proves it: EVIDENCE.parts in lib/architecture.ts.
+// beside the maps says what the chosen one does, holds and may not do. A phone shows one map at a time, with a switch over it and the
+// panel under it. What proves it: EVIDENCE.parts in lib/architecture.ts.
 import { HUB_PARTS, type Part, SESSION_PARTS } from "../../lib/architecture.ts";
 import Facts from "../Facts.astro";
+import { placed, type Spot } from "../../lib/scene.ts";
 import PauseButton from "../PauseButton.astro";
 import Rail from "../scene/Rail.astro";
 import StationMark from "../scene/StationMark.astro";
 
 /** Where each part stands, in per cent: wide page, then phone. */
-const AT: Record<string, readonly [number, number, number, number]> = {
+const AT: Record<string, Spot> = {
   you: [7.5, 37.5, 15, 37.5],
   agent: [51, 37.5, 50, 37.5],
   forge: [92, 37.5, 85, 37.5],
-  viewer: [7.5, 42.2, 15, 21.2],
-  hub: [27, 42.2, 50, 21.2],
-  worker: [51, 42.2, 28, 69.2],
-  publisher: [71, 42.2, 66, 69.2],
-  "forge-hub": [92, 42.2, 85, 21.2],
+  viewer: [7.5, 42.2, 15, 16.4],
+  hub: [27, 42.2, 50, 16.4],
+  worker: [51, 42.2, 28, 69.6],
+  publisher: [71, 42.2, 66, 69.6],
+  "forge-hub": [92, 42.2, 85, 16.4],
 };
 const place = (p: Part) => {
-  const [x, y, mx, my] = AT[p.id] ?? [0, 0, 0, 0];
-  return `--x:${x}%;--y:${y}%;--mx:${mx}%;--my:${my}%`;
+  return placed(AT[p.id] ?? [0, 0, 0, 0]);
 };
 ---
 
 <div class="board beside parts" data-picks data-loop data-hold data-start="hub" role="group" aria-label="What runs in your session, and with a hub">
-  <div class="field session">
+  <div class="views" role="group" aria-label="Which map to show">
+    <button type="button" data-view="session" data-pick="agent" disabled>In your session</button>
+    <button type="button" data-view="managed" data-pick="hub" disabled>With a hub</button>
+  </div>
+  <div class="field session" data-side="session">
     <p class="head">In your session</p>
     <span class="frame yours"><b>Your machine</b></span>
     <Rail class="wide-only" view={{ w: 800, h: 176 }} lines={[{ d: "M60 66H736", tone: "accent", seconds: 6 }]} />
     <Rail class="narrow-only" view={{ w: 360, h: 176 }} lines={[{ d: "M54 66H306", tone: "accent", seconds: 6 }]} />
     {SESSION_PARTS.map((p) => <StationMark class="at" name={p.name} sign={p.sign} tone={p.tone} pick={p.id} style={place(p)} />)}
   </div>
-  <div class="field managed">
+  <div class="field managed" data-side="managed">
     <p class="head">With a hub</p>
     <span class="frame server"><b>Your team's server</b></span>
     <span class="frame machine"><b>A machine</b></span>
@@ -49,11 +53,11 @@ const place = (p: Part) => {
     />
     <Rail
       class="narrow-only"
-      view={{ w: 360, h: 312 }}
+      view={{ w: 360, h: 256 }}
       lines={[
-        { d: "M54 66H168V146Q168 162 152 162H117Q101 162 101 178V216H290Q306 216 306 200V66", tone: "accent", seconds: 8 },
-        { d: "M306 66V30Q306 14 290 14H196Q180 14 180 30V66", tone: "blue", dashed: true, seconds: 8 },
-        { d: "M238 216V178Q238 162 222 162H212Q196 162 196 146V66", tone: "amber", seconds: 5 },
+        { d: "M54 42H168V114Q168 128 154 128H115Q101 128 101 142V178H290Q306 178 306 162V42", tone: "accent", seconds: 8 },
+        { d: "M306 42V22Q306 7 291 7H195Q180 7 180 22V42", tone: "blue", dashed: true, seconds: 8 },
+        { d: "M238 178V142Q238 128 224 128H210Q196 128 196 114V42", tone: "amber", seconds: 5 },
       ]}
     />
     <span class="callout blue-sign wide-only" style="left:59.5%;top:10.2%">The hub reads what changed</span>
@@ -73,9 +77,26 @@ const place = (p: Part) => {
 
 <script>
   import "../../scripts/hold.ts";
+
+  // On a phone the figure shows the map the chosen part stands on.
+  for (const figure of document.querySelectorAll<HTMLElement>(".parts")) {
+    const follow = () => {
+      const { picked = "" } = figure.dataset;
+      const mark = figure.querySelector(`[data-side] [data-pick="${CSS.escape(picked)}"]`);
+      const side = mark?.closest<HTMLElement>("[data-side]")?.dataset.side ?? "";
+      figure.dataset.showing = side;
+      for (const view of figure.querySelectorAll<HTMLElement>("[data-view]"))
+        view.setAttribute("aria-pressed", String(view.dataset.view === side));
+    };
+    figure.addEventListener("jig:pick", follow);
+    follow();
+  }
 </script>
 
 <style>
+  .views {
+    display: none;
+  }
   .session {
     height: 176px;
   }
@@ -122,25 +143,19 @@ const place = (p: Part) => {
   }
   .field :global(.at) {
     --r: 52px;
-    left: var(--x);
-    top: var(--y);
   }
   @media (width > 1080px) and (scripting: enabled) {
     .parts {
       grid-template-rows: auto auto 1fr;
     }
   }
-  /* On a phone the text stands between the maps, near the parts of both. */
   @media (width <= 760px) {
     .parts {
       display: flex;
       flex-direction: column;
     }
-    .managed,
     .legend {
       order: 1;
-    }
-    .legend {
       border-top: 1px solid var(--line);
       border-bottom: 0;
     }
@@ -148,7 +163,61 @@ const place = (p: Part) => {
       border-top: 1px solid var(--line);
     }
     .managed {
-      height: 312px;
+      height: 256px;
+    }
+    /* Without the switch, a map's name stands over it. */
+    .parts:not(:global(.live)) .managed {
+      margin-top: 40px;
+      border-top: 0;
+    }
+    .parts:not(:global(.live)) .managed .head {
+      top: -32px;
+    }
+    /* Both maps have one place, so a change of map moves nothing. */
+    .parts:global(.live) {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .parts:global(.live) .views {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+    }
+    .views button {
+      min-height: 46px;
+      padding: 0 8px;
+      border: 0;
+      border-bottom: 1px solid var(--line);
+      background: none;
+      color: var(--muted);
+      font: 670 15px var(--sans);
+    }
+    .views button[aria-pressed="true"] {
+      color: var(--ink);
+      box-shadow: inset 0 -2px var(--accent);
+    }
+    .parts:global(.live) .field {
+      grid-area: 2 / 1;
+      height: 256px;
+      border: 0;
+      visibility: hidden;
+    }
+    .parts[data-showing="session"] .session,
+    .parts[data-showing="managed"] .managed {
+      visibility: visible;
+    }
+    .parts:global(.live) .session {
+      padding-block: 40px;
+      background-clip: border-box;
+    }
+    .parts:global(.live) .head {
+      display: none;
+    }
+    .machine b {
+      bottom: 3px;
+    }
+    .field :global(.name) {
+      top: calc(100% + 6px);
+      padding-block: 1px;
     }
     .head {
       left: 16px;
@@ -156,17 +225,15 @@ const place = (p: Part) => {
     }
     .field :global(.at) {
       --r: 46px;
-      left: var(--mx);
-      top: var(--my);
     }
     .yours {
-      inset: 22px 33% 12px;
+      inset: 36px 33% 14px;
     }
     .server {
-      inset: 34px 29% 162px;
+      inset: 12px 29% 138px;
     }
     .machine {
-      inset: 172px 18% 14px 12%;
+      inset: 138px 18% 4px 12%;
     }
   }
 </style>

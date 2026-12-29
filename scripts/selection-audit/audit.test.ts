@@ -1,14 +1,18 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { load as loadYaml } from "../../lib/vendor/js-yaml.mjs";
+import { CATALOG } from "../change-areas.ts";
 import { runSelectionAudit } from "./audit.ts";
 import {
   compareSelection,
   type ComputedSelection,
   isPackageTaskCovered,
   isTestCovered,
+  REPO_ROOT,
   selectionForCommit,
 } from "./compare.ts";
+import { readAuditFailures } from "./records.ts";
 import { replayCommits, selectReplayCommits } from "./replay.ts";
 import {
   SELECTION_AUDIT_LABELS,
@@ -64,6 +68,70 @@ describe("pure coverage and comparison", () => {
         selectedSeparateSuiteDirs: ["src/separate/"],
       }),
     ).toBe(true);
+  });
+
+  test.each([
+    [
+      "formal proofs (linux, faults)",
+      "tools/formal/hub-models/run.test.ts",
+      [{ areas: ["formal-proofs"] }, { changedFiles: [CATALOG] }],
+    ],
+    [
+      "packages (linux, hub-postgres)",
+      "tools/packages/hub-postgres-store.test.ts",
+      [{ areas: ["packages"] }],
+    ],
+  ])("a failure of %s is covered only where that job ran", (job, file, ran) => {
+    const failures = { tests: [{ file, name: "f", job }], packages: [] };
+    // The gate set lists the file and skips its real runs, narrowed or whole.
+    for (const gateSet of [
+      { testDirs: ["tools/"] },
+      { wholeTestSuite: true },
+    ]) {
+      const without: ComputedSelection = { ...narrowed, ...gateSet };
+      expect(compareSelection([without], failures).missedTests).toHaveLength(1);
+      for (const selected of ran)
+        expect(
+          compareSelection([without, { ...narrowed, ...selected }], failures)
+            .missedTests,
+        ).toEqual([]);
+      // The same file failing in the gate set itself is that plan's to cover.
+      expect(isTestCovered(file, without, "gates (linux, tests 1/8)")).toBe(
+        true,
+      );
+    }
+  });
+
+  test("the jobs that run what the gate set skips have the names and conditions the audit judges them by", () => {
+    const { jobs } = loadYaml(
+      readFileSync(join(REPO_ROOT, ".github/workflows/gates.yml"), "utf8"),
+    ) as { jobs: Record<string, { name: string; if: string }> };
+    expect(jobs["formal-proofs"]?.name).toStartWith("formal proofs (");
+    expect(jobs["formal-proofs"]?.if).toContain(
+      "needs.areas.outputs.formal_selected == 'true'",
+    );
+    expect(jobs.packages?.name).toStartWith("packages (");
+    expect(jobs.packages?.if).toContain(
+      `contains(needs.areas.outputs.areas, '"packages"')`,
+    );
+  });
+
+  test("a failure that the gate set saw too is judged by its plan, in whichever order they are read", () => {
+    const test = { file: "tools/packages/a.test.ts", name: "a" };
+    for (const jobs of [
+      ["gates (linux, tests 1/8)", "packages (linux, program)"],
+      ["packages (linux, program)", "gates (linux, tests 1/8)"],
+    ]) {
+      const dir = tempDir("jig-both-");
+      for (const [index, job] of jobs.entries())
+        writeFileSync(
+          join(dir, `test-failures-${index}.json`),
+          JSON.stringify({ kind: "test-failures", job, tests: [test] }),
+        );
+      expect(readAuditFailures({ auditDir: dir }).tests).toEqual([
+        { ...test, job: "gates (linux, tests 1/8)" },
+      ]);
+    }
   });
 
   test("identifies package tasks inside and outside selection", () => {

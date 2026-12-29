@@ -124,6 +124,14 @@ function offerText(
   ];
 }
 
+/** What starts an issue that the Hub would not offer. An asked retry and the
+ * rest of an issue have sentences of their own. */
+function byHandText({ startsByHand, settled, askedRetry }: WorkItem): string[] {
+  return startsByHand && !settled && !askedRetry
+    ? ["Jig does not start it by itself. Choose Dispatch to start it."]
+    : [];
+}
+
 function idleText(
   work: WorkItem,
   ended: ReturnType<typeof sourceEnd>,
@@ -149,6 +157,7 @@ function idleText(
   return [
     ...(baseRefusal ? [baseRefusal] : []),
     ...(exhausted ? ["No attempts remain."] : []),
+    ...byHandText(work),
     ...(unoffered
       ? [
           stage

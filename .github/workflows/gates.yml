@@ -120,12 +120,13 @@ jobs:
       matrix: ${{ steps.resolve.outputs.matrix }}
       formal_selected: ${{ steps.proof-routing.outputs.required == 'true' || contains(steps.resolve.outputs.areas, '"formal-proofs"') }}
       scope_base: ${{ steps.scope.outputs.base }}
+      test_timings: ${{ steps.pin-timings.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The resolver diffs against the merge commit's first parent.
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       # A pull request's run checks out the merge of its head into the base,
       # whose first parent is the base it was merged into, so the diff from
       # that parent is exactly what the pull request changes. The event's
@@ -183,6 +184,42 @@ jobs:
           else
             echo "generated-file checks all run: the base's push runs could not be read"
           fi
+      # The sharded test legs cut their files by how long each file took on
+      # main (scripts/test-timings.ts), so that the legs end together. Which
+      # files a leg takes depends on the timings, so every leg of a run must
+      # read the same ones, or a file could run in no leg. This job therefore
+      # picks them once, before any leg starts, and hands them over as an
+      # artifact, by its id: a re-run of failed jobs keeps this job's outputs,
+      # so its legs read what the legs before them read, and a re-run of all
+      # jobs picks again for all of them. A leg that cannot fetch what it was
+      # promised fails. When there is nothing to use, or a step here fails, the
+      # output is empty and every leg splits by file count.
+      - name: Restore the newest test timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-
+      - name: See whether they can be used
+        id: check-timings
+        continue-on-error: true
+        timeout-minutes: 1
+        run: bun scripts/test-timings.ts check "$RUNNER_TEMP/test-timings.json"
+      - name: Hand every test leg of this run the same timings
+        id: pin-timings
+        if: steps.check-timings.outcome == 'success'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        continue-on-error: true
+        timeout-minutes: 1
+        with:
+          name: test-timings
+          path: ${{ runner.temp }}/test-timings.json
+          if-no-files-found: error
+          # A run can be re-run for 30 days.
+          retention-days: 30
 
   gate-set:
     name: gates (linux, ${{ matrix.part }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }})
@@ -206,7 +243,7 @@ jobs:
           # with main, and some tests position themselves against real
           # commits, which a shallow checkout does not have.
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       # Built-ins only, so it runs before the install: an over-budget
       # instruction chain or skill listing fails in seconds, and a broken
       # install cannot keep the check from running. The test legs leave it
@@ -239,7 +276,7 @@ jobs:
         if: matrix.part == 'checks'
         env:
           # renovate: datasource=npm depName=@anthropic-ai/claude-code-linux-x64
-          CLAUDE_CODE_VERSION: 2.1.316
+          CLAUDE_CODE_VERSION: 2.1.358
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/claude-code"
@@ -265,6 +302,12 @@ jobs:
       # both need strace.
       - name: Install strace for the generated-file read audit
         run: command -v strace || bash .github/scripts/apt-install-ubuntu.sh strace
+      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
+        if: ${{ matrix.shard && needs.areas.outputs.test_timings }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.areas.outputs.test_timings }}
+          path: ${{ runner.temp }}
       - name: Run gate set
         env:
           # The leg's part of the gate set, and for a tests leg its share of
@@ -280,6 +323,10 @@ jobs:
           JIG_REQUIRE_CONFINEMENT: "1"
           JIG_GATES_TEST_SHARD: ${{ matrix.shard }}
           JIG_GATES_TEST_PATHS: ${{ matrix.paths }}
+          # The times the shard is cut by, the same for every leg, and where it
+          # writes its own (the refresh-test-timings job).
+          JIG_TEST_TIMINGS: ${{ matrix.shard && needs.areas.outputs.test_timings && format('{0}/test-timings.json', runner.temp) || '' }}
+          JIG_TEST_MEASURED_TIMINGS: ${{ matrix.shard && format('{0}/test-times.json', runner.temp) || '' }}
           # The drive-pr-suite, procedures-suite and website steps run the
           # separate suites; the packages job below runs `bun run packages`.
           JIG_GATES_SKIP_SEPARATE_SUITES: "1"
@@ -348,6 +395,22 @@ jobs:
         env:
           JIG_CHROMIUM: /opt/google/chrome/chrome
         run: bun run check-figures
+      # The steps above build the site from this change's own documents, so
+      # they never depend on what is released. The published site describes the
+      # version on the stable channel instead. A change to the site proves that
+      # build too, with the oldest version it supports (OLDEST in
+      # website/src/lib/repository.ts). HEAD^1 is the base, as in the areas job.
+      - name: Build the site for the oldest version it supports
+        if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
+        working-directory: website
+        env:
+          JIG_SITE_VERSION: oldest
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- . ../tools/plugin; then
+            echo "This change does not touch the site's own code."
+          else
+            bun run build
+          fi
       - name: Upload selection-audit failure records
         if: ${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -355,6 +418,17 @@ jobs:
           name: selection-audit-results-gate-set-${{ strategy.job-index }}
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
+          retention-days: 7
+      # The only step here that may fail without failing its leg: it checks
+      # nothing, and a refresh without these times keeps the older ones.
+      - name: Keep the times of this shard's files
+        if: ${{ matrix.shard && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-times-gate-set-${{ strategy.job-index }}
+          path: ${{ runner.temp }}/test-times.json
           retention-days: 7
 
   drive-pr-suite:
@@ -376,7 +450,7 @@ jobs:
           # The summary-findings tests position a reviewer against real commits
           # of this repository, which a shallow checkout does not have.
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -386,8 +460,16 @@ jobs:
             bun-${{ runner.os }}-
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
+      - name: Fetch this run's test timings (if they are gone, re-run all jobs)
+        if: ${{ needs.areas.outputs.test_timings }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.areas.outputs.test_timings }}
+          path: ${{ runner.temp }}
       - name: Run this shard of the drive-pr suite
         env:
+          JIG_TEST_TIMINGS: ${{ needs.areas.outputs.test_timings && format('{0}/test-timings.json', runner.temp) || '' }}
+          JIG_TEST_MEASURED_TIMINGS: ${{ runner.temp }}/test-times.json
           JIG_SELECTION_AUDIT_RESULTS: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}
           JIG_SELECTION_AUDIT_PRODUCER: drive-pr suite (linux, ${{ matrix.shard }}/4)
         run: bun run test --shard=${{ matrix.shard }}/4 ./tools/drive-pr/
@@ -398,6 +480,15 @@ jobs:
           name: selection-audit-results-drive-pr-${{ matrix.shard }}
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep the times of this shard's files
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-times-drive-pr-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-times.json
           retention-days: 7
 
   procedures-suite:
@@ -410,7 +501,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -453,25 +544,37 @@ jobs:
   # The proofs run when a file they read changes: the formal-proofs area
   # lists them, and no other area implies it, so a change that only reaches
   # the formal area's own tests runs those in the gate set instead.
+  #
+  # Each check has its own runner, so the job takes as long as its slowest leg
+  # and not the sum: `lean` compiles the proofs, `models` runs the bounded
+  # models, and `faults` runs their checker against seeded faults. Only `lean`
+  # needs the Lean toolchain, and only the other two need Quint and Apalache.
   formal-proofs:
-    name: formal proofs (linux)
+    name: formal proofs (linux, ${{ matrix.part }})
     needs: areas
     if: ${{ needs.areas.outputs.formal_selected == 'true' && !contains(github.event.pull_request.labels.*.name, 'ci:hold') && !(github.event.label.name && github.event.label.name != 'ci:hold') }}
+    strategy:
+      # Every leg reports, so one failure does not hide another.
+      fail-fast: false
+      matrix:
+        part: [lean, models, faults]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Install locked dependencies, scripts off
         run: bun install --frozen-lockfile --ignore-scripts
       # The archive is a 579 MB download, so keep the verified toolchain
       # between runs: the key holds the pinned version and digest.
       - name: Restore the pinned Lean 4 toolchain
+        if: ${{ matrix.part == 'lean' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ github.workspace }}/.context/lean4
           key: lean4-${{ runner.os }}-${{ hashFiles('formal/lean-toolchain', 'formal/lean-toolchain.sha256') }}
       - name: Fetch pinned Lean 4 toolchain
+        if: ${{ matrix.part == 'lean' }}
         run: |
           set -euo pipefail
           toolchain=$(tr -d '[:space:]' < formal/lean-toolchain)
@@ -493,6 +596,7 @@ jobs:
           fi
           echo "$dir/lean-${version}-linux/bin" >> "$GITHUB_PATH"
       - name: Verify Lean 4 proofs and vector freshness
+        if: ${{ matrix.part == 'lean' }}
         env:
           JIG_REQUIRE_LEAN: "1"
         run: bun tools/formal/check-formal.ts --check
@@ -501,18 +605,21 @@ jobs:
       # skip them. JIG_REQUIRE_LEAN makes a toolchain that failed to install
       # fail the tests instead of skipping them.
       - name: Test the proof-dependency checks
+        if: ${{ matrix.part == 'lean' }}
         env:
           JIG_REQUIRE_LEAN: "1"
           JIG_SELECTION_AUDIT_RESULTS: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}
-          JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux)
+          JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux, ${{ matrix.part }})
         run: bun run test tools/formal/check-formal.test.ts
       # The bounded models run Quint's Rust evaluator and Apalache from
       # ~/.quint. Key the cache on the pinned tool versions rather than the
       # whole model index so model or specification digest updates keep it warm.
       - name: Read pinned Quint and Apalache versions
+        if: ${{ matrix.part != 'lean' }}
         id: quint-tools
         run: bun tools/formal/fetch-quint-evaluator.ts --github-outputs
       - name: Restore the pinned Quint and Apalache tools
+        if: ${{ matrix.part != 'lean' }}
         id: quint-cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -525,14 +632,24 @@ jobs:
       # evaluator from the direct GitHub release download URL whenever ~/.quint
       # lacks it.
       - name: Fetch the pinned Quint Rust evaluator
+        if: ${{ matrix.part != 'lean' }}
         env:
           QUINT_CACHE_HIT: ${{ steps.quint-cache.outputs.cache-hit }}
         run: bun tools/formal/fetch-quint-evaluator.ts
+      # The tests of the `faults` leg start several Apalache servers at once, and
+      # on a cold cache each would install Apalache for itself.
+      - name: Install the pinned Apalache
+        if: ${{ matrix.part != 'lean' }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bun tools/formal/fetch-apalache.ts
       # The bounded models need Java 21 (the runner's preinstalled Temurin) and
-      # fetch the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
+      # the pinned Quint and Apalache. JIG_REQUIRE_APALACHE makes a
       # missing runtime fail the job instead of skipping the checks, and keeps
       # the real runs to this job rather than the gate set's test legs.
       - name: Check the hosted Hub's bounded models
+        if: ${{ matrix.part == 'models' }}
         env:
           JIG_REQUIRE_APALACHE: "1"
         run: |
@@ -542,8 +659,11 @@ jobs:
           bun tools/formal/generate-hub-storage-traces.ts --verify
           bun tools/formal/generate-hub-replay.ts --verify
       - name: Test the bounded-model checker against real faults
+        if: ${{ matrix.part == 'faults' }}
         env:
           JIG_REQUIRE_APALACHE: "1"
+          JIG_SELECTION_AUDIT_RESULTS: ${{ (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') && format('{0}/selection-audit-results', runner.temp) || '' }}
+          JIG_SELECTION_AUDIT_PRODUCER: formal proofs (linux, ${{ matrix.part }})
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
@@ -554,14 +674,14 @@ jobs:
         if: ${{ failure() && (github.event_name == 'pull_request' || github.ref == 'refs/heads/main') }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: selection-audit-results-formal-proofs
+          name: selection-audit-results-formal-proofs-${{ matrix.part }}
           path: ${{ runner.temp }}/selection-audit-results
           if-no-files-found: ignore
           retention-days: 7
       # The run record, its tool and model digests, bounds and counterexample
       # traces let another developer reproduce a failing check.
       - name: Upload the model run record and traces
-        if: ${{ always() }}
+        if: ${{ always() && matrix.part == 'models' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hub-model-run-record
@@ -594,7 +714,7 @@ jobs:
           # shallow checkout does not have.
           fetch-depth: 0
       - &packages-mise
-        uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+        uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - &packages-bun-cache
         name: Cache Bun packages
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -971,7 +1091,7 @@ jobs:
         with:
           fetch-depth: 2
           persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Download failure records from failed jobs
         id: download
         if: ${{ needs.gate-set.result == 'failure' || needs.drive-pr-suite.result == 'failure' || needs.procedures-suite.result == 'failure' || needs.formal-proofs.result == 'failure' || needs.packages.result == 'failure' }}
@@ -990,6 +1110,58 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           JIG_SELECTION_AUDIT_DOWNLOAD: ${{ steps.download.outcome }}
         run: bun scripts/selection-audit/audit.ts --mode main --results "$RUNNER_TEMP/selection-audit-results"
+
+  # After a full run on main whose test legs all passed, blend the times they
+  # took into the test timings, which the areas job hands to the legs of later
+  # runs. A pull request's run reads the timings and never writes them. Old
+  # timings only make the legs less even, so a failure here shows on the job
+  # and leaves the run as it is. Of two runs that end together, the later save
+  # stands and the other's times are lost.
+  refresh-test-timings:
+    name: refresh test timings
+    needs: [gate-set, drive-pr-suite]
+    if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    # It asks whether the cache holds timings.
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - name: Download the times of every test leg
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-times-*
+          path: ${{ runner.temp }}/test-times
+      # The newest ones rather than this run's: a run that ended meanwhile has
+      # added its times.
+      - name: Restore the newest test timings
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        timeout-minutes: 1
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            test-timings-
+      # The restore step also passes when the cache could not be reached. Only
+      # a cold start may go on without the timings: a save after a failed
+      # restore would put one run's times in the place of all before it.
+      - name: Stop if the cache holds timings that were not restored
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test -f "$RUNNER_TEMP/test-timings.json" || test "$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?key=test-timings-" --jq .total_count)" = 0
+      - name: Blend in this run's times
+        run: bun scripts/test-timings.ts refresh "$RUNNER_TEMP/test-timings.json" "$RUNNER_TEMP/test-times"
+      - name: Keep the refreshed timings
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/test-timings.json
+          key: test-timings-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Says on this run's page which red test jobs fit a slow hosted runner
   # (scripts/slow-runner/classify.ts) and keeps the verdict as an artifact, so
@@ -1011,7 +1183,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@6612f0ef07ed2a736cd1e00a94a065522dd41195 # v5.2.5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       - name: Download the failed jobs' records
         id: download
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
