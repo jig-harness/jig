@@ -70,7 +70,9 @@ function unrelatedCheck(item: ViewerInboxItem): WaitWords {
   return {
     label: "Check outside the change",
     ref,
-    title: `Run ${checks ?? "the failed check"} again for ${name}?`,
+    title: checks
+      ? `${checks} failed outside the change on ${name}`
+      : `A check failed outside the change on ${name}`,
     why: `An agent found that the failure has a cause outside this pull request's change, and nothing has run again since. ${blameless("pull request itself")} ${ENDS} once Jig reads that the check ran again, or when the pull request gets a new commit.`,
     next: nextOf(item, "Run the check again on GitHub, or push a new commit."),
   };
@@ -86,9 +88,11 @@ function refusedComparison(item: ViewerInboxItem, gone = false): WaitWords {
     ? "GitHub still reports a conflict on this commit and its base, but a machine found none and started no repair, and neither changed since."
     : "A machine found that this commit or its base had moved and started no repair, and Jig has seen neither change since.";
   return {
-    label: gone ? "Conflict not reproduced" : "Commit or base moved",
+    label: gone ? "Conflict not reproduced" : "Comparison refused",
     ref,
-    title: `Check ${name} on GitHub?`,
+    title: gone
+      ? `Conflict not reproduced on ${name}: a machine found none`
+      : `Comparison refused on ${name}: a machine reported a move`,
     why: `${lead} ${blameless("pull request itself")} ${ENDS} when the pull request gets a new commit or its base branch moves.`,
     next: nextOf(
       item,

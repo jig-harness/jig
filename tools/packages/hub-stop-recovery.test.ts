@@ -626,7 +626,7 @@ const WAITS: Readonly<
   "unrelated-check": {
     more: redHead,
     names: "gates",
-    asks: "Run “gates” again for “Add a sample”?",
+    asks: "“gates” failed outside the change on “Add a sample”",
     prepare: (on) =>
       runRound(on, [
         { ...PROPOSED, unrelatedChecks: ["gates"] },
@@ -636,14 +636,14 @@ const WAITS: Readonly<
   "comparison-refused": {
     more: redHead,
     names: "head and base",
-    asks: "Check “Add a sample” on GitHub?",
+    asks: "Comparison refused on “Add a sample”: a machine reported a move",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundComparisonMoved: true }]),
   },
   "conflict-gone": {
     more: { ...checked("SUCCESS"), mergeable: "CONFLICTING" },
     names: "found none",
-    asks: "Check “Add a sample” on GitHub?",
+    asks: "Conflict not reproduced on “Add a sample”: a machine found none",
     prepare: (on) =>
       runRound(on, [{ outcome: "failed", roundConflictGone: true }], {
         ...checked("SUCCESS"),

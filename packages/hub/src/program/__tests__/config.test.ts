@@ -1,9 +1,15 @@
 import { expect, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readConfig } from "../config.ts";
+import { readAdministration, readConfig } from "../config.ts";
 
 test("start keeps the operator connection out of the configuration", () => {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-config-"));
@@ -147,6 +153,30 @@ test("start keeps the operator connection out of the configuration", () => {
       postgres: { url },
     });
     expect(stored({ ...without, databasePath }).postgres).toBe(undefined);
+    // Another account may ask the running Hub, and may not read its secrets.
+    const asked = (fields: object) => {
+      const file = join(dir, "asked.json");
+      writeFileSync(file, JSON.stringify(fields));
+      return readAdministration(file).storage;
+    };
+    const instance = { instanceId: "hub" };
+    chmodSync(databaseUrlFile, 0);
+    expect(asked({ ...without, databaseUrlFile, statePath })).toEqual({
+      databasePath: statePath,
+      instance,
+    });
+    chmodSync(databaseUrlFile, 0o600);
+    expect(asked({ ...without, databasePath })).toEqual({
+      databasePath,
+      instance,
+    });
+    for (const fields of [
+      without,
+      { ...without, databaseUrlFile },
+      { ...without, databasePath: "relative/hub" },
+      { ...without, databasePath, instanceId: "" },
+    ])
+      expect(() => asked(fields)).toThrow();
     for (const fields of [
       without,
       { ...without, databaseUrlFile },

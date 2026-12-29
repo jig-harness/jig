@@ -76,6 +76,8 @@ const PASS_READS = 100;
 const SCAN_MS = 3_600_000;
 /** An issue whose delivery was lost is known after this long. */
 const LIST_MS = 300_000;
+/** How soon a listing that is due early is noticed. */
+const DUE_LOOK_MS = 10_000;
 /** Poll checks and threads even when a pull’s update time stays the same. */
 const PULL_MS = 90_000;
 /** When a source that could not be bound or scanned is asked again. */
@@ -328,6 +330,17 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
     return Math.min(Math.max(0, due - clock.monotonicMs(), hold), SCAN_MS);
   }
 
+  /** Wait for the next listing. A lister can end that early. */
+  async function untilListing(lister: IssueLister, ms: number) {
+    const until = clock.monotonicMs() + ms;
+    const look = lister.isDue ? DUE_LOOK_MS : ms;
+    let left = ms;
+    do {
+      await clock.sleep(Math.min(left, look), signal);
+      left = until - clock.monotonicMs();
+    } while (left > 0 && !signal.aborted && !lister.isDue?.());
+  }
+
   async function listLoop(
     source: ConfiguredSource,
     lister: IssueLister | undefined,
@@ -352,7 +365,7 @@ export function startSourceSchedule(options: ScheduleOptions): SourceSchedule {
         : await observeLoopPass(pass, () =>
             listOnce(source, lister, listed, interval),
           );
-      await clock.sleep(wait, signal);
+      await untilListing(lister, wait);
     }
   }
 

@@ -347,6 +347,8 @@ export async function openJiraHub(
     hasToken?: boolean;
     callsPerHour?: number;
     hasTwoProjects?: boolean;
+    /** A token file that something else keeps. */
+    tokenFile?: string;
   } = {},
 ) {
   const jira = startStandInJira(options);
@@ -356,8 +358,8 @@ export async function openJiraHub(
       host: HOST,
       url: jira.url,
       sources(cwd) {
-        jiraTokenFile = join(cwd, "jira-token");
-        if (options.hasToken !== false)
+        jiraTokenFile = options.tokenFile ?? join(cwd, "jira-token");
+        if (options.hasToken !== false && options.tokenFile === undefined)
           writeFileSync(jiraTokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
         return { jira: jiraConfig(jiraTokenFile, options) };
       },

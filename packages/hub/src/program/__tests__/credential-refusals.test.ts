@@ -316,5 +316,14 @@ describe("the log of a refused credential", () => {
       },
       droppedFields: 0,
     });
+    // A sign-in's token file is not for a person to replace.
+    expect(
+      logged({
+        source: "jira-sign-in",
+        ownerId: null,
+        refused: true,
+        sinceMs: 1_000,
+      }),
+    ).toMatchObject({ entry: { fields: { action: "read-sign-in-status" } } });
   });
 });

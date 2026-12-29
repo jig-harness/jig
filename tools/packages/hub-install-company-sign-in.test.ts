@@ -162,6 +162,29 @@ test("turning it on keeps what a later step added", () => {
   expect(files()).toEqual(before);
 });
 
+test("settings taken out by hand stay out, and the same file turns it on again", () => {
+  settle();
+  const before = files().map((text) => JSON.parse(text));
+  settle(signIn());
+  const on = files();
+  rmSync(paths.oidcClientSecret);
+  expect(() => readHubConfig(paths.hubConfig, "start")).toThrow();
+  const hub = JSON.parse(on[0] ?? "");
+  const front = JSON.parse(on[1] ?? "");
+  delete hub.oidc;
+  delete hub.listeners.auth;
+  delete front.hubAuthSocketPath;
+  hub.authMode = "front";
+  writeFileSync(paths.hubConfig, JSON.stringify(hub));
+  writeFileSync(paths.frontConfig, JSON.stringify(front));
+  readHubConfig(paths.hubConfig, "start");
+  expect(settle()).toBe(false);
+  expect(files().map((text) => JSON.parse(text))).toEqual(before);
+  expect(settle(signIn())).toBe(true);
+  expect(files()).toEqual(on);
+  expectTurnedOn();
+});
+
 test("a run cut short between the two files is completed by the next", () => {
   settle();
   const front = readFileSync(paths.frontConfig);
