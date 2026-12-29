@@ -18,6 +18,7 @@
  * cannot tell. Without a hold label every push runs normal CI and the drive
  * never touches labels.
  */
+import { nonEmpty } from "../config-layers.ts";
 import { consumerRoot } from "../consumer.ts";
 import { POLICY_INTEGRATION_BRANCH } from "./judgment-policy.ts";
 import {
@@ -260,7 +261,7 @@ async function protectedBranchesOf(
   // pull request from it would carry the walk on to the release branch.
   const driving = Boolean(process.env.DRIVE_PR_TARGET?.trim());
   const trunk =
-    (driving ? process.env[POLICY_INTEGRATION_BRANCH] : undefined) ??
+    (driving ? nonEmpty(process.env[POLICY_INTEGRATION_BRANCH]) : undefined) ??
     (await baseBranch(root, undefined, driving));
   if (trunk === null)
     return {

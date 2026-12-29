@@ -12,7 +12,7 @@ import {
 } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
 
 import { runMarkReady } from "../in-process-scripts.ts";
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import { MARK_READY_OUTCOMES, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 

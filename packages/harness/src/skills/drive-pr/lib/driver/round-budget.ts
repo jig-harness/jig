@@ -63,7 +63,7 @@ import { ciPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts"
 
 import { measureStop } from "./stop-measure.ts";
 
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import {
   currentAutonomy,

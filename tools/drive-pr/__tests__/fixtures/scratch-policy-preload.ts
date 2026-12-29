@@ -8,9 +8,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { scratchPolicyCommit } from "../scratch-policy-commit.ts";
 
-const policyBaseModule = join(
+const policyRefreshModule = join(
   import.meta.dir,
-  "../../../../packages/harness/src/skills/drive-pr/lib/driver/policy-base.ts",
+  "../../../../packages/harness/src/skills/drive-pr/lib/driver/policy-refresh.ts",
 );
 const overlay =
   process.env.JIG_OVERLAY || join(process.cwd(), ".config/jig.yaml");
@@ -26,13 +26,19 @@ function currentCommit(): string {
   return read.commit;
 }
 currentCommit();
-const actual = await import(policyBaseModule);
+const actual = await import(policyRefreshModule);
 
-mock.module(policyBaseModule, () => ({
+async function useScratchBase() {
+  process.env.DRIVE_PR_POLICY_BASE = currentCommit();
+  process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "";
+  process.env.DRIVE_PR_POLICY_BOUND = "";
+}
+
+mock.module(policyRefreshModule, () => ({
   ...actual,
-  announcePolicyBase: async () => {
-    process.env.DRIVE_PR_POLICY_BASE = currentCommit();
-    delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;
-    delete process.env.DRIVE_PR_POLICY_BOUND;
+  announcePolicyBase: useScratchBase,
+  refreshDrivePolicy: async () => {
+    await useScratchBase();
+    return null;
   },
 }));

@@ -100,11 +100,11 @@ test("a drive pass refuses a malformed bots list on the base", () => {
 
 test("a drive pass still refuses a malformed field that it reads from the checkout", () => {
   const result = runConfig(
-    `${GATES}review:\n  bots: 7\n  scanner_apps: 7\n`,
+    `${GATES}review:\n  bots: 7\n  required_checks: 7\n`,
     GATES,
   );
   expectSpawnExit(result, 2);
-  expect(result.stderr).toContain("review.scanner_apps");
+  expect(result.stderr).toContain("review.required_checks");
 });
 
 test("an interactive session refuses a malformed bots list in the checkout", () => {

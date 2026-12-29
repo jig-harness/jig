@@ -1360,9 +1360,9 @@ re-arms on a later head, and `narrow` or a free-form answer (`other`) carries
 to a pass on the answered head while withholding convergence until the change
 is back under budget (or authorized otherwise). An over-budget head with
 missing opening evidence (`unresolved`) is recoverable through the same
-`park-budget` authorization. An unreadable base-branch policy leaves the
-budget unmeasured without withholding convergence, and without a budget a
-drive behaves as before. The settings are `drive.growth_rounds`, `drive.growth_ratio` and
+`park-budget` authorization. A base-branch policy that cannot be read
+withholds convergence; without a budget a drive behaves as before. The
+settings are `drive.growth_rounds`, `drive.growth_ratio` and
 `drive.growth_floor_lines` ([configuration reference](../../CONFIGURATION.md)).
 
 ### Recovering a stranded CI hold

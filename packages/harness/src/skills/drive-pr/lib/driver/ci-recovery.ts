@@ -9,7 +9,7 @@ import { retryWitness } from "./ci-retry-wait.ts";
 import { reviewedRerunFailedOnceSetting } from "./ci-attempts-config.ts";
 import { failedCheckForge } from "./ci-retry-forge.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 import { failedRunsField } from "./failed-runs.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {

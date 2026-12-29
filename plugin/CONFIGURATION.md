@@ -204,6 +204,10 @@ drop a required check, name another reviewer or raise a limit for the layers
 above it. The user file, environment overrides and command-line options keep
 their usual precedence. Interactive sessions continue to use the working tree.
 
+`JIG_OVERLAY` still names another file. A file outside the checkout belongs to
+the host, where no pull request can edit it, and is read as it is. A file
+inside the checkout is read as the same commit holds it.
+
 A pull request that targets another long-lived branch, such as a release
 branch, is judged by the integration branch as well. To judge it by its own
 base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
@@ -213,9 +217,18 @@ base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
   `review.sticky_marker`, `review.reviewed_sha_marker`,
   `review.skip_notice_marker` and `review.severity_formats`. The timing of the
   Ready transition comes from `pull_requests.mark_ready`.
+- Code-scanning findings count as `review.code_scanning_severities` and
+  `review.scanner_apps` say.
 - CI certification uses `ci.required_checks` and `ci.hold_label` from the base.
 - The driver reads `drive.max_total_rounds` and `drive.max_wall_clock_hours`
-  from the base when it sets the launch's round and wall-clock limits.
+  from the base when it sets the launch's round and wall-clock limits, and
+  `drive.ci_repair_rounds`, `drive.pass_deadline_retries` and
+  `drive.pass_transport_retries` when it sets how often a pass may be tried
+  again.
+- The size budget (`pull_requests.size_budget`) and the growth signal
+  (`drive.growth_rounds`, `drive.growth_ratio`, `drive.growth_floor_lines`)
+  come from the same commit. They take no value from the host's files or from
+  the environment.
 - A pass selects its local validation from `gates.command`,
   `drive.validation_plan_command` and `drive.change_areas_catalog` on the base.
   Commands run in the worktree so they can check the proposed changes.
@@ -227,7 +240,9 @@ The drive names a setting once if its proposed value differs from the value
 it uses. The new value takes effect once it lands on the branch that the drive
 reads. If the driver cannot read or validate the configuration of the base or,
 for a stacked pull request, of the integration branch, it stops and names the
-reason.
+reason. It reads again for about 40 seconds first, so a short network failure
+does not end a drive. A spent GitHub rate limit is waited for between rounds
+when its reset is near, and otherwise stops the drive until the reset.
 A readable base with no configuration file takes the ordinary defaults and
 the host's configuration layers.
 
@@ -2070,7 +2085,7 @@ These are set per machine or per run, not committed:
 
 | Variable | What it does |
 |----------|--------------|
-| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own |
+| `JIG_OVERLAY` | Path of the configuration file to read instead of the repository's own. For the settings a drive reads from the base branch, a file inside the checkout is read as [the base has it](#configuration-a-drive-reads-from-the-base-branch) |
 | `JIG_CONSUMER_ROOT` | The repository root, instead of the nearest folder holding `.git` |
 | `JIG_HOME` | The folder holding the user layer's `jig.yaml` and the host-local files beside it (the dispatcher's `dispatch.yaml`, orchestration notebooks under `orchestrate/`, the [standalone harness](README.md#the-standalone-harness) under `harness/`), instead of `~/.jig` |
 | `JIG_USER_LAYER` | `off` leaves the user layer out (see [configuration layers](#configuration-layers)) |
@@ -2095,7 +2110,7 @@ These are set per machine or per run, not committed:
 | `DRIVE_PR_LEDGER` | `off` makes `drive.ts` drive without the drive ledger on the pull request: no seeding from it, no check for another clone's driver, no writes; `on` or unset uses it ([where its state lives](skills/drive-pr/README.md#where-its-state-lives)) |
 | `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value. See also [configuration a drive reads from the base branch](#configuration-a-drive-reads-from-the-base-branch). |
 | `DRIVE_PR_POLICY_INTEGRATION_BRANCH` | Set by the driver to the integration branch it verified when resolving the policy base. When checks are derived from branch protection, this bounds the walk down the stack. |
-| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Unset otherwise; the driver removes any inherited value |
+| `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Empty otherwise; the driver replaces any inherited value |
 | `DRIVE_PR_STATE_DIR` | State root: rounds, locks and leases live in its database, `state.sqlite`, keyed by clone, and each clone's log and kept files in its `<clone-key>/` subdirectory. An inherited resolved clone directory is also accepted. A root holding a drive's files directly refuses until they are relocated. |
 | `JIG_VERIFICATION_FIT_LOG` | Where verification-fit verdicts are logged |
 | `DEV_DASHBOARD_DIR` | Overrides `fleet_health.snapshot_dir` |

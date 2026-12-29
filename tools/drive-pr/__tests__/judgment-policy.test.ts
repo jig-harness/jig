@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -7,12 +7,15 @@ import {
 } from "./scratch-policy-commit.ts";
 import { PASS_NOOP, runDriveIn } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { parseCodeScanningSeverities } from "../../../packages/harness/src/shared/review-threads/code-scanning-severity.ts";
+import { DRIVE_JUDGMENT_FIELDS } from "../../../plugin/shared/drive/judgment-policy.ts";
 import {
   gitCleanEnv,
   makeScratchRepo,
   probeIn,
   REPO_ROOT,
   REVIEWER_RUN,
+  tmpRoot,
   useDrivePrSuite,
   writeFixture,
 } from "./drive-pr-harness.ts";
@@ -45,7 +48,11 @@ const HEAD = {
   gates: { command: "head-check" },
 };
 
-function fixture(name: string, baseText = JSON.stringify(BASE)) {
+function fixture(
+  name: string,
+  baseText = JSON.stringify(BASE),
+  headText = JSON.stringify(HEAD),
+) {
   const { dir } = makeScratchRepo(name);
   const env = { ...gitCleanEnv(), JIG_OVERLAY: "", JIG_USER_LAYER: "off" };
   const git = (...args: string[]) => {
@@ -70,24 +77,59 @@ function fixture(name: string, baseText = JSON.stringify(BASE)) {
   git("commit", "-qm", "base policy");
   const base = git("rev-parse", "HEAD");
   git("switch", "-qc", "feature");
-  writeFileSync(config, JSON.stringify(HEAD));
+  writeFileSync(config, headText);
   git("commit", "-qam", "branch policy");
   const head = git("rev-parse", "HEAD");
   return { dir, base, head, env, git };
 }
 
-const readings = [
-  ["review.reviewer_app", "o.reviewerApp()", BASE.review.reviewer_app, ""],
+/** Each setting, how the drive reads it, and what the base and the pull request set. */
+const readings: [
+  field: string,
+  expression: string,
+  base: unknown,
+  head: unknown,
+][] = [
+  ["review.reviewer_app", "o.reviewerApp()", "base-reviewer", "head-reviewer"],
+  ["review.reviewer_check_pattern", "o.reviewerCheckPattern()", "^b$", "^h$"],
   [
-    "review.reviewer_check_pattern",
-    "o.reviewerCheckPattern()",
-    "^Posting review$",
-    "^ai[ _-]?review(\\s*\\(.+\\))?$",
+    "review.reviewer_evidence",
+    "o.reviewerEvidence()",
+    "review_object",
+    "sticky",
   ],
+  ["review.bots", "r.procedureReviewConfig().bots", ["b[bot]"], ["h[bot]"]],
+  [
+    "review.scanner_apps",
+    "r.procedureReviewConfig().scanner_apps",
+    ["base-scanner"],
+    ["head-scanner"],
+  ],
+  [
+    "review.code_scanning_severities",
+    "s.codeScanningSeverities()",
+    { critical: "high" },
+    { critical: "low" },
+  ],
+  ["review.sticky_marker", "o.stickyMarker()", "base-sticky", "head-sticky"],
+  ["review.reviewed_sha_marker", "o.reviewedShaMarker()", "b-sha", "h-sha"],
+  ["review.skip_notice_marker", "o.skipNoticeMarker()", "b-skip", "h-skip"],
+  [
+    "review.severity_formats",
+    "o.reviewSeverityFormats()",
+    { base: { high: "B" } },
+    { head: { high: "H" } },
+  ],
+  ["pull_requests.mark_ready", "p.driveMarkReadySetting()", "never", 1],
+  ["pull_requests.size_budget", "g.sizeBudgetSetting().value", 200, 1_000_000],
   ["ci.required_checks", "o.requiredChecksSetting()", ["gates"], []],
-  ["ci.hold_label", "o.ciHoldLabelSetting() ?? null", "ci:hold", null],
+  ["ci.hold_label", "o.ciHoldLabelSetting()", "ci:hold", "head:hold"],
   ["drive.max_total_rounds", "c.maxTotalRoundsSetting().value", 4, 40],
   ["drive.max_wall_clock_hours", "c.maxWallClockHoursSetting()?.value", 2, 20],
+  ["drive.ci_repair_rounds", "o.ciRepairRoundsSetting()", 1, 90],
+  ["drive.pass_deadline_retries", "o.passDeadlineRetriesSetting()", 1, 90],
+  ["drive.pass_transport_retries", "o.passTransportRetriesSetting()", 1, 90],
+  ["drive.growth_rounds", "g.growthSettings().value.rounds", 2, 9],
   ["gates.command", "o.gatesCommand()", "base-check", "head-check"],
   [
     "drive.validation_plan_command",
@@ -101,7 +143,20 @@ const readings = [
     "base-areas.yaml",
     "head-areas.yaml",
   ],
-] as const;
+];
+
+/** A configuration that sets every field of `readings` to its base or head value. */
+function everyField(side: "base" | "head"): string {
+  const config: Record<string, Record<string, unknown>> = {};
+  for (const [field, , base, head] of readings) {
+    const [section = "", key = ""] = field.split(".");
+    config[section] = {
+      ...config[section],
+      [key]: side === "base" ? base : head,
+    };
+  }
+  return JSON.stringify(config);
+}
 
 function read(
   repo: ReturnType<typeof fixture>,
@@ -119,6 +174,15 @@ function read(
       "-e",
       `const o = await import(${JSON.stringify(overlay)});
      const c = await import(${JSON.stringify(circuit)});
+     const [g, j, p, r, s] = await Promise.all(${JSON.stringify(
+       [
+         "packages/harness/src/skills/drive-pr/lib/status/growth-config.ts",
+         "plugin/shared/drive/judgment-policy.ts",
+         "plugin/shared/drive/pr-policy.ts",
+         "packages/harness/src/skills/resolve-review-comments/lib/review-config.ts",
+         "packages/harness/src/shared/review-threads/code-scanning-severity.ts",
+       ].map((path) => join(REPO_ROOT, path)),
+     )}.map((path) => import(path)));
      console.log(JSON.stringify(${expression}));`,
     ],
     {
@@ -137,21 +201,63 @@ function read(
   return JSON.parse(output.stdout);
 }
 
-for (const [field, expression, fromBase, fromHead] of readings) {
-  test(`a drive pass reads ${field} from the base`, () => {
-    const repo = fixture("pass-" + field);
+/** Every reading of `readings` in one process, by field. */
+function readAll(
+  repo: ReturnType<typeof fixture>,
+  env: Record<string, string>,
+): Record<string, unknown> {
+  const all = readings.map(
+    ([field, expression]) => `[${JSON.stringify(field)}, ${expression}]`,
+  );
+  return read(repo, `Object.fromEntries([${all.join(", ")}])`, env) as Record<
+    string,
+    unknown
+  >;
+}
+
+describe("the settings that judge a pull request", () => {
+  let repo: ReturnType<typeof fixture>;
+  let fromBase: Record<string, unknown>;
+  let fromHead: Record<string, unknown>;
+  beforeAll(() => {
+    repo = fixture("every-field", everyField("base"), everyField("head"));
+    [fromBase, fromHead] = (["base", "head"] as const).map((side) =>
+      Object.fromEntries(
+        readings.map(([field, , base, head]) => {
+          const set = side === "base" ? base : head;
+          return [
+            field,
+            field === "review.code_scanning_severities"
+              ? {
+                  ...parseCodeScanningSeverities(undefined),
+                  ...(set as object),
+                }
+              : set,
+          ];
+        }),
+      ),
+    ) as [Record<string, unknown>, Record<string, unknown>];
+  });
+
+  test("each have a reading here", () => {
+    const read = new Set(readings.map(([field]) => field));
     expect(
-      read(repo, expression, {
+      [...DRIVE_JUDGMENT_FIELDS].filter((field) => !read.has(field)),
+    ).toEqual([]);
+  });
+
+  test("come from the base in a drive pass", () => {
+    expect(
+      readAll(repo, {
         DRIVE_PR_TARGET: "999",
         DRIVE_PR_POLICY_BASE: repo.base,
       }),
     ).toEqual(fromBase);
   });
 
-  test(`a stacked pull request reads ${field} from the integration branch`, () => {
-    const repo = fixture("stacked-" + field);
+  test("come from the integration branch for a stacked pull request", () => {
     expect(
-      read(repo, expression, {
+      readAll(repo, {
         DRIVE_PR_TARGET: "999",
         DRIVE_PR_POLICY_BASE: repo.head,
         DRIVE_PR_POLICY_BOUND: repo.base,
@@ -159,11 +265,44 @@ for (const [field, expression, fromBase, fromHead] of readings) {
     ).toEqual(fromBase);
   });
 
-  test(`an interactive session reads ${field} from the checkout`, () => {
-    const repo = fixture("interactive-" + field);
-    expect(read(repo, expression, {})).toEqual(fromHead);
+  test("come from the checkout in an interactive session", () => {
+    expect(readAll(repo, {})).toEqual(fromHead);
   });
-}
+});
+
+describe("JIG_OVERLAY in a drive pass", () => {
+  const pass = (repo: ReturnType<typeof fixture>, overlay: string) =>
+    read(repo, "[o.reviewerApp(), j.changedDriveJudgmentFields()]", {
+      DRIVE_PR_TARGET: "999",
+      DRIVE_PR_POLICY_BASE: repo.base,
+      JIG_OVERLAY: overlay,
+    });
+  const reviewer = (app: string) =>
+    JSON.stringify({ review: { reviewer_app: app } });
+
+  test("is read as it is when it names a file outside the checkout", () => {
+    const repo = fixture("host-overlay");
+    const overlay = join(tmpRoot, "host-overlay.yaml");
+    writeFileSync(overlay, reviewer("host-reviewer"));
+    // Nothing that the pull request changes is in force, so nothing is announced.
+    expect(pass(repo, overlay)).toEqual(["host-reviewer", []]);
+  });
+
+  test("is read as the base has it when it names a file in the checkout", () => {
+    const repo = fixture("own-overlay");
+    const overlay = join(repo.dir, "other.yaml");
+    repo.git("switch", "-q", "--detach", repo.base);
+    writeFileSync(overlay, reviewer("base-reviewer"));
+    repo.git("add", "other.yaml");
+    repo.git("commit", "-qm", "another configuration file");
+    const base = repo.git("rev-parse", "HEAD");
+    writeFileSync(overlay, reviewer("head-reviewer"));
+    const own = { ...repo, base };
+    const expected = ["base-reviewer", ["review.reviewer_app"]];
+    expect(pass(own, overlay)).toEqual(expected);
+    expect(pass(own, "other.yaml")).toEqual(expected);
+  });
+});
 
 test("a drive pass still honours environment overrides above the base", () => {
   const repo = fixture("env-override");
@@ -176,20 +315,24 @@ test("a drive pass still honours environment overrides above the base", () => {
   ).toEqual(["run-override"]);
 });
 
-test("a stacked pull request whose integration branch cannot be read is refused", () => {
-  const repo = fixture("stacked-unreadable");
-  expect(
-    read(
-      repo,
-      "(() => { try { return o.requiredChecksSetting(); } catch (e) { return e.message; } })()",
-      {
-        DRIVE_PR_TARGET: "999",
-        DRIVE_PR_POLICY_BASE: repo.head,
-        DRIVE_PR_POLICY_BOUND: "f".repeat(40),
-      },
-    ),
-  ).toContain("cannot read the integration branch's configuration");
-});
+for (const [label, bound, branch] of [
+  ["the base", "", "base"],
+  ["the integration branch of a stack", "f".repeat(40), "integration"],
+] as const)
+  test(`a drive refuses its settings when ${label} cannot be read`, () => {
+    const repo = fixture(`unreadable-${branch}`);
+    expect(
+      read(
+        repo,
+        "(() => { try { return o.requiredChecksSetting(); } catch (e) { return e.message; } })()",
+        {
+          DRIVE_PR_TARGET: "999",
+          DRIVE_PR_POLICY_BASE: bound === "" ? "f".repeat(40) : repo.head,
+          DRIVE_PR_POLICY_BOUND: bound,
+        },
+      ),
+    ).toContain(`cannot read the ${branch} branch's configuration`);
+  });
 
 test("the base and user file keep their layer order during a drive", () => {
   const repo = fixture("user-layer");

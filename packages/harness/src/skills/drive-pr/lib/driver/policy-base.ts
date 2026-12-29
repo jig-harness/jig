@@ -18,19 +18,15 @@
  * `$DRIVE_PR_POLICY_BOUND`, and the layer below can only narrow what that
  * policy allows. The settings that judge the pull request come from the
  * integration branch alone (`shared/drive/judgment-policy.ts`). The variable
- * is unset when the base is the integration branch. The
+ * is empty when the base is the integration branch. The
  * integration branch is never read from the checkout's own
  * `repository.base_branch`, which the pull request could set to its own base:
  * it is the `repository.base_branch` the repository's default branch commits
  * (reviewed policy), else that default branch itself.
  */
 import { fail } from "../../../../../../../plugin/shared/cli.ts";
-import {
-  changedDriveJudgmentFields,
-  drivesStackedLayer,
-  POLICY_INTEGRATION_BRANCH,
-} from "../../../../../../../plugin/shared/drive/judgment-policy.ts";
-import { validateDriveJudgmentPolicy } from "../judgment-policy.ts";
+import { POLICY_INTEGRATION_BRANCH } from "../../../../../../../plugin/shared/drive/judgment-policy.ts";
+import { POLICY_UNREADABLE_VARIABLE } from "../../../../../../../plugin/shared/ci-repair-policy.ts";
 import {
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
@@ -160,26 +156,24 @@ export async function resolvePolicyBase(
 
 /**
  * Resolve pull request `pr`'s base-branch commit and export it as
- * `$DRIVE_PR_POLICY_BASE`; empty when it cannot be resolved. Returns the
- * commit, or the reason it could not be resolved, for the caller to print
+ * `$DRIVE_PR_POLICY_BASE`; empty when it cannot be resolved. A variable
+ * without a value is exported empty rather than left unset: Bun would fill an
+ * unset one from an environment file that the pull request can add. Returns
+ * the commit, or the reason it could not be resolved, for the caller to print
  * beside the autonomy line.
  */
-async function exportPolicyBase(
+export async function exportPolicyBase(
   pr: string,
   root: string = consumerRoot(),
 ): Promise<{ commit: string } | { error: string }> {
   const result = await resolvePolicyBase(pr, root);
   const failed = "error" in result;
   process.env[POLICY_BASE_VARIABLE] = failed ? "" : result.commit;
-  if (failed) process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
-  else delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;
-  if (failed) delete process.env[POLICY_INTEGRATION_BRANCH];
-  else
-    process.env[POLICY_INTEGRATION_BRANCH] =
-      result.boundBranch ?? result.branch;
-  if (!failed && result.bound !== undefined)
-    process.env[POLICY_BOUND_VARIABLE] = result.bound;
-  else delete process.env[POLICY_BOUND_VARIABLE];
+  process.env[POLICY_UNREADABLE_VARIABLE] = failed ? "1" : "";
+  process.env[POLICY_INTEGRATION_BRANCH] = failed
+    ? ""
+    : (result.boundBranch ?? result.branch);
+  process.env[POLICY_BOUND_VARIABLE] = failed ? "" : (result.bound ?? "");
   return failed ? result : { commit: result.commit };
 }
 
@@ -266,31 +260,6 @@ function policyBaseNotice(
   return "error" in resolved
     ? `autonomy policy: ${resolved.error}; the policy fails closed (attended, every decision parked under human-decision) until the base branch reads`
     : null;
-}
-
-const announcedFields = new Set<string>();
-
-/** Refresh the driver policy before making decisions or arming another pass. */
-export async function announcePolicyBase(pr: string): Promise<void> {
-  const resolved = await exportPolicyBase(pr);
-  if ("error" in resolved)
-    fail(
-      1,
-      `drive policy cannot read the base configuration: ${resolved.error}`,
-    );
-  validateDriveJudgmentPolicy();
-  const changed = changedDriveJudgmentFields().filter(
-    (field) => !announcedFields.has(field),
-  );
-  if (changed.length > 0) {
-    for (const field of changed) announcedFields.add(field);
-    const [branch, stack] = drivesStackedLayer()
-      ? ["integration branch", " or a layer below it"]
-      : ["base", ""];
-    console.error(
-      `drive policy: using ${branch} values for settings changed by this pull request${stack}: ${changed.join(", ")}`,
-    );
-  }
 }
 
 /**

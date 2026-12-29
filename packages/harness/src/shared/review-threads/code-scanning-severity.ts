@@ -1,5 +1,5 @@
 /** The alert's own rule levels, independent of its review comment's text. */
-import { readConfig } from "../../../../../plugin/shared/consumer.ts";
+import { driveOverlayValue } from "../../../../../plugin/shared/drive/overlay.ts";
 import { DecodeError, isRecord } from "../../../../../plugin/shared/guards.ts";
 
 export type AlertSeverity = "blocker" | "high" | "medium" | "low";
@@ -41,8 +41,7 @@ export function parseCodeScanningSeverities(
 }
 
 export function codeScanningSeverities(): Record<string, AlertSeverity> {
-  const review = readConfig().review;
   return parseCodeScanningSeverities(
-    isRecord(review) ? review.code_scanning_severities : undefined,
+    driveOverlayValue("review", "code_scanning_severities"),
   );
 }

@@ -205,7 +205,7 @@ describe("drive.ts restarts a pass after a transient provider transport reset", 
     const r = await runDriveIn(
       dir,
       stateDir,
-      ["--no-head-sync", "--", "sh", "-c", "echo RAN_THE_PASS; exit 0"],
+      ["--no-head-sync", "--", "sh", "-c", "echo RAN_THE_PASS 999; exit 0"],
       scratchClean.dir,
       { env: { JIG__DRIVE__PASS_TRANSPORT_RETRIES: "ten" } },
     );

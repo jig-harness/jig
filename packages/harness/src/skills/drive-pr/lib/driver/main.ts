@@ -99,7 +99,7 @@ import {
   type RearmPass,
   type RearmRouting,
 } from "./rearm.ts";
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import { armLedger, ledgerIdentity, publishStartup } from "./ledger.ts";
 import { ledgerSettlement } from "./ledger-settlement.ts";
@@ -271,8 +271,6 @@ async function drive(ctx: DriveContext): Promise<number> {
   driverRuntime.passModel = pass.model;
 
   const maxRoundsN = resolveMaxRounds(maxRounds);
-  const deadlineRetryBudget = resolvePassDeadlineRetries();
-  const transportRetryBudget = resolvePassTransportRetries();
 
   applyPassTimeout(passTimeout);
 
@@ -497,6 +495,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   await ignoreDriveContext(diag.worktree, dryRun);
   // Resolve the drive policy before reading the limits.
   await announcePolicyBase(pr);
+  const deadlineRetryBudget = resolvePassDeadlineRetries();
+  const transportRetryBudget = resolvePassTransportRetries();
   const registry = createDriverRegistry(held);
   await startDriverObservation(
     stateDir,

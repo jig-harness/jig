@@ -1,5 +1,5 @@
 import { deferralTrackerConfig } from "./deferral-config.ts";
-import { procedureReviewConfig, type ReviewConfig } from "./review-config.ts";
+import { procedureReviewConfig } from "./review-config.ts";
 import { JigError } from "../../../../../../plugin/shared/outcome.ts";
 /** Tracker-independent command boundary for deferred findings. */
 import { fail } from "../../../../../../plugin/shared/cli.ts";
@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import {
   consumerRoot,
   readConfig,
+  type ReviewConfig,
 } from "../../../../../../plugin/shared/consumer.ts";
 import {
   facetsOf,

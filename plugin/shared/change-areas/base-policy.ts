@@ -8,19 +8,10 @@
  * layers, and a path outside the repository, are the host's own, which no
  * change can edit, and are read as they are.
  */
-import { realpathSync } from "node:fs";
-import {
-  basename,
-  dirname,
-  isAbsolute,
-  join,
-  relative,
-  resolve,
-  sep,
-} from "node:path";
+import { join, resolve } from "node:path";
 import { nonEmpty, OVERLAY_RELPATH } from "../config-layers.ts";
 import { layeredConfig } from "../consumer.ts";
-import { swallow } from "../errors.ts";
+import { insideTop } from "../repository-path.ts";
 import { GitContextError, GitError, type GitRunner } from "./resolve.ts";
 
 /** The commit a change is judged by. */
@@ -66,40 +57,6 @@ export function policyBase(ref: string, git: GitRunner): PolicyBase {
   }
   const top = git(["rev-parse", "--show-toplevel"]).replace(/\r?\n$/, "");
   return { ref, commit, top, git };
-}
-
-/** Where `path` really is; its parent's real place when it does not exist. */
-function located(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch (err) {
-    swallow(err, "the path is not on disk; its parent says where it would be");
-  }
-  try {
-    return join(realpathSync(dirname(path)), basename(path));
-  } catch (err) {
-    swallow(err, "nor is its parent; the path is taken as written");
-    return path;
-  }
-}
-
-/** `path` (absolute) as git names it below `top`, or `null` when it lies outside. */
-function insideTop(top: string, path: string): string | null {
-  // As written first: a link inside the repository is the repository's.
-  for (const [from, to] of [
-    [top, path],
-    [located(top), located(path)],
-  ] as const) {
-    const rel = relative(from, to);
-    if (
-      rel !== "" &&
-      rel !== ".." &&
-      !rel.startsWith(`..${sep}`) &&
-      !isAbsolute(rel)
-    )
-      return rel.split(sep).join("/");
-  }
-  return null;
 }
 
 /** The base's copy of the file at `path` (absolute), or `null` for one outside the repository. */

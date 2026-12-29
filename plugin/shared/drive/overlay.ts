@@ -389,11 +389,11 @@ export const DEFAULT_PASS_TRANSPORT_RETRIES = 2;
 
 /** `drive.pass_deadline_retries`: whole number ≥ 0; `undefined` when not configured. */
 export function passDeadlineRetriesSetting(): number | undefined {
-  const value = section("drive").pass_deadline_retries;
+  const value = driveOverlayValue("drive", "pass_deadline_retries");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.pass_deadline_retries"),
+      driveOverlaySource("drive.pass_deadline_retries"),
       "$.drive.pass_deadline_retries",
       "must be a whole number of at least 0",
     );
@@ -402,11 +402,11 @@ export function passDeadlineRetriesSetting(): number | undefined {
 
 /** `drive.pass_transport_retries`: whole number ≥ 0; `undefined` when not configured. */
 export function passTransportRetriesSetting(): number | undefined {
-  const value = section("drive").pass_transport_retries;
+  const value = driveOverlayValue("drive", "pass_transport_retries");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.pass_transport_retries"),
+      driveOverlaySource("drive.pass_transport_retries"),
       "$.drive.pass_transport_retries",
       "must be a whole number of at least 0",
     );
@@ -415,11 +415,11 @@ export function passTransportRetriesSetting(): number | undefined {
 
 /** `drive.ci_repair_rounds`: whole number ≥ 0; `undefined` when not configured. */
 export function ciRepairRoundsSetting(): number | undefined {
-  const value = section("drive").ci_repair_rounds;
+  const value = driveOverlayValue("drive", "ci_repair_rounds");
   if (value === undefined || value === null) return undefined;
   if (!Number.isSafeInteger(value) || (value as number) < 0)
     throw new DecodeError(
-      configSource("drive.ci_repair_rounds"),
+      driveOverlaySource("drive.ci_repair_rounds"),
       "$.drive.ci_repair_rounds",
       "must be a whole number of at least 0",
     );
@@ -691,7 +691,7 @@ export async function baseBranch(
       ],
       {
         cwd: root,
-        stderr: "ignore",
+        stderr: "pipe",
         ...definedFields({ timeoutSec }),
       },
     );
@@ -808,7 +808,7 @@ async function pullRequestBase(
     ["pr", "view", ...selector, "--json", "baseRefName,url"],
     {
       cwd: root,
-      stderr: "ignore",
+      stderr: "pipe",
       ...definedFields({ timeoutSec }),
     },
   );

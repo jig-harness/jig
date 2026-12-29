@@ -59,9 +59,9 @@ interface DriverRoundOptions {
   circuit?: CircuitLimits;
   forward: string[];
   probeFlags: string[];
-  /** `drive.pass_deadline_retries`, resolved before the locks were taken. */
+  /** `drive.pass_deadline_retries`, resolved with the drive's policy. */
   deadlineRetryBudget: number;
-  /** `drive.pass_transport_retries`, resolved before the locks were taken. */
+  /** `drive.pass_transport_retries`, resolved with the drive's policy. */
   transportRetryBudget: number;
   /** What the first pass is told: a takeover, the answers a re-arm read, the stop it was armed after. */
   firstPassNotice: string;

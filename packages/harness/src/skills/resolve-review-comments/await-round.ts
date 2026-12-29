@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
-import {
-  procedureReviewConfig,
-  type ReviewConfig,
-} from "./lib/review-config.ts";
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { argumentValue } from "./lib/argv.ts";
-import { reviewerSelection } from "../../../../../plugin/shared/consumer.ts";
+import {
+  type ReviewConfig,
+  reviewerSelection,
+} from "../../../../../plugin/shared/consumer.ts";
 
 /**
  * Block until the next review round is ready to work, or until the PR

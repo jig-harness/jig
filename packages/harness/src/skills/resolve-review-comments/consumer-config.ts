@@ -11,16 +11,14 @@
  * Exit codes: 0 configuration usable; 2 configuration missing or invalid.
  */
 
-import {
-  procedureReviewConfig,
-  type ReviewConfig,
-} from "./lib/review-config.ts";
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   botEntries,
   consumerRoot,
   overlayPath,
   readOverlay,
+  type ReviewConfig,
   reviewerSelection,
   sourceIn,
   withSource,

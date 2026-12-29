@@ -5,10 +5,13 @@ import { holdLabelPolicy } from "../../../../../../plugin/shared/drive/ci-policy
 import { driveJudgmentConfig } from "../../../../../../plugin/shared/drive/judgment-policy.ts";
 import {
   changeAreasCatalogPath,
+  ciRepairRoundsSetting,
   driveOverlaySource,
   driveOverlayValue,
   reviewSeverityFormats,
   gatesCommand,
+  passDeadlineRetriesSetting,
+  passTransportRetriesSetting,
   requiredChecksSetting,
   reviewerApp,
   reviewerCheckPattern,
@@ -20,6 +23,7 @@ import {
 } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { driveMarkReadySetting } from "../../../../../../plugin/shared/drive/pr-policy.ts";
 import { parseSeverityFormats } from "../../../../../../plugin/shared/drive/severity-formats.ts";
+import { codeScanningSeverities } from "../../../shared/review-threads/code-scanning-severity.ts";
 import {
   maxTotalRoundsSetting,
   maxWallClockHoursSetting,
@@ -66,7 +70,12 @@ export function validateDriveJudgmentPolicy(): void {
     reviewerApp();
     reviewerCheck();
     reviewerEvidence();
-    parseReviewConfig({ bots: driveOverlayValue("review", "bots") ?? [] });
+    for (const list of ["bots", "scanner_apps"] as const) {
+      const value = driveOverlayValue("review", list);
+      if (value !== undefined && value !== null)
+        parseReviewConfig({ [list]: value });
+    }
+    codeScanningSeverities();
     driveMarkReadySetting();
     parseSeverityFormats(
       reviewSeverityFormats(),
@@ -79,6 +88,9 @@ export function validateDriveJudgmentPolicy(): void {
     holdLabelPolicy();
     maxTotalRoundsSetting();
     maxWallClockHoursSetting();
+    ciRepairRoundsSetting();
+    passDeadlineRetriesSetting();
+    passTransportRetriesSetting();
     gatesCommand();
     validationPlanCommand();
     changeAreasCatalogPath();
