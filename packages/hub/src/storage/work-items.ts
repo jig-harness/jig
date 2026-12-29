@@ -33,7 +33,7 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
-import { type DeclineReason, lastDecline } from "./offer-declines.ts";
+import { type Unoffered, unoffered } from "./pickups.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
 import { changeField, changeReader, sourceChangedAt } from "./source-change.ts";
@@ -80,7 +80,7 @@ import {
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem extends PullState {
+export interface WorkItem extends PullState, Unoffered {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -105,7 +105,6 @@ export interface WorkItem extends PullState {
   readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
-  readonly lastDecline?: DeclineReason;
   /** The host of that offer, and the runners it passes over now. */
   readonly offeredTo?: {
     readonly hostId: string;
@@ -295,8 +294,7 @@ export function workItemOperations(
     const offer = openOffer(workId, nowMs);
     if (offer) return offer;
     if (!hasOrder || running) return {};
-    const decline = lastDecline(db, workId, nowMs);
-    return decline ? { lastDecline: decline } : {};
+    return unoffered(db, workId, nowMs);
   }
 
   function orderOf(workId: string) {

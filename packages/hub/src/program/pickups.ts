@@ -26,7 +26,7 @@ import type {
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
-import type { PickupQuery } from "../storage/pickups.ts";
+import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
@@ -55,6 +55,7 @@ import {
   keptPickup,
   linearIssueNames,
   notForPickupText,
+  refusedPickup,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -324,6 +325,30 @@ export function createPickups(options: PickupOptions) {
       await readPartitionBlockers(names, query, unread, signal);
   }
 
+  /** Read the issues about to be offered of which only their own newer list of
+   * closing pull requests can tell that none closes them. */
+  async function readClosers(
+    { candidates }: Looked,
+    offers: EligibilityResult["offers"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const offered = new Set(offers.map(({ workId }) => workId));
+    const due = candidates.filter(
+      ({ issue: { workId } }) =>
+        offered.has(workId) && storage.closersDue(workId, clock.wallMs()),
+    );
+    for (const { names, issue } of due.slice(0, MAX_READS))
+      await source.refresher.refreshUnmoved(
+        {
+          partition: names.partition,
+          target: issue.item.item,
+          watermark: issue.watermark,
+        },
+        signal,
+        "pickup",
+      );
+  }
+
   async function persistBaseHolds(
     repositoryId: string,
     base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
@@ -462,6 +487,7 @@ export function createPickups(options: PickupOptions) {
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
     const offered: string[] = [];
+    const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
@@ -487,7 +513,10 @@ export function createPickups(options: PickupOptions) {
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
-      } else offered.push(workId);
+      } else {
+        offered.push(workId);
+        refused.push(...refusedPickup(candidate.issue, ok));
+      }
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
@@ -524,7 +553,7 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups(kept, offered);
+    const stored = await storage.keepPickups([...kept, ...refused], offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
@@ -586,6 +615,7 @@ export function createPickups(options: PickupOptions) {
       holdLabels: initialHoldLabels,
     };
     const offers = offersBeforeBases(looked, before);
+    await readClosers(looked, offers, signal);
     const wanted = policyRefreshRepos(
       offers.map(({ repo }) => repo),
       looked.candidates,

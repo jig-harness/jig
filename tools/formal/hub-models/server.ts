@@ -89,11 +89,12 @@ async function accepts(port: number): Promise<boolean> {
   });
 }
 
-/** One trivial check, so Quint downloads the pinned Apalache distribution. */
+/** One trivial check, so Quint downloads the pinned Apalache distribution.
+    Returns how the check ended and what it printed, unless it passed. */
 async function fetchApalache(
   index: HubModelIndex,
   env: Record<string, string | undefined>,
-): Promise<void> {
+): Promise<string | undefined> {
   const dir = mkdtempSync(join(tmpdir(), "jig-hub-models-"));
   try {
     const model = join(dir, "probe.qnt");
@@ -101,7 +102,7 @@ async function fetchApalache(
       model,
       "module probe {\n  var x: int\n  action init = x' = 0\n  action step = x' = x\n  val ok = true\n}\n",
     );
-    await runRooted(
+    const run = await runRooted(
       [
         "bunx",
         "--package",
@@ -116,9 +117,49 @@ async function fetchApalache(
       ],
       { cwd: dir, env, timeoutSec: 300 },
     );
+    return run.reported && run.code === 0
+      ? undefined
+      : `the check that installs it ${run.timedOut ? "timed out" : `ended with exit ${run.code}`}: ${run.output}`;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** Install the pinned Apalache unless it is there. Returns why it did not work:
+    Quint can leave the launcher in place and still fail its first check, and
+    that launcher is removed, so the next call does not take it for installed.
+    Nothing keeps two runs from installing at once, so runs that start together
+    need it installed before them. */
+export async function installApalache(
+  index: HubModelIndex,
+  env: Record<string, string | undefined>,
+): Promise<string | undefined> {
+  if (existsSync(apalacheBinary(index))) return undefined;
+  const problem = await fetchApalache(index, env);
+  if (problem !== undefined) {
+    rmSync(apalacheBinary(index), { force: true });
+    return problem;
+  }
+  if (existsSync(apalacheBinary(index))) return undefined;
+  return "the check that installs it passed, but left no Apalache behind";
+}
+
+/** Why the installed Apalache cannot be used: what it printed when it did not
+    start, or did not answer with the pinned version. */
+export async function apalacheProblem(
+  index: HubModelIndex,
+  env: Record<string, string | undefined>,
+): Promise<string | undefined> {
+  const run = await runRooted([apalacheBinary(index), "version"], {
+    cwd: tmpdir(),
+    env,
+    timeoutSec: 60,
+  });
+  return run.reported &&
+    run.code === 0 &&
+    run.stdout.trim() === index.tools.apalache
+    ? undefined
+    : `its version command ended with exit ${run.code}: ${run.output}`;
 }
 
 /** Start one Apalache server for every check, so each pays for the model and
@@ -128,8 +169,7 @@ export async function startSharedServer(
   env: Record<string, string | undefined>,
   scratch: string,
 ): Promise<SharedServer | undefined> {
-  if (!existsSync(apalacheBinary(index))) await fetchApalache(index, env);
-  if (!existsSync(apalacheBinary(index))) return undefined;
+  if ((await installApalache(index, env)) !== undefined) return undefined;
   // Without a way to tell whose process holds a listener, a server is never
   // shared: each check then falls back to its own.
   if (!listenerInspectionSupported()) return undefined;

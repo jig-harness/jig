@@ -132,6 +132,30 @@ describe.skipIf(
     }
   });
 
+  test("only the Hub can import the two names of node:sqlite that its backup uses", () => {
+    const hub = { ...MANIFEST, name: "@jig/hub" };
+    const problems = (program: string, manifest = hub, expected = "@jig/hub") =>
+      artifactProblems(artifact(undefined, program + GOOD, manifest), {
+        expectedPackage: expected,
+      }).join(" ");
+    const names = 'import { backup, DatabaseSync } from "node:sqlite";';
+    expect(problems(names)).toBe("");
+    for (const name of ["@jig/harness", "@jig/dispatcher", "@jig/front"])
+      expect(problems(names, { ...MANIFEST, name }, name)).toContain(
+        "imports node:sqlite; only these built-in modules",
+      );
+    for (const program of [
+      'import { StatementSync } from "node:sqlite";',
+      'import { backup, constants } from "node:sqlite";',
+      'import * as db from "node:sqlite";',
+      'import db from "node:sqlite";',
+      'export { backup } from "node:sqlite";',
+      'await import("node:sqlite");',
+      'import { backup } from "sqlite";',
+    ])
+      expect(problems(program)).toContain("sqlite");
+  });
+
   test("the Hub artifact can import its listener while offline execution still denies binds", () => {
     const manifest = { ...MANIFEST, name: "@jig/hub" };
     const options = { expectedPackage: "@jig/hub" };

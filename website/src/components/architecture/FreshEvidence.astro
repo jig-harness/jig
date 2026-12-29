@@ -7,7 +7,7 @@ import Chip from "./Chip.astro";
 import Wire from "./Wire.astro";
 
 const label =
-  "Commit A was reviewed and checked and was ready to merge, and a person asked for the merge. Then commit B arrived. Commit A is no longer ready ready and the request ended. Commit B was reviewed and checked, became ready, and a new request merged it into the main branch.";
+  "Commit A was reviewed and checked and was ready to merge, and a person asked for the merge. Then commit B arrived. Commit A is no longer ready and the request ended. Commit B was reviewed and checked, became ready, and a new request merged it into the main branch.";
 const HEADS = [
   [206, "Review and checks"],
   [560, "May it be merged?"],
@@ -46,36 +46,28 @@ const HEADS = [
     <text x="1138" y="12" font-size="15" text-anchor="middle">Main branch</text>
     <g data-from="5" class="ghost"><g><rect class="base" x="1066" y="203" width="144" height="46" rx="12" /><text x="1138" y="232" font-size="16" text-anchor="middle">commit B</text></g></g>
   </svg>
-  <svg class="slim" viewBox="0 0 288 622" role="img" aria-label={label}>
-    <rect class="frame" x="2" y="2" width="284" height="258" rx="17" />
-    <circle class="commit" cx="24" cy="30" r="10" /><text x="44" y="35" font-size="16">Commit A</text>
-    <text class="quiet" x="44" y="66" font-size="13.25">Review and checks</text>
-    <Chip x={44} y={74} w={112} h={36} tone="ok" text="review" size={13.5} from={1} until={2} />
-    <Chip x={164} y={74} w={112} h={36} tone="ok" text="checks" size={13.5} from={1} until={2} />
-    <Chip x={44} y={74} w={112} h={36} text="review of A" size={13.5} from={3} />
-    <Chip x={164} y={74} w={112} h={36} text="checks of A" size={13.5} from={3} />
-    <text class="quiet" x="44" y="134" font-size="13.25">May it be merged?</text>
-    <Chip x={44} y={142} w={196} h={36} tone="ok" text="ready" size={13.5} from={1} until={2} />
-    <Chip x={44} y={142} w={196} h={36} tone="stop" text="no longer ready" size={13.5} from={3} />
-    <text class="quiet" x="44" y="202" font-size="13.25">A person asks</text>
-    <Chip x={44} y={210} w={196} h={36} tone="wait" text="merge commit A" size={13.5} from={2} until={2} />
-    <Chip x={44} y={210} w={196} h={36} tone="stop" text="request ended" size={13.5} from={3} />
+  <svg class="slim" viewBox="0 0 288 372" role="img" aria-label={label}>
+    <rect class="frame" x="2" y="2" width="284" height="152" rx="15" />
+    <circle class="commit" cx="22" cy="22" r="9" /><text x="42" y="27" font-size="15.5">Commit A</text>
+    <Chip x={42} y={40} w={112} h={32} tone="ok" text="review" size={13.5} from={1} until={2} />
+    <Chip x={162} y={40} w={112} h={32} tone="ok" text="checks" size={13.5} from={1} until={2} />
+    <Chip x={42} y={40} w={112} h={32} text="review of A" size={13.5} from={3} />
+    <Chip x={162} y={40} w={112} h={32} text="checks of A" size={13.5} from={3} />
+    <Chip x={42} y={77} w={232} h={32} tone="ok" text="ready to merge" size={13.5} from={1} until={2} />
+    <Chip x={42} y={77} w={232} h={32} tone="stop" text="no longer ready" size={13.5} from={3} />
+    <Chip x={42} y={114} w={232} h={32} tone="wait" text="a person asks to merge A" size={13.5} from={2} until={2} />
+    <Chip x={42} y={114} w={232} h={32} tone="stop" text="the request for A ended" size={13.5} from={3} />
 
-    <Wire d="M24 40V292" from={3} />
-    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="274" width="284" height="258" rx="17" /><circle class="commit" cx="24" cy="302" r="10" /><text x="44" y="307" font-size="16">Commit B</text></g></g>
-    <g data-from="3"><g>
-      <text class="quiet" x="44" y="338" font-size="13.25">Review and checks</text>
-      <text class="quiet" x="44" y="406" font-size="13.25">May it be merged?</text>
-      <text class="quiet" x="44" y="474" font-size="13.25">A person asks</text>
-    </g></g>
-    <Chip x={44} y={346} w={196} h={36} tone="wait" text="nobody has read it yet" size={13.5} from={3} until={3} />
-    <Chip x={44} y={414} w={196} h={36} tone="wait" text="not ready yet" size={13.5} from={3} until={3} />
-    <Chip x={44} y={346} w={112} h={36} tone="ok" text="review" size={13.5} from={4} />
-    <Chip x={164} y={346} w={112} h={36} tone="ok" text="checks" size={13.5} from={4} />
-    <Chip x={44} y={414} w={196} h={36} tone="ok" text="ready" size={13.5} from={4} />
-    <Chip x={44} y={482} w={196} h={36} tone="ok" text="merge commit B" size={13.5} from={5} />
-    <Wire d="M142 518V566" tip={[142, 574, 90]} from={5} />
-    <g data-from="5" class="ghost"><g><rect class="base" x="2" y="576" width="284" height="42" rx="12" /><text x="144" y="602" font-size="14" text-anchor="middle">Main branch, with commit B</text></g></g>
+    <Wire d="M22 31V174" from={3} />
+    <g data-from="3" class="ghost"><g><rect class="frame new" x="2" y="163" width="284" height="152" rx="15" /><circle class="commit" cx="22" cy="183" r="9" /><text x="42" y="188" font-size="15.5">Commit B</text></g></g>
+    <Chip x={42} y={201} w={232} h={32} tone="wait" text="nobody has read it yet" size={13.5} from={3} until={3} />
+    <Chip x={42} y={238} w={232} h={32} tone="wait" text="not ready yet" size={13.5} from={3} until={3} />
+    <Chip x={42} y={201} w={112} h={32} tone="ok" text="review" size={13.5} from={4} />
+    <Chip x={162} y={201} w={112} h={32} tone="ok" text="checks" size={13.5} from={4} />
+    <Chip x={42} y={238} w={232} h={32} tone="ok" text="ready to merge" size={13.5} from={4} />
+    <Chip x={42} y={275} w={232} h={32} tone="ok" text="a person asks to merge B" size={13.5} from={5} />
+    <Wire d="M144 307V324" tip={[144, 332, 90]} from={5} />
+    <g data-from="5" class="ghost"><g><rect class="base" x="2" y="334" width="284" height="36" rx="11" /><text x="144" y="357" font-size="14" text-anchor="middle">Main branch, with commit B</text></g></g>
   </svg>
 </div>
 

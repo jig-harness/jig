@@ -12,6 +12,8 @@ export const oneMoreRoundOf = ({
 /** Why the rounds stopped, by how the item's summary begins. A read that lacks
  * evidence can follow a limit, and the summary does not say so: those words
  * claim nothing about earlier repairs. */
+const UNREAD_IN_TIME = "Jig did not get enough evidence in time";
+
 const STOPPED: readonly (readonly [string, string])[] = [
   [
     "Two repair rounds made no progress",
@@ -34,7 +36,7 @@ const STOPPED: readonly (readonly [string, string])[] = [
     "The repair rounds stopped because the reviewer of this commit did not report in time.",
   ],
   [
-    "Jig did not get enough evidence in time",
+    UNREAD_IN_TIME,
     "Jig could not read enough of this pull request from GitHub in time, so it cannot tell whether a repair is needed until it reads the pull request again.",
   ],
 ];
@@ -48,8 +50,9 @@ const unreadSince = ({ summary }: ViewerInboxItem): string | undefined => {
   return day && `${day} ${minute} UTC`;
 };
 
+/** Whether Jig could not read enough of this pull request, with or without a time. */
 export const isUnread = (item: ViewerInboxItem): boolean =>
-  unreadSince(item) !== undefined;
+  unreadSince(item) !== undefined || item.summary.startsWith(UNREAD_IN_TIME);
 
 export function roundsStopped(item: ViewerInboxItem): string {
   const since = unreadSince(item);
@@ -61,12 +64,12 @@ export function roundsStopped(item: ViewerInboxItem): string {
 }
 
 export const STOP_NEXT =
-  "Stop here ends the rounds until a person releases the stop in Work.";
+  "Stopping ends the rounds until a person releases the stop in Work.";
 
 export const roundNext = (item: ViewerInboxItem): string =>
   oneMoreRoundOf(item)
-    ? `One more round makes Jig read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
-    : `Jig cannot start another round as things stand. A new commit or a finished check may change that. ${STOP_NEXT}`;
+    ? `Open the pull request on GitHub, push a new commit, or ask Jig to read the pull request from GitHub again and, if this commit still needs a repair, offer exactly one more round. ${STOP_NEXT}`
+    : "Jig cannot start another round as things stand. Open the pull request on GitHub, push a new commit, or stop the rounds until a person releases the stop in Work.";
 
 /** The two presses of this card, in the words of `HubActions`. */
 export const ROUND_PRESSES = {
@@ -74,10 +77,20 @@ export const ROUND_PRESSES = {
     open: "One more round",
     ask: "Ask Jig for exactly one more repair round for this commit? It reads the pull request from GitHub first, and starts no round if nothing needs a repair.",
     send: "Ask for one round",
+    status: "One more round",
   },
   stop: {
     open: "Stop here",
-    ask: "Stop here? Jig starts no more work on this pull request and does not merge it until a person releases the stop in Work.",
+    ask: "Stop the rounds? Jig starts no more work on this pull request and does not merge it until a person releases the stop in Work.",
     send: "Stop the rounds",
+    status: "Stop the rounds",
   },
 } as const;
+
+/** Refusal words when asking for one more round on this card. */
+export const ROUND_RETRY_REFUSALS: Readonly<Record<string, string>> = {
+  "work-stopped":
+    "A hold or stop blocks another round. In Work, use Release a hold or stop, or release a related or wider control at its source (or ask whoever runs Jig). If a label holds the issue, remove it in the tracker, or ask the repository administrator to fix an invalid hold-label policy. Only a person can release a stop. Then choose Evaluate again or ask for one more round from Inbox.",
+  "budget-exhausted":
+    "Jig gives no further round now: one is open or running already, or the pull request has moved on. Look at it again in Work.",
+};

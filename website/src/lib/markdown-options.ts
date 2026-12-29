@@ -5,8 +5,9 @@
 import { unified } from "@astrojs/markdown-remark";
 import { rehypeBlocks } from "./rehype-blocks.ts";
 import { remarkRepoLinks } from "./remark-repo-links.ts";
+import type { Repository } from "./repository.ts";
 
-export function markdownOptions(repoRoot: string) {
+export function markdownOptions(repo: Repository) {
   return {
     // Shiki colors tokens with the --astro-code-* variables that
     // src/styles/global.css defines from the site's own palette, so the code
@@ -14,7 +15,7 @@ export function markdownOptions(repoRoot: string) {
     syntaxHighlight: { type: "shiki" as const },
     shikiConfig: { theme: "css-variables" as const },
     processor: unified({
-      remarkPlugins: [remarkRepoLinks({ repoRoot })],
+      remarkPlugins: [remarkRepoLinks(repo)],
       rehypePlugins: [rehypeBlocks],
     }),
   };
