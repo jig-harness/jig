@@ -410,155 +410,81 @@ export async function openHub(
     pushDelivery?: PushDeliveryHandle | undefined;
   };
 
+  function closedState(target: StartResources) {
+    return {
+      pushDelivery: !target.pushDelivery,
+      pushStore: !target.pushStore,
+      hostOffers: !target.hostOffers,
+      feed: !target.feed,
+      server: !target.server,
+      notices: !target.notices,
+      hub: !target.hub,
+    };
+  }
+
+  async function closeInstance(
+    target: StartResources,
+    closed: ReturnType<typeof closedState>,
+    errors: unknown[],
+    checkDefects?: () => void,
+  ) {
+    closed.pushDelivery = await runCleanupStep(
+      closed.pushDelivery,
+      errors,
+      () => target.pushDelivery?.stop(),
+    );
+    closed.pushStore = await runCleanupStep(closed.pushStore, errors, () =>
+      target.pushStore?.close(),
+    );
+    closed.hostOffers = await runCleanupStep(closed.hostOffers, errors, () =>
+      target.hostOffers?.stop(),
+    );
+    closed.feed = await runCleanupStep(closed.feed, errors, () =>
+      target.feed?.[Symbol.dispose](),
+    );
+    closed.server = await runCleanupStep(closed.server, errors, async () => {
+      const stopped = await target.server?.stop(1_000);
+      assert(stopped?.ok, JSON.stringify(stopped));
+    });
+    closed.notices = await runCleanupStep(closed.notices, errors, () =>
+      target.notices?.[Symbol.asyncDispose](),
+    );
+    if (checkDefects) await runCleanupStep(false, errors, checkDefects);
+    closed.hub = await runCleanupStep(closed.hub, errors, () =>
+      target.hub ? closeHubStorage(target.hub) : undefined,
+    );
+    return Object.values(closed).every(Boolean);
+  }
+
   async function unwindStart(
     opened: StartResources,
     error: unknown,
   ): Promise<never> {
     const errors: unknown[] = [error];
-    await runCleanupStep(!opened.pushDelivery, errors, () =>
-      opened.pushDelivery?.stop(),
-    );
-    await runCleanupStep(!opened.pushStore, errors, () =>
-      opened.pushStore?.close(),
-    );
-    await runCleanupStep(!opened.hostOffers, errors, () =>
-      opened.hostOffers?.stop(),
-    );
-    await runCleanupStep(!opened.feed, errors, () =>
-      opened.feed?.[Symbol.dispose](),
-    );
-    await runCleanupStep(!opened.server, errors, async () => {
-      const stopped = await opened.server?.stop(1_000);
-      assert(stopped?.ok, JSON.stringify(stopped));
-    });
-    await runCleanupStep(!opened.notices, errors, () =>
-      opened.notices?.[Symbol.asyncDispose](),
-    );
-    await runCleanupStep(!opened.hub, errors, () =>
-      opened.hub ? closeHubStorage(opened.hub) : undefined,
-    );
+    await closeInstance(opened, closedState(opened), errors);
     throwCollected(errors, "Hub start failed");
     throw error;
   }
 
-  async function start(
-    port = 0,
-    reason: "reconcile" | "restore" = "reconcile",
+  function buildViewReads(
+    views: {
+      hub: RecoveredHubStorage;
+      viewers: Awaited<ReturnType<typeof createHubIdentity>>["viewers"];
+      repositories: typeof config.repositories;
+      now: () => number;
+      positions: ReturnType<typeof viewPositions>;
+    },
+    repositoryOf: ReturnType<
+      typeof createRecoveredWorkProjection
+    >["repositoryOf"],
+    rollout: ReturnType<typeof rolloutStart>["rollout"],
+    pushStore: ReturnType<typeof openOptionalPushStore>,
+    getPushDelivery: () => PushDeliveryHandle | undefined,
+    feed: ReturnType<typeof feedReads>,
   ) {
-    const opened: StartResources = {};
-    try {
-      return await startWith(port, reason, opened);
-    } catch (error) {
-      return await unwindStart(opened, error);
-    }
-  }
-
-  async function startWith(
-    port: number,
-    reason: "reconcile" | "restore",
-    opened: StartResources,
-  ) {
-    const coordinator = options.recovery?.coordinator ?? anchor;
-    const starting = rolloutStart(options.rollout?.());
-    const fence = await coordinator.readCoordinator(instanceId);
-    assert(fence.ok);
-    const log = options.recovery?.log ?? anchor;
-    const repositories = options.repositories ?? [];
-
-    const recovered = await recoverHubStorage(config, {
-      log: options.wrapLog?.(log) ?? log,
-      coordinator,
-      expectedFence: fence.value,
-      reason,
-      now: scratch.clock.now,
-      ...starting.recovery,
-      pushTransitionKeys: fixturePushTransitions(options, repositories),
-    });
-    assert(recovered.ok, JSON.stringify(recovered));
-    const hub = recovered.value;
-    opened.hub = hub;
-    await starting.settle(hub);
-    const pushStore = openOptionalPushStore(
-      config.databasePath,
-      instanceId,
-      options.push,
-    );
-    opened.pushStore = pushStore;
-    const oidc = await adoptedProvider(
-      hub,
-      options.oidc,
-      repositories,
-      pushStore,
-    );
-    assert((await hub.resumeGrants()).ok);
-    assert((await hub.repairTrackerAssignees()).ok);
-    const { repositoryOf } = createRecoveredWorkProjection({
-      storage: hub,
-      repositories,
-      now: scratch.clock.now,
-    });
-    let pushDelivery: PushDeliveryHandle | undefined;
-    const getPushDelivery = () => pushDelivery;
-    const identityOptions = {
-      hub,
-      instance: config.instance,
-      signingKey,
-      dashboardOrigin,
-      now: scratch.clock.now,
-      frontSecret: FRONT_SECRET,
-      oidc,
-      ...(options.forge ? { forge: options.forge } : {}),
-      ...githubPolicy(options),
-      random,
-      rollout: starting.rollout,
-      agentQuestions: agentQuestions(),
-      ...(options.dashboardApprovalHosts
-        ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
-        : {}),
-      ...(options.repositories ? { repositoryOf } : {}),
-      offeredTarget: options.offeredTarget ?? hub.offeredTarget,
-      providerRefusal: options.providerRefusal,
-      merge: {
-        repositories,
-        ...options.merge,
-      },
-      githubPickupLabel: options.githubPickupLabel,
-      pullReader: pullReaderNow(options.dispatchSource),
-      ...pushCleanupHooks(pushStore, getPushDelivery),
-    };
-    const identity = await createHubIdentity(identityOptions);
-    const hostOffers = hostFeed(identityOptions);
-    opened.hostOffers = hostOffers;
-    const defects: IntakeDefect[] = [];
-    const connectors = connectConnectors({
-      config: { repositories: [], snapshotKeys: [] },
-      sources: undefined,
-      clock: { ...createSystemClock(), wallMs: scratch.clock.now },
-      ...options.connectors,
-      storage: hub,
-      onDefect: (defect) => defects.push(defect),
-    });
-    const views = {
-      hub,
-      viewers: identity.viewers,
-      repositories,
-      now: scratch.clock.now,
-      positions: viewPositions({
-        hub,
-        repositories,
-        now: scratch.clock.now,
-      }),
-    };
-    const feed = feedReads({
-      ...views,
-      pickupLabels: config.pickupLabels,
-      sourceHealth: options.sourceHealth?.(hub),
-      ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
-    });
-    opened.feed = feed;
-    const viewReads = {
+    return {
       ...workReadHandlers(views),
-      ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
+      ...rolloutStatusHandler({ ...views, rollout }),
       ...healthTotalsHandler(views),
       ...deliveredUsageHandler(views),
       ...healthUseHandler(views),
@@ -593,8 +519,8 @@ export async function openHub(
       }),
       ...(options.dispatchSource
         ? workDispatchActions({
-            hub,
-            viewers: identity.viewers,
+            hub: views.hub,
+            viewers: views.viewers,
             source: options.dispatchSource,
             clock: { wallMs: scratch.clock.now },
             random,
@@ -602,95 +528,204 @@ export async function openHub(
           })
         : {}),
     };
-    const head = EMPTY_RECOVERY_CHECKPOINT;
-    const started = await startHub({
-      instanceId,
-      recoveryEpoch: hub.fence.recoveryEpoch,
-      startup: {
-        expectedManifestDigest: MANIFEST,
-        expectedPackageDigest: HUB_PACKAGE,
-        packageDigest: HUB_PACKAGE,
-        compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
-        schemaVersion: HUB_SCHEMA_VERSION,
-        recovery: {
-          local: head,
-          anchor: head,
-          recoveryEpoch: hub.fence.recoveryEpoch,
-          quarantineEndsAtMs: null,
+  }
+
+  async function start(
+    port = 0,
+    reason: "reconcile" | "restore" = "reconcile",
+  ) {
+    const opened: StartResources = {};
+    try {
+      const coordinator = options.recovery?.coordinator ?? anchor;
+      const starting = rolloutStart(options.rollout?.());
+      const fence = await coordinator.readCoordinator(instanceId);
+      assert(fence.ok);
+      const log = options.recovery?.log ?? anchor;
+      const repositories = options.repositories ?? [];
+
+      const recovered = await recoverHubStorage(config, {
+        log: options.wrapLog?.(log) ?? log,
+        coordinator,
+        expectedFence: fence.value,
+        reason,
+        now: scratch.clock.now,
+        ...starting.recovery,
+        pushTransitionKeys: fixturePushTransitions(options, repositories),
+      });
+      assert(recovered.ok, JSON.stringify(recovered));
+      const hub = recovered.value;
+      opened.hub = hub;
+      await starting.settle(hub);
+      const pushStore = openOptionalPushStore(
+        config.databasePath,
+        instanceId,
+        options.push,
+      );
+      opened.pushStore = pushStore;
+      const oidc = await adoptedProvider(
+        hub,
+        options.oidc,
+        repositories,
+        pushStore,
+      );
+      assert((await hub.resumeGrants()).ok);
+      assert((await hub.repairTrackerAssignees()).ok);
+      const { repositoryOf } = createRecoveredWorkProjection({
+        storage: hub,
+        repositories,
+        now: scratch.clock.now,
+      });
+      let pushDelivery: PushDeliveryHandle | undefined;
+      const getPushDelivery = () => pushDelivery;
+      const identityOptions = {
+        hub,
+        instance: config.instance,
+        signingKey,
+        dashboardOrigin,
+        now: scratch.clock.now,
+        frontSecret: FRONT_SECRET,
+        oidc,
+        ...(options.forge ? { forge: options.forge } : {}),
+        ...githubPolicy(options),
+        random,
+        rollout: starting.rollout,
+        agentQuestions: agentQuestions(),
+        ...(options.dashboardApprovalHosts
+          ? { dashboardApprovalHosts: options.dashboardApprovalHosts }
+          : {}),
+        ...(options.repositories ? { repositoryOf } : {}),
+        offeredTarget: options.offeredTarget ?? hub.offeredTarget,
+        providerRefusal: options.providerRefusal,
+        merge: {
+          repositories,
+          ...options.merge,
         },
-      },
-      listeners: {
-        host: { ...listener, port },
-        webhooks: listener,
-        feed: listener,
-        auth: authListener(options.authSocket),
-      },
-      authMode: "both",
-      dashboardOrigin,
-      signingKey,
-      ...(options.relay ? { relay: options.relay } : {}),
-      serviceWorker: options.serviceWorker,
-      authority: hub,
-      auth: identity.auth,
-      handlers: {
-        ...identity.handlers,
-        host: watchedHandlers({
-          ...hostHandlers(identity.handlers.host),
-          ...hostOffers.handlers,
-          ...connectors.handlers,
-          ...hostOverrides(identity.handlers.host),
+        githubPickupLabel: options.githubPickupLabel,
+        pullReader: pullReaderNow(options.dispatchSource),
+        ...pushCleanupHooks(pushStore, getPushDelivery),
+      };
+      const identity = await createHubIdentity(identityOptions);
+      const hostOffers = hostFeed(identityOptions);
+      opened.hostOffers = hostOffers;
+      const defects: IntakeDefect[] = [];
+      const connectors = connectConnectors({
+        config: { repositories: [], snapshotKeys: [] },
+        sources: undefined,
+        clock: { ...createSystemClock(), wallMs: scratch.clock.now },
+        ...options.connectors,
+        storage: hub,
+        onDefect: (defect) => defects.push(defect),
+      });
+      const views = {
+        hub,
+        viewers: identity.viewers,
+        repositories,
+        now: scratch.clock.now,
+        positions: viewPositions({
+          hub,
+          repositories,
+          now: scratch.clock.now,
         }),
-        feed: { ...identity.handlers.feed, ...viewReads },
-        auth: { ...identity.handlers.auth, ...viewReads },
-      },
-      onDefect: ({ cause }) => {
-        console.error(cause);
-      },
-      now: scratch.clock.now,
-    });
-    assert(started.ok, JSON.stringify(started));
-    opened.server = started.value;
-    const notices = connectors.start();
-    opened.notices = notices;
-    const pushClock = {
-      ...createSystemClock(),
-      wallMs: scratch.clock.now,
-      monotonicMs: scratch.elapsedMs,
-    };
-    pushDelivery = startOptionalPushDelivery({
-      instanceId,
-      dashboardOrigin,
-      recoveryEpoch: hub.fence.recoveryEpoch,
-      storage: hub,
-      repositories,
-      sources: options.sources,
-      groups: identity.viewers.groups,
-      clock: pushClock,
-      config: options.push,
-      defaultCoalesceMs: 20,
-      store: pushStore,
-    });
-    opened.pushDelivery = pushDelivery;
-    return {
-      hub,
-      identity,
-      hostOffers,
-      feed,
-      server: started.value,
-      notices,
-      defects,
-      pushStore,
-      pushDelivery,
-      closed: {
-        pushDelivery: !pushDelivery,
-        pushStore: !pushStore,
-        hostOffers: false,
-        feed: false,
-        server: false,
-        notices: false,
-        hub: false,
-      },
-    };
+      };
+      const feed = feedReads({
+        ...views,
+        pickupLabels: config.pickupLabels,
+        sourceHealth: options.sourceHealth?.(hub),
+        ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
+      });
+      opened.feed = feed;
+      const viewReads = buildViewReads(
+        views,
+        repositoryOf,
+        starting.rollout,
+        pushStore,
+        getPushDelivery,
+        feed,
+      );
+      const head = EMPTY_RECOVERY_CHECKPOINT;
+      const started = await startHub({
+        instanceId,
+        recoveryEpoch: hub.fence.recoveryEpoch,
+        startup: {
+          expectedManifestDigest: MANIFEST,
+          expectedPackageDigest: HUB_PACKAGE,
+          packageDigest: HUB_PACKAGE,
+          compatiblePackageDigests: [options.hostPackage ?? HOST_PACKAGE],
+          schemaVersion: HUB_SCHEMA_VERSION,
+          recovery: {
+            local: head,
+            anchor: head,
+            recoveryEpoch: hub.fence.recoveryEpoch,
+            quarantineEndsAtMs: null,
+          },
+        },
+        listeners: {
+          host: { ...listener, port },
+          webhooks: listener,
+          feed: listener,
+          auth: authListener(options.authSocket),
+        },
+        authMode: "both",
+        dashboardOrigin,
+        signingKey,
+        ...(options.relay ? { relay: options.relay } : {}),
+        serviceWorker: options.serviceWorker,
+        authority: hub,
+        auth: identity.auth,
+        handlers: {
+          ...identity.handlers,
+          host: watchedHandlers({
+            ...hostHandlers(identity.handlers.host),
+            ...hostOffers.handlers,
+            ...connectors.handlers,
+            ...hostOverrides(identity.handlers.host),
+          }),
+          feed: { ...identity.handlers.feed, ...viewReads },
+          auth: { ...identity.handlers.auth, ...viewReads },
+        },
+        onDefect: ({ cause }) => {
+          console.error(cause);
+        },
+        now: scratch.clock.now,
+      });
+      assert(started.ok, JSON.stringify(started));
+      opened.server = started.value;
+      const notices = connectors.start();
+      opened.notices = notices;
+      const pushClock = {
+        ...createSystemClock(),
+        wallMs: scratch.clock.now,
+        monotonicMs: scratch.elapsedMs,
+      };
+      pushDelivery = startOptionalPushDelivery({
+        instanceId,
+        dashboardOrigin,
+        recoveryEpoch: hub.fence.recoveryEpoch,
+        storage: hub,
+        repositories,
+        sources: options.sources,
+        groups: identity.viewers.groups,
+        clock: pushClock,
+        config: options.push,
+        defaultCoalesceMs: 20,
+        store: pushStore,
+      });
+      opened.pushDelivery = pushDelivery;
+      return {
+        hub,
+        identity,
+        hostOffers,
+        feed,
+        server: started.value,
+        notices,
+        defects,
+        pushStore,
+        pushDelivery,
+        closed: closedState(opened),
+      };
+    } catch (error) {
+      return await unwindStart(opened, error);
+    }
   }
 
   let running: Awaited<ReturnType<typeof start>> | undefined;
@@ -699,47 +734,10 @@ export async function openHub(
     const current = running;
     if (!current) return;
     const errors: unknown[] = [];
-    const { closed } = current;
-    closed.pushDelivery = await runCleanupStep(
-      closed.pushDelivery,
-      errors,
-      () => current.pushDelivery?.stop(),
+    const done = await closeInstance(current, current.closed, errors, () =>
+      assert.deepEqual(current.defects, []),
     );
-    closed.pushStore = await runCleanupStep(closed.pushStore, errors, () =>
-      current.pushStore?.close(),
-    );
-    closed.hostOffers = await runCleanupStep(closed.hostOffers, errors, () =>
-      current.hostOffers.stop(),
-    );
-    closed.feed = await runCleanupStep(closed.feed, errors, () =>
-      current.feed[Symbol.dispose](),
-    );
-    closed.server = await runCleanupStep(closed.server, errors, async () => {
-      const stopped = await current.server.stop(1_000);
-      assert(stopped.ok, JSON.stringify(stopped));
-    });
-    closed.notices = await runCleanupStep(closed.notices, errors, () =>
-      current.notices[Symbol.asyncDispose](),
-    );
-    try {
-      assert.deepEqual(current.defects, []);
-    } catch (error) {
-      errors.push(error);
-    }
-    closed.hub = await runCleanupStep(closed.hub, errors, () =>
-      closeHubStorage(current.hub),
-    );
-    if (
-      closed.pushDelivery &&
-      closed.pushStore &&
-      closed.hostOffers &&
-      closed.feed &&
-      closed.server &&
-      closed.notices &&
-      closed.hub
-    ) {
-      running = undefined;
-    }
+    if (done) running = undefined;
     throwCollected(errors, "Hub stop failed");
   }
 
@@ -752,11 +750,7 @@ export async function openHub(
   }
   let forwarderClosed = false;
   let anchorClosed = false;
-  try {
-    running = await start();
-    forwarder.forwardTo(running.server.listeners.host.origin);
-  } catch (error) {
-    const errors: unknown[] = [error];
+  async function disposeAll(errors: unknown[]) {
     await runCleanupStep(!running, errors, () => stop());
     forwarderClosed = await runCleanupStep(forwarderClosed, errors, () =>
       forwarder[Symbol.asyncDispose](),
@@ -764,6 +758,13 @@ export async function openHub(
     anchorClosed = await runCleanupStep(anchorClosed, errors, () =>
       anchor[Symbol.dispose](),
     );
+  }
+  try {
+    running = await start();
+    forwarder.forwardTo(running.server.listeners.host.origin);
+  } catch (error) {
+    const errors: unknown[] = [error];
+    await disposeAll(errors);
     throwCollected(errors, "Hub startup failed");
     throw error;
   }
@@ -825,13 +826,7 @@ export async function openHub(
     },
     async [Symbol.asyncDispose]() {
       const errors: unknown[] = [];
-      await runCleanupStep(false, errors, () => stop());
-      forwarderClosed = await runCleanupStep(forwarderClosed, errors, () =>
-        forwarder[Symbol.asyncDispose](),
-      );
-      anchorClosed = await runCleanupStep(anchorClosed, errors, () =>
-        anchor[Symbol.dispose](),
-      );
+      await disposeAll(errors);
       throwCollected(errors, "Hub disposal failed");
     },
   };
