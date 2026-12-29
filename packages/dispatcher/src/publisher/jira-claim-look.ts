@@ -22,6 +22,8 @@ type JiraComment = Awaited<
   ReturnType<JiraClient["comments"]>
 >["entries"][number];
 
+const HUB_SILENT =
+  "The Hub did not say what it knows of the issue's claim markers";
 const MARKER = /\[jig-claim hub=([^\s\]]+) lease=([^\s\]]+)\]/g;
 
 /** The comment that tells other servers, and people, who works on the issue. */
@@ -91,6 +93,29 @@ export function markedAtMs(
   return own && { commentId: own.id, atMs: own.createdAtMs };
 }
 
+type Own = Pick<JiraClaimIntent, "accountId" | "hubId" | "leaseId">;
+const isEarlier =
+  (own: Own) =>
+  ({ author, hubId, leaseId }: JiraMarkerComment) =>
+    author?.accountId === own.accountId &&
+    hubId === own.hubId &&
+    leaseId !== own.leaseId;
+
+/** Whether an earlier claim that this Hub knows still has its marker here. */
+export async function hasEarlierClaim(
+  { client, hub, claimed, itemId }: JiraClaimPlace,
+  own: Own,
+  signal: AbortSignal,
+): Promise<boolean> {
+  const { entries } = await client.comments(itemId, signal);
+  const found = entries.flatMap(markersOf).filter(isEarlier(own));
+  if (found.length === 0) return false;
+  const leaseIds = found.map(({ leaseId }) => leaseId);
+  const facts = await hub.facts(claimed, leaseIds, signal);
+  if (!facts) throw new Unanswered(HUB_SILENT);
+  return facts.knownLeaseIds.length > 0;
+}
+
 type FieldNow = "claimed" | "old" | "others";
 
 export interface JiraClaimLook {
@@ -137,10 +162,7 @@ export async function lookAtClaim(
   const found = comments.entries.flatMap(markersOf);
   const leaseIds = found.map(({ leaseId }) => leaseId).filter(Boolean);
   const facts = await hub.facts(claimed, [...new Set(leaseIds)], signal);
-  if (!facts)
-    throw new Unanswered(
-      "The Hub did not say what it knows of the issue's claim markers",
-    );
+  if (!facts) throw new Unanswered(HUB_SILENT);
   const issue = await client.readIssue(projectId, itemId, signal);
   const isSettled = ({ id, createdAtMs }: JiraMarkerComment) =>
     facts.settled.some(
@@ -187,12 +209,7 @@ export async function lookAtClaim(
     },
     evidence: evidenceOf(verdict, history.entries, markers, now),
     isStopped: facts.stopped,
-    hasEarlierMarker: found.some(
-      ({ author, hubId, leaseId }) =>
-        author?.accountId === intent.accountId &&
-        hubId === intent.hubId &&
-        leaseId !== intent.leaseId,
-    ),
+    hasEarlierMarker: found.some(isEarlier(intent)),
     markers: JSON.stringify(found),
   };
 }

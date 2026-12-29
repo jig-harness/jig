@@ -152,15 +152,25 @@ test("a lease that ended before the restart is settled and told, and nothing is 
   expect(world.writes()).toEqual(CLAIM);
   expect(world.agentRan()).toBe(false);
   expect(events.join("\n")).toContain("The attempt's lease is over");
-  // The claim's marker keeps the next attempt off, and a person hears of it.
-  world.jira.change(ISSUE, { assignee: null, status: status("new") });
-  await world.read();
-  if (world.obstacle() === undefined) await world.offer();
-  await run(world, "take");
-  expect(world.writes()).toEqual(CLAIM);
-  expect(world.agentRan()).toBe(false);
-  expect(world.work()?.refusalHold).toBeDefined();
-  expect(JSON.stringify(world.work())).toContain("comment of an earlier claim");
+  // The claim's marker keeps the next attempt off, and a person hears of it at
+  // once, whether the rest still stands or somebody has freed the issue.
+  for (const isFreed of [false, true]) {
+    await using other = await openJiraWorld();
+    await run(other, "take", 24);
+    await other.lapse();
+    await run(other, "recover");
+    if (isFreed)
+      other.jira.change(ISSUE, { assignee: null, status: status("new") });
+    await other.offer();
+    await run(other, "take");
+    expect(other.writes()).toEqual(CLAIM);
+    expect(other.agentRan()).toBe(false);
+    expect(other.work()?.refusalHold).toBeDefined();
+    expect(JSON.stringify(other.work())).toContain(
+      "comment of an earlier claim",
+    );
+    expect(other.obstacle()).toBe("work-held");
+  }
 });
 
 test("evidence that the Hub had not heard is told by the next process", async () => {

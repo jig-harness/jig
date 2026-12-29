@@ -253,7 +253,7 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       const alone = unwritten.get(leaseId);
       unwritten.delete(leaseId);
       const disk = claimOnDisk(slots, leaseId);
-      if (!record.intent || !offer || !disk) return undefined;
+      if (!(record.intent || alone) || !offer || !disk) return undefined;
       const { afterLaunch, live = () => true, holds } = lease ?? {};
       if (
         afterLaunch === "shutdown" &&

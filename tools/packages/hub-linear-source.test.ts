@@ -829,7 +829,7 @@ describe("Linear pickup offer rules (same rules as GitHub)", () => {
       "on a host that reads no Linear issue",
       undefined,
       "tool-mismatch",
-      "This host has no settings for this issue's tracker",
+      "This host reads only GitHub issues for pickup",
     ],
     [
       "whose label names a runner the host does not have",

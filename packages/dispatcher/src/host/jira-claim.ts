@@ -20,6 +20,7 @@ import type {
 } from "../publisher/jira-claim-history.ts";
 import type { JiraClaimHub } from "../publisher/jira-claim-hub.ts";
 import {
+  hasEarlierClaim,
   type JiraClaimLook,
   type JiraClaimPlace,
   lookAtClaim,
@@ -144,6 +145,9 @@ class ClaimEnded extends ProgramFailed {
   }
 }
 const ended = (reason: string) => new ClaimEnded("ended", reason);
+/** Its undo may still arrive, or a person has to decide what stays. */
+const EARLIER_CLAIM =
+  "Jig's comment of an earlier claim still stands on the issue. Look at what that claim left there. Then take its assignee out, move the issue back, and delete the comment";
 
 /** The settings that a Jira issue's work needs, or why this host has none. */
 export function jiraRouteOf(
@@ -326,6 +330,13 @@ export async function claimJiraIssue(
       await checkAccount(signal);
       const issue = await client.readIssue(projectId, itemId, signal);
       const refusal = refusalOf(issue, accountId);
+      if (
+        refusal &&
+        issue.statusCategory !== "done" &&
+        (issue.assigneeId ?? accountId) === accountId &&
+        (await hasEarlierClaim(place, { accountId, hubId, leaseId }, signal))
+      )
+        throw new ClaimEnded("needs-person", `${refusal}. ${EARLIER_CLAIM}`);
       if (refusal) throw ended(refusal);
       const transition = await offeredTransition();
       // Jira would show no change, so nothing could prove the claim.
@@ -365,12 +376,8 @@ export async function claimJiraIssue(
         );
       const hold = holdOn(seen.issue);
       if (hold) throw ended(hold);
-      // Its undo may still arrive, or a person has to decide what stays.
       if (seen.hasEarlierMarker && !wrote())
-        throw new ClaimEnded(
-          "needs-person",
-          "Jig's comment of an earlier claim still stands on the issue. Look at what that claim left there, and delete the comment",
-        );
+        throw new ClaimEnded("needs-person", EARLIER_CLAIM);
       return seen;
     };
 

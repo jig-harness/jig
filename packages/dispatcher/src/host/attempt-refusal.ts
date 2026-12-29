@@ -54,7 +54,13 @@ export function offerRefusals(
   function pickupRefusal(offer: Offer): Decline | undefined {
     if (offer.target.targetKind !== "pickup") return undefined;
     const kind = issueSourceKind(offer.workId);
-    if ((kind === "linear" && !linear) || (kind === "jira" && !jira))
+    if (kind === "linear" && !linear)
+      return refuse(
+        offer,
+        "tool-mismatch",
+        "This host reads only GitHub issues for pickup",
+      );
+    if (kind === "jira" && !jira)
       return refuse(
         offer,
         "tool-mismatch",

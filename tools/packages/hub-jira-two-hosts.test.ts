@@ -26,7 +26,9 @@ test.each(["stays up", "is killed too"])(
   "of two dispatchers one claims and one agent runs, and the second %s",
   async (second) => {
     const { whole, launched } = await pointsOfARun();
-    const met = { offered: 0, refused: 0, secondRan: 0, leftAlone: 0 };
+    const met = { offered: 0, refused: 0, secondRan: 0 };
+    /** What the first left behind: a person knows, or only the next host. */
+    const left = { told: 0, untold: 0 };
     await inLanes(
       // The cut of the second one adds a run, so every other point is enough.
       Array.from({ length: launched + 1 }, (_, at) => at + 1).filter(
@@ -82,19 +84,38 @@ test.each(["stays up", "is killed too"])(
           met.secondRan += 1;
           expect(theirs.slice(0, 3)).toEqual(CLAIM);
         }
-        const { isKept } = checkSettled(world, at, true);
-        if (isKept) return;
+        const { isKept, isHeld, isLocked } = checkSettled(world, at, true);
+        const isMarked = before.includes("mark") && !isLocked;
+        // A refusal that was cut off before it was told comes again.
+        if (isKept && !(isMarked && isHeld)) return;
         // What the first left is no work for anybody, whoever is offered it.
-        await world.offer(other.hostId);
-        await runChild({ ...two, mode: "take" });
-        met.leftAlone += 1;
+        let said = "";
+        if (!isHeld) {
+          // The first refusal tells it, unless that one was cut off.
+          if (isOffered && !isCut)
+            expect({ at, isMarked }).toEqual({ at, isMarked: false });
+          await world.offer(other.hostId);
+          said = (await runChild({ ...two, mode: "take" })).events.join("\n");
+        }
         expect({ at, writes: world.writes() }).toEqual({ at, writes });
         expect(other.agentRan()).toBe(false);
+        const isTold = world.work()?.refusalHold !== undefined;
+        expect({ at, isTold }).toEqual({ at, isTold: isMarked });
+        left[isTold ? "told" : "untold"] += 1;
+        if (!isTold)
+          return expect(said).toContain(
+            "already assigned to the Hub's own account",
+          );
+        expect(world.obstacle()).toBe("work-held");
+        expect(JSON.stringify(world.work())).toContain(
+          "comment of an earlier claim",
+        );
       },
     );
     expect(met.offered).toBeGreaterThan(2);
     expect(met.secondRan).toBeGreaterThan(1);
-    expect(met.leftAlone).toBeGreaterThan(1);
+    expect(left.told).toBeGreaterThan(1);
+    expect(left.untold).toBeGreaterThan(0);
   },
 );
 

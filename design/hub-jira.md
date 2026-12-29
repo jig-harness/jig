@@ -271,6 +271,9 @@ Linear's claim through its port.
    what Jira offers. It is refused as well while a write of an earlier attempt is
    not settled, and needs a person while the marker of an earlier claim of this
    Hub still stands on the issue: that claim ended without taking everything back.
+   This goes before a refusal for the claim's own assignee or status. An issue
+   that is assigned to the Hub's account without such a marker is refused like any
+   other: a dispatcher that ended between the two leaves that, and so does a person.
    The account is checked again whenever the token file holds another token.
 2. **The intent goes to disk,** and only if the lease outlasts the deadline of a
    request to Jira.

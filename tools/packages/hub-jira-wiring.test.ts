@@ -1,7 +1,7 @@
 // Scope: a Jira pickup on the production path of a host, against a real Hub and
 // a stand-in Jira: the claim before the agent, the look right before it, and
 // what happens to the claim when the agent does not start or refuses.
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -10,6 +10,7 @@ import {
   openJiraWorld,
   US,
 } from "./hub-jira-e2e-world.ts";
+import { runHost } from "../../packages/dispatcher/src/host/loop.ts";
 import { openAttempts } from "./hub-linear-e2e-harness.ts";
 
 setDefaultTimeout(60_000);
@@ -155,6 +156,17 @@ test("a refused claim starts nothing and costs no attempt", async () => {
   expect(reasonOf(host, "released")?.reason).toBe("source-ineligible");
 });
 
+test("an issue that a person gave to the Hub's account is refused without a hold", async () => {
+  await using world = await openJiraWorld();
+  world.jira.change(ISSUE, { assignee: US }, PERSON);
+  const host = open(world);
+  await host.takeNewest();
+  expect(world.writes()).toEqual([]);
+  expect(reasonOf(host, "not-started")?.reason).toContain("already assigned");
+  expect(reasonOf(host, "released")?.reason).toBe("source-ineligible");
+  expect(world.work()?.refusalHold).toBeUndefined();
+});
+
 test("a stop of the host during the claim gives back what is written", async () => {
   for (const nth of [1, 2, 3]) {
     await using world = await openJiraWorld();
@@ -174,6 +186,59 @@ test("a stop of the host during the claim gives back what is written", async () 
     ]);
     expect(world.work()?.refusalHold).toBeUndefined();
   }
+});
+
+test("a stop that ends before Jira shows the undo leaves the rest to the next process", async () => {
+  await using world = await openJiraWorld();
+  // Jira's lateness is real here, and so are the waits for it.
+  const host = openAttempts(world, {}, {}, async (ms, signal) => {
+    await sleep(ms, undefined, signal ? { signal } : undefined).catch(
+      () => undefined,
+    );
+  });
+  const { state } = world.jira;
+  // The time that a stopping host has for the undo, cut short.
+  const real = globalThis.setTimeout;
+  using _short = spyOn(globalThis, "setTimeout").mockImplementation(((
+    act: () => void,
+    ms?: number,
+    ...rest: unknown[]
+  ) => real(act, ms === 25_000 ? 500 : ms, ...rest)) as typeof setTimeout);
+  let isStopped = false;
+  state.afterWrite = () => {
+    if (!isStopped && world.writes().length === 4) {
+      isStopped = true;
+      state.historyLagMs = 3_600_000;
+      host.shutdown.abort("host-shutdown");
+    }
+    return undefined;
+  };
+  await host.takeNewest();
+  const left = world.writes();
+  expect(left).not.toContain("unmark");
+  // Neither given back nor told: the slot has it, and the lease still stands.
+  expect(host.ports.slots.held()).toHaveLength(1);
+  expect(eventsOf(host)).not.toContain("released");
+  expect(world.work()?.attempt?.terminal ?? null).toBeNull();
+  expect(world.work()?.refusalHold).toBeUndefined();
+
+  const nowMs = state.nowMs;
+  state.nowMs = () => nowMs() + 3_600_000;
+  state.historyLagMs = 0;
+  const ending = new AbortController();
+  const running = runHost(
+    { ...host.ports, takeOver: host.takeOver },
+    ending.signal,
+  );
+  while (host.ports.slots.held().length > 0) await sleep(5);
+  ending.abort();
+  await running;
+  // It ends what was begun, sends nothing twice, and only then a person hears
+  // why the agent refused.
+  expect(world.writes()).toEqual([...CLAIM, ...UNDO]);
+  expect(world.shown()).toEqual(FREE);
+  expect(eventsOf(host)).toContain("claim-undone");
+  expect(world.work()?.refusalHold).toBeDefined();
 });
 
 test("an undo that nobody can see the end of keeps the issue from everybody until a person looks", async () => {
