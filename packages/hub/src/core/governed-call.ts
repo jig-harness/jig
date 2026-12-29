@@ -92,11 +92,9 @@ type CallFailureCode =
   | "store-unavailable"
   | "defect";
 
-/**
- * A budget operation that did not complete, with what reconciles it: settle
+/** A budget operation that did not complete, with what reconciles it: settle
  * the same reservation again (`reservationId`), or settle the request by its
- * own `requestId` with `settleRequest` when no reservation was acknowledged.
- */
+ * own `requestId` with `settleRequest` when no reservation was acknowledged. */
 export interface UnsettledBudget {
   readonly code: "budget-unavailable" | "reservation-unknown";
   /** The acknowledged reservation's id, or null when the reserve never answered. */
