@@ -669,7 +669,7 @@ function scalingRatio(
   smallFn: () => void,
   largeFn: () => void,
   floorMs: number,
-  rounds = 5,
+  rounds = 3,
 ): number {
   // Warm up both sizes so JIT compilation does not skew the first round, then
   // interleave clean-heap CPU measurements and take the median ratio across
@@ -711,8 +711,8 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
     const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
     return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
   };
-  const smallDoc = defDoc(1000);
-  const largeDoc = defDoc(4000);
+  const smallDoc = defDoc(2000);
+  const largeDoc = defDoc(8000);
   const ratio = scalingRatio(
     () => {
       blankCode(smallDoc);
