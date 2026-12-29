@@ -33,17 +33,40 @@ function gitOutput(root: string, ...args: string[]): string {
 const tops = new Map<string, string>();
 
 /**
- * Where to ask for the repository of `root` that holds `commit`. A link on the
- * way that this repository tracks may be the pull request's, and lead to
- * another checkout, so it is not followed. A link that nothing tracks, or
- * another repository does, is the host's.
+ * Whether `folder` lies in the pull request's repository: the one that holds
+ * the judging `commit`, or the one the drive runs in, whose checkout may not
+ * have fetched that commit yet. Worktrees share one store.
+ */
+function inJudgedRepository(folder: string, commit: string): boolean {
+  const holds = ["cat-file", "-e", `${commit}^{commit}`];
+  if ("out" in gitIn(folder, holds, process.env)) return true;
+  const [store, ours] = [folder, process.cwd()].map((place) =>
+    gitIn(
+      place,
+      ["rev-parse", "--path-format=absolute", "--git-common-dir"],
+      process.env,
+    ),
+  );
+  return (
+    store !== undefined &&
+    ours !== undefined &&
+    "out" in store &&
+    "out" in ours &&
+    store.out === ours.out
+  );
+}
+
+/**
+ * Where to ask for the repository of `root`. A link on the way that the pull
+ * request's repository tracks may be the pull request's, and lead to another
+ * checkout, so it is not followed. A link that nothing tracks, or another
+ * repository does, is the host's.
  */
 function repositoryFolder(root: string, commit: string): string {
-  const holds = ["cat-file", "-e", `${commit}^{commit}`];
   for (const { folder, name } of linksOnTheWay(root)) {
     const tracked = gitIn(folder, ["ls-files", "--", name], process.env);
     if (!("out" in tracked) || tracked.out === "") continue;
-    if ("out" in gitIn(folder, holds, process.env)) return folder;
+    if (inJudgedRepository(folder, commit)) return folder;
   }
   return root;
 }

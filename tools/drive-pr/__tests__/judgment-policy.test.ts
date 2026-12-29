@@ -560,8 +560,23 @@ describe("a repository root below the top of the checkout", () => {
     ).toBe("base:app/.config/jig.yaml");
   });
 
+  test("is followed through a link that the host made in a checkout", () => {
+    const worktree = `${repo.dir}-worktree`;
+    repo.git("worktree", "add", "-q", "--detach", worktree, base);
+    mkdirSync(join(repo.dir, "trees"));
+    symlinkSync(worktree, join(repo.dir, "trees", "host"));
+    expect(
+      read(repo, "o.reviewerApp()", {
+        ...passEnv({ base }),
+        JIG_CONSUMER_ROOT: join(repo.dir, "trees", "host", "app"),
+      }),
+    ).toBe("base:app/.config/jig.yaml");
+    rmSync(join(repo.dir, "trees"), { recursive: true });
+  });
+
   test("stays where the host wrote it when the pull request links it elsewhere", () => {
     const app = join(repo.dir, "app");
+    const elsewhere = fixture("root-elsewhere");
     // Another checkout of the repository holds the base as well.
     const sibling = `${repo.dir}-sibling`;
     repo.git("worktree", "add", "-q", "--detach", sibling, "HEAD");
@@ -570,13 +585,32 @@ describe("a repository root below the top of the checkout", () => {
       rmSync(app, { force: true });
       symlinkSync(target, app);
       repo.git("add", "-A");
-      expect(
-        read(repo, "o.reviewerApp()", {
-          ...passEnv({ base }),
-          JIG_CONSUMER_ROOT: app,
-        }),
-      ).toBe("base:app/.config/jig.yaml");
+      for (const startedIn of [repo, elsewhere])
+        expect(
+          read(startedIn, "o.reviewerApp()", {
+            ...passEnv({ base }),
+            JIG_CONSUMER_ROOT: app,
+          }),
+        ).toBe("base:app/.config/jig.yaml");
     }
+  });
+
+  test("is not led to another clone that alone holds the judging commit", () => {
+    const app = join(repo.dir, "app");
+    const clone = `${repo.dir}-clone`;
+    repo.git("clone", "-q", "--no-hardlinks", repo.dir, clone);
+    const identity = ["-c", "user.name=p", "-c", "user.email=p@e.invalid"];
+    const inClone = (...args: string[]) => repo.git("-C", clone, ...args);
+    inClone(...identity, "commit", "-qnm", "moved on", "--allow-empty");
+    rmSync(app, { force: true });
+    symlinkSync(clone, app);
+    repo.git("add", "-A");
+    expect(
+      refusal(repo, {
+        ...passEnv({ base: inClone("rev-parse", "HEAD") }),
+        JIG_CONSUMER_ROOT: app,
+      }),
+    ).toContain("cannot read the base branch's configuration");
   });
 
   test("stops the drive when it lies in no repository", () => {
