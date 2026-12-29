@@ -42,7 +42,8 @@ changes are known to come back, and how long one area needs before the figure
 means anything isn't measured.
 
 One pull request can grow enough during review to need splitting. Show its
-size over successive versions inside that change alone. Tests, generated
+size over successive versions for that one change alone, also where the change
+is named as open or as worth a look. Tests, generated
 files, reformatting and a moving base can all change the count.
 
 Leave out lines and tokens as achievements, commits as a measure of output,
@@ -162,10 +163,11 @@ from them one for each change when it ends.
 - **A purge of a repository takes the run rows and the claim facts with it**,
   for every repository that the work rests on, also after a restore. The recovery
   log keeps an image of every row it ever carried, these and all others, and
-  nothing cuts those out today. So a purge clears the database and not the log.
+  nothing cuts those out today. So a purge hides these rows at once, upkeep then
+  deletes them from the database, and the log keeps its images.
 - **What else a purge leaves:** the item's own labels and parent, which belong to
-  the reading of the tracker, the launches, and the stored full reads of a pull
-  request. An older backup keeps its copy until somebody deletes it, and an
+  the reading of the tracker, the launches with the tokens kept for a daily cap,
+  and the stored full reads of a pull request. An older backup keeps its copy until somebody deletes it, and an
   archive of PostgreSQL until it expires. Restored, it applies the purge before
   it serves. The page for a data protection officer names all of these.
 - **The way back.** The rows go into a table that exists, as new kinds of
@@ -188,15 +190,15 @@ removes nothing by age yet.
 - **What it was.** Kind, expected size and declared area at first start.
   Keep the distinct set of areas actually touched at the last comparison,
   its catalogue revision and any gaps separately.
-- **What was in force.** Tier, coding tool, chosen model, effort, versions
-  and side of a [trial](#did-it-help).
+- **What was in force.** Tier, coding tool, chosen model, effort, versions,
+  and the side of a [trial](#did-it-help) once trials exist (step 15).
 - **What it took.** Days and durations, runs and their assignments, repair
   rounds, reported models and separate token kinds, billing and time in parts.
   Keep the observed versions in order with base, additions and removals at
   each reading. Repeated reads of a version count once. Mark base changes,
   missing readings and any limit on the history.
-- **What came of it.** Merge or other end, returns, check failures and
-  instability, and distinct review threads with latest answers by source
+- **What came of it.** Merge or other end, returns (from step 14), check failures
+  and instability (from step 13), and distinct review threads with latest answers by source
   kind and first observed version. The kind is a
   person, automatic or not known, and never a name.
 - **What is unknown.** Keep a gap for every missing fact.
@@ -209,7 +211,7 @@ to its author. [Who may see what](#who-may-see-what) treats it so.
 The row of a change is written when it ends, and settled 28 days after the merge. A
 late report is added to it for as long as the row names its pull request. **A
 value that is known is never replaced by an unknown one**, even when its raw
-facts are gone. This answers the open question of
+facts are gone, for as long as the row may keep it. This answers the open question of
 [#3589](https://github.com/jig-harness/jig/issues/3589) on defects that show up
 late: the raw facts keep their 28 days, and the settled row keeps the result.
 What is learned after day 28 is added as *found later* and leaves the 28-day
@@ -222,23 +224,33 @@ its ended waits and its answers to review comments are removed 180 days after
 that run ended, and a host's packages when no claim names them any more. Taking
 out only the pull request wouldn't do: the hub keeps its launches for good, with
 the work, the model, the start and the end, so a row without a name would still
-fit one of them. What stays are the monthly totals that the hub keeps today,
-which name no change.
+fit one of them. What stays are the daily and monthly totals that the hub keeps
+today. They name no change, but a total of a quiet month can be the work of one.
+So Results shows an older total only if it can't be traced to a single pull
+request, alone or by subtracting another figure.
+
+A fact without a run has its own day: a wait that ended without a launch counts
+from its end, a comment that no run answered from the day it was first seen, and
+a run whose end was never proved from its start.
 
 The same clock holds in every copy. The row of a change keeps its runs as
-entries and sums them when it is read. An entry goes with its run, and the
-change then says "at least". The row itself goes 180 days after the change
+entries and sums them when it is read. An entry goes with its run, with
+everything that came from it, the first start, the epic and an answer included.
+The change then shows from which day its figures count and says "at least". The row itself goes 180 days after the change
 ended, together with its versions and sizes. No page, epic, trial, export or
 restored copy shows or joins what is past its day. A finished trial keeps its
-verdict and its counts, without its cases.
+verdict and its counts, without its cases. One whose first cases go before it is
+done gives no verdict.
 
 So **an epic that runs longer than 180 days has no total for its whole life.** It
 shows a dated window and says that the earlier part is missing. A report or a
 revert that comes later finds no row, is counted as "came too late" and changes
 no figure.
 
-This removes what steps 1 to 4 add. It doesn't remove what the hub keeps
-anyway: a launch still names its work, and for a repair that is a pull request.
+**This holds for what steps 1 to 4 add, and for Results. It doesn't hold for the
+hub as a whole.** The launches, the offers, the publications and, for an account
+with a daily cap, the tokens of each run stay as they do today, and still lead
+from a run to its pull request. So does the recovery log.
 
 ### Definitions
 
@@ -288,7 +300,8 @@ report its tokens shows "at least".
 source, its currency, the day from which it holds, and its
 own rates for input, output, and reading and writing the cache. A run is priced
 by the list of its day. An owner's own price replaces the list for the days it
-names, and past figures then say that they were computed anew. Two currencies
+names, and past figures then say that they were computed anew, as far back as
+the rows go. Two currencies
 are never added.
 
 **Came back needs a sign, not a guess.** Only a revert, or a fix whose pull
@@ -309,7 +322,8 @@ and 28 days without a sign don't show that a change has no defect.
 | A run works for two changes | Its use counts for the one it was started for |
 | A person merges a change of Jig's by hand | Finished like any other |
 | Two agents, or an agent and a check, at the same time | The minute counts for the agent |
-| Neither agent, check, place nor person can be shown for a minute | Not known |
+| Neither agent, check, place nor a red base can be shown for a minute | Not known |
+| A free place was waited for before the first start | Shown beside the time on the line, not in it |
 
 ### Open, given up, unknown
 
@@ -600,7 +614,8 @@ Rights are applied before anything is read, joined, counted or sorted.
   and nothing else in their place: no blurred number, no order by use, no
   trial decided by use. *Worth a look* then goes by rounds and time. Tokens
   count as costs, because anyone can multiply them by a public price.
-- **It holds everywhere:** for the use of merged changes and the tokens of a
+- **It holds everywhere,** in a filter, an order, an export and the second measure
+  of a trial decided by time: for the use of merged changes and the tokens of a
   host that Health shows today, and for the `usage` part of the planned export.
 - **Who loses something:** today `health.read` or `fleet.read` opens the use of
   merged changes, where every repository behind a change is covered by one of
@@ -732,8 +747,8 @@ B is chosen.
 
 ### What was measured
 
-On made-up rows of changes, 400 days of them, which is more than twice what is
-kept now that rows go after 180, with SQLite in Bun on a shared
+On made-up rows of changes, 400 days of them, which is more than twice what this
+design would keep, with SQLite in Bun on a shared
 32-core machine at low priority, on 28 December 2026. The load was about 50 for
 50 hosts and 37 for 500. The time is the middle one of seven repeats; "holds" is
 the longest single step in all seven, in which the thread served nobody else.
@@ -856,6 +871,9 @@ What every step's tests show, on both databases:
   right that ends between two pages ends the answer.
 - **Purge.** After a purge, neither a row nor an answer kept in memory has the
   repository or the pull request, also after a restore.
+- **The 180 days.** Step 5 proves them for the four kinds of recording. Each later
+  row and reader proves them again for itself: an open pull request, a change
+  that closed later, a long epic, a trial, the next page of a list, a restore.
 - **The way back.** The release before opens the store and works, and the next
   one goes on from there.
 - **Speed.** The load test's store, with reports, claims, renewals and webhooks
@@ -878,7 +896,7 @@ What every step's tests show, on both databases:
 | Time split into work and waits; the use of finished changes with that of given-up ones; equal windows; the same time of observation for defects | Stays, in fewer measures |
 | The 28 days of raw facts (decision of 18 December 2026) | Stays. The settled row answers it |
 | `POST /feed/analytics/query` and `/export` | The reads above, and a collection of the common export |
-| An export bound to one unchangeable set of revisions, cancelled when any row is corrected | A cut-off time in the header, a revision on each row, and a closing line that says how many rows changed meanwhile. Holding one long read open would make the recovery log grow |
+| An export bound to one unchangeable set of revisions, cancelled when any row is corrected (it stands until a person decides) | Proposed: a cut-off time in the header, a revision on each row, and a closing line that says how many rows changed meanwhile. Holding one long read open would make the recovery log grow |
 | Rates weighted to the workload mix | Goes. The mix is shown, and a trial replaces it |
 | Estimates against actuals | Goes. Nobody records an estimate |
 | Four aligned daily charts, a diagonal, histograms for each size | Goes. The dots and one sentence replace them |
@@ -931,7 +949,9 @@ He also said yes to recording now, with nothing shown to anybody:
   no name.
 
 After 180 days a run no longer leads to a single pull request, and purging a
-repository removes all of it. Each piece is a pull request of its own, which the
+repository removes all of it. What the hub keeps for its own work, and its
+recovery log, still do: see [The kept row](#the-kept-row). Whether that is good
+enough is asked of the owner before anything is recorded. Each piece is a pull request of its own, which the
 owner sees before it is merged.
 
 **Still for a person to decide:** whether an export may change while it is read

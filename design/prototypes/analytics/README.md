@@ -7,6 +7,12 @@ prices, models and numbers in them are invented. The dark bar at the top, with
 *Invented data*, *Facts* and *Guide*, belongs to the drawing and not to the
 page. Where a picture and the design differ, the text of the design holds.
 
+| In the picture | What the page will do |
+| --- | --- |
+| "Previous six months" on the month | The full months before it that are still kept, five at most |
+| Parts of the time without a red base | A red base is a part of its own |
+| "Estimated use" beside a trial decided by time | Only for somebody with the right to costs |
+
 | Picture | Shows |
 | --- | --- |
 | `week-desk`, `week-phone` | The week, by what each run was for |
