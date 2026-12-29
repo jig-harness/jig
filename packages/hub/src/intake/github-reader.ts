@@ -74,6 +74,11 @@ import {
   comparisonMoved,
   reviewEvidence,
 } from "./github-readiness.ts";
+import {
+  CLOSING_OPERATION,
+  CLOSING_QUERY,
+  withWholeClosing,
+} from "./github-closing-pages.ts";
 import { type PullRead, pullComparison } from "./github-pull-pages.ts";
 import {
   createPullParts,
@@ -446,7 +451,22 @@ async function readPullPages(
         ? unread("incomplete-read")
         : ok(enclosing?.pullRequest);
     },
-    finish: (found, read) => finishPull(session, number, found, read),
+    async finish(found, read: PullRead<Found>) {
+      const whole = await withWholeClosing(found.item, (closing) =>
+        seek(
+          session,
+          {
+            operation: CLOSING_OPERATION,
+            query: CLOSING_QUERY,
+            variables: { number, closing },
+          },
+          sought,
+        ),
+      );
+      if (!whole.ok) return whole;
+      read.complete(whole.value);
+      return finishPull(session, number, { ...found, item: whole.value }, read);
+    },
     generation: () => pages.authorityGeneration,
     isCutShort: (answer) =>
       pages.deadline.expired() ||

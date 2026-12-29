@@ -638,6 +638,30 @@ areas:
           files with the installed js-yaml as well. The copy and its check
           verify the installed js-yaml against .config/vendored-sources.yaml
           first; the plugin's entry says how to update js-yaml.
+      - outputs:
+          - "lib/vendor/micromark.mjs"
+          - "lib/vendor/micromark.d.mts"
+          - "lib/vendor/micromark.LICENSE"
+        source:
+          - "package.json"
+          - "bun.lock"
+          - "mise.toml"
+          - ".config/vendored-sources.yaml"
+          - "scripts/vendored-sources.ts"
+          - "tools/micromark-entry.ts"
+          - "tools/vendor-micromark.ts"
+          - "tools/plugin/vendor-main.ts"
+        command: "bun tools/vendor-micromark.ts"
+        check: "bun tools/vendor-micromark.ts --check"
+        parallel: true
+        notes: >-
+          micromark 4 plus the GFM table and strikethrough extensions, bundled
+          with Bun for lib/markdown-code.ts so lib/ and adopters need no
+          node_modules at runtime. The declarations are self-contained and
+          micromark.LICENSE carries the licence text of every bundled MIT
+          package. Run the command after bumping mise.toml or the pinned
+          micromark packages in package.json; tools/plugin/vendored.test.ts
+          rebuilds and compares all three files as well.
 
   gates:
     title: "Repository gates and their self-tests"
@@ -684,6 +708,8 @@ areas:
     category: tooling
     paths:
       - "tools/README.md"
+      - "tools/micromark-entry.ts"
+      - "tools/vendor-micromark.ts"
       - "tools/blind-reading/**"
       - "tools/factory-atoms/**"
       - "tools/herdr/**"

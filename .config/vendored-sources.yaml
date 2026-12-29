@@ -9,8 +9,165 @@
 # package's entry. Then run the copy command of the catalog entry.
 
 packages:
-  js-yaml:
-    integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
+  character-entities:
+    integrity: sha512-shx7oQ0Awen/BRIdkjkvz54PnEEI/EjwXDSIZp86/KKdbafHh1Df/RYGBhn4hbe2+uKC9FnT5UCEdyPz3ai9hQ==
     files:
+      index.js: a5f982520e46458dd306fe9320ac62665cc611117dda7f3d074ec27cec63ba60
+      license: 63cb98b3f6abfb3c3592c16f88253c1bdc834087bf52671e8ce5609e4eb693cf
+      package.json: 3eaa974f1a9ede7187797d85eb1c799616144cd5ff75d094d30a44bec7d07d88
+  decode-named-character-reference:
+    integrity: sha512-GtpQYB283KrPp6nRw50q3U9/VfOutZOe103qlN7BPP6Ad27xYnOIWv4lPzo8HCAL+mMZofJ9KEy30fq6MfaK6Q==
+    files:
+      index.js: 94977edf16af953166332d05480fc0bc3883eb9c1a5feee7ca670eebc87bee01
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: b034b006d03650d0995148196898eac08012de40712cb984e968c7b99d96b55e
+  js-yaml:
+    integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==
+    files:
+      dist/js-yaml.mjs: 1b05350b86cc631f5f6329311ea5b1222b0da672dbc769076762782e01e91952
       LICENSE: a07bc24468b9654ce76a547d47a2db282d07733b715db4c73a98bd63961f9550
-      dist/js-yaml.mjs: cea276c7e15f409a1adbe5d177aba7824398a474f7cf702bd57962c7d570636f
+  micromark:
+    integrity: sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw==
+    files:
+      index.js: 0abeeca43ffae89b3d911da05de284f4ea6b80bde67ee8f30d7bc9655f4dad97
+      lib/constructs.js: afecd299e4b5e7edb3ecba007000c311ed2b7c86e4e28729f9783da9021da2cf
+      lib/create-tokenizer.js: 4d563d31e0f48eb0460072c869c6e38d92da7179768a671c66fa9db9fbe4fadf
+      lib/initialize/content.js: a1e1ad9cb372cc3ad2caa172de2f0658a9d38cde01a3f1109041a8b1ea83345e
+      lib/initialize/document.js: 81ba0ecd6105c92a3b1f40490c67bf9b02e765894430ece35257b2f4a80f2dc3
+      lib/initialize/flow.js: 36a507211b00526d6ec1e9d9cca7547d26a5b01db61bb6d0d94d625d2babe66f
+      lib/initialize/text.js: 1c5682291dbb6cea7f95edeb6d50421238b91752c9e0fb9485bdde44628ce090
+      lib/parse.js: a8e110b17213a26a212332b2c8c39d31c302735c810bb0078e00b752f00552d9
+      lib/postprocess.js: 0faf397c79cefaa71f92b00aa11c5b2e954aa7560ceb1c93d85d21853136b5d6
+      lib/preprocess.js: 7b537d897bec551f515477d1033e1fafaa84519ee296cad0c5331ecd2e86d188
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 3a03c47fcb20ceb65d5a938816b1e3ef047fc2e43e9991dbc9638e44d010811d
+  micromark-core-commonmark:
+    integrity: sha512-wxEeE8v8XVvOrxn1TZj74qYhAtTQsSqufHVS3uNVyT1MupXxhyaHk8/9xDNPh9BmL77QNDgWTkZ3RsYHB2ry7w==
+    files:
+      index.js: 67211c138962eb4153158d185781612cb5a4f811a7f26f98863d03e7560595b6
+      lib/attention.js: cd9329ed32379acf1e80e427124f25648fba7722886ecc0de3c5dc8551268ee4
+      lib/autolink.js: d0762261ea02440fbc81b5facf994bc42ba1561d4c7bf822dd9d09a7c05a69ed
+      lib/blank-line.js: ef542164abcf6a5e6806720105146feba7e340a1f6d8c08c840707208ca76d69
+      lib/block-quote.js: dc87caa801ada12890767e83534b15746097b3cc6c9d5a99c046c1a252632366
+      lib/character-escape.js: 8fd107627d4f0363999adf68fadd375a17a7536da8eee96799c805e3e57b3fe4
+      lib/character-reference.js: cc8138483321def7b2f4304df0e76ee2bcea84bb1bc5bc603534063b30ddd959
+      lib/code-fenced.js: 57966350d6a9407a58af84fc325dc30085529f177c34e8edf9709e907c4db026
+      lib/code-indented.js: c140b105e03ea81816d760081d8ebb79cb0ef88153c8f131be813ca70ba5d995
+      lib/code-text.js: 6e59e9b77a76a825c8cd142b0a2f0495aa5122da271770cb09322456a5207451
+      lib/content.js: 86fe007055efee6edaecfbb2ccebb9bdd1e7887a45d1c5881bcaa7ed6a973b77
+      lib/definition.js: 800e7ef9f722e2536dc5e9774d0e22b0dcc58770d7a8011dc2c205f5fd263009
+      lib/hard-break-escape.js: a84fdfcc8ad17557345f074d2cc61ac902349ae4666a86c934be7914029a80bd
+      lib/heading-atx.js: 401caddfc10436f9ffb9e7395d0b6b2262bd13ed324f716c505a96b4e5052717
+      lib/html-flow.js: d32bc5869302bb4b54bd6c5c9c25b3004bd97a2155e0d9cdeb53fbd08510e7d8
+      lib/html-text.js: 017f2b1f7be2303f4b849394f29430f4daea803dbb7eaf4ce82bb63e42e6c47c
+      lib/label-end.js: 055ac0d7f62144011730fbd5bf81ee6f4cb40bdd8428b44d2f0febd3f1ea4364
+      lib/label-start-image.js: f7798649e305506de8a5f9cacabca6c0b9a9ea0cea8c2531e9669bbde1e5860d
+      lib/label-start-link.js: 46b5641a812fedf1023e247a4d4939d7ec03f5f0fb84ad4f50487bcb7004d72a
+      lib/line-ending.js: 3fa206316adeeb5a76e93c52d044f9ed32c1c1aad3a25346b913fec375ada089
+      lib/list.js: 86115cefb14f3d7076cfe28a6f06dd805ae4e024b0897eaa897d64db1966c7e4
+      lib/partial-non-lazy-continuation.js: b81419f360ea1704bf19b0fd4147ff9a20ec12dcae11e935c25e5a8cec6badb1
+      lib/setext-underline.js: c343a50a90138a7cf0f8df9bb833299f8ee0352b74c29238500715e616ade0a6
+      lib/thematic-break.js: 0249d3b4ed750ed74d7b9cdcf7b0ad07048a6fcf735c22a41c43d6f54c8d4a10
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: deb12063e794567270a59ac3746c3a17968ab45e3e45d556dc658161f117aadb
+  micromark-extension-gfm-strikethrough:
+    integrity: sha512-ADVjpOOkjz1hhkZLlBiYA9cR2Anf8F4HqZUO6e5eDcPQd0Txw5fxLzzxnEkSkfnD0wziSGiv7sYhk/ktvbf1uw==
+    files:
+      index.js: 0ee76753d9416266808227424eac60626edd98daeb27b74df4da71d2444c147c
+      lib/syntax.js: 293e9b13a554fe569efd096cd7f1c3f4d6da861f30bba701e8b923f621181250
+      license: 536804b3adbff17dbbb9ed0d2bf9655b78f07640278581e37e3d7475282d5e61
+      package.json: 5a115643dd899a6c828ab236bbeab6aaf2108276f5cbc989662d6204f5ab677a
+  micromark-extension-gfm-table:
+    integrity: sha512-pRzm4kDTu0MjlmBkxmS9yYhw60nncfcEwu9NNdPFSQEFXS95ZKyIIyTSHu/o3ReBUrLKYEq+7YaXCRn/bPB4MA==
+    files:
+      index.js: bfdd4285a9f61faa334ced8f98fbbd1c3ba35f00a1613839c23c30c0786dcc97
+      lib/edit-map.js: 46973cc1af222ae8c47c90df32b58fd7a1745e6052a5c141a8524e012985cda6
+      lib/infer.js: c2a038479872bd8026d513d528e56717fa266f09905f53192c6b5a0da6bc9ea7
+      lib/syntax.js: 2e4cd89043d22236dcc386c92e9a20f9b631b039197ced3f6141b27329d52b0b
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 02cb174d3d305526d0594c5bb9488f37afdd5cae00c286b2f7e8607c165b386a
+  micromark-factory-destination:
+    integrity: sha512-Xe6rDdJlkmbFRExpTOmRj9N3MaWmbAgdpSrBQvCFqhezUn4AHqJHbaEnfbVYYiexVSs//tqOdY/DxhjdCiJnIA==
+    files:
+      index.js: 8ef4475091af9f26c98ef6ee0fcccc8964fcbf60c7654b9f3d4af34da2adaa4b
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 71e61f23d5e171525c8934e9a8ac51e649107e4658082938d19dab172533b483
+  micromark-factory-label:
+    integrity: sha512-VFMekyQExqIW7xIChcXn4ok29YE3rnuyveW3wZQWWqF4Nv9Wk5rgJ99KzPvHjkmPXF93FXIbBp6YdW3t71/7Vg==
+    files:
+      index.js: 011484772e200ea32f3139c0a258627af573dcabd78bd4eb514a34495cb4aea0
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 2c1c73d0087a1195a34bff62b47d5119a49f210636b3759c6d459886b559ee5e
+  micromark-factory-space:
+    integrity: sha512-fS8hnLIjnjvdQIj39Geug8wWsR0HrYZ43KShKxNfwT7t2LOHo/LbWZEzEaSOjwtjdCsjoE6syHhonEzW0zv0+Q==
+    files:
+      index.js: 52114eb0c4995741081b53942f9b429d04b8a20e84c1aed368e8edc2aef586a0
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 69fbe941b8151b55316408f23e21864377ac337b3f597ca369a3059fda02575d
+  micromark-factory-title:
+    integrity: sha512-5bZ+3CjhAd9eChYTHsjy6TGxpOFSKgKKJPJxr293jTbfry2KDoWkhBb6TcPVB4NmzaPhMs1Frm9AZH7OD4Cjzw==
+    files:
+      index.js: 1556b0f5d6f04b32d7178ea89b6381b936d7b8a18c92f4ca2844c4c062ed7a89
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 5b7d184aeb5ff4fa8b63a338800e80400a631ee594ff0d698a5a4668eddc9a16
+  micromark-factory-whitespace:
+    integrity: sha512-Ob0nuZ3PKt/n0hORHyvoD9uZhr+Za8sFoP+OnMcnWK5lngSzALgQYKMr9RJVOWLqQYuyn6ulqGWSXdwf6F80lQ==
+    files:
+      index.js: 8cdbba455b8ff17dee625a111eab27ccf3966ac3840e66a8b21aa0d800c639d4
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: ea0cbec4d722111585387048046a248ce272e3c587e228cc3cf98fe4919e48c6
+  micromark-util-character:
+    integrity: sha512-wv8tdUTJ3thSFFFJKtpYKOYiGP2+v96Hvk4Tu8KpCAsTMs6yi+nVmGh1syvSCsaxz45J6Jbw+9DD6g97+NV67Q==
+    files:
+      index.js: 0ec487160ae3fa7f375698f9f951a0c5d7d752800bca2e3b1de15e3a07ee0417
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: bf43c5df782cf1cf985d89a8f01fd1a7b7b4bae9bf2b9c07e633c2379b1dbd7f
+  micromark-util-chunked:
+    integrity: sha512-QUNFEOPELfmvv+4xiNg2sRYeS/P84pTW0TCgP5zc9FpXetHY0ab7SxKyAQCNCc1eK0459uoLI1y5oO5Vc1dbhA==
+    files:
+      index.js: 0776986647dd83ca16594bc02984a288f11e4c8a2d6f81b2487b3c9ef3a34f94
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 20e4e68a94fb62188c9139721be97740ec32f77464b23c40677a89aee72584f6
+  micromark-util-classify-character:
+    integrity: sha512-K0kHzM6afW/MbeWYWLjoHQv1sgg2Q9EccHEDzSkxiP/EaagNzCm7T/WMKZ3rjMbvIpvBiZgwR3dKMygtA4mG1Q==
+    files:
+      index.js: fa7b4a93bc117a88844216e2bb8fef3483825bac1d9186126048ca42f1ed3e57
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: f84c7e2b5f54a05fa725645d31810ad8531c278901d661c714d114ad978e634d
+  micromark-util-combine-extensions:
+    integrity: sha512-OnAnH8Ujmy59JcyZw8JSbK9cGpdVY44NKgSM7E9Eh7DiLS2E9RNQf0dONaGDzEG9yjEl5hcqeIsj4hfRkLH/Bg==
+    files:
+      index.js: b2aaec9f3549d92afb610d41b4f5ab73293fbeab0d2b6080ad7a8bd3518e46e1
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 43686ee41cc83e2460aaa49821d7f36b0b7fd525e88b253e10b1556520196554
+  micromark-util-edit-map:
+    integrity: sha512-Pa2ljlsEL6sVwFaYeyrOLSYbQt73JvGbPOYFq+9AElXiSnfI5Q4465RRZ1sHv7lDjDOnGRDDaqPXqClqWK/q1Q==
+    files:
+      index.js: 0a29b60e6299a7b17e57e3c185014ad9bfe5a0ad6fd1365ce14605d6d299cbf0
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: cb3c2769b1f0184de725e04b83b000bc111601b1572bcf25fe2558ac6ff4199d
+  micromark-util-html-tag-name:
+    integrity: sha512-2cNEiYDhCWKI+Gs9T0Tiysk136SnR13hhO8yW6BGNyhOC4qYFnwF1nKfD3HFAIXA5c45RrIG1ub11GiXeYd1xA==
+    files:
+      index.js: da74ea4080075b3f45a13eda9a05789e7038e1560954aff6979daafa68d0f096
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: d541066042522d8c5247964225d3a9f08f7b902b75682ab57ceecfeee45ed90c
+  micromark-util-normalize-identifier:
+    integrity: sha512-sxPqmo70LyARJs0w2UclACPUUEqltCkJ6PhKdMIDuJ3gSf/Q+/GIe3WKl0Ijb/GyH9lOpUkRAO2wp0GVkLvS9Q==
+    files:
+      index.js: 6def6e2422ac8905df740d27603d8eaa5d2fdbe41122c40958ac785ff0c8dfe3
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: b22a2066064ff412b8f9ded011a14d3fac87c37c696da2d8e8a57a0c9c88dea0
+  micromark-util-resolve-all:
+    integrity: sha512-VdQyxFWFT2/FGJgwQnJYbe1jjQoNTS4RjglmSjTUlpUMa95Htx9NHeYW4rGDJzbjvCsl9eLjMQwGeElsqmzcHg==
+    files:
+      index.js: fa3b71cedce7b6f31ae68720dccfd561b7191e3d7280663cee1400a2dd38698c
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: f786149ff20e6ab653b42ddf8109d4f14e839b80800513698f7de790b3819628
+  micromark-util-subtokenize:
+    integrity: sha512-XQLu552iSctvnEcgXw6+Sx75GflAPNED1qx7eBJ+wydBb2KCbRZe+NwvIEEMM83uml1+2WSXpBAcp9IUCgCYWA==
+    files:
+      index.js: a70e48d4652be4f956606dcda3e4c13707952dc74b86f6f71990eba88d4a1e79
+      lib/splice-buffer.js: addce56cc7eccc0cb0ba10f7f8eab4c902f5ddf55ff43e0fb2907815ea63440e
+      license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
+      package.json: 8dd7a96c44ac602941d16b0078cef059821871b047a6f6309ffd61bb470cd420
