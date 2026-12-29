@@ -94,7 +94,7 @@ export function reviewProposal(
     return { refusal: `${REPLIES_DRAFT} holds duplicate thread replies` };
   const hasFixed = draft.some((r) => r.resolve === true && r.rejected !== true);
   const conflicting = draft.find(
-    (r) => r.rejected === true && committed && r.resolve === true && !hasFixed,
+    (r) => r.rejected === true && committed && !hasFixed,
   );
   if (conflicting !== undefined)
     return {

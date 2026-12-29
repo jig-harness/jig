@@ -129,6 +129,32 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
       const conflicting = reviewProposal(order, outDir, true);
       expect("refusal" in conflicting).toBe(true);
 
+      // The same without a claim to settle the thread, stated or left out, also
+      // beside a deferred thread: nothing in the round accounts for the commit.
+      for (const settled of [{ resolve: false }, {}]) {
+        const rejected = {
+          threadId: "t1",
+          threadRevision: 1,
+          body: "The comment is wrong.",
+          rejected: true,
+          ...settled,
+        };
+        const deferred = {
+          threadId: "t2",
+          threadRevision: 2,
+          body: "Right, but for later.",
+          resolve: false,
+        };
+        for (const replies of [[rejected], [rejected, deferred]]) {
+          writeFileSync(
+            join(outDir, REPLIES_DRAFT),
+            JSON.stringify({ replies }),
+          );
+          expect("refusal" in reviewProposal(order, outDir, true)).toBe(true);
+          expect("refusal" in reviewProposal(order, outDir, false)).toBe(false);
+        }
+      }
+
       // Mixed round: fixing t1 while rejecting and resolving t2 is permitted.
       writeFileSync(
         join(outDir, REPLIES_DRAFT),
@@ -463,7 +489,7 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
                     threadId: threadB.threadId,
                     threadRevision: threadB.threadRevision,
                     body: "Wrong claim B.",
-                    resolve: true,
+                    resolve: false,
                     rejected: true,
                   },
                 ],
@@ -483,7 +509,7 @@ describe("point 1 (local): rejected draft, mixed round and local forge rule", ()
     );
     expect(onlyRejectedOutcome.state).toBe("HITL_PARKED");
     expect(onlyRejectedOutcome.reason).toContain("proposal-mismatch");
-    expect(onlyRejectedOutcome.reason).toContain("PRRT_B");
+    expect(onlyRejectedOutcome.reason).toContain("PRRT_A");
     expect(onlyRejectedOutcome.rounds[0]?.reply?.kind).toBe("worker.refused");
     expect(onlyRejectedForge.calls).toEqual(["read"]);
   });
