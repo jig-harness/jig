@@ -42,6 +42,7 @@ import {
 } from "./issue-offers.ts";
 import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
+import { claimRulesFor } from "./claim-rules.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
   ADOPTION_LOG_EVENTS,
@@ -428,6 +429,7 @@ async function serve(
     githubPickupLabel: issueSource?.pickupLabel,
     offeredTarget: authority.offeredTarget,
     providerRefusal: providerRefusalFor(issueSource),
+    claimRules: claimRulesFor(issueSource),
     merge: { repositories, ...(intake ? { looked: intake.lookAtMerge } : {}) },
     ...pushCleanupHooks(pushStore, getPushDelivery),
   };

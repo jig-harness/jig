@@ -1,11 +1,12 @@
 // Scope: read an issue's rank from the repository's configured GitHub field.
 import { object } from "../server/wire.ts";
+import type { PriorityGap } from "../storage/source-model.ts";
 import {
   githubIssueBlockers,
   githubIssueParent,
   issueLabels,
 } from "./github-facts.ts";
-import { type answerErrors, wholeList } from "./graphql.ts";
+import { type answerErrors, missing, wholeList } from "./graphql.ts";
 import { instantMs, itemNumber, type Json, stated } from "./values.ts";
 
 export const PRIORITY_POLICY =
@@ -20,10 +21,16 @@ export const ISSUE_FIELD_VALUES = `issueFieldValues(first: 25) {
   pageInfo { hasNextPage }
 }`;
 
+/** Where an issue/base answer holds the `.config/jig.yaml` blob. */
+export const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
+
 const RANKS = ["urgent", "high", "medium", "low"] as const;
 const fold = (value: string) => value.trim().toLowerCase();
 
-function priorityEntry(value: unknown) {
+/** What the configuration says of the priority, empty when it says nothing and
+ * undefined when nobody can read it. */
+function priorityEntry(value: unknown): Json | undefined {
+  if (value === null) return {};
   const blob = object(value);
   if (
     blob?.isTruncated !== false ||
@@ -34,7 +41,7 @@ function priorityEntry(value: unknown) {
   try {
     const policy = object(Bun.YAML.parse(blob.text));
     const tracker = object(policy?.issue_tracker);
-    return object(object(tracker?.facets)?.priority);
+    return object(object(tracker?.facets)?.priority) ?? {};
   } catch (error) {
     if (error instanceof SyntaxError) return undefined;
     throw error;
@@ -77,21 +84,34 @@ function fieldValue(fields: unknown, selected: string) {
   };
 }
 
-/** The same mapping is used by a detailed issue read and by its listing. */
-export function issuePriority(policy: unknown) {
+interface RankedIssue {
+  readonly rank: number | null | undefined;
+  readonly gap?: PriorityGap;
+}
+
+/** The rank of an issue, and why it has none where that is not the source's own
+ * word. */
+function priorityReader(policy: unknown): (issue: Json) => RankedIssue {
   const entry = priorityEntry(policy);
   const field = entry?.store === "native" ? "Priority" : entry?.field;
   if (
     typeof field !== "string" ||
     (entry?.store !== "native" && entry?.store !== "field")
   )
-    return () => (policy === undefined ? undefined : null);
+    return () =>
+      policy === undefined
+        ? { rank: undefined }
+        : {
+            rank: null,
+            gap: entry && entry.store !== "field" ? "no-field" : "unread",
+          };
   const selected = fold(field);
   const ranks = optionRanks(entry.values);
-  return (issue: Json): number | null | undefined => {
+  return (issue) => {
     const { value, complete } = fieldValue(issue.issueFieldValues, selected);
     // A cut page can reveal the configured field, but cannot prove it absent.
-    if (value === undefined && !complete) return undefined;
+    if (value === undefined && !complete)
+      return { rank: undefined, gap: "unread" };
     const matches = ranks.filter(({ names }) =>
       names.some((name) =>
         typeof value === "number"
@@ -99,8 +119,19 @@ export function issuePriority(policy: unknown) {
           : typeof value === "string" && fold(name) === fold(value),
       ),
     );
-    return matches.length === 1 ? (matches[0]?.rank ?? null) : null;
+    const [match] = matches;
+    if (match && matches.length === 1) return { rank: match.rank };
+    if (value === null) return { rank: null, gap: "unread" };
+    return value === undefined
+      ? { rank: null }
+      : { rank: null, gap: "unlisted" };
   };
+}
+
+/** The same mapping is used by a detailed issue read and by its listing. */
+export function issuePriority(policy: unknown) {
+  const read = priorityReader(policy);
+  return (issue: Json) => read(issue).rank;
 }
 
 type GraphqlError = ReturnType<typeof answerErrors>[number];
@@ -120,11 +151,21 @@ export function readIssuePriority(
   repository: Json,
   issue: Json,
   errors: readonly GraphqlError[],
-) {
-  const rank = issuePriority(
-    errors.some(priorityPolicyError) ? null : repository.priorityPolicy,
-  );
-  return errors.some(({ path }) => path[1] === "issue") ? null : rank(issue);
+): {
+  readonly priority: number | null | undefined;
+  readonly priorityGap: PriorityGap | null | undefined;
+} {
+  // A configuration that GitHub says does not exist names no field.
+  const hides = (error: GraphqlError) =>
+    priorityPolicyError(error)
+      ? !missing(error, ISSUE_POLICY_PATH)
+      : error.path[1] === "issue";
+  if (errors.some(hides)) return { priority: null, priorityGap: "unread" };
+  const { rank, gap } = priorityReader(repository.priorityPolicy)(issue);
+  return {
+    priority: rank,
+    priorityGap: gap ?? (rank === undefined ? undefined : null),
+  };
 }
 
 type ListingField = "issueFieldValues" | "parent" | "blockedBy";

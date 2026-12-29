@@ -7,7 +7,14 @@ import {
   OWNER_ID,
   REPO_ID,
 } from "./hub-intake-fixture.ts";
-import { issueData, list, openReads, success } from "./hub-read-fixture.ts";
+import {
+  baseAnswer,
+  issueData,
+  list,
+  openReads,
+  REPOSITORY,
+  success,
+} from "./hub-read-fixture.ts";
 
 const NAMESPACE = String(REPO_ID);
 const TARGET = {
@@ -21,6 +28,21 @@ const field = (name: string, value: string) => ({
   field: { name },
   name: value,
 });
+
+/** What GitHub says of a configuration it can't show. */
+const noPolicy = (type: "NOT_FOUND" | "FORBIDDEN") =>
+  success(
+    {
+      repository: {
+        databaseId: REPO_ID,
+        nameWithOwner: "example-owner/sample",
+        owner: { databaseId: OWNER_ID },
+        priorityPolicy: null,
+        issue: issueData({ issueFieldValues: list([]) }),
+      },
+    },
+    [{ type, path: ["repository", "priorityPolicy"] }],
+  );
 
 function answer(
   key: "issue" | "issues",
@@ -170,4 +192,89 @@ test("a numeric configured option can be ranked on a partial field page", async 
   expect(
     reads.storage.sourceItem(TARGET.partition, TARGET.target)?.priority,
   ).toBe(1);
+});
+
+test("a read tells a priority without a rank from none, and from one it could not see", async () => {
+  using reads = await openReads();
+  const gap = async (reply: ReturnType<typeof answer>) => {
+    reads.answer("JigIssue", () => reply);
+    const found = await reads.github.read(TARGET, AbortSignal.timeout(5_000));
+    return found.ok && found.value.kind === "found"
+      ? [found.value.priorityGap, JSON.stringify(found.value)]
+      : undefined;
+  };
+  const named = (value: string) => list([field("Priority", value)]);
+  for (const values of [named("High"), list([])])
+    expect((await gap(answer("issue", values, NATIVE)))?.[0]).toBeNull();
+  const unlisted = await gap(answer("issue", named("Zora"), NATIVE));
+  expect(unlisted?.[0]).toBe("unlisted");
+  expect(unlisted?.[1]).not.toContain("Zora");
+  // GitHub did not show the field, or its name could not be read.
+  for (const reply of [
+    answer("issue", null, NATIVE),
+    answer("issue", null, NATIVE, true),
+    answer("issue", list([], "extra-values"), NATIVE),
+    noPolicy("FORBIDDEN"),
+    answer("issue", named("High"), "issue_tracker: {"),
+    answer(
+      "issue",
+      named("High"),
+      "issue_tracker: { facets: { priority: { store: field } } }",
+    ),
+  ])
+    expect((await gap(reply))?.[0]).toBe("unread");
+  // The configuration was read, and the priority isn't kept in a field.
+  for (const policy of [
+    "issue_tracker: {}",
+    "issue_tracker: { facets: { priority: { store: label } } }",
+  ])
+    expect((await gap(answer("issue", named("High"), policy)))?.[0]).toBe(
+      "no-field",
+    );
+  expect((await gap(noPolicy("NOT_FOUND")))?.[0]).toBe("no-field");
+});
+
+test("a listing leaves standing what the base's configuration said", async () => {
+  using reads = await openReads();
+  const text =
+    "{issue_tracker: {labels: {epic: initiative}}, work_batch: {sizes: [m]}}";
+  reads.answer("JigBase", () =>
+    baseAnswer(undefined, { isTruncated: false, text }),
+  );
+  reads.answer("JigOpenIssues", () => answer("issues", list([]), text));
+  const known = () => reads.github.knownPolicy?.(REPOSITORY);
+  expect(known()).toBeUndefined();
+  expect((await reads.github.base(REPOSITORY)).ok).toBe(true);
+  await reads.github.openIssues(NAMESPACE, null);
+  expect(known()?.pickupMarks.epic).toBe("initiative");
+  expect([...(known()?.listed.size.keys() ?? [])]).toEqual(["m"]);
+});
+
+test("of two overlapping reads of a base the one that began later is kept", async () => {
+  const clock = { ms: 1_800_000_000_000 };
+  using reads = await openReads({ nowMs: () => clock.ms });
+  const sized = (size: string) =>
+    baseAnswer(undefined, {
+      isTruncated: false,
+      text: `{work_batch: {sizes: [${size}]}}`,
+    });
+  const slow = Promise.withResolvers<ReturnType<typeof sized>>();
+  const known = () => [
+    ...(reads.github.knownPolicy?.(REPOSITORY)?.listed.size.keys() ?? []),
+  ];
+  reads.answer("JigBase", () => slow.promise);
+  const first = reads.github.base(REPOSITORY);
+  while (reads.requests.length === 0) await Bun.sleep(1);
+  clock.ms += 1_000;
+  reads.answer("JigBase", () => sized("newer"));
+  expect((await reads.github.base(REPOSITORY)).ok).toBe(true);
+  expect(known()).toEqual(["newer"]);
+  slow.resolve(sized("older"));
+  expect((await first).ok).toBe(true);
+  expect(known()).toEqual(["newer"]);
+  // One that begins after both is kept again.
+  clock.ms += 1_000;
+  reads.answer("JigBase", () => sized("newest"));
+  expect((await reads.github.base(REPOSITORY)).ok).toBe(true);
+  expect(known()).toEqual(["newest"]);
 });

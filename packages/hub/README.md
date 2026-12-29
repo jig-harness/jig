@@ -5908,6 +5908,75 @@ minutes, and no older backup can be used after that. It does not erase a person:
 titles, authors and reviewers of current issues and pull requests stay on
 purpose.
 
+Each claim keeps what was in force when it was granted: the packages of the Hub
+and of the host's process, and the type, size, areas, priority and parent of the
+item. No figure uses these facts yet.
+
+A label and a native issue type are free text, so a claim keeps such a value only
+if `.config/jig.yaml` on the managed base of the item's repository lists it, as
+the Hub last read that file:
+
+| Kept | Listed in |
+| --- | --- |
+| Type | `issue_tracker.types`, `issue_tracker.facets.type`, `issue_tracker.labels.bug`, `issue_tracker.labels.epic_types`, `review.taxonomy.types` |
+| Size | `work_batch.sizes`, `issue_tracker.facets.size`, `issue_tracker.labels.batch_sizes`, `review.taxonomy.sizes` |
+| Areas | The `area:` labels in `do_item.agents.codearea_areas` |
+| Priority | `issue_tracker.facets.priority`, `issue_tracker.github.priority_labels`, `issue_tracker.jira.priorities` |
+
+The label taxonomy file is not read, and a default counts as no listing. Of any
+other value the claim keeps that there was one, never its text: not listed, or
+not known when the Hub had not read the file yet. That is different from an item
+whose labels were read and name none. Two areas that are not listed are not told
+apart. Of more than eight listed areas the claim keeps the first eight and that
+there were more.
+
+A native type or priority decides before a label. A label speaks where the source
+or the repository has no such field, as with every pull request. If a field
+could not be read, the claim leaves the value out and doesn't take a label for
+it.
+
+A native priority that is a rank from 0 to 4 is kept without a listing, since a
+number can't hold a name. A priority that a Jira site named itself is kept if the
+file listed it when the Hub read the issue and still lists it at the claim.
+
+A host chooses the names in its hello, so the Hub keeps of its packages only
+the digests under the tools that Jig starts (Claude Code, Codex, Antigravity and
+OpenCode) and the platforms it runs them on (Linux and macOS, x64 and arm64).
+Any other tool stands as `other`, without a digest or a number, and any other
+platform as `other`. The host is served as before. This holds for what claims
+name; during a rolling upgrade the Hub also stores each host's newest report as
+it was sent.
+
+No fault in these facts refuses a claim. Facts that can't be written are left
+out. If the newest word of a host's process on its packages can't be kept, its
+later claims name no packages, not the older ones. If the database refuses even
+to take the older ones out of use, the running Hub remembers that and tries
+again at each claim of that process. A Hub that restarts before the first
+such try succeeds names the older ones again.
+
+A purge removes the facts of every claim whose item was in the repository at the
+claim or is in it now, or whose work was offered on something in it. It also
+removes those of a claim whose repository can't be read or that nothing gives a
+repository, whichever repository is purged. A claim on another repository's item
+keeps its facts and loses only a parent that belongs to the purged repository,
+that can't be read or that nothing gives a repository. An earlier claim whose
+item moves into the purged repository after the purge goes at the next start of
+the Hub at the latest. So does a field that a newer release added, once that
+release starts.
+
+A purge does not reach these copies:
+
+- **The recovery log and its synchronous copy.** They keep the images of all
+  removed rows, with the listed values, parents and token counts in them, until
+  the Hub can begin a new log as described above. They also keep the items as
+  they were read, with every label.
+- **Backups made before the purge.** A restore of one removes the rows again,
+  but the backup file keeps them.
+- **The items themselves.** An issue's labels, priority and parent stay in the
+  database as the source last stated them, for as long as the Hub reads that
+  repository. So do its work orders, offers and attempts, whose IDs can name the
+  repository, and the purge's own marker, which has to name it.
+
 ### Limits of the measurements
 
 - Nothing records the findings in the summary of a review yet. A running Hub

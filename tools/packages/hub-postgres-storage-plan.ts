@@ -50,11 +50,14 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
  * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
  * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
- * Unmeasured files default to
+ * `claim-facts`, `claim-purge` and `claim-values` are scaled from local runs beside
+ * `measurement-retention` on 2026-12-29. Unmeasured files default to
  * `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
+  "claim-purge": 84,
   "measurement-charges": 75,
   "jira-listing": 74,
+  "claim-values": 62,
   "spend-cap": 60,
   "jira-sick-site": 59,
   "measurement-scope": 59,
@@ -64,6 +67,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-day-pages": 56,
   "measurement-portions": 52,
   "measurement-portions-expiry": 52,
+  "claim-facts": 48,
   "approval-reads": 46,
   "returned-dispatch": 45,
   result: 44,

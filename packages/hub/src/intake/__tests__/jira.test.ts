@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { createHarness, TRACKER } from "../../core/__tests__/harness.ts";
+import { type ListedValues, listedValuesOf } from "../../core/listed-values.ts";
 import { type JiraContext, jiraFacts } from "../jira-facts.ts";
 import { createJiraReader, jiraSearchTime } from "../jira-reader.ts";
 
@@ -17,7 +18,10 @@ const CONTEXT: JiraContext = {
 const UPDATED = "2026-12-16T10:00:00.000+0000";
 const at = (time: string) => Temporal.Instant.from(time).epochMilliseconds;
 
-function factsOf(fields: Readonly<Record<string, unknown>>) {
+function factsOf(
+  fields: Readonly<Record<string, unknown>>,
+  listedValues?: JiraContext["listedValues"],
+) {
   const found = jiraFacts(
     {
       id: "20001",
@@ -26,7 +30,7 @@ function factsOf(fields: Readonly<Record<string, unknown>>) {
     },
     PROJECT,
     at(UPDATED),
-    CONTEXT,
+    { ...CONTEXT, listedValues },
   );
   const [read] = found?.reads ?? [];
   if (read?.kind !== "tracker") throw new TypeError("no facts of the issue");
@@ -90,6 +94,31 @@ test("a priority counts by Jira's own name for it", () => {
   expect(priorityOf({})).toBeUndefined();
   expect(priorityOf({ name: "   " })).toBeUndefined();
   expect("priority" in factsOf({}).observation).toBe(false);
+});
+
+test("a priority of a site's own is no none, and its name stays out", () => {
+  const gapOf = (priority: unknown) => factsOf({ priority }).priorityGap;
+  expect(gapOf({ name: "Zora" })).toBe("unchecked");
+  expect(gapOf({ name: "High" })).toBeNull();
+  expect(gapOf(null)).toBeNull();
+  expect(gapOf({})).toBeUndefined();
+});
+
+test("a priority that the configuration maps is kept in its spelling", () => {
+  const { priorities } = { priorities: { urgent: ["Blocker"], low: "Zora" } };
+  const listed = listedValuesOf({ issue_tracker: { jira: { priorities } } });
+  const asked: string[] = [];
+  const gapOf = (name: string, known: ListedValues | undefined) =>
+    factsOf({ priority: { name } }, (repositoryId) => {
+      asked.push(repositoryId);
+      return known;
+    }).priorityGap;
+  expect(gapOf("BLOCKER", listed)).toBe("listed:Blocker");
+  expect(gapOf("Quillfeather", listed)).toBe("unlisted");
+  // Nobody could say whether it is listed.
+  expect(gapOf("Blocker", undefined)).toBe("unchecked");
+  expect(gapOf("High", undefined)).toBeNull();
+  expect(new Set(asked)).toEqual(new Set([PROJECT.repositoryId]));
 });
 
 const link = (

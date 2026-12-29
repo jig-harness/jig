@@ -15,6 +15,7 @@ import {
   safeInteger,
   storedInteger,
   unchanged,
+  withDispensable,
 } from "./connection.ts";
 import {
   insertCredential,
@@ -34,6 +35,12 @@ import {
 } from "./enrollment-records.ts";
 import { OPEN_EFFECT, revokedEvidence } from "./records.ts";
 import { CREDENTIAL_LIFETIME, withdrawApprovals } from "./joins.ts";
+import {
+  forgetHostPackages,
+  keepHostPackages,
+  type SaidPackages,
+  unkeptPackages,
+} from "./claim-facts.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import {
   checkReplay,
@@ -148,46 +155,69 @@ function repeatedIncarnation(
 }
 
 function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
+  const unkept = unkeptPackages(mutate);
   return {
     /**
      * Make `boot` the host's one active incarnation in place of `previous`.
      * The incarnation already active is accepted again, so a lost reply costs
      * nothing. A retired incarnation never returns.
      */
-    advanceIncarnation(
+    async advanceIncarnation(
       credentialId: string,
       boot: string,
       previous: string | undefined,
+      packages?: SaidPackages,
     ) {
       identifier(boot);
-      return mutate("directory", [], (tx) => {
-        const nowMs = clock();
-        const found = liveCredential(tx, credentialId, nowMs);
-        if (!found) return refuse("credential-revoked");
-        const { enrollment } = found;
-        const { hostId } = enrollment;
-        if (incarnation(tx, hostId, boot)) {
-          const repeated = repeatedIncarnation(tx, hostId, boot, previous);
-          return repeated.ok ? { ...repeated, enrollment } : repeated;
-        }
-        if (!previous || !isActive(tx, hostId, previous))
-          return refuse("incarnation-fenced");
-        tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
+      let isRefused = false;
+      const decision = await withDispensable((dispensable) =>
+        mutate("directory", [], (tx) => {
+          const nowMs = clock();
+          /** No fault in these facts refuses the hello. */
+          const keepPackages = (hostId: string) =>
+            packages &&
+            dispensable(
+              () => keepHostPackages(tx, hostId, boot, packages, nowMs),
+              () => forgetHostPackages(tx, hostId, boot),
+              () => {
+                isRefused = true;
+                unkept.add(hostId, boot);
+                return false;
+              },
+            );
+          const found = liveCredential(tx, credentialId, nowMs);
+          if (!found) return refuse("credential-revoked");
+          const { enrollment } = found;
+          const { hostId } = enrollment;
+          if (incarnation(tx, hostId, boot)) {
+            const repeated = repeatedIncarnation(tx, hostId, boot, previous);
+            if (!repeated.ok) return repeated;
+            const isNews = keepPackages(hostId);
+            return { ...repeated, ...(isNews ? changed : {}), enrollment };
+          }
+          if (!previous || !isActive(tx, hostId, previous))
+            return refuse("incarnation-fenced");
+          tx.run(sql`UPDATE incarnation_history SET retired_ms=${nowMs}
           WHERE p='directory' AND host_id=${hostId} AND boot=${previous}`);
-        tx.run(
-          sql`INSERT INTO incarnation_history(p,host_id,boot) VALUES ('directory',${hostId},${boot})`,
-        );
-        return {
-          ...changed,
-          fencedIncarnation: previous,
-          enrollment: writeEnrollment(
-            tx,
-            { ...terms(enrollment), boot },
-            hostId,
-            nowMs,
-          ),
-        };
-      });
+          tx.run(
+            sql`INSERT INTO incarnation_history(p,host_id,boot) VALUES ('directory',${hostId},${boot})`,
+          );
+          keepPackages(hostId);
+          return {
+            ...changed,
+            fencedIncarnation: previous,
+            enrollment: writeEnrollment(
+              tx,
+              { ...terms(enrollment), boot },
+              hostId,
+              nowMs,
+            ),
+          };
+        }),
+      );
+      if (packages && decision.ok && !isRefused)
+        unkept.delete(decision.enrollment.hostId);
+      return decision;
     },
   };
 }
