@@ -519,6 +519,60 @@ test("a token that Jira has not taken yet offers nothing, though the one before 
   expect(jira.requests.length).toBe(asked);
 });
 
+test("a new token is searched with at once, and one that Jira refuses only once", async () => {
+  await using world = await openJiraHub();
+  const { jira, clock, jiraTokenFile } = world;
+  jira.put(jiraIssue(1, clock.wallMs() - MINUTE));
+  await using _running = await started(world);
+  await world.pass(() => itemOf(world, 1) !== undefined);
+  /** The seconds until `check` holds. */
+  async function secondsTo(check: () => boolean) {
+    const from = clock.monotonicMs();
+    await world.pass(check, 7 * MINUTE);
+    return (clock.monotonicMs() - from) / 1_000;
+  }
+  const isReadable = () => world.intake.issues?.jira?.isReadable?.() === true;
+  const profiles = () =>
+    jira.requests.filter(({ path }) => path === "/rest/api/3/myself").length;
+  const wait = async (ms: number) => {
+    const until = clock.monotonicMs() + ms;
+    await world.pass(() => clock.monotonicMs() >= until, ms + 1_000);
+  };
+
+  // An unchanged token waits for the next search.
+  await wait(MINUTE);
+  const before = profiles();
+  await wait(2 * MINUTE);
+  expect(profiles()).toBe(before);
+
+  for (const token of ["example-jira-token-2", "example-jira-token-3"]) {
+    jira.state.token = token;
+    writeFileSync(jiraTokenFile, `${token}\n`);
+    expect(isReadable()).toBe(false);
+    expect(await secondsTo(isReadable)).toBeLessThanOrEqual(15);
+    await wait(MINUTE);
+  }
+  expect(await offeredBy(world)).toEqual([workId(1)]);
+
+  const asked = jira.requests.length;
+  writeFileSync(jiraTokenFile, "example-jira-token-bad\n");
+  await wait(3 * MINUTE);
+  expect(jira.requests.length).toBe(asked + 1);
+  expect(isReadable()).toBe(false);
+
+  // No file: a listing reports that, and the wait after it does not.
+  rmSync(jiraTokenFile);
+  const earlier = world.defects.length;
+  await world.pass(() => world.defects.length > earlier, 7 * MINUTE);
+  await wait(5_000);
+  const reported = world.defects.length;
+  await wait(4 * MINUTE);
+  expect(world.defects.length).toBe(reported);
+  writeFileSync(jiraTokenFile, "example-jira-token-3\n", { mode: 0o600 });
+  expect(await secondsTo(isReadable)).toBeLessThanOrEqual(15);
+  expect(jira.faults).toEqual([]);
+});
+
 test("a page without a list of issues ends no search", async () => {
   await using world = await openJiraHub();
   const { jira } = world;

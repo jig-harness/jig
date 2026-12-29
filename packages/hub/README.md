@@ -163,7 +163,7 @@ a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
-refreshes a token. No browser session opens either. Lists, `revoke` and signing
+refreshes a token. No browser session opens either. Lists, `revoke`, `reason` and signing
 out still work.
 
 ### The recovery log in a file
@@ -249,6 +249,13 @@ Keep these rules, because no database server enforces them:
 A refused log ends the command with one line: the cause, the file and the next
 step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
+SQLite reports most reads that the disk refuses exactly like damage, so the Hub
+cannot always tell the two apart. Its line then says so. Check the disk, for
+example with `journalctl -k` for its read errors, and run the command once more.
+A refused start serves nothing, and starting again loses nothing. Only if it says
+the same again, take the step that the line names. If it names another cause,
+follow that one.
+
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
 code it came from. `hub.fatal` is the last line of a Hub that ended by an exit
@@ -260,9 +267,9 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. One failed read of the disk can look the same. |
 | `log-moved` | The log was made at another path. |
-| `log-replaced` | The file is not as the Hub left it. |
+| `log-replaced` | The file is not as the Hub left it. One failed read of the disk can look the same. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
@@ -3145,6 +3152,8 @@ tokens cannot take the merge capability.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
+| `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
 | How a viewer proves itself | Where |
 | --- | --- |
@@ -3828,8 +3837,9 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   the read of the token's profile. Only answers that the Hub can use count, to
   reads that began after the last refusal, with the token that the file holds
   now. An answer for a single issue is not enough. The Hub's next search for
-  changes asks both, at most five minutes later. A new token waits for that too,
-  also when the one before it worked. During this wait Health can show Jira as
+  changes asks both, at most five minutes later. A new token needs that too,
+  also when the one before it worked, so the Hub looks at the file every ten
+  seconds and searches as soon as it holds another token. During this wait Health can show Jira as
   ok. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
@@ -3865,7 +3875,10 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly. A single issue that Jira cannot read does not open the site's
+  directly. An issue counts as changed when its time or one of the facts that the
+  Hub keeps of it is another one than in the search, such as its key after a
+  rename of the project, or a blocker that closed in a project the Hub does not
+  serve. Jira does not have to move the issue's own time for these. A single issue that Jira cannot read does not open the site's
   circuit breaker or stop the listing: the other issues go on, Health stays
   `ok` and names how many issues could not be read, and after a direct issue
   failure the Hub checks the site itself so a real outage still opens
@@ -5859,10 +5872,14 @@ outside the Hub backup set. The recovered storage reaches it by request ID:
   effect stay.
 
 These operations do not check access, so the caller must decide who may read or
-remove a reason. No viewer route serves them and no administrator command calls
-them yet, so a removal needs a program that opens the recovered storage. The
-PostgreSQL server can keep deleted bytes in its own write-ahead archives and
-base backups until they expire. Bound how long it retains them.
+remove a reason. No viewer route serves them; on the server, the Hub's account
+uses `reason hub.json show <request ID>` and `reason hub.json remove <request ID>`
+over the running Hub's administration socket, and `remove` records who removed
+what and when without the text. The Hub's log then has `hub.administration` with
+the action, the account, the request ID and whether the text was already gone.
+The PostgreSQL server can keep deleted bytes in
+its own write-ahead archives and base backups until they expire. Bound how long
+it retains them.
 
 A digest is not the text, but it can confirm a guess. Someone who holds the log
 or the Hub database can hash a likely short reason and compare. The payload

@@ -52,6 +52,8 @@ const SECONDS: Readonly<Record<string, number>> = {
   result: 48,
   "measurement-day-pages": 45,
   "returned-dispatch": 38,
+  // From the first two hosted runs that had it, not yet a median.
+  "jira-listing": 34,
   "jira-sick-site": 33,
   clock: 32,
   recovery: 28,

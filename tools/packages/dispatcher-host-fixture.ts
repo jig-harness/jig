@@ -283,6 +283,7 @@ export async function openExecutionHost(
     spendCaps?: NonNullable<Parameters<typeof openHub>[2]>["spendCaps"];
     watched?: NonNullable<Parameters<typeof openHub>[2]>["watched"];
     recovery?: NonNullable<Parameters<typeof openHub>[2]>["recovery"];
+    postgres?: NonNullable<Parameters<typeof openHub>[2]>["postgres"];
   } = {},
 ) {
   const {
@@ -293,6 +294,7 @@ export async function openExecutionHost(
     spendCaps,
     watched,
     recovery,
+    postgres,
   } = options;
   const repo = liveRepo ?? REPO;
   // The Hub and the dispatcher flush each commit to disk, and on a busy disk
@@ -330,6 +332,7 @@ export async function openExecutionHost(
       ...(spendCaps ? { spendCaps } : {}),
       ...(watched ? { watched } : {}),
       ...(recovery ? { recovery } : {}),
+      ...(postgres ? { postgres } : {}),
       ...(liveRepo
         ? {}
         : {
