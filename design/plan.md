@@ -969,7 +969,8 @@ First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 [build order](topics-and-decisions.md#build-order): the decision records,
 storage without a writer, and a first release for one owner's private topics.
 The shelf, automatic updates, sharing, chat and the measuring of pauses follow.
-Each step after the first release waits for what its trial shows.
+The first release and sharing each have a trial, and the step after each waits
+for what it shows.
 
 Done when one busy topic has run for two weeks without a hand-kept list, a
 colleague has answered a question and taken a topic over, and people were asked

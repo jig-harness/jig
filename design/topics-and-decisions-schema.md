@@ -6,16 +6,18 @@ shared with, or for a page a decision rests on. This chapter gives the tables
 for [the design](topics-and-decisions.md), the queries they serve, how they
 ship and how words can be erased again.
 
-The SQL below ran on SQLite after the thirteen existing steps, and on
-PostgreSQL 18 by itself. Both refused a second owner, a second lead, a second
-D41, a link into another topic, an answered question that is withdrawn, and an
-answer to a wording that was never asked. Three things are not measured yet: the
-start time on a large database, the size of a recovery log entry (2 kB is an
-estimate), and the step on PostgreSQL after the other thirteen.
+The SQL below ran on SQLite after steps 1 to 13, and on PostgreSQL 18 by
+itself. Both refused a second owner, a second lead, a second D41, a link into
+another topic, an answered question that is withdrawn, an answer to a wording
+that was never asked, an answer with another digest than its wording's, and a
+*blocks* link that names an option. To repeat it, run the block under
+[step 14](#step-14) and try each of these inserts. Three things are not measured
+yet: the start time on a large database, the size of a recovery log entry (2 kB
+is an estimate), and the step on PostgreSQL after steps 1 to 13.
 
 ## What the Hub does today
 
-- The schema has thirteen steps in
+- The schema's steps are in
   [`migrations/`](../packages/hub/src/storage/migrations/). This is step 14. A
   database must have exactly the version of its release
   ([`version.ts`](../packages/hub/src/storage/version.ts)).
@@ -47,15 +49,21 @@ estimate), and the step on PostgreSQL after the other thirteen.
 Each evidence object carries 16 random bytes, so an erased text cannot be
 guessed from its digest. Digests of names are keyed with a secret of the Hub.
 An agent's own word for a kind of question is such a text too. The column holds
-only the Hub's verdict, `ordinary` or `protected`.
+only the Hub's verdict, `ordinary` or `protected`. A column that names an
+option holds a key that the Hub gives it. The agent's own option identifier can
+spell a word, so it stays in the evidence, and the key stays with it across
+revisions. A `class` in the companion file is a code from the Hub's list of
+kinds, or `other`.
 
-**Five questions in one call are one write.** Their wordings share one evidence
-object, and `ask_revision` says which part belongs to which. So all five exist
-or none, and every earlier wording can still be found.
+**Five questions in one call are one write,** and each wording is its own
+evidence object, so one can be erased and the others keep their history. Today a
+write to the log carries one such object. Step 2 widens it to one for each
+question of a call, stored in one transaction. So all five exist or none.
 
 **People** appear as an identifier. For the permanent log it has to be a random
 number that belongs to the person, with the name kept outside the log. Whether
-today's identifiers can be exchanged that way is to be settled in step 2.
+today's identifiers can be exchanged that way is to be settled in step 2, and no
+writer ships before it is.
 
 ## Step 14
 
@@ -85,7 +93,7 @@ CREATE UNIQUE INDEX one_owner ON topic_member(p,topic_id) WHERE role='owner';
 CREATE TABLE topic_lead (
   p TEXT NOT NULL, topic_id TEXT NOT NULL, term BIGINT NOT NULL CHECK(term>0),
   principal TEXT NOT NULL /*P*/, session_id TEXT NOT NULL /*P*/, key_digest TEXT NOT NULL, seen_seq BIGINT NOT NULL CHECK(seen_seq>=0),
-  taken_ms BIGINT NOT NULL, ended_ms BIGINT, ended_why TEXT CHECK(ended_why IN ('handed-over','taken-over','released','removed')),
+  taken_ms BIGINT NOT NULL, ended_ms BIGINT, ended_why TEXT CHECK(ended_why IN ('handed-over','taken-over','released','removed','frozen')),
   PRIMARY KEY(p,topic_id,term), FOREIGN KEY(p,topic_id) REFERENCES topic,
   CHECK((ended_ms IS NULL)=(ended_why IS NULL))
 );
@@ -110,12 +118,11 @@ CREATE TABLE ask (
 CREATE INDEX ask_waiting ON ask(p,assignee,stopped DESC,due_ms,asked_ms) WHERE closed_ms IS NULL;
 CREATE INDEX ask_topic ON ask(p,topic_id,closed_ms,kind,number);
 CREATE INDEX ask_expiry ON ask(p,expires_ms) WHERE closed_ms IS NULL AND expires_ms IS NOT NULL;
--- Every wording ever asked, never changed. Its text is one part of an evidence object,
--- because five questions of one call share a single object.
+-- Every wording ever asked, never changed. Each has its own evidence object.
 CREATE TABLE ask_revision (
   p TEXT NOT NULL, ask_id TEXT NOT NULL, revision BIGINT NOT NULL CHECK(revision>0), content_digest TEXT NOT NULL,
-  text_object TEXT NOT NULL, text_part BIGINT NOT NULL CHECK(text_part>=0), asked_ms BIGINT NOT NULL,
-  PRIMARY KEY(p,ask_id,revision), FOREIGN KEY(p,ask_id) REFERENCES ask
+  text_object TEXT NOT NULL, asked_ms BIGINT NOT NULL,
+  PRIMARY KEY(p,ask_id,revision), UNIQUE(p,ask_id,revision,content_digest), FOREIGN KEY(p,ask_id) REFERENCES ask
 );
 -- An answer, or a task's "done". `reporter` is the session that reported it.
 CREATE TABLE ask_answer (
@@ -124,7 +131,8 @@ CREATE TABLE ask_answer (
   actor TEXT NOT NULL /*P*/, reporter TEXT /*P*/, how TEXT NOT NULL CHECK(how IN ('browser','chat','reported','machine')),
   text_digest TEXT, recorded_ms BIGINT NOT NULL,
   outcome TEXT CHECK(outcome IN ('confirmed','not-done','on-word')), checked_ms BIGINT,
-  PRIMARY KEY(p,ask_id,answer_no), FOREIGN KEY(p,ask_id,revision) REFERENCES ask_revision,
+  PRIMARY KEY(p,ask_id,answer_no),
+  FOREIGN KEY(p,ask_id,revision,content_digest) REFERENCES ask_revision(p,ask_id,revision,content_digest),
   CHECK((how='reported')=(reporter IS NOT NULL))
 );
 CREATE INDEX answers_since ON ask_answer(p,recorded_ms,ask_id);
@@ -132,15 +140,17 @@ CREATE INDEX answers_since ON ask_answer(p,recorded_ms,ask_id);
 CREATE TABLE ask_link (
   p TEXT NOT NULL, topic_id TEXT NOT NULL, ask_id TEXT NOT NULL, relation TEXT NOT NULL CHECK(relation IN ('blocks','replaces','affects')),
   peer_id TEXT NOT NULL, option_id TEXT NOT NULL DEFAULT '', closes INTEGER NOT NULL CHECK(closes IN (0,1)),
-  PRIMARY KEY(p,ask_id,relation,peer_id,option_id), CHECK(ask_id<>peer_id),
+  PRIMARY KEY(p,ask_id,relation,peer_id,option_id), CHECK(ask_id<>peer_id), CHECK(relation='affects' OR option_id=''),
   FOREIGN KEY(p,topic_id,ask_id) REFERENCES ask(p,topic_id,ask_id), FOREIGN KEY(p,topic_id,peer_id) REFERENCES ask(p,topic_id,ask_id)
 );
 CREATE INDEX ask_link_peer ON ask_link(p,peer_id,relation,ask_id);
 -- Why an ask is closed by something else. It reopens when its last live cause ends.
+-- `source` is the question that was answered, or the issue or pull request.
 CREATE TABLE ask_cause (
-  p TEXT NOT NULL, ask_id TEXT NOT NULL, cause TEXT NOT NULL, cause_no BIGINT NOT NULL,
+  p TEXT NOT NULL, ask_id TEXT NOT NULL, cause TEXT NOT NULL CHECK(cause IN ('answer','merged','closed')),
+  source TEXT NOT NULL, cause_no BIGINT NOT NULL,
   applied_ms BIGINT NOT NULL, ended_ms BIGINT,
-  PRIMARY KEY(p,ask_id,cause,cause_no), FOREIGN KEY(p,ask_id) REFERENCES ask
+  PRIMARY KEY(p,ask_id,cause,source,cause_no), FOREIGN KEY(p,ask_id) REFERENCES ask
 );
 CREATE TABLE subject_link (
   p TEXT NOT NULL, topic_id TEXT NOT NULL, entry_id TEXT NOT NULL, source_p TEXT NOT NULL, item TEXT NOT NULL,
@@ -164,9 +174,9 @@ CREATE TABLE shelf_version (
   manifest_digest TEXT NOT NULL, still_digest TEXT, bytes BIGINT NOT NULL,
   text_digest TEXT NOT NULL, session_id TEXT /*P*/, cleared_by TEXT /*P*/,
   finding INTEGER NOT NULL CHECK(finding IN (0,1)), made_ms BIGINT NOT NULL,
-  expires_ms BIGINT, removed_ms BIGINT, removed_why TEXT CHECK(removed_why IN ('expired','deleted','secret')),
+  kept_by TEXT /*P*/, expires_ms BIGINT, removed_ms BIGINT, removed_why TEXT CHECK(removed_why IN ('expired','deleted','erased','secret')),
   PRIMARY KEY(p,shelf_id,version), FOREIGN KEY(p,shelf_id) REFERENCES shelf_item,
-  CHECK((removed_ms IS NULL)=(removed_why IS NULL))
+  CHECK((removed_ms IS NULL)=(removed_why IS NULL)), CHECK(kept_by IS NULL OR expires_ms IS NULL)
 );
 CREATE INDEX shelf_expiry ON shelf_version(p,expires_ms) WHERE removed_ms IS NULL AND expires_ms IS NOT NULL;
 -- Versions before `from_version` stay private. Citing an older one shows that one only.
@@ -180,7 +190,8 @@ CREATE INDEX topic_shelf_recent ON topic_shelf(p,topic_id,pinned DESC,changed_ms
 CREATE INDEX shelf_topics ON topic_shelf(p,shelf_id,topic_id);
 CREATE TABLE citation (
   p TEXT NOT NULL, ask_id TEXT NOT NULL, revision BIGINT NOT NULL, shelf_id TEXT NOT NULL, version BIGINT NOT NULL,
-  PRIMARY KEY(p,ask_id,revision,shelf_id,version),
+  option_id TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY(p,ask_id,revision,shelf_id,version,option_id),
   FOREIGN KEY(p,ask_id,revision) REFERENCES ask_revision, FOREIGN KEY(p,shelf_id,version) REFERENCES shelf_version
 );
 CREATE INDEX cited_by ON citation(p,shelf_id,version);
@@ -204,6 +215,24 @@ Each new table also joins the list of recorded tables in `row-changes.ts`, the
 contract in [`hub-storage/`](hub-storage/README.md), and the tests of the
 PostgreSQL schema and of replay.
 
+**What the writers hold, and no constraint can.** Each is checked in the write
+transaction, and replay tests hold it.
+
+- `ask.revision` and `ask.content_digest` are those of the `ask_revision` row
+  written with them.
+- The current answer is the `ask_answer` row numbered `ask.answer_no`, inserted
+  by the same write that sets the number.
+- An `entry_id` in `subject_link` and `entry_comment` is a question of that
+  topic, a shelf item that the topic holds, or the topic itself. A writer reads
+  it first and refuses any other.
+- Replacing a question moves its *blocks* links to the successor, so nothing
+  waits on a replaced one. A link that would close a circle is refused.
+- A citation's `option_id` is empty, or names the option that the version shows.
+  The wording's digest covers it, so an old card can rebuild the comparison.
+- `shelf_version.kept_by` is a person's keep and clears `expires_ms`. Taking it
+  back sets a new one. A cited version stays whatever `expires_ms` says, and
+  `topic_shelf.pinned` only orders a topic's page.
+
 **The companion file** has mode 0600. `/*T*/` is free text, rebuilt from the
 evidence.
 
@@ -224,8 +253,11 @@ CREATE TABLE pause (
 CREATE TABLE pause_hold (pause_id TEXT NOT NULL, work TEXT NOT NULL, from_ms BIGINT NOT NULL, to_ms BIGINT, PRIMARY KEY(pause_id,work,from_ms));
 -- A person's own figures, only while that person keeps them turned on.
 CREATE TABLE own_pause_week (viewer TEXT NOT NULL /*P*/, week_ms BIGINT NOT NULL, class TEXT NOT NULL, stats TEXT NOT NULL, PRIMARY KEY(viewer,week_ms,class));
+-- `class` here and above is the Hub's code for a kind, `other`, or empty; never an agent's word.
 -- At most three keyed marks of who answered, per group and week. They go when the week is added up.
 CREATE TABLE pause_answerers (scope TEXT NOT NULL, class TEXT NOT NULL, week_ms BIGINT NOT NULL, mark TEXT NOT NULL, PRIMARY KEY(scope,class,week_ms,mark));
+-- One row per call and person: which chat message shows it, and how the last send went.
+CREATE TABLE chat_message (batch_id TEXT NOT NULL, viewer TEXT NOT NULL /*P*/, message_ref TEXT, tries BIGINT NOT NULL, PRIMARY KEY(batch_id,viewer));
 -- Weekly totals. An empty `class` is the topic as a whole. They go after 400 days, or when the switch is turned off.
 CREATE TABLE pause_week (scope TEXT NOT NULL, class TEXT NOT NULL, week_ms BIGINT NOT NULL, stats TEXT NOT NULL, PRIMARY KEY(scope,class,week_ms));
 ```
@@ -247,10 +279,10 @@ wrong index and needed 10 ms. A test has to hold the index each query uses.
 | What does an answer free or close? | The key of `ask_link` |
 | D41 of a topic | The unique key on topic, kind and number |
 | What did they see when they chose? | The keys of `ask_answer`, `citation` and `shelf_version` |
-| May I open this page version? | `shelf_topics`, the member key |
+| May I open this page version? | `shelf_topics`, the member key, `cited_by` |
 
-The reader stands inside the query, before anything is counted or paged. The
-same condition is checked again when an answer is written:
+The reader stands inside the query, before anything is counted or paged. This
+one lists what waits:
 
 ```sql
 SELECT a.ask_id FROM ask a
@@ -263,6 +295,27 @@ WHERE a.p='work' AND a.assignee=:me AND a.closed_ms IS NULL AND NOT EXISTS (
 ORDER BY a.stopped DESC,a.due_ms NULLS LAST,a.asked_ms,a.ask_id LIMIT 50;
 ```
 
+Writing an answer is another test, because the owner may answer for somebody
+else. It runs in the write transaction, and the write goes on only when it finds
+the row:
+
+```sql
+SELECT a.ask_id FROM ask a
+JOIN topic t ON (t.p,t.topic_id)=(a.p,a.topic_id) AND t.state='active'
+JOIN topic_member m ON (m.p,m.principal,m.topic_id)=(a.p,:actor,a.topic_id)
+WHERE a.p='work' AND a.ask_id=:ask AND a.kind='decision' AND a.policy='ordinary'
+  AND a.state IN ('open','answered') AND a.revision=:revision AND a.content_digest=:digest
+  AND a.answer_no=:answer_seen AND (a.assignee=:actor OR m.role='owner')
+  AND NOT EXISTS (
+    SELECT 1 FROM ask_link l JOIN ask b ON (b.p,b.ask_id)=(l.p,l.ask_id)
+    WHERE l.p=a.p AND l.peer_id=a.ask_id AND l.relation='blocks'
+      AND b.state NOT IN ('answered','done','withdrawn'));
+```
+
+For a question about a repository's work, the same transaction also checks the
+person's right to decide on that repository. A task's "done" is tested the same
+way, on its states.
+
 Titles of issues and pull requests are read apart, under the viewer's
 repository rights.
 
@@ -271,8 +324,11 @@ store whole items in the database while somebody reads them, so a backup made
 then would hold words that can no longer be erased. A topic's page stores only
 identifiers. Each next page checks the audience again and then reads the words.
 
-**A page version** is visible from `from_version` on, or when a question of the
-topic cites exactly that version.
+**A page version** is visible to the owner and to members from `from_version`
+on, or when a question of the topic cites exactly that version. Somebody who is
+only *Asked* sees a version only when a question now addressed to them cites it,
+in its current wording or the one they answered. Previews, manifests, file reads
+and links to a version all make this one test.
 
 ## Existing data
 
@@ -302,9 +358,9 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
 - **PostgreSQL goes forward only,** as today, until a way back is tested.
 - An older Hub refuses a newer database, and refuses log entries for tables it
   does not know. That is why release 1 comes first.
-- Step 14 reads no existing row, so it takes no longer on a large database. The
-  start of the Hub reads every whole-number column, so it slows down as rows are
-  added.
+- Step 14 creates new tables and indexes, and its statements touch no existing
+  row. How long the upgrade and the start take on a large database is not
+  measured. The start checks whole-number columns of the existing tables.
 
 ## Growth
 
@@ -329,8 +385,13 @@ were answered, and the page versions they cite.
 **Files** lie in `<databasePath>.shelf/`. A row names the manifest, and the
 manifest names the files. A file is on disk before its row is committed, and a
 row ends before its file goes. A daily pass compares the two. A file that
-nothing names goes after 48 hours. A missing file is asked for again from the
-machine that made it, or shown as lost.
+nothing names goes after 48 hours.
+
+**A missing file** is asked for from the machine that made it, in the reply to
+that machine's next call, over the channel it already signs in on. The Hub opens
+no connection to it. It takes the file only with the expected digest, checks the
+ban list again before it serves it, and takes an interrupted upload from the
+start. After seven days without it, the file is shown as lost.
 
 **A backup** copies the database first and the files after it. It holds on to
 the files its copy names, so the daily pass cannot remove one meanwhile. It
@@ -343,16 +404,31 @@ order.
 
 | Act | Database | Recovery log | Older backups |
 | --- | --- | --- | --- |
-| Delete a topic | Hidden at once, then its rows go | Words go. Identifiers, times and option names stay. | They hold no words, and a restore removes the rows again. |
+| Delete a topic | Hidden at once, then its rows go | Words go. Identifiers, times and option keys stay. | Their rows hold no words, and a restore removes them again. A page stays its owner's and goes when nothing keeps or cites it. |
 | Remove a member | The row goes. Questions asked of them return to the owner. | Stays | A restore removes the right again. |
-| Erase a person | Their name and their words go. Their number stays with the choice. | The number stays | They hold no words. The name goes again at the restore. |
+| Erase a person | Their name, their words and their pages go. Their number stays with the choice. | The number stays | Rows hold no words, and the erasure is applied again at the restore. **Copies of the shelf folder still hold page bytes.** |
 | A page with a secret | The file is banned at once in `shelf_banned`, for every version and picture that holds it. Then its bytes go. | The digest stays | **Copies of the shelf folder still hold the bytes.** A restore applies the ban before it serves a page. The operator has to delete the copies. |
+
+**Erasing a person** removes, in one recorded act that a restore applies again:
+the evidence objects they wrote (wordings their sessions asked, words with their
+answers, comments, reported messages); the entry that joins their number to
+them; their shelf items, with every version and picture, so a file goes once no
+other version names it; and their rows in the companion file (`later`, `seen`,
+`entry_text`, `own_pause_week`, `chat_message`). A citation of an erased page
+says that the evidence was erased. Their name in other people's words is found
+by search and listed, not removed by itself. The operator has to delete older
+copies of the shelf folder.
 
 ## Pauses
 
 `pause` has no column for a person. When a wait has been added up, `entry`
 becomes empty, its `pause_hold` rows go and its times are rounded to the hour.
-The row goes after 28 days. While the switch is off, no row is written.
+The row goes 28 days after that. While the switch is off, no row is written.
+
+A week is added up once it is over, also for waits still open: the job counts
+the part of each wait that lies inside the week, and writes the week's rows
+under their key, so a repeat replaces them. A wait that is open after 28 days
+ends for the measure as `expired`. The question stays open.
 
 A weekly job writes one `pause_week` row for each kind of question in a topic,
 and one for that topic as a whole, with counts, held-up time and a spread for
@@ -361,7 +437,9 @@ add up to more. There is no row over several topics.
 
 To know whether three people answered, `pause_answerers` holds at most three
 keyed marks for each group and week. They go when the week is added up. Below
-three, the job stores only Jig's own parts and "few".
+three, the job stores only Jig's own parts and "few". When any kind in a topic's
+week is below three, it writes no row for any kind of that week, only the row
+for the whole, so no subtraction gives the rare one.
 
 The totals are in no backup, so a Hub that is restored starts them again.
 Turning the switch off, or deleting the topic, erases them.

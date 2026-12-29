@@ -40,7 +40,7 @@ The maintainer settled these on 2026-12-29.
 | --- | --- | --- |
 | Does an answer count that a person typed in an agent's chat? | Yes, for ordinary choices that can be undone, when the session belongs to the person asked or the owner, under the [rules for reported answers](#reported-answers). | Never. An agent then cannot misreport anything, but every answer given in a chat has to be given again in Jig. |
 | May shelf pages run their own scripts? | Yes, [sealed off](#opening-a-page), for pages of one's own sessions. A page from somebody else shows its picture first and runs on request. | No. Serving is simpler, but 246 of those pages use scripts and would break. |
-| Does the first release take answers for releases, payments and access rights? | No. It shows the question and says where to do it. Later the person's own signed-in click counts, and after that a passkey over the exact text. | Yes, from the start. That needs new classes and a proof that no agent can press the button. |
+| Does the first release take answers for releases, payments and access rights? | No. It shows the question and says where to do it. Later the person's own signed-in click counts, where Jig can prove that no agent reaches that browser, and after that a passkey over the exact text. | Yes, from the start. That needs new classes and a proof that no agent can press the button. |
 | Are pauses measured? | Off until the Hub's owner turns it on. No figure names a person. | Always on. More data, and it measures people who did not agree. |
 | Are pauses split by kind of question? | Yes, and by the part of the pause, behind the same switch. | One total. It shows that people wait, not what to change. |
 | Where is the shelf in the dashboard? | Its own page, since many items belong to no topic. | A switch inside Topics. One entry less in the menu. |
@@ -97,12 +97,15 @@ before anything is counted, sorted or paged.
   list, count, search, daily page, chat or error text for anybody else.
   "Absent" and "hidden" give the same reply. Jig says at the start what this
   does not cover: "Private means hidden from the other people who use Jig.
-  Whoever runs the Hub's machine can read it."
+  Whoever runs the Hub's machine can read it." One thing is disclosed by
+  choice: the Hub's running numbers move with every write, so a person who
+  watches them can tell that something was written, never where, by whom or
+  what.
 - **Sharing is with named people**, each with one role:
 
 | Role | Sees | May |
 | --- | --- | --- |
-| *Asked* | Only the questions and tasks addressed to them, with their evidence | Answer those, and comment on them |
+| *Asked* | Only the questions and tasks addressed to them, with the evidence those cite | Answer those, and comment on them |
 | *Member* | The brief, all decisions and tasks, and the topic's shelf items | The same, and comment on everything |
 | *May lead* | The same, and the journal | Also let their own session lead |
 | *Owner* | Everything | Answer every question, share, end the topic |
@@ -140,8 +143,15 @@ when the agent left them out.
 Each question also says whether named work stands still because of it, and
 whether each option can be undone. The card shows whose claim it is: "The agent
 on pine calls this a choice that can be undone." **The Hub, not the agent,
-decides whether a question is protected.** Every kind it does not know is
-protected, and so is every option that does not say it can be undone.
+decides whether a question is protected.** The Hub holds the list of kinds that
+may be ordinary, and the agent's kind only picks from it. A question is
+protected when its kind is not on that list, when its act is `Authorize`, or
+when an option does not say it can be undone.
+
+The Hub cannot check what an agent will do after reading an answer, and "can be
+undone" stays the agent's claim. So an ordinary answer is never an
+authorization. It gives the agent no right it did not have, and every merge,
+release, payment and access change keeps its own gate.
 
 **Links** stay inside one topic, so a question in a shared topic can never hint
 at a private one.
@@ -176,8 +186,10 @@ that the question does not cite changes nothing. The card only mentions it.
   oldest.
 - **The recommended option stands first,** on the card, in the comparison and in
   chat, whatever order the agent sent. The others keep the agent's order. One
-  exception: an option that combines others ("both") names them and stands after
-  them. It is still marked as recommended.
+  exception: an option that combines others ("both") stands after them. It is
+  still marked as recommended. Which options it combines is a list the question
+  holds beside the wording, as it holds evidence and effects, because
+  `parked-decision/v1` has no field for it.
 - **Not now.** Beside the options stand *Later*, *Ask someone else* and *Explain
   this*.
 - **In one's own words.** "Neither, ask Sam first" goes to the leading session.
@@ -197,7 +209,7 @@ other work, or starts new work.
 | Kind of answer | Where it can be given |
 | --- | --- |
 | An ordinary choice, [act `Decide`](../plugin/protocol/needs-and-answers.md), that can be undone | Dashboard, chat, or reported by an agent |
-| Merge, release, spending, access rights, every act `Authorize`, any option that cannot be undone | First release: no question in Jig takes it. The card says where to do it. Later: only by the person's own click while signed in |
+| Merge, release, spending, access rights, every act `Authorize`, any option that cannot be undone | First release: no question in Jig takes it. The card says where to do it. Later: only by the person's own confirmation, a click while signed in where Jig can prove that no agent reaches that browser, and otherwise a passkey over the exact text |
 
 The *Merge* button of a pull request is no answer to a question. It stays the
 request it is today, with its own confirmation and rights.
@@ -215,9 +227,12 @@ An answer on a phone must not wait until somebody types in the agent's chat.
 
 - **The leading session leaves a waiting command behind** when it stops:
   `jig topic wait`. No model runs meanwhile, so waiting costs nothing. The
-  command ends when all questions it named are answered, or a few minutes after
-  the last answer, and the agent program then continues that session. Only an
-  answer from somebody who may give it ends the wait. A comment does not.
+  command ends a few minutes after the last answer, or when every question it
+  named has ended: answered, withdrawn, expired or closed. The agent program
+  then continues that session. It also ends, and says why, when the session
+  loses the lead or the person loses access, when the person cancels it, and
+  after seven days at most, whether or not the machine could reach the Hub. A
+  comment does not end it.
 - **Not every agent program continues** a session when a command ends. There
   the card says "Recorded. The agent on pine has not read it yet", and the
   person continues the chat.
@@ -243,7 +258,10 @@ session may report them, when all of this holds:
    program's token can never report.
 3. The report quotes the person's message, or names the option they pressed in
    the agent's own dialog. One message may answer several questions, also as
-   "your recommendations, except D12". The card shows the whole message.
+   "your recommendations, except D12". The card shows the whole message only to
+   the person who typed it and to the topic's owner. Everybody else sees the
+   chosen option and that it was reported, because one message may answer
+   questions that they may not see.
 4. Where the agent program can hand typed messages to Jig before the agent
    reads them, Jig keeps the message itself, and the report has to point at it.
 5. The report names one option for each question. When the message does not say
@@ -278,9 +296,11 @@ agent wrote because a person pressed "done".
 
 Jig closes only what the question declared, and it keeps the cause of each
 closing. It marks everything else. When somebody in the topic cannot read the
-pull request, Jig does not close the question for all to see, because that would
-announce the merge. It marks it for those who can, and the leading session
-closes it in its own words. Silence is never consent: a question may expire, and
+pull request, Jig does not close the question, because that would announce the
+merge. It marks it for those who can, and for nobody else: no count, notice or
+later question changes for the others. Closing it for the whole topic tells them
+that something happened, so only the owner does that, after the card says who
+would learn of it. Silence is never consent: a question may expire, and
 then nothing was chosen.
 
 ### Leading and taking over
@@ -289,7 +309,10 @@ Only the leading session asks, revises and writes the brief. The lead is a
 **term**, a number that goes up with each change of hands. A session gets a key
 when it takes the lead, and every write needs that key. So a laptop that wakes
 up cannot overwrite its successor, even after it has read the new number. There
-is no timer, because a sleeping laptop would then lose its topic.
+is no timer, because a sleeping laptop would then lose its topic. A term does
+end when its person loses the role that allows it, is removed or loses access,
+and when the topic is frozen. Every write of the lead checks the term, the role
+and the access again, and writes still waiting are then refused.
 
 - **The owner's next session** takes the lead of the owner's own topic with one
   command. This happens whenever an agent's context fills up, so it is in the
@@ -341,6 +364,15 @@ A page comes from an agent, so Jig treats it as untrusted.
   Jig's own page allows its frame no address but the shelf's. The page can run
   its scripts, but cannot reach Jig, cookies, storage, forms or the window
   around it.
+- The same answer carries the destinations: scripts, styles, pictures, media,
+  fonts and connections may come only from that version's own files, and forms
+  go nowhere. This holds for every type, also SVG and PDF.
+- A file's own address is never opened by itself, since a page without Jig's
+  frame could send the browser anywhere. A link to a version opens Jig's page,
+  which holds the frame. The Hub serves a file's bytes only to a request that
+  the browser marks as coming from a frame, a picture, a video or a page's own
+  parts, and sends every other one to Jig's page. The browser marks requests
+  only over HTTPS or on the same machine, so the shelf needs one of the two.
 - **What a sealed page can still do.** A test in Chrome made seventeen
   attempts to get out or to reach Jig. All succeed on a page without protection,
   and sixteen fail with it. Two of those need the rule on Jig's own page:
@@ -350,6 +382,8 @@ A page comes from an agent, so Jig treats it as untrusted.
   and from which address.
 - **So a page from somebody else's session shows its picture first.** *Run this
   page* says what the page could learn. Pages of one's own sessions run at once.
+  Such a page can still carry script taken from elsewhere, and then has the same
+  reach.
 - The controls for answering and commenting are Jig's and stand outside the
   frame. Jig accepts no message from inside, so a painted "Approve" button does
   nothing.
@@ -364,10 +398,12 @@ optional.
 question cites it. A cited version stays as long as its question. When a secret
 is found later, Jig stops serving that file at once, in every version that holds
 it. The bytes go even if a question cites them, and the record says why. Each
-owner is told about their own pages only.
+owner is told about their own pages only. A person's keep holds that one
+version until they take it back.
 
 **Sharing a page into a topic** shows the versions from then on. A question that
-cites an older version shows that one version, not those between.
+cites an older version shows that one version, not those between. Somebody who
+is only *Asked* sees the versions that their own questions cite, and no others.
 
 **A busy day.** Versions of one page are one row. Reports of one routine kind
 fold into one closed row that says whether one of them found something. A page
@@ -437,7 +473,7 @@ like the one in the menu, so it does not read as part of the name.
 
 ### For agents and programs
 
-Five [MCP](../GLOSSARY.md) tools cover the work. Each is also one operation in
+The [MCP](../GLOSSARY.md) tools below cover the work. Each is also one operation in
 the [contract registry](../packages/protocol/src/contract/registry/) and one
 command.
 
@@ -490,6 +526,11 @@ This extends [the line in a team's chat](chat.md) to questions in a topic.
   nothing waits.
 - A person needs a link between their chat account and their Jig sign-in. A
   login at the forge is not required for a question in a topic.
+- The Hub keeps which message belongs to which call and person. When a send is
+  not acknowledged, it looks in the chat for the call's identifier before it
+  sends again, and where it cannot look it does not send again. A failed edit is
+  tried a few times and then left. The question stays in the Inbox, and a press
+  on an old button is checked against the question as it stands now.
 
 ### With the tracker
 
@@ -502,7 +543,12 @@ then says so before the answer is sent:
 
 Both use the existing [governed writes](outbound-calls.md), and the owner needs
 the right to write there themselves. The issue's readers may be more people than
-the topic's members, which is why this is a choice.
+the topic's members, which is why this is a choice. At each send the Hub checks
+that the setting is on, that the person who turned it on still owns the topic
+and may still write there. Otherwise nothing is sent and the card says so. The
+card names the issue before the answer is sent. An answer given where no card
+said so, in chat or reported, is written there only after the person who gave it
+confirms.
 
 ### The daily page and analytics
 
@@ -541,6 +587,9 @@ split by week and kind of question. There is no total over all topics, because
 the difference with what one can see would give a private topic away. Where fewer
 than three people answered, only the parts that are Jig's own are stored: how
 late it asked, how long delivery took, and how long it left an answer unread.
+A total for the whole topic less the other kinds would give such a kind away. So
+when one kind in a week has fewer than three people, no kind is shown for that
+week, only the whole.
 
 **A person may turn on their own weekly figures.** Only they see them, and they
 can erase them. Without this, somebody who answers everything alone would learn
@@ -565,9 +614,13 @@ person can have figures of their own.
 
 - **A topic can end.** An archived topic goes after two years unless its owner
   keeps it. The owner is told a month before.
-- **Erasing a person.** Their name and their words go. The permanent recovery log
-  holds only a random number for each person, so without the name it says that
-  somebody chose, not who. Building this is part of step 2.
+- **Erasing a person.** Their name, the words they wrote and their own pages go.
+  The permanent recovery log holds only a random number for each person, so
+  without the name it says that somebody chose, not who. A name that somebody
+  else typed into their own words is not found by itself: the erasure lists the
+  texts that match, and the owner of each topic removes them. Page files in older
+  backups stay until the operator deletes those copies. Building this is part of
+  step 2.
 - **What cannot be prevented.** Whoever runs the Hub's machine can read its
   database and could work out times from it.
 
@@ -626,16 +679,19 @@ Each line names the test that would catch its breach.
 7. **An old lead writes nothing.** After a take-over its waiting writes are
    sent, and also new ones after it has read the new term.
 8. **A page cannot read or answer anything.** A hostile page tries every known
-   way out in three browsers. Each one that stays open is named above.
-9. **Every file has the sandbox policy.** All types and all errors are asked
-   for.
+   way out in three browsers, framed and opened by its own address. Each one
+   that stays open is named above.
+9. **Every file has the sandbox policy and names its destinations.** All types
+   and all errors are asked for.
 10. **Cited versions outlive 30 days.** The clock is set to day 31.
-11. **Erased words stay erased.** An older backup is restored.
+11. **Erased words stay erased.** An older backup is restored. One question of a
+    call of five is erased, and the other four keep their history.
 12. **Importing twice equals once.** The tables are compared, also after a break
     in the middle and after somebody else wrote in between.
 13. **Revoked means at the next request.** Feed, page link and chat are tried.
 14. **No reply joins a duration with a person.** A scan covers every operation,
-    except a person's own figures.
+    except a person's own figures. A week with a rare kind beside a common one
+    gives away neither count nor time of the rare one.
 15. **An erased person is a number.** After the erasure, neither the database
     nor the log holds the name.
 
@@ -661,9 +717,12 @@ Each step ships alone. Building starts after the current feature freeze.
    topics: ordinary choices, tasks that end on the person's word, *blocks* and
    *replaces*, the batch page in the Inbox, the topic page, a push notice,
    reported answers, `jig topic wait`, and the owner's next session taking the
-   lead. Four tools, all but the shelf's. `/jig:orchestrate` uses it for one real
-   topic, whose open questions are asked again under new numbers. It needs a
-   Hub. *Go on only when [the trial](#did-it-help) helped.*
+   lead. The tools above, all but `hub_shelf_add`. A question cites no shelf
+   version yet and compares no pictures: what it rests on is text and links.
+   `/jig:orchestrate` uses it for one real topic, whose open questions are asked
+   again under new numbers. The topic starts above the last decision and task
+   number the notebook gave out, closed ones too. It needs a Hub. *Go on only
+   when [the trial](#did-it-help) helped.*
 4. **The shelf** and citations, with pictures on the card.
 5. **The local form** and joining a Hub.
 6. **Automatic updates**: a merged pull request or an answer closes what said so.
@@ -672,7 +731,7 @@ Each step ships alone. Building starts after the current feature freeze.
    *Try it with one real colleague before going on.*
 8. **Chat.**
 9. **Pauses**, behind the switch.
-10. **Later:** signed-in acts, *Continue this topic*, tasks that end on a fact,
+10. **Later:** signed-in acts (with that proof or a passkey), *Continue this topic*, tasks that end on a fact,
     tracker writes, teams, proposed standing rules.
 
 **Beside these steps,** the Inbox gets its tabs, Work gets the switch, and then
@@ -698,9 +757,8 @@ The old notebook keeps working for everybody else until step 5 is done.
 
 ## Review
 
-On 2026-12-29 two readers with fresh context, who had not written the design,
-examined a draft on top of `201be96095`. One read it as a daily user, an invited
-colleague, the engineer of step 3 and a person responsible for privacy. The other
-held it against the code. Their points are settled in the text above, with two
-exceptions that are choices and stand as such: a person's own weekly figures
-stay, and pages may run scripts under the limits given.
+On 2026-12-29 two model readers with fresh context, which had not written the
+design, examined an uncommitted draft on top of `201be96095`. One read it as a
+daily user, an invited colleague, the engineer of step 3 and a person
+responsible for privacy. The other held it against the code. The review app
+`docomply-review` reviewed commit `2d08d26d35` the same day.
