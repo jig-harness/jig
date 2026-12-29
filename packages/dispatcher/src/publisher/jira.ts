@@ -42,6 +42,8 @@ export interface JiraTransition {
   readonly name: string;
   readonly toStatusId: string;
   readonly toStatusName: string;
+  /** As in `JiraIssue`: a target that is `done` closes the issue. */
+  readonly toStatusCategory: string;
   readonly fields: readonly {
     readonly fieldId: string;
     readonly name: string;
@@ -214,17 +216,19 @@ function issueOf(issue: Json, issueId: string, projectId: string): JiraIssue {
 
 function transitionOf(value: unknown): JiraTransition {
   const { id, name, to, fields } = json(value);
-  const [given, called, toStatusId, toStatusName] = [
+  const [given, called, toStatusId, toStatusName, toStatusCategory] = [
     id,
     name,
     json(to).id,
     json(to).name,
+    json(json(to).statusCategory).key,
   ].map(textOf);
   if (
     !given ||
     !called ||
     !toStatusId ||
     !toStatusName ||
+    !toStatusCategory ||
     typeof fields !== "object" ||
     fields === null
   )
@@ -234,6 +238,7 @@ function transitionOf(value: unknown): JiraTransition {
     name: called,
     toStatusId,
     toStatusName,
+    toStatusCategory,
     fields: Object.entries(fields).map(([fieldId, meta]) => {
       const field = json(meta);
       return {

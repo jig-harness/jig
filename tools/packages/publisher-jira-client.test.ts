@@ -165,6 +165,7 @@ test("a claim's reads and writes, each once, and every body is JSON", async () =
       name: "Start Progress",
       toStatusId: "3",
       toStatusName: "In Progress",
+      toStatusCategory: "indeterminate",
       fields: [],
     },
   ]);
@@ -861,7 +862,8 @@ test("an issue of another project, and one that is not shown whole, is no issue 
 });
 
 test("what Jira leaves out of a transition counts against it", async () => {
-  const to = { id: "3", name: "In Progress" };
+  const statusCategory = { key: "indeterminate" };
+  const to = { id: "3", name: "In Progress", statusCategory };
   const answer = async (transition: object) => {
     await using jira = answering(() =>
       Response.json({ transitions: [transition] }),
@@ -875,6 +877,7 @@ test("what Jira leaves out of a transition counts against it", async () => {
       name: "Start",
       toStatusId: "3",
       toStatusName: "In Progress",
+      toStatusCategory: "indeterminate",
       fields: [
         {
           fieldId: "reason",
@@ -885,7 +888,12 @@ test("what Jira leaves out of a transition counts against it", async () => {
       ],
     },
   ]);
-  for (const changed of [{ id: 21 }, { to: {} }, { fields: undefined }])
+  for (const changed of [
+    { id: 21 },
+    { to: {} },
+    { to: { ...to, statusCategory: undefined } },
+    { fields: undefined },
+  ])
     expect(await failure(answer({ ...whole, ...changed }))).toBeInstanceOf(
       Unanswered,
     );

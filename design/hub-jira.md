@@ -248,8 +248,42 @@ the claim without an agent.
 it is other work. Once the Hub has read it there, the old project's copy no
 longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
-only the projects it serves. For any other project, the dispatcher will have to
-compare the issue's project before each write, once it takes Jira issues.
+only the projects it serves. So the dispatcher compares the issue's project before
+each write and before the launch, and a moved issue ends the claim.
+
+#### The claim, step by step
+
+The dispatcher's part up to the proof is
+[`jira-claim.ts`](../packages/dispatcher/src/host/jira-claim.ts). Only tests
+call it so far. Taking a failed claim back, and going on with one after the host
+was killed, are not built yet.
+
+1. **Before anything is written:** the token's account, the issue by its ID, the
+   transitions that Jira offers and the whole history. The claim is refused when
+   the issue is closed, assigned, in progress or held, when not exactly one
+   transition leads to the configured status, when that status closes an issue,
+   or when the transition requires a field without a default. The reason names
+   what Jira offers. It is refused as well while a write of an earlier attempt is
+   not settled.
+2. **The intent goes to disk,** and only if the lease outlasts the deadline of a
+   request to Jira.
+3. **Each write follows a look** at the history, the comments and the issue, in
+   this order, inside the ledger's admission. The issue comes last, so a change
+   that the history shows late still shows there. If something is not as this
+   claim left it, the write is not sent.
+4. **Each write is settled by what Jira shows,** with the time of its history
+   entry, or of the comment. The dispatcher reads at once and then after 1, 2, 4,
+   8, 15, 30 and 60 seconds, two minutes in all. If the write still does not show,
+   its ledger entry stays open and keeps the issue locked, no agent starts, and
+   nothing is taken back.
+5. **The proof is one more look,** and the launch has to ask for it again
+   directly before it is handed over, because setting up a workspace takes a
+   while.
+
+After a limit the dispatcher waits as long as Jira asks, within the lease it was
+granted, looks at the issue again and takes the same step. The marker is a
+comment with one line that a program can read,
+`[jig-claim hub=<Hub's ID> lease=<lease ID>]`.
 
 #### Stopping a project
 
@@ -350,7 +384,8 @@ came twice, the count is the one Jira names, and each page began with the entry
 that ended the one before. An entry that Jira shows late, or a deleted comment,
 moves the others while they are read.
 
-Nothing calls this yet: the dispatcher still refuses an issue of a Jira site.
+Only the claim uses this, and nothing calls the claim yet: the dispatcher still
+refuses an issue of a Jira site.
 
 ### Signing in
 
