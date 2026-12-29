@@ -139,11 +139,7 @@ import { deliveryReceiptOperations } from "./delivery-receipts.ts";
 import { linearListingOperations } from "./linear-listing-progress.ts";
 import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
-import {
-  heldSources,
-  sourceBindingOperations,
-  sourceBindingReads,
-} from "./source-bindings.ts";
+import { heldSources, sourceBindings } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
@@ -730,8 +726,7 @@ export async function recoverStorage(
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
-          sourceBindingReads(read),
-          sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+          sourceBindings(read, writer, fence, now, config),
           giveBackReads(read),
           giveBackOperations(writer.mutate),
         ),

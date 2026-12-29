@@ -214,6 +214,12 @@ Detailed specifications for Boundaries 1, 2 and 3. See
 - **Transport / Route & Proof:** Governed forge/tracker read (`ADR-0021`)
 - **Limits, Timeouts & Retries:** 5s per-read deadline, 15s pass deadline; one governed read retry on transient transport failure; never fails open
 - **Coded failure modes:** `authority-unverified`, `dependency-unavailable`, `rate-limited`, `deadline-passed`
+- **Beside the frozen contract — `jira-claim.facts` and `jira-claim.stop` (`v: 1`):** `POST /v1/jira-claim/facts` and `POST /v1/jira-claim/stop` on `host`, Layer 1 `RFC 9421`, hub-signed reply, allowed during `quarantine-active`. A dispatcher that claims a Jira issue uses them:
+  - **Who may ask and tell:** Only the host of the issue's latest attempt, by its `workId`, `attempt` and `leaseId`, also after that attempt ended. The hub takes the site, the project and the issue from that work ID, so a report about anything else cannot be written. The project has to be configured and bound in the hub's own store
+  - **`jira-claim.facts`:** Up to 100 `leaseIds` that were found in markers. The reply has `confirmedAtMs` (evidence from before it is old: five minutes before the operator's last word, because the hub's clock may run ahead of Jira's), `settled` (later evidence that this word covers all the same) and `knownLeaseIds` (those of the asked leases that this hub gave out)
+  - **`jira-claim.stop`:** One piece of `evidence`: its `reason` (`foreign-marker` or `unexplained-change`), the `id` of the comment or history entry, and `atMs`, for a comment the later of its creation and its last edit. If it is news, the hub offers and claims nothing new in that project until the operator confirms the owner. The reply says whether the project is `stopped`. No report starts a project
+  - **Limits, Timeouts & Retries:** Body max 16 KiB; repeating the same evidence changes nothing; the hub keeps 50 pieces for a project
+  - **Coded failure modes:** `not-found` (no such lease of this host, an older attempt, other work than a Jira issue, a project that is not configured or not bound here, or a hub without these routes), `grant-stale`, and those of any signed host request. After each of them the claim ends without an agent
 
 ### `OP-ID-12` — `health.check` (`v: 1`)
 

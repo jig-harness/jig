@@ -188,7 +188,7 @@ two of them apart. The lease, the effect ledger and the marker do.
      is a marker with another Hub's ID, whoever wrote it, or one with this
      Hub's ID and a lease it never gave out that the Hub's account or an app
      wrote: the project stops until the operator confirms again that nothing
-     else serves it. Another Hub's account can look like a person's, so its
+     else serves it ([below](#stopping-a-project)). Another Hub's account can look like a person's, so its
      marker counts whoever the author is. The first case may be a customer's
      automation rule that acts as the Hub's account; the history cannot tell
      it from another server, so it stops the project too.
@@ -250,6 +250,31 @@ longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
 only the projects it serves. For any other project, the dispatcher will have to
 compare the issue's project before each write, once it takes Jira issues.
+
+#### Stopping a project
+
+The dispatcher tells the Hub what it found, by the ID and time of the comment
+or history entry and one of two reasons: a claim marker of another server, or a
+change by the Hub's own account that no write in the ledger explains. The Hub
+then offers and claims nothing new in that project. Work under way goes on, and
+so do the site's other projects.
+
+- **What a report can do.** It names no project: the Hub takes the project from
+  the issue that the dispatcher holds, or held last, a lease of. So whatever
+  somebody writes into Jira stops one project at most, and no report starts one.
+- **What a person sees.** `bind-source list`, `doctor` and Health name the
+  project, the reason, the issue and the command that confirms.
+- **What a confirmation covers.** One word of the operator speaks for the whole
+  site, so `list` and `doctor` name the other stopped projects before it. From
+  then on, evidence from more than five minutes before the confirmation is old. The
+  margin is there because the Hub's clock may run ahead of Jira's: without it a
+  new marker could look old. Evidence within the margin that had stopped the
+  project is known by its ID. Newer evidence stops the project again, and so does
+  a known comment that was edited since.
+- **What the dispatcher asks first.** From when on evidence counts, what is
+  settled, and which of the lease IDs it found in markers this Hub gave out.
+  Only those IDs are asked for. A Hub that does not know the question refuses
+  it, and the claim ends without an agent.
 
 ### Writing back
 

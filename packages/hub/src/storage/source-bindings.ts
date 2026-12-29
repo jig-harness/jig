@@ -29,6 +29,7 @@ import {
   changed,
   type Decision,
   first,
+  type ListenerStorageConfig,
   type Queries,
   readQuery,
   refuse,
@@ -48,12 +49,26 @@ import {
   parseStoredJson,
   startsWith,
 } from "./records.ts";
+import type { grantStale } from "./replay.ts";
 import {
   currentGiveBack,
   type GiveBackState,
   keepGiveBack,
 } from "./source-give-back.ts";
 import type { ExclusiveTarget } from "./exclusive-target.ts";
+import type { JiraEvidence } from "@jig/protocol/jira-claim";
+import {
+  type EvidenceBySource,
+  type FoundEvidence,
+  isNews,
+  jiraIssueOf,
+  type JiraReporter,
+  leasesGivenOut,
+  newsFrom,
+  reportedIssue,
+  settledBy,
+  withEvidence,
+} from "./jira-evidence.ts";
 
 const BINDING = "source-binding";
 const OWNER = "source-owner";
@@ -76,11 +91,16 @@ interface StoredOwner {
   /** The bindings went into a registry, which alone answers for them. */
   readonly inRegistry?: true;
   /** By source, the other Hub that was seen at work there since `sinceMs`, when
-   * the operator last spoke for the owner. */
+   * the operator last spoke for the owner. Of a Jira project it names the reason
+   * instead, and `evidence` has what shows it. */
   readonly otherHubs?: {
     readonly sinceMs: number;
     readonly seen: Readonly<Record<string, string>>;
+    readonly evidence?: EvidenceBySource;
   };
+  /** The evidence that the operator's last word covers although its time does
+   * not say so. */
+  readonly settled?: EvidenceBySource;
 }
 
 /** What the store says of a source whose owner has its bindings here. */
@@ -94,13 +114,15 @@ export interface StoredSource {
   /** Another Hub that was seen at work there. Nothing starts until the operator
    * confirms the owner again. */
   readonly otherHub?: string;
+  /** What stopped a Jira project, the first one first. */
+  readonly evidence?: readonly FoundEvidence[];
   /** The operator gives the source back to another dispatcher, or has. */
   readonly giveBack?: GiveBackState;
   /** Which give-back that is. */
   readonly handoff?: number;
 }
 
-export interface SourceBindingChange {
+interface SourceBindingChange {
   readonly subject: SourceSubject;
   readonly instanceId: string;
   readonly actor: string;
@@ -358,9 +380,100 @@ const laterThan = (
   records: SourceHistory["records"],
 ) => followOn(kept, records) ?? (followOn(records, kept) ? [] : undefined);
 
-/** What anyone may ask of the store, also of a backup that is not open yet. */
-export function sourceBindingReads(read: Queries) {
+interface KeptOwner {
+  readonly record: StoredOwner;
+  readonly occurredAtMs: number;
+}
+
+/** When the operator last spoke for the source: for its owner, or by binding it. */
+const confirmedAt = (owner: KeptOwner, binding: ModeRecord): number =>
+  Math.max(
+    owner.record.otherHubs?.sinceMs ?? owner.occurredAtMs,
+    binding.updatedAtMs,
+  );
+
+/** The project's binding and its owner, where this store answers for them. */
+function boundHere(db: Queries, subject: SourceSubject) {
+  const owner = readOwner(db, ownerOf(subject));
+  const binding = readBinding(db, subject);
+  return owner && !owner.record.inRegistry && binding && isBound(binding)
+    ? { owner, binding }
+    : undefined;
+}
+
+/** What the owner's record says once this evidence has stopped the project.
+ * Undefined for evidence that changes nothing. */
+function stoppedBy(
+  { record, occurredAtMs }: KeptOwner,
+  key: string,
+  found: FoundEvidence,
+  confirmedAtMs: number,
+): Pick<StoredOwner, "otherHubs" | "settled"> | undefined {
+  const { settled, otherHubs } = record;
+  const { sinceMs = occurredAtMs, seen, evidence } = otherHubs ?? {};
+  const kept = evidence?.[key];
+  const all = withEvidence(kept, found);
+  if (all === kept || !isNews(found, confirmedAtMs, settled?.[key]))
+    return undefined;
   return {
+    ...(settled ? { settled } : {}),
+    otherHubs: {
+      sinceMs,
+      seen: { [key]: found.reason, ...seen },
+      evidence: { ...evidence, [key]: all },
+    },
+  };
+}
+
+/** Whether the configuration has this Jira project. */
+const isProjectOf =
+  (projects: readonly string[]) =>
+  (subject: SourceSubject): boolean =>
+    projects.includes(subjectId(subject));
+
+/** What anyone may ask of the store, also of a backup that is not open yet. */
+export function sourceBindingReads(
+  read: Queries,
+  jiraProjects: readonly string[] = [],
+) {
+  return {
+    /** Whether nothing new of the Jira project of this work may start. */
+    jiraProjectStopped: (workId: string, epoch: number): boolean =>
+      readQuery(() => {
+        const issue = jiraIssueOf(workId);
+        return (
+          !!issue &&
+          !answersFor(
+            readOwner(read, ownerOf(issue.subject))?.record,
+            issue.subject,
+            epoch,
+          )
+        );
+      }),
+    /** What a dispatcher that claims a Jira issue has to know to judge the
+     * markers it found there. */
+    jiraClaimFacts: (input: JiraReporter, leaseIds: readonly string[]) =>
+      readQuery(() => {
+        const issue = reportedIssue(read, input, isProjectOf(jiraProjects));
+        if (!issue.ok) return issue;
+        const { subject } = issue;
+        const bound = boundHere(read, subject);
+        if (!bound) return refuse("not-found");
+        const { owner, binding } = bound;
+        const settled = owner.record.settled?.[subjectKey(subject)] ?? [];
+        return {
+          ok: true,
+          value: {
+            confirmedAtMs: newsFrom(confirmedAt(owner, binding)),
+            settled: settled.map(({ reason, id, atMs }) => ({
+              reason,
+              id,
+              atMs,
+            })),
+            knownLeaseIds: leasesGivenOut(read, leaseIds),
+          },
+        } as const;
+      }),
     /** Undefined for a source whose owner has no binding here. */
     storedSource: (
       subject: SourceSubject,
@@ -369,6 +482,8 @@ export function sourceBindingReads(read: Queries) {
       readQuery(() => {
         const owner = readOwner(read, ownerOf(subject));
         const otherHub = otherHubAt(owner?.record, subject);
+        const evidence =
+          owner?.record.otherHubs?.evidence?.[subjectKey(subject)];
         const record = readBinding(read, subject);
         const giveBack = currentGiveBack(read, subject, record);
         return (
@@ -380,6 +495,7 @@ export function sourceBindingReads(read: Queries) {
               : {}),
             ...(owner.record.inRegistry ? { inRegistry: true } : {}),
             ...(otherHub ? { otherHub } : {}),
+            ...(evidence ? { evidence } : {}),
           }
         );
       }),
@@ -396,17 +512,18 @@ export function sourceBindingReads(read: Queries) {
   };
 }
 
-export function sourceBindingOperations(
+function sourceBindingOperations(
   mutate: RecoveryMutation,
   epoch: number,
   now: () => number,
+  jiraProjects: readonly string[] = [],
 ) {
   function keepOwner(
     db: Queries,
     subject: SourceSubject,
     actor: string,
     nowMs: number,
-    more: Pick<StoredOwner, "inRegistry" | "otherHubs"> = {},
+    more: Pick<StoredOwner, "inRegistry" | "otherHubs" | "settled"> = {},
   ) {
     const owner = ownerOf(subject);
     const revision = (readOwner(db, owner)?.revision ?? 0) + 1;
@@ -581,8 +698,7 @@ export function sourceBindingOperations(
         if (!answersFor(owner.record, subject, epoch)) return unchanged;
         const { sinceMs = owner.occurredAtMs, seen = {} } =
           owner.record.otherHubs ?? {};
-        if (openedAtMs <= Math.max(sinceMs, binding.updatedAtMs))
-          return unchanged;
+        if (openedAtMs <= confirmedAt(owner, binding)) return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, owner.record.actor, nowMs, {
           otherHubs: {
@@ -590,6 +706,39 @@ export function sourceBindingOperations(
             seen: { ...seen, [subjectKey(subject)]: instanceId },
           },
         });
+        return changed;
+      });
+    },
+    /** What a dispatcher found while it claimed an issue stops the project of
+     * that issue, and no other, when it is news since the operator last spoke
+     * for it. While the project is stopped, more of it is kept, so that one
+     * confirmation covers all. It can stop a project and never start one. */
+    noteJiraEvidence(
+      input: JiraReporter & { readonly evidence: JiraEvidence },
+    ): Promise<Decision | typeof grantStale> {
+      return mutate("directory", ["work"], (db) => {
+        const { nowMs } = decidedNow(input, now);
+        const issue = reportedIssue(
+          db,
+          { ...input, nowMs },
+          isProjectOf(jiraProjects),
+        );
+        if (!issue.ok) return issue;
+        const { subject, itemId } = issue;
+        const bound = boundHere(db, subject);
+        if (!bound) return refuse("not-found");
+        const { owner, binding } = bound;
+        // Writing the owner now would confirm it after a restore.
+        if (!inEpoch(owner.record, epoch)) return unchanged;
+        const { reason, id, atMs } = input.evidence;
+        const more = stoppedBy(
+          owner,
+          subjectKey(subject),
+          { reason, id, atMs, itemId },
+          confirmedAt(owner, binding),
+        );
+        if (!more) return unchanged;
+        keepOwner(db, subject, owner.record.actor, nowMs, more);
         return changed;
       });
     },
@@ -605,7 +754,9 @@ export function sourceBindingOperations(
         if (!owner) return refuse("not-found");
         if (owner.record.inRegistry) return refuse("person-required");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
-        keepOwner(db, subject, actor, nowMs);
+        const { settled, otherHubs } = owner.record;
+        const known = settledBy(nowMs, settled, otherHubs?.evidence);
+        keepOwner(db, subject, actor, nowMs, known);
         return changed;
       });
     },
@@ -685,3 +836,16 @@ export function sourceBindingOperations(
     },
   };
 }
+
+/** The bindings as an open Hub reads and changes them. */
+export const sourceBindings = (
+  read: Queries,
+  { mutate }: { readonly mutate: RecoveryMutation },
+  { recoveryEpoch }: { readonly recoveryEpoch: number },
+  now: () => number,
+  { jiraProjects }: Pick<ListenerStorageConfig, "jiraProjects">,
+) =>
+  Object.assign(
+    sourceBindingReads(read, jiraProjects),
+    sourceBindingOperations(mutate, recoveryEpoch, now, jiraProjects),
+  );

@@ -21,6 +21,7 @@ import {
 import type { RecoveredHubStorage } from "../storage/index.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import { createGiveBack, takeBackHint } from "./give-back.ts";
+import { stoppedProjects } from "./stopped-projects.ts";
 import { createRegistryMoves, type RegistryOf } from "./registry-moves.ts";
 import {
   configuredSubjects,
@@ -55,6 +56,7 @@ export interface SourceBindingOptions {
     | "leftOpen"
     | "releaseGiveBackStops"
     | "recordWorkControl"
+    | "sourceItem"
   >;
   readonly nowMs: () => number;
   readonly instanceId: string;
@@ -195,6 +197,8 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     Record<string, (named: NamedSource) => readonly [string, string]>
   > = {
     "person-required": (named) => {
+      const stop = stopOf(named);
+      if (stop) return [ANOTHER_HUB, stop.hint];
       const otherHub = stored(named)?.otherHub;
       return otherHub
         ? [ANOTHER_HUB, anotherHubHint(named.owner, otherHub)]
@@ -275,6 +279,22 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     return giveBack ?? (answer.kind === "served" ? "served" : "not-bound");
   };
 
+  const stopOf = ({ subject }: NamedSource) =>
+    subject.kind === "tracker"
+      ? stoppedProjects(config, storage).find(
+          ({ projectId }) =>
+            projectId === subject.trackerNamespace &&
+            sourceKindOf(subject.trackerInstanceId) === "jira",
+        )
+      : undefined;
+
+  function stoppedBy(named: NamedSource) {
+    const stop = stopOf(named);
+    return stop
+      ? { project: stop.projectKey, evidence: stop.evidence, hint: stop.hint }
+      : { otherHub: stored(named)?.otherHub };
+  }
+
   /** One line of `list`. */
   function listed(named: NamedSource, answer: ScopeAnswer) {
     const isStopped =
@@ -283,7 +303,7 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       source: named.source,
       state: stateOf(named, answer),
       bindings: placeOf(named, answer),
-      ...(isStopped ? { otherHub: stored(named)?.otherHub } : {}),
+      ...(isStopped ? stoppedBy(named) : {}),
       ...(isLabelled(named.subject)
         ? {
             repositories: repositoriesOf(

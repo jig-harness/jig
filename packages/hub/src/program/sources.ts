@@ -99,6 +99,7 @@ import { createDeliveryTimes } from "./delivery-times.ts";
 import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
 import { optionalRepoIconStore } from "./source-icons.ts";
 import { sourceHealth } from "./source-health.ts";
+import { stoppedProjects } from "./stopped-projects.ts";
 import { createSourceReads } from "./source-reads.ts";
 import { buildJiraSource } from "./jira-source.ts";
 import { trackerBudget, trackerShares } from "./tracker-shares.ts";
@@ -848,6 +849,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       nowMs,
       refusedSince: refusals.githubSince,
       signIns: standing.health,
+      stopped: () => stoppedProjects(config, storage),
       reads: createSourceReads({
         config,
         sources,
