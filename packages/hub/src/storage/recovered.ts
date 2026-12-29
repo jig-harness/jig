@@ -124,7 +124,7 @@ import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
-import { holdFenceWrite, repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { fenceOnly, repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
@@ -378,14 +378,13 @@ function coordinatorWriter(
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
         return file.commitServing(() => {
-          if (outcome === holdFenceWrite) quietCount += 1;
+          quietCount += Number(outcome === fenceOnly);
           cycles.committed(written);
           openings.committed(written, BigInt(serial));
           recorded = entry;
         });
       });
-      if (outcome !== holdFenceWrite)
-        for (const decided of listeners) inNoHurry(decided);
+      listeners.forEach((notify) => outcome !== fenceOnly && inNoHurry(notify));
       return outcome;
     }, harmless);
 
@@ -777,7 +776,7 @@ export async function recoverStorage(
         resultOperations(writer.mutate, now, config),
         Object.assign(
           Object.assign(
-            pickupOperations(writer.mutate, read, now, writer.quietCount),
+            pickupOperations(writer.mutate, read, now),
             askedRetryOperations(writer.mutate, read, now),
           ),
           roundOfferOperations(writer.mutate, read, now, held),
@@ -839,6 +838,7 @@ export async function recoverStorage(
           writer.serving,
         ),
         onDecision: writer.onDecision,
+        decisions: () => decisions.decisions() - writer.quietCount(),
         withPushSeedBoundary: (
           capture: (
             reads: ReturnType<typeof pushTransitionReads>,

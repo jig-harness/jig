@@ -244,6 +244,29 @@ export function createPickups(options: PickupOptions) {
     return [{ names, query }];
   });
 
+  function pullEvidence({ names, issue }: PickupCandidate) {
+    const { repository } = names.resolve(issue.item);
+    const pulls = storage.linkedPullsInTheWay(issue.workId);
+    if (!pulls.length) return undefined;
+    const { holdLabelsObservedAtMs: _, ...base } =
+      source.reader.knownBase?.(repository) ?? {};
+    const links = pulls.map(({ issueDueAtMs: _due, ...pull }) => [
+      pull,
+      storage.captureSourceTarget(pull).watermark,
+    ]);
+    return JSON.stringify([
+      issue.watermark,
+      storage.repoHoldLabels(repository.repositoryId),
+      base,
+      links,
+    ]);
+  }
+
+  const readyForBase = (candidate: PickupCandidate) => {
+    const { workId } = candidate.issue;
+    return !confirmation.waitsForPull(workId, () => pullEvidence(candidate));
+  };
+
   /** The marked issues, and whether any host may be offered work now. */
   function look(choice: HostChoices): Looked {
     const github = githubQuery && storage.pickupWork(githubQuery);
@@ -427,6 +450,11 @@ export function createPickups(options: PickupOptions) {
           },
         });
         if (offered.ok) confirmation.offered(issue.workId);
+        else if (offered.code === "pull-open") {
+          const evidence = pullEvidence(candidate);
+          if (evidence !== undefined)
+            confirmation.pullRefused(issue.workId, evidence);
+        }
         return offered;
       },
       retries,
@@ -470,7 +498,7 @@ export function createPickups(options: PickupOptions) {
     const looked = look(choice);
     const holds = reviewerHolds(answers.bases);
     const decision = decidePickups(
-      looked.candidates,
+      looked.candidates.filter(readyForBase),
       looked.meta,
       {
         ...answers,
@@ -616,9 +644,13 @@ export function createPickups(options: PickupOptions) {
     };
     const offers = offersBeforeBases(looked, before);
     await readClosers(looked, offers, signal);
+    const ready = looked.candidates.filter(readyForBase);
+    const workIds = new Set(ready.map(({ issue }) => issue.workId));
     const wanted = policyRefreshRepos(
-      offers.map(({ repo }) => repo),
-      looked.candidates,
+      offers
+        .filter(({ workId }) => workIds.has(workId))
+        .map(({ repo }) => repo),
+      ready,
       served,
       granted,
       initialHoldLabels,

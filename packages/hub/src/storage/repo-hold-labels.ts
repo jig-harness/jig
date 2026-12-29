@@ -21,7 +21,7 @@ const HOLD_LABELS_FAMILY = "repo-hold-labels";
 export const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
 
 /** The writer commits this outcome without waking work. Its identity is local. */
-export const holdFenceWrite = { ...changed };
+export const fenceOnly = { ...changed };
 
 /** How long a work item waits after a host saw it held or closed at its source,
  * unless a newer Hub read of that source item arrives sooner. */
@@ -113,7 +113,7 @@ function saveRepoHoldLabels(
       tx.run(sql`UPDATE event_record SET occurred_ms=${atMs}
         WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repo}
           AND revision=${prior.revision}`);
-      return holdFenceWrite;
+      return fenceOnly;
     }
   }
   const next =

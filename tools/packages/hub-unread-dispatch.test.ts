@@ -4,19 +4,39 @@
 import { expect, test } from "bun:test";
 import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { randomBytes } from "node:crypto";
-import { startPickups } from "../../packages/hub/src/program/pickups.ts";
-import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
+import {
+  createPickups,
+  startPickups,
+} from "../../packages/hub/src/program/pickups.ts";
+import {
+  createGithubReader,
+  createIssueLister,
+  createSourceRefresher,
+  issueTarget,
+} from "../../packages/hub/src/intake/index.ts";
+import { repoPartition } from "../../packages/hub/src/storage/index.ts";
+import {
+  createHarness,
+  TRACKER,
+  uniqueRequestId,
+} from "../../packages/hub/src/core/__tests__/harness.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import {
   issueWork,
   pickupTerms,
 } from "../../packages/hub/src/program/issue-offers.ts";
-import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
+import {
+  BASE,
+  FORGE,
+  REPO_ID,
+  repositorySubject,
+} from "./hub-intake-fixture.ts";
 import { openHost, request } from "./hub-enrollment-fixture.ts";
 import {
   claim,
   feedOf,
   ISSUE,
+  openOffers,
   PARTITION,
   REPO,
   SCOPE,
@@ -32,14 +52,20 @@ import {
 import {
   baseAnswer,
   issueAnswer,
+  issueData,
   list,
   openIssuesAnswer,
   PULL,
   pullAnswer,
+  pullData,
   REFRESHED,
   refused,
+  REPOSITORY,
+  success,
 } from "./hub-read-fixture.ts";
 import { review } from "./hub-rounds-fixture.ts";
+
+import { INSTANCE_ID } from "./hub-server-data.ts";
 
 const WORK = workId(12);
 const refusal = (code: string) => expect.objectContaining({ code });
@@ -116,7 +142,9 @@ async function seedClosingPull(
   expect(await on.offered()).toEqual([]);
 }
 
-function steppedPickups(on: Pickups) {
+function steppedPickups(
+  on: Pick<Pickups, "hub" | "options" | "scratch" | "source">,
+) {
   const { hub, scratch, source } = on;
   const options = on.options();
   const passes: number[] = [];
@@ -215,6 +243,231 @@ test("a closing pull keeps its issue on the ordinary pickup retry", async () => 
   } finally {
     unsubscribe();
   }
+  expect(await on.offered()).toEqual([]);
+});
+
+test.each(
+  [[1], [5], [50], [5, 5]].map((counts) => ({
+    counts,
+    description: counts.join("+"),
+  })),
+)(
+  "unrelated decisions do not read refused issues again before the retry ($description)",
+  async ({ counts }) => {
+    const groups = counts.map((count, index) => {
+      const repository = {
+        ...REPOSITORY,
+        repositoryId: String(REPO_ID + index * 2),
+        name: index === 0 ? REPOSITORY.name : "Side",
+      };
+      return {
+        repository,
+        issues: Array.from({ length: count }, (_, issue) => 12 + issue),
+      };
+    });
+    const repositories = groups.map(({ repository }) => repository);
+    const configured = repositories.map(({ repositoryId, owner, name }) => ({
+      repositoryId,
+      repoId: `${owner}/${name}`.toLowerCase(),
+    }));
+    await using on = await openOffers({
+      repositories: configured,
+      scope: { ...SCOPE, repositories: configured.map(({ repoId }) => repoId) },
+    });
+    await on.join();
+    const { scratch, hub } = on;
+    const storage = hub.hub;
+    for (const { repository } of groups.slice(1)) {
+      const bound = await on.reads.bindings.activate(
+        repositorySubject(Number(repository.repositoryId)),
+        {
+          instanceId: INSTANCE_ID,
+          unresolvedSends: 0,
+        },
+      );
+      expect(bound).not.toHaveProperty("code");
+    }
+    const asked: { name: string; at: number }[] = [];
+    const harness = createHarness({ capacity: 2_000 });
+    const scope = on.source.scope;
+    const reader = createGithubReader({
+      forgeId: FORGE,
+      repositories,
+      governed: {
+        ...harness,
+        clock: { ...harness.clock, wallMs: scratch.clock.now },
+      },
+      scope,
+      key: TRACKER,
+      requestId: uniqueRequestId,
+      async transport({ operation, variables, query }) {
+        const group = groups.find(
+          ({ repository }) => repository.name === variables.name,
+        );
+        if (!group) return refused("invalid-reply");
+        const { repository, issues } = group;
+        const id = Number(repository.repositoryId);
+        let fields: object;
+        switch (operation) {
+          case "JigBase":
+            asked.push({ name: repository.name, at: scratch.clock.now() });
+            fields = {
+              defaultBranchRef: { name: "main", target: { oid: BASE } },
+              priorityPolicy: null,
+            };
+            break;
+          case "JigIssue":
+            fields = {
+              issue: issueData({
+                number: Number(variables.number),
+                labels: names([LABEL]),
+                closedByPullRequestsReferences: list([
+                  { ...PULL_7, repository: { databaseId: id } },
+                ]),
+              }),
+            };
+            break;
+          case "JigPull":
+          case "JigPullReadiness":
+            fields = {
+              pullRequest: pullData({
+                closingIssuesReferences: list(
+                  issues.map((number) => ({
+                    number,
+                    repository: { databaseId: id },
+                  })),
+                ),
+              }),
+            };
+            break;
+          default:
+            return refused("invalid-reply");
+        }
+        return success({
+          repository: {
+            databaseId: id,
+            nameWithOwner: `${repository.owner}/${repository.name}`,
+            ...(query.includes("owner {")
+              ? { owner: { databaseId: Number(repository.ownerId) } }
+              : {}),
+            ...fields,
+          },
+        });
+      },
+    });
+    const refresher = createSourceRefresher({
+      storage,
+      readers: [reader],
+      nowMs: scratch.clock.now,
+      onDefect: ({ cause }) => {
+        throw new Error(String(cause));
+      },
+    });
+    const source = { ...on.source, repositories, reader, refresher };
+    for (const { repository, issues } of groups) {
+      const id = repository.repositoryId;
+      const partition = repoPartition(FORGE, id);
+      expect((await storage.addPartition(partition)).ok).toBe(true);
+      expect(
+        await refresher.refresh({ partition, target: PULL.target }),
+      ).toEqual(REFRESHED);
+      for (const number of issues) {
+        expect(
+          await refresher.refresh({
+            partition: PARTITION,
+            target: issueTarget(id, String(number)),
+          }),
+        ).toEqual(REFRESHED);
+      }
+    }
+    const options = () => ({
+      storage,
+      source,
+      label: LABEL,
+      random: randomBytes,
+      inTurn: on.inTurn,
+      clock: {
+        wallMs: scratch.clock.now,
+        sleep: async () => "elapsed" as const,
+      },
+    });
+    await createPickups(options()).evaluate(signal);
+    asked.length = 0;
+    scratch.advance(1);
+    const began = scratch.clock.now();
+    const initial = repositories.map(({ name }) => ({ name, at: began }));
+    const retry = repositories.map(({ name }) => ({
+      name,
+      at: began + 60_000,
+    }));
+    const issueCount = counts.reduce((total, count) => total + count, 0);
+    await using loop = steppedPickups({ hub, scratch, source, options });
+    await loop.settled();
+    expect(loop.refusals).toEqual(Array(issueCount).fill("pull-open"));
+    expect(asked).toEqual(initial);
+    for (let second = 1; second <= 60; second += 1) {
+      expect(
+        await storage.recordWorkControl({
+          requestId: `unrelated-${second}`,
+          revision: 1,
+          target: workId(100 + second),
+          action: "hold",
+          actor: "operator",
+        }),
+      ).toMatchObject({ ok: true, changed: true });
+      expect(await loop.step()).toBe(1);
+      expect(asked).toEqual(second === 60 ? [...initial, ...retry] : initial);
+    }
+    expect(loop.refusals).toEqual(Array(2 * issueCount).fill("pull-open"));
+  },
+);
+
+test("the issue, its linked pull, and its repository settings each end a pull-open wait", async () => {
+  await using on = await openPickups();
+  const { reads, scratch, source } = on;
+  await seedClosingPull(on);
+  await using loop = steppedPickups(on);
+  await loop.settled();
+  expect(loop.refusals).toEqual(["pull-open"]);
+  const bases = () =>
+    reads.requests.filter(({ operation }) => operation === "JigBase").length;
+
+  let before = bases();
+  await on.change(12, { ...CLOSED_BY, title: "Reworded issue" });
+  expect(await loop.step()).toBe(1);
+  expect(bases()).toBe(before + 1);
+
+  before = bases();
+  await heard(on);
+  onPull(on, () =>
+    pullAnswer({
+      ...closesIssue,
+      headRefOid: "d".repeat(40),
+      updatedAt: Temporal.Instant.fromEpochMilliseconds(
+        scratch.clock.now(),
+      ).toString(),
+    }),
+  );
+  expect(await reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  expect(await loop.step()).toBe(1);
+  expect(bases()).toBe(before + 1);
+
+  scratch.advance(1);
+  reads.answer("JigBase", () =>
+    baseAnswer(BASE, {
+      text: "dispatch: {allowed_providers: [openai]}",
+      isTruncated: false,
+    }),
+  );
+  const [repo] = source.repositories;
+  if (!repo) throw new Error("expected a repository");
+  expect(await reads.github.base(repo, signal)).toMatchObject({
+    ok: true,
+    value: { allowedProviders: ["openai"] },
+  });
+  before = bases();
+  expect(await loop.step()).toBe(1);
+  expect(bases()).toBe(before + 1);
   expect(await on.offered()).toEqual([]);
 });
 
