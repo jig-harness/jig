@@ -39,12 +39,8 @@ export type NoHost =
   | "provider-not-allowed"
   | "test-postgres-unavailable";
 
-export const NO_ALLOWED_RUNNER =
-  "No runner allowed by dispatch.allowed_providers serves this work.";
-
-/** Why pull request work waits that no connected host can take as it is. */
-export const HOSTS_OUTDATED =
-  "Every machine that serves this repository needs an update before it can take this.";
+import { HOSTS_OUTDATED, NO_ALLOWED_RUNNER } from "../storage/held-back.ts";
+export { HOSTS_OUTDATED, NO_ALLOWED_RUNNER };
 
 export const noTestPostgres = (major: number) =>
   `No eligible host provides PostgreSQL ${major} for this pickup.`;

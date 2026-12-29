@@ -213,6 +213,19 @@ test("routeAsAlice aborts only restart-caused connection errors, not unrelated e
     await expect(run({ postData: "{bad-json" })).rejects.toThrow(SyntaxError);
   });
 
+  // During a restart, a coded ECONNRESET from request.allHeaders() before fetch is NOT swallowed.
+  await restarts.during(async () => {
+    await expect(
+      run({
+        allHeaders: async () => {
+          throw Object.assign(new Error("headers reset"), {
+            code: "ECONNRESET",
+          });
+        },
+      }),
+    ).rejects.toThrow("headers reset");
+  });
+
   // During a restart, a timeout error is NOT swallowed.
   await restarts.during(async () => {
     await expect(

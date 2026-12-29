@@ -3,7 +3,7 @@
 // about a round held back names the reason, since when, who can end it and how.
 // None names a machine: whoever may read the row may read them all.
 import { MAX_ROUNDS } from "../../drives/round.ts";
-import type { HeldReason } from "../../storage/held-back.ts";
+import { baseRefusalKind, type HeldReason } from "../../storage/held-back.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import type { AskedRoundView } from "../../storage/one-more-round.ts";
 import { minute } from "./attempt-facts.ts";
@@ -113,12 +113,12 @@ export function dueCard(work: WorkItem, max?: number, full?: string) {
   if (max !== undefined && (!full || full.length <= max)) return undefined;
   const at = (card: string, who: string) =>
     max ? `${card} since ${minute(heldBack.sinceMs)}; ${who}` : card;
-  const cause = refusalOf(work);
-  if (cause?.includes("needs an update"))
+  const kind = baseRefusalKind(refusalOf(work));
+  if (kind === "outdated")
     return at(OUTDATED, "whoever runs one has to install it.");
-  if (cause?.includes("allowed_providers serves"))
+  if (kind === "disallowed")
     return "No agent allowed by dispatch.allowed_providers serves this";
-  if (cause) return at(SETTINGS, "a person can check .config/jig.yaml.");
+  if (kind) return at(SETTINGS, "a person can check .config/jig.yaml.");
   return heldBack.reason === "machines-outdated" ? OUTDATED : DUE_TEXT;
 }
 const heldBackCause = (work: WorkItem) => dueCard(work) && refusalOf(work);

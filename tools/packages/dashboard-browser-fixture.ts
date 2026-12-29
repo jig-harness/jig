@@ -22,11 +22,11 @@ export function launchOptions() {
 
 /** Send the page's request to the Hub as Alice, or as who these headers name,
  * and return the Hub's reply. */
-export async function forwardAsAlice(
+async function prepareForward(
   route: Route,
   hub: Pick<TestHub, "listeners">,
   viewer: Readonly<Record<string, string>> = asAlice,
-): Promise<Response> {
+) {
   const request = route.request();
   const url = new URL(request.url());
   const listener = url.pathname.startsWith("/feed/")
@@ -45,12 +45,24 @@ export async function forwardAsAlice(
           payload: { ...JSON.parse(payload).payload, waitMs: 1_000 },
         })
       : (payload ?? undefined);
-  return await fetch(`${listener?.origin}${url.pathname}${url.search}`, {
-    method: request.method(),
-    headers,
-    body,
-    signal: AbortSignal.timeout(BROWSER_WAIT_MS),
-  });
+  return {
+    url: `${listener?.origin}${url.pathname}${url.search}`,
+    init: {
+      method: request.method(),
+      headers,
+      body,
+      signal: AbortSignal.timeout(BROWSER_WAIT_MS),
+    },
+  };
+}
+
+export async function forwardAsAlice(
+  route: Route,
+  hub: Pick<TestHub, "listeners">,
+  viewer: Readonly<Record<string, string>> = asAlice,
+): Promise<Response> {
+  const { url, init } = await prepareForward(route, hub, viewer);
+  return await fetch(url, init);
 }
 
 const RESTART_CODES = new Set([
@@ -114,7 +126,8 @@ export function routeAsAlice(
 ) {
   return page.route(`${ORIGIN}/**`, async (route) => {
     const isCutOff = restarts?.sent();
-    const reply = await forwardAsAlice(route, hub, viewer)
+    const { url, init } = await prepareForward(route, hub, viewer);
+    const reply = await fetch(url, init)
       .then(async (response) => ({
         status: response.status,
         headers: Object.fromEntries(response.headers),

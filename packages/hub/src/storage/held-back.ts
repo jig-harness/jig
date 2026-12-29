@@ -16,6 +16,15 @@ import { appendEvent, latestEvent } from "./source-events.ts";
 import type { SourceItemRef } from "./source-model.ts";
 
 export const ROUND_HELD_BACK = "round-held-back";
+export const NO_ALLOWED_RUNNER =
+  "No runner allowed by dispatch.allowed_providers serves this work.";
+export const HOSTS_OUTDATED =
+  "Every machine that serves this repository needs an update before it can take this.";
+export const baseRefusalKind = (refusal?: string) => {
+  if (refusal === HOSTS_OUTDATED) return "outdated";
+  if (refusal === NO_ALLOWED_RUNNER) return "disallowed";
+  return refusal ? "settings" : undefined;
+};
 
 /** What keeps every round of a pull request back, whatever its state. */
 export type HoldCause = "stop" | "hold" | "hold-label" | "hold-policy";

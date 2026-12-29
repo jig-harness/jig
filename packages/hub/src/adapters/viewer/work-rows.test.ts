@@ -262,6 +262,24 @@ const REFUSALS = [
     cardSays: "Jig could not use base-branch settings",
   },
   {
+    name: "unknown provider naming needs an update",
+    refusal:
+      'dispatch.allowed_providers names an unknown provider "needs an update".',
+    nextAtMs: 3_600_000,
+    workSays: "unknown provider",
+    whoSays: "needs an update",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "unknown provider naming allowed_providers serves",
+    refusal:
+      'dispatch.allowed_providers names an unknown provider "allowed_providers serves".',
+    nextAtMs: 3_600_000,
+    workSays: "base-branch settings",
+    whoSays: ".config/jig.yaml",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
     name: "unknown provider",
     refusal:
       'dispatch.allowed_providers names an unknown provider "xxxxxxxxxxxxxxxxxxxxxxxx".',
