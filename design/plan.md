@@ -968,9 +968,10 @@ First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 *Tasks* and *Merges* and takes the place of the Merge page. Then the design's
 [build order](topics-and-decisions.md#build-order): the decision records,
 storage without a writer, and a first release for one owner's private topics.
-The shelf, automatic updates, sharing, chat and the measuring of pauses follow.
-The first release and sharing each have a trial, and the step after each waits
-for what it shows.
+The epic [#5645](https://github.com/jig-harness/jig/issues/5645) is the work up
+to that release. The shelf, automatic updates, sharing, chat and the measuring
+of pauses go to a follow-up epic, only after the first release's trial helped.
+Sharing has a trial too, and the step after it waits for what that shows.
 
 Done when one busy topic has run for two weeks without a hand-kept list, a
 colleague has answered a question and taken a topic over, and people were asked

@@ -45,6 +45,7 @@ The maintainer settled these on 2026-12-29.
 | Are pauses split by kind of question? | Yes, and by the part of the pause, behind the same switch. | One total. It shows that people wait, not what to change. |
 | Where is the shelf in the dashboard? | Its own page, since many items belong to no topic. | A switch inside Topics. One entry less in the menu. |
 | Does Merge stay a page of its own? | No. It becomes a [tab of the Inbox](#in-the-dashboard), because a pull request that is ready is one more thing that waits for a person. | It stays. Each ready pull request then stands in two places, as today. |
+| Which topics may an agent's token use? | Those it created and those the person named for it, when the person issued it in the dashboard with the [right to create topics](#who-may-see-what). | Every topic of that person. Nobody has to name one, but a single token then opens all their private topics. |
 | Where is the history? | A link beside the Inbox's title, to a page with the same tabs and a search. | A tab. It crowds the bar on a phone and mixes a time with three kinds. |
 
 ## How it works
@@ -121,9 +122,13 @@ before anything is counted, sorted or paged.
   model provider of the person whose session leads.
 - **A link to an issue or pull request adds no right.** Someone without access
   reads "a change you can't see", and no number or total that depends on it.
-- **Tokens start with no topics.** A token reads or writes a topic only when the
-  person themselves named that topic and that act for it. A token that an
-  administrator made for somebody never does.
+- **A token uses only its own topics.** A person issues, in the dashboard, a
+  token that lets an agent create topics. It may use the topics it created and
+  those the person named for it. Every other private topic stays closed to it.
+  A token that an administrator's command made never reaches a topic. When a
+  refresh replaces a token, the new one keeps the right, the named topics and
+  those its predecessor created. A token issued separately has only what the
+  person names for it.
 - **An owner cannot leave without a successor.** When an owner's access ends
   first, the topic is frozen. An administrator then names a new owner. They see
   that a topic has none, not what it is called or holds.
@@ -231,8 +236,12 @@ An answer on a phone must not wait until somebody types in the agent's chat.
   named has ended: answered, withdrawn, expired or closed. The agent program
   then continues that session. It also ends, and says why, when the session
   loses the lead or the person loses access, when the person cancels it, and
-  after seven days at most, whether or not the machine could reach the Hub. A
+  at the time limit below, whether or not the machine could reach the Hub. A
   comment does not end it.
+- **In the first release a wait ends with the token's life,** 24 hours at most,
+  because an agent cannot renew its token. An answer that comes later is kept,
+  and the topic's next session picks it up. Once agents can renew their tokens,
+  a wait lasts seven days at most.
 - **Not every agent program continues** a session when a command ends. There
   the card says "Recorded. The agent on pine has not read it yet", and the
   person continues the chat.
@@ -315,8 +324,8 @@ and when the topic is frozen. Every write of the lead checks the term, the role
 and the access again, and writes still waiting are then refused.
 
 - **The owner's next session** takes the lead of the owner's own topic with one
-  command. This happens whenever an agent's context fills up, so it is in the
-  first release.
+  command, when its token may use that topic. This happens whenever an agent's
+  context fills up, so it is in the first release.
 - **Another person** with the role *May lead* can take over, also while the
   first machine is off. The new session runs on that person's machine, accounts
   and rights. It receives the brief, the open questions, answers since the last
@@ -473,17 +482,18 @@ like the one in the menu, so it does not read as part of the name.
 
 ### For agents and programs
 
-The [MCP](../GLOSSARY.md) tools below cover the work. Each is also one operation in
-the [contract registry](../packages/protocol/src/contract/registry/) and one
-command.
+Agents use the `jig` commands below. Each is one operation in the
+[contract registry](../packages/protocol/src/contract/registry/). The same
+operations come later as [MCP](../GLOSSARY.md) tools, because the installed Hub
+[does not serve MCP yet](../packages/hub/README.md#a-token-for-an-agent).
 
-| Tool | Command | Does |
+| Command | MCP tool, later | Does |
 | --- | --- | --- |
-| `hub_topic_read` | `jig topic read` | Find or resume a topic, or read one question, task or page |
-| `hub_topic_write` | `jig topic write` | Create a topic, take the owner's lead, update the brief, add to the journal, comment, withdraw a question, report an answer |
-| `hub_decision_ask` | `jig decision ask` | Ask one to five questions |
-| `hub_task_add` | `jig task add` | Hand over a task |
-| `hub_shelf_add` | `jig shelf add` | Add a checked page and get its exact version |
+| `jig topic read` | `hub_topic_read` | Find or resume a topic, or read one question, task or page |
+| `jig topic write` | `hub_topic_write` | Create a topic, take the owner's lead, update the brief, add to the journal, comment, withdraw a question, report an answer |
+| `jig decision ask` | `hub_decision_ask` | Ask one to five questions |
+| `jig task add` | `hub_task_add` | Hand over a task |
+| `jig shelf add` | `hub_shelf_add` | Add a checked page and get its exact version |
 
 - **Resuming is cheap.** The first reply holds the next act, counts, the first
   questions that wait and a cursor, in about 250 [tokens](../GLOSSARY.md). The
@@ -493,8 +503,8 @@ command.
   answers there is [`jig topic wait`](#how-an-answer-gets-the-work-going).
 - **Every write** has a request key and names the revision it read. Sending it
   again returns the same receipt.
-- **A file goes up on its own,** and the tool then names the upload. A tool is
-  offered only when the Hub can serve it.
+- **A file goes up on its own,** and the command then names the upload. An MCP
+  tool is offered only when the Hub can serve it.
 - **Refusals say what to do next.** Sharing, answering or marking done gives
   "Person required. Open Jig and sign in."
 - **Runs that the Hub started** keep the one question result of ADR-0036 and
@@ -709,7 +719,11 @@ Each line names the test that would catch its breach.
 
 ## Build order
 
-Each step ships alone. Building starts after the current feature freeze.
+Each step ships alone. The epic
+[#5645](https://github.com/jig-harness/jig/issues/5645) is the work up to the
+first release: the Inbox's part, which stands beside these steps, and steps 1
+to 3 with the trial. The later steps go to a follow-up epic, and only after the
+trial helped.
 
 1. **The decision records** above.
 2. **Storage without a writer**: the tables, the shelf folder and its backup.
@@ -717,7 +731,7 @@ Each step ships alone. Building starts after the current feature freeze.
    topics: ordinary choices, tasks that end on the person's word, *blocks* and
    *replaces*, the batch page in the Inbox, the topic page, a push notice,
    reported answers, `jig topic wait`, and the owner's next session taking the
-   lead. The tools above, all but `hub_shelf_add`. A question cites no shelf
+   lead. The commands above, all but `jig shelf add`. A question cites no shelf
    version yet and compares no pictures: what it rests on is text and links.
    `/jig:orchestrate` uses it for one real topic, whose open questions are asked
    again under new numbers. The topic starts above the last decision and task
@@ -732,12 +746,12 @@ Each step ships alone. Building starts after the current feature freeze.
 8. **Chat.**
 9. **Pauses**, behind the switch.
 10. **Later:** signed-in acts (with that proof or a passkey), *Continue this topic*, tasks that end on a fact,
-    tracker writes, teams, proposed standing rules.
+    tracker writes, teams, proposed standing rules, MCP tools.
 
 **Beside these steps,** the Inbox gets its tabs, Work gets the switch, and then
 the Inbox takes in Merge. That needs no new table and no topic, so it can ship
-first. The history page comes with step
-3; until then the pull requests that ended stay in Work.
+first. The history page follows the tabs as a piece of its own. Until then the
+pull requests that ended stay in Work.
 
 The old notebook keeps working for everybody else until step 5 is done.
 
