@@ -1265,11 +1265,11 @@ A release goes like this:
    and learning against that version, correct them, and add its tag to
    `READ_AT` in `website/src/lib/security.ts`. That change must be on `main`
    first: the site is built from there, and refuses to describe a version
-   nobody has read the pages against. If a corrected sentence no longer holds for the version
-   `stable` carries now, take that version's tag out of `READ_AT` in the same
-   change, and raise `OLDEST` in `website/src/lib/repository.ts` if it names
-   that version: the published site then stays as it is until the promotion.
-   Then:
+   nobody has read the pages against. If a corrected sentence no longer holds
+   for the version `stable` carries now, take that version's tag out of
+   `READ_AT` in the same change, and raise `OLDEST` in
+   `website/src/lib/repository.ts` if it names that version: the published
+   site then stays as it is until the promotion. Then:
 
    ```sh
    bun tools/plugin/channel.ts status          # each channel, and what latest has that stable lacks

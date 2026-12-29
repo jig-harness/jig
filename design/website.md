@@ -643,7 +643,7 @@ What a statement rests on decides who keeps it true:
 |--------------|------------|
 | The repository, read at each build | installable version, modules, skills, glossary, roadmap, statistics |
 | A test | addresses, links, the document parts each page needs, the dashboard's section names |
-| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Models and learning, Why Jig |
+| A hand | the sentences of the home page's scene, figures, the demo's sample team, the dashboard's pictures, Security, Safeguards, Models and learning, Why Jig |
 
 Each new page records its sources and the date they were checked, so the
 review after a merge can flag it.
