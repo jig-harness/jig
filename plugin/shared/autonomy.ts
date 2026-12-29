@@ -598,19 +598,18 @@ function gitTimeoutMs(env: Env): number {
   return (seconds > 0 ? seconds : 30) * 1000;
 }
 
-/** One git call in `root`, bounded, that reads `input`; its output, or the reason it failed. */
+/** One git call in `root`, bounded; its output, or the reason it failed. */
 export function gitIn(
   root: string,
   args: string[],
   env: Env,
-  input = "",
 ): { out: string } | { error: string } {
   // `--no-replace-objects`: a `refs/replace/*` ref in the clone would
   // otherwise substitute another object for the base commit's tree or file.
   const r = spawnSync("git", ["--no-replace-objects", "-C", root, ...args], {
     env: withoutLeakyGitEnv(process.env),
     timeout: gitTimeoutMs(env),
-    input,
+    stdio: ["ignore", "pipe", "pipe"],
   });
   if (r.error !== undefined)
     return { error: `git ${args[0]} failed: ${r.error.message}` };

@@ -1,20 +1,20 @@
-import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
 import {
-  gitIn,
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
   readSnapshotAt,
 } from "../autonomy.ts";
 import {
   type LayeredConfig,
-  nonEmpty,
   type RepositoryConfigSnapshot,
   valueAt,
 } from "../config-layers.ts";
 import { consumerRoot, layeredConfig, OVERLAY_RELPATH } from "../consumer.ts";
 import { JigError } from "../errors.ts";
-import { insideTop } from "../repository-path.ts";
+import {
+  absenceReason,
+  type RepositoryFile,
+  repositoryFile,
+} from "./judgment-file.ts";
 
 /** Integration branch resolved by the driver for a stacked pull request. */
 export const POLICY_INTEGRATION_BRANCH = "DRIVE_PR_POLICY_INTEGRATION_BRANCH";
@@ -71,102 +71,6 @@ const named = (variable: string) => (process.env[variable] ?? "").trim();
  */
 export function drivesStackedLayer(): boolean {
   return named(POLICY_BOUND_VARIABLE) !== "";
-}
-
-/** The configuration file inside the repository: git's name for it, below `top`. */
-interface RepositoryFile {
-  top: string;
-  path: string;
-}
-
-const places = new Map<string, { top: string; prefix: string }>();
-
-/** The top of the repository at `root`, and `root`'s own path below it (`""` or `folder/`). */
-function placeOf(root: string): { top: string; prefix: string } {
-  const known = places.get(root);
-  if (known !== undefined) return known;
-  const read = gitIn(
-    root,
-    ["rev-parse", "--show-toplevel", "--show-prefix"],
-    process.env,
-  );
-  // Without a repository, reading the file at its commit names the reason.
-  if ("error" in read) return { top: root, prefix: "" };
-  const [top = root, prefix = ""] = read.out.split(/\r?\n/);
-  const place = { top, prefix };
-  places.set(root, place);
-  return place;
-}
-
-/**
- * The repository's configuration file, or `null` when `JIG_OVERLAY` names a
- * file outside the repository: that one is the host's own, which no pull
- * request can edit, and is read as it is.
- */
-function repositoryFile(root: string): RepositoryFile | null {
-  const { top, prefix } = placeOf(root);
-  const overlay = nonEmpty(process.env.JIG_OVERLAY);
-  const path =
-    overlay === undefined
-      ? `${prefix}${OVERLAY_RELPATH}`
-      : insideTop(top, resolve(overlay));
-  return path === null ? null : { top, path };
-}
-
-/**
- * How `commit` leads to a file that git does not list there: through a linked
- * folder or a submodule. `null` when it does not lead to one.
- */
-function foreignFolder(
-  { top, path }: RepositoryFile,
-  commit: string,
-): string | null {
-  const followed = gitIn(
-    top,
-    ["cat-file", "--batch-check", "--follow-symlinks"],
-    process.env,
-    `${commit}:${path}\n`,
-  );
-  if ("error" in followed) return followed.error;
-  // `symlink` is git's answer for a link that leads out of the repository.
-  if (/^(?:[0-9a-f]+ blob |symlink )/.test(followed.out))
-    return `${path} lies behind a linked folder`;
-  const folders = path.split("/").slice(0, -1);
-  if (folders.length === 0) return null;
-  const listed = gitIn(
-    top,
-    [
-      "ls-tree",
-      "--full-tree",
-      `${commit}^{commit}`,
-      "--",
-      ...folders.map((_, i) => folders.slice(0, i + 1).join("/")),
-    ],
-    process.env,
-  );
-  if ("error" in listed) return listed.error;
-  return /^160000 /m.test(listed.out) ? `${path} lies in a submodule` : null;
-}
-
-/**
- * Why the judging commit's lack of the file cannot mean "nothing is
- * configured", or `null` when it does: a repository that has no configuration
- * yet. A file that somebody named, that the commit leads to, or that lies in
- * the checkout unknown to git, was meant to configure the drive. Without it
- * the drive would ask for no reviewer and no check.
- */
-function absenceReason(file: RepositoryFile, commit: string): string | null {
-  const { top, path } = file;
-  const foreign = foreignFolder(file, commit);
-  if (foreign !== null) return foreign;
-  if (nonEmpty(process.env.JIG_OVERLAY) !== undefined)
-    return `JIG_OVERLAY names ${path}, which is not committed there`;
-  if (!existsSync(join(top, path))) return null;
-  const known = gitIn(top, ["ls-files", "--", path], process.env);
-  if ("error" in known) return known.error;
-  return known.out.trim() === ""
-    ? `${path} is in the checkout, but git does not track it`
-    : null;
 }
 
 /** The immutable repository layer: the file at the commit that judges the pull request. */

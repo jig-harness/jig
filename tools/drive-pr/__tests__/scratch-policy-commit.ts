@@ -1,6 +1,5 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
@@ -26,7 +25,6 @@ export function scratchPolicyCommit(
   yaml: string,
   paths: readonly string[] = [".config/jig.yaml"],
 ): string {
-  const index = join(mkdtempSync(join(tmpdir(), "scratch-index-")), "index");
   const git = (input: string, ...args: string[]) => {
     const result = Bun.spawnSync(["git", ...args], {
       cwd,
@@ -36,7 +34,6 @@ export function scratchPolicyCommit(
         ...Object.fromEntries(
           Object.entries(env).filter(([key]) => !GIT_LOCATION.has(key)),
         ),
-        GIT_INDEX_FILE: index,
         GIT_AUTHOR_NAME: "drive-pr probe",
         GIT_AUTHOR_EMAIL: "probe@example.invalid",
         GIT_COMMITTER_NAME: "drive-pr probe",
@@ -50,11 +47,20 @@ export function scratchPolicyCommit(
     return result.stdout.toString().trim();
   };
   const blob = git(yaml, "hash-object", "-w", "--stdin");
-  const entries = paths.map((path) => `100644 blob ${blob}\t${path}\n`);
-  git(entries.join(""), "update-index", "--index-info");
-  const tree = git("", "write-tree");
-  rmSync(dirname(index), { recursive: true });
-  return git("", "commit-tree", tree, "-m", "scratch base policy");
+  // From the leaves up, without an index file: a test may break the temporary folder.
+  const treeOf = (files: readonly string[]): string => {
+    const entries: string[] = [];
+    const folders = new Map<string, string[]>();
+    for (const file of files) {
+      const [name = "", ...rest] = file.split("/");
+      if (rest.length === 0) entries.push(`100644 blob ${blob}\t${name}\n`);
+      else folders.set(name, [...(folders.get(name) ?? []), rest.join("/")]);
+    }
+    for (const [name, inner] of folders)
+      entries.push(`040000 tree ${treeOf(inner)}\t${name}\n`);
+    return git(entries.join(""), "mktree");
+  };
+  return git("", "commit-tree", treeOf(paths), "-m", "scratch base policy");
 }
 
 /** Supply the full fixture policy with the opted-in draft-skipping reviewers. */

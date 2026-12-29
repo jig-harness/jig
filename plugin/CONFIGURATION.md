@@ -228,8 +228,8 @@ base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
   again.
 - The size budget (`pull_requests.size_budget`) and the growth signal
   (`drive.growth_rounds`, `drive.growth_ratio`, `drive.growth_floor_lines`)
-  come from the same commit. They take no value from the host's files or from
-  the environment.
+  come from the same commit, always from `.config/jig.yaml` at the top of the
+  repository. They take no value from the host's files or from the environment.
 - A pass selects its local validation from `gates.command`,
   `drive.validation_plan_command` and `drive.change_areas_catalog` on the base.
   Commands run in the worktree so they can check the proposed changes.
@@ -248,10 +248,11 @@ does not end a drive. A spent GitHub rate limit is waited for between rounds
 when its reset is near, and otherwise stops the drive until the reset.
 A base that has no configuration file yet takes the ordinary defaults and the
 host's configuration layers. The drive stops instead when `.config/jig.yaml` is
-in the checkout but git does not track it, or when its folder on the base is a
-submodule, or a link that leads to the file or out of the repository. The drive
-would otherwise ask for no reviewer and no check. Name a file outside the
-repository in `JIG_OVERLAY`, an empty one if nothing is to be set.
+in the checkout but git does not track it there, or when its folder on the base
+is a link or a submodule (a link to a folder of the repository that has no such
+file is harmless). The drive would otherwise ask for no reviewer and no check.
+To drive such a repository, name a file outside it in `JIG_OVERLAY`, an empty
+one if nothing is to be set.
 
 `drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
 It sets the launch's budget within the base's total ceiling. Polling settings
