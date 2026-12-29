@@ -98,8 +98,8 @@ function change(
     );
   if (row.openedOutside)
     identity.append(h("span", "merge-outside", "Outside Jig"));
-  const note = status === "ready" && readyReason(row.reason);
-  return h("div", "record-name", title, open, identity, note);
+  const note = status === "ready" ? readyReason(row) : [];
+  return h("div", "record-name", title, open, identity, ...note);
 }
 
 const className = (base: string, selected: boolean) =>

@@ -223,31 +223,77 @@ test("an issue with a rest or an asked retry has one sentence about what starts 
   expect(rest).not.toContain(BY_HAND);
 });
 
-test("a full ready reason keeps its lead, repair place and history with a count", () => {
-  const count = "2 non-required checks failed.";
+test("ready check note never pushes out reviewPermissionSkipped and falls back to short form", () => {
+  const short = "3 checks that aren't required failed.";
   const history = "History coverage: partial.";
-  const sentence = (detail: string) =>
-    `An earlier base could not be read for ${detail}.`;
-  const width = 256 - [count, sentence(""), PLACE, history].join(" ").length;
-  const lead = sentence("x".repeat(width));
-  const work = holder({
-    order: { baseRefusal: lead, evidenceRevision: 1, remaining: 0 },
+  const longNote = [
+    `3 checks that aren't required failed: “${"a".repeat(40)}…”, “${"b".repeat(40)}…”, “${"c".repeat(40)}…”.`,
+    short,
+  ] as const;
+  const base = holder({
+    lastDecline: "no-capacity",
+    repair: {
+      rounds: 1,
+      decision: { kind: "round" },
+      reviewPermissionSkipped: true,
+    } as never,
     pullJudgment: {
       checks: "passed",
       reasons: [],
-      readyCheckNote: [
-        `2 non-required checks failed: ${"x".repeat(40)}, ${"y".repeat(40)}.`,
-        count,
-      ],
+      readyCheckNote: longNote,
     } as never,
   });
   const row = rows.rowOf(
-    { ...work, item: { ...work.item, readinessExpiresAtMs: 100 } },
+    { ...base, item: { ...base.item, readinessExpiresAtMs: 100 } },
     access,
     1,
     history,
   );
   expect(row?.mergeReadiness).toBe("ready");
-  expect(row?.reason).toBe(`${count} ${lead} ${PLACE} ${history}`);
-  expect(row?.reason?.length).toBe(256);
+  expect(row?.reason).toContain("Last offer declined (no-capacity).");
+  expect(row?.reason).toContain(
+    "A review comment was skipped because its author’s repository write access could not be verified.",
+  );
+  expect(row?.reason).toContain(history);
+  expect(row?.reason?.endsWith(short)).toBe(true);
+  expect((row?.reason ?? "").length).toBeLessThanOrEqual(256);
+});
+
+test("ready check note fits whole when room remains and is omitted when even short form has no room", () => {
+  const short = "2 checks that aren't required failed.";
+  const whole = `2 checks that aren't required failed: “${"x".repeat(40)}”, “${"y".repeat(40)}”.`;
+  const history = "History coverage: partial.";
+  const sentence = (detail: string) =>
+    `An earlier base could not be read for ${detail}.`;
+  const exactWidth =
+    256 - [sentence(""), PLACE, history, short].join(" ").length;
+  const leadFit = sentence("x".repeat(exactWidth));
+  const mk = (lead: string, expiresAtMs = 100) => {
+    const work = holder({
+      order: { baseRefusal: lead, evidenceRevision: 1, remaining: 0 },
+      pullJudgment: {
+        checks: "passed",
+        reasons: [],
+        readyCheckNote: [whole, short],
+      } as never,
+    });
+    return rows.rowOf(
+      { ...work, item: { ...work.item, readinessExpiresAtMs: expiresAtMs } },
+      access,
+      1,
+      history,
+    );
+  };
+  const fitsShort = mk(leadFit);
+  expect(fitsShort?.reason).toBe(`${leadFit} ${PLACE} ${history} ${short}`);
+  expect(fitsShort?.reason?.length).toBe(256);
+
+  const leadFull = sentence("x".repeat(exactWidth + 1));
+  const noRoom = mk(leadFull);
+  expect(noRoom?.reason).toBe(`${leadFull} ${PLACE} ${history}`);
+  expect(noRoom?.reason).not.toContain("required failed");
+
+  const expired = mk("Short refusal.", 1);
+  expect(expired?.mergeReadiness).toBe("checking");
+  expect(expired?.reason).not.toContain("required failed");
 });

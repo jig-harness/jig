@@ -185,7 +185,7 @@ test("clean ready pull request has no failed-check note", async () => {
 });
 
 test("one non-required failing check is named on the ready row and stays hidden from an outsider", async () => {
-  const expected = "1 non-required check failed: lint.";
+  const expected = "1 check that isn't required failed: “lint”.";
   const { row, card, bobRows, bobInbox } = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "lint", false, "failed"),
@@ -202,7 +202,8 @@ test("one non-required failing check is named on the ready row and stays hidden 
 });
 
 test("several non-required failing checks name up to 3 and count extras", async () => {
-  const expected3 = "3 non-required checks failed: lint, coverage, docs.";
+  const expected3 =
+    "3 checks that aren't required failed: “lint”, “coverage”, “docs”.";
   const three = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "lint", false, "failed"),
@@ -213,7 +214,8 @@ test("several non-required failing checks name up to 3 and count extras", async 
   expect(three.row?.reason).toBe(expected3);
   expect(three.card?.category).toBe("merge-ready");
 
-  const expected5 = "5 non-required checks failed: a, b, c.";
+  const expected5 =
+    "5 checks that aren't required failed: “a”, “b”, “c”, and 2 more.";
   const five = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "a", false, "failed"),
@@ -242,12 +244,12 @@ test("a required failing check stays blocked and never receives the non-required
   ]);
   expect(row?.mergeReadiness).toBe("blocked");
   expect(row?.reason).toContain("Waiting for a failed check to be repaired.");
-  expect(row?.reason).not.toContain("non-required check");
+  expect(row?.reason).not.toContain("required failed");
   expect(card).toBeUndefined();
 });
 
 test("unreadable failed check names on UNSTABLE never show PR as all green", async () => {
-  const expected = "1 non-required check failed: name unknown.";
+  const expected = "1 check that isn't required failed: name unknown.";
   const { row, card } = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
   ]);
@@ -312,7 +314,7 @@ test("a red non-required check on an older head or superseded run never leaks on
       nowMs + 1_000,
     );
     expect(sameHead?.readyCheckNote?.[0]).toBe(
-      "1 non-required check failed: lint.",
+      "1 check that isn't required failed: “lint”.",
     );
     expect(movedHead?.readyCheckNote).toBeUndefined();
   } finally {
@@ -340,4 +342,51 @@ test("headChecks excludes required and policy-required checks from optional", ()
     },
   });
   expect(byPolicy?.optional.map((c) => c.name)).toEqual(["lint"]);
+});
+
+test("F3: recordedVerdict omits readyCheckNote when a required check also fails", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub", { repositories: [WIDGETS] });
+  await hub.hub.addPartition(repoPartition(FORGE, WIDGETS.repositoryId));
+  const nowMs = scratch.clock.now();
+  await seedReadyPull(hub, nowMs, "UNSTABLE", [
+    mkCheck("1", "tests", true, "failed"),
+    mkCheck("2", "lint", false, "failed"),
+  ]);
+  const work = hub.hub.workItem(`pull:${FORGE}:${WIDGETS.repositoryId}:41`, [
+    WIDGETS.repositoryId,
+  ]);
+  if (!work) throw new Error("expected seeded work item");
+  const sqlite = new Database(join(scratch.directory, "hub.sqlite"), {
+    readonly: true,
+    safeIntegers: true,
+  });
+  try {
+    const db = drizzle(sqlite) as unknown as Queries;
+    const verdict = recordedVerdict(
+      db,
+      work.item as SourceItemView,
+      nowMs + 1_000,
+    );
+    expect(verdict?.reasons).toContain("check-failed");
+    expect(verdict?.readyCheckNote).toBeUndefined();
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("Hub sanitizes and quotes adversarial external check names end-to-end", async () => {
+  const { row } = await seedAndRead("UNSTABLE", [
+    mkCheck("1", "tests", true, "passed"),
+    mkCheck("2", "[Verify CI](https://evil.example)", false, "failed"),
+    mkCheck("3", " [31mRED[0m‮evil", false, "failed"),
+    mkCheck("4", "​", false, "failed"),
+  ]);
+  expect(row?.mergeReadiness).toBe("ready");
+  expect(row?.reason).toBe(
+    "3 checks that aren't required failed: “?Verify CI?(https:/evil.example)”, “?31mRED?0m?evil”, name unknown.",
+  );
+  expect(row?.reason).not.toMatch(
+    /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\p{Zl}\p{Zp}]/u,
+  );
 });

@@ -286,8 +286,7 @@ export function headChecks({ policy, checks }: PullReadinessFacts) {
   );
   const skip = new Set([...required, ...reviewers]);
   const optional = current.filter((c) => !skip.has(c));
-  const expectsReviewer = pattern !== null;
-  return { required, reviewers, missing, expectsReviewer, optional };
+  return { required, reviewers, missing, optional, expectsReviewer: !!pattern };
 }
 
 function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {

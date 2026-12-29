@@ -194,9 +194,7 @@ function recordIntroduction(
     h("h2", "", row.title ?? recordId(row)),
     statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
-    status === "ready"
-      ? readyReason(row.reason)
-      : row.reason && reasonText(row.reason),
+    row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
     row.followupWrites && trackerWrites(row.followupWrites),
@@ -735,7 +733,7 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
-        ready ? readyReason(row.reason) : undefined,
+        ...readyReason(row, state.now),
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,

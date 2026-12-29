@@ -284,7 +284,7 @@ export function recordedVerdict(
   const last = lastRead(db, item, nowMs);
   if (!last) return undefined;
   const { event, isCurrent } = last;
-  const { verdict, expiresAtMs, facts, headSha } = event.body;
+  const { verdict, expiresAtMs } = event.body;
   if (
     !isCurrent ||
     event.body.authorityGeneration !== generationOf(db) ||
@@ -300,9 +300,9 @@ export function recordedVerdict(
       checks: null,
     };
   const { reasons, checks } = verdict as PullJudgment;
-  const f = facts as PullReadinessFacts | undefined;
-  const current = f && headSha === item.headSha && reasons?.length === 0;
-  const note = current && checkNote(headChecks(f)?.optional, f.mergeState);
+  const f = event.body.facts as PullReadinessFacts | undefined;
+  const ok = f && event.body.headSha === item.headSha && !reasons?.length;
+  const note = ok && checkNote(headChecks(f)?.optional, f.mergeState);
   return {
     checkedAtMs: event.occurredAtMs,
     ...waitFacts(event.body, item),

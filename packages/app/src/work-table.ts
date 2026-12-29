@@ -3,7 +3,6 @@
 import type { AccountBudget, ViewerRowUpdate } from "@jig/protocol/contract";
 import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
-import { mergeStatus } from "./merge-evidence.ts";
 import {
   priorityMark,
   readyReason,
@@ -70,16 +69,16 @@ function report(
     agentAccount,
     repairRounds,
     lastContactAtMs,
-    ciStatus: ci,
+    ciStatus,
     updatedAtMs,
   }: ViewerRowUpdate,
   host: string | undefined,
   now: number,
   accounts?: readonly AccountBudget[],
+  ci = "Checks",
 ): HTMLElement {
   const fact = (name: string, value: string | HTMLElement, style = "") =>
     h("span", "", `${name} `, h("b", style, value));
-  const checks = ci === "passed" ? "Required checks" : "Checks";
   return h(
     "div",
     "record-report",
@@ -93,9 +92,9 @@ function report(
     repairRounds !== undefined && fact("Repair rounds", String(repairRounds)),
     lastContactAtMs !== undefined &&
       fact("Last contact", clock(lastContactAtMs, now)),
-    ci &&
-      ci !== "unknown" &&
-      fact(checks, words(ci), ci === "failed" ? "bad" : ""),
+    ciStatus &&
+      ciStatus !== "unknown" &&
+      fact(ci, words(ciStatus), ciStatus === "failed" ? "bad" : ""),
     fact("Last update", readableTime(age(updatedAtMs, now))),
   );
 }
@@ -152,13 +151,12 @@ export function tableRow(
     );
   state.classList.add("record-state");
   const time = elapsed(row, now);
-  const ready = !listed && mergeStatus(row, now) === "ready";
-  const reason = ready && readyReason(row.reason);
+  const note = readyReason(row, listed ? Infinity : now);
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityMark(row.priority) ?? h("span", "record-priority none"),
-    h("div", "record-name", title, recordIdentity(row, repoIcons), reason),
+    h("div", "record-name", title, recordIdentity(row, repoIcons), ...note),
     state,
     diffCell(row),
     roundsCell(row),
@@ -173,6 +171,7 @@ export function tableRow(
       (row.hostId && hosts.get(row.hostId)) || undefined,
       now,
       accounts,
+      note.length ? "Required checks" : "Checks",
     ),
   );
 }

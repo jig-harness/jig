@@ -138,7 +138,7 @@ test("pull facts say one comment and one file in the singular", () => {
     "By example",
     "Review requested from reviewer",
     "Mergeability clean",
-    "Required checks passed",
+    "Checks passed",
     "1 comment",
     "2 unresolved",
     "+10",

@@ -198,13 +198,10 @@ function reasonOf(
   ];
 }
 
-/** Keep the lead and reserved tail. Fit the check note ahead of other context. */
-function fitted(lines: string[], last: string, note?: readonly string[]) {
-  const leadAndTail = [lines[0], last].filter(Boolean).join(" ");
-  const keep = leadAndTail.length <= MAX_REASON ? leadAndTail : last;
-  const room = MAX_REASON - keep.length - Number(!!keep);
-  let text = note?.find((line) => line.length <= room) ?? "";
-  for (const sentence of lines) {
+/** As many whole sentences as fit, and `last` always. */
+function fitted(sentences: readonly string[], last: string): string {
+  let text = "";
+  for (const sentence of sentences) {
     const longer = text ? `${text} ${sentence}` : sentence;
     if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
     text = longer;
@@ -331,8 +328,6 @@ function rowReason(
     ),
   ];
   const failed = failedReadText(work, nowMs);
-  let note = work.pullJudgment?.readyCheckNote;
-  if (note && readinessOf(work, nowMs) !== "ready") note = undefined;
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
@@ -348,13 +343,11 @@ function rowReason(
     return fitted(
       [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
-      note,
     );
   }
   return fitted(
     context,
     [...failed, ...place, lastSentence].filter(Boolean).join(" "),
-    note,
   );
 }
 
@@ -529,6 +522,11 @@ type RowDetails = [
 ];
 
 /** The rows of the repositories bound to this Hub. */
+function withReadyNote(r: string, w: WorkItem, t: number) {
+  const m = MAX_REASON - r.length - Number(!!r);
+  const a = w.pullJudgment?.readyCheckNote?.find((s) => s.length <= m);
+  return a && readinessOf(w, t) === "ready" ? (r ? `${r} ${a}` : a) : r;
+}
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -602,7 +600,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const epicWork = epicWorkText(item, trackerNames, readable);
-    const reason = rowReason(
+    const base = rowReason(
       work,
       nowMs,
       visibleHostIds,
@@ -611,6 +609,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       lastSentence,
       { epicWork, askedRetry },
     );
+    const reason = withReadyNote(base, work, nowMs);
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
     const linked = loadedLinks ?? storage.linkedItems(item, scope(access));
