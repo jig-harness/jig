@@ -18,6 +18,8 @@ const report: SignInReport = {
   frontViewers: ["front:owner@example.test"],
   groups: { signIns: 3, missing: 0, malformed: 0, "too-many": 0, unmapped: 0 },
   letsIn: { groups: 1, people: 0 },
+  teams: [],
+  damagedTeams: [],
 };
 const discovery = {
   issuer: ISSUER,
@@ -364,6 +366,23 @@ test.each<[what: string, world: World, says: string]>([
     "warn issuer: The running Hub started without company sign-in",
   ],
   [
+    "teams that show their members less than they say",
+    {
+      report: {
+        teams: [
+          { team: "north", withoutGrant: ["blue", "green"], gone: [] },
+          { team: "south", withoutGrant: [], gone: ["abc"] },
+        ],
+      },
+    },
+    'warn teams: north shows no machine to blue, green: groupGrants gives the group no "fleetScope": "team-scoped". south names machines that are no longer enrolled as shared ones: abc.',
+  ],
+  [
+    "a team whose stored record is damaged",
+    { report: { damagedTeams: ["north"] } },
+    "fail teams: The stored record of north is damaged, so the team shows no machine to anybody. Set the team again, or remove it.",
+  ],
+  [
     "a second person at the front",
     {
       report: {
@@ -431,6 +450,15 @@ test.each([
     expect(lines).toHaveLength(2);
   },
 );
+
+test("a running Hub of an earlier release, which has no teams, is no fault", async () => {
+  const { teams: _teams, damagedTeams: _damaged, ...earlier } = report;
+  expect(
+    await wrong({
+      ask: async () => ({ ok: true, value: earlier as SignInReport }),
+    }),
+  ).toEqual([]);
+});
 
 test.each([
   ["a list", []],

@@ -64,6 +64,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-old-work": 30,
   "standing-waits": 29,
   recovery: 28,
+  teams: 23,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,

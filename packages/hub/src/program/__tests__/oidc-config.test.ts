@@ -37,6 +37,17 @@ test("the mapping is read as it is written, in one order", () => {
   ).toMatchObject({ endpointHosts: [], groupGrants: [] });
 });
 
+test("a group may see the machines of its teams", () => {
+  const teams = {
+    ...grant,
+    capabilities: ["health.read", "work.read"],
+    fleetScope: "team-scoped",
+  };
+  expect(readOidc({ ...oidc, groupGrants: [teams] }, HUB)).toMatchObject({
+    groupGrants: [teams],
+  });
+});
+
 const mapped = (change: object) => ({
   ...oidc,
   groupGrants: [{ ...grant, ...change }],
@@ -47,7 +58,11 @@ test.each([
   ["fleet.admin", mapped({ capabilities: ["fleet.admin"] })],
   ["capabilities", mapped({ capabilities: ["work.write"] })],
   ["capabilities", mapped({ capabilities: [] })],
-  ["fleetScope", mapped({ fleetScope: "team-scoped" })],
+  ["fleetScope", mapped({ fleetScope: "owned" })],
+  [
+    "team-scoped needs health.read or fleet.read",
+    mapped({ fleetScope: "team-scoped", capabilities: ["work.read"] }),
+  ],
   ["group", mapped({ group: "" })],
   ["repositories", mapped({ repositories: ["Sample/Widgets"] })],
   ["repositories", mapped({ repositories: "every" })],

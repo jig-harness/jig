@@ -68,8 +68,8 @@ export function rolloutRows(databasePath: string) {
 
 type Offers = Awaited<ReturnType<typeof openOffers>>;
 
-function openMember(
-  { hub, scratch }: Offers,
+export function openMember(
+  { hub, scratch }: Pick<Offers, "hub" | "scratch">,
   host: ReturnType<typeof openHost>,
 ) {
   const feed = feedOf(host, hub, scratch);
