@@ -384,7 +384,7 @@ function coordinatorWriter(
           recorded = entry;
         });
       });
-      listeners.forEach((notify) => outcome !== fenceOnly && inNoHurry(notify));
+      if (outcome !== fenceOnly) listeners.forEach(inNoHurry);
       return outcome;
     }, harmless);
 
