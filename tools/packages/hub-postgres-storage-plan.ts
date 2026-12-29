@@ -50,8 +50,9 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
  * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
  * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
- * Unmeasured files default to
- * `DEFAULT_SECONDS`. */
+ * `jira-stop` and `jira-stop-full-list` share their parent's hosted time from
+ * job 162700568928 on 2026-12-29 (115.3 s, normalized to 1.0x) by their 50/50
+ * PostgreSQL split. Unmeasured files default to `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-awaited": 90,
   "measurement-charges": 75,
@@ -61,7 +62,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-sick-site": 59,
   "measurement-scope": 59,
   "jira-keys-matrix": 58,
+  "jira-stop-full-list": 58,
   "measurement-retention": 58,
+  "jira-stop": 57,
   outbound: 57,
   "measurement-day-pages": 56,
   "measurement-portions": 52,
