@@ -293,78 +293,45 @@ export const PRACTICES: readonly (readonly Practice[])[] = [
 const HUB_GUIDE = "packages/hub/README.md";
 const criteria = (name: string) => `plugin/skills/audit/criteria/${name}.yaml`;
 
-/** What the audit asks of each practice, by its criteria file. */
-const ASKED: Readonly<Record<string, Record<string, string>>> = {
-  "M0-instruction-architecture": {
-    "The instructions are measured against the smallest limit":
-      "CI measures the always-loaded context against the smallest budget of every runtime and reviewer that reads it",
-  },
-  "M1-gates-enforcement-ladder": {
-    "A check that could not read its input does not pass":
-      "reports a missing or unreadable input",
-  },
-  "M2-generated-artifact-freshness": {
-    "A generated file that differs from its source fails":
-      "a CI drift check that fails when the file is stale",
-  },
-  "M3-change-area-catalog": {
-    "The files a change touches decide which jobs run":
-      "CI job selection is driven by the resolver",
-  },
-  "M4-docs-governance": {
-    "A check reads the owner and the date of each document":
-      "A check validates every doc's frontmatter against the schema",
-  },
-  "M5-adr-practice": {
-    "A decision that can be tested becomes a check":
-      "a checker enforces them on changed code in CI",
-  },
-  "M6-feature-delivery-pipeline": {
-    "Each stage is challenged before the next one uses it":
-      "red-team critique clears before the next stage consumes the artifact",
-  },
-  "M7-pr-lifecycle-review": {
-    "A reviewer takes nothing from the change it reviews":
-      "never the PR head it reviews",
-  },
-  "M8-learning-loop": {
-    "A missed mistake is recorded, and the reviewer gets a new point":
-      "classify, file with a durable id, pre-fix fixture, additive lens, validate, measure",
-  },
-  "M9-tasks-memory": {
-    "A label keeps an issue for a person":
-      "revokes autonomous execution/merge for the issue and its PR",
-  },
-  "M10-environments-deploy": {
-    "Only what passed after the merge is deployed":
-      "is advanced only by the post-merge verification stage passing",
-  },
-  "M11-process-observability": {
-    "A schedule that stopped is reported":
-      "so a schedule that stopped running never reads as green",
-  },
-  "M12-parallel-agent-ergonomics": {
-    "Each checkout has its own port":
-      "the same worktree identity always maps to the same in-range port",
-    "Each checkout has its own test data":
-      "each worktree's data namespace is derived from its identity by a script",
-  },
-  "M13-pipeline-economy": {
-    "A job that was skipped after a failure does not pass":
-      "fails when a selected job failed, was cancelled or was skipped because a job it needs failed",
-  },
-  "M14-testing-strategy": {
-    "A test job that ran no test fails":
-      "fails when that suite executed zero tests",
-  },
-  "M15-contracts-errors": {
-    "A merged migration is not edited":
-      "A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds",
-  },
-  "M16-releases-versions": {
-    "A version is tagged once its own commit passed":
-      "only once that commit's own required checks have passed",
-  },
+/** What the audit asks of each practice: its criteria file, the statement and
+    the words the file holds. */
+const ASKED: Readonly<Record<string, string>> = {
+  "M0-instruction-architecture: The instructions are measured against the smallest limit":
+    "CI measures the always-loaded context against the smallest budget of every runtime and reviewer that reads it",
+  "M1-gates-enforcement-ladder: A check that could not read its input does not pass":
+    "reports a missing or unreadable input",
+  "M2-generated-artifact-freshness: A generated file that differs from its source fails":
+    "a CI drift check that fails when the file is stale",
+  "M3-change-area-catalog: The files a change touches decide which jobs run":
+    "CI job selection is driven by the resolver",
+  "M4-docs-governance: A check reads the owner and the date of each document":
+    "A check validates every doc's frontmatter against the schema",
+  "M5-adr-practice: A decision that can be tested becomes a check":
+    "a checker enforces them on changed code in CI",
+  "M6-feature-delivery-pipeline: Each stage is challenged before the next one uses it":
+    "red-team critique clears before the next stage consumes the artifact",
+  "M7-pr-lifecycle-review: A reviewer takes nothing from the change it reviews":
+    "never the PR head it reviews",
+  "M8-learning-loop: A missed mistake is recorded, and the reviewer gets a new point":
+    "classify, file with a durable id, pre-fix fixture, additive lens, validate, measure",
+  "M9-tasks-memory: A label keeps an issue for a person":
+    "revokes autonomous execution/merge for the issue and its PR",
+  "M10-environments-deploy: Only what passed after the merge is deployed":
+    "is advanced only by the post-merge verification stage passing",
+  "M11-process-observability: A schedule that stopped is reported":
+    "so a schedule that stopped running never reads as green",
+  "M12-parallel-agent-ergonomics: Each checkout has its own port":
+    "the same worktree identity always maps to the same in-range port",
+  "M12-parallel-agent-ergonomics: Each checkout has its own test data":
+    "each worktree's data namespace is derived from its identity by a script",
+  "M13-pipeline-economy: A job that was skipped after a failure does not pass":
+    "fails when a selected job failed, was cancelled or was skipped because a job it needs failed",
+  "M14-testing-strategy: A test job that ran no test fails":
+    "fails when that suite executed zero tests",
+  "M15-contracts-errors: A merged migration is not edited":
+    "A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds",
+  "M16-releases-versions: A version is tagged once its own commit passed":
+    "only once that commit's own required checks have passed",
 };
 
 export const SAFEGUARD_EVIDENCE = {
@@ -492,9 +459,10 @@ export const SAFEGUARD_EVIDENCE = {
         "a proposal of a stopped or expired attempt is kept but cannot be published",
     }),
   ] as readonly Evidence[],
-  practices: Object.entries(ASKED).flatMap(([name, asked]) =>
-    released(criteria(name), asked),
-  ),
+  practices: Object.entries(ASKED).flatMap(([asked, holds]) => {
+    const [name, says] = asked.split(": ", 2) as [string, string];
+    return released(criteria(name), { [says]: holds });
+  }),
 } as const satisfies Record<string, readonly Evidence[]>;
 
 /** The parts of the page in the evidence page's order. */
