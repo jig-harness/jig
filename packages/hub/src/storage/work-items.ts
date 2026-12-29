@@ -33,14 +33,10 @@ import { pullJudgment } from "./pull-readiness.ts";
 import { everTaken } from "./pull-takeover.ts";
 import { type RepoHoldLabels, repoHoldLabels } from "./repo-hold-labels.ts";
 import { keptEvents } from "./source-history.ts";
-import { type DeclineReason, lastDecline } from "./offer-declines.ts";
+import { type Unoffered, unoffered } from "./pickups.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import { itemLinks } from "./source-links.ts";
-import {
-  changeColumns,
-  changeReader,
-  sourceChangedAt,
-} from "./source-change.ts";
+import { changeField, changeReader, sourceChangedAt } from "./source-change.ts";
 import { prepareItems } from "./prepare-items.ts";
 import { type FailedRead, failedReadOf } from "./source-reads.ts";
 import type {
@@ -84,7 +80,7 @@ import {
 export type { WorkAttempt } from "./work-attempt.ts";
 export type { SettledPull } from "./work-publication.ts";
 
-export interface WorkItem extends PullState {
+export interface WorkItem extends PullState, Unoffered {
   readonly workId: string;
   readonly item: SourceItemView;
   /** Open at its source, or with an open attempt. */
@@ -109,7 +105,6 @@ export interface WorkItem extends PullState {
   readonly askedRetry?: AskedRetryView;
   /** When the offer that a host may still claim ends. */
   readonly offeredUntilMs?: number;
-  readonly lastDecline?: DeclineReason;
   /** The host of that offer, and the runners it passes over now. */
   readonly offeredTo?: {
     readonly hostId: string;
@@ -299,8 +294,7 @@ export function workItemOperations(
     const offer = openOffer(workId, nowMs);
     if (offer) return offer;
     if (!hasOrder || running) return {};
-    const decline = lastDecline(db, workId, nowMs);
-    return decline ? { lastDecline: decline } : {};
+    return unoffered(db, workId, nowMs);
   }
 
   function orderOf(workId: string) {
@@ -582,7 +576,7 @@ export function workItemOperations(
 
   /** The work ID and last change of every item that is open at its source or
    * has an open attempt, and of those that closed since then, newest first. */
-  function candidates(
+  function* candidates(
     repositoryIds: readonly WorkRepository[],
     closedSinceMs: number | undefined,
     search: CandidateFilter | undefined,
@@ -621,7 +615,6 @@ export function workItemOperations(
       item: string;
       evidence_rev: bigint;
       changed: bigint | null;
-      stamp: string | null;
       open: bigint;
       repo: string;
       title: string | null;
@@ -633,78 +626,81 @@ export function workItemOperations(
       closed_ms: bigint | null;
       readiness_expires: bigint | null;
     }>(
-      sql`SELECT i.p,i.item,i.evidence_rev,${changeColumns(db, search)},
+      sql`SELECT i.p,i.item,i.evidence_rev,${changeField(db, search)},
           ${isOpen} AS open, i.repo,i.title,i.issue_key,i.pr_number,i.epic_id,i.priority,i.closed_ms,i.readiness_expires,
           ${search?.linkedIssueRepositories ? mayLinkIssues(search.linkedIssueRepositories) : sql`0`} AS may_link FROM ${source}
           WHERE ${within(repositoryIds)} AND ${allowed}`,
     );
-    const changeOf = changeReader(db, search, rows);
-    const matching = rows
-      .flatMap(
-        ({
-          p,
-          item,
-          evidence_rev,
-          changed,
-          open,
-          repo,
-          title,
-          issue_key,
-          pr_number,
-          epic_id,
-          may_link,
-          priority,
-          closed_ms,
-          readiness_expires,
-        }) => {
-          const ref = { partition: p, item };
-          const workId = workIdOf(ref);
-          if (
-            workId === undefined ||
-            (open === 1n && groups?.representedByPull.has(workId))
-          )
-            return [];
-          revision = Math.max(
-            revision,
-            storedInteger(evidence_rev, "source_item.evidence_rev", 1),
-          );
-          if (
-            search &&
-            !search.matches(
-              {
-                partition: p,
-                repositoryId: repo,
-                ...(title === null ? {} : { title }),
-                ...(issue_key === null ? {} : { issueKey: issue_key }),
-                ...(epic_id === null ? {} : { epicId: epic_id }),
-                ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
-              },
-              may_link === 1n,
-            )
-          )
-            return [];
-          const sourceChangedMs = storedInteger(
-            (changeOf ? changeOf(p, item) : changed) ?? 0,
-            "item change",
-          );
-          const grantedMs = started.get(workId)?.granted_ms ?? 0;
-          const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
-          const sourceOpen = open === 1n;
-          return [
+    const listed = rows.flatMap(
+      ({
+        p,
+        item,
+        evidence_rev,
+        changed,
+        open,
+        repo,
+        title,
+        issue_key,
+        pr_number,
+        epic_id,
+        may_link,
+        priority,
+        closed_ms,
+        readiness_expires,
+      }) => {
+        const ref = { partition: p, item };
+        const workId = workIdOf(ref);
+        if (
+          workId === undefined ||
+          (open === 1n && groups?.representedByPull.has(workId))
+        )
+          return [];
+        revision = Math.max(
+          revision,
+          storedInteger(evidence_rev, "source_item.evidence_rev", 1),
+        );
+        if (
+          search &&
+          !search.matches(
             {
-              ref,
-              workId,
-              sourceChangedMs,
-              changedAtMs,
-              sourceOpen,
-              priority: priority === null ? null : Number(priority),
-              prNumber: pr_number === null ? null : Number(pr_number),
-              closedAtMs: closed_ms === null ? null : Number(closed_ms),
-              readinessExpires: readiness_expires,
+              partition: p,
+              repositoryId: repo,
+              ...(title === null ? {} : { title }),
+              ...(issue_key === null ? {} : { issueKey: issue_key }),
+              ...(epic_id === null ? {} : { epicId: epic_id }),
+              ...(pr_number === null ? {} : { prNumber: Number(pr_number) }),
             },
-          ];
-        },
-      )
+            may_link === 1n,
+          )
+        )
+          return [];
+        return [
+          {
+            p,
+            item,
+            ref,
+            workId,
+            changed,
+            sourceOpen: open === 1n,
+            priority: priority === null ? null : Number(priority),
+            prNumber: pr_number === null ? null : Number(pr_number),
+            closedAtMs: closed_ms === null ? null : Number(closed_ms),
+            readinessExpires: readiness_expires,
+          },
+        ];
+      },
+    );
+    const changeOf = yield* changeReader(db, search, listed);
+    const matching = listed
+      .map(({ p, item, changed, ...found }) => {
+        const sourceChangedMs = storedInteger(
+          (changeOf ? changeOf(p, item) : changed) ?? 0,
+          "item change",
+        );
+        const grantedMs = started.get(found.workId)?.granted_ms ?? 0;
+        const changedAtMs = Math.max(sourceChangedMs, Number(grantedMs));
+        return { ...found, sourceChangedMs, changedAtMs };
+      })
       .sort(
         (a, b) =>
           b.changedAtMs - a.changedAtMs || (a.workId < b.workId ? -1 : 1),
@@ -712,7 +708,9 @@ export function workItemOperations(
     return { matching, revision };
   }
 
-  type Candidate = ReturnType<typeof candidates>["matching"][number];
+  type Found =
+    ReturnType<typeof candidates> extends Generator<void, infer T> ? T : never;
+  type Candidate = Found["matching"][number];
   /** Latest attempt number supplies the projected time. The newest page in
    * storage instead starts from the maximum grant time of any attempt. */
   function selection(
@@ -775,7 +773,7 @@ export function workItemOperations(
         options.linkedRepositories,
         scope,
       ));
-    const { matching, revision } = candidates(
+    const { matching, revision } = yield* candidates(
       repositoryIds,
       closedSinceMs,
       search,

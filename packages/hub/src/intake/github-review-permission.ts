@@ -16,12 +16,13 @@ function userId(value: unknown): string | undefined {
   return id && /^[1-9]\d*$/.test(id) ? id : undefined;
 }
 
-async function writerId(
+/** Ask GitHub what an account may do in a repository, as background work. */
+export const readPermission = (
   pages: PageReader,
   repositoryId: string,
   login: string,
-): Promise<string | undefined> {
-  const answer = await pages.page(
+) =>
+  pages.page(
     {
       operation: PERMISSION_OPERATION,
       query: "",
@@ -29,6 +30,13 @@ async function writerId(
     },
     "background",
   );
+
+async function writerId(
+  pages: PageReader,
+  repositoryId: string,
+  login: string,
+): Promise<string | undefined> {
+  const answer = await readPermission(pages, repositoryId, login);
   if (!answer.ok) return undefined;
   const data = object(answer.value.data);
   const user = object(data?.user);

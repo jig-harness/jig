@@ -40,6 +40,19 @@ async function goneWithin(pid: number, ms: number): Promise<boolean> {
   return false;
 }
 
+/** Positive process id written to `path`, polled until present or `ms` passes. */
+async function pidWithin(path: string, ms: number): Promise<number> {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    if (existsSync(path)) {
+      const text = readFileSync(path, "utf8").trim();
+      if (/^[1-9][0-9]*$/.test(text)) return Number(text);
+    }
+    if (Date.now() >= deadline) return 0;
+    await Bun.sleep(10);
+  }
+}
+
 /** The first message the shim reports over IPC. */
 function reportFrom(argv: string[]): {
   child: Bun.Subprocess<"ignore", "pipe", "pipe">;
@@ -637,16 +650,15 @@ test.skipIf(process.platform === "win32")(
               },
             },
           );
-          fs.writeFileSync(${JSON.stringify(readyFile)}, String(tree.child.pid));
+          const readyTmp = ${JSON.stringify(`${readyFile}.tmp`)};
+          fs.writeFileSync(readyTmp, String(tree.child.pid));
+          fs.renameSync(readyTmp, ${JSON.stringify(readyFile)});
           setTimeout(() => {}, 30000);
         `),
         { cwd: dir, stdout: "pipe", stderr: "pipe" },
       );
-      const deadline = Date.now() + 5_000;
-      while (!existsSync(readyFile) && Date.now() < deadline)
-        await Bun.sleep(10);
+      rootPid = await pidWithin(readyFile, 5_000);
       expect(existsSync(readyFile)).toBe(true);
-      rootPid = Number(readFileSync(readyFile, "utf8").trim());
       expect(rootPid).toBeGreaterThan(0);
 
       child.kill("SIGTERM");

@@ -741,6 +741,20 @@ export function readToken(file: string, mode?: number): string | undefined {
   return endsWithin(stored, LAST_USE_MS) ? undefined : stored.token;
 }
 
+/** The token that a tracker's file holds now, read again for each request. A
+ * look at the file reports nothing: the next request does. */
+export const tokenReader =
+  (report: (error: unknown) => void) =>
+  (tokenFile: string, isLook = false) =>
+  () => {
+    try {
+      return readToken(tokenFile, 0o600);
+    } catch (error) {
+      if (!isLook) report(error);
+      return undefined;
+    }
+  };
+
 function webhookSecret(file: string): string {
   const { token: secret } = storedToken(file);
   return secret.length >= MIN_SECRET_LENGTH

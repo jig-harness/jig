@@ -868,6 +868,33 @@ test("gappedSources keeps open gaps of Jira and Linear apart on the same reposit
       namespace: "team-1",
     },
   ]);
+
+  // Two namespaces of the same Jira site on one repository stay distinct so
+  // removing one project cannot hide the other project gap.
+  const jiraSecond = {
+    partition: trackerPartition("jira.site-1"),
+    target: JSON.stringify(["10002", "20002"]),
+  };
+  readNow(store, jiraSecond, [
+    issueRead(
+      { sourceInstanceId: "jira.site-1", namespace: "10002", itemId: "20002" },
+      "repository",
+    ),
+  ]);
+  expect(
+    store.recordCoverageGap({
+      ...jiraSecond,
+      reason: "budget-exhausted",
+      holdUntilAtMs: 2_000,
+      observedAtMs: 1_500,
+    }),
+  ).toEqual(accepted);
+  const jiraEntries = store
+    .gappedSources("github.com")
+    .filter((entry) => entry.trackerInstanceId === "jira.site-1")
+    .map((entry) => entry.namespace)
+    .toSorted();
+  expect(jiraEntries).toEqual(["10001", "10002"]);
 });
 
 test("gappedSources skips rows whose partition is neither repo: nor tracker:<instance>", () => {
@@ -890,4 +917,56 @@ test("gappedSources skips rows whose partition is neither repo: nor tracker:<ins
       .run(partition, entity, entity, body);
   }
   expect(store.gappedSources("github.com")).toEqual([]);
+});
+
+test("issuesToRead skips unchanged issues when labels are omitted, while still healing open gaps and truncated labels", () => {
+  using f = fixture();
+  using store = openHubStorage(f.config);
+  readNow(store, issue, [issueRead({ issueLabels: ["bug"] }, "repository")], {
+    sourceUpdatedAtMs: 1_000,
+  });
+  const since = store.listingStart(issue.partition);
+  const ask = (
+    entry: Parameters<typeof store.issuesToRead>[0]["issues"][number],
+    extra: Partial<Parameters<typeof store.issuesToRead>[0]> = {},
+  ) =>
+    store
+      .issuesToRead({
+        partition: issue.partition,
+        namespace: "team",
+        issues: [entry],
+        complete: false,
+        since,
+        nowMs: 2_000,
+        ...extra,
+      })
+      .map(({ target }) => target);
+
+  const same = {
+    itemId: "item",
+    updatedAtMs: 1_000,
+    expectedRepositoryId: "repository",
+  };
+  // Omitted labels on an unchanged issue require zero direct reads.
+  expect(ask(same)).toEqual([]);
+  // Truncated labels (null), a newer update, or a repository remap still trigger a read.
+  expect(ask({ ...same, labels: null })).toEqual([issue.target]);
+  expect(ask({ ...same, workflowState: "done" })).toEqual([issue.target]);
+  expect(ask({ ...same, updatedAtMs: 1_100 })).toEqual([issue.target]);
+  expect(ask({ ...same, expectedRepositoryId: "other-repo" })).toEqual([
+    issue.target,
+  ]);
+
+  // An open coverage gap on an unchanged issue stays held until unheld or access recovers.
+  expect(
+    store.recordCoverageGap({
+      ...issue,
+      reason: "access-missing",
+      holdUntilAtMs: 3_601_000,
+      observedAtMs: 1_500,
+      sent: true,
+    }),
+  ).toEqual(accepted);
+  expect(ask(same)).toEqual([]);
+  expect(ask(same, { accessRestoredAtMs: 1_500 })).toEqual([issue.target]);
 });

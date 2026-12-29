@@ -24,11 +24,7 @@ import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import {
-  GitHubRateLimited,
-  LinearRateLimited,
-  Unanswered,
-} from "../publisher/problem.ts";
+import { GitHubRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import {
   openPublications,
@@ -62,7 +58,11 @@ import {
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
-import { GitHubLimited, GitHubUnanswered } from "./request-limit.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  linearReadFailure,
+} from "./request-limit.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
 
@@ -343,14 +343,7 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (
-              error instanceof ProgramFailed ||
-              error instanceof LinearRateLimited
-            )
-              throw error;
-            throw new ToolFailed(
-              error instanceof Error ? error.message : String(error),
-            );
+            throw linearReadFailure(error);
           }
         },
         async undoClaim(grant, record, ended, lease) {

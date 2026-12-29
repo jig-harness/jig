@@ -17,8 +17,8 @@ const written = (author: object, pushes?: boolean, body = "Later.") => ({
     ? {}
     : { pullRequestReview: { author, authorCanPushToRepository: pushes } }),
 });
-const threadsOf = (first: object, last?: object) =>
-  followupThreadsOf(
+const threadsOf = (first: object, last?: object) => {
+  const threads = followupThreadsOf(
     {
       merged: true,
       mergeCommit: { oid: MERGE },
@@ -37,6 +37,8 @@ const threadsOf = (first: object, last?: object) =>
     },
     MERGE,
   );
+  return typeof threads === "string" ? undefined : threads;
+};
 
 test("each comment says what GitHub vouches for about its author", () => {
   const app = { __typename: "Bot", login: "some-app" };
@@ -78,4 +80,55 @@ test("a host of an older release sees in the text that it was cut", () => {
   const [cut] = olderText(`x${"\u{1f600}".repeat(1_500)}`) ?? [];
   expect(cut?.body.isWellFormed()).toBe(true);
   expect(cut?.body.length).toBeLessThanOrEqual(2_048);
+});
+
+test("a complete answer for another merge leaves the threads out, while broken answers stay undefined", () => {
+  const other = "f".repeat(40);
+  const base = {
+    merged: true,
+    mergeCommit: { oid: other },
+    reviewThreads: {
+      totalCount: 0,
+      pageInfo: { hasNextPage: false },
+      nodes: [],
+    },
+  };
+  expect(followupThreadsOf(base, MERGE)).toBe("left-out");
+  expect(
+    followupThreadsOf(
+      {
+        ...base,
+        reviewThreads: {
+          totalCount: 41,
+          pageInfo: { hasNextPage: true },
+          nodes: [],
+        },
+      },
+      MERGE,
+    ),
+  ).toBe("left-out");
+  for (const broken of [
+    { ...base, mergeCommit: { oid: "not-a-sha" } },
+    { ...base, mergeCommit: null },
+    { ...base, merged: false },
+    { ...base, reviewThreads: null },
+    {
+      ...base,
+      reviewThreads: {
+        totalCount: 1,
+        pageInfo: { hasNextPage: false },
+        nodes: [{ id: "PRRT_1" }],
+      },
+    },
+    {
+      ...base,
+      reviewThreads: {
+        totalCount: 1,
+        pageInfo: { hasNextPage: false },
+        nodes: [],
+      },
+    },
+  ]) {
+    expect(followupThreadsOf(broken, MERGE)).toBeUndefined();
+  }
 });

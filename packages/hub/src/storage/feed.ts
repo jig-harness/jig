@@ -887,12 +887,13 @@ export function feedOperations(
                 .map(({ work_id }) => work_id),
             )
           : new Set<string>();
-        const refusedHolds = inRepos(
+        const heldControls = inRepos(
           db
             .all<{ target: string }>(
               sql`SELECT DISTINCT target FROM control_request
-                  WHERE p='work' AND action='hold' AND actor='hub'
-                    AND request_id LIKE 'refused:%' AND disposition IS NULL`,
+                  WHERE p='work' AND action='hold' AND ${controlInForce(nowMs)}
+                    AND ((actor='hub' AND request_id LIKE 'refused:%')
+                      OR (actor<>'hub' AND target LIKE 'pull:%'))`,
             )
             .map(({ target }) => target),
         );
@@ -905,7 +906,7 @@ export function feedOperations(
             ...waiting,
             ...failedFollowups,
             ...exhausted,
-            ...refusedHolds,
+            ...heldControls,
             ...asked,
             ...takenPending,
           ]),

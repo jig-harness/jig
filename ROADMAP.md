@@ -38,10 +38,9 @@ sourced verdict (`ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT`) through
 `/jig:accept-epic`. A later verdict that was edited or cannot be trusted
 blocks every older one. Jig spots finished epics,
 runs that review once per child state, and sends a person a clear choice to
-close the epic or file gaps. Only a clean `ACCEPT` closes an epic: after
-`ACCEPT-WITH-FOLLOWUPS`, a person moves the open follow-up items out and
-removes the epic's plan and roadmap entries, then a fresh review must
-`ACCEPT`. A re-run a person asks for is recorded before its review starts,
+close the epic or file gaps. An epic is rejected only when its main promise
+does not work: after `ACCEPT-WITH-FOLLOWUPS`, one confirmation from a person
+moves the open items out and closes the epic. A re-run a person asks for is recorded before its review starts,
 so a machine crash repeats only a review that never finished. Opt-in automatic
 closure on a clean `ACCEPT` waits for separate pass credentials or attested
 human confirmation, the shared-login risk recorded in the

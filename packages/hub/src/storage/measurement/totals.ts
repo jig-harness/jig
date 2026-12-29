@@ -15,6 +15,7 @@ import {
   countedAt,
   countedSql,
   type Evidence,
+  type Measure,
   type MeasuredKind,
   newestSql,
   readEvidence,
@@ -22,6 +23,8 @@ import {
 import { addMonths, DAY_MS, dayOf } from "./periods.ts";
 import {
   chargeSample,
+  type LaunchMap,
+  launchesFor,
   type Openings,
   openingsOf,
   relativesOf,
@@ -162,7 +165,7 @@ function evidenceOf(
   ];
 }
 
-const mergesOf = (
+export const mergesOf = (
   tx: Queries,
   partition: string,
   startMs: number,
@@ -200,15 +203,26 @@ const ended = (total: Total, purgedMs: number): Total => ({
 function evidenceTotals(
   tx: Queries,
   openings: Openings,
-  boundaries = boundaryReader(tx),
-  relatives = relativesOf(tx),
+  opts: {
+    boundaries?: ReturnType<typeof boundaryReader> | undefined;
+    relatives?: ReturnType<typeof relativesOf> | undefined;
+    measure?: Measure | undefined;
+    launches?: LaunchMap | undefined;
+  } = {},
 ) {
+  const {
+    boundaries = boundaryReader(tx),
+    relatives = relativesOf(tx),
+    measure,
+    launches,
+  } = opts;
   const purgeAt = purgeReader(tx);
   return (row: Evidence, startMs: number): Total[] => {
     const { kind } = row;
     if (kind === "report") return [];
     const rowOwn = boundaries.of(row);
-    return samplesOf(tx, row, openings, relatives).flatMap((sample) => {
+    const list = samplesOf(tx, row, openings, relatives, measure, launches);
+    return list.flatMap((sample) => {
       const own = sample.extraBoundary
         ? union([rowOwn, sample.extraBoundary])
         : rowOwn;
@@ -304,9 +318,14 @@ export function dayTotals(
   startMs: number,
   kinds?: ReadonlySet<MeasuredKind>,
   relatives = relativesOf(tx),
+  measure?: Measure,
 ): Map<string, Total> {
   const boundaries = boundaryReader(tx);
-  const totalsOf = evidenceTotals(tx, openingsOf(tx), boundaries, relatives);
+  const totalsOf = evidenceTotals(tx, openingsOf(tx), {
+    boundaries,
+    relatives,
+    measure,
+  });
   const rows = evidenceOf(
     tx,
     partition,
@@ -315,9 +334,13 @@ export function dayTotals(
     // The others would ask for their relatives one by one, for nothing.
   ).filter(({ kind }) => kind !== "report" && (kinds?.has(kind) ?? true));
   relatives.readAhead(rows.filter(({ kind }) => kind === "claim"));
+  const charges =
+    measure === "attempt-duration-ms"
+      ? []
+      : chargeTotals(tx, partition, startMs, boundaries);
   return sumTotals([
     ...rows.flatMap((row) => totalsOf(row, startMs)),
-    ...chargeTotals(tx, partition, startMs, boundaries),
+    ...charges,
   ]);
 }
 
@@ -375,10 +398,14 @@ export function mergeTotals(
   tx: Queries,
   partition: string,
   startMs: number,
-  openings = openingsOf(tx),
+  openings?: Openings,
   merges: readonly Evidence[] = mergesOf(tx, partition, startMs),
+  measure?: Measure,
 ): Map<string, Total> {
-  const totalsOf = evidenceTotals(tx, openings);
+  const open = measure === "merges" ? () => [] : (openings ?? openingsOf(tx));
+  const launches =
+    measure === "merges" ? undefined : launchesFor(tx, merges, open);
+  const totalsOf = evidenceTotals(tx, open, { measure, launches });
   return sumTotals(merges.flatMap((row) => totalsOf(row, startMs)));
 }
 
@@ -390,9 +417,11 @@ export function mergeCycles(
   startMs: number,
   endMs: number,
   openings: Openings,
+  merges: readonly Evidence[] = mergesOf(tx, partition, startMs, endMs),
 ): Total[] {
-  const totalsOf = evidenceTotals(tx, openings);
-  return mergesOf(tx, partition, startMs, endMs)
+  const launches = launchesFor(tx, merges, openings);
+  const totalsOf = evidenceTotals(tx, openings, { launches });
+  return merges
     .flatMap((row) => totalsOf(row, dayOf(countedAt(row))))
     .filter(({ measure }) => measure === "cycle-time-ms");
 }

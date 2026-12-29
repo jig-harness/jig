@@ -98,6 +98,7 @@ const orderFields = {
   baseRefusal: ["The base was refused.", true],
   dispatchBaseRefusal: ["The base was refused.", true],
   offerId: ["offer", false],
+  offerRefused: [true, false],
   waitingForHost: [true, true],
   waitingStage: ["pickup", true],
   waiting: [{ status: "parked" }, true],

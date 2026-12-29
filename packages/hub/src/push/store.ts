@@ -564,6 +564,14 @@ export class PushStore implements Disposable {
       .immediate();
   }
 
+  /** Forget the devices of everyone who signed in with the company's provider. */
+  deleteProviderDevices(): void {
+    this.#db.run(
+      "DELETE FROM push_subscription WHERE instance_id=? AND viewer LIKE 'oidc:%'",
+      [this.#instanceId],
+    );
+  }
+
   deleteById(subscriptionId: string): void {
     this.#db.transaction(() => this.#deleteOne(subscriptionId)).immediate();
   }

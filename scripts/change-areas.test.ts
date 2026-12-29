@@ -1,11 +1,20 @@
 import { expect, spyOn, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { repoFiles } from "../lib/files.ts";
+import { configuredFieldExtensions } from "../plugin/shared/change-areas/catalog.ts";
+import { load as loadYaml } from "../plugin/shared/yaml.ts";
 import { fileReader } from "./test-reach.ts";
 import {
   CATALOG,
+  FIELDS,
   type Catalog,
   catalogProblems,
   checkChangeAreas,
@@ -258,4 +267,11 @@ test("the package overview routes as prose and package inputs still select packa
   ]) {
     expect(resolveAreas([path], catalog.areas).areas).toContain("packages");
   }
+});
+
+test("Jig's .config/jig.yaml drive.change_areas_fields matches scripts/change-areas.ts FIELDS", () => {
+  const config = loadYaml(
+    readFileSync(join(root, ".config/jig.yaml"), "utf8"),
+  ) as Record<string, unknown>;
+  expect(configuredFieldExtensions(config)).toEqual(FIELDS);
 });

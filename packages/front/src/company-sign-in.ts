@@ -4,6 +4,7 @@
 // and without the person the private network names, so that no request brings
 // the Hub two identities. It reads, keeps and logs nothing of either cookie.
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { JIRA_CALLBACK_PATH } from "./jira-callback.ts";
 
 export interface CompanySignInOptions {
   /** The Hub's private Unix `auth` socket. Without it the front passes on no
@@ -78,7 +79,8 @@ export function toAuthListener(
   if (socketPath === undefined) return undefined;
   const [asked = ""] = url.split("?");
   const path = ROUTES.has(`${method} ${asked}`) ? asked : served;
-  if (path === undefined) return undefined;
+  // The answer to a consent goes to `feed`, whoever the browser is.
+  if (path === undefined || path === JIRA_CALLBACK_PATH) return undefined;
   const signIn = SIGN_IN.includes(path);
   const kept = cookies(headers[COOKIE], SESSION, ...(signIn ? [FLOW] : []));
   if (path === served && !kept.length) return undefined;

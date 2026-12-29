@@ -44,6 +44,7 @@ import {
   type Resolution,
 } from "./periods.ts";
 import { progressOf } from "./publish.ts";
+import type { Openings } from "./samples.ts";
 import { add, EMPTY, exact, type Stats } from "./stats.ts";
 import {
   dayTotals,
@@ -108,6 +109,8 @@ function ofDay(
   partition: string,
   startMs: number,
   kind: MeasuredKind,
+  measure?: Measure,
+  openings?: Openings,
 ): Total[] {
   const stored = storedTotals(
     tx,
@@ -117,8 +120,15 @@ function ofDay(
   if (startMs < progressOf(tx, partition).dayMs) return stored;
   const live =
     kind === "merge"
-      ? mergeTotals(tx, partition, startMs)
-      : dayTotals(tx, partition, startMs);
+      ? mergeTotals(tx, partition, startMs, openings, undefined, measure)
+      : dayTotals(
+          tx,
+          partition,
+          startMs,
+          measure === "attempt-duration-ms" ? new Set(["run"]) : undefined,
+          undefined,
+          measure,
+        );
   for (const total of stored) live.set(totalKey(total), total);
   return [...live.values()];
 }
@@ -261,6 +271,7 @@ export function readTotals(
   reader: MeasurementReader,
   { resolution, startMs, measure }: PeriodQuery,
   nowMs: number,
+  openings?: Openings,
 ) {
   const sight = sightOf(tx, reader, nowMs, TOTALS_CAPABILITIES);
   if ("ok" in sight) return sight;
@@ -281,7 +292,7 @@ export function readTotals(
       if (hidden && ofRepository(partition).some((id) => ambiguous.has(id)))
         return [];
       const values = isDay
-        ? ofDay(tx, partition, startMs, kind)
+        ? ofDay(tx, partition, startMs, kind, measure, openings)
         : ofMonth(tx, partition, startMs, nowMs, kind);
       // A mixed total can withhold an incomplete answer for an authorized
       // repository. A hidden partition can never contribute a measured total.
@@ -331,7 +342,7 @@ export function readFirstMerge(
       tx,
       sql`SELECT min(at) AS at FROM (
         SELECT min(observed_ms) AS at FROM observation WHERE p=${partition} AND source='forge-landed'
-        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND source='forge-landed')`,
+        UNION ALL SELECT min(counted_ms) FROM trimmed_evidence WHERE p=${partition} AND kind='merge')`,
     );
     return row?.at == null ? [] : [storedInteger(row.at, "first merge")];
   });

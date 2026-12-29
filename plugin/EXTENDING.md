@@ -298,7 +298,7 @@ are named by canonical keys (`in_progress`, `in_review`, …) that
     account made it, not a guest, that can be assigned issues in the
     project; an app's account, Jira Automation's own included, never is;
   - a file is uploaded to the issue as a Jira attachment
-    ([`jira/attachments.ts`](https://github.com/jig-harness/jig/blob/hub-1.0/packages/harness/src/shared/tracker/jira/attachments.ts)).
+    ([`jira/core/attachments.ts`](https://github.com/jig-harness/jig/blob/main/packages/harness/src/shared/tracker/jira/core/attachments.ts)).
     Jira keeps an attachment's file name and no title or subtitle, so the
     file name stands as its title, and a site with attachments turned off
     refuses the upload.

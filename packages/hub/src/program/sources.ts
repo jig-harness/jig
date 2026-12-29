@@ -39,7 +39,6 @@ import type { VerifiedBinding } from "../core/source-bindings/binding.ts";
 import { createSourceBindings } from "../core/source-bindings/service.ts";
 import type { SourceSubject } from "../core/source-bindings/subjects.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
-import type { GithubReader } from "../intake/github-reader.ts";
 import {
   configuredSource,
   type BindingScopeOptions,
@@ -54,7 +53,6 @@ import {
   createIssueLister,
   createPullLister,
   createLinearReader,
-  createRepoIconStore,
   createSourceRefresher,
   createWebhookHandlers,
   createWebhookVerifier,
@@ -98,6 +96,8 @@ import {
   PROBE_LEASE_MS,
 } from "./source-breakers.ts";
 import { createDeliveryTimes } from "./delivery-times.ts";
+import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
+import { optionalRepoIconStore } from "./source-icons.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
 import { buildJiraSource } from "./jira-source.ts";
@@ -105,6 +105,7 @@ import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
   type CredentialChange,
   createCredentialRefusals,
+  JIRA_SIGN_IN,
   type SourceRefusals,
 } from "./credential-refusals.ts";
 import {
@@ -121,7 +122,7 @@ import {
   configuredSubjects,
   GITHUB_FORGE,
   inNamedRegistry,
-  readToken,
+  tokenReader,
   type SourcesConfig,
   type SourceSecrets,
   targetRepositoriesOf,
@@ -165,7 +166,7 @@ export interface SourceIntake {
   /** Reads a repository, when a GitHub source is configured. */
   readonly forge?: ForgeReader;
   readonly releases?: ((repo: string) => Promise<unknown>) | undefined;
-  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly followupThreads?: ReturnType<typeof verifiedFollowupThreads>;
   readonly workDiff?: PullDiffReader | undefined;
   /** The operator's commands on the bindings this Hub keeps itself. */
   readonly bindings: SourceBindingCommands;
@@ -174,6 +175,8 @@ export interface SourceIntake {
   readonly sourceHealth: ReturnType<typeof sourceHealth>;
   /** The credentials a source refuses now. */
   readonly credentialRefusals: SourceRefusals;
+  /** The Jira sign-ins that a program of this machine keeps. */
+  readonly jiraStanding: JiraStanding;
   /** Cached visual icons of configured GitHub repositories, for browser feeds. */
   readonly repoIcons?: RepoIconStore | undefined;
   /** Start reading. The listeners must be open, so nothing runs for a Hub
@@ -430,20 +433,6 @@ function buildLinearSource(
   return { reader, issues };
 }
 
-function optionalRepoIconStore(
-  github: SourcesConfig["github"],
-  githubReader: Parameters<typeof createRepoIconStore>[0]["reader"] | undefined,
-  nowMs: () => number,
-): RepoIconStore | undefined {
-  return github && githubReader
-    ? createRepoIconStore({
-        repositories: github.repositories,
-        reader: githubReader,
-        nowMs,
-      })
-    : undefined;
-}
-
 function connectWorkDiff(
   config: SourcesConfig,
   http: HttpOptions,
@@ -605,15 +594,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
-  /** The token that a tracker's file holds now, read again for each request. */
-  const trackerToken = (tokenFile: string) => () => {
-    try {
-      return readToken(tokenFile, 0o600);
-    } catch (error) {
-      onDefect({ stage: "read", partition: "work", cause: faultKind(error) });
-      return undefined;
-    }
-  };
+  const trackerToken = tokenReader((error) =>
+    onDefect({ stage: "read", partition: "work", cause: faultKind(error) }),
+  );
   /** Until when an issue whose pickup or hold label changed is read ahead. */
   const relabelled = new Map<string, number>();
   const keyOf = ({ partition, target }: SourceTarget) =>
@@ -828,6 +811,12 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     }
   }
 
+  const standing = jiraStanding({
+    budget: governed.budget,
+    hasSite: config.jira !== undefined,
+    requestId: randomUUID,
+    onVerdict: refusals.of(JIRA_SIGN_IN),
+  });
   const mergeViews = mergeabilityViews();
   const mergeRepositories = new Map(
     github?.repositories.map((repo) => [
@@ -858,6 +847,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       short: () => schedule?.short() ?? [],
       nowMs,
       refusedSince: refusals.githubSince,
+      signIns: standing.health,
       reads: createSourceReads({
         config,
         sources,
@@ -870,6 +860,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       }),
     }),
     credentialRefusals: refusals,
+    jiraStanding: standing,
     repoIcons,
     workDiff: connectWorkDiff(config, http, governed, githubBudget),
     releases: releaseInventoryFor(
@@ -882,6 +873,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
       refresher,
       GITHUB_FORGE,
       githubReader?.followupThreads,
+      nowMs,
     ),
     ...(github === undefined
       ? {}

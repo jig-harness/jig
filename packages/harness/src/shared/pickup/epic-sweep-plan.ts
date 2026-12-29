@@ -42,6 +42,8 @@ export interface ScopeAssessment {
   plan: Entry | null;
   roadmap: Entry | null;
   remainder: Remainder[];
+  /** Titles an accepting verdict proposed that are not filed under that title. */
+  declined?: string[];
 }
 
 type Outcome =
@@ -107,6 +109,13 @@ function parseEntry(value: unknown, field: string): Entry | null {
   return { path: value.path, heading: value.heading.trim() };
 }
 
+function parseDeclined(value: unknown, epic: string): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every(isLine))
+    throw new EpicSweepError(`${epic} declined must list proposal titles`);
+  return value.map((title) => title.trim());
+}
+
 export function readScopes(raw: unknown): Map<string, ScopeAssessment> {
   if (!isRecord(raw) || !Array.isArray(raw.scopes)) {
     throw new EpicSweepError("Input must contain a scopes array");
@@ -147,11 +156,13 @@ export function readScopes(raw: unknown): Map<string, ScopeAssessment> {
     ) {
       throw new EpicSweepError(`${epic} remainder titles must be distinct`);
     }
+    const declined = parseDeclined(value.declined, epic);
     scopes.set(epic, {
       epic,
       plan: parseEntry(value.plan, `${epic} plan`),
       roadmap: parseEntry(value.roadmap, `${epic} roadmap`),
       remainder,
+      ...(declined.length === 0 ? {} : { declined }),
     });
   }
   return scopes;

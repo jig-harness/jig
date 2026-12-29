@@ -11,7 +11,7 @@ import {
   openSqliteRecoveryLog,
   RecoveryLogFault,
 } from "../recovery-log/sqlite.ts";
-import { sameFileSystem } from "../recovery-log/sqlite-place.ts";
+import { faultOf, sameFileSystem } from "../recovery-log/sqlite-place.ts";
 import type { BoundedLogger } from "../core/logger.ts";
 import type { RecoverySource } from "./config.ts";
 import { checked, Refusal } from "./failure.ts";
@@ -34,6 +34,20 @@ export interface RecoveryConnection extends AsyncDisposable {
   fault(): RecoveryLogFault | undefined;
 }
 
+/** The first look at both files, so a disk that cannot be read shows here. */
+function sharesDisk(logPath: string, copyPath: string): boolean {
+  try {
+    return sameFileSystem(logPath, copyPath);
+  } catch (error) {
+    // The path that could not be looked at. The error may name none.
+    const at =
+      error instanceof Error && "path" in error && error.path === copyPath
+        ? copyPath
+        : logPath;
+    throw Refusal.log(faultOf(error, at));
+  }
+}
+
 export function openLogFile<T>(open: () => T): T {
   try {
     return open();
@@ -49,7 +63,7 @@ function connectFile(
   logger: Logger,
 ): RecoveryConnection {
   let last: RecoveryLogFault | undefined;
-  if (copyPath !== undefined && sameFileSystem(logPath, copyPath))
+  if (copyPath !== undefined && sharesDisk(logPath, copyPath))
     logger.log({
       level: "warn",
       event: "hub.recovery-copy",
