@@ -760,5 +760,5 @@ The old notebook keeps working for everybody else until step 5 is done.
 On 2026-12-29 two model readers with fresh context, which had not written the
 design, examined an uncommitted draft on top of `201be96095`. One read it as a
 daily user, an invited colleague, the engineer of step 3 and a person
-responsible for privacy. The other held it against the code. The review app
-`docomply-review` reviewed commit `2d08d26d35` the same day.
+responsible for privacy. The other held it against the code. The pull
+request's review app reviewed commit `2d08d26d35` the same day.
