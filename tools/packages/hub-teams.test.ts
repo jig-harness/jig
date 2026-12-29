@@ -32,6 +32,7 @@ import {
   HOUR,
   issue,
   refused,
+  terms,
 } from "./hub-viewer-requests.ts";
 import {
   decryptPush,
@@ -56,6 +57,10 @@ type Shows =
   | "id and name"
   /** Its ID, only to somebody who sees every machine there is. */
   | "id to the whole fleet"
+  /** The IDs of their own teams' machines, and of all teams' only to somebody
+   * who sets up teams. */
+  | "id by team"
+  | "id to who sets up teams"
   /** Its ID, and to everybody who reads the work the name of the shared
    * machine it ran on. */
   | "id, and the name to every reader";
@@ -72,6 +77,9 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "host.capacity": "id and name",
   "push.config": "nothing",
   "api.describe": "nothing",
+  // Nobody here may export. hub-export.test.ts has who may.
+  "export.start": "nothing",
+  "export.page": "nothing",
   "viewer.token.list": "nothing",
   "viewer.token.issue": "nothing",
   "viewer.token.refresh": "nothing",
@@ -101,9 +109,16 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "request.show": "nothing",
   "receipt.get": "nothing",
   "thread.get": "nothing",
+  "teams.list": "id by team",
+  "teams.create": "nothing",
+  "teams.replace": "nothing",
+  "teams.remove": "nothing",
+  "teams.history": "id to who sets up teams",
 };
 /** What this Hub answers nobody, so its row above says nothing yet. */
 const UNANSWERED = [
+  "export.page",
+  "export.start",
   "health.check",
   "health.stall",
   "merge.wish",
@@ -112,6 +127,8 @@ const UNANSWERED = [
   "receipt.get",
   "request.show",
   "rollout.status",
+  "teams.remove",
+  "teams.replace",
   "thread.get",
   "viewer.token.refresh",
   "viewer.token.revoke",
@@ -127,7 +144,13 @@ const UNANSWERED = [
 /** What a browser says of its own device, and asks about nothing. */
 const OWN_DEVICE = ["push.subscribe", "push.unsubscribe"];
 
-function expectedOf(route: string, sees: readonly Side[], isFleet: boolean) {
+const SETS_UP = "those who set up teams";
+/** Whether somebody of this kind sees every machine there is. */
+const seesFleet = (who: string) =>
+  who === "the administrators" || who === SETS_UP;
+
+function expectedOf(route: string, sees: readonly Side[], who: string) {
+  const isFleet = seesFleet(who);
   const shows = SHOWS[route];
   assert(shows, `${route} has no row in SHOWS`);
   const ids = sees.map((side) => `id of ${side}`);
@@ -142,6 +165,10 @@ function expectedOf(route: string, sees: readonly Side[], isFleet: boolean) {
       return [...ids, ...names(sees)];
     case "id to the whole fleet":
       return isFleet ? ids : [];
+    case "id by team":
+      return isFleet && who !== SETS_UP ? [] : ids;
+    case "id to who sets up teams":
+      return who === SETS_UP ? ids : [];
     case "id, and the name to every reader":
       return [...ids, ...names(SIDES)];
   }
@@ -154,6 +181,7 @@ test.each<[string, readonly string[] | undefined, readonly Side[]]>([
   ["a group in no team", ["guests"], []],
   ["the administrators", ["admins"], SIDES],
   ["nobody's group, but the trusted front", undefined, []],
+  [SETS_UP, undefined, SIDES],
 ])(
   "on every operation, somebody of %s sees the machines of their teams and no others",
   async (who, groups, sees) => {
@@ -161,7 +189,20 @@ test.each<[string, readonly string[] | undefined, readonly Side[]]>([
     await using scene = await openTeams(scratch);
     const { hub, ids } = scene;
     for (const side of SIDES) await scene.propose(side);
-    const person = await everyWay(hub, "somebody", groups);
+    const rights = [...RIGHTS, "teams.configure"] as const;
+    if (who === SETS_UP)
+      await hub.admin.allowViewer({
+        ...terms,
+        repositories: [WIDGETS.repoId, SECRETS.repoId],
+        capabilities: rights,
+        fleetScope: "all",
+      });
+    const person = await everyWay(
+      hub,
+      "somebody",
+      groups,
+      who === SETS_UP ? rights : RIGHTS,
+    );
     const cursors = await person.cursors();
     // The changes tell of what happened after the person last read.
     for (const side of SIDES) await scene.run(side);
@@ -193,7 +234,6 @@ test.each<[string, readonly string[] | undefined, readonly Side[]]>([
         }
       }
     }
-    const isFleet = who === "the administrators";
     expect(
       Object.fromEntries(
         [...told].map(([route, facts]) => [route, [...facts].toSorted()]),
@@ -202,14 +242,19 @@ test.each<[string, readonly string[] | undefined, readonly Side[]]>([
       Object.fromEntries(
         [...told.keys()].map((route) => [
           route,
-          expectedOf(route, sees, isFleet).toSorted(),
+          expectedOf(route, sees, who).toSorted(),
         ]),
       ),
     );
-    if (isFleet)
+    // Only whoever sets up teams is answered on the calls that do it.
+    if (seesFleet(who))
       expect(
         [...told.keys()].filter((route) => !answered.has(route)).toSorted(),
-      ).toEqual(UNANSWERED);
+      ).toEqual(
+        who === SETS_UP
+          ? UNANSWERED
+          : [...UNANSWERED, "teams.create", "teams.history"].toSorted(),
+      );
   },
   30_000,
 );

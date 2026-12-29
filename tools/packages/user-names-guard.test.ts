@@ -77,7 +77,7 @@ const ALLOW_LIST: readonly AllowRule[] = [
   },
   {
     pattern:
-      /^(?:hub|hub-busy|hub-restored|hub-unadmitted|hub-unknown|host|host-silent|host\.capacity|dispatcher|earlier-line)$/,
+      /^(?:hub|hub-busy|hub-restored|hub-unadmitted|hub-unknown|host|host-silent|host\.capacity|hub\.export|dispatcher|earlier-line)$/,
     reason: "Protocol contract codes, scope names, and wire values (ADR-0037).",
   },
   {

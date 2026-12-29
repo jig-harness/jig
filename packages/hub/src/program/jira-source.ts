@@ -122,14 +122,17 @@ export function buildJiraSource({
   });
   const issues: TrackerIssueSource = {
     organizationId: sourceInstanceId,
-    teams: jira.projects.flatMap(({ projectId }) =>
+    teams: jira.projects.flatMap(({ projectId, key }) =>
       teamTargets(config, projectId).map((repository) => ({
         teamId: projectId,
         repository,
+        key,
       })),
     ),
     pickupLabel: jira.pickupLabel,
     startOf: createJiraStartCheck(source, sourceInstanceId, access.siteRead),
+    issueNumbered: reader.issueNumbered,
+    projectKey: reader.projectKey,
     isReadable: access.isReadable,
     readsBeforeOffer: true,
     readOnly: true,

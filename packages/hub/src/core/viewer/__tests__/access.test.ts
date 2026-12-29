@@ -1,12 +1,20 @@
 import { describe, expect, test } from "bun:test";
+import type { ViewerCapability } from "@jig/protocol/contract";
 import {
+  EXPORT_COLLECTIONS,
+  type ExportCollection,
+} from "@jig/protocol/hub-export";
+import {
+  exportAccess,
   fleetAccess,
   fleetScopeOn,
   hostAccess,
   type HeldAccess,
+  holds,
   holdsOn,
   hostsOn,
   joined,
+  usageWithheld,
   operatesOn,
   repositoriesWith,
   wholeFleetAccess,
@@ -121,6 +129,157 @@ test("a team is named only beside a right to read machines", async () => {
   const reading = await scopeFor(["work.read"]);
   expect(reading).toMatchObject({ teamIds: [], visibleHostIds: [] });
   expect(JSON.stringify(reading)).not.toContain("north");
+});
+
+describe("what an export may hold", () => {
+  const RIGHTS = [
+    "hub.export",
+    "work.read",
+    "health.read",
+    "fleet.read",
+    "teams.configure",
+  ] as const;
+  const SCOPES = ["none", "team-scoped", "all"] as const;
+  type Right = (typeof RIGHTS)[number];
+  const every = <T>(list: readonly T[]): T[][] =>
+    Array.from({ length: 2 ** list.length }, (_, chosen) =>
+      list.filter((_one, index) => chosen & (1 << index)),
+    );
+  /** Every part there can be over two repositories. Its one machine has the
+   * part's own name, and shows only beside a right to read machines. */
+  const partsNamed = (host: string, rights: readonly Right[]): AccessPart[] =>
+    every([X, Y]).flatMap((repositories) =>
+      every(rights).flatMap((capabilities) => {
+        const reads = capabilities.some(
+          (one) => one === "health.read" || one === "fleet.read",
+        );
+        return SCOPES.filter((scope) => reads || scope === "none").map(
+          (fleetScope) => ({
+            repositories,
+            capabilities,
+            fleetScope,
+            visibleHostIds: fleetScope === "none" ? [] : [host],
+          }),
+        );
+      }),
+    );
+  const OWN = partsNamed("own", RIGHTS);
+  // A group gives neither of the two rights that are given by name.
+  const GROUP = partsNamed("group", ["work.read", "health.read", "fleet.read"]);
+  const gives = (
+    parts: readonly AccessPart[],
+    right: ViewerCapability,
+    repoId: string,
+  ) =>
+    parts.some(
+      (one) =>
+        one.capabilities.includes(right) && one.repositories.includes(repoId),
+    );
+  const readsWork = (parts: readonly AccessPart[], repoId: string) =>
+    gives(parts, "hub.export", repoId) && gives(parts, "work.read", repoId);
+  const healthIn = (parts: readonly AccessPart[], repoId: string) =>
+    gives(parts, "health.read", repoId);
+  const wholeHub = ({ capabilities, fleetScope }: AccessPart) =>
+    capabilities.includes("hub.export") &&
+    capabilities.includes("teams.configure") &&
+    fleetScope === "all";
+
+  /** What is wrong with the export of these parts, one pair after another. */
+  function faults(parts: readonly AccessPart[], collection: ExportCollection) {
+    const found = exportAccess(access(...parts), collection);
+    if (collection === "settings" || collection === "teams")
+      return !!found === parts.some(wholeHub) ? [] : ["whole Hub"];
+    if (collection === "usage") {
+      const some = [X, Y].some(
+        (repoId) => readsWork(parts, repoId) && healthIn(parts, repoId),
+      );
+      if (!!found !== some) return ["usage"];
+      if (!found) return [];
+    }
+    const right = collection === "health" ? "health.read" : "work.read";
+    const wrong = [X, Y].flatMap((repoId) =>
+      [right, "work.read", "health.read", "fleet.read"].flatMap((one) => {
+        const asked = one as ViewerCapability;
+        const may =
+          gives(parts, "hub.export", repoId) && gives(parts, asked, repoId);
+        const does = !!found && holdsOn(found, asked, repoId);
+        // Nothing at all is right only if the collection's own right is
+        // missing.
+        return does === may || (!found && asked !== right)
+          ? []
+          : [`${asked} on ${repoId}`];
+      }),
+    );
+    // What is given has the rights itself, beside no repository too.
+    if (found && !holds(found, right)) wrong.push(right);
+    if (found && !holds(found, "hub.export")) wrong.push("hub.export");
+    for (const host of found?.visibleHostIds ?? [])
+      if (
+        !parts.some(
+          (one) =>
+            one.visibleHostIds.includes(host) &&
+            (one.capabilities.includes("hub.export") ||
+              one.repositories.some((repo) =>
+                gives(parts, "hub.export", repo),
+              )),
+        )
+      )
+        wrong.push(`machine ${host}`);
+    return wrong;
+  }
+
+  test.each(EXPORT_COLLECTIONS)(
+    "%s: no right of one part is used with the repositories or machines of another",
+    (collection) => {
+      const wrong: object[] = [];
+      for (const own of OWN)
+        for (const group of GROUP) {
+          const problems = faults([own, group], collection);
+          if (problems.length) wrong.push({ problems, own, group });
+        }
+      expect(OWN.length * GROUP.length).toBeGreaterThan(20_000);
+      expect({ count: wrong.length, first: wrong[0] }).toEqual({
+        count: 0,
+        first: undefined,
+      });
+    },
+  );
+
+  test("one grant without parts gives what its own rights give", () => {
+    for (const collection of EXPORT_COLLECTIONS)
+      for (const own of OWN) {
+        const { capabilities, repositories } = own;
+        const holdsAll = (...rights: Right[]) =>
+          rights.every((one) => capabilities.includes(one));
+        const may = ["settings", "teams"].includes(collection)
+          ? wholeHub(own)
+          : collection === "health"
+            ? holdsAll("hub.export", "health.read")
+            : holdsAll("hub.export", "work.read") &&
+              (collection !== "usage" || holdsAll("health.read")) &&
+              repositories.length > 0;
+        expect(exportAccess(own, collection)).toBe(may ? own : undefined);
+      }
+  });
+
+  test("tokens and cost are withheld for each repository without the right to read its health", () => {
+    let withheld = 0;
+    for (const own of OWN)
+      for (const group of GROUP) {
+        const parts = [own, group];
+        const without = [X, Y]
+          .filter(
+            (repoId) => readsWork(parts, repoId) && !healthIn(parts, repoId),
+          )
+          .toSorted();
+        withheld += without.length;
+        const said = usageWithheld(access(...parts)).toSorted();
+        // `expect` for each of the pairs would take most of the time.
+        if (said.join() !== without.join())
+          expect({ own, group, said }).toEqual({ own, group, said: without });
+      }
+    expect(withheld).toBeGreaterThan(1_000);
+  });
 });
 
 describe("whether access is within another", () => {

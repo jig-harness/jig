@@ -2715,6 +2715,27 @@ such as `UTF-8` that is no key of the repository's teams stops nothing, once
 Linear has told the Hub the keys of those teams. The Hub asks for them again
 when a later merge has such text, so it notices a team whose key changed.
 
+For a repository that a Jira project serves (`jira.projects`), text counts as a
+key only when its prefix is already known for a served project: the configured
+key, the project's present key, or the prefix of a key that a trusted read has
+stored. All other text, including `UTF-8`, ordinary branch words, unserved
+project keys, and never-read former keys, is ordinary text and never makes a
+merge wait. A known key links a merge only by Jira's answer for exactly that
+key, or by a single stored issue ID that a fresh read confirms; when Jira's
+answer and stored reads name different issues, the merge waits. It also waits
+when Jira finds the issue in a project that does not serve the repository; an
+issue that moved to another project of the repository is linked there. Each key
+is judged by itself so ordinary text beside a proven key never delays it. If a
+Linear team and a Jira project of one repository share a prefix, an issue that
+the Hub already read from one of them counts, and the other is not asked. Work
+shows the awaited key, the last Jira result, and the next retry time; after
+seven days without proof, the merge gets an Inbox card with the key and last
+result that survives restarts until Stop clears it.
+When Jira is disabled, its archived issues and wait records are ignored. The Hub
+forgets a project's former key once it has removed the last read that names it
+(a read that a newer one replaced goes after 28 days) and has started again;
+such text is ordinary then.
+
 Two Hubs on one repository [are not supported](#binding-a-source). When both list
 the author of a merge with a linked issue, both can follow it up: the report of
 a follow-up goes on the issue, and a Hub looks for the other's report only on
@@ -3380,7 +3401,9 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes.
+token gets everything the viewer has, except what no token takes and
+`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
+and is only in a token that names it.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3396,11 +3419,45 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+#### An export
+
+A token made with `--capability hub.export` can copy what its viewer may read,
+with [`jig hub export`](../harness/README.md). Neither the viewer's grant nor a
+token gets that right unless you name it. This one copies work, attempts and
+results:
+
+```sh
+token hub.json front:carol@example.com --class human-cli \
+  --capability work.read --capability fleet.read --capability hub.export
+```
+
+`usage`, which has the tokens and the cost, and `health` also need
+`--capability health.read`. Without it, the first and the last line of the copy
+say that usage was withheld. `settings` and `teams` need `teams.configure`
+with `fleet.read` or `health.read`, on a token of a viewer with the whole fleet.
+
+[What an export holds and leaves out](../../design/hub-two-people.md#the-export)
+is decided field by field. A repository is in it only while its viewer may both
+read and export it, also with a token from before the grant was cut. Every start
+stays in the Hub's history. The Hub needs no new schema for this.
+
+If an earlier attempt of an item is damaged, the export goes on. The copy names
+it as left out, and the log has `hub.export-left-out` with the work item and the
+attempt. Damage of an item itself or of its newest attempt still ends the export
+with an error, as it does the Work page.
+
+**Before you go back to an earlier release,** take `hub.export` and
+`teams.configure` out of every grant with `allow`, and revoke the tokens that have
+them, while this release still runs. That release does not know the two rights: a
+person who still has one gets an error at every sign-in, and everybody else can
+work. It leaves the history of exports where it is.
+
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens, each with what was stored with it. A `fleet.admin` in an earlier token still shows there and no longer counts. |
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
+| `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
@@ -3527,8 +3584,8 @@ Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
 `"repositories": "all"` is every repository the Hub serves. `fleetScope` is
 `none` for no machine, `all` for every machine, or `team-scoped` for the
-machines of the group's [teams](#teams). `work.merge` and
-`fleet.admin` are refused there: give them per person, with `allow`.
+machines of the group's [teams](#teams). `work.merge`, `fleet.admin` and
+`teams.configure` are refused there: give them per person, with `allow`.
 
 - A person has what each of their groups gives and what `allow` gave them, side
   by side. Two of these never add up: reading one repository and operating
@@ -3598,6 +3655,11 @@ bun main.js team hub.json remove north
 `--group` and `--machine` may both be repeated. A team may have no machine yet.
 A personal machine and one that is not enrolled are refused.
 
+An administrator's agent can do the same without the server: see
+[Set up teams with an agent](../../docs/runbooks/teams-with-an-agent.md). Both ways
+make the same change, keep the same limits and leave it in the same history. A
+write names no person, no repository and no capability.
+
 A team shows its members nothing by itself. The entry of the group in
 `groupGrants` must say `"fleetScope": "team-scoped"`, with `health.read` or
 `fleet.read` beside it. Then:
@@ -3639,7 +3701,10 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update.
+after the next update. If somebody holds `teams.configure`, also `allow` them
+again without it first, while this release still runs: the earlier one does not
+know it, and that person's dashboard gets an error at every sign-in. Their other
+tokens go on working, and their token for teams is of no use there.
 
 ### Follow the work
 

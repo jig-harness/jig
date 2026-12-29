@@ -338,6 +338,7 @@ export async function everyWay(
   hub: TestHub,
   sub: string,
   groups?: readonly string[],
+  rights: readonly string[] = RIGHTS,
 ) {
   const session = groups && (await signedIn(hub, sub, groups));
   const own = session ? session.write : await browser(hub);
@@ -349,7 +350,7 @@ export async function everyWay(
         method: "POST",
         headers: { "Content-Type": "application/json", ...own },
         body: JSON.stringify(
-          issue(tokenClass, { tokenClass, capabilities: RIGHTS }),
+          issue(tokenClass, { tokenClass, capabilities: rights }),
         ),
       },
     );

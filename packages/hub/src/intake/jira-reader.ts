@@ -296,35 +296,46 @@ async function readIssue(
   return facts ? ok(facts) : unread("invalid-reply");
 }
 
-/** Jira finds an issue by its key, also by one from before a rename or a move.
- * Undefined when Jira gave no whole answer about the project. */
-async function numberedIssue(
+const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
+
+async function readProjectKey(
   { pages, project }: Session,
-  number: number,
-): Promise<NumberedIssue | undefined> {
-  const keyOf = (of: Json | undefined) => text(of?.key, 100)?.toUpperCase();
-  const found = await pages.page(
-    issuePage(`${project.key}-${number}`, "project"),
-    undefined,
-    true,
-  );
-  if (found.ok) {
-    const issue = object(found.value.data);
-    const inProject = projectOf(issue);
-    if (inProject === undefined) return undefined;
-    if (inProject === project.projectId) {
-      const teamKey = keyOf(object(object(issue?.fields)?.project));
-      const itemId = stableId(issue?.id);
-      return teamKey && itemId ? { teamKey, itemId } : undefined;
-    }
-  } else if (!mayBeMissing(found.failure)) return undefined;
-  // The project has no such issue, if the token still sees the project.
-  const answer = await pages.page(projectPage(project));
+  options?: PageOptions,
+) {
+  const answer = await pages.page(projectPage(project), undefined, options);
   const seen = answer.ok ? object(answer.value.data) : undefined;
   const teamKey = keyOf(seen);
   return teamKey && stableId(seen?.id) === project.projectId
-    ? { teamKey }
+    ? teamKey
     : undefined;
+}
+
+/** Which issue Jira finds by this exact key; never guesses another prefix. */
+async function numberedIssue(
+  session: Session,
+  number: number,
+  prefix = session.project.key,
+): Promise<NumberedIssue | undefined> {
+  const { pages, project } = session;
+  const found = await pages.page(
+    issuePage(`${prefix}-${number}`, "project"),
+    undefined,
+    true,
+  );
+  let moved: Pick<NumberedIssue, "itemId" | "elsewhere"> = {};
+  if (found.ok) {
+    const issue = object(found.value.data);
+    const inProject = projectOf(issue);
+    const itemId = stableId(issue?.id);
+    if (inProject === undefined || itemId === undefined) return undefined;
+    if (inProject === project.projectId) {
+      const teamKey = keyOf(object(object(issue?.fields)?.project));
+      return teamKey ? { teamKey, itemId } : undefined;
+    }
+    moved = { itemId, elsewhere: inProject };
+  } else if (!mayBeMissing(found.failure)) return undefined;
+  const teamKey = await readProjectKey(session);
+  return teamKey ? { teamKey, ...moved } : undefined;
 }
 
 export function createJiraReader(options: JiraReaderOptions): LinearReader {
@@ -458,9 +469,16 @@ export function createJiraReader(options: JiraReaderOptions): LinearReader {
         ? await listFrom(background)
         : await pollFrom(listFrom);
     },
-    async issueNumbered(projectId, number, signal) {
+    async issueNumbered(projectId, number, signal, prefix) {
       const project = served(projectId);
-      return project && (await numberedIssue(open(project, signal), number));
+      return project && numberedIssue(open(project, signal), number, prefix);
+    },
+    async projectKey(projectId, signal) {
+      const project = served(projectId);
+      // A merge waits for this answer, so a site that hangs is left soon.
+      return (
+        project && readProjectKey(open(project, signal), ISOLATED_ISSUE_PAGE)
+      );
     },
     async list(of, scope, cursor, signal) {
       const project = served(scopeNamespace(scope));

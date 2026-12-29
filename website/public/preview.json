@@ -1,0 +1,8 @@
+{
+  "headline": "Many changes at once, from issue to merge.",
+  "statement": "Jig is a system for running many coding agents on a team's repositories. They build, check and repair several changes at the same time. A person answers their questions and decides when to merge.",
+  "available": "You can install the part for your own session, a plugin for Claude Code and Codex. The server that hands work to many machines has no public release.",
+  "width": 1200,
+  "height": 630,
+  "sha256": "c844d2217df8d01f36b88182a57868239ce2b8965af786715a20fe4dbc6e8714"
+}

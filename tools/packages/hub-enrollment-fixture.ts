@@ -1,6 +1,8 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
+import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { SQL } from "bun";
 import { strict as assert } from "node:assert";
@@ -338,9 +340,18 @@ export async function openHub(
     readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
+    /** The configuration file whose settings an export may tell. */
+    readonly settings?: Readonly<Record<string, unknown>>;
+    /** What a damaged row kept out of an export. */
+    readonly onLeftOut?: Parameters<typeof hubExportHandlers>[0]["onLeftOut"];
   } = {},
 ) {
-  const { dashboardOrigin = ORIGIN, agentQuestions = () => false } = options;
+  const {
+    dashboardOrigin = ORIGIN,
+    agentQuestions = () => false,
+    settings = {},
+    onLeftOut = () => undefined,
+  } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
@@ -540,6 +551,12 @@ export async function openHub(
           })
         : {}),
     };
+    // Only a token exports, so the listener of a page has no such handler.
+    const exported = hubExportHandlers(
+      { ...views, roundRepositories: repositories, onLeftOut },
+      feed,
+      settingRows(settings),
+    );
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -578,7 +595,7 @@ export async function openHub(
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),
         }),
-        feed: { ...identity.handlers.feed, ...viewReads },
+        feed: { ...identity.handlers.feed, ...viewReads, ...exported },
         auth: { ...identity.handlers.auth, ...viewReads },
       },
       onDefect: ({ cause }) => {

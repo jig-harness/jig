@@ -37,6 +37,8 @@ interface Answer {
   readonly status: number;
   readonly cookie: string | null;
   readonly payload: Payload;
+  /** When a refused request may be sent again. */
+  readonly retryMs?: number;
 }
 
 export async function ask(
@@ -55,11 +57,16 @@ export async function ask(
     },
     ...(message ? { body: JSON.stringify(message) } : {}),
   });
-  const reply = (await response.json()) as Payload & { payload?: Payload };
+  const reply = (await response.json()) as Payload & {
+    payload?: Payload;
+    meta?: { retryMs?: number };
+  };
+  const retryMs = reply.meta?.retryMs;
   return {
     status: response.status,
     cookie: response.headers.get("set-cookie"),
     payload: reply.payload ?? reply,
+    ...(retryMs === undefined ? {} : { retryMs }),
   };
 }
 

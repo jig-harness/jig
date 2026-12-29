@@ -4,6 +4,7 @@
 // the work partition like a host's, so a request prepared under an earlier
 // revision is refused there.
 import { sql } from "drizzle-orm/sql";
+import { configuresTeams } from "../core/viewer/access.ts";
 import {
   forgeLoginFor,
   isWorkIdentities,
@@ -393,6 +394,8 @@ function validViewerTerms(terms: ViewerTerms) {
       ([owner, login]) => owners.has(owner) && isLogin(login),
     )
   )
+    return false;
+  if (capabilities.includes("teams.configure") && !configuresTeams(terms))
     return false;
   return (
     !capabilities.includes("work.merge") ||
