@@ -50,6 +50,8 @@ export interface SourceHealthOptions {
   readonly reads?: (
     seen: ReadonlySet<string>,
   ) => NonNullable<ViewerHealthSummary["sourceReads"]>;
+  /** The sign-ins at a source that need a person. */
+  readonly signIns?: () => NonNullable<ViewerHealthSummary["sourceReads"]>;
 }
 
 export function sourceHealth({
@@ -65,6 +67,7 @@ export function sourceHealth({
   nowMs = () => Temporal.Now.instant().epochMilliseconds,
   refusedSince,
   reads,
+  signIns,
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -125,6 +128,19 @@ export function sourceHealth({
           storage.everScanned(partition, scope),
         ),
     );
+    const activeTrackers = new Set(
+      sources.flatMap(({ subject }) =>
+        subject.kind === "tracker" ? [subject.trackerInstanceId] : [],
+      ),
+    );
+    // Nothing reads a removed Jira site or project any more, so its gaps would
+    // stay for ever. A Linear team can be read without a repository of its own.
+    const isStillRead = (entry: GappedSource): boolean =>
+      entry.source === "forge" ||
+      sourceKindOf(entry.trackerInstanceId) !== "jira" ||
+      (activeTrackers.has(entry.trackerInstanceId) &&
+        (entry.namespace === null ||
+          namespaceMapping(config, entry.namespace, "jira") !== undefined));
     const names = never
       .map(
         ({ subject }): GappedSource =>
@@ -142,7 +158,7 @@ export function sourceHealth({
                 namespace: subject.trackerNamespace,
               },
       )
-      .concat(storage.gappedSources(GITHUB_FORGE))
+      .concat(storage.gappedSources(GITHUB_FORGE).filter(isStillRead))
       .flatMap((entry) => {
         const { repositoryId, namespace } = entry;
         const tracker =
@@ -197,12 +213,16 @@ export function sourceHealth({
   return (repositoryIds: readonly string[]): SourceHealth => {
     const seen = new Set(repositoryIds);
     const tokenRenewals = renewals(seen);
-    const sourceReads = reads?.(seen);
+    // A sign-in reads for no repository in particular, so whoever sees one hears.
+    const sourceReads = [
+      ...(seen.size > 0 ? (signIns?.() ?? []) : []),
+      ...(reads?.(seen) ?? []),
+    ].slice(0, MAX_SOURCES);
     return {
       hubCircuitBreakers: holds(seen),
       degradedSources: degraded(seen),
       ...(tokenRenewals ? { tokenRenewals } : {}),
-      ...(sourceReads?.length ? { sourceReads } : {}),
+      ...(sourceReads.length > 0 ? { sourceReads } : {}),
     };
   };
 }

@@ -53,6 +53,8 @@ export interface ListingResult {
 
 export interface IssueLister {
   list(repositoryId: string, signal: AbortSignal): Promise<ListingResult>;
+  /** Whether a listing should begin now, before the wait for it is over. */
+  isDue?(): boolean;
 }
 
 /** Of 100 issues each, newest change first. */

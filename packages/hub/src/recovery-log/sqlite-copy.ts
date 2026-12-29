@@ -961,7 +961,7 @@ export function buildCopyFromSource(
     // and as the Hub left it.
     throw advanceForInstance !== undefined &&
       ["log-invalid", "log-replaced"].includes(fault.code)
-      ? new NoWholeLog(fault)
+      ? new NoWholeLog(fault, true)
       : fault;
   } finally {
     if (source) {

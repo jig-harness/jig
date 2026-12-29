@@ -218,6 +218,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/dispatcher-host-refusal.test.ts": [
             "of one attempt's evidence does so with the recovery log on PostgreSQL",
+            "of one attempt's evidence does so with the Hub's store on PostgreSQL",
+            "of one attempt's evidence does so with both store and recovery log on PostgreSQL",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",

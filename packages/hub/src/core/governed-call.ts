@@ -67,27 +67,25 @@ export type SendResult<Value> =
   /** Quota waits, local contention, missing access, invalid replies and local cancellation never trip the breaker. */
   | {
       readonly kind: "refused";
-      readonly code:
-        | "quota-wait"
-        | "local-contention"
-        | "access-missing"
-        | "invalid-reply"
-        | "cancelled";
-      /** When to ask again, if that is known: a spent quota returns then, or
-       * a token that ended may be renewed. */
+      readonly code: RefusalCode;
+      /** When to ask again: a spent quota returns or an expired token renews. */
       readonly resetAtMs?: number;
       readonly unsent?: true;
+      readonly credentialRefused?: true;
     };
 
-type CallFailureCode =
-  | HoldCause
-  | "key-unregistered"
-  | "deadline-passed"
-  | "cancelled"
+type RefusalCode =
   | "quota-wait"
   | "local-contention"
   | "access-missing"
   | "invalid-reply"
+  | "cancelled";
+
+type CallFailureCode =
+  | HoldCause
+  | RefusalCode
+  | "key-unregistered"
+  | "deadline-passed"
   | "budget-exhausted"
   | "budget-unavailable"
   | "reservation-unknown"
@@ -114,11 +112,11 @@ interface CallEvidence {
   readonly requests: 0 | 1;
   /** Whether the hold, not the dependency, refused the call. */
   readonly held: boolean;
-  /** The wait in milliseconds when the hold, the spent budget or the
-   * dependency's own quota names one. */
+  /** Wait in ms named by the hold, spent budget or dependency quota. */
   readonly waitMs: number | null;
   /** A settlement that did not complete; the charge stays until reconciled. */
   readonly reconciliation?: UnsettledBudget;
+  readonly credentialRefused?: true | undefined;
 }
 
 const UNSENT: CallEvidence = { requests: 0, held: false, waitMs: null };
@@ -381,6 +379,7 @@ async function interpret<Value>(
     return failed(result.code, {
       ...evidence,
       waitMs: waitUntil(deps.clock, result.resetAtMs ?? null),
+      credentialRefused: result.credentialRefused,
     });
   if (!result.exhausted) return failed(result.cause, SENT);
   return openHold(deps, request, admitted, result);

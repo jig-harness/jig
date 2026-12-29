@@ -3,12 +3,13 @@
 // answer older than the newest delivery is never kept. A read that gives no
 // facts leaves a coverage gap instead of silence.
 import { measureLoopWork, observeLoopPass } from "../adapters/loop-stalls.ts";
-import type {
-  CapturedTarget,
-  CoverageGapReason,
-  RecoveredHubStorage,
-  SourceTarget,
-  StorageRefusal,
+import {
+  type CapturedTarget,
+  type CoverageGapReason,
+  type RecoveredHubStorage,
+  repoPartition,
+  type SourceTarget,
+  type StorageRefusal,
 } from "../storage/index.ts";
 import { faultKind, reportReadFailure } from "./defect.ts";
 import { type DrainStorage, notifyWork, type WorkNotice } from "./drain.ts";
@@ -21,6 +22,7 @@ import {
 } from "./read.ts";
 import type { StoragePort } from "./storage-port.ts";
 import { parseTarget, targetNamespace } from "./targets.ts";
+import { createPullRetryTracker } from "./unreachable-recovery.ts";
 
 /** The writes that keep what one read found, or why it found nothing. */
 type ReadWrites = StoragePort<
@@ -38,6 +40,7 @@ export type RefreshStorage = StoragePort<
   | "recordCoverageGap"
   | "recordReadinessAttempt"
 > & {
+  readonly openCoverageGaps?: StoragePort<"openCoverageGaps">["openCoverageGaps"];
   readonly recordRepoHoldLabels?: RecoveredHubStorage["recordRepoHoldLabels"];
   /** Keep the writes that `build` asks for as one decision for each
    * partition, each with its own outcome. */
@@ -165,6 +168,7 @@ const PULL_RETRIES: ReadonlySet<CoverageGapReason> = new Set([
   "invalid-reply",
   "not-visible",
   "server-fault",
+  "unreachable",
 ]);
 
 const isPullRetry = (target: SourceTarget, reason: CoverageGapReason) =>
@@ -218,11 +222,22 @@ export function createSourceRefresher(
     storage.recordReadsTogether
       ? storage.recordReadsTogether(build)
       : build(storage);
-  /** Failed reads in a row of each pull. A restart starts them anew. */
-  const failures = new Map<string, number>();
+  const retries = createPullRetryTracker({
+    storage,
+    nowMs,
+    keyOf,
+    sourceOf,
+    sourceOfPartition,
+    repoPartitionOf,
+    isManaged: (target) => readerOf(target)?.isManaged?.(target) === true,
+    isInFlight: (key) => inFlight.has(key),
+    together,
+    onDefect: options.onDefect,
+  });
+
   const cover = (captured: CapturedTarget) =>
     measureLoopWork(() => {
-      failures.delete(keyOf(captured));
+      retries.clear(captured);
       options.onCovered?.(captured);
     });
 
@@ -239,9 +254,8 @@ export function createSourceRefresher(
   ): Promise<RefreshResult> {
     const { partition, target } = item;
     const observedAtMs = nowMs();
-    const key = keyOf(item);
     const failed = isPullRetry(item, reason)
-      ? (failures.get(key) ?? 0)
+      ? retries.failureCount(item)
       : undefined;
     const holdUntilAtMs = holdFor(reason, named, observedAtMs, failed);
     const decision = await writes.recordCoverageGap({
@@ -255,7 +269,15 @@ export function createSourceRefresher(
       ...("watermark" in item ? { watermark: item.watermark } : {}),
     });
     if (!decision.ok) return { kind: "refused", code: decision.code };
-    if (failed !== undefined) failures.set(key, failed + 1);
+    retries.recordGap({
+      item,
+      reason,
+      named,
+      observedAtMs,
+      holdUntilAtMs,
+      readinessRequestAtMs,
+      failed,
+    });
     return { kind: "unread", reason, holdUntilAtMs };
   }
 
@@ -272,6 +294,7 @@ export function createSourceRefresher(
     });
     if (decision.ok) {
       cover(captured);
+      await retries.noteAnswered(captured);
       return { kind: "absent" };
     }
     if (decision.code === "stale-evidence") return undefined;
@@ -340,6 +363,7 @@ export function createSourceRefresher(
     if (decision.ok) {
       cover(captured);
       await keepHoldLabels(answer.value);
+      await retries.noteAnswered(captured);
       return { kind: "refreshed" };
     }
     return decision.code === "stale-evidence"
@@ -352,15 +376,40 @@ export function createSourceRefresher(
       candidate.subjectOf(target.partition, targetNamespace(target)),
     );
 
+  const subjectOf = (target: SourceTarget) =>
+    readerOf(target)?.subjectOf(target.partition, targetNamespace(target));
+
   /** Whose credential reads a target. The owners of one forge share a tracker
    * partition, and each has a quota of its own. */
   function quotaOf(target: SourceTarget): string {
-    const { partition } = target;
-    const subject = readerOf(target)?.subjectOf(
-      partition,
-      targetNamespace(target),
-    );
-    return subject?.kind === "repository" ? subject.repoId : partition;
+    const subject = subjectOf(target);
+    return subject?.kind === "repository" ? subject.repoId : target.partition;
+  }
+
+  /** Which source a target asks. Repositories of one owner share a credential
+   * and breaker, and their issues in the forge's tracker partition share it too. */
+  function sourceOf(target: SourceTarget): string {
+    const subject = subjectOf(target);
+    return subject?.kind === "repository"
+      ? `${subject.forgeId}:${subject.ownerId}`
+      : target.partition;
+  }
+
+  function sourceOfPartition(partition: string): string {
+    for (const candidate of readers) {
+      const subject = candidate.subjectOf(partition, null);
+      if (subject?.kind === "repository")
+        return `${subject.forgeId}:${subject.ownerId}`;
+    }
+    return partition;
+  }
+
+  function repoPartitionOf(target: SourceTarget): string | undefined {
+    if (target.partition.startsWith("repo:")) return target.partition;
+    const subject = subjectOf(target);
+    return subject?.kind === "repository"
+      ? repoPartition(subject.forgeId, subject.repoId)
+      : undefined;
   }
 
   /** Read until an answer holds. A comparison that moved between two pages and
@@ -677,6 +726,7 @@ export function createSourceRefresher(
       const results: RefreshPass[number][] = [];
       const spent = new Set<string>();
       const yields = yieldingTo(pass);
+      await retries.releasePartition(partition);
       // Collect the whole due set before reading any target, so a read that
       // records an attempt or a gap does not shift a later page under us.
       const now = nowMs();

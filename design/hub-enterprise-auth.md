@@ -191,7 +191,9 @@ and a secret file whose mode is not `0600`. The Hub reads
 its settings and the secret file at startup, so a changed mapping or a
 rotated secret takes effect when the Hub starts with it. The groups kept with a
 session are those of one issuer and one claim, so a start with another `issuer`
-or `groupClaim` ends every session that signing in opened.
+or `groupClaim` ends every session that signing in opened, with the tokens made
+in them. So does a start without `oidc`: turning it on again brings nobody back.
+A token that an administrator made on the server goes on until its own end.
 
 With Okta, the first delivery uses the organization's own authorization
 server: the issuer is the Okta domain itself. It puts a `groups` claim in the
