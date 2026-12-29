@@ -52,6 +52,12 @@ function answerLabel(write: PreparedWrite): string | undefined {
   return picked(write)?.name;
 }
 
+/** What Jig could not rule out when it dispatched. */
+const unreadNote = (write: PreparedWrite): HTMLElement[] =>
+  write.kind === "dispatch" && write.unreadPulls
+    ? [h("p", "", write.unreadPulls)]
+    : [];
+
 function requestCount(count: number): string {
   return `${count} GitHub ${count === 1 ? "request" : "requests"}`;
 }
@@ -142,6 +148,7 @@ export class SendPanel {
           ? `Jig dispatched ${attempt.target}, but ${label} was not added on GitHub. ${reason}`
           : reason,
       ),
+      ...unreadNote(attempt),
     ];
     if (offer.recoveryAllowed === false) return receipt;
     const access = !linear && offer.repo ? this.#access(offer.repo) : undefined;
@@ -239,6 +246,7 @@ export class SendPanel {
           : `Sent to ${target} as ${sender.login} · ${requestCount(outcome.requests)}. `,
         outcome.url && sourceLink("Open comment", outcome.url),
       ),
+      ...unreadNote(outcome.attempt),
       h("p", "muted", offer.pending),
     ];
   }

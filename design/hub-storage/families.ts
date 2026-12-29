@@ -248,8 +248,8 @@ export const EVENT_FAMILIES = {
     name: "issue-offer-clock",
     entity: "Issue work in the work partition",
     binding: "Latest offer ID",
-    body: "The row time is the time the Hub made the latest offer",
-    bodyFields: [],
+    body: "The row time is the time the Hub made the latest offer. pastUnread names the pulls that a person dispatched the issue past: their lists are not known whole, so they may close it. They count only for the offer that offerId names",
+    bodyFields: ["offerId", "pastUnread"],
     writers: [],
     readers: [],
   },
@@ -389,6 +389,16 @@ export const EVENT_FAMILIES = {
     bodyFields: ["status", "reason", "holdUntilAtMs", "watermark"],
     writers: ["OP-SRC-03", "OP-SRC-04", "OP-SRC-08"],
     readers: ["OP-SRC-03", "OP-SRC-04"],
+  },
+  "closing-unread": {
+    name: "closing-unread",
+    entity:
+      "Pull whose list of the issues it closes is not known whole, in its repository partition",
+    binding: "The pull",
+    body: "The row time is since when the list is not known. The pull's watermark then and, for a list that was read in part, the present wait and when the next read is due. While the pull is closed, the status is closed and no issue waits; the next news of the pull (a delivery, a connector's report or a listing of the open pulls) opens it again. The Hub removes this record when a read shows the whole list or the pull merged",
+    bodyFields: ["status", "reason", "watermark", "waitMs", "holdUntilAtMs"],
+    writers: ["OP-SRC-01", "OP-SRC-02", "OP-SRC-03", "OP-SRC-06", "OP-SRC-08"],
+    readers: ["OP-SRC-03"],
   },
   link: {
     name: "link",

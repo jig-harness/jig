@@ -122,7 +122,17 @@ export const HEALTH_USE_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["health.read", "fleet.read"],
-  request: { kind: "health.use", check: isHealthUseRequest },
-  replies: [{ kind: "health.use", check: isHealthUseReply }],
+  request: {
+    kind: "health.use",
+    check: isHealthUseRequest,
+    schema: HEALTH_USE_REQUEST.schema,
+  },
+  replies: [
+    {
+      kind: "health.use",
+      check: isHealthUseReply,
+      schema: HEALTH_USE_REPLY.schema,
+    },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;

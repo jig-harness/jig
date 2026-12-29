@@ -500,11 +500,16 @@ describe("the exchange of a code", () => {
     expect(paths().filter((path) => path === TOKEN)).toHaveLength(7);
   });
 
-  test.each([401, 200])(
-    "a refused client answered with %d is told apart",
-    async (status) => {
+  // Keycloak calls a wrong secret `unauthorized_client`.
+  test.each([
+    [401, "invalid_client"],
+    [200, "invalid_client"],
+    [401, "unauthorized_client"],
+  ])(
+    "a refused client answered with %d and %s is told apart",
+    async (status, error) => {
       const { provider, state, answer } = await fakeProvider();
-      state.token = answer(status, { error: "invalid_client" });
+      state.token = answer(status, { error });
       expect(await provider.exchangeCode(CODE)).toEqual(
         failed("client-refused"),
       );

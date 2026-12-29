@@ -325,6 +325,30 @@ export function createPickups(options: PickupOptions) {
       await readPartitionBlockers(names, query, unread, signal);
   }
 
+  /** Read the issues about to be offered of which only their own newer list of
+   * closing pull requests can tell that none closes them. */
+  async function readClosers(
+    { candidates }: Looked,
+    offers: EligibilityResult["offers"],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const offered = new Set(offers.map(({ workId }) => workId));
+    const due = candidates.filter(
+      ({ issue: { workId } }) =>
+        offered.has(workId) && storage.closersDue(workId, clock.wallMs()),
+    );
+    for (const { names, issue } of due.slice(0, MAX_READS))
+      await source.refresher.refreshUnmoved(
+        {
+          partition: names.partition,
+          target: issue.item.item,
+          watermark: issue.watermark,
+        },
+        signal,
+        "pickup",
+      );
+  }
+
   async function persistBaseHolds(
     repositoryId: string,
     base: Awaited<ReturnType<IssueSource["reader"]["base"]>>,
@@ -591,6 +615,7 @@ export function createPickups(options: PickupOptions) {
       holdLabels: initialHoldLabels,
     };
     const offers = offersBeforeBases(looked, before);
+    await readClosers(looked, offers, signal);
     const wanted = policyRefreshRepos(
       offers.map(({ repo }) => repo),
       looked.candidates,

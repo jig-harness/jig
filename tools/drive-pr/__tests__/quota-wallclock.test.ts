@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { parseResetClause } from "../../../packages/harness/src/skills/drive-pr/lib/quota/wallclock.ts";
+import {
+  matchDatedResetClauseText,
+  parseDatedResetClause,
+  parseResetClause,
+} from "../../../packages/harness/src/skills/drive-pr/lib/quota/wallclock.ts";
 
 describe("wall-clock reset parsing", () => {
   // Every spelling here was transcribed from a real transcript; the point of
@@ -139,6 +143,136 @@ describe("wall-clock reset parsing", () => {
     const springForwardEve = Temporal.Instant.from("2026-03-28T20:00:00Z"); // 21:00 CET
     expect(
       parseResetClause("resets 2:30am (Europe/Amsterdam)", springForwardEve),
+    ).toBeNull();
+  });
+});
+
+describe("dated wall-clock reset parsing", () => {
+  const inDec = Temporal.Instant.from("2026-12-29T11:30:00Z");
+  const inJan = Temporal.Instant.from("2027-01-01T11:30:00Z");
+
+  it.each([
+    [
+      "resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+      inDec,
+      "2027-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2027 10am (Europe/Amsterdam)",
+      inDec,
+      "2027-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2027, 10:30am (Europe/Amsterdam)",
+      inDec,
+      "2027-01-03T09:30:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2027 10:30am (Europe/Amsterdam)",
+      inDec,
+      "2027-01-03T09:30:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+      inJan,
+      "2027-01-03T09:00:00.000Z",
+    ],
+    // Without a year: unchanged over New Year in December, January, and later.
+    [
+      "resets Jan 3, 10am (Europe/Amsterdam)",
+      inDec,
+      "2027-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 10am (Europe/Amsterdam)",
+      inJan,
+      "2027-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 10am (Europe/Amsterdam)",
+      Temporal.Instant.from("2027-02-01T11:30:00Z"),
+      "2028-01-03T09:00:00.000Z",
+    ],
+    // An explicit year wins over "the next such date" — both future and past.
+    [
+      "resets Jan 3, 2028, 10am (Europe/Amsterdam)",
+      inDec,
+      "2028-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2025, 10am (Europe/Amsterdam)",
+      inDec,
+      "2025-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Jan 3, 2026, 10am (Europe/Amsterdam)",
+      inDec,
+      "2026-01-03T09:00:00.000Z",
+    ],
+    [
+      "resets Feb 29, 2028, 10am (Europe/Amsterdam)",
+      inDec,
+      "2028-02-29T09:00:00.000Z",
+    ],
+  ])("resolves %p at %s", (text, ref, expected) => {
+    expect(
+      parseDatedResetClause(text, ref)?.at.toString({
+        fractionalSecondDigits: 3,
+      }),
+    ).toBe(expected);
+  });
+
+  it("handles DST transitions with an explicit year using the same wall-clock rules", () => {
+    // Fall-back doubled hour: second occurrence when first has passed; first when still in its minute.
+    expect(
+      parseDatedResetClause(
+        "resets Oct 25, 2026, 2:30am (Europe/Amsterdam)",
+        Temporal.Instant.from("2026-10-25T00:45:00Z"),
+      )?.at.toString({ fractionalSecondDigits: 3 }),
+    ).toBe("2026-10-25T01:30:00.000Z");
+    expect(
+      parseDatedResetClause(
+        "resets Oct 25, 2026, 2:30am (Europe/Amsterdam)",
+        Temporal.Instant.from("2026-10-25T00:30:30Z"),
+      )?.at.toString({ fractionalSecondDigits: 3 }),
+    ).toBe("2026-10-25T00:30:00.000Z");
+    // Spring-forward skipped clock stays unread.
+    expect(
+      parseDatedResetClause(
+        "resets Mar 28, 2027, 2:30am (Europe/Amsterdam)",
+        inDec,
+      ),
+    ).toBeNull();
+  });
+
+  it.each([
+    "resets Feb 30, 2027, 10am (Europe/Amsterdam)",
+    "resets Feb 29, 2027, 10am (Europe/Amsterdam)",
+    "resets Jan 3, 27, 10am (Europe/Amsterdam)",
+    "resets Jan 3, 21, 10am (Europe/Amsterdam)",
+    "resets Jan 3, 27 10am (Europe/Amsterdam)",
+    "resets Jan 3, 21 10am (Europe/Amsterdam)",
+    "resets Jan 3, 202, 10am (Europe/Amsterdam)",
+    "resets Jan 3, 20270, 10am (Europe/Amsterdam)",
+    "resets Jan 3, 2027 (Europe/Amsterdam)",
+    "resets Jan 3, 2027, 10am (Mars/Olympus)",
+  ])("returns null for impossible or malformed dated clause %p", (text) => {
+    expect(parseDatedResetClause(text, inDec)).toBeNull();
+  });
+
+  it("extracts the recognised dated clause text with and without a year", () => {
+    expect(
+      matchDatedResetClauseText(
+        "You've hit your weekly limit · resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+      ),
+    ).toBe("resets Jan 3, 2027, 10am (Europe/Amsterdam)");
+    expect(
+      matchDatedResetClauseText(
+        "You've hit your weekly limit · resets Jan 3, 2027 10:30am (Europe/Amsterdam)",
+      ),
+    ).toBe("resets Jan 3, 2027 10:30am (Europe/Amsterdam)");
+    expect(
+      matchDatedResetClauseText("resets Jan 3, 27, 10am (Europe/Amsterdam)"),
     ).toBeNull();
   });
 });

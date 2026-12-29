@@ -156,6 +156,8 @@ const capitals = new Map(
   }),
 );
 
+export const capital = (letter: string): string => capitals.get(letter) ?? "";
+
 /** One or two capitals in a tile, for a provider. Drawn, so that they are no
  * words of the name beside it. */
 export function letterMark(text: string): SVGSVGElement {

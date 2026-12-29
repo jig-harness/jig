@@ -137,7 +137,7 @@ The maintainers decided both on 2026-12-24.
 | CSRF check on every state-changing request: exact `Origin` and a per-session token | `verifyCsrf` in `packages/hub/src/server/auth.ts` | Live. |
 | Viewer names in separate namespaces: `front:`, `github:`, `oidc:`, `service:` | `packages/hub/src/identity/viewer-names.ts` | Live. An `oidc:` name is made from a checked sign-in or, with `oidc-subject:`, from the subject at the provider. |
 | A grant per person: repositories, capabilities (`work.read`, `work.operate`, `work.merge`, `health.read`, `fleet.read`, `fleet.admin`), a host scope, a revision and an end date | `LiveViewerGrant` in `packages/hub/src/core/viewer/ports.ts` | Live. |
-| `doctor`: the settings, the secret's file and the provider's discovery document, and from the running Hub the names of another issuer, the front grants and what became of the groups of each sign-in | `packages/hub/src/program/doctor.ts`, `packages/hub/src/identity/sign-in-report.ts`; `tools/hub-install/doctor.ts` adds the dashboard's host name | Live. |
+| `doctor`: the settings, the secret's file and the provider's discovery document, and from the running Hub the names of another issuer, the front grants, how many groups and named people company sign-in lets in (not whether a group has members) and what became of the groups of each sign-in | `packages/hub/src/program/doctor.ts`, `packages/hub/src/identity/sign-in-report.ts`; `tools/hub-install/doctor.ts` adds the dashboard's host name | Live. |
 | The administrator's commands: `allow`, `revoke viewer`, `viewers`, `token` | `packages/hub/src/program/administration-cli.ts` | Live. Revoking ends a person's sessions and tokens at once. |
 | The front: names the person from the private network, passes only listed headers, and speaks for that person to the Hub | `packages/front/src/front.ts` | Live. It passes no cookie with that name. |
 | "Sign in with your company": the offer on the page, `/auth/*` and session requests passed to the `auth` listener without the front's identity, a limit per person | `packages/front/src/company-sign-in.ts`, `packages/app/src/company-sign-in.ts` | Live where `hubAuthSocketPath` is set in `front.json`. |
@@ -145,9 +145,9 @@ The maintainers decided both on 2026-12-24.
 | Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints; the OIDC core uses them too. |
 | Governed outbound calls: budget, circuit breaker, closed failure classes | `packages/hub/src/core/governed-call.ts` | Live. |
 | [OIDC](../GLOSSARY.md#oidc) core: discovery, key-set cache, code exchange, ID token check | `packages/hub/src/oidc/` | Live, called by the sign-in routes. |
-| A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | In the contract; the Hub shows such a viewer no hosts. |
+| A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | Live. It shows the hosts of the teams that name the group ([teams](hub-two-people.md#what-t2-builds-5040)). |
 
-Not built: teams, host self-enrollment and contributor mode.
+Not built: host self-enrollment and contributor mode.
 
 ### The first delivery: one company, one OIDC provider, Okta first
 
@@ -370,7 +370,6 @@ merging still needs the person's own GitHub sign-in in the browser
   is planned; each waits for a team that needs it, as in [Left out](#left-out).
 - Host self-enrollment, contributor mode and `fleetScope: owned` for signed-in
   people (Waves 1, 3 and 4).
-- Teams. They follow O7 under #3539 and fill the `team-scoped` host scope.
 - The externally anchored authorization ledger of Wave 2. On the hosted Hub, a
   session, a grant and a revocation are decisions of the directory written
   through the recovery log

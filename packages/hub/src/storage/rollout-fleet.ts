@@ -11,7 +11,7 @@ import {
 } from "@jig/protocol/rolling-upgrade";
 import type { InstalledPackages } from "@jig/protocol/rolling-upgrade-host";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import type { Queries } from "./connection.ts";
 import {
   readEnrollments,
   type StoredEnrollment,
@@ -42,27 +42,31 @@ export interface FleetHost {
   readonly revoked: boolean;
   readonly present: boolean;
   readonly lastContactAtMs: number | undefined;
-  /** Attempts and effects that a switch would interrupt. */
-  readonly open: number;
+  /** The work of everything that a switch would interrupt. Work with two such
+   * things is here twice. */
+  readonly openWork: readonly string[];
   readonly held: Switch | undefined;
 }
 
 /** What a host still has under way: attempts that have not ended, a proposal
  * that waits for its owner too, effects whose outcome is open, and a merge that
  * it sends or that GitHub has not confirmed. */
-export function openWork(db: Queries, hostId: string, nowMs: number): number {
-  const row = first<{ n: bigint }>(
-    db,
-    sql`SELECT (SELECT count(*) FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL)
-      + (SELECT count(*) FROM (SELECT * FROM effect WHERE ${outstandingEffect}) AS e JOIN attempt AS a
+export const openWork = (
+  db: Queries,
+  hostId: string,
+  nowMs: number,
+): readonly string[] =>
+  db
+    .all<{ work_id: string }>(
+      sql`SELECT work_id FROM attempt WHERE p='work' AND host_id=${hostId} AND terminal IS NULL
+      UNION ALL SELECT a.work_id FROM (SELECT * FROM effect WHERE ${outstandingEffect}) AS e JOIN attempt AS a
           ON a.p=e.p AND a.work_id=e.work_id AND a.attempt_no=e.attempt_no
-          WHERE a.host_id=${hostId} AND a.terminal IS NOT NULL)
-      + (SELECT count(*) FROM merge_wish WHERE p='work' AND json_extract(body,'$.send.hostId')=${hostId}
+          WHERE a.host_id=${hostId} AND a.terminal IS NOT NULL
+      UNION ALL SELECT pull_id AS work_id FROM merge_wish WHERE p='work' AND json_extract(body,'$.send.hostId')=${hostId}
           AND (json_extract(body,'$.wish.stage')='verifying' OR (json_extract(body,'$.wish.stage')='sending'
-            AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs}))) AS n`,
-  );
-  return storedInteger(row?.n, "open work of a host");
-}
+            AND CAST(json_extract(body,'$.send.until') AS INTEGER)>${nowMs}))`,
+    )
+    .map(({ work_id }) => work_id);
 
 function hostOf(
   db: Queries,
@@ -86,7 +90,7 @@ function hostOf(
     revoked: Boolean(set && isWithdrawn(db, revocations, transition, set)),
     present: (lastContactAtMs ?? -Infinity) > nowMs - PRESENT_MS,
     lastContactAtMs,
-    open: openWork(db, hostId, nowMs),
+    openWork: openWork(db, hostId, nowMs),
     held,
   };
 }

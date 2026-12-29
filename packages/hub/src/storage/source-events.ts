@@ -26,6 +26,7 @@ export type SourceEventFamily =
   | "connector-dispute"
   | "trusted-confirmation"
   | "coverage-gap"
+  | "closing-unread"
   | "pull-readiness"
   | "repair-place-wait"
   | "round-standing-wait"

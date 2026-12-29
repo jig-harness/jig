@@ -27,7 +27,7 @@
     "lib/files.ts",
     "lib/markdown-code.ts",
     "lib/markdown-marks.ts",
-    "lib/markdown-refs.ts",
+    "lib/vendor/micromark.mjs",
     "lib/record.ts",
     "lib/retry/**",
     "lib/tree-root.ts",

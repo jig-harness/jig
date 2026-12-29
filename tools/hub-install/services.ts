@@ -42,8 +42,8 @@ export interface UnitCommand {
   readonly paths: HubInstallPaths;
 }
 
-function execStart(
-  input: UnitCommand,
+export function execStart(
+  input: Pick<UnitCommand, "bun">,
   program: string,
   args: readonly string[],
 ): string {
@@ -128,7 +128,11 @@ export function tmpfilesEntry(layout: HubInstallLayout): string {
   return `${UNIT_MARKER}d ${unitLine(layout.runDir)} 0700 ${HUB_USER} ${HUB_USER} -\n`;
 }
 
-function writeOwnedFile(path: string, text: string, owner: number): void {
+export function writeOwnedFile(
+  path: string,
+  text: string,
+  owner: number,
+): void {
   const stat = lstatSync(path, { throwIfNoEntry: false });
   if (stat !== undefined) {
     if (

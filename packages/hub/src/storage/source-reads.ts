@@ -24,6 +24,13 @@ import {
   unchanged,
 } from "./connection.ts";
 import { observePlaceAfterRead } from "./drive-rounds.ts";
+import {
+  closedByDelta,
+  closingKnown,
+  closingUnread,
+  cutLists,
+  keepClosingRead,
+} from "./closing-unread.ts";
 import type { RepairServing } from "./host-load.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
@@ -425,6 +432,8 @@ function commitRead(
   foldReviewRead(tx, input);
   closeGap(tx, captured, observedAtMs);
   completeDeliveryRefresh(tx, captured, observedAtMs);
+  const nowMs = now?.() ?? observedAtMs;
+  keepClosingRead(tx, input, nowMs);
   const { issueTypeUnread, issueType = issueTypeUnread && "" } = input;
   const confirmed = canonicalJson({
     ...JSON.parse(delta),
@@ -432,15 +441,11 @@ function commitRead(
     // The type is no part of the observation, so an offer compares it here.
     // An empty name is a type the read could not see.
     ...(issueType === undefined ? {} : { issueType }),
+    ...closedByDelta(input, observedAtMs),
   });
   addInvalidation(tx, partition, target, confirmed);
   if (input.pullReadiness && coverage === "complete")
-    observePlaceAfterRead(
-      tx,
-      { partition, item: target },
-      now?.() ?? observedAtMs,
-      served,
-    );
+    observePlaceAfterRead(tx, { partition, item: target }, nowMs, served);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -636,6 +641,7 @@ export function settleAbsence(
   verifiedAtMs: number,
 ) {
   closeGap(tx, { partition, target }, verifiedAtMs);
+  closingKnown(tx, { partition, target });
   completeDeliveryRefresh(
     tx,
     {
@@ -782,12 +788,12 @@ export function sourceReadOperations<Result>(
     },
 
     /** Targets whose newest change no trusted read has confirmed, and pull
-     * requests not known to be closed whose last read failed though nothing
-     * changed. Those nobody tried since their newest change come first, oldest
-     * untried change first; the rest follow by their last attempt. A target is
-     * left out while the hold of its last attempt lasts, so that it never
-     * takes the place of one that can be read. `offset` selects a later page
-     * of the same order. */
+     * requests not known to be closed whose last read failed, or did not show
+     * every issue they close, though nothing changed. Those nobody tried since
+     * their newest change come first, oldest untried change first; the rest
+     * follow by their last attempt. A target is left out while the hold of its
+     * last attempt lasts, so that it never takes the place of one that can be
+     * read. `offset` selects a later page of the same order. */
     pendingSourceRefreshes(
       partition: string,
       limit: number,
@@ -842,7 +848,8 @@ export function sourceReadOperations<Result>(
                   LEFT JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
                 WHERE json_extract(e.body,'$.status')='open'
                   AND COALESCE(i.source_state,'open')='open'
-                  AND e.entity NOT IN (SELECT target FROM stale)),
+                  AND e.entity NOT IN (SELECT target FROM stale)
+                UNION ALL ${cutLists(p, openGap("e"))}),
               timed AS (
                 SELECT target,gap,attempted_ms,seen,
                   COALESCE(json_extract(gap,'$.holdUntilAtMs'),0) AS hold_until
@@ -921,6 +928,7 @@ export function sourceReadOperations<Result>(
           });
         if (repeated) return recorded ? changed : unchanged;
         withholdPullReadiness(tx, target);
+        closingUnread(tx, target, observedAtMs);
         appendGap(
           tx,
           target,

@@ -80,6 +80,7 @@ const UNSERVED = "404 not-found";
  * it does not serve them, or has nothing of the kind to show. */
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
+  "api.describe 0": "200",
   "health.use 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",
@@ -120,6 +121,8 @@ const TOLD: Readonly<Record<string, string>> = {
   "request.show 0": UNSERVED,
   "receipt.get 0": UNSERVED,
   "thread.get 0": UNSERVED,
+  "working-set 0": "200",
+  "working-set 1": "200 repository",
 };
 
 /** Where one way differs: a token starts no session and issues no token, and
@@ -129,6 +132,8 @@ const TOLD_IN_ONE_WAY: Readonly<Record<string, string>> = {
   "feed cli viewer.token.issue 0": "403 outside-scope",
   "feed cli viewer.token.refresh 0": "403 outside-scope",
   "auth browser viewer.token.issue 0": "409 key-reused",
+  "auth browser working-set 0": "200 repository",
+  "auth browser working-set 1": "409 stale-revision",
 };
 /** The listener for signing in takes no token at all. */
 const NO_TOKENS = "401 unauthorized";

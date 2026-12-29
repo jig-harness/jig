@@ -14,7 +14,7 @@ import {
   refuseKeeping,
 } from "./device-keep.ts";
 import { isPhone, PHONE_QUERY } from "./device.ts";
-import { h, link, notice } from "./dom.ts";
+import { h, link, notice, setText } from "./dom.ts";
 import { EpicView } from "./epic-view.ts";
 import { FleetHealth } from "./fleet-health.ts";
 import { isSilent } from "./health-model.ts";
@@ -32,6 +32,11 @@ import { PushSettings } from "./push-settings.ts";
 import { QueueView } from "./queue-view.ts";
 import { ReadyBadge } from "./ready-badge.ts";
 import { endedAtAddress } from "./ended-filter.ts";
+import {
+  createRepoPicker,
+  createWorkingSet,
+  hiddenNote,
+} from "./repo-picker.ts";
 import { relayHref, relayRoute, type Section } from "./routes.ts";
 import { SentAnswers } from "./sent-answers.ts";
 import { ViewStore } from "./view-store.ts";
@@ -78,11 +83,6 @@ const headings: Record<Section, readonly [title: string, hint: string]> = {
   health: ["Health", "Capacity and holds you can see"],
   account: ["Account", ""],
 };
-
-/** Leaves a text that did not change alone, so nothing announces it again. */
-function setText(node: HTMLElement, text: string): void {
-  if (node.textContent !== text) node.textContent = text;
-}
 
 /** The most hosts that the Hub's health summary lists. */
 const HOSTS_LISTED = 200;
@@ -180,9 +180,14 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       company.tell(NOTICES_GO_ON);
     },
   };
+  const workingSet = createWorkingSet(viewer, () => {
+    palette.update(state, true);
+    paint();
+  });
+  const picker = createRepoPicker(workingSet, signal);
   const profile = new ProfileMenu(themeControl(signal), endDevice, session);
   const apple = /Mac|iPhone|iPad/.test(navigator.platform);
-  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K");
+  const frame = new Frame(profile.root, apple ? "⌘ K" : "Ctrl K", picker.root);
   const { find } = frame;
   const letters = new LetterKeys(storage);
   /** A Hub without feeds has Work and no other list. */
@@ -193,7 +198,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         page === "work" ||
         page === "account",
     );
-  const palette = new SearchPalette(viewer, find, pages, letters);
+  const palette = new SearchPalette(viewer, find, pages, letters, workingSet);
   const skip = link("Skip to main content", "#relay-main", "skip-link");
   const heading = h("span", "");
   const count = h("span", "heading-count");
@@ -202,7 +207,8 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const guidance = h("p", "view-hint");
   const hint = h("span", "");
   const gaps = h("span", "checking-text");
-  guidance.append(hint, gaps);
+  const hidden = hiddenNote(workingSet, title);
+  guidance.append(hidden.root, hint, gaps);
   const quick = new QuickLinks();
   const action = h("div", "page-action");
   const epics = link("Epic progress →", "#epic", "epic-entry");
@@ -306,6 +312,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
         paint();
       },
       listVisible(),
+      workingSet,
     );
     if (section === "merge") {
       refresh = () =>
@@ -345,7 +352,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     pickLabel = undefined;
     action.replaceChildren();
     if (route.section === "queue") {
-      const queue = new QueueView(state);
+      const queue = new QueueView(state, workingSet);
       refresh = () => queue.update(state);
       content = { dispose: () => undefined };
       action.append(queue.action);
@@ -470,6 +477,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
       Boolean(view?.health.degradedSources.length),
     );
     epics.hidden = section !== "work" || listed;
+    picker.update(state);
     profile.update(state, section === "account");
     allWork.hidden = section !== "epic" && section !== "account";
     setText(allWork, section === "account" ? "← Back to Work" : "← All work");
@@ -483,12 +491,19 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     const merge = section === "merge" && view !== undefined;
     const [all, summary] = headings[section];
     // A figure of Last 24 hours shows some work, which its chip names.
-    const name = section === "work" && endedAtAddress() ? "Work" : all;
+    const day = section === "work" && !!endedAtAddress();
+    hidden.update(state);
+    if (day || !["work", "merge", "queue"].includes(section))
+      hidden.root.hidden = true;
+    const isPart = section === "work" && (day || !hidden.root.hidden);
+    const name = isPart ? "Work" : all;
     const counted = merge && pulls ? String(ready) : "";
     setText(heading, name);
     setText(count, counted);
     count.hidden = !counted;
-    setText(hint, summary + (section === "work" ? hostsOnline(state) : ""));
+    // What is hidden takes the place of what the list would hold.
+    const about = hidden.root.hidden ? summary : "";
+    setText(hint, about + (section === "work" ? hostsOnline(state) : ""));
     const gap =
       section === "work" || section === "health"
         ? " · Source coverage is partial"
@@ -624,6 +639,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
   const unsubscribe = viewer.subscribe((next) => {
     const prior = state;
     state = next;
+    workingSet.sync(next);
     bindCredentials();
     const scopeChanged = next.scopeEpoch !== prior.scopeEpoch;
     if (scopeChanged) {
@@ -793,6 +809,7 @@ export function mountRelay(root: HTMLElement, given?: LiveViewer): () => void {
     unsubscribeVault();
     unsubscribeWrites();
     unsubscribeAnswers();
+    workingSet.dispose();
     vault.close();
     badge.dispose();
     company.dispose();
