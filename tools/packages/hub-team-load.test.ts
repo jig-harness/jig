@@ -220,6 +220,20 @@ test("a permanent sign-up refusal fails on the first attempt without restart", a
   expect(calls).toBe(1);
 }, 60_000);
 
+test("a present-phase Hub option is not passed into preparation", async () => {
+  for (const preparationHub of [undefined, () => undefined]) {
+    const ac = new AbortController();
+    const err = await runLoad(ONE, {
+      hub: prep("refuse-join"),
+      ...(preparationHub ? { preparationHub } : {}),
+      signal: ac.signal,
+      onPresentStart: () => ac.abort(new Error("reached-present")),
+    }).catch((e) => e);
+    expect(err).toBeInstanceOf(Error);
+    expect((err as Error).message).toBe("reached-present");
+  }
+}, 60_000);
+
 test("a small load records every delivery, claim and usage report once", async () => {
   // The first host renews only after the usage reports would have gone, as on
   // a slow runner: its lease still has one renewal before its run reports.

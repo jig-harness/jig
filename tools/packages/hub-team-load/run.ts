@@ -239,8 +239,9 @@ async function past(
     if (refused > 0 || reportsIn(program).length !== hosts.length)
       throw new HubFixtureError("the Hub does not have every old report");
   };
+  const { hub: _present, ...prep } = opt;
   const hub = opt.preparationHub?.(n);
-  await serve(program, sources, hub ? { ...opt, hub } : opt, walk);
+  await serve(program, sources, hub ? { ...prep, hub } : prep, walk);
   return { hosts, held: heldBy(claims) };
 }
 
