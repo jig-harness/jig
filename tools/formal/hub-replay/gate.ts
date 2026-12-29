@@ -8,7 +8,12 @@ import * as storageModule from "../../../packages/hub/src/storage/index.ts";
 import { verifyHubContractCases } from "../../design/verify-hub-contract-cases.ts";
 import { evidenceProblems } from "../generate-hub-replay.ts";
 import { archiveProblems, buildArchive } from "./archive.ts";
-import { canonicalJson, type ReplayCase, loadReplayCases } from "./cases.ts";
+import {
+  canonicalJson,
+  loadReplayCases,
+  type ReplayCase,
+  ReplayCaseError,
+} from "./cases.ts";
 import { type Facet, FACETS } from "./compare.ts";
 import type { FieldGap, Projection } from "./fields.ts";
 import { contractSubject } from "./contract-subject.ts";
@@ -34,6 +39,28 @@ import {
 export const READINESS_NOTICE =
   "test readiness only; effect operations were checked at the storage layer";
 
+const GATE_STAGES = [
+  "cases",
+  "evidence",
+  "contract-cases",
+  "contract-replay",
+  "storage-replay",
+  "host-revocation",
+  "faults",
+  "archive",
+] as const;
+
+const KNOWN_STAGES = new Set<string>(GATE_STAGES);
+
+const CASE_DEPENDENT_STAGES: readonly GateStage[] = [
+  "contract-replay",
+  "storage-replay",
+  "faults",
+  "archive",
+];
+
+export type GateStage = (typeof GATE_STAGES)[number];
+
 export interface GateOptions {
   root?: string;
   /** Replace the recorded cases (tests). */
@@ -41,8 +68,14 @@ export interface GateOptions {
   storage?: StorageModule;
   /** Build the archive without comparing it with the one on disk. */
   writing?: boolean;
-  /** Skip a stage by name. */
-  skip?: readonly string[];
+  /** Skip named stages. */
+  skip?: readonly GateStage[];
+  /** Run only these named stages (tests). When omitted, every stage runs. */
+  stages?: readonly GateStage[];
+  /** Precomputed replay runs when running the archive stage without replay stages (tests). */
+  replayed?: readonly SubjectRun[];
+  /** Precomputed fault results when running the archive stage without the faults stage (tests). */
+  faults?: readonly FaultResult[];
 }
 
 export interface StageResult {
@@ -91,6 +124,8 @@ export interface GateReport {
   projections: ({ subject: string } & Projection)[];
   /** Fields of the model's state no layer is compared on. */
   modelOnly: readonly { field: string; reason: string }[];
+  /** Runs recorded by the replay stages (excluded from `--json` output). */
+  runs: SubjectRun[];
   /** What formal/hub/replay-archive.json should hold. */
   archive: unknown;
   totalMs: number;
@@ -238,20 +273,71 @@ async function timed(
   stages.push({ name, ms: Math.round(performance.now() - started), failures });
 }
 
+function assertKnownStages(
+  option: "stages" | "skip",
+  names: readonly string[] | undefined,
+): void {
+  if (!names) return;
+  for (const name of names) {
+    if (!KNOWN_STAGES.has(name))
+      throw new ReplayCaseError(`Unknown gate stage in ${option}: ${name}`);
+  }
+}
+
+function assertArchiveInputs(
+  includes: (name: GateStage) => boolean,
+  options: GateOptions,
+): void {
+  if (!includes("archive")) return;
+  const missingReplays =
+    !includes("contract-replay") || !includes("storage-replay");
+  if (missingReplays && (!options.replayed || options.replayed.length === 0))
+    throw new ReplayCaseError(
+      "Archive stage requires replay stages or precomputed replayed runs",
+    );
+  if (!includes("faults") && (!options.faults || options.faults.length === 0))
+    throw new ReplayCaseError(
+      "Archive stage requires the faults stage or precomputed faults",
+    );
+}
+
+function stageFilter(options: GateOptions): (name: GateStage) => boolean {
+  assertKnownStages("stages", options.stages);
+  assertKnownStages("skip", options.skip);
+  const skip = new Set<string>(options.skip ?? []);
+  const selected =
+    options.stages === undefined ? undefined : new Set<string>(options.stages);
+  const includes = (name: GateStage) =>
+    !skip.has(name) && (selected === undefined || selected.has(name));
+  if (!GATE_STAGES.some(includes))
+    throw new ReplayCaseError("Gate stage selection leaves no stage to run");
+  const missingCases = CASE_DEPENDENT_STAGES.filter(includes);
+  if (!includes("cases") && missingCases.length > 0)
+    throw new ReplayCaseError(
+      `Gate stage selection requires cases before ${missingCases.join(", ")}`,
+    );
+  assertArchiveInputs(includes, options);
+  return includes;
+}
+
+function initialList<T>(items: readonly T[] | undefined): T[] {
+  return items ? [...items] : [];
+}
+
 export async function runGate(options: GateOptions = {}): Promise<GateReport> {
   const started = performance.now();
   const root = options.root ?? rootOf();
-  const skip = new Set(options.skip ?? []);
+  const includes = stageFilter(options);
   const stages: StageResult[] = [];
   let all: ReplayCase[] = [];
-  const replayed: SubjectRun[] = [];
+  const replayed: SubjectRun[] = initialList(options.replayed);
   const coverage: SubjectCoverage[] = [];
-  let faults: FaultResult[] = [];
+  let faults: FaultResult[] = initialList(options.faults);
   const make = contractSubject(root);
   const contract = make([]);
   const storage = storageSubject(options.storage ?? storageModule);
-  const stage = (name: string, run: () => Promise<string[]> | string[]) =>
-    skip.has(name) ? Promise.resolve() : timed(name, stages, run);
+  const stage = (name: GateStage, run: () => Promise<string[]> | string[]) =>
+    includes(name) ? timed(name, stages, run) : Promise.resolve();
 
   await stage("cases", async () => {
     all = options.cases ?? (await loadReplayCases(root));
@@ -264,8 +350,12 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
     () => verifyHubContractCases({ root }).failures,
   );
   const subjects = [contract, storage];
-  for (const subject of subjects) {
-    await stage(`${subject.name}-replay`, async () => {
+  const replayStages: readonly [GateStage, ReplaySubject][] = [
+    ["contract-replay", contract],
+    ["storage-replay", storage],
+  ];
+  for (const [stageName, subject] of replayStages) {
+    await stage(stageName, async () => {
       const runs = await replayAll(subject, cases);
       replayed.push(...runs);
       coverage.push(coverageOf(subject, runs));
@@ -306,6 +396,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
     fieldGaps: subjects.flatMap((s) => s.fieldGaps.map(named(s))),
     projections: subjects.flatMap((s) => s.projections.map(named(s))),
     modelOnly: MODEL_ONLY,
+    runs: replayed,
     archive,
     totalMs: Math.round(performance.now() - started),
     firstFailureMs: failing.length > 0 ? firstFailureAt(stages) : null,

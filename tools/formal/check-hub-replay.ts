@@ -89,7 +89,7 @@ async function main(args: string[]): Promise<number> {
 
 /** The report without the bulky runs and the archive. */
 function jsonReplacer(key: string, value: unknown): unknown {
-  return ["run", "clean", "mutation", "archive"].includes(key)
+  return ["run", "runs", "clean", "mutation", "archive"].includes(key)
     ? undefined
     : value;
 }
