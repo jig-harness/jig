@@ -1,0 +1,101 @@
+---
+// What changed in each part of Jig, from the change notes (lib/data/moving.ts).
+// A part with nothing new in that time is not on the page.
+import type { NewThing, Part } from "../lib/data/moving.ts";
+import { dateLabel } from "../lib/releases.ts";
+
+interface Props {
+  things: readonly NewThing[];
+}
+const { things } = Astro.props;
+
+/** The newest of each part; every entry links to its note. */
+const SHOWN = 4;
+interface Group {
+  title: string;
+  note: string;
+  /** Each part with the heading it gets in its group, if any. */
+  parts: readonly [Part, string?][];
+}
+const GROUPS: readonly Group[] = [
+  {
+    title: "For the next version you can install",
+    note: "These changes are merged and come with the next release.",
+    parts: [["skills"]],
+  },
+  {
+    title: "With a hub",
+    note: "The hub and its dashboard run Jig's own development and have no public release.",
+    parts: [["dashboard", "Dashboard"], ["hub", "Hub and machines"], ["tools", "Agents and trackers"]],
+  },
+  {
+    title: "Guides and practices",
+    note: "Anyone can read and copy these.",
+    parts: [["guides"]],
+  },
+];
+const groups = GROUPS.map(({ parts, ...group }) => ({
+  ...group,
+  lists: parts
+    .map(([part, heading]) => ({ heading, list: things.filter((t) => t.part === part).slice(0, SHOWN) }))
+    .filter(({ list }) => list.length > 0),
+})).filter(({ lists }) => lists.length > 0);
+/** The day and the month: everything here is a few days old. */
+const day = (date: string) => dateLabel(date).replace(/ \d{4}$/, "");
+---
+
+{groups.map(({ title, note, lists }, i) => (
+  <section class="part" id={i === 0 ? "recent" : undefined}>
+    <h2>{title}</h2>
+    <p class="note">{note}</p>
+    {lists.map(({ heading, list }) => (
+      <>
+        {heading && <h3>{heading}</h3>}
+        <ul class="rows">
+          {list.map((t) => (
+            <li><time datetime={t.date}>{day(t.date)}</time><a href={t.href}>{t.text}</a></li>
+          ))}
+        </ul>
+      </>
+    ))}
+  </section>
+))}
+
+<style>
+  h3 {
+    margin: 26px 0 4px;
+    font-size: 19px;
+  }
+  .rows {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 74px minmax(0, 1fr);
+    gap: 4px 14px;
+    padding: 12px 0;
+    border-top: 1px solid var(--line);
+    line-height: 1.5;
+  }
+  time {
+    color: var(--muted);
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  a {
+    color: var(--ink);
+    text-decoration-color: var(--line);
+    text-underline-offset: 4px;
+    text-wrap: pretty;
+  }
+  a:hover {
+    text-decoration-color: var(--accent);
+  }
+  @media (width <= 620px) {
+    li {
+      grid-template-columns: minmax(0, 1fr);
+    }
+  }
+</style>

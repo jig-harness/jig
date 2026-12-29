@@ -35,6 +35,10 @@ gates ask for a note only where `plugin/` changes.
 
 ## Writing one
 
+The website's [What's new](https://jig-harness.dev/whats-new/) shows the first
+sentence of each entry under Added, unless it holds code or a name only Jig's
+own code uses. Let that sentence say what a person can now do, in plain words.
+
 ```markdown
 ---
 release: minor
