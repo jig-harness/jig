@@ -256,16 +256,16 @@ export async function acquireAfterPendingPass(
     return acquire(lock, pr);
   const claim = claimOf(row, lock.stateDir);
   if (claimAlive(claim) && claim.pendingPassActive) return acquire(lock, pr);
-  if (!holderGone(claim))
+  if (claimAlive(claim) || (samePidNamespace(claim) && !holderGone(claim)))
     fail(
       11,
       `drive.ts: ${lock.what} lock retains an unwitnessed pass. Recheck it on its original host after the driver exits, then re-arm once the scan is clear.`,
     );
-  const fault = await pendingPassFault(row, fallback);
+  const fault = await pendingPassFault(row, fallback, lock.stateDir, true);
   if (fault !== null)
     fail(
       11,
-      `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${fault}. Recheck the processes on the original host and re-arm once the scan is clear.`,
+      `drive.ts: ${lock.what} lock retains an unwitnessed pass: ${fault}.`,
     );
   acquire(lock, pr, row);
   if (fallback) removeFallbackPendingPass(rk(lock.stateDir, row.token));

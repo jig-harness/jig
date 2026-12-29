@@ -1,7 +1,7 @@
 /**
  * drive-pr suite: real-driver 5-step SIGKILL matrix (plain start and --take-over,
  * with and without detached unmarked helper) and real full-disk mount proofs
- * (jig#2988 part 1).
+ * for Linux per-pass systemd scope isolation.
  */
 import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -49,7 +49,7 @@ async function waitForFile(path: string, timeoutMs = 20_000): Promise<boolean> {
 }
 
 describe.skipIf(!linux)(
-  "Linux per-pass scope crash and full-disk durability (jig#2988 part 1)",
+  "Linux per-pass scope crash and full-disk durability",
   () => {
     const driveArgs = (cmd: string[], maxRounds = "1") => [
       "--no-head-sync",

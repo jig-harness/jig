@@ -292,8 +292,9 @@ type Meta = {
   pending?: pp.PendingPass | undefined;
   locks?: readonly DriveLock[] | undefined;
 };
-function trackPass({ pending: p, locks: l }: Meta, cg: PassScope) {
+function trackPass({ pending: p, locks: l }: Meta, cg: PassScope, t?: number) {
   if (!p) return null;
+  if (t && t > 0) p.limitSec = Math.ceil(t);
   let pid: number | undefined;
   let stop: (() => void) | undefined;
   const lb = pp.passStartLowerBound();
@@ -335,7 +336,7 @@ export async function runRoundPass(
   let tr: ReturnType<typeof trackPass> = null;
   let result: RunResult | undefined;
   try {
-    tr = trackPass({ round, pending, locks }, cg);
+    tr = trackPass({ round, pending, locks }, cg, options.timeoutSec);
     result = await runObservedPass(cg ? cg.wrapArgv(passArgv) : passArgv, {
       ...options,
       env: prepared.installed.env,

@@ -165,7 +165,7 @@ async function retainedPass(
   if (row === null) return null;
   const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
   if (pendingPassOf(row) === null && fallback === null) return null;
-  return pendingPassFault(row, fallback);
+  return pendingPassFault(row, fallback, stateDir);
 }
 
 /** A lock holder proved dead on this host: gone once no process works in the run's tree, else unknown with why. */

@@ -712,13 +712,17 @@ export async function runBwrapFullDiskPhase(
   const rd = d1.stderr.getReader();
   const dec = new TextDecoder();
   let saw = false;
+  type ChunkRead = { done: boolean; value?: Uint8Array | undefined };
+  let pendingRead: Promise<ChunkRead> | null = rd.read();
   const dl = Date.now() + 15_000;
-  while (!saw && Date.now() < dl) {
-    const res = await Promise.race([
-      rd.read(),
+  while (!saw && pendingRead !== null && Date.now() < dl) {
+    const res: ChunkRead | null = await Promise.race([
+      pendingRead,
       Bun.sleep(100).then(() => null),
     ]);
-    if (res && !res.done) {
+    if (res === null) continue;
+    pendingRead = res.done ? null : rd.read();
+    if (!res.done) {
       chunks.push(dec.decode(res.value));
       if (chunks.join("").includes("Staying alive and keeping the locks"))
         saw = true;
@@ -726,10 +730,11 @@ export async function runBwrapFullDiskPhase(
   }
   if (!saw) throw new Error(`w4 did not stay alive: ${chunks.join("")}`);
   rmSync(join(mnt, "filler"), { force: true });
-  while (true) {
-    const r = await rd.read();
+  while (pendingRead !== null) {
+    const r = await pendingRead;
     if (r.done) break;
     chunks.push(dec.decode(r.value));
+    pendingRead = rd.read();
   }
   expectSpawnExit(
     { exitCode: await d1.exited, stdout: null, stderr: chunks.join("") },

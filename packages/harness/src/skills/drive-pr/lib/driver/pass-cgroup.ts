@@ -22,9 +22,8 @@ type Stat = NonNullable<ReturnType<typeof a.statOf>>;
 type Tgt = { ownedCgroup?: OwnedCgroup };
 type Env = NodeJS.ProcessEnv;
 type Uid = number | undefined;
-const FL = "--user --scope --quiet --collect --expand-environment=no".split(
-  " ",
-);
+const F = "--user --scope --quiet --collect --expand-environment=no";
+const FL = F.split(" ");
 const GATE =
   '_e="$1"; _w="$2"; _c0="$3"; _m0="$4"; shift 4; _c=$("$_c0" /proc/self/cgroup 2>/dev/null) || exit 125; [ "$_c" = "0::$_e" ] || exit 125; _u=$(umask); umask 077; printf "%s\n%s\n" "$$" "$_c" > "$_w.tmp" && "$_m0" -f "$_w.tmp" "$_w" || exit 125; umask "$_u"; unset _e _w _c0 _m0 _c _u; exec "$@"';
 const { O_RDONLY: RD, O_NOFOLLOW: NF, O_NONBLOCK: NB } = fs.constants;
@@ -98,10 +97,10 @@ export async function preparePassCgroup(
   const base = { mode: "scope" as const, path };
   const sync = (t: Tgt, pid: Uid, fin: boolean) => {
     if (t.ownedCgroup?.entered) return true;
-    const f = pid ? verifyWitnessFile(w, path, pid) : "not started";
-    if (f === null) t.ownedCgroup = { ...base, entered: true };
-    else if (fin) t.ownedCgroup = { ...base, entered: false, fault: f };
-    return Boolean(t.ownedCgroup?.entered);
+    const ok = Boolean(pid && verifyWitnessFile(w, path, pid) === null);
+    if (ok) t.ownedCgroup = { ...base, entered: true };
+    else if (fin) t.ownedCgroup = { ...base, entered: false, pending: true };
+    return ok;
   };
   return {
     expectedPath: path,
@@ -130,7 +129,7 @@ function locateScope(cgPath: string): string {
     for (const part of cgPath.slice(1).split("/")) {
       const next = join(cur, part);
       const st = fs.lstatSync(next);
-      if (st.isSymbolicLink() || !st.isDirectory())
+      if (!st.isDirectory() || st.isSymbolicLink())
         return msg(`${part} not dir`);
       cur = next;
     }

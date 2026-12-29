@@ -60,6 +60,8 @@ export interface PendingPass {
   cgroupNamespace?: string;
   ownedCgroup?: cg.OwnedCgroup;
   syncOwnedCgroup?: () => void;
+  limitSec?: number;
+  uptimeSec?: number;
 }
 
 /**
@@ -67,7 +69,11 @@ export interface PendingPass {
  * some processes but could not inspect others says so in `unknown` too: a
  * process it could not inspect may still be running.
  */
-export type PendingScan = { tasks: PendingTask[] } | { unknown: string };
+export type PendingScan =
+  | { tasks: PendingTask[] }
+  | { unknown: string; uninspectable?: true };
+const un = (unknown: string): PendingScan => ({ unknown, uninspectable: true });
+const onlyUnk = (k: string, n: number) => k === "unknown" && n === 1;
 
 /** How much of a program name the driver prints. */
 const COMMAND_CHARS = 80;
@@ -357,9 +363,7 @@ function judgePid(pid: number, dir: string, st: CStat, look: Look): Carried {
  * process group, read from `/proc`, with the reasons a process of this user
  * could not be inspected; `null` when `/proc` cannot be listed.
  */
-function pendingTasksLinux(
-  pass: PendingPass,
-): { tasks: PendingTask[]; uninspected: string[] } | null {
+function pendingTasksLinux(pass: PendingPass) {
   let entries: string[];
   try {
     entries = readdirSync(procRoot());
@@ -393,7 +397,8 @@ function pendingTasksLinux(
   }
   if (sawEmptied(look.pgid, stats)) emptiedGroups.add(pass);
   judgeGroup(pass, byGroup, { tasks, uninspected });
-  return { tasks, uninspected };
+  const only = onlyUnk(look.owned.kind, tasks.length + uninspected.length);
+  return { tasks, uninspected, only };
 }
 
 /**
@@ -412,14 +417,12 @@ async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
     return viaProc.uninspected.length > 0
       ? {
           unknown: `possible pass processes could not be inspected: ${viaProc.uninspected.join(", ")}`,
+          ...(viaProc.only ? { uninspectable: true as const } : {}),
         }
       : { tasks: viaProc.tasks };
   if (process.platform === "linux" && pass.token !== "")
-    return {
-      unknown: "/proc cannot be listed to check for detached pass processes",
-    };
-  if (pgid === undefined)
-    return { unknown: "the pass had no process group to check" };
+    return un("/proc cannot be listed to check for detached pass processes");
+  if (pgid === undefined) return un("the pass had no process group to check");
   return groupTasks(pgid, await processTable());
 }
 
@@ -429,7 +432,7 @@ async function scanPendingTasks(pass: PendingPass): Promise<PendingScan> {
  * may have emptied, and its number gone to a stranger's, before this look.
  */
 function groupTasks(pgid: number, rows: ProcessRow[] | null): PendingScan {
-  if (rows === null) return { unknown: "the process listing (ps) failed" };
+  if (rows === null) return un("the process listing (ps) failed");
   const group = rows.filter(
     (row) =>
       row.pgid === pgid && row.pid !== process.pid && !row.stat.startsWith("Z"),

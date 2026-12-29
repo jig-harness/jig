@@ -2,7 +2,7 @@
  * drive-pr suite: Condition 1 fault table, --collect ENOENT rules, witness file
  * validation, moved-process handling under user@<uid>.service, user-service
  * opt-out, gate-tool lookup, Plan Test 6 fallback, and bounded hung-bus wait
- * (jig#2988 part 1).
+ * for Linux per-pass systemd scope isolation.
  */
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -73,7 +73,7 @@ useDrivePrSuite();
 usePassCgroupCleanup();
 
 describe.skipIf(!linux)(
-  "Linux per-pass systemd scope faults and fallbacks (jig#2988 part 1)",
+  "Linux per-pass systemd scope faults and fallbacks",
   () => {
     describe("Condition 1 fault table and --collect ENOENT rules", () => {
       const ns = linux ? readlinkSync("/proc/self/ns/cgroup") : "cgroup:[1]";
@@ -878,9 +878,10 @@ describe.skipIf(!linux)(
 
         // Unreadable fallback fails closed even while SQLite row is valid
         writeFileSync(fbFile, "{broken json");
-        expect(await pendingPassFault(row, null, stateDir)).toBe(
-          "the retained pass identity is unreadable",
-        );
+        const badFb = await pendingPassFault(row, null, stateDir);
+        expect(badFb).toContain("the retained pass identity is unreadable");
+        expect(badFb).toContain(fbFile);
+        expect(badFb).toContain("remove");
         expect(pendingPassMeta(row, stateDir).active).toBe(false);
 
         // Restore SQLite writes -> committing to SQLite removes the fallback file
