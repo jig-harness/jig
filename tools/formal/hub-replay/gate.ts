@@ -8,7 +8,12 @@ import * as storageModule from "../../../packages/hub/src/storage/index.ts";
 import { verifyHubContractCases } from "../../design/verify-hub-contract-cases.ts";
 import { evidenceProblems } from "../generate-hub-replay.ts";
 import { archiveProblems, buildArchive } from "./archive.ts";
-import { canonicalJson, type ReplayCase, loadReplayCases } from "./cases.ts";
+import {
+  canonicalJson,
+  loadReplayCases,
+  type ReplayCase,
+  ReplayCaseError,
+} from "./cases.ts";
 import { type Facet, FACETS } from "./compare.ts";
 import type { FieldGap, Projection } from "./fields.ts";
 import { contractSubject } from "./contract-subject.ts";
@@ -34,7 +39,7 @@ import {
 export const READINESS_NOTICE =
   "test readiness only; effect operations were checked at the storage layer";
 
-export const GATE_STAGES = [
+const GATE_STAGES = [
   "cases",
   "evidence",
   "contract-cases",
@@ -45,6 +50,15 @@ export const GATE_STAGES = [
   "archive",
 ] as const;
 
+const KNOWN_STAGES = new Set<string>(GATE_STAGES);
+
+const CASE_DEPENDENT_STAGES: readonly GateStage[] = [
+  "contract-replay",
+  "storage-replay",
+  "faults",
+  "archive",
+];
+
 export type GateStage = (typeof GATE_STAGES)[number];
 
 export interface GateOptions {
@@ -54,13 +68,13 @@ export interface GateOptions {
   storage?: StorageModule;
   /** Build the archive without comparing it with the one on disk. */
   writing?: boolean;
-  /** Skip a stage by name. */
-  skip?: readonly string[];
+  /** Skip named stages. */
+  skip?: readonly GateStage[];
   /** Run only these named stages (tests). When omitted, every stage runs. */
   stages?: readonly GateStage[];
-  /** Precomputed replay runs when running the archive stage alone (tests). */
+  /** Precomputed replay runs when running the archive stage without replay stages (tests). */
   replayed?: readonly SubjectRun[];
-  /** Precomputed fault results when running the archive stage alone (tests). */
+  /** Precomputed fault results when running the archive stage without the faults stage (tests). */
   faults?: readonly FaultResult[];
 }
 
@@ -259,12 +273,51 @@ async function timed(
   stages.push({ name, ms: Math.round(performance.now() - started), failures });
 }
 
+function assertKnownStages(
+  option: "stages" | "skip",
+  names: readonly string[] | undefined,
+): void {
+  if (!names) return;
+  for (const name of names) {
+    if (!KNOWN_STAGES.has(name))
+      throw new ReplayCaseError(`Unknown gate stage in ${option}: ${name}`);
+  }
+}
+
+function assertArchiveInputs(
+  includes: (name: GateStage) => boolean,
+  options: GateOptions,
+): void {
+  if (!includes("archive")) return;
+  const missingReplays =
+    !includes("contract-replay") || !includes("storage-replay");
+  if (missingReplays && (!options.replayed || options.replayed.length === 0))
+    throw new ReplayCaseError(
+      "Archive stage requires replay stages or precomputed replayed runs",
+    );
+  if (!includes("faults") && (!options.faults || options.faults.length === 0))
+    throw new ReplayCaseError(
+      "Archive stage requires the faults stage or precomputed faults",
+    );
+}
+
 function stageFilter(options: GateOptions): (name: GateStage) => boolean {
-  const skip = new Set(options.skip ?? []);
+  assertKnownStages("stages", options.stages);
+  assertKnownStages("skip", options.skip);
+  const skip = new Set<string>(options.skip ?? []);
   const selected =
     options.stages === undefined ? undefined : new Set<string>(options.stages);
-  return (name) =>
+  const includes = (name: GateStage) =>
     !skip.has(name) && (selected === undefined || selected.has(name));
+  if (!GATE_STAGES.some(includes))
+    throw new ReplayCaseError("Gate stage selection leaves no stage to run");
+  const missingCases = CASE_DEPENDENT_STAGES.filter(includes);
+  if (!includes("cases") && missingCases.length > 0)
+    throw new ReplayCaseError(
+      `Gate stage selection requires cases before ${missingCases.join(", ")}`,
+    );
+  assertArchiveInputs(includes, options);
+  return includes;
 }
 
 function initialList<T>(items: readonly T[] | undefined): T[] {

@@ -13,12 +13,7 @@ import {
   STORAGE_FAULTS,
   storageFaults,
 } from "./hub-replay/faults.ts";
-import {
-  GATE_STAGES,
-  type GateReport,
-  runGate,
-  unexercised,
-} from "./hub-replay/gate.ts";
+import { type GateReport, runGate, unexercised } from "./hub-replay/gate.ts";
 import { mutatedText, MutationError } from "./hub-replay/mutated-storage.ts";
 import { formatReport } from "./hub-replay/report.ts";
 import { reproduce } from "./hub-replay/reproduce.ts";
@@ -48,7 +43,69 @@ test("the joined gate passes on the tree", () => {
 });
 
 test("the default gate runs every stage in order", () => {
-  expect(report.stages.map((s) => s.name)).toEqual([...GATE_STAGES]);
+  expect(report.stages.map((s) => s.name)).toEqual([
+    "cases",
+    "evidence",
+    "contract-cases",
+    "contract-replay",
+    "storage-replay",
+    "host-revocation",
+    "faults",
+    "archive",
+  ]);
+});
+
+test("invalid or empty gate stage selections are refused", async () => {
+  await expect(runGate({ root, stages: [] })).rejects.toThrow(
+    "no stage to run",
+  );
+  await expect(
+    runGate({ root, stages: ["evidence"], skip: ["evidence"] }),
+  ).rejects.toThrow("no stage to run");
+  await expect(
+    runGate({
+      root,
+      skip: [
+        "cases",
+        "evidence",
+        "contract-cases",
+        "contract-replay",
+        "storage-replay",
+        "host-revocation",
+        "faults",
+        "archive",
+      ],
+    }),
+  ).rejects.toThrow("no stage to run");
+  await expect(runGate({ root, stages: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in stages: archiv",
+  );
+  await expect(runGate({ root, skip: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in skip: archiv",
+  );
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["archive"],
+      replayed: report.runs,
+      faults: report.faults,
+    }),
+  ).rejects.toThrow("requires cases before archive");
+  await expect(runGate({ root, skip: ["cases"] })).rejects.toThrow(
+    "requires cases before",
+  );
+  await expect(
+    runGate({ root, cases, stages: ["cases", "archive"] }),
+  ).rejects.toThrow("requires replay stages or precomputed replayed runs");
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["cases", "archive"],
+      replayed: report.runs,
+    }),
+  ).rejects.toThrow("requires the faults stage or precomputed faults");
 });
 
 test("each model fault is caught by the model and a broken storage guard, each restore fault by storage and each stand-in fault by the contract replay", () => {
