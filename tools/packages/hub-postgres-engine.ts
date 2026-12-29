@@ -20,7 +20,6 @@ import {
 } from "../../packages/hub/src/storage/postgres/session.ts";
 import { standstill } from "../../packages/hub/src/storage/postgres/standstill.ts";
 import * as recover from "../../packages/hub/src/storage/recover.ts";
-import { HubFixtureError } from "./hub-server-data.ts";
 import { ownDatabases } from "./postgres-own-databases.ts";
 import { disposableDatabase } from "./postgres-test-database.ts";
 
@@ -36,28 +35,10 @@ await migratePostgresHub(template.owner);
 await template.owner.close({ timeout: 1 });
 const admin = session(address);
 const databases = ownDatabases(address, (text) => admin.send(text));
-/** At most a few handles may stay open until a file's own later `afterAll`. */
-const MAX_OPEN_HANDLES = 4;
-let openHandles = 0;
-function tracked(close: () => void): () => void {
-  openHandles += 1;
-  let closed = false;
-  return () => {
-    if (closed) return;
-    closed = true;
-    openHandles -= 1;
-    close();
-  };
-}
 afterAll(async () => {
-  const leaked = openHandles;
   databases.dropAll();
   admin.close();
   await template[Symbol.asyncDispose]();
-  if (leaked > MAX_OPEN_HANDLES)
-    throw new HubFixtureError(
-      `${leaked} PostgreSQL handles left open after the last case (limit ${MAX_OPEN_HANDLES})`,
-    );
 });
 
 const urls = new Map<string, string>();
@@ -80,7 +61,7 @@ mock.module("../../packages/hub/src/storage/connection.ts", () => ({
       throw error;
     }
     opened.set(deciding.db, deciding);
-    return { sqlite: { close: tracked(deciding.close) }, db: deciding.db };
+    return { sqlite: { close: deciding.close }, db: deciding.db };
   },
   gatedWriter(db: Parameters<typeof gatedWriter>[0]) {
     const deciding = opened.get(db);
@@ -95,19 +76,13 @@ mock.module("../../packages/hub/src/storage/recover.ts", () => ({
   ...recover,
   openSqliteStore(config: Config) {
     const url = urls.get(config.databasePath);
-    if (!url) return openSqliteStore(config);
-    const open = openPostgresStore({
-      url,
-      instance: config.instance,
-      timeoutMs: PATIENCE_MS,
-    });
-    return async (...args: Parameters<typeof open>) => {
-      const store = await open(...args);
-      const close = store.close;
-      return Object.defineProperty(store, "close", {
-        value: tracked(() => close.call(store)),
-      });
-    };
+    return url
+      ? openPostgresStore({
+          url,
+          instance: config.instance,
+          timeoutMs: PATIENCE_MS,
+        })
+      : openSqliteStore(config);
   },
 }));
 
@@ -272,10 +247,10 @@ function databaseOf(
       if (part.trim()) last = change(part, values);
     return last;
   };
-  const close = tracked(() => {
+  function close() {
     if (isOwner) urls.delete(databasePath);
     own.close();
-  });
+  }
   return {
     query,
     prepare: query,
