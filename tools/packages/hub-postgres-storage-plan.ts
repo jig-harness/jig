@@ -31,18 +31,24 @@ export const storagePartFiles: readonly string[] = discoverPartFiles();
 /** The hosted runner has four cores, and two halves of a shard at once. */
 export const TOGETHER = 3;
 
-export const DEFAULT_SECONDS = 6;
+/** Fixed, careful estimate for a storage test file without a measured entry in
+ * `SECONDS`, so a newly added storage test is dealt to a part without turning
+ * `main` red solely because nobody measured it yet. */
+export const DEFAULT_SECONDS = 30;
 
 /** 95th-percentile slow hosted runner factor across 100 jobs (20 green `main`
- * runs, 2026-12-28 to 2026-12-29); aim is no part above 110 s there. */
+ * runs, 2026-12-28 to 2026-12-29). Target 130 s at 1.39x still ends within the
+ * 160 s limit at 1.7x (130 / 1.39 * 1.7 = 159.0 s <= 160 s), and the slowest
+ * runner in the last hosted run was 1.40x. */
 export const SLOW_RUNNER_FACTOR = 1.39;
-export const SLOW_RUNNER_TARGET_SECONDS = 110;
+export const SLOW_RUNNER_TARGET_SECONDS = 130;
 
 /** Unbiased median seconds per file across 20 green `main` runs of `gates`
  * (11 to 20 hosted observations per file, 2026-12-28 to 2026-12-29), normalized
  * to a 1.0x median runner. Split files share their parent's time by the hosted
  * ratio observed on run 52381043399 (`measurement-portions` 50/50;
- * `jira-keys-matrix`/`jira-keys` 68/32). Unmeasured files default to
+ * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from its
+ * hosted run (24.7 s, rounded to 25 s). Unmeasured files default to
  * `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-charges": 75,
@@ -67,6 +73,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "standing-waits": 29,
   "jira-keys": 28,
   recovery: 28,
+  "closing-unread": 25,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,
@@ -111,13 +118,90 @@ export const SECONDS: Readonly<Record<string, number>> = {
 };
 
 const shortNameOf = (file: string) =>
-  basename(file, ".test.ts").replace("hub-storage-", "");
+  basename(file, ".test.ts").replace(/^hub-storage-/, "");
 
-export const hasMeasuredSeconds = (file: string) =>
-  Object.hasOwn(SECONDS, shortNameOf(file));
+export const hasMeasuredSeconds = (
+  file: string,
+  table: Readonly<Record<string, number>> = SECONDS,
+) => Object.hasOwn(table, shortNameOf(file));
 
-export const secondsOf = (file: string) =>
-  SECONDS[shortNameOf(file)] ?? DEFAULT_SECONDS;
+export const secondsOf = (
+  file: string,
+  table: Readonly<Record<string, number>> = SECONDS,
+) => table[shortNameOf(file)] ?? DEFAULT_SECONDS;
+
+export interface StoragePartsValidation {
+  readonly problems: readonly string[];
+  readonly unmeasured: readonly string[];
+}
+
+function checkPartFiles(
+  part: readonly string[],
+  partNumber: number,
+  tracked: ReadonlySet<string>,
+  seen: Map<string, number>,
+  problems: string[],
+): void {
+  if (part.length === 0) {
+    problems.push(`storage part ${partNumber} is empty`);
+    return;
+  }
+  for (const file of part) {
+    if (!tracked.has(file)) {
+      problems.push(`storage part ${partNumber} names missing file: ${file}`);
+    }
+    const firstPart = seen.get(file);
+    if (firstPart !== undefined) {
+      problems.push(
+        `${file} appears in multiple storage parts (${firstPart} and ${partNumber})`,
+      );
+    } else {
+      seen.set(file, partNumber);
+    }
+  }
+}
+
+function staleSecondsProblems(
+  files: readonly string[],
+  table: Readonly<Record<string, number>>,
+): string[] {
+  const presentNames = new Set(files.map(shortNameOf));
+  return Object.keys(table)
+    .sort()
+    .filter((name) => !presentNames.has(name))
+    .map((name) => `SECONDS entry "${name}" has no matching storage test file`);
+}
+
+/** Validates that `parts` cover `files` exactly once with no empty parts, no
+ * missing files, and no stale entries in `table`. Unmeasured files are
+ * reported separately so they stay green at `DEFAULT_SECONDS`. */
+export function validateStorageParts(
+  files: readonly string[],
+  parts: readonly (readonly string[])[],
+  table: Readonly<Record<string, number>> = SECONDS,
+): StoragePartsValidation {
+  const problems: string[] = [];
+  const tracked = new Set(files);
+  const seen = new Map<string, number>();
+
+  for (const [index, part] of parts.entries()) {
+    checkPartFiles(part, index + 1, tracked, seen, problems);
+  }
+  for (const file of files) {
+    if (!seen.has(file)) problems.push(`${file} is in no storage part`);
+  }
+  problems.push(...staleSecondsProblems(files, table));
+
+  const unmeasured = files.filter((file) => !hasMeasuredSeconds(file, table));
+  return { problems, unmeasured };
+}
+
+/** Formats a diagnostic line naming unmeasured storage files counted at
+ * `DEFAULT_SECONDS`, or empty when every file is measured. */
+export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
+  if (unmeasured.length === 0) return "";
+  return `unmeasured storage test files (counted at ${DEFAULT_SECONDS} s each; add hosted times to SECONDS in tools/packages/hub-postgres-storage-plan.ts): ${unmeasured.join(", ")}`;
+}
 
 /** After #5473 and #5277 rebalanced the PostgreSQL shards, Part 5's median
  * speed across 20 green `main` runs is 1.02x (matching Parts 2-4), so every

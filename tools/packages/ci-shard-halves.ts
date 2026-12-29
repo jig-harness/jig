@@ -3,7 +3,10 @@ import {
   type ShardPhase,
   shardOfUnnamed,
 } from "./ci-shards-manifest.ts";
-import { storagePartEstimatedSeconds } from "./hub-postgres-storage-plan.ts";
+import {
+  PART_FILE_RE,
+  storagePartEstimatedSeconds,
+} from "./hub-postgres-storage-plan.ts";
 
 type PackageHalves = [ShardPhase[], ShardPhase[]];
 
@@ -30,7 +33,7 @@ export function withDiscoveredPackageTests(
 
 /** Seconds of each file on a hosted runner, its own start-up included:
  * 2026-12-28 `main` medians for unsplit files, shared 3-worker estimates from
- * `hub-postgres-storage-plan.ts` for the six storage-test parts, and hosted
+ * `hub-postgres-storage-plan.ts` for the numbered storage-test parts, and hosted
  * medians / case sums for the split walkthroughs. A half runs whole files, so
  * a file that nears the single-file cap is split over a shared fixture. */
 const fileSeconds: Readonly<Record<string, number>> = {
@@ -130,8 +133,10 @@ function addFile(half: ShardPhase[], phase: ShardPhase, file: string) {
   else half.push(grown);
 }
 
-/** Two halves of whole files that take about the same time: the slowest file
- * first, and each to the half that has less so far. */
+/** Two halves of whole files that take about the same time: any storage-part
+ * files (`hub-postgres-storage-<number>`) stay in one half so two 3-worker
+ * runs never contend on a 4-core runner, and the remaining files go largest
+ * first to whichever half has less so far. */
 export function planPackageHalves(
   phases: readonly ShardPhase[],
 ): PackageHalves {
@@ -141,7 +146,13 @@ export function planPackageHalves(
     .flatMap((phase) => phase.files.map((file) => ({ phase, file })))
     .map((run) => ({ ...run, seconds: packageTestSeconds([run.file]) }))
     .sort((left, right) => right.seconds - left.seconds);
-  for (const run of runs) {
+  const storageRuns = runs.filter(({ file }) => PART_FILE_RE.test(file));
+  const otherRuns = runs.filter(({ file }) => !PART_FILE_RE.test(file));
+  for (const run of storageRuns) {
+    addFile(halves[0], run.phase, run.file);
+    seconds[0] += run.seconds;
+  }
+  for (const run of otherRuns) {
     const half = seconds[0] <= seconds[1] ? 0 : 1;
     addFile(halves[half], run.phase, run.file);
     seconds[half] += run.seconds;

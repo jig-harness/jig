@@ -19,11 +19,14 @@
  * - `hub-postgres`: outages of a host or the Hub, kept follow-up refusals,
  *   the recovery checkpoint tests, and every `hub-postgres-*` and `postgres-*`
  *   file that no shard names
- * - `hub-storage`: the sixth part of the storage tests' second run, a host's
- *   refusal, and the PostgreSQL pause walkthroughs
+ * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-6`
+ *   and `hub-postgres-storage-7`, kept in one half so two 3-worker runs never
+ *   overlap), a host's refusal, the Hub program walkthrough, and the PostgreSQL
+ *   pause and flush walkthroughs
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
- * cores busy, so no shard has two parts of it.
+ * cores busy, so `planPackageHalves` keeps any shard's storage parts in one
+ * half and two parts never run at once.
  */
 export type PhaseKind = "walkthrough" | "retry" | "checkpoint";
 
@@ -311,21 +314,15 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "walkthrough",
         files: [
-          "tools/packages/hub-program.test.ts",
           "tools/packages/hub-sources-program.test.ts",
           "tools/packages/hub-sources-burst-program.test.ts",
           "tools/packages/hub-dispatch-program.test.ts",
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
-          "tools/packages/hub-stop-flushes-postgres.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
         ],
         requiredCases: {
-          "tools/packages/hub-program.test.ts": [
-            "open Relay, try login and work, stop during a held request and restart",
-            "the installed Hub refuses a backup until the restore command has opened it",
-          ],
           "tools/packages/hub-sources-program.test.ts": [
             "take signed deliveries on the installed Hub, read their items and hold what it cannot read",
             "read the bound repository's work with the installed client and no host",
@@ -356,11 +353,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a green reviewer check needs a witness for this head",
             "readiness keeps a complete pinned comparison including previous paths",
             "a Hub restart keeps the comparison and original readiness expiry",
-          ],
-          "tools/packages/hub-stop-flushes-postgres.test.ts": [
-            "a stop flushes only what records its end, and the next start folds, with the log in PostgreSQL",
-            "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
-            "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
           ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
@@ -469,8 +461,20 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       "the same with the database in PostgreSQL: commit recovery-log.sqlite",
       "the same with the database in PostgreSQL: a commit whose answer is lost",
     ],
+    "tools/packages/hub-program.test.ts": [
+      "open Relay, try login and work, stop during a held request and restart",
+      "the installed Hub refuses a backup until the restore command has opened it",
+    ],
+    "tools/packages/hub-stop-flushes-postgres.test.ts": [
+      "a stop flushes only what records its end, and the next start folds, with the log in PostgreSQL",
+      "a kill at any flush of a stop or of the next start loses nothing, with the log in PostgreSQL",
+      "a power cut during a stop loses nothing, whatever reached the disk, with the log in PostgreSQL",
+    ],
     "tools/packages/hub-postgres-storage-6.test.ts": [
       "every storage test of part 6 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-postgres-storage-7.test.ts": [
+      "every storage test of part 7 passes on PostgreSQL",
     ],
   }),
 ];

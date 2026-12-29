@@ -17,21 +17,47 @@ import {
   validateShardPartition,
   validateWorkflowShards,
 } from "./ci-shards.ts";
+import { PART_FILE_RE, storagePartFiles } from "./hub-postgres-storage-plan.ts";
 
 const ROOT = resolve(import.meta.dir, "../..");
 const dir = mkdtempSync(join(tmpdir(), "jig-ci-shard-plan-"));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-function workflowWithoutShard(yamlText: string, omitted: string): string {
+/** Rewrites `jobs.packages.strategy.matrix.shard` in YAML as an inline flow
+ * list or a multiline YAML block sequence, optionally omitting one shard, and
+ * asserts the rewritten YAML parses cleanly to the expected shard list. */
+function workflowWithShards(
+  yamlText: string,
+  format: "inline" | "multiline",
+  omitted?: string,
+): string {
   const doc = loadYaml(yamlText) as {
     jobs: { packages: { strategy: { matrix: { shard: string[] } } } };
   };
   const before = doc.jobs.packages.strategy.matrix.shard;
-  expect(before).toContain(omitted);
-  doc.jobs.packages.strategy.matrix.shard = before.filter(
-    (name) => name !== omitted,
-  );
-  return `${JSON.stringify(doc, null, 2)}\n`;
+  if (omitted !== undefined) expect(before).toContain(omitted);
+  const next =
+    omitted === undefined ? before : before.filter((name) => name !== omitted);
+  const inlineBefore = `shard: [${before.join(", ")}]`;
+  const multilineBefore = `shard:\n${before.map((name) => `          - ${name}`).join("\n")}`;
+  const current = yamlText.includes(inlineBefore)
+    ? inlineBefore
+    : multilineBefore;
+  expect(yamlText).toContain(current);
+  const rendered =
+    format === "inline"
+      ? `shard: [${next.join(", ")}]`
+      : `shard:\n${next.map((name) => `          - ${name}`).join("\n")}`;
+  const rewritten = yamlText.replace(current, rendered);
+  expect(rewritten.trimStart().startsWith("{")).toBe(false);
+  if (format === "multiline") {
+    for (const name of next) expect(rewritten).toContain(`          - ${name}`);
+    if (omitted !== undefined)
+      expect(rewritten).not.toContain(`          - ${omitted}`);
+  }
+  const parsed = loadYaml(rewritten) as typeof doc;
+  expect(parsed.jobs.packages.strategy.matrix.shard).toEqual(next);
+  return rewritten;
 }
 
 test("after-merge and hub-storage shards are refused when their files or matrix leg are left out", () => {
@@ -55,26 +81,22 @@ test("after-merge and hub-storage shards are refused when their files or matrix 
   };
   expect(matrixProblems(source)).toEqual([]);
   expect(
-    matrixProblems(workflowWithoutShard(source, "after-merge")),
+    matrixProblems(workflowWithShards(source, "inline", "after-merge")),
   ).toHaveLength(1);
   expect(
-    matrixProblems(workflowWithoutShard(source, "hub-storage")),
+    matrixProblems(workflowWithShards(source, "inline", "hub-storage")),
   ).toHaveLength(1);
 
   // Removing a leg also works when the workflow writes `matrix.shard` as a
-  // multiline YAML sequence instead of an inline flow list.
-  const multiline = source.replace(
-    /shard: \[([^\]]+)\]/,
-    (_, items: string) =>
-      `shard:\n${items
-        .split(",")
-        .map((item) => `          - ${item.trim()}`)
-        .join("\n")}`,
-  );
+  // multiline YAML block sequence instead of an inline flow list.
+  const multiline = workflowWithShards(source, "multiline");
   expect(multiline).not.toBe(source);
   expect(matrixProblems(multiline)).toEqual([]);
   expect(
-    matrixProblems(workflowWithoutShard(multiline, "after-merge")),
+    matrixProblems(workflowWithShards(multiline, "multiline", "after-merge")),
+  ).toHaveLength(1);
+  expect(
+    matrixProblems(workflowWithShards(multiline, "multiline", "hub-storage")),
   ).toHaveLength(1);
 });
 
@@ -114,38 +136,47 @@ test("the manifest keeps the measured shards, and no half of one is overloaded",
 });
 
 // The seconds are of earlier runs. `scripts/test-durations.ts` holds the files of
-// a run itself to the same limit. The six multi-file storage-part runners
+// a run itself to the same limit. The numbered multi-file storage-part runners
 // (`hub-postgres-storage-<n>`) balance the storage files under #5251 and are
 // checked by `hub-postgres-storage-parts.test.ts` and the half caps above.
 test("the shard plan has no single test file whose known seconds reach the limit of one test file", () => {
   const slow = planned
     .flatMap(({ phases }) => phases.flatMap((phase) => phase.files))
-    .filter((file) => !/\/hub-postgres-storage-\d+\.test\.ts$/.test(file))
+    .filter((file) => !PART_FILE_RE.test(file))
     .filter((file) => packageTestSeconds([file]) >= 90);
   expect(slow).toEqual([]);
 });
 
-test("each part of the storage tests has a shard to itself, and the longest shard has none", () => {
-  const parts = withDiscoveredPackageTests(
-    PACKAGE_SHARDS,
-    discoverPostgresPackageTests(ROOT),
-  ).flatMap(({ name, phases }) =>
+test("every discovered storage-test part is scheduled without two parts running in opposite halves, and the longest walkthrough shard has none", () => {
+  const parts = planned.flatMap(({ name, phases }) =>
     phases
       .flatMap((phase) => phase.files)
-      .filter((file) => /\/hub-postgres-storage-\d+\.test\.ts$/.test(file))
+      .filter((file) => PART_FILE_RE.test(file))
       .map((file) => [name, file]),
   );
+  const shardByPart = [
+    "first-run",
+    "repair-base",
+    "after-merge",
+    "program",
+    "hub-postgres",
+  ];
   expect(parts).toEqual(
-    [
-      "first-run",
-      "repair-base",
-      "after-merge",
-      "program",
-      "hub-postgres",
-      "hub-storage",
-    ].map((name, n) => [
-      name,
-      `tools/packages/hub-postgres-storage-${n + 1}.test.ts`,
+    storagePartFiles.map((file, index) => [
+      shardByPart[index] ?? "hub-storage",
+      file,
     ]),
   );
+
+  // Two 3-worker storage-part files must never run concurrently in opposite
+  // halves of the same shard.
+  for (const { name, phases } of planned) {
+    const halvesWithStorage = planPackageHalves(phases).filter((half) =>
+      half.some((batch) => batch.files.some((file) => PART_FILE_RE.test(file))),
+    );
+    expect(
+      halvesWithStorage.length,
+      `${name} schedules storage parts in both halves`,
+    ).toBeLessThanOrEqual(1);
+  }
 });

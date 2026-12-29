@@ -313,9 +313,29 @@ test("the package runner awaits both halves and rejects failure, omission and ti
   });
 }, 22_000);
 
-test("the hub-storage shard runs its three files and fails exit 1 when part 6 fails", async () => {
+test("the hub-storage shard runs parts 6 and 7 in one half and fails exit 1 when either fails", async () => {
+  const halves = planPackageHalves(phasesOf("hub-storage")).map((half) =>
+    half.flatMap((batch) => batch.files),
+  );
+  expect(halves[0]).toEqual([
+    "tools/packages/hub-postgres-storage-6.test.ts",
+    "tools/packages/hub-postgres-storage-7.test.ts",
+  ]);
+  expect(
+    halves[1]?.some((file) => file.includes("hub-postgres-storage-")),
+  ).toBe(false);
+
   await withFixture((root) => {
-    const part6Case = "every storage test of part 6 passes on PostgreSQL";
+    const partCases = [
+      [
+        "tools/packages/hub-postgres-storage-6.test.ts",
+        "every storage test of part 6 passes on PostgreSQL",
+      ],
+      [
+        "tools/packages/hub-postgres-storage-7.test.ts",
+        "every storage test of part 7 passes on PostgreSQL",
+      ],
+    ] as const;
     const passed = runFixture(root, "hub-storage");
     expectSpawnExit(passed, 0);
     const ran = readFileSync(join(root, "cases.ndjson"), "utf8")
@@ -324,16 +344,14 @@ test("the hub-storage shard runs its three files and fails exit 1 when part 6 fa
     for (const { files } of phasesOf("hub-storage"))
       for (const file of files)
         expect(ran).toContain(JSON.stringify([file, NEW_CASE]));
-    expect(ran).toContain(
-      JSON.stringify([
-        "tools/packages/hub-postgres-storage-6.test.ts",
-        part6Case,
-      ]),
-    );
+    for (const [file, name] of partCases)
+      expect(ran).toContain(JSON.stringify([file, name]));
 
-    const failed = runFixture(root, "hub-storage", { PROBE_FAIL: part6Case });
-    expectSpawnExit(failed, 1);
-    expect(failed.stderr).toMatch(/hub-storage half [12]/);
-    expect(failed.stderr).toContain(`case '${part6Case}' failed`);
+    for (const [, name] of partCases) {
+      const failed = runFixture(root, "hub-storage", { PROBE_FAIL: name });
+      expectSpawnExit(failed, 1);
+      expect(failed.stderr).toContain("hub-storage half 1");
+      expect(failed.stderr).toContain(`case '${name}' failed`);
+    }
   });
-}, 15_000);
+}, 20_000);

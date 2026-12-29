@@ -10,21 +10,26 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import {
+  DEFAULT_SECONDS,
   dealt,
   discoverPartFiles,
   estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
   hasMeasuredSeconds,
   PART_FILE_RE,
   runFiles,
+  SECONDS,
   secondsOf,
   SLOW_RUNNER_FACTOR,
   SLOW_RUNNER_TARGET_SECONDS,
   slowWarnings,
   SQLITE_ONLY_STORAGE_FILES,
   storagePartEstimatedSeconds,
+  storagePartFiles,
   storageParts,
   summaryOf,
   timingSummary,
+  validateStorageParts,
 } from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
@@ -284,7 +289,7 @@ test("summaryOf reads ANSI-coloured summaries, ignores earlier count-like lines,
   });
 });
 
-test("summaryOf rejects failures, errors, todo-only, mismatched Ran counts, unexpected labels, and incomplete closing summaries", () => {
+test("summaryOf rejects failures, errors, todo-only, mismatched Ran counts, duplicate labels, unexpected labels, and incomplete closing summaries", () => {
   const withFail = " 1 pass\n 1 fail\nRan 2 tests across 1 file. [3.00ms]\n";
   expect(summaryOf("failed.test.ts", withFail)).toEqual({
     tests: "1 pass, 1 fail",
@@ -309,6 +314,27 @@ test("summaryOf rejects failures, errors, todo-only, mismatched Ran counts, unex
   expect(summaryOf("mismatch.test.ts", mismatch)).toEqual({
     tests: "1 pass",
     problem: `mismatch.test.ts closing summary counts (1) did not match Ran 2\n${mismatch}`,
+  });
+
+  const duplicatePass =
+    " 9 pass\n 1 pass\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-pass.test.ts", duplicatePass)).toEqual({
+    tests: "1 pass",
+    problem: `duplicate-pass.test.ts reported duplicate closing summary count "pass"\n${duplicatePass}`,
+  });
+
+  const duplicatePassRev =
+    " 1 pass\n 9 pass\n 0 fail\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-pass-rev.test.ts", duplicatePassRev)).toEqual({
+    tests: "9 pass",
+    problem: `duplicate-pass-rev.test.ts reported duplicate closing summary count "pass"\n${duplicatePassRev}`,
+  });
+
+  const duplicateFail =
+    " 1 fail\n 0 fail\n 1 pass\nRan 1 test across 1 file. [3.00ms]\n";
+  expect(summaryOf("duplicate-fail.test.ts", duplicateFail)).toEqual({
+    tests: "1 pass",
+    problem: `duplicate-fail.test.ts reported duplicate closing summary count "fail"\n${duplicateFail}`,
   });
 
   const filtered =
@@ -347,7 +373,8 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   const firstStart = "tools/design/hub-storage-first-start.test.ts";
   const portions = "tools/design/hub-storage-measurement-portions.test.ts";
 
-  expect(secondsOf(unknown)).toBe(6);
+  expect(secondsOf(unknown)).toBe(DEFAULT_SECONDS);
+  expect(secondsOf(unknown)).toBe(30);
   expect(secondsOf(ownerDuty)).toBe(15);
   expect(secondsOf(firstStart)).toBe(1);
   expect(secondsOf(portions)).toBe(52);
@@ -355,7 +382,7 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   // Exact boundaries and fast files below the 30 s floor stay quiet.
   expect(
     slowWarnings([
-      { file: unknown, seconds: 30.0 },
+      { file: unknown, seconds: 90.0 },
       { file: ownerDuty, seconds: 45.0 },
       { file: firstStart, seconds: 29.9 },
       { file: portions, seconds: 92.2 },
@@ -365,12 +392,12 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   // Crossing both > 3x and > 30 s emits warnings, slowest first.
   expect(
     slowWarnings([
-      { file: unknown, seconds: 30.1 },
+      { file: unknown, seconds: 90.1 },
       { file: ownerDuty, seconds: 45.1 },
     ]),
   ).toEqual([
+    `warning: ${unknown} took 90.1 s (expected 30 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
     `warning: ${ownerDuty} took 45.1 s (expected 15 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
-    `warning: ${unknown} took 30.1 s (expected 6 s; update SECONDS in tools/packages/hub-postgres-storage-plan.ts)`,
   ]);
 
   // A stale/wrong entry for an otherwise passing file surfaces immediately.
@@ -415,11 +442,20 @@ test("passes slowly", async () => {
   }
 }, 60_000);
 
-test("every tracked storage file is measured and every part stays within the slow-runner target", () => {
-  const unmeasured = storageTests.filter((file) => !hasMeasuredSeconds(file));
-  expect(unmeasured).toEqual([]);
+test("storage parts cover every tracked file cleanly, allow unmeasured files at 30 s, and stay within the slow-runner target", () => {
+  const { problems, unmeasured } = validateStorageParts(
+    storageTests,
+    storageParts,
+  );
+  if (unmeasured.length > 0) {
+    console.log(formatUnmeasuredNotice(unmeasured));
+  }
+  expect(problems).toEqual([]);
+  expect(
+    hasMeasuredSeconds("tools/design/hub-storage-closing-unread.test.ts"),
+  ).toBe(true);
 
-  expect(storageParts).toHaveLength(6);
+  expect(storageParts).toHaveLength(storagePartFiles.length);
   for (const [index, part] of storageParts.entries()) {
     const slowWall = estimatedPartWallSeconds(part, {
       factor: SLOW_RUNNER_FACTOR,
@@ -435,11 +471,11 @@ test("every tracked storage file is measured and every part stays within the slo
     ).toBe(Math.ceil(estimatedPartWallSeconds(part)));
   }
 
-  // Raising one file to 120 s exceeds the 110 s slow-runner target even though
-  // the raw part sums remain balanced.
+  // Raising one file to 100 s (139.0 s at 1.39x) exceeds the 130 s slow-runner
+  // target even though the raw part sums remain balanced.
   const inflatedExpected = (file: string) =>
     file === "tools/design/hub-storage-measurement-charges.test.ts"
-      ? 120
+      ? 100
       : secondsOf(file);
   const inflatedParts = dealt(storageTests, storageParts.length, {
     expected: inflatedExpected,
@@ -465,6 +501,64 @@ test("every tracked storage file is measured and every part stays within the slo
   expect(weighted).toHaveLength(5);
   expect(weighted.flat().sort()).toEqual(synthetic.toSorted());
   expect(weighted.map((part) => part.length)).toEqual([5, 4, 4, 4, 3]);
+});
+
+test("validateStorageParts keeps an unmeasured file green with a named notice and rejects partition or stale-table faults", () => {
+  const added = "tools/design/hub-storage-added.test.ts";
+  expect(hasMeasuredSeconds(added)).toBe(false);
+  expect(secondsOf(added)).toBe(DEFAULT_SECONDS);
+
+  // An unmeasured file counts at DEFAULT_SECONDS (30 s), is dealt to a part,
+  // stays green, and is named in the diagnostic notice.
+  const withAddedFiles = [...storageTests, added].sort();
+  const withAddedParts = dealt(withAddedFiles, storagePartFiles.length);
+  const addedResult = validateStorageParts(withAddedFiles, withAddedParts);
+  expect(addedResult.problems).toEqual([]);
+  expect(addedResult.unmeasured).toEqual([added]);
+  const notice = formatUnmeasuredNotice(addedResult.unmeasured);
+  expect(notice).toContain(added);
+  expect(notice).toContain(`${DEFAULT_SECONDS} s`);
+  expect(formatUnmeasuredNotice([])).toBe("");
+
+  const sample = storageParts[0]?.[0];
+  if (!sample) throw new Error("expected at least one storage test in part 1");
+
+  // File in no part.
+  const dropped = storageParts.map((part) =>
+    part.filter((file) => file !== sample),
+  );
+  expect(validateStorageParts(storageTests, dropped).problems).toContain(
+    `${sample} is in no storage part`,
+  );
+
+  // File in two parts.
+  const duplicated = storageParts.map((part, index) =>
+    index === 1 ? [...part, sample] : [...part],
+  );
+  expect(validateStorageParts(storageTests, duplicated).problems).toContain(
+    `${sample} appears in multiple storage parts (1 and 2)`,
+  );
+
+  // Part naming a file that does not exist.
+  const ghost = "tools/design/hub-storage-missing-on-disk.test.ts";
+  const withGhost = storageParts.map((part, index) =>
+    index === 0 ? [...part, ghost] : [...part],
+  );
+  expect(validateStorageParts(storageTests, withGhost).problems).toContain(
+    `storage part 1 names missing file: ${ghost}`,
+  );
+
+  // Empty part.
+  const withEmpty = [...storageParts.map((part) => [...part]), []];
+  expect(validateStorageParts(storageTests, withEmpty).problems).toContain(
+    `storage part ${storageParts.length + 1} is empty`,
+  );
+
+  // Table entry in SECONDS for a file that does not exist.
+  const withStaleEntry = { ...SECONDS, "deleted-file": 12 };
+  expect(
+    validateStorageParts(storageTests, storageParts, withStaleEntry).problems,
+  ).toContain(`SECONDS entry "deleted-file" has no matching storage test file`);
 });
 
 test("timingSummary reports expected and real seconds with any part multiplier", async () => {

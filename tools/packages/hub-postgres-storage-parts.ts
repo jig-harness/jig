@@ -16,10 +16,12 @@ import { basename, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import {
+  DEFAULT_SECONDS,
   dealt,
   defaultPartMultiplier,
   discoverPartFiles,
   estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
   hasMeasuredSeconds,
   PART_FILE_RE,
   SECONDS,
@@ -30,13 +32,16 @@ import {
   storagePartFiles,
   storageParts,
   TOGETHER,
+  validateStorageParts,
 } from "./hub-postgres-storage-plan.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
 export {
+  DEFAULT_SECONDS,
   dealt,
   discoverPartFiles,
   estimatedPartWallSeconds,
+  formatUnmeasuredNotice,
   hasMeasuredSeconds,
   PART_FILE_RE,
   SECONDS,
@@ -47,6 +52,7 @@ export {
   storagePartFiles,
   storageParts,
   TOGETHER,
+  validateStorageParts,
 };
 
 export const isSkipped = !process.env.JIG_HUB_POSTGRES_TEST_URL;
@@ -105,19 +111,29 @@ interface Summary {
   readonly problem: string;
 }
 
-/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`. */
+/** Reads the `<count> <label>` block directly above Bun's `Ran` line at `end`.
+ * Records the first repeated label so malformed closing blocks fail closed. */
 function closingCounts(
   lines: readonly string[],
   end: number,
-): Map<string, number> {
+): {
+  readonly counts: Map<string, number>;
+  readonly duplicate: string | undefined;
+} {
   const counts = new Map<string, number>();
+  let duplicate: string | undefined;
   for (let i = end - 1; i >= 0; i--) {
     const line = /^\s*(\d+) (\S.*?)\s*$/.exec(lines[i] ?? "");
     if (!line) break;
     const label = line[2];
-    if (label && !counts.has(label)) counts.set(label, Number(line[1]));
+    if (!label) continue;
+    if (counts.has(label)) {
+      duplicate ??= label;
+      continue;
+    }
+    counts.set(label, Number(line[1]));
   }
-  return counts;
+  return { counts, duplicate };
 }
 
 /** Formats non-zero pass, skip and fail counts from Bun's closing block. */
@@ -139,32 +155,56 @@ const KNOWN_SUMMARY_LABELS = new Set<string>([
   "errors",
 ]);
 
-/** Why a zero-exit run with a closing summary still failed, or empty if clean. */
-function summaryProblem(
+function unexpectedSummaryLabel(
+  counts: ReadonlyMap<string, number>,
+): string | undefined {
+  for (const label of counts.keys()) {
+    if (!KNOWN_SUMMARY_LABELS.has(label)) return label;
+  }
+  return undefined;
+}
+
+function outcomeIntegrityProblem(
   file: string,
   said: string,
   ran: number,
   counts: ReadonlyMap<string, number>,
-  allowAllSkipped: boolean,
 ): string {
-  if (!counts.has("pass") || !counts.has("fail"))
-    return `${file} did not say how many tests it ran\n${said}`;
   const count = (label: string) => counts.get(label) ?? 0;
   if (count("fail") > 0 || count("error") + count("errors") > 0)
     return `${file} reported failures despite exiting 0\n${said}`;
-  for (const label of counts.keys()) {
-    if (!KNOWN_SUMMARY_LABELS.has(label))
-      return `${file} reported unexpected closing summary count "${label}"\n${said}`;
-  }
+  const unexpected = unexpectedSummaryLabel(counts);
+  if (unexpected)
+    return `${file} reported unexpected closing summary count "${unexpected}"\n${said}`;
   const accounted = OUTCOME_LABELS.reduce(
     (sum, label) => sum + count(label),
     0,
   );
   if (accounted !== ran)
     return `${file} closing summary counts (${accounted}) did not match Ran ${ran}\n${said}`;
-  if (ran === 0 || count("pass") + count("skip") === 0)
+  return "";
+}
+
+/** Why a zero-exit run with a closing summary still failed, or empty if clean. */
+function summaryProblem(
+  file: string,
+  said: string,
+  ran: number,
+  counts: ReadonlyMap<string, number>,
+  duplicate: string | undefined,
+  allowAllSkipped: boolean,
+): string {
+  if (duplicate)
+    return `${file} reported duplicate closing summary count "${duplicate}"\n${said}`;
+  if (!counts.has("pass") || !counts.has("fail"))
+    return `${file} did not say how many tests it ran\n${said}`;
+  const integrity = outcomeIntegrityProblem(file, said, ran, counts);
+  if (integrity) return integrity;
+  const passed = counts.get("pass") ?? 0;
+  const skipped = counts.get("skip") ?? 0;
+  if (ran === 0 || passed + skipped === 0)
     return `${file} ran no tests\n${said}`;
-  if (count("pass") === 0 && !allowAllSkipped)
+  if (passed === 0 && !allowAllSkipped)
     return `${file} skipped every test\n${said}`;
   return "";
 }
@@ -192,7 +232,7 @@ export function summaryOf(
       tests: "",
       problem: `${file} did not say how many tests it ran\n${said}`,
     };
-  const counts = closingCounts(lines, end);
+  const { counts, duplicate } = closingCounts(lines, end);
   const allowAllSkipped =
     options?.allowAllSkipped ?? SQLITE_ONLY_STORAGE_FILES.has(file);
   return {
@@ -202,6 +242,7 @@ export function summaryOf(
       said,
       Number(ran[1]),
       counts,
+      duplicate,
       allowAllSkipped,
     ),
   };
