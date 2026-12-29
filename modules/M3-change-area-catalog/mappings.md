@@ -31,7 +31,7 @@ jobs:
       api-service: ${{ steps.r.outputs.api-service }}
     steps:
       - uses: actions/checkout@<full-commit-sha> # v4
-        with: { fetch-depth: 0 }   # resolver needs the base..HEAD diff
+        with: { fetch-depth: 0 }   # resolver needs the base..HEAD diff, and reads the catalog from the base
       - id: r                    # appends <area>= and <area>-seed= lines to $GITHUB_OUTPUT
         run: jig skill change-areas resolve --format gha
   build-web:

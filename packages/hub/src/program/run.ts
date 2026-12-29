@@ -10,7 +10,11 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { openAdministration } from "./administration-channel.ts";
+import {
+  ADMINISTRATION_LOG_EVENTS,
+  logAdministration,
+  openAdministration,
+} from "./administration-channel.ts";
 import {
   fenceChecks,
   proveStart,
@@ -625,12 +629,7 @@ async function serve(
           takeOver,
           priorities: priorities.command,
         },
-        () =>
-          logger.log({
-            level: "error",
-            event: "hub.defect",
-            fields: { phase: "administration" },
-          }),
+        ...logAdministration(logger),
       ),
     ),
   );
@@ -940,6 +939,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.recovery-failure": FAILURE_EVENT,
         "hub.recovery-pause": PAUSE_EVENT,
+        ...ADMINISTRATION_LOG_EVENTS,
       },
     });
     const startup = createStartupLog({

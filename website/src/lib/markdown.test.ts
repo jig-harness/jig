@@ -7,7 +7,7 @@ const root = join(import.meta.dir, "../../..");
 
 /** The site's own Markdown options, as `md` in markdown.ts uses them. */
 async function md(source: string): Promise<string> {
-  const options = markdownOptions(root);
+  const options = markdownOptions({ root });
   const renderer = await options.processor.createRenderer(options);
   const fileURL = pathToFileURL(join(root, "README.md"));
   return (await renderer.render(source, { fileURL })).code;
@@ -30,7 +30,7 @@ test("raw inline HTML, entities and a table inside details survive", async () =>
   );
   const flat = html.replace(/>\s+</g, "><").trim();
   expect(flat).toContain(
-    '<summary>More &#x26; less</summary><div class="table-wrap"><table>',
+    '<summary>More &#x26; less</summary><div class="table-wrap" role="group" tabindex="0" aria-label="Table: a, b"><table>',
   );
   expect(flat).toContain("<td><kbd>x</kbd></td>");
   expect(flat).toContain("</table></div></details>");

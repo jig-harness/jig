@@ -207,6 +207,11 @@ export class PullRead<F extends PullPageFound> {
     return this.#first;
   }
 
+  /** Take the pull with the rest of what it closes, once every page is in. */
+  complete(item: Json): void {
+    if (this.#first) this.#first = { ...this.#first, item };
+  }
+
   /** The pages of review threads that this read holds, in order. */
   get threadPages(): readonly ThreadPage[] {
     return this.#threadPages;

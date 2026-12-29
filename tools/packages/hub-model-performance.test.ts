@@ -286,3 +286,132 @@ test("separates runs that got different brief guidance texts", () => {
     null,
   ]);
 });
+
+test("counts completed, published, and failed pickups and finished repair passes", () => {
+  using db = new Database(":memory:");
+  migrateHub(db);
+  let inv = 0;
+  const order = (workId: string) =>
+    db.run(
+      `INSERT OR IGNORE INTO work_order(p,work_id,target,evidence_rev,evaluation,remaining,eligibility)
+      VALUES ('work',?,?,1,1,1,'{}')`,
+      [workId, workId],
+    );
+  const add = (
+    workId: string,
+    attempt: number,
+    workflow: string,
+    terminal: string,
+  ) => {
+    inv += 1;
+    order(workId);
+    db.run(
+      `INSERT INTO attempt(p,work_id,attempt_no,host_id,boot,generation,lease_id,expires_ms,terminal,granted_ms)
+      VALUES('work',?,?,'private-host','boot',1,?,999999,?,1)`,
+      [workId, attempt, `${workId}-${attempt}`, terminal],
+    );
+    db.run(
+      `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES ('work',?,?,?,?,'launch',?,'digest',999999,'settled',?,90)`,
+      [
+        `${workId}-${attempt}`,
+        workId,
+        attempt,
+        String(inv).padStart(32, "0"),
+        JSON.stringify({
+          model: MODEL,
+          workflow,
+          route: {
+            runner: "private-runner",
+            tier: "standard",
+            effort: "medium",
+            supplier: "anthropic",
+          },
+        }),
+        JSON.stringify({
+          startedAtMs: 100,
+          appliedProof: { exitedAtMs: 100 + 60_000 },
+        }),
+      ],
+    );
+  };
+  const openPull = (workId: string, attempt: number, pullNo: number) => {
+    inv += 1;
+    db.run(
+      `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,target_body,digest,expires_ms,status,evidence,consumed_ms)
+      VALUES('work',?,?,?,?,'forge.write',?,'digest',999999,'confirmed-applied',?,300)`,
+      [
+        `opened-${pullNo}`,
+        workId,
+        attempt,
+        String(inv).padStart(32, "0"),
+        JSON.stringify({ action: "pr-open", repo: "example/app" }),
+        JSON.stringify({ appliedProof: { forgeRecordId: String(pullNo) } }),
+      ],
+    );
+    const entity = JSON.stringify(["pull", pullNo]);
+    db.run(
+      `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+      VALUES ('repo:["github.com","1001"]','pull-settlement',?,1,?,500000,?)`,
+      [
+        entity,
+        entity,
+        JSON.stringify({
+          outcome: "merged",
+          mergeSha: "a".repeat(40),
+          version: 1,
+        }),
+      ],
+    );
+  };
+
+  // 20 pickups with merged pulls across every finished terminal, and 30 finished repairs.
+  const finished = ["completed", "published", "released:completed"] as const;
+  for (let n = 1; n <= 20; n += 1) {
+    const issue = `issue:github.com:1001:${n}`;
+    const pull = `pull:github.com:1001:${n}`;
+    add(issue, 1, "pickup", finished[n % 3] ?? "completed");
+    openPull(issue, 1, n);
+    add(pull, 1, "ci.repair", finished[n % 3] ?? "completed");
+    if (n <= 10) add(pull, 2, "ci.repair", "completed");
+  }
+  // 10 pickups without a pull request (failed, completed, published, released:completed).
+  const noPull = [
+    "failed",
+    "completed",
+    "published",
+    "released:completed",
+  ] as const;
+  for (let n = 21; n <= 30; n += 1) {
+    add(`issue:github.com:1001:${n}`, 1, "pickup", noPull[n % 4] ?? "failed");
+  }
+  // Interrupted / refused / asked pickups stay unknown.
+  for (const [n, terminal] of [
+    [31, "aborted"],
+    [32, "asked"],
+    [33, "refused"],
+    [34, "released:host-shutdown"],
+  ] as const) {
+    add(`issue:github.com:1001:${n}`, 1, "pickup", terminal);
+  }
+  // Failed or stopped repair passes stay cut short (unknown outcome).
+  add("pull:github.com:1001:1", 3, "ci.repair", "failed");
+  add("pull:github.com:1001:1", 4, "ci.repair", "released:stopped");
+
+  const { rows } = modelPerformanceOperations(
+    drizzle(db),
+    () => 700_000,
+  ).modelPerformance();
+  expect(rows.find(({ kind }) => kind === "pickup")).toMatchObject({
+    attempts: 34,
+    knownOutcomes: 30,
+    mergedShare: 20 / 30,
+    sample: null,
+  });
+  expect(rows.find(({ kind }) => kind === "ci.repair")).toMatchObject({
+    attempts: 32,
+    knownOutcomes: 30,
+    mergedShare: 1,
+    sample: null,
+  });
+});

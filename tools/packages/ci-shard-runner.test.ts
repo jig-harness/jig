@@ -24,21 +24,29 @@ const runner = join(import.meta.dir, "ci-shards.ts");
 
 function fixtureFiles(root: string) {
   for (const shard of PACKAGE_SHARDS) {
-    const splitNames =
-      planPackageHalves(shard.phases)[0][0]?.selection?.names ?? [];
     for (const phase of shard.phases) {
       for (const file of phase.files) {
         const required =
           phase.kind === "retry"
             ? requiredRetryCases
             : (phase.requiredCases?.[file] ?? []);
-        writeCases(root, file, [
-          ...new Set([...required, ...splitNames, NEW_CASE]),
-        ]);
+        writeCases(root, file, [...required, NEW_CASE]);
       }
     }
   }
   writeCases(root, NEW_FILE, [NEW_CASE]);
+}
+
+const phasesOf = (name: string) =>
+  PACKAGE_SHARDS.find((shard) => shard.name === name)?.phases ?? [];
+
+/** A case that only one half of the shard runs, and the file it is in. */
+function caseOfHalf(name: string, half: 0 | 1): [file: string, name: string] {
+  const [batch] = planPackageHalves(phasesOf(name))[half];
+  const file = batch?.files[0] ?? "";
+  const required = batch?.requiredCases?.[file]?.[0];
+  if (!required) throw new Error(`${name} half ${half + 1} requires no case`);
+  return [file, required];
 }
 
 function writeCases(root: string, file: string, names: readonly string[]) {
@@ -142,9 +150,10 @@ async function withFixture(run: (root: string) => void | Promise<void>) {
       const child = Bun.spawn([process.execPath, "test", "--reporter=junit",
         "--reporter-outfile=" + report, ...args], {stdout:"inherit", stderr:"inherit"});
       const code = await child.exited;
-      if (process.env.PROBE_OMIT && args.some((a) => a.startsWith("--test-name-pattern=^(?!"))) {
+      if (process.env.PROBE_OMIT) {
         const xml = await Bun.file(report).text();
-        await Bun.write(report, xml.replace(/<testcase name="a new package case"[^>]*\/>/, ""));
+        const kept = xml.split("\n").filter((line) => !line.includes('name="' + process.env.PROBE_OMIT + '"'));
+        await Bun.write(report, kept.join("\n"));
       }
       process.exit(code);
     `,
@@ -201,7 +210,6 @@ test("the runtime gives program its new file without re-running other legs", asy
         .split("\n")
         .map((line) => (JSON.parse(line) as [string, string])[0]),
     );
-    const program = PACKAGE_SHARDS.find((shard) => shard.name === "program");
     const cases = readFileSync(join(root, "cases.ndjson"), "utf8")
       .trim()
       .split("\n");
@@ -209,7 +217,7 @@ test("the runtime gives program its new file without re-running other legs", asy
     expect(files).toEqual(
       new Set([
         NEW_FILE,
-        ...(program?.phases.flatMap((phase) => phase.files) ?? []),
+        ...phasesOf("program").flatMap((phase) => phase.files),
       ]),
     );
   });
@@ -249,11 +257,7 @@ test("a failed fixture run asks no container for its log", async () => {
 
 test("the package runner clears a failed unit its suite left behind", async () => {
   await withFixture((root) => {
-    const shard = PACKAGE_SHARDS.find(
-      (candidate) => candidate.name === "first-run",
-    );
-    const named =
-      planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
+    const [, named] = caseOfHalf("first-run", 0);
     const failed = runFixture(root, "first-run", {
       PROBE_FAIL: named,
       PROBE_FAILED_UNIT: named,
@@ -267,39 +271,37 @@ test("the package runner clears a failed unit its suite left behind", async () =
 }, 15_000);
 
 test("the package runner awaits both halves and rejects failure, omission and timeout", async () => {
-  // A shard of one file, so each half runs only its own cases of it.
   await withFixture(async (root) => {
-    const shard = PACKAGE_SHARDS.find(
-      (candidate) => candidate.name === "repair-rounds",
-    );
-    const named =
-      planPackageHalves(shard?.phases ?? [])[0][0]?.selection?.names[0] ?? "";
-    const passed = runFixture(root, "repair-rounds");
+    const halves = [
+      caseOfHalf("first-run", 0),
+      caseOfHalf("first-run", 1),
+    ] as const;
+    const ran = () =>
+      readFileSync(join(root, "cases.ndjson"), "utf8").trim().split("\n");
+    const passed = runFixture(root, "first-run");
     expectSpawnExit(passed, 0);
-    const cases = readFileSync(join(root, "cases.ndjson"), "utf8")
-      .trim()
-      .split("\n");
-    expect(cases.filter((line) => line.includes(NEW_CASE))).toHaveLength(1);
+    const cases = ran();
+    for (const { files } of phasesOf("first-run"))
+      for (const file of files)
+        expect(cases).toContain(JSON.stringify([file, NEW_CASE]));
     expect(new Set(cases).size).toBe(cases.length);
-    for (const [half, name] of [
-      [1, named],
-      [2, NEW_CASE],
-    ] as const) {
-      const failed = runFixture(root, "repair-rounds", { PROBE_FAIL: name });
+    for (const [index, [, name]] of halves.entries()) {
+      const failed = runFixture(root, "first-run", { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
-      expect(failed.stderr).toContain(`repair-rounds half ${half}`);
+      expect(failed.stderr).toContain(`first-run half ${index + 1}`);
       expect(failed.stderr).toContain(`case '${name}' failed`);
-      expect(readFileSync(join(root, "cases.ndjson"), "utf8")).toContain(
-        half === 1 ? NEW_CASE : named,
-      );
+      expect(ran()).toEqual(expect.arrayContaining(cases));
     }
-    const omitted = runFixture(root, "repair-rounds", { PROBE_OMIT: "1" });
+    const [omittedFile, omittedCase] = halves[1];
+    const omitted = runFixture(root, "first-run", { PROBE_OMIT: omittedCase });
     expectSpawnExit(omitted, 1);
-    expect(omitted.stderr).toContain("different test case inventories");
-    const hung = runFixture(root, "repair-rounds", { PROBE_HANG: NEW_CASE });
+    expect(omitted.stderr).toContain(
+      `${omittedFile}: required walkthrough case did not pass: ${omittedCase}`,
+    );
+    const hung = runFixture(root, "first-run", { PROBE_HANG: halves[1][1] });
     expectSpawnExit(hung, 1);
     expect(hung.stderr).toMatch(
-      /repair-rounds half 2 .*exceeded its deadline and was terminated/,
+      /first-run half 2 .*exceeded its deadline and was terminated/,
     );
     if (process.platform === "linux") {
       await checkStopped(root, "child.pid");

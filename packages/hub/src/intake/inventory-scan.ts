@@ -26,6 +26,7 @@ import { issueTarget, pullTarget, scopeNamespace } from "./targets.ts";
 export type ScanStorage = StoragePort<
   | "startInventoryScan"
   | "recordInventoryPage"
+  | "recordListedPulls"
   | "settleInventoryScan"
   | "inventoryDeletionCandidates"
   | "confirmInventoryDeletion"
@@ -154,6 +155,11 @@ const STARTS_OVER: ReadonlySet<CoverageGapReason> = new Set([
   "defect",
 ]);
 
+const targetOf = (scope: InventoryScope, id: string) =>
+  scope.kind === "pulls"
+    ? pullTarget(Number(id))
+    : issueTarget(scope.namespace, id);
+
 const MAX_PAGES = 1_000;
 const CANDIDATE_PAGE = 100;
 
@@ -226,6 +232,19 @@ export function createInventoryScanner(options: InventoryScanOptions) {
       : undefined;
   }
 
+  /** Keep that these pulls are open, since a read of one may fail or, after a
+   * spent quota, never begin. */
+  async function keepListed(
+    request: ScanRequest,
+    ids: readonly string[],
+  ): Promise<Stopped | undefined> {
+    const { partition, scope } = request;
+    if (scope.kind !== "pulls") return undefined;
+    const targets = ids.map((id) => targetOf(scope, id));
+    const kept = await storage.recordListedPulls(partition, targets, nowMs());
+    return kept.ok ? undefined : await ended(request, kept.code);
+  }
+
   /** Read what is named now, but nothing twice in one scan. */
   async function refreshPresent(
     request: RunningScan,
@@ -233,12 +252,11 @@ export function createInventoryScanner(options: InventoryScanOptions) {
   ): Promise<Stopped | undefined> {
     const { scope, signal, refreshOpen, place } = request;
     if (!refreshOpen) return undefined;
+    const unkept = await keepListed(request, ids);
+    if (unkept) return unkept;
     for (const id of ids) {
       if (signal?.aborted) return { kind: "interrupted", reason: "cancelled" };
-      const target =
-        scope.kind === "pulls"
-          ? pullTarget(Number(id))
-          : issueTarget(scope.namespace, id);
+      const target = targetOf(scope, id);
       await readFirst(request);
       if (request.readAhead.has(target)) refreshOpen.add(target);
       if (!refreshOpen.has(target)) {

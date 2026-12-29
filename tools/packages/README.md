@@ -323,11 +323,13 @@ JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
 database server: it provisions, decides, is killed, starts again, backs up and
 restores, and meets each refusal that an operator can cause.
 `hub-pause-program.test.ts` fails one write of a decision under the installed
-Hub, as a full disk does, and follows it to the start that settles it. Its cases
-on PostgreSQL need `JIG_HUB_POSTGRES_TEST_URL`.
+Hub on local files, as a full disk does, and follows it to the start that
+settles it; `hub-pause-program-postgres.test.ts` runs its PostgreSQL cases and
+needs `JIG_HUB_POSTGRES_TEST_URL`.
 `hub-start-wait.test.ts` starts the installed Hub while its PostgreSQL server is
-away or a cut-off session holds the lock on the decisions, also beside a second
-Hub. It needs the same variable.
+away or answers late, and `hub-start-wait-fence.test.ts` starts it while a
+cut-off session holds the lock on the decisions or another Hub already serves.
+Both need the same variable.
 
 ## Installed Hub walkthrough on PostgreSQL
 
@@ -335,7 +337,8 @@ Hub. It needs the same variable.
 `hub-sources-program.test.ts` sends it signed and forged deliveries, then reads
 the items with the installed harness's `jig hub`, and a
 module loaded before the program (`hub-sources-preload.ts`) answers for GitHub
-and Linear on loopback. `hub-dispatch-program.test.ts` enrolls a host and offers
+and Linear on loopback. `hub-sources-burst-program.test.ts` sends it a burst,
+stops it and interrupts its repair. `hub-dispatch-program.test.ts` enrolls a host and offers
 it one issue with the command and one by its label. `hub-connector-program.test.ts`
 enrolls a private connector, sends its reports beside such deliveries and narrows
 its grant while one commits. `hub-shipped-routes.test.ts` reads
@@ -362,6 +365,7 @@ JIG_HUB_POSTGRES_TEST_URL=$(tools/packages/start-hub-postgres.sh) &&
   export JIG_HUB_POSTGRES_TEST_URL &&
   bun run test --parallel=1 ./tools/packages/hub-program.test.ts \
     ./tools/packages/hub-sources-program.test.ts \
+    ./tools/packages/hub-sources-burst-program.test.ts \
     ./tools/packages/hub-dispatch-program.test.ts \
     ./tools/packages/hub-connector-program.test.ts \
     ./tools/packages/hub-shipped-routes.test.ts

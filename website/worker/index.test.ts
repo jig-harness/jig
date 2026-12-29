@@ -104,3 +104,41 @@ test("a HEAD or a conditional request for Markdown is answered as a GET would be
   );
   expect(await conditional.text()).toBe("asset /modules/M2/index.md");
 });
+
+test("every answer carries the site's headers", async () => {
+  const answers = [
+    await get("/modules/"),
+    await read("/modules/M2/", MD),
+    await get("/brand/jig-mark.svg"),
+    await get("/nothing/index.md"),
+    await get("/modules/", { headers: { "If-None-Match": '"v1"' } }),
+  ];
+  expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 404, 304]);
+  for (const { headers } of answers) {
+    expect(headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(headers.get("Referrer-Policy")).toBe(
+      "strict-origin-when-cross-origin",
+    );
+    expect(headers.get("Content-Security-Policy")).toContain(
+      "default-src 'none'",
+    );
+  }
+});
+
+test("only the demo's app can be framed, and only by the site", async () => {
+  const framing = async (path: string) => {
+    const { headers } = await get(path);
+    return [
+      /frame-ancestors [^;]+/.exec(
+        headers.get("Content-Security-Policy") ?? "",
+      )?.[0],
+      headers.get("X-Frame-Options"),
+    ];
+  };
+  expect(await framing("/dashboard/demo/app/index.html")).toEqual([
+    "frame-ancestors 'self'",
+    "SAMEORIGIN",
+  ]);
+  for (const path of ["/", "/dashboard/", "/dashboard/demo/"])
+    expect(await framing(path)).toEqual(["frame-ancestors 'none'", "DENY"]);
+});

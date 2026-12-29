@@ -1,6 +1,7 @@
 // Serves the built site to every reader: a page, the file asked for, or a
 // page's Markdown twin for a reader that prefers Markdown.
 
+import { secured } from "./headers.ts";
 import { twinPath, twinResponse, wantsMarkdown } from "./markdown.ts";
 
 interface Env {
@@ -9,8 +10,8 @@ interface Env {
 }
 
 export default {
-  fetch(request: Request, env: Env): Promise<Response> {
-    return page(request, env);
+  async fetch(request: Request, env: Env): Promise<Response> {
+    return secured(await page(request, env), new URL(request.url).pathname);
   },
 };
 

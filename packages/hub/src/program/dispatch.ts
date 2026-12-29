@@ -17,6 +17,7 @@ import {
   type RepoHoldLabels,
   trackerPartition,
 } from "../storage/index.ts";
+import { sourceItemOf } from "../storage/work-id.ts";
 import { keepWorkProviderRefusal } from "../storage/provider-refusal.ts";
 import { checkAuthority } from "../viewer/recovery-authority.ts";
 import { RefusedCommand } from "./administration-input.ts";
@@ -65,10 +66,13 @@ import {
 } from "../viewer/work-dispatch.ts";
 import {
   type Obstacle,
+  type RefusalReader,
   forOperator,
   obstacleOf,
   offerObstacleAfterReading,
+  passedPulls,
   pullReaderOf,
+  readDoubted,
 } from "../viewer/linked-pulls.ts";
 
 export interface DispatchOptions {
@@ -283,6 +287,11 @@ const severalIssuesReason = (source: IssueSource | undefined) =>
 
 export function createDispatch(options: DispatchOptions) {
   const { storage, clock, random, inTurn } = options;
+  /** The pull requests that the offer went past, for the printed answer. */
+  const unreadIn = (reader: RefusalReader, workId: string) => {
+    const unreadPulls = passedPulls(storage, reader, workId);
+    return unreadPulls === undefined ? {} : { unreadPulls };
+  };
 
   async function offer({ repo, number }: IssueName) {
     const { source, repository } = await boundRepository(options.source, repo);
@@ -299,6 +308,7 @@ export function createDispatch(options: DispatchOptions) {
         reader,
         issue.work,
         signal,
+        true,
       );
       if (obstacle) throw refusedFor(obstacle);
     }
@@ -322,6 +332,7 @@ export function createDispatch(options: DispatchOptions) {
         await source.refresher.refresh({ partition, target }, signal, "pickup"),
       );
       const { title, watermark } = startable(storage, issue.source, holdLabels);
+      await readDoubted(storage, source, workId, signal);
       if (!base.ok) {
         const reason =
           base.failure.cause ??
@@ -353,8 +364,8 @@ export function createDispatch(options: DispatchOptions) {
         ),
       );
       const offerId = random(16).toString("hex");
-      const offered = await storage.offerWork(
-        pickupTerms(issue, host, {
+      const offered = await storage.offerWork({
+        ...pickupTerms(issue, host, {
           offerId,
           watermark,
           repo,
@@ -364,7 +375,8 @@ export function createDispatch(options: DispatchOptions) {
           allowedProviders,
           testPostgres,
         }),
-      );
+        byPerson: true,
+      });
       if (offered.ok)
         return {
           workId,
@@ -373,6 +385,7 @@ export function createDispatch(options: DispatchOptions) {
           title,
           baseBranch,
           baseSha,
+          ...unreadIn(reader, workId),
         };
       if (offered.code !== "stale-evidence" || tries === MAX_TRIES)
         throw refusedFor(obstacleOf(offered.code, storage, reader, workId));
@@ -473,6 +486,7 @@ export function createDispatch(options: DispatchOptions) {
         testPostgres,
       }),
       checkTrackerQueue: true as const,
+      byPerson: true as const,
       ...(label ? { addedLabel: label } : {}),
     };
     if (!isWorkReadable(source, issue.work.workId))
@@ -496,6 +510,7 @@ export function createDispatch(options: DispatchOptions) {
       baseBranch,
       baseSha,
       linearPickupLabel: await labelLinear(target, true, signal),
+      ...unreadIn(reader, issue.work.workId),
     };
   }
 
@@ -506,6 +521,23 @@ export function createDispatch(options: DispatchOptions) {
 }
 
 export type Dispatch = ReturnType<typeof createDispatch>;
+
+/** Read the issue again where only its own newer list of closing pull requests
+ * can tell that none closes it. */
+async function readClosers(
+  { storage, clock }: DispatchOptions,
+  { refresher }: IssueSource,
+  workId: string,
+  signal: AbortSignal,
+) {
+  const issue = sourceItemOf(workId);
+  if (issue && storage.closersDue(workId, clock.wallMs()))
+    await refresher.refresh(
+      { partition: issue.partition, target: issue.item },
+      signal,
+      "pickup",
+    );
+}
 
 /** An explicit dispatch goes on waiting even without a pickup label. */
 export async function reofferDispatches(
@@ -532,6 +564,7 @@ export async function reofferDispatches(
     )
       return;
     if (!(await stillBound(storage, source, repository, workId))) return;
+    await readClosers(options, source, workId, signal);
     const policy = await readProviderPolicy(source, repository, signal);
     if (policy.reason)
       return keepWorkProviderRefusal(storage, workId, policy.reason);
