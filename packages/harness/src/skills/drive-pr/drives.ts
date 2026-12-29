@@ -1,7 +1,6 @@
 #!/usr/bin/env bun
 import { DRIVER_COMMAND, driveScript } from "./lib/scripts.ts";
 import { formatJson } from "../../../../../plugin/shared/json-out.ts";
-import { clearLock } from "./lib/driver/locks.ts";
 import { retainedStopMessage, settleIdleStop } from "./lib/idle-stop.ts";
 import { stopLocalLoop } from "./lib/local/stop.ts";
 import { gatherDoctorInput } from "./lib/doctor-input.ts";
@@ -155,7 +154,6 @@ import {
   rowName,
   staleNote,
 } from "./lib/lock-listing.ts";
-
 import { READ_ONLY_ENV, dbPathFor, driveDb } from "./lib/state/db.ts";
 import { lockRows } from "./lib/state/lock.ts";
 import {
@@ -953,7 +951,6 @@ async function main(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
   let stopPr = "";
-  let clearPr = "";
   let doctorMode = false;
   let onlyPr = "";
   const expectStarted = takeExpectStarted(argv);
@@ -970,24 +967,28 @@ async function main(argv: string[]): Promise<number> {
       stopPr = argv[i + 1] ?? "";
       i++;
       if (!isDigits(stopPr)) fail(2, "--stop takes a PR number");
-    } else if (a === "--clear-lock") {
-      clearPr = argv[++i] ?? "";
-      if (!isDigits(clearPr)) fail(2, "--clear-lock takes a PR number");
     } else {
       fail(
         2,
-        "usage: drives.ts [--json] | [--here] | [--stop <PR> [--expect-started <ISO>]] | [--clear-lock <PR>] | [--doctor [--json]]\n--doctor writes stopped ledgers for confirmed-dead local acquisitions with a released witness or complete pass observations, then releases its recovery leases.",
+        `usage: drives.ts [--json] | [--here] | [--stop <PR> [--expect-started <ISO>]] | [--doctor [--json]]\n--doctor writes stopped ledgers for confirmed-dead local acquisitions with a released witness or complete pass observations, then releases its recovery leases.`,
       );
     }
   }
   if (onlyPr !== "" && !doctorMode) fail(2, "--pr requires --doctor");
   requireStopOptions(expectStarted, reason, stopPr);
-  const active = [hereMode, stopPr !== "", clearPr !== "", doctorMode || json];
-  if (active.filter(Boolean).length > 1)
+  // `--doctor` combines with `--json` but is otherwise mutually
+  // exclusive with every other mode, on the same terms `--here`/`--json`/
+  // `--stop` already are with each other.
+  if (
+    (hereMode && (json || stopPr !== "" || doctorMode)) ||
+    (json && stopPr !== "") ||
+    (doctorMode && stopPr !== "")
+  ) {
     fail(
       2,
-      "--json, --here, --stop, --clear-lock and --doctor are mutually exclusive (--doctor may combine with --json)",
+      "--json, --here, --stop and --doctor are mutually exclusive (--doctor may combine with --json)",
     );
+  }
 
   // In --here mode the state-dir resolution itself is inside the banner's
   // silence contract: a failure reports on stderr and throws, the
@@ -1013,7 +1014,6 @@ async function main(argv: string[]): Promise<number> {
   }
   if (stopPr !== "")
     return stopDrive(await resolveStateDir(), stopPr, expectStarted, reason);
-  if (clearPr !== "") return clearLock(await resolveStateDir(), clearPr);
 
   // Read-only listing, same reasoning as --here above: this must not mint a
   // clone identity merely to enumerate it.

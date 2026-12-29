@@ -7,7 +7,20 @@ import { describe, expect, it } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { pendingPassOf } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import {
+  acquire,
+  type DriveLock,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/locks.ts";
+import { PASS_TOKEN_VARIABLE } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-processes.ts";
+import {
+  prepareRoundPass,
+  runRoundPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-round.ts";
+import {
+  pendingPassOf,
+  rememberPendingPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import { driverRuntime } from "../../../packages/harness/src/skills/drive-pr/lib/driver/runtime.ts";
 import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
 import { readLockRow } from "../../../packages/harness/src/skills/drive-pr/lib/state/lock.ts";
 import { run } from "../../../plugin/shared/drive/proc.ts";
@@ -30,6 +43,7 @@ import {
   hasBwrap,
   linux,
   liveRealProcScope,
+  makeScratch,
   pidAlive,
   spawnedPids,
   usePassCgroupCleanup,
@@ -565,3 +579,130 @@ describe.skipIf(!linux)(
     });
   },
 );
+
+describe("rememberPendingPass lost lock vs true DB error", () => {
+  it("notes takeover, writes no fallback, and returns false when a lock row is replaced or gone", () => {
+    const stateDir = makeScratch("jig-rem-lost-");
+    for (const mode of ["replaced", "deleted"] as const) {
+      driverRuntime.compromised = "";
+      const l1: DriveLock = { stateDir, name: "pr-drive-999", what: "PR" };
+      const l2: DriveLock = {
+        stateDir,
+        name: "pr-drive-worktree-abcd",
+        what: "worktree",
+      };
+      acquire(l1, "999");
+      acquire(l2, "999");
+      const t1 = l1.nonce ?? "";
+      const t2 = l2.nonce ?? "";
+      const drive = driveDb(stateDir);
+      if (mode === "replaced") {
+        drive.db.run(
+          "UPDATE locks SET token = ? WHERE clone = ? AND name = ?",
+          ["successor-tok", drive.clone, l1.name],
+        );
+      } else {
+        drive.db.run("DELETE FROM locks WHERE clone = ? AND name = ?", [
+          drive.clone,
+          l1.name,
+        ]);
+      }
+      const ok = rememberPendingPass(
+        [l1, l2],
+        { token: "pass-lost-1", pgid: undefined, start: 100 },
+        undefined,
+        true,
+      );
+      expect(ok).toBe(false);
+      expect(driverRuntime.compromised).toBe("PR");
+      expect(existsSync(join(stateDir, `pending-pass-${t1}.json`))).toBe(false);
+      expect(existsSync(join(stateDir, `pending-pass-${t2}.json`))).toBe(false);
+      drive.db.run("DELETE FROM locks WHERE clone = ?", [drive.clone]);
+    }
+    driverRuntime.compromised = "";
+  });
+
+  it("still uses fallback on a true SQLite write error without noting takeover", () => {
+    const stateDir = makeScratch("jig-rem-dberr-");
+    driverRuntime.compromised = "";
+    const l1: DriveLock = { stateDir, name: "pr-drive-999", what: "PR" };
+    const l2: DriveLock = {
+      stateDir,
+      name: "pr-drive-worktree-ef01",
+      what: "worktree",
+    };
+    acquire(l1, "999");
+    acquire(l2, "999");
+    const allow = refuseWrites(stateDir, "locks", {}, ["detail"]);
+    try {
+      const ok = rememberPendingPass(
+        [l1, l2],
+        { token: "pass-dberr-1", pgid: undefined, start: 100 },
+        undefined,
+        true,
+      );
+      expect(ok).toBe(true);
+      expect(driverRuntime.compromised).toBe("");
+      expect(existsSync(join(stateDir, `pending-pass-${l1.nonce}.json`))).toBe(
+        true,
+      );
+      expect(existsSync(join(stateDir, `pending-pass-${l2.nonce}.json`))).toBe(
+        true,
+      );
+    } finally {
+      allow();
+    }
+  });
+
+  it("refuses to start a pass in runRoundPass when locks were replaced before spawn", async () => {
+    const tree = trackedTree("rem-nospawn");
+    const { dir, stateDir } = writeFixture(work, tree);
+    driverRuntime.compromised = "";
+    const l1: DriveLock = { stateDir, name: "pr-drive-999", what: "PR" };
+    const l2: DriveLock = {
+      stateDir,
+      name: "pr-drive-worktree-1234",
+      what: "worktree",
+    };
+    acquire(l1, "999");
+    acquire(l2, "999");
+    const t1 = l1.nonce ?? "";
+    const t2 = l2.nonce ?? "";
+    const ran = join(dir, "should-not-run");
+    const prepared = await prepareRoundPass(
+      ["sh", "-c", `echo ran > '${ran}'`],
+      {
+        cwd: tree,
+        env: { ...process.env, [PASS_TOKEN_VARIABLE]: "tok-nospawn" },
+      },
+    );
+    expect(prepared.ok).toBe(true);
+    const drive = driveDb(stateDir);
+    drive.db.run("UPDATE locks SET token = ? WHERE clone = ? AND name = ?", [
+      "other-owner",
+      drive.clone,
+      l1.name,
+    ]);
+    const threwCode = await runRoundPass(
+      prepared,
+      {
+        round: 1,
+        pending: { token: "tok-nospawn", pgid: undefined, start: undefined },
+        locks: [l1, l2],
+      },
+      { cwd: tree },
+    ).then(
+      () => null,
+      (e: unknown) =>
+        typeof e === "object" && e !== null && "code" in e
+          ? Number((e as { code: unknown }).code)
+          : -1,
+    );
+    expect(threwCode).toBe(11);
+    expect(existsSync(ran)).toBe(false);
+    expect(driverRuntime.compromised).toBe("PR");
+    expect(existsSync(join(stateDir, `pending-pass-${t1}.json`))).toBe(false);
+    expect(existsSync(join(stateDir, `pending-pass-${t2}.json`))).toBe(false);
+    driverRuntime.compromised = "";
+  });
+});

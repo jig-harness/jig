@@ -1,4 +1,7 @@
 /** Shared fixtures and fake /proc + cgroup builders for pass-cgroup tests. */
+import type { LockRow } from "../../../packages/harness/src/skills/drive-pr/lib/state/lock.ts";
+import { lockIdentity } from "../../../plugin/shared/liveness.ts";
+import { currentMs, isoFromMs } from "../../../plugin/shared/time.ts";
 import { afterEach } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { pendingPassOf } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
@@ -749,4 +752,57 @@ export async function runBwrapFullDiskPhase(
   copyStateFiles(dirname(sd), dirname(hostSd));
   copyStateFiles(sd, hostSd);
   return { sd: hostSd, script, ranFile, relFile, helperPid, cgAbs };
+}
+
+export const isoAgo = (ms: number) => isoFromMs(currentMs() - ms);
+
+export function plantLockRow(
+  stateDir: string,
+  name: string,
+  token: string,
+  fields: Partial<LockRow> = {},
+): LockRow {
+  const me = lockIdentity();
+  const row: LockRow = {
+    name,
+    label: "drive.ts",
+    token,
+    pid: 999_999,
+    host_id: me.hostId,
+    host: me.host,
+    boot_id: me.bootId,
+    start: "1",
+    platform: process.platform,
+    detail: JSON.stringify({
+      pr: "999",
+      worktree: "/tmp/wt",
+      log: "/tmp/l",
+      started: isoAgo(180 * 60_000),
+      account: { account: null, vendor: null, provenance: "t", reason: "t" },
+    }),
+    acquired_at: isoAgo(180 * 60_000),
+    renewed_at: isoAgo(10 * 60_000),
+    ...fields,
+  };
+  const drive = driveDb(stateDir);
+  drive.db.run(
+    `INSERT OR REPLACE INTO locks (clone, name, token, label, pid, host_id, host, boot_id, start, platform, detail, acquired_at, renewed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      drive.clone,
+      row.name,
+      row.token,
+      row.label,
+      row.pid,
+      row.host_id,
+      row.host,
+      row.boot_id,
+      row.start,
+      row.platform,
+      row.detail,
+      row.acquired_at,
+      row.renewed_at,
+    ],
+  );
+  return row;
 }
