@@ -16,11 +16,12 @@ without that authority. It checks only; it changes nothing.
 
 ## Invariant
 
-> A change to a skeleton file merges only with recorded authority: it edits
-> the inventory, or a commit trailer names an approved decision record. The
-> gate fails closed: on an inventory entry that matches no file (stale, or a
-> skeleton file renamed away), on a record that does not resolve or is not
-> approved, and on input it cannot read.
+> A change to a skeleton file merges only with recorded authority: it adds,
+> removes or changes the inventory entry that covers that file, or a commit
+> trailer names an approved decision record. The gate fails closed: on an
+> inventory entry that matches no file (stale, or a skeleton file renamed
+> away), on a record that does not resolve or is not approved, and on input it
+> cannot read.
 
 ## Usage
 
@@ -45,6 +46,10 @@ The range form treats a pull request as one change: a trailer on any of its
 commits authorizes the range, so a fix-up commit does not need its own, and a
 squash merge that keeps the trailer stays valid.
 
+An edit of the inventory counts as authority only for a skeleton file whose
+own parsed entry was added, removed or changed. Comments, the order of entries
+and edits to another file's entry authorize nothing.
+
 Exit codes follow [M1](../../../M1-gates-enforcement-ladder/README.md)'s three
 outcomes: `0` passed, `1` violations (each names the rule, the problem and the
 fix), `2` could not check (no inventory, an inventory that lists nothing or
@@ -54,7 +59,7 @@ lacks a `why`, a git failure, bad usage).
 
 | Rule | Fails when |
 |------|------------|
-| `skeleton-change-unauthorized` | a skeleton file is added, changed or deleted, the inventory is not edited in the same change, and no commit names a record |
+| `skeleton-change-unauthorized` | a skeleton file is added, changed or deleted, the entry that covers it was not added, removed or changed in the same change, and no commit names a record |
 | `skeleton-record-not-approved` | a named record is malformed (`../ADR-1`), does not resolve to exactly one file under `decision_records`, has no readable `status`, is superseded, has a `superseded_by` that is neither a record id nor null, or its status is not in `approved_statuses` (a draft or deprecated record authorizes nothing) |
 | `skeleton-inventory-stale` | an inventory entry matches no file in the tree: the file was renamed, moved or deleted without updating the list |
 | `skeleton-file-moved-out` | git detects a skeleton file renamed to a path no inventory entry covers (a file leaving a listed directory), and the inventory is not edited: the file would silently stop being protected |
@@ -117,7 +122,9 @@ one approved record next to a draft one still fails.
 - **Why one authority is an inventory edit.** Adding, renaming or removing an
   entry is itself a change to the list of contracts, which the owners of the
   inventory review; requiring a record for that as well would make every
-  rename a two-step process for no added review.
+  rename a two-step process for no added review. The gate compares the parsed
+  entries before and after, so a comment, a reordering or an edit to another
+  file's entry does not authorize the change.
 - **Maturity.** The concept (a named set of contract files that only people
   change) is long established where it was observed; this blocking gate is
   young. Adopt it in a repository's pull-request check first, and treat the
@@ -143,5 +150,6 @@ bun path/to/check-skeleton-adr.ts MSG           # passes
 
 The self-test is [`check-skeleton-adr.test.ts`](check-skeleton-adr.test.ts): it
 builds scratch repositories and covers each rule through the hook form, the
-unauthorized, stale, moved-out and inventory-edit cases through the range
-form too, the fail-closed inputs and the parsing.
+unauthorized, stale, moved-out and inventory-edit cases (including comments,
+reordering and another file's entry) through the range form too, the
+fail-closed inputs and the parsing.

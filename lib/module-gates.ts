@@ -568,8 +568,8 @@ function mappingShape(map: Record<string, unknown>, shape: WorkflowShape) {
     typeof map.uses === "string" && map.uses.trim().startsWith("./");
   if (local || SCRIPT_TYPES.has(typeof map.run)) shape.executes = true;
 }
-/** Whether a parsed workflow's `on:` names `pull_request_target`, written as
- * one event, a list of events or a map keyed by event. */
+const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
+/** Whether a parsed workflow's `on:` names a privileged trigger. */
 function privilegedTrigger(doc: unknown): boolean {
   if (!doc || typeof doc !== "object") return false;
   const on = (doc as Record<string, unknown>).on;
@@ -581,7 +581,7 @@ function privilegedTrigger(doc: unknown): boolean {
         : on && typeof on === "object"
           ? Object.keys(on)
           : [];
-  return events.includes("pull_request_target");
+  return events.some((event) => PRIVILEGED.includes(event));
 }
 function workflowShape(
   node: unknown,
@@ -620,7 +620,7 @@ function unsafeWorkflow(path: string): boolean | Result {
   // The raw text also counts, so a trigger spelling the parsed check does not
   // know over-flags rather than passes.
   const privileged =
-    privilegedTrigger(doc) || raw.includes("pull_request_target");
+    privilegedTrigger(doc) || PRIVILEGED.some((t) => raw.includes(t));
   return privileged && shape.untrusted && shape.executes;
 }
 export function prTargetSafety(args: string[], env: Environment): Result {
@@ -633,7 +633,7 @@ export function prTargetSafety(args: string[], env: Environment): Result {
     const unsafe = unsafeWorkflow(path);
     if (typeof unsafe !== "boolean") return unsafe;
     if (unsafe)
-      out += `UNSAFE ${path}\n  pull_request_target + checkout of untrusted head/fork code + a run: step or local action.\n  A forked PR can exfiltrate this job's secrets.\n  Fix: under pull_request_target, check out the BASE ref only and treat\n       fork code as data; run the PR's own code on the pull_request\n       trigger (no secrets) and pass results back via artifacts.\n\n`;
+      out += `UNSAFE ${path}\n  privileged trigger (pull_request_target, issue_comment or workflow_run) + checkout of untrusted head/fork code + a run: step or local action.\n  A fork or triggering run's head can exfiltrate this job's secrets.\n  Fix: under a privileged trigger, check out the BASE ref only and treat\n       the head as data; run the head's own code on the pull_request\n       trigger (no secrets) and pass results back via artifacts.\n\n`;
   }
   return out
     ? result(
@@ -641,7 +641,7 @@ export function prTargetSafety(args: string[], env: Environment): Result {
         out +
           "PR-target safety lint FAILED — fork-unsafe reviewer wiring found.\n",
       )
-    : result(0, "OK — no fork-unsafe pull_request_target workflows\n");
+    : result(0, "OK — no fork-unsafe privileged-trigger workflows\n");
 }
 interface Entry {
   section: string;

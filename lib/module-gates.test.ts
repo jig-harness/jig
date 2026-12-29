@@ -440,6 +440,46 @@ test("workflow lint counts any ref outside the base side as untrusted and reads 
     ).code,
   ).toBe(2);
 });
+test("workflow lint treats issue_comment and workflow_run as privileged and their heads as untrusted", () => {
+  const expr = (body: string) => `\${{ ${body} }}`;
+  const workflow = (on: string, ref: string) =>
+    written(
+      "privileged.yml",
+      `on: ${on}\njobs:\n  j:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n        with:\n          ${ref}\n      - run: make test\n`,
+    );
+  for (const [on, ref] of [
+    [
+      "issue_comment",
+      `ref: refs/pull/${expr("github.event.issue.number")}/head`,
+    ],
+    [
+      "issue_comment",
+      `ref: refs/pull/${expr("github.event.issue.number")}/merge`,
+    ],
+    ["workflow_run", `ref: ${expr("github.event.workflow_run.head_sha")}`],
+    [
+      "workflow_run",
+      `ref: main\n          repository: ${expr("github.event.workflow_run.head_repository.full_name")}`,
+    ],
+  ] as const)
+    expect([on, ref, prTargetSafety([workflow(on, ref)], {}).code]).toEqual([
+      on,
+      ref,
+      1,
+    ]);
+  for (const [on, ref] of [
+    ["issue_comment", "ref: main"],
+    ["issue_comment", `ref: ${expr("github.event.repository.default_branch")}`],
+    ["workflow_run", "ref: main"],
+    ["workflow_run", `ref: ${expr("github.event.repository.default_branch")}`],
+    ["workflow_run", "path: base"],
+  ] as const)
+    expect([on, ref, prTargetSafety([workflow(on, ref)], {}).code]).toEqual([
+      on,
+      ref,
+      0,
+    ]);
+});
 test("review heading needs a boundary after Review", () => {
   const artifact = (heading: string) =>
     written(

@@ -87,3 +87,114 @@ test("companion window boundaries preserve negative empty neighborhoods and reje
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("a rules catalog that cannot be read fails closed with could-not-check", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-adr-catalog-"));
+  try {
+    const clean = join(import.meta.dir, "fixtures/clean/good.ts");
+    const rulesPath = (label: string, content: string) => {
+      const path = join(root, `${label}.yaml`);
+      writeFileSync(path, content);
+      return path;
+    };
+    const bad: [string, string][] = [
+      ["empty", ""],
+      ["misspelt section", "pattern_rulez:\n  - id: PM-1\n    pattern: 'x'\n"],
+      [
+        "misspelt field",
+        "pattern_rules:\n  - id: PM-1\n    patten: 'x'\n    severity: critical\n",
+      ],
+      [
+        "unknown field",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severty: critical\n",
+      ],
+      [
+        "unknown severity",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severity: crtical\n",
+      ],
+      [
+        "rule without a pattern",
+        "pattern_rules:\n  - id: PM-1\n    severity: critical\n",
+      ],
+      ["no rules", "pattern_rules:\n"],
+    ];
+    for (const [label, content] of bad) {
+      const result = Bun.spawnSync(
+        [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), clean],
+        {
+          env: {
+            ...process.env,
+            RULES: rulesPath(label.replace(/ /g, "-"), content),
+            STRICT: "0",
+          },
+        },
+      );
+      expect([label, result.exitCode]).toEqual([label, 2]);
+      expect(result.stderr.toString()).toContain("could not check");
+    }
+    const goodRules = join(import.meta.dir, "fixtures/adr-rules.yaml");
+    const missing = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "adr-rules-check.ts"),
+        join(root, "gone.ts"),
+      ],
+      { env: { ...process.env, RULES: goodRules, STRICT: "0" } },
+    );
+    expectSpawnExit(missing, 2);
+    expect(missing.stderr.toString()).toContain("could not check");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a pass reports how many rules and files it read", () => {
+  const clean = join(import.meta.dir, "fixtures/clean/good.ts");
+  const result = Bun.spawnSync(
+    [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), clean],
+    {
+      env: {
+        ...process.env,
+        RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
+        STRICT: "0",
+      },
+    },
+  );
+  expectSpawnExit(result, 0);
+  expect(result.stdout.toString()).toMatch(/2 rules?/);
+  expect(result.stdout.toString()).toMatch(/1 file/);
+});
+
+test("a named file the change deletes passes while a merely missing file fails", () => {
+  const root = mkdtempSync(join(tmpdir(), "jig-adr-deleted-"));
+  try {
+    const git = (...args: string[]) =>
+      Bun.spawnSync(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+        { cwd: root },
+      );
+    git("init", "-q", "-b", "main");
+    writeFileSync(join(root, "gone.ts"), "console.log('x');\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("rm", "-q", "gone.ts");
+    const result = Bun.spawnSync(
+      [
+        process.execPath,
+        join(import.meta.dir, "adr-rules-check.ts"),
+        "gone.ts",
+      ],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
+          STRICT: "0",
+        },
+      },
+    );
+    expectSpawnExit(result, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

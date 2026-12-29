@@ -34,7 +34,7 @@ jobs:
       - name: ADR-rule self-test (blocking)
         run: bun test reference/decisions-to-checks/adr-rules-check.test.ts
       - name: ADR rules on changed code (blocking on critical)
-        run: RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+        run: RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD)
   skeleton:
     runs-on: ubuntu-latest
     steps:
@@ -85,7 +85,7 @@ adr:
   script:
     - bun reference/numbering-gate/check-adr-numbers.ts
     - bun test reference/decisions-to-checks/adr-rules-check.test.ts
-    - RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only "$CI_MERGE_REQUEST_DIFF_BASE_SHA"...HEAD)
+    - RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only --diff-filter=ACMR "$CI_MERGE_REQUEST_DIFF_BASE_SHA"...HEAD)
 
 skeleton:
   rules:

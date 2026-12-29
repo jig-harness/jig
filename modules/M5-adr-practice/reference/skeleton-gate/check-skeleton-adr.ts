@@ -169,16 +169,28 @@ export interface Change {
   messages: string[];
 }
 
+type Owned = Inventory["entries"][number] & {
+  matches: (path: string) => boolean;
+};
+
+/** The parsed entries matching one path, independent of their order. */
+const entriesFor = (owned: Owned[], path: string): string[] =>
+  owned
+    .filter((entry) => entry.matches(path))
+    .map((entry) => JSON.stringify([entry.path, entry.glob, entry.why]))
+    .sort();
+
 export function check(
   inventory: Inventory,
   inventoryPath: string,
   change: Change,
   source: Source,
+  previous?: Source,
 ): Finding[] {
   const findings: Finding[] = [];
   const present = source.files();
   const touched = new Set(change.touched);
-  const owned = inventory.entries.map((entry) => ({
+  const owned: Owned[] = inventory.entries.map((entry) => ({
     ...entry,
     matches: matcher(entry),
   }));
@@ -197,12 +209,35 @@ export function check(
     owned.some((entry) => entry.matches(path)),
   );
   if (!skeleton.length) return findings;
-  if (touched.has(repoRelative(inventoryPath))) return findings;
+
+  const oldText = previous?.read(inventoryPath);
+  const previousOwned: Owned[] | undefined =
+    previous === undefined
+      ? undefined
+      : oldText === undefined
+        ? []
+        : parseInventory(oldText).entries.map((entry) => ({
+            ...entry,
+            matches: matcher(entry),
+          }));
+  const inventoryTouched = touched.has(repoRelative(inventoryPath));
+  const entryChanged = (path: string) =>
+    inventoryTouched &&
+    previousOwned !== undefined &&
+    JSON.stringify(entriesFor(previousOwned, path)) !==
+      JSON.stringify(entriesFor(owned, path));
+  const authorizedByInventory = (path: string) =>
+    entryChanged(path) ||
+    change.renames.some(
+      ([from, to]) =>
+        from === path &&
+        owned.some((entry) => entry.matches(to)) &&
+        entryChanged(to),
+    );
 
   const named = change.messages.flatMap((message) =>
     namedRecords(message, inventory.trailer),
   );
-  const where = skeleton.join(", ");
   for (const [from, to] of change.renames) {
     if (!owned.some((entry) => entry.matches(from))) continue;
     if (owned.some((entry) => entry.matches(to))) continue;
@@ -213,14 +248,18 @@ export function check(
       remedy: `Edit the inventory (${inventoryPath}) so an entry covers ${to}, or remove the contract's entry on purpose.`,
     });
   }
-  if (!named.length) {
+  const unauthorized = skeleton.filter(
+    (path) => !named.length && !authorizedByInventory(path),
+  );
+  if (unauthorized.length) {
     findings.push({
       rule: "skeleton-change-unauthorized",
-      problem: `changes skeleton file(s) ${where} without recorded authority`,
-      remedy: `Update the inventory (${inventoryPath}) in this change, or add a \`${inventory.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
+      problem: `changes skeleton file(s) ${unauthorized.join(", ")} without recorded authority`,
+      remedy: `Change the inventory entry (${inventoryPath}) that covers the file, in this change, or add a \`${inventory.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
     });
     return findings;
   }
+  if (!named.length) return findings;
   for (const id of new Set(named)) {
     const reason = unapproved(id, inventory, source, present);
     if (reason)
@@ -320,8 +359,17 @@ function listedSource(list: () => string[], prefix: string): Source {
   };
 }
 
+/** A source over the tree at `ref`, or an empty source when it does not exist. */
+function treeSource(ref: string | undefined): Source {
+  if (ref === undefined) return { files: () => [], read: () => undefined };
+  return listedSource(
+    () => names(git(["ls-tree", "-r", "--name-only", "-z", ref])),
+    `${ref}:`,
+  );
+}
+
 /** The staged change, read from the index (the commit-msg hook's view). */
-function stagedChange(messageFile: string): [Change, Source] {
+function stagedChange(messageFile: string): [Change, Source, Source] {
   let message: string;
   try {
     message = readFileSync(messageFile, "utf8");
@@ -331,6 +379,9 @@ function stagedChange(messageFile: string): [Change, Source] {
   const touched = names(
     git(["diff", "--cached", "--name-only", "--no-renames", "-z"]),
   );
+  const headExists =
+    Bun.spawnSync(["git", "rev-parse", "-q", "--verify", "HEAD"]).exitCode ===
+    0;
   return [
     {
       touched,
@@ -347,11 +398,12 @@ function stagedChange(messageFile: string): [Change, Source] {
       messages: [message],
     },
     listedSource(() => names(git(["ls-files", "-z"])), ":"),
+    treeSource(headExists ? "HEAD" : undefined),
   ];
 }
 
 /** A range of commits taken as one change (CI's view of a pull request). */
-function rangeChange(base: string, head: string): [Change, Source] {
+function rangeChange(base: string, head: string): [Change, Source, Source] {
   const touched = names(
     git(["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`]),
   );
@@ -359,6 +411,7 @@ function rangeChange(base: string, head: string): [Change, Source] {
     .split("\0")
     .map((message) => message.trim())
     .filter(Boolean);
+  const mergeBase = git(["merge-base", base, head]).trim();
   return [
     {
       touched,
@@ -378,6 +431,7 @@ function rangeChange(base: string, head: string): [Change, Source] {
       () => names(git(["ls-tree", "-r", "--name-only", "-z", head])),
       `${head}:`,
     ),
+    treeSource(mergeBase),
   ];
 }
 
@@ -411,7 +465,7 @@ export function main(argv = process.argv.slice(2)): number {
   )
     return 0;
   try {
-    const [change, source] = range
+    const [change, source, previous] = range
       ? rangeChange(values.base as string, values.head as string)
       : stagedChange(positionals[0] as string);
     const text = source.read(inventoryPath);
@@ -419,7 +473,13 @@ export function main(argv = process.argv.slice(2)): number {
       throw new Unreadable(
         `the inventory ${inventoryPath} is not in the tree being checked`,
       );
-    const findings = check(parseInventory(text), inventoryPath, change, source);
+    const findings = check(
+      parseInventory(text),
+      inventoryPath,
+      change,
+      source,
+      previous,
+    );
     if (!findings.length) return 0;
     reportFindings(findings);
     return 1;

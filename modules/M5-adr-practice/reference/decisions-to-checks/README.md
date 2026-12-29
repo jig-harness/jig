@@ -23,24 +23,30 @@ per rule, which is exactly what a rules catalog exists to avoid.
 
 Each rule carries `exclude` globs (where it's silent, e.g. tests) and a
 `severity`: `critical` fails the check; `warning`/`info` report but pass, unless
-`STRICT=1` promotes everything to blocking.
+`STRICT=1` promotes everything to blocking. A severity outside those three is
+refused with the could-not-check exit code, never read as a warning.
 
 ## Usage
 
 ```sh
 # check specific files (in a hook/CI, the staged/changed code files)
-RULES=.adr-rules.yaml bun adr-rules-check.ts $(git diff --cached --name-only --diff-filter=ACM)
+RULES=.adr-rules.yaml bun adr-rules-check.ts $(git diff --cached --name-only --diff-filter=ACMR)
 
 # fail on warnings too
 STRICT=1 RULES=.adr-rules.yaml bun adr-rules-check.ts <files...>
 ```
 
-`RULES` names the catalog (default `.adr-rules.yaml`). With no files given it
-passes. Exit codes: 0 no blocking violation, 1 a `critical` violation (or any
-violation under `STRICT=1`), 2 a missing rules file or an invalid pattern.
-Binary files are skipped for deny-on-match rules. The interpreter reads
-`pattern_rules` line by line rather than through a YAML parser, so keep each
-field on one line in the shape the template shows.
+`RULES` names the catalog (default `.adr-rules.yaml`). Exit codes: 0 no
+blocking violation, 1 a `critical` violation (or any violation under
+`STRICT=1`), 2 could not check: a rules file it cannot read, one with no
+`pattern_rules` list or no rules, a rule without a `pattern`, an unknown field
+or severity, an invalid pattern, or a named file that does not exist unless
+the change deletes it (git shows the path deleted in the staged or unstaged
+change). With no files given it still reads and checks the catalog, and a pass
+reports how many rules and files it read. Binary files are skipped for
+deny-on-match rules. The interpreter reads `pattern_rules` line by line rather
+than through a YAML parser, so keep each field on one line in the shape the
+template shows; a field it does not know is refused rather than ignored.
 
 Wire it into pre-commit over the changed code files (fast feedback) and into CI
 as the authority (see [`../../mappings.md`](../../mappings.md)).

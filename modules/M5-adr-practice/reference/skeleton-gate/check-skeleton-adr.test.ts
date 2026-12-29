@@ -223,14 +223,51 @@ describe("commit-msg form", () => {
     expectSpawnExit(result, 0);
   });
 
-  test("updating the inventory in the same change authorizes", () => {
+  test("a change to the file's own entry in the inventory authorizes", () => {
     const result = hook(
       repo(),
       {
         "docs/architecture/layering.md": "new\n",
-        ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`,
+        ".config/skeleton.yaml": inventory.replace(
+          "why: the layer rules every package follows",
+          "why: the layer rules every package follows, amended",
+        ),
       },
       "docs: edit\n",
+    );
+    expectSpawnExit(result, 0);
+  });
+
+  test("a comment, a reordering or another file's entry in the inventory authorizes nothing", () => {
+    const commented = `${inventory}# a comment\n`;
+    const reordered = `# Skeleton files.\ndecision_records: docs/adr\nskeleton:\n  - path: src/contracts/\n    why: the published interfaces\n  - glob: "schema/*.sql"\n    why: the schema contract\n  - path: docs/architecture/layering.md\n    why: the layer rules every package follows\n`;
+    const other = `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`;
+    for (const [label, content] of [
+      ["comment", commented],
+      ["reordering", reordered],
+      ["another file's entry", other],
+    ] as const) {
+      const result = hook(
+        repo(),
+        {
+          "docs/architecture/layering.md": "new\n",
+          ".config/skeleton.yaml": content,
+        },
+        "docs: edit\n",
+      );
+      expect([label, result.exitCode]).toEqual([label, 1]);
+      expect(err(result)).toContain("skeleton-change-unauthorized");
+    }
+  }, 30_000);
+
+  test("an added entry authorizes the file it protects", () => {
+    const result = hook(
+      repo(),
+      {
+        "src/app/impl.ts": "export const a = 2;\n",
+        ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`,
+      },
+      "feat: contract\n",
     );
     expectSpawnExit(result, 0);
   });
@@ -492,25 +529,53 @@ describe("range form", () => {
     expect(err(result)).toContain("skeleton-inventory-stale");
   });
 
-  test("an inventory edit in the range authorizes", () => {
-    const result = branch(repo(), [
+  test("an inventory edit in the range authorizes only the file whose own entry changed", () => {
+    const own = branch(repo(), [
       [
         {
           "src/contracts/api.ts": "2\n",
-          ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`,
+          ".config/skeleton.yaml": inventory.replace(
+            "why: the published interfaces",
+            "why: the published interfaces and wire format",
+          ),
         },
         "feat: x",
       ],
     ]);
-    expectSpawnExit(result, 0);
-  });
+    expectSpawnExit(own, 0);
+    const commented = `${inventory}# a comment\n`;
+    const reordered = `# Skeleton files.\ndecision_records: docs/adr\nskeleton:\n  - path: src/contracts/\n    why: the published interfaces\n  - glob: "schema/*.sql"\n    why: the schema contract\n  - path: docs/architecture/layering.md\n    why: the layer rules every package follows\n`;
+    const other = `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`;
+    for (const [label, content] of [
+      ["comment", commented],
+      ["reordering", reordered],
+      ["another file's entry", other],
+    ] as const) {
+      const result = branch(repo(), [
+        [
+          {
+            "src/contracts/api.ts": "2\n",
+            ".config/skeleton.yaml": content,
+          },
+          "feat: x",
+        ],
+      ]);
+      expect([label, result.exitCode]).toEqual([label, 1]);
+      expect(err(result)).toContain("skeleton-change-unauthorized");
+    }
+  }, 30_000);
 
   test("an inventory edit listing a missing file still fails stale", () => {
     const result = branch(repo(), [
       [
         {
           "src/contracts/api.ts": "2\n",
-          ".config/skeleton.yaml": `${inventory}  - path: NOTICE\n    why: legal\n`,
+          ".config/skeleton.yaml": inventory
+            .replace(
+              "why: the published interfaces",
+              "why: the published interfaces, amended",
+            )
+            .concat("  - path: NOTICE\n    why: legal\n"),
         },
         "feat: x",
       ],

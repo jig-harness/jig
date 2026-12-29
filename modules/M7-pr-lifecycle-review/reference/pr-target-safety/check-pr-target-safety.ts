@@ -1,23 +1,26 @@
 // PR-target safety lint: fork-unsafe reviewer wiring must fail loudly.
 //
 // The problem it catches. An automated reviewer needs repository secrets (model
-// keys, a bot token) to post its findings, so its workflow runs with the
-// `pull_request_target` trigger — which executes in the BASE repo's privileged
-// context (secrets + a write token) even for PRs from forks. If such a workflow
-// ALSO checks out the untrusted PR head / fork code AND then runs code (a
-// `run:` step, or an `npm install` firing lifecycle scripts), a forked PR can
-// exfiltrate those secrets. This is a well-known CI foot-gun, not a hypothetical.
+// keys, a bot token) to post its findings, so its workflow runs on a privileged
+// trigger — `pull_request_target`, `issue_comment` or `workflow_run` — which
+// executes in the BASE repo's privileged context (secrets + a write token)
+// even for code a fork or another run controls. If such a workflow ALSO checks
+// out the untrusted head / fork code (a pull ref, or the head of the triggering
+// run) AND then runs code (a `run:` step, or an `npm install` firing lifecycle
+// scripts), that code can exfiltrate those secrets. This is a well-known CI
+// foot-gun, not a hypothetical.
 //
-// The safe pattern (see README): under `pull_request_target`, treat fork code
-// as DATA — analyze the diff, don't execute the PR's own code in the privileged
-// job. A reviewer that must run the PR's build belongs on the `pull_request`
-// trigger (no secrets) with results handed back via artifacts.
+// The safe pattern (see README): under a privileged trigger, treat the head's
+// code as DATA — analyze the diff, don't execute the PR's own code in the
+// privileged job. A reviewer that must run the PR's build belongs on the
+// `pull_request` trigger (no secrets) with results handed back via artifacts.
 //
 // What this flags — a workflow where ALL THREE hold:
-//   1. it is triggered by `pull_request_target`, AND
+//   1. it is triggered by `pull_request_target`, `issue_comment` or
+//      `workflow_run`, AND
 //   2. it checks out a ref it cannot show to be the base (a `ref:`/`repository:`
 //      value naming a `pull/` ref or holding any expression outside the base
-//      side of the pull request; the list is in the README), AND
+//      side of the pull request or the repository; the list is in the README), AND
 //   3. it has an execution path: a `run:` step or a local `uses: ./` action.
 // High-recall by design: a false positive is a two-line review; a false
 // negative is a leaked secret. A workflow that omits any of the three passes.

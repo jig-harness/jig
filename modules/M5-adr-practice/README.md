@@ -56,8 +56,12 @@ invariant:
    machine-readable `adr-rules.yaml` (each rule links back to its ADR), and a
    checker applies them to changed code. Two rule shapes: **deny-on-match** (a
    forbidden construct) and **require-nearby** (a construct that must be
-   accompanied by a companion). The rest stay as prose (or as LLM-reviewed
-   "semantic" rules — the unproven tier, left out here).
+   accompanied by a companion). The checker fails closed (could-not-check)
+   on a catalog it cannot read or that has no rules, an unknown field or
+   severity, a rule without a pattern, and a named file that is missing unless
+   the change deletes it; a pass reports how many rules and files it read. The
+   rest stay as prose (or as LLM-reviewed "semantic" rules — the unproven tier,
+   left out here).
 5. **Skeleton files** — the inventory
    ([`templates/skeleton.yaml`](templates/skeleton.yaml)) names the files
    whose change needs a decision: each entry is a literal path or directory,
@@ -68,8 +72,11 @@ invariant:
    [M1](../M1-gates-enforcement-ladder/)'s commit-msg marker: where the marker
    asks for a tag, this asks for a `Decision-Record: ADR-NNNN` trailer, then
    resolves the record and reads its status. Only an approved (or amended)
-   record that nothing superseded counts. Run it as a `commit-msg` hook and as
-   the authoritative CI check on the pull request. Own the inventory and the
+   record that nothing superseded counts. An inventory edit authorizes a
+   skeleton file only when that file's own parsed entry was added, removed or
+   changed; comments, reordering and another file's entry authorize nothing.
+   Run it as a `commit-msg` hook and as the authoritative CI check on the pull
+   request. Own the inventory and the
    decision-record directory with the people who own the architecture: the
    gate checks that authority is recorded, not who recorded it.
 

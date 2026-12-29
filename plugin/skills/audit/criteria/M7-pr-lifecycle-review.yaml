@@ -155,11 +155,14 @@ criteria:
     level: standard
     requires: mechanical
     statement: >-
-      No secret-bearing reviewer workflow checks out and runs untrusted fork
-      code, and a lint enforces it.
+      No secret-bearing reviewer workflow checks out and runs untrusted head or
+      fork code under a privileged trigger (`pull_request_target`,
+      `issue_comment` or `workflow_run`), and a lint enforces it: a `pull/` ref
+      and the head of the triggering run are untrusted, while a workflow that
+      checks out only the base passes.
     observe:
-      - "a pull_request_target safety lint runs in CI over the workflows"
-      - "no workflow trips it (fork code is treated as data under privileged triggers)"
+      - "a safety lint runs in CI over the workflows for pull_request_target, issue_comment and workflow_run"
+      - "no workflow trips it (head and fork code are treated as data under privileged triggers; base-only checkouts pass)"
 
   - id: human-ready-and-merge-enforced
     level: strict
@@ -242,6 +245,7 @@ criteria:
       self-test that runs in CI, so a broken review gate fails loudly.
     observe:
       - "each gate has a paired self-test exercising a known pass and a known fail"
+      - "the PR-target lint's self-test covers each privileged trigger with an untrusted head refused and with the base only accepted"
       - "CI runs the self-tests"
     probe:
       mechanical:
