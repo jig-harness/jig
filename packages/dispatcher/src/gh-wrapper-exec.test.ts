@@ -76,7 +76,27 @@ async function until(done: () => boolean, ms: number): Promise<boolean> {
 function readPositivePid(path: string): number {
   if (!existsSync(path)) return 0;
   const text = readFileSync(path, "utf8").trim();
-  return /^[1-9][0-9]*$/.test(text) ? Number(text) : 0;
+  if (!/^[1-9][0-9]*$/.test(text)) return 0;
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) ? pid : 0;
+}
+
+function describeSettled(result: unknown): string {
+  if (result instanceof ToolFailed) {
+    const code = result.exit?.code ?? "unknown";
+    const stdout = (result.exit?.stdout ?? "").trim().slice(-400);
+    const outNote =
+      !result.exit?.stderr && stdout
+        ? `, stdout=${JSON.stringify(stdout)}`
+        : "";
+    return `exit=${code}, ${result.message}${outNote}`;
+  }
+  if (result instanceof Error) return result.message;
+  if (typeof result === "string") {
+    const stdout = result.trim().slice(-400);
+    return `exit=0${stdout ? `, stdout=${JSON.stringify(stdout)}` : ""}`;
+  }
+  return String(result);
 }
 
 test("an admitted call reaches the real gh through the wrapper", async () => {
@@ -125,16 +145,48 @@ test("killing a hanging call leaves no real gh running", async () => {
       return pid > 0 || ended;
     }, 20_000);
     if (pid === 0) pid = readPositivePid(pidFile);
-    expect(ready).toBe(true);
-    expect(ended).toBe(false);
-    expect(existsSync(pidFile)).toBe(true);
-    expect(pid).toBeGreaterThan(1);
-    expect(alive(pid)).toBe(true);
+    if (ended) {
+      const pidState = existsSync(pidFile)
+        ? JSON.stringify(readFileSync(pidFile, "utf8").trim())
+        : "missing";
+      throw new Error(
+        `gh wrapper exited early before abort (${describeSettled(await settled)}; ${pidFile}=${pidState})`,
+      );
+    }
+    if (!ready || !existsSync(pidFile) || pid === 0) {
+      throw new Error(
+        existsSync(pidFile)
+          ? `pid file ${pidFile} held invalid PID ${JSON.stringify(readFileSync(pidFile, "utf8").trim())} after 20000ms`
+          : `timed out after 20000ms waiting for ${pidFile}: file was never created`,
+      );
+    }
+    expect(
+      pid,
+      `pid file ${pidFile} held invalid PID ${pid} (expected > 1)`,
+    ).toBeGreaterThan(1);
+    if (!alive(pid)) {
+      if (!ended) await Promise.race([settled, Bun.sleep(100)]);
+      if (ended) {
+        throw new Error(
+          `gh wrapper exited early after writing PID ${pid} (${describeSettled(await settled)})`,
+        );
+      }
+      throw new Error(
+        `recorded PID ${pid} in ${pidFile} is not alive (dead or wrong PID)`,
+      );
+    }
     const stoppedAt = Date.now();
     stop.abort();
     await settled;
-    expect(Date.now() - stoppedAt).toBeLessThan(5_000);
-    expect(await until(() => !alive(pid), 5_000)).toBe(true);
+    const elapsed = Date.now() - stoppedAt;
+    expect(
+      elapsed,
+      `aborting gh wrapper took ${elapsed}ms (limit 5000ms)`,
+    ).toBeLessThan(5_000);
+    expect(
+      await until(() => !alive(pid), 5_000),
+      `recorded PID ${pid} in ${pidFile} is still alive 5000ms after aborting gh wrapper (wrong or leaked PID)`,
+    ).toBe(true);
   } finally {
     if (!ended) {
       stop.abort();

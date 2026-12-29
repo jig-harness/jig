@@ -102,7 +102,9 @@ async function waitFor(path: string, label: string): Promise<void> {
 
 function parsePositivePid(raw: string): number | undefined {
   const text = raw.trim();
-  return /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
+  if (!/^[1-9][0-9]*$/.test(text)) return undefined;
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) && pid > 1 ? pid : undefined;
 }
 
 function parseReadyRoot(raw: string): string | undefined {
@@ -114,25 +116,80 @@ function parseReadyRoot(raw: string): string | undefined {
   }
 }
 
+interface WaitProcess {
+  exited(): boolean;
+  status(): string;
+  peekOutput(): string;
+  flushOutput(): Promise<string>;
+}
+
+function captureBunProcess(proc: ReturnType<typeof Bun.spawn>): WaitProcess {
+  let out = "";
+  const drain = async (
+    stream: ReadableStream<Uint8Array> | number | null | undefined,
+  ) => {
+    if (!stream || typeof stream === "number") return;
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        out = (out + decoder.decode(value, { stream: true })).slice(-2000);
+      }
+      out = (out + decoder.decode()).slice(-2000);
+    } catch {
+      // Stream closed when process is killed.
+    }
+  };
+  const done = Promise.all([drain(proc.stdout), drain(proc.stderr)]);
+  return {
+    exited: () => proc.exitCode !== null || proc.signalCode !== null,
+    status: () => `code=${proc.exitCode}, signal=${proc.signalCode}`,
+    peekOutput: () => out.trim().slice(-400),
+    flushOutput: async () => {
+      await Promise.race([done, Bun.sleep(200)]);
+      return out.trim().slice(-400);
+    },
+  };
+}
+
 async function waitForValue<T>(
   path: string,
   label: string,
   parse: (raw: string) => T | undefined,
-  exited?: () => boolean,
+  proc?: WaitProcess,
+  describePending?: () => string | undefined,
 ): Promise<T> {
   const read = () =>
     existsSync(path) ? parse(readFileSync(path, "utf8")) : undefined;
+  const describeFile = () =>
+    existsSync(path)
+      ? `${path} held invalid content ${JSON.stringify(readFileSync(path, "utf8").trim())}`
+      : `${path} was never created`;
   const deadline = Date.now() + 15_000;
   for (;;) {
     const value = read();
     if (value !== undefined) return value;
-    if (exited?.()) {
+    if (proc?.exited()) {
       const finalValue = read();
       if (finalValue !== undefined) return finalValue;
-      throw new Error(`${label} exited before publishing`);
+      const out = await proc.flushOutput();
+      const outNote = out ? `, output=${JSON.stringify(out)}` : "";
+      const subject = out.startsWith("fixture child") ? "fixture child" : label;
+      throw new Error(
+        `${subject} failed: process exited early (${proc.status()}${outNote}; ${describeFile()})`,
+      );
     }
-    if (Date.now() >= deadline)
-      throw new Error(`Deadline waiting for ${label}`);
+    if (Date.now() >= deadline) {
+      const pending = describePending?.();
+      if (pending) throw new Error(`Deadline waiting for ${pending}`);
+      const out = proc?.peekOutput() ?? "";
+      const outNote = out ? ` (output=${JSON.stringify(out)})` : "";
+      throw new Error(
+        `Deadline waiting for ${label}: ${describeFile()}${outNote}`,
+      );
+    }
     await Bun.sleep(20);
   }
 }
@@ -171,17 +228,17 @@ setInterval(() => {}, 1000);
     stdout: "pipe",
     stderr: "pipe",
   });
-  return { proc, ready, script };
+  return { proc, ready, script, handle: captureBunProcess(proc) };
 }
 
 async function abandoned(f: ReturnType<typeof sandbox>) {
-  const { proc, ready } = spawnScope(f, "");
+  const { proc, ready, handle } = spawnScope(f, "");
   try {
     return await waitForValue(
       ready,
       "scope publication",
       parseReadyRoot,
-      () => proc.exitCode !== null || proc.signalCode !== null,
+      handle,
     );
   } finally {
     await kill(proc);
@@ -265,13 +322,13 @@ mock.module(${JSON.stringify(table)}, () => ({
 
 test("a concurrent live scope remains in place", async () => {
   const f = sandbox();
-  const { proc, ready } = spawnScope(f, "");
+  const { proc, ready, handle } = spawnScope(f, "");
   try {
     const root = await waitForValue(
       ready,
       "scope publication",
       parseReadyRoot,
-      () => proc.exitCode !== null || proc.signalCode !== null,
+      handle,
     );
     const reaped = reapInSandbox(f);
     expect(reaped).toEqual([]);
@@ -440,7 +497,7 @@ test("a root without durable fixture membership remains", async () => {
 
 test("an unverified fixture child keeps the root", async () => {
   const f = sandbox();
-  const { proc, ready } = spawnScope(
+  const { proc, ready, handle } = spawnScope(
     f,
     `Bun.spawnSync([process.execPath, '--version'], { stdout: 'ignore', stderr: 'ignore' });`,
   );
@@ -448,7 +505,7 @@ test("an unverified fixture child keeps the root", async () => {
     ready,
     "opaque fixture publication",
     parseReadyRoot,
-    () => proc.exitCode !== null || proc.signalCode !== null,
+    handle,
   );
   await kill(proc);
   const reaped = reapInSandbox(f);
@@ -467,6 +524,8 @@ test.skipIf(
   async () => {
     const f = sandbox();
     const childReady = join(f.base, "child-ready");
+    const childLog = join(f.base, "child.log");
+    const childExpected = join(f.base, "child-expected.pid");
     const childProgram = join(f.base, "child.ts");
     const config = join(f.base, "empty.toml");
     writeFileSync(
@@ -479,16 +538,25 @@ setInterval(() => {}, 1000);
 `,
     );
     writeFileSync(config, "");
-    const { proc, ready } = spawnScope(
+    const { proc, ready, handle } = spawnScope(
       f,
-      `const child = Bun.spawn([process.execPath, '--no-env-file', '--config=' + ${JSON.stringify(config)}, ${JSON.stringify(childProgram)}], { env: { ...process.env }, stdout: 'ignore', stderr: 'ignore' });
+      `const childLog = ${JSON.stringify(childLog)};
+const childExpected = ${JSON.stringify(childExpected)};
+const childFd = fs.openSync(childLog, 'w');
+const child = Bun.spawn([process.execPath, '--no-env-file', '--config=' + ${JSON.stringify(config)}, ${JSON.stringify(childProgram)}], { env: { ...process.env }, stdout: childFd, stderr: childFd });
+fs.closeSync(childFd);
 const childReady = ${JSON.stringify(childReady)};
 const childPidText = String(child.pid);
+fs.writeFileSync(childExpected, childPidText);
 const hasChildPid = () =>
   fs.existsSync(childReady) &&
   fs.readFileSync(childReady, 'utf8').trim() === childPidText;
 let childExited = false;
-void child.exited.then(() => {
+let childExitCode: number | null = null;
+let childSignal: string | null = null;
+void child.exited.then((code) => {
+  childExitCode = code;
+  childSignal = child.signalCode;
   childExited = true;
 });
 const childDeadline = Date.now() + 15_000;
@@ -497,6 +565,20 @@ while (!hasChildPid() && Date.now() < childDeadline) {
   await Bun.sleep(20);
 }
 if (!hasChildPid()) {
+  const got = fs.existsSync(childReady)
+    ? JSON.stringify(fs.readFileSync(childReady, 'utf8').trim())
+    : 'missing';
+  const out = fs.existsSync(childLog)
+    ? fs.readFileSync(childLog, 'utf8').trim().slice(-400)
+    : '';
+  const outNote = out ? ', output=' + JSON.stringify(out) : '';
+  console.error(
+    childExited
+      ? 'fixture child (pid=' + child.pid + ') exited early (code=' + childExitCode + ', signal=' + childSignal + outNote + '; childReady=' + got + ')'
+      : fs.existsSync(childReady)
+        ? 'fixture child (pid=' + child.pid + ') wrote wrong PID ' + got + ' to childReady (expected ' + childPidText + ')' + outNote
+        : 'fixture child (pid=' + child.pid + ') never wrote childReady within 15000ms' + outNote,
+  );
   try {
     child.kill('SIGKILL');
   } catch {
@@ -506,20 +588,31 @@ if (!hasChildPid()) {
 }
 `,
     );
-    const procExited = () => proc.exitCode !== null || proc.signalCode !== null;
+    const describeChildPending = () => {
+      if (!existsSync(childExpected)) return undefined;
+      const expected = readFileSync(childExpected, "utf8").trim();
+      const out = existsSync(childLog)
+        ? readFileSync(childLog, "utf8").trim().slice(-400)
+        : "";
+      const outNote = out ? ` (child output=${JSON.stringify(out)})` : "";
+      return existsSync(childReady)
+        ? `fixture child (pid=${expected}): ${childReady} held wrong PID ${JSON.stringify(readFileSync(childReady, "utf8").trim())} (expected ${expected})${outNote}`
+        : `fixture child (pid=${expected}): ${childReady} was never created within 15000ms${outNote}`;
+    };
     let childPid: number | undefined;
     try {
       const root = await waitForValue(
         ready,
         "scope publication",
         parseReadyRoot,
-        procExited,
+        handle,
+        describeChildPending,
       );
       childPid = await waitForValue(
         childReady,
         "fixture child",
         parsePositivePid,
-        procExited,
+        handle,
       );
       expect(childPid).toBeGreaterThan(0);
       await kill(proc);
@@ -529,9 +622,14 @@ if (!hasChildPid()) {
       expect(inventory(f.store)).toHaveLength(1);
     } finally {
       await kill(proc);
-      if (childPid !== undefined)
+      const fallbackPid =
+        childPid ??
+        (existsSync(childExpected)
+          ? parsePositivePid(readFileSync(childExpected, "utf8"))
+          : undefined);
+      if (fallbackPid !== undefined && fallbackPid > 1)
         try {
-          process.kill(childPid, "SIGKILL");
+          process.kill(fallbackPid, "SIGKILL");
         } catch {
           // Already exited.
         }
@@ -541,14 +639,17 @@ if (!hasChildPid()) {
 );
 
 async function killNode(child: ReturnType<typeof spawn>): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, "exit");
-  try {
-    child.kill("SIGKILL");
-  } catch {
-    // Already exited.
+  if (child.exitCode === null && child.signalCode === null) {
+    const exited = once(child, "exit");
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // Already exited.
+    }
+    await exited;
   }
-  await exited;
+  child.stdout?.destroy();
+  child.stderr?.destroy();
 }
 
 test("a nested scope with its own dead closed registration is reaped with its outer root", async () => {
@@ -746,18 +847,34 @@ test("wait for kill", () => {
 test("next run", () => expect(1).toBe(1));
 `,
   );
+  let firstOut = "";
   const first = spawn(process.execPath, ["test", "probe1.test.ts"], {
     cwd: fixtureDir,
     env: { ...f.env } as NodeJS.ProcessEnv,
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  const appendFirst = (chunk: Buffer) => {
+    firstOut = (firstOut + chunk.toString("utf8")).slice(-2000);
+  };
+  first.stdout?.on("data", appendFirst);
+  first.stderr?.on("data", appendFirst);
+  const firstClosed = once(first, "close");
+  const firstHandle: WaitProcess = {
+    exited: () => first.exitCode !== null || first.signalCode !== null,
+    status: () => `code=${first.exitCode}, signal=${first.signalCode}`,
+    peekOutput: () => firstOut.trim().slice(-400),
+    flushOutput: async () => {
+      await Promise.race([firstClosed, Bun.sleep(200)]);
+      return firstOut.trim().slice(-400);
+    },
+  };
   let oldRoot: string;
   try {
     oldRoot = await waitForValue(
       ready,
       "killed run scope",
       parseReadyRoot,
-      () => first.exitCode !== null || first.signalCode !== null,
+      firstHandle,
     );
   } finally {
     await killNode(first);

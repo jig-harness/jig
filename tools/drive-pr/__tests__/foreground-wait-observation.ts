@@ -41,7 +41,17 @@ export async function capturedCommand(marker: string, pids: number[]) {
     }
     if (!complete) await sleepMs(20);
   }
-  expect(complete).toBe(true);
+  if (!complete) {
+    const missing = pids.filter(
+      (pid) => !captured.some((target) => target.pid === pid),
+    );
+    const seen = captured.map((target) => target.pid);
+    throw new Error(
+      existsSync(marker)
+        ? `capturedCommand(${marker}) timed out after 20000ms: PID(s) [${missing.join(", ")}] not in captured tree [${seen.join(", ")}]`
+        : `capturedCommand(${marker}) timed out after 20000ms: capture file was never created`,
+    );
+  }
   return captured;
 }
 
@@ -62,7 +72,10 @@ export async function capturedRunner(
     if (targets !== null) observed?.(targets);
   }
   for (const pid of pids)
-    expect(targets?.some((target) => target.pid === pid)).toBe(true);
+    expect(
+      targets?.some((target) => target.pid === pid),
+      `capturedRunner(${runner}) timed out after 20000ms: PID ${pid} not in runner tree [${(targets ?? []).map((target) => target.pid).join(", ")}]`,
+    ).toBe(true);
   return targets ?? [];
 }
 
@@ -74,7 +87,37 @@ export function publishPid(file: string): string {
 function readPositivePid(path: string): number | null {
   if (!existsSync(path)) return null;
   const text = readFileSync(path, "utf8").trim();
-  return /^[1-9][0-9]*$/.test(text) ? Number(text) : null;
+  if (!/^[1-9][0-9]*$/.test(text)) return null;
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) ? pid : null;
+}
+
+function describeLaunchResult(genDir: string): string {
+  const resultFile = join(genDir, "result.json");
+  const logFile = join(genDir, "log");
+  let summary = "result.json unreadable";
+  try {
+    const parsed = JSON.parse(readFileSync(resultFile, "utf8")) as {
+      exitCode?: unknown;
+      signal?: unknown;
+      note?: unknown;
+    };
+    const parts = [`exitCode=${String(parsed.exitCode)}`];
+    if (parsed.signal !== null && parsed.signal !== undefined)
+      parts.push(`signal=${String(parsed.signal)}`);
+    if (typeof parsed.note === "string" && parsed.note.length > 0)
+      parts.push(`note=${JSON.stringify(parsed.note)}`);
+    summary = parts.join(", ");
+  } catch {
+    // Keep fallback summary.
+  }
+  let output = "";
+  try {
+    output = readFileSync(logFile, "utf8").trim().slice(-400);
+  } catch {
+    // Log file may not exist yet.
+  }
+  return output ? `${summary}, output=${JSON.stringify(output)}` : summary;
 }
 
 /** Wait until both `cmd.pid` in `genDir` and `pidFile` hold positive PIDs, or `result.json` ends the launch. */
@@ -87,9 +130,16 @@ export async function waitForCommandAndPid(
   const resultFile = join(genDir, "result.json");
   const readCmd = () => {
     if (!existsSync(cmdFile)) return null;
-    const pid = Number.parseInt(readFileSync(cmdFile, "utf8"), 10);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
+    const firstLine =
+      readFileSync(cmdFile, "utf8").split("\n", 1)[0]?.trim() ?? "";
+    if (!/^[1-9][0-9]*$/.test(firstLine)) return null;
+    const pid = Number(firstLine);
+    return Number.isSafeInteger(pid) ? pid : null;
   };
+  const describeFile = (file: string) =>
+    existsSync(file)
+      ? JSON.stringify(readFileSync(file, "utf8").trim())
+      : "missing";
   const ready = Date.now() + timeoutMs;
   let pid: number | null = null;
   while (Date.now() < ready) {
@@ -100,10 +150,30 @@ export async function waitForCommandAndPid(
   }
   if (pid === null) pid = readPositivePid(pidFile);
   const command = readCmd();
-  expect(command).not.toBeNull();
-  expect(existsSync(pidFile)).toBe(true);
-  expect(pid).not.toBeNull();
-  return { command: command as number, pid: pid as number };
+  if (existsSync(resultFile)) {
+    throw new Error(
+      `foreground-wait launch ended early before ${pidFile} and cmd.pid were ready (${describeLaunchResult(genDir)}; cmd.pid=${describeFile(cmdFile)}; ${pidFile}=${describeFile(pidFile)})`,
+    );
+  }
+  if (command === null) {
+    throw new Error(
+      existsSync(cmdFile)
+        ? `cmd.pid (${cmdFile}) held invalid PID ${describeFile(cmdFile)} after ${timeoutMs}ms`
+        : `timed out after ${timeoutMs}ms waiting for ${cmdFile}: file was never created`,
+    );
+  }
+  if (pid === null) {
+    throw new Error(
+      existsSync(pidFile)
+        ? `pid file ${pidFile} held invalid PID ${describeFile(pidFile)} after ${timeoutMs}ms`
+        : `timed out after ${timeoutMs}ms waiting for ${pidFile}: file was never created`,
+    );
+  }
+  expect(
+    pid,
+    `pid file ${pidFile} held invalid PID ${pid} (expected > 1)`,
+  ).toBeGreaterThan(1);
+  return { command, pid };
 }
 
 export function windowsOutageCommand(marker: string): string {
