@@ -31,15 +31,18 @@ export const LONGEST = 210;
 
 /** Words of the code and the operator's guide; users read Jig, the hub and machine (ADR-0037). */
 const INTERNAL =
-  /`|\b(?:relay|dispatchers?|hosts?|hosted|harness|publisher|runners?|stations?|fronts?|breaker|fleet|viewer|lease|attempts?|receipts?|loop|registry|collector|bindings?|transport|GraphQL|schema)\b|\bM\d+\b|\.md\b/i;
+  /`|\b(?:relay|dispatchers?|hosts?|hosted|harness|publisher|runners?|stations?|(?<!in )fronts?|breaker|fleet|viewer|lease|attempts?|receipts?|loop|registry|collector|bindings?|transport|GraphQL|schema)\b|\bM\d+\b|\.md\b/i;
 
 /** What is merged for the hub but switched off there; the page leaves it out until it is on. */
 const OFF_ON_THE_HUB = /\bJira\b/;
 
+/** What the plugin carries: its folder, and the code its skills run. */
+const PLUGIN = /^(?:plugin|packages\/harness\/src\/(?:skills|shared))\//;
+/** The first that holds a file is the file's part. */
 const FOLDERS: readonly [Part, RegExp][] = [
   ["dashboard", /^packages\/app\/src\//],
+  ["skills", PLUGIN],
   ["hub", /^packages\/(?:hub|dispatcher|front|protocol|harness)\//],
-  ["skills", /^plugin\//],
   ["guides", /^(?:modules|adoption|profiles|principles|docs)\//],
 ];
 const TOOLS =
@@ -50,14 +53,12 @@ const DASHBOARD =
 
 /** By the folder most of its files lie in; the text only sorts what is the hub's. */
 function partOf(text: string, files: readonly string[]): Part | undefined {
-  const counted = FOLDERS.map(
-    ([part, folder]) =>
-      [
-        part,
-        files.filter((f) => folder.test(f) && !/test/.test(f)).length,
-      ] as const,
-  ).filter(([, n]) => n > 0);
-  const part = counted.sort((a, b) => b[1] - a[1])[0]?.[0];
+  const counts = new Map<Part, number>();
+  for (const file of files) {
+    const at = FOLDERS.find(([, folder]) => folder.test(file))?.[0];
+    if (at && !/test/.test(file)) counts.set(at, (counts.get(at) ?? 0) + 1);
+  }
+  const part = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
   if (part !== "hub" && part !== "dashboard") return part;
   if (TOOLS.test(text)) return "tools";
   return DASHBOARD.test(text) ? "dashboard" : part;
@@ -143,8 +144,10 @@ export function newThings(root: string): NewThing[] {
         ends.delete(path);
         if (end === "withdrawn") continue;
         const note = git(root, ["show", `${at}:${path}`]);
-        if (paths.some((p) => PACKAGES.test(p)) && OFF_ON_THE_HUB.test(note))
-          continue;
+        const forTheHub = paths.some(
+          (p) => PACKAGES.test(p) && !PLUGIN.test(p),
+        );
+        if (forTheHub && OFF_ON_THE_HUB.test(note)) continue;
         for (const text of readable(note)) {
           const part = partOf(text, paths);
           // A skill's note that a release has taken stands in that release.

@@ -59,6 +59,7 @@ function repository(
 }
 const note = (text: string) => `### Added\n\n- ${text}\n`;
 const PLAIN = "A person can sort the waiting changes by how long they wait.";
+const SKILL_CODE = "packages/harness/src/skills/review/a.ts";
 const LATER = "A person can sort the waiting changes by who asked for them.";
 
 describe("what changed in each part", () => {
@@ -128,10 +129,35 @@ describe("what changed in each part", () => {
         "2026-02-03",
         { "changes/c.md": note(jira), "packages/app/src/c.ts": "" },
       ],
+      ["2026-02-04", { "changes/d.md": note(jira), [SKILL_CODE]: "" }],
     );
     expect(newThings(root)).toMatchObject([
+      { date: "2026-02-04", part: "skills" },
       { date: "2026-02-02", part: "skills" },
     ]);
+  });
+
+  test("counts the code of the plugin's skills as the plugin's", () => {
+    const root = repository(
+      ["2026-01-01", { "a.txt": "a" }],
+      [
+        "2026-02-01",
+        {
+          "changes/a.md": note(PLAIN),
+          [SKILL_CODE]: "",
+          "packages/harness/src/shared/a.ts": "",
+          "packages/harness/src/session.ts": "",
+        },
+      ],
+      [
+        "2026-02-02",
+        {
+          "changes/b.md": note(LATER),
+          "packages/harness/src/session.ts": "b",
+        },
+      ],
+    );
+    expect(newThings(root).map((t) => t.part)).toEqual(["hub", "skills"]);
   });
 
   test("sorts what is the hub's by its words, and nothing else", () => {
