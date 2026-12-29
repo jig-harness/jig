@@ -172,7 +172,8 @@ from them one for each change when it ends.
   the reading of the tracker, the launches with the tokens kept for a daily cap,
   and the stored full reads of a pull request. An older backup keeps its copy until somebody deletes it, and an
   archive of PostgreSQL until it expires. Restored, it applies the purge before
-  it serves. The page for a data protection officer names all of these.
+  it serves. Once the hub has begun a new log, no backup from before it can be
+  restored; its copy can still be read until it is deleted. The page for a data protection officer names all of these.
 - **The way back.** The rows go into a table that exists, as new kinds of
   record. The release before opens the same store and leaves them alone.
   Reports that come in under it are added later if they are at most 28 days
@@ -968,8 +969,11 @@ for its own work (launches, offers, publications, spend for the daily caps,
 tracker data and full pull-request reads), its recovery log, older backups and
 exports that were already sent can still identify the work: see
 [The kept row](#the-kept-row). The owner has accepted that scope for the
-recording. A new recovery log, begun after a purge, clears the log and its copy
-too ([#5485](https://github.com/jig-harness/jig/issues/5485),
+recording. A new recovery log, begun after a purge, replaces the log and its
+independent copy together, with the hub stopped and after a backup was checked.
+From then on no older backup can be restored
+([the decided direction](hub-storage/log-shortening.md);
+[#5485](https://github.com/jig-harness/jig/issues/5485),
 [#5531](https://github.com/jig-harness/jig/issues/5531)). That and the command
 that starts a purge come before the first customer uses a hub.
 
