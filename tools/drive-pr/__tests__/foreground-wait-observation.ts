@@ -90,9 +90,17 @@ export async function capturedRunner(
   return targets ?? [];
 }
 
-/** Snippet that writes `process.pid` to a sibling temp file and renames it into `file`. */
-export function publishPid(file: string): string {
-  return `(()=>{const fs=require("node:fs"),p=${JSON.stringify(file)};fs.writeFileSync(p+".tmp",String(process.pid));fs.renameSync(p+".tmp",p);})();`;
+const PUBLISH_PID_ENV = "JIG_TEST_PUBLISH_PID_FILE";
+
+const PUBLISH_PID_CODE =
+  '(()=>{const fs=require("node:fs"),p=process.env.JIG_TEST_PUBLISH_PID_FILE;if(!p)throw new Error("missing JIG_TEST_PUBLISH_PID_FILE");fs.writeFileSync(p+".tmp",String(process.pid));fs.renameSync(p+".tmp",p);})();';
+
+/** Constant PID-publishing snippet paired with the environment binding for `file`. */
+export function publishPid(file: string): {
+  code: string;
+  env: Record<string, string>;
+} {
+  return { code: PUBLISH_PID_CODE, env: { [PUBLISH_PID_ENV]: file } };
 }
 
 function readPositivePid(path: string): number | null {
@@ -187,15 +195,13 @@ export async function waitForCommandAndPid(
   return { command, pid };
 }
 
-export function windowsOutageCommand(marker: string): string {
-  return `
-    const fs = require("node:fs");
-    const pidFile = ${JSON.stringify(marker)};
-    fs.writeFileSync(pidFile + ".tmp", String(process.pid));
-    fs.renameSync(pidFile + ".tmp", pidFile);
-    setInterval(() => {}, 1000);
-    setTimeout(() => process.exit(0), 30000);
-  `;
+const WINDOWS_OUTAGE_CODE = `${PUBLISH_PID_CODE}setInterval(() => {}, 1000);setTimeout(() => process.exit(0), 30000);`;
+
+export function windowsOutageCommand(marker: string): {
+  code: string;
+  env: Record<string, string>;
+} {
+  return { code: WINDOWS_OUTAGE_CODE, env: publishPid(marker).env };
 }
 
 /** A Windows table that binds the runner, then fails until a snapshot is supplied. */

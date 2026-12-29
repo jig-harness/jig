@@ -373,18 +373,19 @@ describe("foreground-wait.ts", () => {
     async () => {
       const ack = join(cwd, "pass-capture.json");
       const bg = join(cwd, "pass-bg.pid");
+      const bgPid = publishPid(bg);
       const pass = Bun.spawn(
         [
           process.execPath,
           SCRIPT,
           "launch",
           "--",
-          ...bunCommand(childTree(`${publishPid(bg)}${busy}`)),
+          ...bunCommand(childTree(`${bgPid.code}${busy}`)),
         ],
         {
           cwd,
           detached: true,
-          env: { ...hostEnv, ...PACING, ...captureEnv(ack) },
+          env: { ...hostEnv, ...PACING, ...captureEnv(ack), ...bgPid.env },
           stdout: "pipe",
           stderr: "pipe",
         },
@@ -461,11 +462,13 @@ describe("foreground-wait.ts", () => {
       const capture = join(cwd, "stubborn-capture.json");
       const deadlineGate = join(cwd, "start-deadline");
       const pidFile = join(cwd, "stubborn.pid");
+      const stubbornPid = publishPid(pidFile);
       writeFileSync(gate, "");
       expectSpawnExit(
         runWith(
           {
             ...captureEnv(capture),
+            ...stubbornPid.env,
             DRIVE_PR_FOREGROUND_WAIT_TIMEOUT: "2",
             DRIVE_PR_FOREGROUND_WAIT_WITNESS_GATE: gate,
             DRIVE_PR_FOREGROUND_WAIT_DEADLINE_GATE: deadlineGate,
@@ -474,7 +477,7 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `${publishPid(pidFile)}process.on("SIGTERM",()=>{});${busy}`,
+              `${stubbornPid.code}process.on("SIGTERM",()=>{});${busy}`,
             ),
           ),
         ),
@@ -817,6 +820,7 @@ describe("foreground-wait.ts", () => {
         mkdirSync(dir, { recursive: true });
         mkdirSync(registry);
         beginProcessRegistration(registry, "fixture", join(dir, "result.json"));
+        const outage = windowsOutageCommand(marker);
         const args = [
           process.execPath,
           SCRIPT,
@@ -824,7 +828,7 @@ describe("foreground-wait.ts", () => {
           dir,
           "fixture",
           "--",
-          ...bunCommand(windowsOutageCommand(marker)),
+          ...bunCommand(outage.code),
         ];
         // Modeling the platform only in this subprocess exercises the native
         // Windows cancellation branch without changing the test worker's state.
@@ -839,6 +843,7 @@ describe("foreground-wait.ts", () => {
             env: {
               ...hostEnv,
               ...PACING,
+              ...outage.env,
               PATH: `${shim}${delimiter}${process.env.PATH}`,
               JIG_PROCESS_REGISTRY_DIR: registry,
               NODE_ENV: "test",
