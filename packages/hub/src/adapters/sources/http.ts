@@ -212,9 +212,9 @@ function statusFailure(
 ): SendResult<never> | undefined {
   if (isSpent(response)) return quotaWait(quotaReset(response.headers, nowMs));
   if (response.status >= 500) return outage("server-fault");
-  return [401, 404].includes(response.status)
-    ? refused("access-missing")
-    : undefined;
+  if (response.status === 401)
+    return { kind: "refused", code: "access-missing", credentialRefused: true };
+  return response.status === 404 ? refused("access-missing") : undefined;
 }
 
 /** Consume a bounded prefix. Leaving the loop cancels the rest of the body. */

@@ -56,8 +56,12 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-day-pages": 45,
   "measurement-lineage": 43,
   "returned-dispatch": 38,
+  // From the first two hosted runs that had it, not yet a median.
+  "jira-listing": 34,
   clock: 32,
   "older-base-conflict": 29,
+  // Median of five hosted main runs of 2026-12-29.
+  "merged-hold-inbox": 29,
   recovery: 28,
   quarantine: 27,
   "measurement-old-work": 27,
@@ -86,6 +90,8 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-upkeep": 6,
   measurement: 5,
   "asked-retries": 5,
+  // Median of five hosted main runs of 2026-12-29.
+  "jira-sign-in": 5,
   handover: 4,
   "ended-work": 4,
   "host-day": 4,

@@ -9,6 +9,7 @@ import { projectLogRecord } from "../../packages/hub/src/core/log-record.ts";
 import {
   type BreakerKeyWarning,
   breakerRegistry,
+  jiraGovernance,
 } from "../../packages/hub/src/program/source-breakers.ts";
 import {
   SOURCE_LOG_EVENTS,
@@ -97,6 +98,7 @@ test("a Hub without a Jira site has no key, source or limit of one", () => {
       .list()
       .filter(({ key }) => key.startsWith("jira")),
   ).toEqual([]);
+  expect(jiraGovernance(config).perHour).toEqual({});
 });
 
 test("a token file that others can read is refused, and its token is not told", () => {
