@@ -520,7 +520,7 @@ test("doctor names a stopped Jira project, and asks nothing where no Jira is rea
   };
   const jira = { sources: { jira: {} } };
   const rows = [
-    { source: "10001", state: "another-hub", evidence: {}, hint: "PROJ is." },
+    { source: "10001", state: "another-hub", evidence: [{}], hint: "PROJ is." },
     { source: "10002", state: "served" },
     // Another Hub's pull request on GitHub: `list` alone tells of that.
     { source: "a/b", state: "another-hub", otherHub: "hub-b", hint: "x" },

@@ -420,7 +420,9 @@ export async function jiraFindings(
     const answer = await list(file);
     if (!answer.ok) return [unknown(answer.code)];
     return Object.values(Object(answer.value)).flatMap((row) =>
-      isRecord(row) && isRecord(row.evidence) && typeof row.hint === "string"
+      isRecord(row) &&
+      Array.isArray(row.evidence) &&
+      typeof row.hint === "string"
         ? [fail("jira", row.hint)]
         : [],
     );

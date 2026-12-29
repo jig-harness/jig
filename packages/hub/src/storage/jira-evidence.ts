@@ -15,7 +15,7 @@ import { sourceItemOf } from "./work-id.ts";
 const JIRA_CLOCK_MARGIN_MS = 300_000;
 /** The most evidence kept for one project. Any beyond it stops the project
  * again after the confirmation. */
-const MAX_KEPT = 50;
+export const MAX_KEPT = 50;
 
 /** Evidence, and the issue that shows it. */
 export interface FoundEvidence extends JiraEvidence {
@@ -134,7 +134,9 @@ export function withEvidence(
 }
 
 /** What has to be known by its ID after a confirmation at `confirmedAtMs`: the
- * rest is older by its time. Nothing without such evidence. */
+ * rest is older by its time. Nothing without such evidence. No evidence is
+ * settled beyond the confirmation, whatever time a dispatcher gave it: what
+ * Jira dates later under the same ID is news. */
 export function settledBy(
   confirmedAtMs: number,
   ...lists: readonly (EvidenceBySource | undefined)[]
@@ -145,6 +147,7 @@ export function settledBy(
   )) {
     const recent = [...(settled[key] ?? []), ...evidence]
       .filter(({ atMs }) => atMs >= newsFrom(confirmedAtMs))
+      .map((one) => ({ ...one, atMs: Math.min(one.atMs, confirmedAtMs) }))
       .toSorted((a, b) => b.atMs - a.atMs)
       .filter(
         (one, at, all) => all.findIndex((other) => isSame(one, other)) === at,

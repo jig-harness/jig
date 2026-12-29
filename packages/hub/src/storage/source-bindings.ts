@@ -122,6 +122,11 @@ export interface StoredSource {
   readonly handoff?: number;
 }
 
+/** The evidence that keeps a Jira project stopped. */
+export type EvidenceOf = (
+  subject: SourceSubject,
+) => readonly FoundEvidence[] | undefined;
+
 interface SourceBindingChange {
   readonly subject: SourceSubject;
   readonly instanceId: string;
@@ -746,10 +751,12 @@ function sourceBindingOperations(
     },
     /** The operator says that no other Hub works for the source's owner. The
      * time of each such word counts, because pull requests from before it do
-     * not. */
+     * not. `settles` is told what evidence the word covers of each source, also
+     * of what came in while the operator gave it. */
     confirmSourceOwner(
       subject: SourceSubject,
       actor: string,
+      settles?: (evidenceOf: EvidenceOf) => void,
     ): Promise<Decision> {
       return mutate("directory", [], (db) => {
         const owner = readOwner(db, ownerOf(subject));
@@ -759,6 +766,7 @@ function sourceBindingOperations(
         const { settled, otherHubs } = owner.record;
         const known = settledBy(nowMs, settled, otherHubs?.evidence);
         keepOwner(db, subject, actor, nowMs, known);
+        settles?.((source) => otherHubs?.evidence?.[subjectKey(source)]);
         return changed;
       });
     },
