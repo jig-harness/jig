@@ -669,7 +669,7 @@ function scalingRatio(
   smallFn: () => void,
   largeFn: () => void,
   floorMs: number,
-  rounds = 3,
+  rounds = 5,
 ): number {
   // Warm up both sizes so JIT compilation does not skew the first round, then
   // interleave clean-heap CPU measurements and take the median ratio across
@@ -723,7 +723,7 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
     0.1,
   );
   expect(ratio).toBeLessThan(7);
-}, 15_000);
+}, 30_000);
 
 test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
   const chunk = [
