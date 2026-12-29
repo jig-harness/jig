@@ -811,6 +811,22 @@ make, use the entry's term instead.
 - **Shelf** — the proposed place in Jig for pages, pictures and reports made
   for people to look at. Each version of an item is fixed, so a decision can
   name exactly what it rested on.
+- **Passkey** — a sign-in key that a person's device keeps and uses only after it
+  has checked the person, by fingerprint, face or the device's own unlock. Its
+  answer can be bound to one exact text, so it can show what the person confirmed.
+- **Leading session** — the one agent session that asks and writes for a *topic
+  (Hub)*. Proposed. Its lead is a **term**: a number that goes up with each change
+  of hands, with a key that every write needs, so an earlier session cannot write.
+- **Ordinary and protected questions** — the two sorts of question in a *topic
+  (Hub)*, told apart by the Hub and never by the agent. An ordinary one is a
+  choice that can be undone, and its answer authorizes nothing. A protected one
+  would authorize something, cannot be undone, or is of a kind that the Hub does
+  not list as ordinary. Proposed.
+- **Reported answer** — an answer that a person typed in an agent's chat and that
+  the *leading session* passes on, marked as reported. Only an ordinary question
+  can have one. Proposed.
+- **Sealed frame** — the proposed way to show a page that an agent made: its
+  scripts run, but it cannot reach Jig, the person's session or other pages.
 - **Pause** — the time in which work waits for a person, from the moment an
   agent needs an answer until the work goes on. It describes the wait, never
   the person.

@@ -443,6 +443,19 @@ characters, no hidden marker). Words the readers would count as a choice
 send` refuses them typed as free text. A reply typed in the thread is
 conversation between people, never an answer.
 
+### A question in a topic
+
+Decided on 2026-12-29 and not built yet
+([ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)):
+a question in a [topic](../GLOSSARY.md) on the hub may be answered by a person
+whose chat account is linked to their Jig sign-in. A login at the forge is not
+needed, because the answer goes to the hub and writes nothing on the forge or the
+tracker. Only the person asked and the topic's owner may answer, and a question
+about a repository's work also needs the right to decide there. Buttons are for
+ordinary questions; a protected one gets a link. Everything else on this page
+keeps the forge login. [The design of topics](topics-and-decisions.md#in-chat)
+says what the message looks like.
+
 ### Commands
 
 One slash command, `/jig`, with the line's verbs. Every answer to a read is

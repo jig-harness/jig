@@ -11,6 +11,30 @@ navigation context. The [orchestration notebook](../GLOSSARY.md) remains
 host-local. No transcripts are imported. The operation names below describe
 proposed capabilities alongside the [extension catalog](hub-protocol/catalog-effects-and-extensions.md).
 
+## Decided on 2026-12-29
+
+The maintainer decided three changes to this proposal, with
+[ADR-0039](../docs/adr/ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)
+and [the design of topics](topics-and-decisions.md). None of them is built. Where
+the text below says otherwise, these hold:
+
+- **The orchestration notebook no longer stays on its machine.** Its content
+  will live in a [topic](../GLOSSARY.md) on the Hub, private until its owner
+  shares it. Until topics are built the notebook stays host-local. Transcripts
+  and old notebooks are still not imported.
+- **Reports may run scripts,** in a [sealed frame](../GLOSSARY.md), also on a Hub
+  with one host name. A second host name is safer and optional. The rules that
+  refuse scripts and ask for a separate origin under
+  [Read a living report](#read-a-living-report) go. Forms, outside material and
+  session tokens stay out.
+- **A shared entry needs access to the topic,** and each source still guards its
+  own facts. An entry may link to an issue that a member cannot read, and that
+  member then learns nothing about it.
+
+One point is not settled: an epic's shared notebook opens by default for
+authorized participants below, while a topic is private until its owner shares
+it. That needs a decision before an epic gets a topic.
+
 ## How it works
 
 ### Where a conversation lives
