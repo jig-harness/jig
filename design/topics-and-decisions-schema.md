@@ -330,6 +330,16 @@ only *Asked* sees a version only when a question now addressed to them cites it,
 in its current wording or the one they answered. Previews, manifests, file reads
 and links to a version all make this one test.
 
+**What a token may use** needs no new table. The token's row in `credential`
+holds its terms: the right to create topics, and the identifiers of the topics
+the person named for it. A refresh copies the terms to the new row, whose
+`predecessor` names the token it replaced. The first `topic-event` of a topic
+names the token that created it. A topic is open to a token when it is among
+the named ones, or when it was created by this token or by one it replaced,
+directly or through others. Each request also tests that the token is live and
+that its person still has access to the topic. All of these rows are in the
+recovery log, so a restore gives the same answer, also for a revoked token.
+
 ## Existing data
 
 No table is rebuilt and nothing is written twice. `event_record`, `replay` and
