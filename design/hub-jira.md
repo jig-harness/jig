@@ -1,15 +1,13 @@
 # Jira Cloud as a source of the hosted Hub: design
 
 **What problem this solves.** The hosted Hub reads issues from GitHub,
-Linear and Jira Cloud, and starts work on those of GitHub and Linear only. A team that tracks its work in Jira Cloud cannot have the Hub
-pick up its issues, claim them and report back on them. The skills and the
-local dispatcher already have a Jira Cloud adapter, but the Hub and its
-dispatcher cannot use it. With this built, a team keeps its code on GitHub
+Linear and Jira Cloud, and starts work on them. A Jira issue it claims, but it
+does not report back on it after the merge yet. With this built, a team keeps its code on GitHub
 and its issues in Jira Cloud, and the Hub serves those issues as it serves
 Linear's.
 
 This is the design of [plan.md](plan.md) item 65. Steps 1 to 4 of its
-[build order](#build-order) are built, and of step 5 the consent, the callback
+[build order](#build-order) and step 6 are built, and of step 5 the consent, the callback
 on the Hub's machine, the setup check, the renewal with its budget, and the alarm
 for a sign-in that needs a person.
 
@@ -451,7 +449,9 @@ came twice, the count is the one Jira names, and each page began with the entry
 that ended the one before. An entry that Jira shows late, or a deleted comment,
 moves the others while they are read.
 
-Only the claim uses this. The dispatcher still refuses an issue of a Jira site.
+Only the claim uses this. A dispatcher without a `jira` section declines each
+issue of the site, and every dispatcher declines the follow-up of its merge until
+[step 7](#build-order).
 
 ### Signing in
 
@@ -565,9 +565,8 @@ one yet, so the live proof of step 7 files one with the scopes above alone.
 account, is a command of its own. It works only while no claim or write on
 that site is open, keeps the earlier IDs as the Hub's own for reading history,
 and then asks for every consent again, or on a move to a service account for
-its credentials instead. `change-jira-account` does it for one app. Nothing
-claims a Jira issue yet, so the check for an open claim or write comes with the
-claims.
+its credentials instead. `change-jira-account` does it for one app. The check for
+an open claim or write is not built: the operator lets that work end first.
 
 **A site without a public address** loses nothing here: the callback is opened
 by the operator's browser, not by Atlassian, so the browser reaching the front
@@ -1275,7 +1274,7 @@ serves GitHub and Linear issues as before.
      budget.
    - A dispatcher's report of its sign-in, the
      command that changes the account, and the install step.
-6. **The dispatcher claims on Jira,** through the steps above, with race
+6. **The dispatcher claims on Jira** (built), through the steps above, with race
    tests: a concurrent assignment, a lost answer, a transition Jira does
    not offer, and history that shows a write late.
 7. **Write-back:** statuses on publication, the pull request comment and

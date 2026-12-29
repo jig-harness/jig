@@ -329,11 +329,10 @@ test("settings without a Jira site are the object they were", () => {
   });
 });
 
-test("a Jira issue is refused as before, and one port reaches the claim", () => {
+test("whatever can write to Jira is reached through the claim's one port", () => {
   const work = `issue:${SITE}:10001:20001`;
-  const words = "Unsupported source: this host has no tracker of kind jira";
-  expect(unsupportedSource(work)).toBe(words);
-  expect(() => trackerKind(work)).toThrow(words);
+  expect(unsupportedSource(work)).toBeUndefined();
+  expect(trackerKind(work)).toBe("jira");
   const root = join(import.meta.dir, "../../packages/dispatcher/src");
   const sources = readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts"))

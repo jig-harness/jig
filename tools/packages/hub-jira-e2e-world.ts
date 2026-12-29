@@ -5,7 +5,6 @@ import { Database } from "bun:sqlite";
 import { expect } from "bun:test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { SUPPORTED } from "../../packages/dispatcher/src/host/linear-claim.ts";
 import { dispatchTarget } from "../../packages/hub/src/viewer/work-dispatch.ts";
 import * as F from "./hub-jira-fixture.ts";
 import { DEFAULT_ACTOR } from "./hub-jira-rules.ts";
@@ -13,19 +12,6 @@ import { HubFixtureError } from "./hub-server-data.ts";
 import { PICKUP_LABEL } from "./hub-linear-fixture.ts";
 import { REPO, REPO_ID } from "./hub-linear-e2e-fixture.ts";
 import { openE2eWorld } from "./hub-linear-e2e-world.ts";
-
-/** The switch is still off in the product: on only while a world is open, so
- * that other test files of the same process see it off. */
-let worlds = 0;
-function switchOn() {
-  const supported = SUPPORTED as Set<string>;
-  worlds += 1;
-  supported.add("jira");
-  return () => {
-    worlds -= 1;
-    if (worlds === 0) supported.delete("jira");
-  };
-}
 
 export const ISSUE = "20001";
 export const WORK_ID = `issue:${F.JIRA_INSTANCE}:${F.PROJECT_ID}:${ISSUE}`;
@@ -75,7 +61,6 @@ export async function openJiraWorld(
   settings = { hub: true, host: true },
 ) {
   await using setup = new AsyncDisposableStack();
-  setup.defer(switchOn());
   /** Which account Jira sees behind a token. None: the consent has ended. */
   const accounts = new Map([
     [F.JIRA_TOKEN, "reader-1"],

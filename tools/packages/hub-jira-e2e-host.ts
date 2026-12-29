@@ -69,10 +69,6 @@ export function removePrivate(...args) {
   },
 });
 
-const { SUPPORTED } = await import(
-  "../../packages/dispatcher/src/host/linear-claim.ts"
-);
-(SUPPORTED as Set<string>).add("jira");
 const { openAttempts } = await import("./hub-linear-e2e-harness.ts");
 const { runHost } = await import("../../packages/dispatcher/src/host/loop.ts");
 

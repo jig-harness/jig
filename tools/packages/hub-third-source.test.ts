@@ -155,6 +155,7 @@ test("an offer stored under the earlier key claims the key that names its source
   ).toEqual([[JSON.stringify([FORGE, String(REPO_ID), "12"])]]);
 });
 
+const NO_FAKE = "Unsupported source: this host has no tracker of kind fake";
 const runner: Runner = {
   name: "claude",
   kind: "claude",
@@ -169,13 +170,25 @@ test.each([
     "pickup",
     FAKE_WORK,
     { targetKind: "pickup", itemId: ISSUE, baseSha: "a".repeat(40) },
-    "fake",
+    NO_FAKE,
   ],
   [
     "pickup",
     JIRA_WORK,
     { targetKind: "pickup", itemId: "20001", baseSha: "a".repeat(40) },
-    "jira",
+    "This host has no settings for this issue's tracker",
+  ],
+  [
+    "followup.execute",
+    "pull:github.com:1001:8",
+    {
+      targetKind: "followup",
+      prNumber: 8,
+      mergeSha: "a".repeat(40),
+      owedArms: ["tracker"],
+      issueWorkId: JIRA_WORK,
+    },
+    "This host cannot settle a Jira issue after its merge",
   ],
   [
     "followup.execute",
@@ -187,11 +200,11 @@ test.each([
       owedArms: ["tracker"],
       issueWorkId: FAKE_WORK,
     },
-    "fake",
+    NO_FAKE,
   ],
 ])(
-  "the dispatcher refuses a %s of an unsupported source before it claims",
-  async (actionKind, workId, target, kind) => {
+  "the dispatcher refuses a %s that it cannot do for the source before it claims",
+  async (actionKind, workId, target, reason) => {
     let claimed = 0;
     let linearCalls = 0;
     const events: { event: string; details?: object }[] = [];
@@ -265,7 +278,7 @@ test.each([
       event: "not-claimed",
       details: {
         workId,
-        reason: `Unsupported source: this host has no tracker of kind ${kind}`,
+        reason,
       },
     });
   },

@@ -67,7 +67,7 @@ type ClaimEffect = {
 };
 
 /** The trackers whose issues this build can work on. */
-export const SUPPORTED: ReadonlySet<string> = new Set(["github", "linear"]);
+const SUPPORTED: ReadonlySet<string> = new Set(["github", "linear", "jira"]);
 type TrackerKind = "github" | "linear" | "jira";
 
 /** Why this build can't work on an issue of this source. */
