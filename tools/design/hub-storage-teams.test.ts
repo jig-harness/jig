@@ -343,6 +343,16 @@ test("a change by token is made once on the revision it names, on each engine", 
     byToken("one", "none", north, { terms: null }),
   ])
     expect(await hub.changeTeam(other)).toMatchObject(no("key-reused"));
+  // The same lists in another order, or with a name twice, ask for the same.
+  for (const hostIds of [
+    ["b", "a"],
+    ["a", "b", "a"],
+  ])
+    expect(
+      await hub.changeTeam(
+        byToken("three", 1, team("north", ["blue"], hostIds)),
+      ),
+    ).toMatchObject({ ok: true, changed: false, team: { revision: 2 } });
   expect(held(f)).toEqual(before);
   // Another person's same key is another one.
   expect(

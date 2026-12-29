@@ -403,7 +403,8 @@ adds a person by name.
   `packages/hub/src/core/viewer/access.ts`: a person, one of whose parts gives
   `teams.configure` together with every machine. The storage asks it again inside
   the write, so a right that ended meanwhile changes nothing. Whoever may not is
-  refused before any team is read, with the same answer whatever they named.
+  refused a write and the history before any team is read, with the same answer
+  whatever they named. The list gives a member their own teams.
 
 ### What must hold
 

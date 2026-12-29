@@ -90,11 +90,18 @@ function termsProblem(db: Queries, { groups, hostIds }: Terms) {
   return undefined;
 }
 
+/** The terms as they are stored: each name once, in one order. */
+const inOrder = (terms: Terms | null): Terms | null =>
+  terms && {
+    groups: uniqueSorted(terms.groups),
+    hostIds: uniqueSorted(terms.hostIds),
+  };
+
 /** What a write by token was asked, and the name under which its key is kept. */
 function keyed({ teamId, terms, author }: TeamRequest) {
   if ("administrator" in author) return undefined;
   const { principalId, idempotencyKey, expected } = author;
-  const asked = canonicalJson({ teamId, terms, expected });
+  const asked = canonicalJson({ teamId, terms: inOrder(terms), expected });
   return {
     ...author,
     name: teamWriteName(principalId, idempotencyKey),
@@ -148,10 +155,7 @@ function contentRefusal(db: Queries, terms: Terms | null, prior: Prior) {
  * reads, so a trial is this and nothing more. */
 function plan(db: Queries, request: TeamRequest, nowMs: number) {
   const { teamId, author } = request;
-  const terms = request.terms && {
-    groups: uniqueSorted(request.terms.groups),
-    hostIds: uniqueSorted(request.terms.hostIds),
-  };
+  const terms = inOrder(request.terms);
   const token = keyed(request);
   const prior = readTeam(db, teamId);
   const refusal =

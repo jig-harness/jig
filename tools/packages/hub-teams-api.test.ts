@@ -814,7 +814,8 @@ test("a page that would be too large ends early, and no team is left out", async
     `('directory','team','${teamId}',1,'${teamId}',1,'${JSON.stringify({
       version: 1,
       teamId,
-      groups: ["g"],
+      // Each letter takes three bytes, as the limit counts them.
+      groups: ["組".repeat(256)],
       hostIds,
       status: "active",
       actor: "operator",
@@ -831,7 +832,9 @@ test("a page that would be too large ends early, and no team is left out", async
     const read = rowsOf(first).map(({ teamId }) => teamId);
     for (let next = first.nextCursor; next; ) {
       const page: Answer = await carol.call(name, { pageCursor: next });
-      expect(JSON.stringify(page).length).toBeLessThan(MAX_TEAMS_REPLY_BYTES);
+      expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(
+        MAX_TEAMS_REPLY_BYTES,
+      );
       read.push(...rowsOf(page).map(({ teamId }) => teamId));
       next = page.nextCursor;
     }
