@@ -345,14 +345,18 @@ function inEligibilityWindow(
   );
 }
 
+/** Without a complete read nobody knows what a merge waits for. For `to-wait`
+ * it still waits, with no key. */
+const unreadStanding = (isToWait: boolean, mergedAtMs: number | null) =>
+  isToWait ? { keys: [], mergedAtMs } : "later";
+
 /** Whether a merge can be adopted. `later` says that another read or time alone
  * can change the answer, and `never` that only a change at GitHub can. A merge
  * into another branch than the managed base settles nothing yet. It needs no
  * permission to push to the old head branch. Its evidence must still
  * identify the author, merge, labels and all its linked issues. One that names
  * an issue the Hub has not read waits for it, so it is not read again itself.
- * `to-wait` lets an older read say only what the merge waits for. Without a
- * complete read nobody knows that, so the merge still waits, with no key. */
+ * `to-wait` lets an older read say only what the merge waits for. */
 function mergeStanding(
   tx: Queries,
   ref: SourceItemRef,
@@ -382,9 +386,7 @@ function mergeStanding(
   if (item?.state !== "merged") return "later";
   const facts = completeMergeRead(tx, item, nowMs, mayBeOlder !== false);
   if (!facts || !item.approval)
-    return mayBeOlder === "to-wait"
-      ? { keys: [], mergedAtMs: item.closedAtMs }
-      : "later";
+    return unreadStanding(mayBeOlder === "to-wait", item.closedAtMs);
   if (item.approval.baseRef !== terms.baseBranch) return "never";
   if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
