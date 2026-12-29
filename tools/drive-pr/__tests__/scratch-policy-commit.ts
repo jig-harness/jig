@@ -1,5 +1,6 @@
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
@@ -8,6 +9,7 @@ import {
   mergeLayers,
   parseConfigText,
 } from "../../../plugin/shared/config-layers.ts";
+import { insideTop } from "../../../plugin/shared/repository-path.ts";
 
 const GIT_LOCATION = new Set([
   "GIT_DIR",
@@ -17,12 +19,14 @@ const GIT_LOCATION = new Set([
   "GIT_OBJECT_DIRECTORY",
 ]);
 
-/** Store a policy snapshot in a scratch object database without touching its refs or files. */
+/** Store a policy snapshot, at each of `paths`, in a scratch object database without touching its refs or files. */
 export function scratchPolicyCommit(
   cwd: string,
   env: Record<string, string | undefined>,
   yaml: string,
+  paths: readonly string[] = [".config/jig.yaml"],
 ): string {
+  const index = join(mkdtempSync(join(tmpdir(), "scratch-index-")), "index");
   const git = (input: string, ...args: string[]) => {
     const result = Bun.spawnSync(["git", ...args], {
       cwd,
@@ -32,6 +36,7 @@ export function scratchPolicyCommit(
         ...Object.fromEntries(
           Object.entries(env).filter(([key]) => !GIT_LOCATION.has(key)),
         ),
+        GIT_INDEX_FILE: index,
         GIT_AUTHOR_NAME: "drive-pr probe",
         GIT_AUTHOR_EMAIL: "probe@example.invalid",
         GIT_COMMITTER_NAME: "drive-pr probe",
@@ -45,9 +50,11 @@ export function scratchPolicyCommit(
     return result.stdout.toString().trim();
   };
   const blob = git(yaml, "hash-object", "-w", "--stdin");
-  const configTree = git(`100644 blob ${blob}\tjig.yaml\n`, "mktree");
-  const rootTree = git(`040000 tree ${configTree}\t.config\n`, "mktree");
-  return git("", "commit-tree", rootTree, "-m", "scratch base policy");
+  const entries = paths.map((path) => `100644 blob ${blob}\t${path}\n`);
+  git(entries.join(""), "update-index", "--index-info");
+  const tree = git("", "write-tree");
+  rmSync(dirname(index), { recursive: true });
+  return git("", "commit-tree", tree, "-m", "scratch base policy");
 }
 
 /** Supply the full fixture policy with the opted-in draft-skipping reviewers. */
@@ -69,7 +76,16 @@ export function fixturePolicyEnv(
       path,
     ),
   );
-  const commit = scratchPolicyCommit(cwd, clean, JSON.stringify(policy));
+  // A file in the repository judges as the commit has it, so it is there too.
+  const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+    cwd,
+    env: clean,
+  });
+  expectSpawnExit(top, 0, "git rev-parse");
+  const inside = insideTop(top.stdout.toString().trim(), resolve(cwd, path));
+  const commit = scratchPolicyCommit(cwd, clean, JSON.stringify(policy), [
+    ...new Set([".config/jig.yaml", inside ?? ".config/jig.yaml"]),
+  ]);
   return { ...rest, DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: commit };
 }
 

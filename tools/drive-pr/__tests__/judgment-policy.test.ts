@@ -362,16 +362,99 @@ describe("a base without the configuration file", () => {
     );
   });
 
-  test("stops the drive when it lies behind a link", () => {
-    const repo = without("linked-config", (dir) => {
-      rmSync(join(dir, ".config", "jig.yaml"));
+  /** Replaces `.config` with whatever `make` creates there; the configuration moves to `settings`. */
+  const replacing =
+    (make: (config: string, dir: string) => void) => (dir: string) => {
       renameSync(join(dir, ".config"), join(dir, "settings"));
-      writeFileSync(join(dir, "settings", "jig.yaml"), JSON.stringify(BASE));
-      symlinkSync("settings", join(dir, ".config"));
-      Bun.spawnSync(["git", "add", "-A"], { cwd: dir, env: gitCleanEnv() });
+      make(join(dir, ".config"), dir);
+      const added = Bun.spawnSync(["git", "add", "-A"], {
+        cwd: dir,
+        env: gitCleanEnv(),
+      });
+      expectSpawnExit(added, 0);
+    };
+
+  for (const [name, make, reason] of [
+    [
+      "a link to the folder that holds it",
+      (config) => symlinkSync("settings", config),
+      "lies behind a linked folder",
+    ],
+    [
+      "a link out of the repository",
+      (config) => symlinkSync("../elsewhere", config),
+      "lies behind a linked folder",
+    ],
+    [
+      "a submodule",
+      (config, dir) => {
+        const git = (...args: string[]) =>
+          Bun.spawnSync(["git", ...args], { cwd: config, env: gitCleanEnv() });
+        mkdirSync(config);
+        writeFileSync(join(config, "jig.yaml"), JSON.stringify(BASE));
+        git("init", "-q");
+        git("add", "jig.yaml");
+        const identity = ["-c", "user.name=p", "-c", "user.email=p@e.invalid"];
+        expectSpawnExit(
+          git(...identity, "commit", "-qnm", "configuration", "--no-gpg-sign"),
+          0,
+        );
+        rmSync(join(dir, "settings"), { recursive: true });
+      },
+      "lies in a submodule",
+    ],
+  ] as [string, (config: string, dir: string) => void, string][])
+    test(`stops the drive when the folder is ${name}, even if the pull request drops it`, () => {
+      const repo = without(`foreign-${name.length}`, replacing(make));
+      expect(refusal(repo, passEnv(repo))).toContain(reason);
+      rmSync(join(repo.dir, ".config"), { recursive: true });
+      expect(refusal(repo, passEnv(repo))).toContain(reason);
     });
-    expect(refusal(repo, passEnv(repo))).toContain("not behind a link");
+
+  for (const [name, make] of [
+    ["a link to a folder without one", (c) => symlinkSync("other", c)],
+    ["a plain file", (config) => writeFileSync(config, "not Jig's\n")],
+  ] as [string, (config: string) => void][])
+    test(`takes the defaults when the folder is ${name}`, () => {
+      const repo = without(`unrelated-${name.length}`, replacing(make));
+      expect(refusal(repo, passEnv(repo))).toBe("accepted");
+    });
+});
+
+describe("a repository root below the top of the checkout", () => {
+  const reviewer = (app: string) =>
+    JSON.stringify({ review: { reviewer_app: app } });
+  let repo: ReturnType<typeof fixture>;
+  let base: string;
+  beforeAll(() => {
+    repo = fixture("root-below-top");
+    const files = ["app/.config/jig.yaml", "app/own.yaml", "top.yaml"];
+    const write = (side: string) => {
+      for (const file of files)
+        writeFileSync(join(repo.dir, file), reviewer(`${side}:${file}`));
+    };
+    mkdirSync(join(repo.dir, "app", ".config"), { recursive: true });
+    write("base");
+    repo.git("add", ...files);
+    repo.git("commit", "-qm", "configurations");
+    base = repo.git("rev-parse", "HEAD");
+    write("head");
   });
+
+  for (const [overlay, file] of [
+    ["", "app/.config/jig.yaml"],
+    ["app/own.yaml", "app/own.yaml"],
+    ["top.yaml", "top.yaml"],
+  ] as const)
+    test(`reads ${file} as the base has it`, () => {
+      expect(
+        read(repo, "[o.reviewerApp(), j.changedDriveJudgmentFields()]", {
+          ...passEnv({ base }),
+          JIG_CONSUMER_ROOT: join(repo.dir, "app"),
+          JIG_OVERLAY: overlay && join(repo.dir, overlay),
+        }),
+      ).toEqual([`base:${file}`, ["review.reviewer_app"]]);
+    });
 });
 
 test("the drive also names a changed size budget and growth setting", () => {

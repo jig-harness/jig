@@ -248,9 +248,10 @@ does not end a drive. A spent GitHub rate limit is waited for between rounds
 when its reset is near, and otherwise stops the drive until the reset.
 A base that has no configuration file yet takes the ordinary defaults and the
 host's configuration layers. The drive stops instead when `.config/jig.yaml` is
-in the checkout but git does not track it, or when the base holds it behind a
-linked folder or a submodule: the drive would otherwise ask for no reviewer and
-no check.
+in the checkout but git does not track it, or when its folder on the base is a
+submodule, or a link that leads to the file or out of the repository. The drive
+would otherwise ask for no reviewer and no check. Name a file outside the
+repository in `JIG_OVERLAY`, an empty one if nothing is to be set.
 
 `drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
 It sets the launch's budget within the base's total ceiling. Polling settings

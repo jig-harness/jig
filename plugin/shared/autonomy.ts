@@ -598,18 +598,19 @@ function gitTimeoutMs(env: Env): number {
   return (seconds > 0 ? seconds : 30) * 1000;
 }
 
-/** One git call in `root`, bounded; its output, or the reason it failed. */
+/** One git call in `root`, bounded, that reads `input`; its output, or the reason it failed. */
 export function gitIn(
   root: string,
   args: string[],
   env: Env,
+  input = "",
 ): { out: string } | { error: string } {
   // `--no-replace-objects`: a `refs/replace/*` ref in the clone would
   // otherwise substitute another object for the base commit's tree or file.
   const r = spawnSync("git", ["--no-replace-objects", "-C", root, ...args], {
     env: withoutLeakyGitEnv(process.env),
     timeout: gitTimeoutMs(env),
-    stdio: ["ignore", "pipe", "pipe"],
+    input,
   });
   if (r.error !== undefined)
     return { error: `git ${args[0]} failed: ${r.error.message}` };
@@ -661,40 +662,8 @@ export function readPolicySnapshot(
 }
 
 /**
- * Why git lists nothing at `path` although the commit may hold the file: a
- * parent of it is a link or a submodule there, which git does not follow.
- * `null` when the file is simply absent.
- */
-function unlistedParent(
-  root: string,
-  commit: string,
-  path: string,
-  env: Env,
-): string | null {
-  const folders = path.split("/").slice(0, -1);
-  if (folders.length === 0) return null;
-  const listed = gitIn(
-    root,
-    [
-      "ls-tree",
-      "--full-tree",
-      `${commit}^{commit}`,
-      "--",
-      ...folders.map((_, i) => folders.slice(0, i + 1).join("/")),
-    ],
-    env,
-  );
-  if ("error" in listed) return listed.error;
-  return listed.out
-    .split("\n")
-    .some((entry) => entry !== "" && !entry.startsWith("040000 tree "))
-    ? `${path} at ${short(commit)} must lie in a folder of the repository itself, not behind a link or a submodule`
-    : null;
-}
-
-/**
- * The policy `path` (`.config/jig.yaml`) holds at `commit`, named by
- * `variable`; `branch` only words the reason it cannot be read.
+ * The policy that `path` (from the repository's top) holds at `commit`, named
+ * by `variable`; `branch` only words the reason it cannot be read.
  */
 export function readSnapshotAt(
   commit: string,
@@ -719,12 +688,8 @@ export function readSnapshotAt(
     env,
   );
   if ("error" in listed) return { from: "unreadable", reason: listed.error };
-  if (listed.out.trim() === "") {
-    const why = unlistedParent(root, commit, path, env);
-    return why === null
-      ? { from: "base", commit, values: {}, absent: true }
-      : { from: "unreadable", reason: why };
-  }
+  if (listed.out.trim() === "")
+    return { from: "base", commit, values: {}, absent: true };
   if (!/^100(?:644|755) blob /.test(listed.out))
     return {
       from: "unreadable",
