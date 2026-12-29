@@ -1,10 +1,11 @@
 // Scope: the host's publisher in a conflict round: one merge commit of exactly
 // the two commits that the round was offered for, or nothing.
 import { strict as assert } from "node:assert";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
+import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
 import { gitRepository } from "../../packages/dispatcher/src/publisher/git.ts";
 import { openPublications } from "../../packages/dispatcher/src/publisher/publications.ts";
 import {
@@ -248,6 +249,89 @@ test("an approved merge is pushed when the base only advanced", async () => {
     `${head} ${base}`,
   );
   expect(host.effects.handOvers).toEqual(["git.push"]);
+});
+
+/** Puts a `git` first on PATH that does this instead of its `command`. */
+function gitThat(
+  host: PublisherScratch,
+  command: string,
+  does: string,
+): Disposable {
+  const bin = join(host.state, "stand-in");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh\ncase "$*" in ${command}) ${does} ;; esac\nexec ${requireUnshimmedGit()} "$@"\n`,
+    { mode: 0o755 },
+  );
+  const before = process.env.PATH;
+  process.env.PATH = `${bin}:${before}`;
+  return {
+    [Symbol.dispose]() {
+      process.env.PATH = before;
+    },
+  };
+}
+
+test.each([
+  ["the branch cannot be fetched", "*fetch*refs/jig/head/*", "exit 128"],
+  ["the fetch is cut off", "*fetch*refs/jig/head/*", "kill -9 $$"],
+  ["the merge is cut off", "*merge-tree*", "kill -9 $$"],
+  ["the merge fails", "*merge-tree*", "exit 128"],
+])(
+  "a conflict round starts as ever when %s in the look before it",
+  async (_, command, does) => {
+    await using host = publisherScratch();
+    const { claim } = host.conflict();
+    using _git = gitThat(host, command, does);
+    host.onWait(() => host.stop.abort());
+    const refusal = await host.start().conflictRefusal(
+      {
+        claim: { ...host.claim, ...claim },
+        signal: host.stop.signal,
+      },
+      false,
+    );
+    expect(host.stop.signal.aborted).toBe(false);
+    expect(refusal).toBeUndefined();
+  },
+);
+
+test("the limit of a conflict check ends the merge that it makes", async () => {
+  await using host = publisherScratch();
+  const { head, base } = host.conflict();
+  const git = gitRepository(
+    join(host.root, "limit.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  await git.prepare("main", base, "moved");
+  using _git = gitThat(host, "*merge-tree*", "exec sleep 20");
+  const startedAt = performance.now();
+  await expect(
+    git.hasConflict(BRANCH, head, base, AbortSignal.timeout(2_000)),
+  ).rejects.toThrow("merge-tree did not finish");
+  expect(performance.now() - startedAt).toBeLessThan(15_000);
+}, 30_000);
+
+test("a conflict check says that the branch moved when its cleanup is cut off", async () => {
+  await using host = publisherScratch();
+  const { head, base } = host.conflict();
+  const git = gitRepository(
+    join(host.root, "cleanup.git"),
+    REPO,
+    host.settings(),
+    () => TOKEN,
+  );
+  await git.prepare("main", base, "moved");
+  host.remote.git("checkout", "--quiet", BRANCH);
+  host.remote.commit("THEIRS.md", "theirs\n");
+  host.remote.git("push", "--quiet", "origin", BRANCH);
+  using _git = gitThat(host, "*update-ref*refs/jig/head/*", "kill -9 $$");
+  await expect(git.hasConflict(BRANCH, head, base)).rejects.toThrow(
+    "The pull request's branch moved",
+  );
 });
 
 test("a conflict check reads the exact base from a fresh publisher copy", async () => {

@@ -35,6 +35,10 @@ const refused = card(
   "round:y",
   "A machine refused this head and base as moved, and neither changed in time — needs a person: PR #7 · Export report",
 );
+const conflictGone = card(
+  "round:z",
+  "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time — needs a person: PR #7 · Export report",
+);
 const buttons = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>("button")]
     .filter((one) => !one.closest("[hidden]"))
@@ -58,7 +62,7 @@ test.each([
     item: unrelated,
     said: [
       "PR #7 / Check outside the change",
-      "Run “ci: lint” again for “Export report”?",
+      "“ci: lint” failed outside the change on “Export report”",
       "nothing is wrong with the pull request itself",
       "once Jig reads that the check ran again, or when the pull request gets a new commit",
     ],
@@ -68,8 +72,19 @@ test.each([
     wait: "refused comparison",
     item: refused,
     said: [
-      "PR #7 / Commit or base moved",
-      "Check “Export report” on GitHub?",
+      "PR #7 / Comparison refused",
+      "Comparison refused on “Export report”: a machine reported a move",
+      "nothing is wrong with the pull request itself",
+      "when the pull request gets a new commit or its base branch moves",
+    ],
+    shows: ["Stop here"],
+  },
+  {
+    wait: "conflict gone",
+    item: conflictGone,
+    said: [
+      "PR #7 / Conflict not reproduced",
+      "Conflict not reproduced on “Export report”: a machine found none",
       "nothing is wrong with the pull request itself",
       "when the pull request gets a new commit or its base branch moves",
     ],
@@ -88,7 +103,7 @@ test.each([
   },
 );
 
-test.each([unrelated, refused, redBase])(
+test.each([unrelated, refused, conflictGone, redBase])(
   "who may not operate the work still reads what ends the wait: $summary",
   async (item) => {
     const { view } = await inbox(["work.read"], item, row);
@@ -131,7 +146,7 @@ test("several checks outside the change are all named", () => {
     unrelated.summary.replace("(“ci: lint”)", "(“ci: lint”, “docs”)"),
   );
   expect(titleOf(item)).toBe(
-    "Run “ci: lint”, “docs” again for “Export report”?",
+    "“ci: lint”, “docs” failed outside the change on “Export report”",
   );
 });
 
@@ -156,3 +171,67 @@ test("a card whose attempts are spent keeps its words and its button", async () 
   expect(buttons(view.detail)).toContain("Retry");
   view.dispose();
 });
+
+test.each([
+  {
+    name: "unrelated check",
+    item: unrelated,
+    label: "Check outside the change",
+    title: "“ci: lint” failed outside the change on “Export report”",
+  },
+  {
+    name: "unrelated check without check name",
+    item: card(
+      "round:u",
+      "The failed check is outside the pull request's change and did not run again in time — needs a person: PR #7 · Export report",
+    ),
+    label: "Check outside the change",
+    title: "A check failed outside the change on “Export report”",
+  },
+  {
+    name: "refused comparison",
+    item: refused,
+    label: "Comparison refused",
+    title: "Comparison refused on “Export report”: a machine reported a move",
+  },
+  {
+    name: "conflict gone",
+    item: conflictGone,
+    label: "Conflict not reproduced",
+    title: "Conflict not reproduced on “Export report”: a machine found none",
+  },
+])(
+  "standing-wait round card ($name) uses a plain statement title in every state",
+  async ({ name, item, label, title }) => {
+    const oneMore = `one-more-round:${pull.workId}:${"a".repeat(40)}:2`;
+    for (const [capabilities, shown] of [
+      [OPERATE, { ...item, occurrenceId: oneMore }],
+      [OPERATE, item],
+      [["work.read"], { ...item, occurrenceId: oneMore }],
+    ] as const) {
+      const { view } = await inbox(capabilities, shown, row);
+      const rowText = view.root.querySelector(".inbox-row")?.textContent ?? "";
+      const eyebrow = view.detail.querySelector(".eyebrow")?.textContent ?? "";
+      const heading = view.detail.querySelector("h2")?.textContent ?? "";
+      const rowTitle =
+        view.root.querySelector(".inbox-row .record-title")?.textContent ?? "";
+      const guidance =
+        view.detail.querySelector(".inbox-guidance")?.textContent ?? "";
+      expect(labelOf(shown)).toBe(label);
+      expect(rowText).toContain(`PR #7 · ${label}`);
+      expect(eyebrow).toBe(`PR #7 / ${label}`);
+      expect(rowTitle).toBe(title);
+      expect(heading).toBe(title);
+      expect(heading).not.toContain("?");
+      expect(guidance).not.toContain("One more round");
+      expect(guidance).not.toContain("Stop here");
+      expect(view.detail.textContent).not.toMatch(/take over/i);
+      if (name === "refused comparison") {
+        expect(rowText).not.toMatch(/commit or base moved/i);
+        expect(eyebrow).not.toMatch(/commit or base moved/i);
+        expect(heading).not.toMatch(/commit or base moved/i);
+      }
+      view.dispose();
+    }
+  },
+);

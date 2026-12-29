@@ -58,6 +58,7 @@
 /factory/llms.txt
 /factory/scaffolding/
 /factory/unattended/
+/factory/why/
 /factory/unattended/#tick-cap
 /factory/unattended/#unattended
 /factory/unattended/#unattended-accounts-and-their-usage-limits
@@ -74,6 +75,7 @@
 /glossary.json
 /glossary/
 /llms.txt
+/models-and-learning/
 /models/doweling-jig.glb
 /modules/
 /modules/M0/
@@ -133,6 +135,7 @@
 /protocol/rule-matchers/
 /protocol/tracker-facets/
 /search.json
+/security/
 /skills/
 /skills/accept-epic/
 /skills/accept-epic/skill/

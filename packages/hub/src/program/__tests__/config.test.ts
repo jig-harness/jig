@@ -260,6 +260,19 @@ test("start keeps the operator connection out of the configuration", () => {
     expect(
       readConfig(join(dir, "leads.json"), "provision").runOutLeads,
     ).toEqual({ diskMs: 24 * 3_600_000, accountMs: 2 * 3_600_000 });
+    const rate = (fields: object) => {
+      writeFileSync(
+        join(dir, "rate.json"),
+        JSON.stringify({ ...JSON.parse(text), ...fields }),
+      );
+      return readConfig(join(dir, "rate.json"), "provision")
+        .backupBytesPerSecond;
+    };
+    const mib = 1024 * 1024;
+    expect(rate({})).toBe(100 * mib);
+    expect(rate({ backupMiBPerSecond: 25 })).toBe(25 * mib);
+    for (const backupMiBPerSecond of [0, -1, 1.5, "100", null, 10_001])
+      expect(() => rate({ backupMiBPerSecond })).toThrow();
     // Without a payer in the file the store hears of no rule at all.
     const paying = (extra: object) => {
       writeFileSync(

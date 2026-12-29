@@ -20,8 +20,13 @@ export const MIN_SAMPLES = 5;
 
 /** The note's own job in gates.yml. */
 export const NOTE_JOB = "slow runner note";
-/** Jobs that only report what others found, so their result adds no failure. */
-const REPORTING_JOBS = new Set(["gates", "selection audit", NOTE_JOB]);
+/** Jobs that only report or record what others found, so their result adds no failure. */
+const REPORTING_JOBS = new Set([
+  "gates",
+  "selection audit",
+  "refresh test timings",
+  NOTE_JOB,
+]);
 
 /**
  * The jobs whose every failure is in their test records, each with its one

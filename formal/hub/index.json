@@ -1929,7 +1929,7 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "dd7b5ee8d06477ab163ead07db694ca5858a176bdfc45fdc5383ad0f9299f7c3",
+      "specSha256": "de3f501dcd44a0db4f43cd3accc9aa88f7d5a30a17974f499a0a45c09f5072f9",
       "disposition": "modeled",
       "rules": [
         "instance-boundary",
@@ -1937,7 +1937,7 @@
         "decisions",
         "source-intake"
       ],
-      "unchangedReason": "A host states that it takes work on pull requests that Jig did not open. This narrows which hosts an offer goes to. Offer ordering and grant fencing stay the same. A host that carries questions gets optional offer fields, and an answered item is withheld from other hosts; the same holds for a follow-up and the hosts that carry its questions. Eligibility, generations and offers keep their transitions. The negotiated follow-up fields describe the labels the publisher can remove. Offer eligibility, offer order, claims and grants keep their existing transitions."
+      "unchangedReason": "Adds optional host.feed capability flag conflictPrecheck; feed cursor, grant, and lease invariants are unchanged."
     },
     {
       "id": "OP-HOST-02",
@@ -2001,10 +2001,10 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-host-and-worker.md",
-      "specSha256": "e3dd5da6408174548debcafa6d4c36b1c9f87184eeb3f37cb99b5824056d5906",
+      "specSha256": "90fd3c456f7f84ac0abb61cfbfe4bd4e160e95b66fb60e0c725acd1a78aa34ac",
       "disposition": "modeled",
       "rules": ["publication", "recovery", "review-pages"],
-      "unchangedReason": "Execution place, calls, turns and long cache writes are optional measurement data, and an older Hub gets the same result without them. A stopped attempt reports its usage after its lease is back, as any late result. Follow-up approval is host policy. Result ownership, replay and publication transitions stay the same. A question, also that of a follow-up, closes its attempt through the same terminal transition and then adds a hold; the hold and its answer are the deferred obligation of OP-VIEW-22."
+      "unchangedReason": "Adds optional terminal work.result flag roundConflictGone; effect admission, terminal idempotency, and lease closure invariants are unchanged."
     },
     {
       "id": "OP-HOST-08",

@@ -895,11 +895,13 @@ export async function recoverStorage(
       ),
       Object.assign(
         requestReasonOperations(
+          writer.mutate,
           read,
           options.log,
           fence,
           writer.purge,
           writer.serving,
+          now,
           (db, requestId) => storedViewerRequest(db, requestId, now()),
         ),
         inboxMessageOperations(

@@ -1,6 +1,7 @@
 // Scope: a refusal of the Hub that is meant for one attempt, on the dispatcher
 // program and a real Hub. It ends that attempt alone, and the host's other work
 // goes on in the same process. A refusal of the host itself still ends it.
+import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { strict as assert } from "node:assert";
@@ -19,6 +20,7 @@ import { skipsIsolation } from "./harness/isolated-host.ts";
 import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import { startSuite, type Suite } from "./harness/suite.ts";
 import { hex, workIdOf } from "./hub-offer-fixture.ts";
+import { disposableDatabase } from "./postgres-test-database.ts";
 import {
   postgresAddress,
   recoveryDatabase,
@@ -48,20 +50,56 @@ async function postgresLog() {
   };
 }
 
+async function postgresStore() {
+  const database = await disposableDatabase(
+    postgresAddress ?? "",
+    "storage",
+    [],
+    "C",
+  );
+  return {
+    postgres: { url: database.url.href },
+    [Symbol.asyncDispose]: () => database[Symbol.asyncDispose](),
+  };
+}
+
+interface HubBackends {
+  readonly recovery?: Awaited<ReturnType<typeof postgresLog>>["recovery"];
+  readonly postgres?: { readonly url: string };
+}
+
 /** The Hub makes a follow-up's offer only of a merge that it watched. This
  * writes into the recorded offer what that watch would have found. Says whether
  * it could: the Hub runs in this process and may be in a transaction of its
  * own, which goes on only once this gives way. */
-function bindToMerge(databasePath: string, work: Work, mergeSha: string) {
-  using db = new Database(databasePath, { readwrite: true });
+async function bindToMerge(
+  config: {
+    readonly databasePath: string;
+    readonly postgres?: { readonly url: string };
+  },
+  work: Work,
+  mergeSha: string,
+) {
   const issue = `issue:forge:repository:${work.item + 100}`;
+  const followup = JSON.stringify({
+    mergeSha,
+    prNumber: work.pull,
+    issue,
+  });
+  if (config.postgres) {
+    const db = new SQL(config.postgres.url, { max: 1, connectionTimeout: 5 });
+    try {
+      await db`UPDATE offer SET payload=jsonb_set(payload::jsonb,'{followup}',CAST(${followup} AS text)::jsonb)::text WHERE offer_id=${work.offerId}`;
+      return true;
+    } finally {
+      await db.close({ timeout: 1 });
+    }
+  }
+  using db = new Database(config.databasePath, { readwrite: true });
   try {
     db.query(
       "UPDATE offer SET payload=json_set(payload,'$.followup',json(?)) WHERE offer_id=?",
-    ).run(
-      JSON.stringify({ mergeSha, prNumber: work.pull, issue }),
-      work.offerId,
-    );
+    ).run(followup, work.offerId);
     return true;
   } catch (error) {
     if ((error as { code?: string }).code === "SQLITE_BUSY") return false;
@@ -74,7 +112,7 @@ async function openFollowups(
   suite: Suite,
   name: string,
   before: Before,
-  recovery?: Awaited<ReturnType<typeof postgresLog>>["recovery"],
+  backends: HubBackends = {},
 ) {
   // No launch may be asked for before its offer names the merge.
   const bound = new Map(
@@ -84,7 +122,8 @@ async function openFollowups(
     ]),
   );
   const world = await openExecutionHost(suite, name, {}, undefined, {
-    ...(recovery ? { recovery } : {}),
+    ...(backends.recovery ? { recovery: backends.recovery } : {}),
+    ...(backends.postgres ? { postgres: backends.postgres } : {}),
     watched: (kind, handle) =>
       kind === "world.read"
         ? async (request) => {
@@ -159,12 +198,26 @@ async function openFollowups(
         () => of(work, "claimed").length > 0,
       );
       await eventually("the offer names the merge", () =>
-        bindToMerge(world.hub.config.databasePath, work, world.baseSha),
+        bindToMerge(world.hub.config, work, world.baseSha),
       );
       bound.get(workIdOf(item))?.resolve();
     },
     /** Each attempt that the Hub granted, and how it ended there. */
-    ends() {
+    async ends() {
+      if (world.hub.config.postgres) {
+        const db = new SQL(world.hub.config.postgres.url, {
+          max: 1,
+          connectionTimeout: 5,
+        });
+        try {
+          const rows = await db<
+            { work_id: string; terminal: string | null }[]
+          >`SELECT work_id,terminal FROM attempt ORDER BY work_id`;
+          return rows.map(({ work_id, terminal }) => [work_id, terminal]);
+        } finally {
+          await db.close({ timeout: 1 });
+        }
+      }
       using db = new Database(world.hub.config.databasePath, {
         readonly: true,
       });
@@ -189,7 +242,7 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
     async function refusedBeside(
       name: string,
       code?: RefusalCode,
-      recovery?: Awaited<ReturnType<typeof postgresLog>>["recovery"],
+      backends?: HubBackends,
     ) {
       const answers = Promise.withResolvers<void>();
       let waits = 0;
@@ -204,7 +257,7 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
           waits += 1;
           await answers.promise;
         },
-        recovery,
+        backends,
       );
       if (!code)
         writeFileSync(world.path("finish-refused"), workIdOf(REFUSED.item));
@@ -213,13 +266,6 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       await world.offerFollowup(WAITING);
       await eventually("one waits for its evidence", () => waits > 0);
       await world.offerFollowup(REFUSED);
-      await eventually(
-        "the refused attempt is given back, or the dispatcher exits",
-        () =>
-          host.child.exitCode !== null ||
-          world.of(REFUSED, "released").length > 0,
-        SLOW / 2,
-      );
       return { world, host, answers };
     }
 
@@ -229,6 +275,17 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       host,
       answers,
     }: Awaited<ReturnType<typeof refusedBeside>>) {
+      // Wait for the refused one's slot to leave disk, not just the `released`
+      // log line, which is written before usage reporting and slot removal.
+      await eventually(
+        "the refused attempt frees its slot, or the dispatcher exits",
+        () =>
+          host.child.exitCode !== null ||
+          world
+            .slots()
+            .every(({ offer }) => offer.workId !== workIdOf(REFUSED.item)),
+        SLOW / 2,
+      );
       assert.equal(host.child.exitCode, null, "the dispatcher ended");
       expect(world.of(WAITING, "stopping")).toEqual([]);
       // The refused one's slot is free again.
@@ -237,22 +294,22 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       ]);
       answers.resolve();
       await eventually(
-        "the other one ends",
-        () => world.of(WAITING, "released").length > 0,
+        "the other one ends and frees its slot, or the dispatcher exits",
+        () =>
+          host.child.exitCode !== null ||
+          (world.of(WAITING, "released").length > 0 &&
+            world.slots().length === 0),
         SLOW / 2,
       );
+      assert.equal(host.child.exitCode, null, "the dispatcher ended");
       expect(world.of(WAITING, "claimed")).toHaveLength(1);
       expect(world.of(WAITING, "started")).toHaveLength(1);
-      assert.equal(host.child.exitCode, null, "the dispatcher ended");
       host.child.kill("SIGTERM");
       await host.ended(0);
     }
 
-    async function evidenceRefused(
-      name: string,
-      recovery?: Awaited<ReturnType<typeof postgresLog>>["recovery"],
-    ) {
-      const refused = await refusedBeside(name, "stale-revision", recovery);
+    async function evidenceRefused(name: string, backends?: HubBackends) {
+      const refused = await refusedBeside(name, "stale-revision", backends);
       await using world = refused.world;
       await expectOtherDone(refused);
       expect(world.of(REFUSED, "attempt-refused")).toMatchObject([
@@ -263,7 +320,7 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
         },
       ]);
       expect(world.of(REFUSED, "started")).toEqual([]);
-      expect(world.ends()).toEqual([
+      expect(await world.ends()).toEqual([
         [workIdOf(WAITING.item), "released:completed"],
         [workIdOf(REFUSED.item), "released:refused-before-launch"],
       ]);
@@ -279,7 +336,31 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       "of one attempt's evidence does so with the recovery log on PostgreSQL",
       async () => {
         await using log = await postgresLog();
-        await evidenceRefused("refused-postgres", log.recovery);
+        await evidenceRefused("refused-postgres", { recovery: log.recovery });
+      },
+      SLOW,
+    );
+
+    test.skipIf(!postgresAddress)(
+      "of one attempt's evidence does so with the Hub's store on PostgreSQL",
+      async () => {
+        await using store = await postgresStore();
+        await evidenceRefused("refused-postgres-store", {
+          postgres: store.postgres,
+        });
+      },
+      SLOW,
+    );
+
+    test.skipIf(!postgresAddress)(
+      "of one attempt's evidence does so with both store and recovery log on PostgreSQL",
+      async () => {
+        await using store = await postgresStore();
+        await using log = await postgresLog();
+        await evidenceRefused("refused-postgres-both", {
+          postgres: store.postgres,
+          recovery: log.recovery,
+        });
       },
       SLOW,
     );
@@ -319,16 +400,14 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
         await host.event("following");
         await world.offerFollowup(WAITING);
         await eventually(
-          "the work ends, or the dispatcher exits",
-          () =>
-            host.child.exitCode !== null ||
-            world.of(WAITING, "released").length > 0,
+          "the work frees its slot, or the dispatcher exits",
+          () => host.child.exitCode !== null || world.slots().length === 0,
           SLOW / 2,
         );
         assert.equal(host.child.exitCode, null, "the dispatcher ended");
         expect(passing).toEqual([]);
         expect(world.of(WAITING, "started")).toHaveLength(1);
-        expect(world.ends()).toEqual([
+        expect(await world.ends()).toEqual([
           [workIdOf(WAITING.item), "released:completed"],
         ]);
       },
@@ -343,6 +422,11 @@ describe.skipIf(skipsIsolation("a refusal of the Hub"))(
       async (code, exitCode) => {
         const { world, host } = await refusedBeside(code, code);
         await using _ = world;
+        await eventually(
+          "the dispatcher exits",
+          () => host.child.exitCode !== null,
+          SLOW / 2,
+        );
         await host.ended(exitCode);
         expect(world.of(REFUSED, "attempt-refused")).toEqual([]);
       },

@@ -147,6 +147,8 @@ export const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "conflict-gone":
+    "GitHub reports a conflict on this head and base, but Jig found none. The next repair waits until the head or base changes.",
   "base-red":
     "The failed check also fails on the base branch, so the next repair round waits until it passes there.",
   "unrelated-check":
@@ -185,6 +187,8 @@ export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
       "The failed check is outside the pull request's change and did not run again in time",
     "comparison-refused":
       "A machine refused this head and base as moved, and neither changed in time",
+    "conflict-gone":
+      "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time",
   };
 
 /** Why a pull request gets no repair round now, although something asks for

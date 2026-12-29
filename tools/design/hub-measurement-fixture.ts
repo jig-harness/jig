@@ -248,22 +248,60 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
       ).toMatchObject({ ok: true, changed: true });
     },
 
-    report(work: Delivery, result: Partial<Result> = {}) {
-      const { runEvidence, ...sent } = resultOf(work, {
-        completedAtMs: clock.ms,
-        ...result,
-      });
+    report(work: Delivery, result: ReportOverride = {}) {
       reported += 1;
+      const {
+        resultKind: overrideKind,
+        outcome: overrideOutcome,
+        roundComparisonMoved,
+        approvalId,
+        publicationPreview,
+        unrelatedChecks,
+        ...sharedOverrides
+      } = result;
+      const {
+        resultKind: _kind,
+        outcome: _outcome,
+        runEvidence,
+        ...sent
+      } = resultOf(work, {
+        completedAtMs: clock.ms,
+        ...sharedOverrides,
+      });
+      const baseFields = {
+        ...sent,
+        ...(runEvidence ? { runEvidence } : {}),
+        idempotencyKey: `report-${reported}`,
+      };
+      const payload: WorkResultRequest["payload"] =
+        overrideKind === "proposal"
+          ? {
+              ...baseFields,
+              ...(approvalId !== undefined ? { approvalId } : {}),
+              ...(publicationPreview !== undefined
+                ? { publicationPreview }
+                : {}),
+              ...(unrelatedChecks !== undefined ? { unrelatedChecks } : {}),
+              resultKind: "proposal",
+              outcome: "proposed",
+            }
+          : {
+              ...baseFields,
+              ...(roundComparisonMoved !== undefined
+                ? { roundComparisonMoved }
+                : {}),
+              resultKind: "terminal",
+              outcome:
+                overrideOutcome && overrideOutcome !== "proposed"
+                  ? overrideOutcome
+                  : "completed",
+            };
       return hub.recordWorkResult({
         id: `report-${reported}`,
         authorityGeneration,
         nowMs: clock.ms,
         hostId: runner.hostId,
-        result: {
-          ...sent,
-          ...(runEvidence && { runEvidence }),
-          idempotencyKey: `report-${reported}`,
-        },
+        result: payload,
       });
     },
 
@@ -342,6 +380,15 @@ type Result = Exclude<
   Extract<WorkResultRequest["payload"], { resultKind: "terminal" }>,
   { outcome: "asked" }
 >;
+type ProposalResult = Extract<
+  WorkResultRequest["payload"],
+  { resultKind: "proposal" }
+>;
+export type ReportOverride = Partial<Omit<Result, "resultKind" | "outcome">> &
+  Partial<Omit<ProposalResult, "resultKind" | "outcome">> & {
+    readonly resultKind?: "terminal" | "proposal";
+    readonly outcome?: Result["outcome"] | ProposalResult["outcome"];
+  };
 type RunEvidence = NonNullable<Result["runEvidence"]>;
 
 export const runOf = (

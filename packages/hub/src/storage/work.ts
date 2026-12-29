@@ -39,7 +39,7 @@ import { blockingControls } from "./controls-in-force.ts";
 import type { DriveRound } from "../drives/round.ts";
 import { roundHeld, roundRuns, roundStands } from "./drive-rounds.ts";
 import { type Followup, followupStands, issueControls } from "./followup.ts";
-import { linkedPullOpen } from "./linked-pulls.ts";
+import { type LinkedPull, linkedPullOpen, pullName } from "./linked-pulls.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { pullRepositoryId, repoHoldLabels } from "./repo-hold-labels.ts";
 import { retrySlotObstacle } from "./retry.ts";
@@ -543,6 +543,21 @@ export function offeredScopeRefusal(
   return undefined;
 }
 
+/** Whether this is the work's newest offer, and the person who made it was told
+ * that this pull request may close the issue. */
+function wentPast(tx: Queries, workId: string, pull: LinkedPull, offerId = "") {
+  const row = first<{ body: string }>(
+    tx,
+    sql`SELECT body FROM event_record WHERE p='work' AND family='issue-offer-clock'
+      AND entity=${workId} AND binding=${offerId}`,
+  );
+  type Kept = { offerId?: string; pastUnread?: string[] };
+  const kept = row && (parseStoredJson(row.body) as Kept);
+  // An older Hub renews the row for its own offer and leaves the names.
+  if (kept?.offerId !== offerId) return false;
+  return kept.pastUnread?.includes(pullName(pull)) ?? false;
+}
+
 /** Whether an offer still says what its source does. One of a round is decided
  * again, so a newer read that changes nothing does not end it. One of a
  * follow-up rests on a merge, which no later read changes. */
@@ -560,6 +575,7 @@ export function offerStands(
   nowMs: number,
   feedOffer = true,
   offerId?: string,
+  dispatchId = offerId,
 ): boolean {
   if (round) return roundStands(tx, workId, round, nowMs);
   if (followup) return followupStands(tx, workId, followup, nowMs);
@@ -587,7 +603,9 @@ export function offerStands(
   }
   return (
     !takeoverInTheWay(tx, workId, nowMs, automatic === true) &&
-    !linkedPullOpen(tx, workId) &&
+    !linkedPullOpen(tx, workId, (pull) =>
+      wentPast(tx, workId, pull, dispatchId),
+    ) &&
     !pickupTypeMoved(tx, inputs, automatic) &&
     inputs.every((position) =>
       offerEvidenceMatches(tx, position, feedOffer, addedLabel),
