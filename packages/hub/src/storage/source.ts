@@ -469,10 +469,11 @@ export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
 }
 
 /**
- * Whether the Hub read this Jira issue in another project at or after the read
- * at this position. The issue's ID stays when a person moves it, and its work
- * belongs to the project. So the old project's copy, which nobody reads again,
- * no longer counts, also for an attempt whose issue was moved back since.
+ * Whether the Hub read this Jira issue in another project when it made the read
+ * at this position, or later. The issue's ID stays when a person moves it, and
+ * its work belongs to the project. So the old project's copy no longer counts,
+ * also for an attempt whose issue was moved back since. Only the time of the
+ * Hub's reads orders two copies: each counts its revisions by itself.
  * It seeks the key once per project of the site.
  */
 function readInOtherProject(
@@ -491,9 +492,11 @@ function readInOtherProject(
       AND o.event_id='trusted:' || json_array(
         json_extract(known.target,'$[0]'),json_extract(${target},'$[1]'))
     WHERE known.target IS NOT NULL AND o.binding<>${target}
-      AND o.revision>=(SELECT CAST(json_extract(delta,'$.sourceRevision') AS INTEGER)
-        FROM invalidation
-        WHERE p=${partition} AND target=${target} AND watermark=${watermark}) LIMIT 1`,
+      AND o.observed_ms>=(SELECT own.observed_ms FROM invalidation AS i
+        JOIN observation AS own ON own.p=i.p AND own.source='tracker'
+          AND own.event_id='trusted:' || i.target
+          AND own.revision=CAST(json_extract(i.delta,'$.sourceRevision') AS INTEGER)
+        WHERE i.p=${partition} AND i.target=${target} AND i.watermark=${watermark}) LIMIT 1`,
   );
 }
 

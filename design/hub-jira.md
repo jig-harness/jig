@@ -188,8 +188,8 @@ the claim without an agent.
 it is other work. Once the Hub has read it there, the old project's copy no
 longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
-only the projects it serves. For any other project, the dispatcher compares the
-issue's project before each write.
+only the projects it serves. For any other project, the dispatcher will have to
+compare the issue's project before each write, once it takes Jira issues.
 
 ### Writing back
 

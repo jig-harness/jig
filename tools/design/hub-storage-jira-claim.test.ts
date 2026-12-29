@@ -96,7 +96,7 @@ async function world(
   async function read(
     sourceRevision: number,
     facts: object = {},
-    { project = PROJECT, item = ITEM } = {},
+    { project = PROJECT, item = ITEM, seenAt = 220 } = {},
   ) {
     expect(
       await hub.recordSourceObservation({
@@ -107,7 +107,7 @@ async function world(
           namespace: project,
           itemId: item,
           sourceRevision,
-          observedAtMs: 220,
+          observedAtMs: seenAt,
           title: "An issue",
           state: "To Do",
           workflowState: "queued",
@@ -665,17 +665,30 @@ test.each([
   },
 );
 
-test("an issue that came back after both statuses is still ours", async () => {
-  using f = recoveryFixture();
-  using w = await world(f);
-  await w.claimIssue();
-  w.openPull("confirmed-applied");
-  await w.make(REVIEW, 140);
-  await w.release();
-  await w.read(135, CLAIMED);
-  await w.read(150, REVIEWED);
-  expect(w.standing()).toEqual({ dispatched: true, ownClaimStands: true });
-});
+test.each([
+  ["the first", 135, CLAIMED, true],
+  ["the old one, before the first", 115, {}, true],
+  [
+    "the old one, after the first",
+    135,
+    { ...CLAIMED, state: "To Do" },
+    undefined,
+  ],
+])(
+  "an issue that came back after both statuses and showed %s",
+  async (_, at, facts, ownClaimStands) => {
+    using f = recoveryFixture();
+    using w = await world(f);
+    await w.make(MOVE, 120);
+    await w.make(ASSIGN, 125);
+    w.openPull("confirmed-applied");
+    await w.make(REVIEW, 140);
+    await w.release();
+    await w.read(at, facts);
+    await w.read(150, REVIEWED);
+    expect(w.standing()).toEqual({ dispatched: true, ownClaimStands });
+  },
+);
 
 test("an issue read in another project ends the old project's attempt", async () => {
   using f = recoveryFixture();
@@ -694,11 +707,12 @@ test("an issue read in another project ends the old project's attempt", async ()
   await w.read(130, {}, { ...ELSEWHERE, item: "10043" });
   await w.read(130, {}, { ...ELSEWHERE, item: "1004" });
   expect(await all()).toEqual(goesOn);
-  await w.read(130, ours, ELSEWHERE);
+  // Each copy counts its own revisions, so this lower number says nothing.
+  await w.read(90, ours, ELSEWHERE);
   const refused = [false, STALE.code, STALE.code];
   expect(await all()).toEqual([...refused, false]);
   // Moved back: the copy is current again, and the attempt stays ended.
-  const back = await w.read(140, ours);
+  const back = await w.read(140, ours, { seenAt: 221 });
   expect(await all()).toEqual([...refused, true]);
   expect(back.watermark).toBe(3);
 });
@@ -714,14 +728,14 @@ test("the publication's writes end too when the issue was moved", async () => {
   expect(await w.ask(LINK)).toEqual(STALE);
 });
 
-test("only a read of the other project at the admission or later counts", async () => {
-  for (const [revision, starts] of [
-    [99, "starts"],
-    [100, STALE.code],
+test("only a read of the other project made at the admission's or later counts", async () => {
+  for (const [seenAt, starts] of [
+    [219, "starts"],
+    [220, STALE.code],
   ] as const) {
     using f = recoveryFixture();
     using w = await world(f);
-    await w.read(revision, {}, ELSEWHERE);
+    await w.read(130, {}, { ...ELSEWHERE, seenAt });
     expect([await w.start(), w.current()]).toEqual([
       starts,
       starts === "starts",
@@ -734,9 +748,9 @@ test("the old project's copy of a moved issue is not offered", async () => {
   using w = await world(f);
   await w.release();
   const old = await w.read(110);
-  await w.read(120, {}, ELSEWHERE);
+  await w.read(90, {}, { ...ELSEWHERE, seenAt: 221 });
   expect(await w.offer(old, "offer-old")).toEqual(STALE);
-  const back = await w.read(130);
+  const back = await w.read(130, {}, { seenAt: 222 });
   expect(await w.offer(back, "offer-back")).toMatchObject({ ok: true });
 });
 

@@ -148,10 +148,22 @@ function ownInJiraTime(
     );
   const admitted = read && trackerFacts(db, partition, target, read.watermark);
   if (!admitted) return false;
-  const values = [value, observed(admitted.facts)?.[field] ?? null];
-  if (field === "state" && fields.stateMoved)
-    values.push(fields.stateMoved.value);
-  return showsOnly(db, item, field, values, admitted.revision, revision);
+  const before = observed(admitted.facts)?.[field] ?? null;
+  // The status that the claim wrote stands between the two moves.
+  const claimed =
+    (field === "state" ? fields.stateMoved : undefined) ??
+    ({ value, revision } satisfies ClaimedField);
+  const own = [value, claimed.value];
+  return (
+    showsOnly(
+      db,
+      item,
+      field,
+      [before, ...own],
+      admitted.revision,
+      claimed.revision,
+    ) && showsOnly(db, item, field, own, claimed.revision, revision)
+  );
 }
 
 /** Whether the issue looks taken only because an attempt of this dispatch
