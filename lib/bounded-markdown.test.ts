@@ -7,8 +7,6 @@ import {
   type BoundOptions,
   MARKDOWN_READ_LIMIT_MS,
 } from "./bounded-markdown.ts";
-import { blankCode } from "./markdown-code.ts";
-import { markdownLinks } from "./markdown-links.ts";
 import * as exits from "./test-helpers/expect-spawn-exit.ts";
 const { expectSpawnExit: okExit, expectSpawnExitNot: notExit } = exits;
 import * as reap from "./test-reap-children.ts";
@@ -212,27 +210,53 @@ async function gone(
   expect(await waitUntil(() => isGone(pid), 5_000), `${label} gone`).toBe(true);
   await noKids(pid, cap, label);
 }
+// Calibrate in a plain `bun` subprocess (not `bun test`, which runs ~2x slower
+// than the spawned script) with wide margins on both sides so a >5x speed swing
+// between calibration and run still passes one file and times out across many.
 function calibrateSmall(kind: "code" | "links") {
   const tail = kind === "code" ? "`x`\n" : "[a](b)\n";
-  const fn = kind === "code" ? blankCode : markdownLinks;
-  fn(`${"- ".repeat(256)}${tail}`);
-  let content = "";
-  let ms = 0;
-  for (let n = 2_048; n <= 16_384; n *= 2) {
-    content = `${"- ".repeat(n)}${tail}`;
-    const t = [0, 1, 2].map(() => {
-      const s = performance.now();
-      fn(content);
-      return performance.now() - s;
-    });
-    ms = t.sort((a, b) => a - b)[1] ?? 0;
-    if (ms >= 120) break;
-  }
-  const limitMs = Math.max(1_000, Math.round(ms * 4));
+  const mod = pathToFileURL(
+    join(
+      import.meta.dir,
+      kind === "code" ? "markdown-code.ts" : "markdown-links.ts",
+    ),
+  ).href;
+  const fnName = kind === "code" ? "blankCode" : "markdownLinks";
+  const script = `import { ${fnName} as fn } from ${JSON.stringify(mod)};
+const tail = ${JSON.stringify(tail)};
+fn("- ".repeat(256) + tail);
+let n = 256;
+let ms = 0;
+for (let step = 256; step <= 16_384; step = Math.round(step * Math.SQRT2)) {
+  n = step;
+  const content = "- ".repeat(n) + tail;
+  const t = [0, 1, 2].map(() => {
+    const s = performance.now();
+    fn(content);
+    return performance.now() - s;
+  });
+  ms = t.sort((a, b) => a - b)[1] ?? 0;
+  if (ms >= 60) break;
+}
+console.log(JSON.stringify({ n, ms }));`;
+  const proc = Bun.spawnSync([process.execPath, "-e", script], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (proc.exitCode !== 0)
+    throw new Error(`calibrateSmall failed: ${proc.stderr.toString()}`);
+  const { n, ms } = JSON.parse(proc.stdout.toString()) as {
+    n: number;
+    ms: number;
+  };
+  const limitMs = Math.max(1_000, Math.round(ms * 12));
   return {
-    content,
+    content: `${"- ".repeat(n)}${tail}`,
     limitMs,
-    count: Math.max(12, Math.ceil((limitMs * 3) / Math.max(ms, 1))),
+    count: Math.min(
+      500,
+      Math.max(40, Math.ceil((limitMs * 30) / Math.max(ms, 1))),
+    ),
   };
 }
 
