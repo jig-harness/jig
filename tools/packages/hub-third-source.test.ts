@@ -38,6 +38,7 @@ const SITE = "fake.site-1";
 const PROJECT = "10000";
 const ISSUE = "10042";
 const FAKE_WORK = `issue:${SITE}:${PROJECT}:${ISSUE}`;
+const JIRA_WORK = "issue:jira.11111111-2222-3333-4444-555555555555:10001:20001";
 const FAKE = trackerIssueWork(SITE, PROJECT, ISSUE, {
   sourceInstanceId: FORGE,
   repositoryId: String(REPO_ID),
@@ -169,6 +170,13 @@ test.each([
     "pickup",
     FAKE_WORK,
     { targetKind: "pickup", itemId: ISSUE, baseSha: "a".repeat(40) },
+    "fake",
+  ],
+  [
+    "pickup",
+    JIRA_WORK,
+    { targetKind: "pickup", itemId: "20001", baseSha: "a".repeat(40) },
+    "jira",
   ],
   [
     "followup.execute",
@@ -180,10 +188,11 @@ test.each([
       owedArms: ["tracker"],
       issueWorkId: FAKE_WORK,
     },
+    "fake",
   ],
 ])(
   "the dispatcher refuses a %s of an unsupported source before it claims",
-  async (actionKind, workId, target) => {
+  async (actionKind, workId, target, kind) => {
     let claimed = 0;
     let linearCalls = 0;
     const events: { event: string; details?: object }[] = [];
@@ -258,7 +267,7 @@ test.each([
       event: "not-claimed",
       details: {
         workId,
-        reason: "Unsupported source: this host has no tracker of kind fake",
+        reason: `Unsupported source: this host has no tracker of kind ${kind}`,
       },
     });
   },
