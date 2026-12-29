@@ -89,6 +89,15 @@ The Hub and dispatcher packages still bundle only `plugin/shared`
   assignment only when the issue's history shows who made it. An assignee
   set when the issue was created, or by an automation rule, starts nothing.
   The team starts such an issue with the pickup label or a fresh assignment.
+- **The first version starts from the pickup label only.** Starting from an
+  assignment comes later, under the rule above. Until then an assignment
+  starts nothing.
+- **Somebody else's change ends only that issue.** When a person, an app, an
+  automation rule or the project's own workflow changes the assignee or status
+  of an issue that is being claimed, no agent starts on it, the page shows the
+  reason, and the project's other issues go on. The project stops only for
+  another server's claim marker, or for a change by the Hub's own account that
+  no write in the effect ledger explains.
 - **The code stays on GitHub.** Every pull request the Hub publishes goes to
   a GitHub repository, so each served Jira project maps to one.
 
@@ -120,9 +129,9 @@ Webhooks come after the first version and only shorten the wait
 
 ### Starting
 
-Work on a served project starts as it does on Linear: from the pickup label,
-or from a person's assignment to the served identity that the issue's
-history attributes to that person. The served identity is the account made
+In the first version, work on a served project starts from the pickup label
+only. Later it also starts from a person's assignment to the served identity
+that the issue's history attributes to that person. The served identity is the account made
 for the Hub. With a 3LO app that account looks like a person's in Jira, so the
 Hub knows it by its account ID, never by its kind: a change made by that ID is
 the Hub's own and never counts as a person's assignment, also when somebody
@@ -136,6 +145,11 @@ and the dispatcher ask for the ID first.
 Jira has no conditional write: no compare-and-set on assignment, transition,
 comment or issue property. So Jira cannot be the lock.
 
+Jira also gives no receipt: it answers an assignment and a transition with an
+empty 204, so only the issue's history shows what a write did. And all
+dispatchers of a Hub act as one account, so an entry's author alone never tells
+two of them apart. The lease, the effect ledger and the marker do.
+
 1. **The Hub's lease is the lock.** The Hub grants one exclusive
    tracker-assignment lease per issue; the source instance joins its key.
 2. **The dispatcher reads the issue by key before it claims,** never by
@@ -146,23 +160,40 @@ comment or issue property. So Jira cannot be the lock.
    status and adds a marker comment naming the lease.
    For an issue a person assigned to the served identity, the assignee is
    already set, and the dispatcher writes only the status and the marker.
-4. **It checks the claim in the issue's history,** looking only at changes
-   made since it recorded the intent. For a label pickup: exactly one
-   change of assignee, from nobody to ours, made by the Hub's own account.
-   For an assignment pickup: no change of assignee since the intent, and
-   the newest change before it made by a person (the start rule above).
-   This is the proof the Linear claim already uses. A Jig claim marker
-   naming another lease, or a change of assignee or status made by an
-   account that is neither the Hub's own nor a person's, stops the
-   project until the operator confirms again that nothing else serves it.
-   Another server that works with a person's credential and writes no
-   marker looks like that person's own edit; against it only the
-   operator's confirmation guards.
+4. **It checks the claim in the issue's history,** looking only at entries
+   that the read before the intent did not show, by their ID and never by
+   their time alone. The claim is proved when the history was read to its end
+   and shows, for a label pickup, exactly one change of assignee, from nobody
+   to ours, and one change to the in-progress status, both by the Hub's own
+   account, each explained by one write in the ledger, and nothing else on
+   either field; when the lease's marker is there; and when the issue still
+   shows both values.
+   For an assignment pickup, which comes later: no change of assignee since
+   the intent, and the newest change before it made by a person (the start
+   rule above). Otherwise:
+   - **Something is missing:** it is not shown yet. The dispatcher reads
+     again and never sends the write again. After the last read it raises a
+     need for a person.
+   - **Another account changed the assignee or status,** whether a person, an
+     app, an automation rule or an author that Jira does not name: this issue
+     ends, and the project goes on. So it does when the customer's workflow
+     changed one of them inside the entry of our own transition, when our
+     write landed on a value that somebody else had set, and when a person
+     copied a claim marker.
+   - **The Hub's own account made a change that no write explains,** or that
+     account or an app wrote a marker with a lease this Hub never gave out:
+     the project stops until the operator confirms again that nothing else
+     serves it. A marker of an earlier lease of this Hub is only an old try.
+
+   If several apply, the strongest stop wins. Another server that works with
+   a person's credential and writes no marker looks like that person's own
+   edit; against it only the operator's confirmation guards.
 5. **A failed claim takes back only what is still its own.** Each write
    (assignee, status, marker) is an entry in the effect ledger. When the
    proof fails or Jira refuses the transition, the dispatcher undoes each
-   write only while the issue's history shows no later change to that
-   field, and puts back a replaced assignee on the same condition. Anything
+   write only while the issue's history, read to its end, shows that write as
+   the only change to that field since the intent and the issue still shows
+   its value, and puts back a replaced assignee on the same condition. Anything
    it cannot undo safely it leaves as it is and raises as a need for a
    person. Jira has no conditional write, so an undo could otherwise
    overwrite a newer change.
