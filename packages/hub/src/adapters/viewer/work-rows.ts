@@ -52,6 +52,7 @@ import type { TrackerKeys } from "../../storage/awaited-issue.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { changeAreasOf } from "./change-area-row.ts";
 import { askedRetryText } from "./retry-text.ts";
+import { withoutNames } from "./shown-names.ts";
 import { linkFacts } from "./work-links.ts";
 
 type Row = ViewerRowUpdate;
@@ -123,6 +124,14 @@ function offerText(
   ];
 }
 
+/** What starts an issue that the Hub would not offer. An asked retry and the
+ * rest of an issue have sentences of their own. */
+function byHandText({ startsByHand, settled, askedRetry }: WorkItem): string[] {
+  return startsByHand && !settled && !askedRetry
+    ? ["Jig does not start it by itself. Choose Dispatch to start it."]
+    : [];
+}
+
 function idleText(
   work: WorkItem,
   ended: ReturnType<typeof sourceEnd>,
@@ -148,6 +157,7 @@ function idleText(
   return [
     ...(baseRefusal ? [baseRefusal] : []),
     ...(exhausted ? ["No attempts remain."] : []),
+    ...byHandText(work),
     ...(unoffered
       ? [
           stage
@@ -505,6 +515,12 @@ export function repositoryScope(
   );
 }
 
+type RowDetails = [
+  nowMs: number,
+  lastSentence?: string,
+  loadedLinks?: LinkedItems,
+];
+
 /** The rows of the repositories bound to this Hub. */
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
@@ -633,7 +649,20 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
     };
   }
 
-  return { names, nameOf, given, visible, scope, rowOf };
+  return {
+    names,
+    nameOf,
+    given,
+    visible,
+    scope,
+    /** The row, made of what this reader may know of the work. */
+    rowOf(work: WorkItem, access: ViewerAccess, ...more: RowDetails) {
+      const repoId = nameOf(work.item);
+      return repoId === undefined
+        ? undefined
+        : rowOf(withoutNames(work, access, repoId), access, ...more);
+    },
+  };
 }
 
 /** A row as it was copied. The server checks the whole reply once more. */

@@ -14,6 +14,7 @@ import {
   pullAnswer,
   REFRESHED,
   type Reads,
+  success,
 } from "./hub-read-fixture.ts";
 
 export const REPO = "example-owner/sample";
@@ -24,15 +25,41 @@ export const BRANCH = "feat/sample";
 export const MERGE = "c".repeat(40);
 const LABELS = "dispatch:\n  labels:\n    enabled: true\n";
 
-/** A comment of a member, or of somebody that GitHub vouches for otherwise. */
-type Comments = readonly (
-  | string
-  | { body: string; by: string; createdAt?: string }
-)[];
+/** A comment of a member who can write, or of somebody else: how GitHub states
+ * the association, and the account. */
+interface Written {
+  readonly body: string;
+  readonly by: string;
+  readonly author?: {
+    __typename: string;
+    login?: string;
+    databaseId?: number;
+  } | null;
+  readonly createdAt?: string;
+}
+type Comments = readonly (string | Written)[];
+
+export const MEMBER = { __typename: "User", login: "member", databaseId: 42 };
+export const STRANGER = {
+  __typename: "User",
+  login: "stranger",
+  databaseId: 43,
+};
+
+/** GitHub's answer to the permission question, by its published REST schema
+ * `repository-collaborator-permission`. It is not captured from an app. */
+export const mayDo = (permission: string, login: string, id: unknown) =>
+  success({
+    permission,
+    role_name: permission,
+    user: { type: "User", login, id },
+  });
 
 /** How the pull request is now. */
 export interface Shown {
   readonly comments?: Comments;
+  /** What GitHub answers about an account. The member can write, others read. */
+  readonly permission?: (login: string) => ReturnType<typeof success>;
   readonly labels?: readonly string[];
   /** How its required check ended. */
   /** How the required check ended, or null while it runs. */
@@ -45,7 +72,14 @@ const PAGE = 100;
 
 export function show(
   reads: Pick<Reads, "answer">,
-  { comments = [], labels = [], check = "SUCCESS", head, more }: Shown,
+  {
+    comments = [],
+    permission,
+    labels = [],
+    check = "SUCCESS",
+    head,
+    more,
+  }: Shown,
 ) {
   const oid = head ?? HEAD;
   const pageOf = (from: number, isWhole: boolean) =>
@@ -54,15 +88,16 @@ export function show(
         const {
           body,
           by,
+          author = STRANGER,
           createdAt = "2026-12-16T11:00:00Z",
-        } = typeof comment === "string"
-          ? { body: comment, by: "MEMBER" }
+        }: Written = typeof comment === "string"
+          ? { body: comment, by: "MEMBER", author: MEMBER }
           : comment;
         // The first page comes with the pull request, and does not say it.
         return {
           body,
           createdAt,
-          ...(isWhole ? { authorAssociation: by } : {}),
+          ...(isWhole ? { authorAssociation: by, author } : {}),
         };
       }),
       from + PAGE < comments.length ? String(from + PAGE) : undefined,
@@ -113,10 +148,18 @@ export function show(
       ...more,
     }),
   );
+  reads.answer("JigReviewPermission", ({ variables }) =>
+    (permission ?? permissionOf)(String(variables.login)),
+  );
   reads.answer("JigPullComments", ({ variables }) =>
     pullAnswer({ comments: pageOf(Number(variables.cursor ?? 0), true) }),
   );
 }
+
+const permissionOf = (login: string) =>
+  login === MEMBER.login
+    ? mayDo("write", login, MEMBER.databaseId)
+    : mayDo("read", login, STRANGER.databaseId);
 
 export const merged = {
   state: "MERGED",

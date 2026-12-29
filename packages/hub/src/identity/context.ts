@@ -14,7 +14,7 @@ import {
 } from "@jig/protocol/host-proof";
 import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
-import type { GithubReader } from "../intake/github-reader.ts";
+import type { FollowupThreadsRead } from "../program/adoptions.ts";
 import type { OidcSignIn } from "./sign-in.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
@@ -49,7 +49,7 @@ export interface HubIdentityOptions {
   readonly now: () => number;
   /** Where the Hub reads what became of a push or a pull request. */
   readonly forge?: ForgeReader;
-  readonly followupThreads?: GithubReader["followupThreads"] | undefined;
+  readonly followupThreads?: FollowupThreadsRead | undefined;
   readonly githubParking?: (
     repositoryId: string,
     scope: readonly string[],

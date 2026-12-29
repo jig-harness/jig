@@ -71,6 +71,7 @@ type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
  * the hidden repository and of the machine that the answer holds. */
 const ANSWERS: Readonly<Record<string, Answers>> = {
   "viewer.hello 0": ["200", "200", "200"],
+  "api.describe 0": ["200", "200", "200"],
   "health.use 0": [NO, NO, "200 host"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],
@@ -106,6 +107,8 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "merge.withdraw 0": [NO, NO, NONE],
   "inbox.list 0": ["200", "200", "200"],
   "inbox.post 0": STEERS,
+  "working-set 0": ["200", "200", "200"],
+  "working-set 1": [NO, "200", "200 repository"],
   "write.check 0": [NO, NO, NONE],
   "write.settle 0": [NO, NO, NONE],
   // This Hub serves none of these to anyone.

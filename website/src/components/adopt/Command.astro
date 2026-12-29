@@ -1,0 +1,40 @@
+---
+// A command to type, with its Copy button. A narrow window breaks it only
+// between words and after a part of an address, so no word is cut; the text
+// one selects or copies is the command itself.
+import { breakable } from "../../lib/install.ts";
+
+interface Props {
+  text: string;
+}
+const { text } = Astro.props;
+---
+
+<div class="cmd"><code>{breakable(text).map((piece) => (/^\s/.test(piece) ? piece : <Fragment><span>{piece}</span><wbr /></Fragment>))}</code><button type="button" class="copy" data-copy data-copy-text={text}>Copy</button></div>
+
+<style>
+  .cmd {
+    max-width: none;
+  }
+  code {
+    min-width: 0;
+    white-space: pre-wrap;
+  }
+  span {
+    white-space: nowrap;
+  }
+  /* A long command takes the whole width, its button under it. */
+  @media (width <= 480px) {
+    .cmd {
+      flex-wrap: wrap;
+      padding: 10px 8px 8px 14px;
+    }
+    code {
+      font-size: 14.5px;
+      line-height: 1.55;
+    }
+    .copy {
+      margin-left: auto;
+    }
+  }
+</style>

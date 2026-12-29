@@ -106,11 +106,11 @@ has the design and build order. Wave 1 ships the acceptance stage:
 write-permission-checked and `editedAt`-safe verdict reads with a deterministic
 child watermark (`epic-acceptance-meta`), where an invalid newest verdict
 blocks reliance on every older one; `/jig:accept-epic`; verdict-backed
-`epic-sweep.ts --settle-followups` (tail extraction for
-`ACCEPT-WITH-FOLLOWUPS`, never closing) and `--close-accepted` (closing only a
+`epic-sweep.ts --settle-followups` (moving out what an
+`ACCEPT-WITH-FOLLOWUPS` leaves, then closing) and `--close-accepted` (closing only a
 clean `ACCEPT`); tightening `reconcile_parent_status.ts` and `/jig:do-item`
-Step 5a so child counts alone or `ACCEPT-WITH-FOLLOWUPS` never close an epic
-and `ACCEPT` closures route through `epic-sweep.ts --close-accepted`; and
+Step 5a so child counts alone never close an epic and closures on a verdict
+route through `epic-sweep.ts`; and
 teaching `jig dispatch` (owner host) to detect finished-but-open and tail-only
 epics across all open/parked states, launch `epic-accept` under `ADR-0021`
 bounds and a shared tracker claim with exit settlement, crash lease expiry and
@@ -128,8 +128,8 @@ risk recorded in
 Done when a finished-but-open or tail-only epic on an owner dispatch host
 triggers one `/jig:accept-epic` pass per watermark, a clean `ACCEPT` surfaces
 a framed human close need (closing via `epic-sweep.ts --close-accepted`),
-`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need to settle its tails and
-status-page cleanup and closes only on a fresh clean `ACCEPT`, an invalid
+`ACCEPT-WITH-FOLLOWUPS` surfaces a framed need whose one confirmation moves
+out what is left and closes the epic, an invalid
 newest verdict blocks closure, `REJECT` blocks closure and proposes gap
 sub-issues without looping until the watermark moves or a person runs
 `jig send ... accept`, `jig ask --epic <KEY>` joins bounded tracker state with
@@ -939,10 +939,13 @@ first; the Hub's lease as the lock and the claim proved from the issue's
 history; a served project served by that Hub alone; and no start from an
 assignment the issue's history cannot attribute to a person. Jira Cloud
 only; the code stays on GitHub. Steps 1 to 4 of its build order are
-built, so the Hub reads and shows Jira's issues; signing in, claiming and
-writing back are open. Step 5 can start now against a fake Jira, and step
-8, the service account, after 5; steps 6 and 7 start when a team on Jira
-has a start date.
+built, so the Hub reads and shows Jira's issues, and of step 5 the consent,
+the callback on the Hub's machine, the setup check, the renewal, the change of
+the account and the installer's commands for the read app; claiming
+and writing back are open. The rest of step 5 can start now against fakes of
+Jira and of Atlassian's sign-in, and so can step 8, the service account;
+webhooks come after 4 and 8, and steps 6 and 7 start when a team on Jira has
+a start date.
 
 Done when a Jira Cloud project served by the Hub has an issue picked up by
 label and by a person's assignment, claimed once under two concurrent

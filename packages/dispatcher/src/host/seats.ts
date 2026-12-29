@@ -1,7 +1,7 @@
 // Scope: how many attempts this host runs at once, and on which runner. A slot
-// is taken from the claim until nothing of the agent runs any more. What the
-// agent proposed may then wait for its owner, so it counts only toward the
-// host's limit.
+// is taken from the claim until nothing of the agent runs any more. A place of
+// the host's limit is kept until the Hub has the result too. What then waits for
+// its owner or for a hold needs no agent, so it keeps no other attempt out.
 import type { HostConfig, Runner, RunnerStage } from "./config.ts";
 import { dispatchProvider } from "./dispatch-provider.ts";
 import type { MemoryRoom } from "./memory.ts";
@@ -40,6 +40,8 @@ export interface Seat {
   readonly move: () => boolean;
   /** The agent has ended, so its slot is free. */
   readonly agentEnded: () => void;
+  /** The Hub has the result of the ended agent, so the limit's place is free. */
+  readonly proposed: () => void;
   /** The attempt is over for this host. */
   readonly leave: () => void;
 }
@@ -89,7 +91,35 @@ export function openSeats(
   const { limit } = config;
   const repos = Object.keys(config.repositories ?? {});
   const running = new Map<string, number>();
+  /** The attempts that are not over, those whose result waits too. */
   let held = 0;
+  /** Those of them that take a place of the host's limit. */
+  let placed = 0;
+  /** A place for one attempt, taken even when the limit is met already. */
+  function takePlace() {
+    held += 1;
+    placed += 1;
+    let isPlaced = true;
+    let isHeld = true;
+    const giveBack = () => {
+      if (isPlaced) placed -= 1;
+      isPlaced = false;
+    };
+    return {
+      proposed() {
+        if (!isPlaced) return;
+        giveBack();
+        freed();
+      },
+      leave() {
+        if (!isHeld) return;
+        isHeld = false;
+        held -= 1;
+        giveBack();
+        freed();
+      },
+    };
+  }
   const agents = () => [...running.values()].reduce((sum, n) => sum + n, 0);
   const hasMemory = () => memory?.admits(agents()) ?? true;
   const atRunner = (runner: Runner) => running.get(runner.name) ?? 0;
@@ -136,7 +166,7 @@ export function openSeats(
       (runner) => runner.weight !== 0 && !unavailable(runner),
     );
   const enabled = () => config.runners.filter(({ weight }) => weight !== 0);
-  const open = () => (held < limit && hasMemory() ? free() : []);
+  const open = () => (placed < limit && hasMemory() ? free() : []);
 
   /** Those whose reserve can be read, or all when it can be for none. */
   function readFirst(able: readonly Runner[], passed: string[]) {
@@ -304,7 +334,7 @@ export function openSeats(
     counts: () => ({
       totalSlots: config.runners.reduce((sum, { slots }) => sum + slots, 0),
       availableSlots:
-        held < limit
+        placed < limit
           ? Math.min(
               free().reduce(
                 (sum, each) => sum + each.slots - atRunner(each),
@@ -316,18 +346,8 @@ export function openSeats(
       activeAttempts: held,
     }),
 
-    /** A place toward the limit alone, for what an earlier process left with
-     * no agent running. It is held even when the limit is met already. */
-    hold() {
-      held += 1;
-      let isHeld = true;
-      return () => {
-        if (!isHeld) return;
-        isHeld = false;
-        held -= 1;
-        freed();
-      };
-    },
+    /** A place toward the limit alone, for what an earlier process left. */
+    hold: takePlace,
 
     explain: (name: string | undefined, route: Route) => {
       const choice = choose(config.runners, route, name);
@@ -340,7 +360,7 @@ export function openSeats(
     },
 
     take(name?: string, route: Route = { stage: "pickup" }): Seat | undefined {
-      if (held >= limit) return undefined;
+      if (placed >= limit) return undefined;
       memory?.sample(agents());
       if (!hasMemory()) return undefined;
       const { runners } = config;
@@ -359,8 +379,8 @@ export function openSeats(
         if (!started) turn?.reserve(selected.turnRunner, change);
       };
       occupy(1);
-      held += 1;
-      let state: "runs" | "waits" | "left" = "runs";
+      const place = takePlace();
+      let state: "runs" | "waits" = "runs";
       const agentEnded = () => {
         if (state !== "runs") return;
         state = "waits";
@@ -392,12 +412,12 @@ export function openSeats(
           return next.runner !== undefined;
         },
         agentEnded,
+        proposed() {
+          if (state === "waits") place.proposed();
+        },
         leave() {
           agentEnded();
-          if (state === "left") return;
-          state = "left";
-          held -= 1;
-          freed();
+          place.leave();
         },
       };
     },

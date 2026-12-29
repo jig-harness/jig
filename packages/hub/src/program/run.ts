@@ -10,7 +10,11 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { openAdministration } from "./administration-channel.ts";
+import {
+  ADMINISTRATION_LOG_EVENTS,
+  logAdministration,
+  openAdministration,
+} from "./administration-channel.ts";
 import {
   fenceChecks,
   proveStart,
@@ -20,6 +24,7 @@ import {
   serveOnceAnswered,
 } from "./installed.ts";
 import { readConfig, type Config } from "./config.ts";
+import { configFile, startupConfig } from "./config-argument.ts";
 import { connectConnectors } from "./connectors.ts";
 import {
   nativeViewerRepositories,
@@ -35,6 +40,7 @@ import {
   type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
+import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
@@ -49,6 +55,7 @@ import { logUnknownWrites, startUnknownWrites } from "./unknown-writes.ts";
 import { unknownWrites } from "../effects/unknown-writes.ts";
 import { writeActions } from "../viewer/write-actions.ts";
 import { startInboxUpkeep } from "./inbox-upkeep.ts";
+import { jiraConsents } from "./jira-callback.ts";
 import { startMeasurementUpkeep } from "./measurement-upkeep.ts";
 import { RUN_OUT_LOG_EVENTS, startRunOutWatch } from "./run-out-watch.ts";
 import { startPickups } from "./pickups.ts";
@@ -308,10 +315,8 @@ async function serve(
     observeLoopPass("startup.admission", async () => {
       const settled = await authority.settleHubStart(hubDigest);
       if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-      // People whom a changed group mapping narrows get a new revision before
-      // anything they asked for under the wider one is served.
       const adopted = await namingDamagedRows(authority, logger, () =>
-        authority.adoptGroupGrants(config.oidc?.groupGrants ?? [], config.oidc),
+        adoptProvider(authority, config.oidc, pushStore),
       );
       if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
       // A stop between a revocation and its last partition left work to finish.
@@ -386,6 +391,7 @@ async function serve(
   } = intake ?? {};
   const trackers = adoptionTrackers(issueSource);
   const rollout = rolloutOptions(config, hubDigest);
+  const consents = jiraConsents(server.dashboardOrigin);
   let pushDelivery: PushDeliveryHandle | undefined;
   const getPushDelivery = () => pushDelivery;
   const provider = await startup.step("startup.sign-in", () =>
@@ -553,7 +559,11 @@ async function serve(
           ...hostOffers.handlers,
           ...connectors.handlers,
         },
-        feed: { ...identity.handlers.feed, ...viewReads },
+        feed: {
+          ...identity.handlers.feed,
+          ...viewReads,
+          ...consents.handlers,
+        },
         auth: { ...identity.handlers.auth, ...viewReads },
         ...(intake ? { webhooks: intake.handlers } : {}),
       },
@@ -604,6 +614,8 @@ async function serve(
           modelPerformance: authority.modelPerformance,
           reviewerHealth: () => reviewerHealth(),
           releases,
+          jiraConsents: consents,
+          jiraStanding: intake?.jiraStanding,
           bindings: intake?.bindings,
           rollout: createRolloutCommands(authority, rollout, hubDigest),
           hasJira: issueSource?.jira !== undefined,
@@ -617,12 +629,7 @@ async function serve(
           takeOver,
           priorities: priorities.command,
         },
-        () =>
-          logger.log({
-            level: "error",
-            event: "hub.defect",
-            fields: { phase: "administration" },
-          }),
+        ...logAdministration(logger),
       ),
     ),
   );
@@ -839,27 +846,6 @@ async function serve(
   if (ended) throw ended;
 }
 
-function configFile(args: string[]): string {
-  const [file] = args;
-  if (!file || args.length !== 1) throw new Refusal("invalid-configuration");
-  return file;
-}
-
-function startupConfig(
-  args: string[],
-): { ok: true; config: Config } | { ok: false; error: unknown } {
-  try {
-    return {
-      ok: true,
-      config: checked("invalid-configuration", () =>
-        readConfig(configFile(args), "start"),
-      ),
-    };
-  } catch (error) {
-    return { ok: false, error };
-  }
-}
-
 export async function run(command: "start" | "provision", args: string[]) {
   const clock = createSystemClock();
   const startedAtMs = clock.monotonicMs();
@@ -953,6 +939,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.recovery-failure": FAILURE_EVENT,
         "hub.recovery-pause": PAUSE_EVENT,
+        ...ADMINISTRATION_LOG_EVENTS,
       },
     });
     const startup = createStartupLog({

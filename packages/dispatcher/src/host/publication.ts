@@ -24,11 +24,7 @@ import {
   createPublisher,
   type PublisherOptions,
 } from "../publisher/publish.ts";
-import {
-  GitHubRateLimited,
-  LinearRateLimited,
-  Unanswered,
-} from "../publisher/problem.ts";
+import { GitHubRateLimited, Unanswered } from "../publisher/problem.ts";
 import type { PublicationClaim } from "../publisher/proposal.ts";
 import {
   openPublications,
@@ -62,7 +58,11 @@ import {
   writtenClaim,
 } from "./linear-claim.ts";
 import { ProgramFailed, ToolFailed } from "./process.ts";
-import { GitHubLimited, GitHubUnanswered } from "./request-limit.ts";
+import {
+  GitHubLimited,
+  GitHubUnanswered,
+  linearReadFailure,
+} from "./request-limit.ts";
 import { roundOf } from "./round.ts";
 import { measuredIn } from "./usage.ts";
 
@@ -73,7 +73,7 @@ const EXIT_LOOK_MS = 1_000;
 
 type Recovery = Omit<
   Finished,
-  "answer" | "files" | "executionMeta" | "measured" | "description"
+  "answer" | "files" | "executionMeta" | "measured" | "description" | "proposed"
 >;
 type Held = Pick<Recovery, "offer" | "grant">;
 /** Publishes what an earlier process left, and says how the lease ends when
@@ -343,14 +343,7 @@ export function hostEffects(
             });
             return read.issue;
           } catch (error) {
-            if (
-              error instanceof ProgramFailed ||
-              error instanceof LinearRateLimited
-            )
-              throw error;
-            throw new ToolFailed(
-              error instanceof Error ? error.message : String(error),
-            );
+            throw linearReadFailure(error);
           }
         },
         async undoClaim(grant, record, ended, lease) {
@@ -600,6 +593,7 @@ export function hostEffects(
         obstacle,
         recheck,
         leaseWake,
+        proposed,
       } = finished;
       const { workId, attempt } = claim;
       const told = {
@@ -626,6 +620,7 @@ export function hostEffects(
               obstacle,
               recheck,
               ...(leaseWake ? { leaseWake } : {}),
+              proposed,
               signal,
             })
           : await publisher.fail(told, endOf(claim, answer));

@@ -481,6 +481,8 @@ export function readReadiness(
   const mergeSha = commitSha(object(pull.mergeCommit)?.oid);
   const repositoryId = stableId(object(pull.headRepository)?.databaseId);
   const name = text(pull.headRefName, 256);
+  const earlierComparison =
+    mergeable === "UNKNOWN" ? earlierOf(pull) : undefined;
   return {
     ...(repositoryId && name ? { headBranch: { name, repositoryId } } : {}),
     fingerprint: fingerprint(pull),
@@ -495,6 +497,7 @@ export function readReadiness(
       mergeable === "UNKNOWN"
         ? mergeable
         : null,
+    ...(earlierComparison ? { earlierComparison } : {}),
     mergeState:
       typeof pull.mergeStateStatus === "string" ? pull.mergeStateStatus : null,
     ...(pull.state === "MERGED" && mergeSha ? { mergeSha } : {}),
@@ -529,17 +532,43 @@ export function currentMergeComparison(pull: Json): boolean {
   return pull.baseRefOid === tip;
 }
 
+const EARLIER = Symbol("earlierComparison");
+type Earlier = NonNullable<PullReadinessFacts["earlierComparison"]>;
+const earlierOf = (pull: Json) =>
+  (pull as { readonly [EARLIER]?: Earlier })[EARLIER];
+
+function comparedBase(pull: Json, head: string): string | undefined {
+  if (pull.potentialMergeCommit == null) return commitSha(pull.baseRefOid);
+  const parents = object(object(pull.potentialMergeCommit)?.parents)?.nodes;
+  return Array.isArray(parents) && object(parents[1])?.oid === head
+    ? commitSha(object(parents[0])?.oid)
+    : undefined;
+}
+
+function earlierMerge(pull: Json): Earlier | undefined {
+  const { mergeable } = pull;
+  if (mergeable !== "MERGEABLE" && mergeable !== "CONFLICTING") return;
+  const tip = commitSha(object(object(pull.baseRef)?.target)?.oid);
+  const head = commitSha(pull.headRefOid);
+  const headTip = object(object(pull.headRef)?.target)?.oid;
+  if (!tip || !head || (headTip !== undefined && headTip !== head)) return;
+  const base = comparedBase(pull, head);
+  return base && base !== tip ? { mergeable, baseRefOid: base } : undefined;
+}
+
 /** The pull against the tip of its base branch, which a merge would meet.
  * GitHub's `baseRefOid` stays behind when another pull merges first. */
 export function againstBaseTip(pull: Json): Json {
   const tip = object(object(pull.baseRef)?.target)?.oid;
   if (pull.state !== "OPEN") return pull;
+  if (currentMergeComparison(pull)) return { ...pull, baseRefOid: tip };
+  const earlier = earlierMerge(pull);
   return {
     ...pull,
     baseRefOid: tip,
-    ...(currentMergeComparison(pull)
-      ? {}
-      : { mergeable: "UNKNOWN", mergeStateStatus: "UNKNOWN" }),
+    mergeable: "UNKNOWN",
+    mergeStateStatus: "UNKNOWN",
+    ...(earlier ? { [EARLIER]: earlier } : {}),
   };
 }
 

@@ -13,6 +13,7 @@ import {
   type ViewerTokenRecord,
 } from "./ports.ts";
 import { uniqueSorted } from "./sorted.ts";
+import { serviceMayHold, tokenMayHold } from "./token-rights.ts";
 
 const TOKEN = /^[A-Za-z0-9_-]{1,4096}$/;
 const encoder = new TextEncoder();
@@ -79,12 +80,6 @@ export function tokenProblem(
   return undefined;
 }
 
-/** Service viewer credentials have only read capabilities. */
-const serviceCapability = (capability: ViewerCapability): boolean =>
-  capability === "work.read" ||
-  capability === "health.read" ||
-  capability === "fleet.read";
-
 const readsHosts = (capabilities: readonly ViewerCapability[]) =>
   capabilities.includes("health.read") || capabilities.includes("fleet.read");
 
@@ -94,7 +89,7 @@ function heldParts(
   parts: readonly GrantPart[],
   asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
 ) {
-  return parts.flatMap(({ expiresAtMs: _end, ...part }) => {
+  return parts.flatMap(({ expiresAtMs: _end, teamIds, ...part }) => {
     const capabilities = intersect(asked.capabilities, part.capabilities);
     if (!capabilities.length) return [];
     const hosts = readsHosts(capabilities) && part.fleetScope !== "none";
@@ -105,6 +100,7 @@ function heldParts(
         repositories: intersect(asked.repositories, part.repositories),
         fleetScope: hosts ? part.fleetScope : ("none" as const),
         visibleHostIds: hosts ? uniqueSorted(part.visibleHostIds) : [],
+        ...(hosts && teamIds ? { teamIds } : {}),
       },
     ];
   });
@@ -119,7 +115,7 @@ export const firstEnd = ({ parts, expiresAtMs }: LiveViewerGrant): number =>
 export async function effectiveScope(
   grant: LiveViewerGrant,
   asked: Pick<LiveViewerGrant, "repositories" | "capabilities">,
-  members: Pick<ViewerAccess, "teamIds" | "visibleHostIds">,
+  { visibleHostIds: hostIds }: Pick<ViewerAccess, "visibleHostIds">,
 ): Promise<
   Pick<
     ViewerAccess,
@@ -136,7 +132,7 @@ export async function effectiveScope(
     const parts = heldParts(grant.parts, asked);
     const scope = {
       ...joined(parts),
-      teamIds: uniqueSorted(members.teamIds),
+      teamIds: uniqueSorted(parts.flatMap(({ teamIds = [] }) => teamIds)),
       parts,
     };
     // The same access through another session is the same scope.
@@ -149,11 +145,11 @@ export async function effectiveScope(
   const repositories = intersect(asked.repositories, grant.repositories);
   const held = intersect(asked.capabilities, grant.capabilities);
   const capabilities =
-    grant.principalKind === "service" ? held.filter(serviceCapability) : held;
+    grant.principalKind === "service" ? held.filter(serviceMayHold) : held;
   const fleetScope = readsHosts(capabilities) ? grant.fleetScope : "none";
-  const teamIds = uniqueSorted(members.teamIds);
-  const visibleHostIds =
-    fleetScope === "none" ? [] : uniqueSorted(members.visibleHostIds);
+  // Only a provider's group puts anybody in a team.
+  const teamIds: string[] = [];
+  const visibleHostIds = fleetScope === "none" ? [] : uniqueSorted(hostIds);
   const scope = {
     capabilities,
     fleetScope,
@@ -237,7 +233,14 @@ export function createViewerAuthority(
         "outside-scope",
         "The viewer token is scoped to a different audience.",
       );
-    const scope = await effectiveScope(grant, token, found.value);
+    // Again at each use, for a token that was made before this was decided.
+    const asked = {
+      repositories: token.repositories,
+      capabilities: token.capabilities.filter((one) =>
+        tokenMayHold(grant.principalKind, one),
+      ),
+    };
+    const scope = await effectiveScope(grant, asked, found.value);
     return succeed({
       instanceId,
       audience,

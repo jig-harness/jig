@@ -119,9 +119,17 @@ export const wholeFleetAccess = <A extends HeldAccess>(
 ): A | undefined =>
   machinesOf(access, ({ fleetScope }) => fleetScope === "all");
 
+/** The access as the parts that show this machine give it. What else the
+ * machine does, for a repository of another part, is not in it. */
+export const hostAccess = <A extends HeldAccess>(
+  access: A,
+  hostId: string,
+): A | undefined =>
+  machinesOf(access, ({ visibleHostIds }) => visibleHostIds.includes(hostId));
+
 function machinesOf<A extends HeldAccess>(
   access: A,
-  shows: (part: Pick<AccessPart, "fleetScope">) => boolean,
+  shows: (part: Pick<AccessPart, "fleetScope" | "visibleHostIds">) => boolean,
 ): A | undefined {
   if (!access.parts)
     return readsFleet(access) && shows(access) ? access : undefined;

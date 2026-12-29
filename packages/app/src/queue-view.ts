@@ -30,6 +30,7 @@ import { hasFleetAccess, visibleHosts } from "./query.ts";
 import { lanePaused } from "./priority-words.ts";
 import { priorityName, recordId } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
+import { EVERYTHING, type ListChoice } from "./repo-picker.ts";
 import { relayHref } from "./routes.ts";
 
 /** A longer list is cut, and says so: the page has a search to find the rest. */
@@ -131,6 +132,7 @@ export class QueueView {
   readonly #said = h("p", "sr-only");
   readonly #gap = h("p", "checking-text rq-gap");
   readonly #list = h("div", "rq-grid");
+  readonly #workingSet: ListChoice;
   #state: LiveState;
   #facet: QueueFacet = "All";
   /** The work IDs in the order a person tries out. */
@@ -138,7 +140,8 @@ export class QueueView {
   #drag: Drag | undefined;
   #key = "";
 
-  constructor(state: LiveState) {
+  constructor(state: LiveState, workingSet = EVERYTHING) {
+    this.#workingSet = workingSet;
     this.#state = state;
     this.#find.type = "search";
     this.#find.maxLength = 128;
@@ -222,8 +225,14 @@ export class QueueView {
     };
   }
 
+  #items(): QueueItem[] {
+    const ws = this.#workingSet;
+    if (!ws.isKnown) return [];
+    return queueItems(this.#state).filter(({ row }) => ws.includes(row.repoId));
+  }
+
   /** The list a person sees before a preview, which the preview starts from. */
-  #chosen(items = queueList(queueItems(this.#state), this.#query())) {
+  #chosen(items = queueList(this.#items(), this.#query())) {
     return items.filter(inFacet[this.#facet]);
   }
 
@@ -297,7 +306,7 @@ export class QueueView {
   #render(): void {
     // A list painted again would end the drag.
     if (this.#drag) return;
-    const all = queueItems(this.#state);
+    const all = this.#items();
     this.#renderMenus(all);
     const found = queueList(all, this.#query());
     this.#renderFacets(found);
@@ -307,6 +316,8 @@ export class QueueView {
     const key = JSON.stringify([
       dataVersion,
       phase,
+      this.#workingSet.version,
+      this.#workingSet.isKnown,
       this.#preview,
       shown.map(({ row, needs }) => [
         row.workId,
@@ -335,7 +346,7 @@ export class QueueView {
       ]);
       this.#repo.value = repos.includes(value) ? value : "";
     }
-    this.#repo.hidden = repos.length < 2;
+    this.#repo.hidden = this.#workingSet.isServed || repos.length < 2;
     // Nobody can read an order by a rank that nothing has.
     const ranked = all.some(({ row }) => priorityName(row.priority));
     const [first] = this.#order.options;
@@ -504,11 +515,12 @@ export class QueueView {
       });
       return h("div", "rq-empty", h("h3", "", "No matching issues"), clear);
     }
-    const text = !view
-      ? "Waiting for Jig."
-      : labelUnknown(this.#state)
-        ? "Unknown"
-        : "Nothing is queued";
+    const text =
+      !view || !this.#workingSet.isKnown
+        ? "Waiting for Jig."
+        : labelUnknown(this.#state)
+          ? "Unknown"
+          : (this.#workingSet.emptyText ?? "Nothing is queued");
     return h("div", "rq-empty", h("h3", "", text));
   }
 }

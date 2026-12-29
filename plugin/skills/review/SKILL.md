@@ -66,6 +66,7 @@ Every field is optional. Read them from the base branch's copy of
 | `adr.rules_file` | Path, from the repository root, to the machine-readable ADR rules file (`pattern_rules`, and optionally `semantic_rules` and `artifact_detection`) | Detected: the one tracked file named `adr-rules.yaml`, `.adr-rules.yaml` or `adr-rules.yml`, or `rules.yaml` or `rules.yml` inside an `adr-rules/` directory, outside test fixtures and templates. No file: Tier 1 runs the generic checks only and says so in the summary |
 | `drive.validation_plan_command` | The command that reads the changed files (one per line) on stdin and prints the validation plan as JSON, including `reviewSkills` (mandatory specialist review skills) and optionally `postDeploy` | No plan command: resolve the catalog with the change-areas resolver (below), or there are no catalog-mandated specialist gates |
 | `drive.change_areas_catalog` | Path to the change-area catalog (YAML whose `areas:` map holds area key → `{paths, impliedBy, review: {skills}, postDeploy, …}`) | No catalog: skip the catalog steps and say so in the summary |
+| `drive.change_areas_fields` | Extra `area` and `validation` catalog fields accepted during native catalog resolution (when `drive.validation_plan_command` is unset) | Built-in catalog fields only; unknown fields fail closed |
 | `review.bots` | The logins of the repository's AI reviewers | No AI reviewer is assumed |
 | `review.lenses.dir` | Path, from the repository root, to the folder of the repository's own lens files | Only the seed lenses run |
 | `review.lenses.off` | Lens ids not to run | Every lens whose trigger matches runs |
@@ -289,10 +290,9 @@ mentioned in the summary.
 
 Any failure is a blocking finding of the catalog's own validation (below),
 an unknown field included: a misspelt `review` would otherwise carry no
-`review.skills` and drop a mandatory gate in silence. A catalog with fields
-only the repository's own wrapper around the resolver (its
-[composer](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) knows is resolved through that wrapper,
-which the repository names as `drive.validation_plan_command`.
+`review.skills` and drop a mandatory gate in silence. Declare extra catalog
+fields under `drive.change_areas_fields` in `.config/jig.yaml`, or resolve
+through a [composer](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) named as `drive.validation_plan_command`.
 
 Invoke every skill in the resolved, deduplicated `reviewSkills` once and fold
 its findings into the review output. These are mandatory specialist gates: a

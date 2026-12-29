@@ -24,6 +24,7 @@ import { companySignIn } from "./company-sign-in.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
+import { teamAdministration } from "./team-administration.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { signInHandlers } from "./sign-in.ts";
@@ -107,6 +108,7 @@ export async function createHubIdentity({
     administration: {
       ...administration(context),
       ...viewerAdministration(context, viewers),
+      ...teamAdministration(context, viewers),
       ...effectAdministration(context),
       ...signInReport(context, tally),
     },

@@ -10,6 +10,7 @@ import type {
   ReviewPoint,
 } from "../core/pull-readiness.ts";
 import {
+  conflictBase,
   type DriveRound,
   nextRound,
   REPAIR_READ_BOUND_MS,
@@ -24,6 +25,7 @@ import {
 } from "../drives/round.ts";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
+import { publisherBasePending } from "./base-mergeability.ts";
 import { blockingControls } from "./controls-in-force.ts";
 import { stageOfRound } from "./host-stages.ts";
 import type { RepairServing } from "./host-load.ts";
@@ -40,8 +42,8 @@ import {
 } from "./publication.ts";
 import {
   lastReadAtMs,
-  pullJudgment,
   readinessFacts,
+  recordedVerdict,
   wasSeenStoppedSince,
 } from "./pull-readiness.ts";
 import { failedCommitChecks } from "./source-checks.ts";
@@ -65,6 +67,7 @@ import { RELEASED_BEFORE_START } from "./unstarted.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 import { askedOneMoreRoundAt, oneMoreRoundId } from "./one-more-round.ts";
 import {
+  clearedConflict,
   observedPlaceWait,
   recordPlaceWait,
   roundWaitHandoff,
@@ -96,7 +99,7 @@ function countedRounds(
     run = [];
   };
   for (const round of rounds) {
-    if (round.ineligible || round.unfunded) continue;
+    if (round.ineligible || isFreeRound(round)) continue;
     if (round.releasedBeforeStart) {
       run.push(round);
       continue;
@@ -142,7 +145,7 @@ function attemptsAskedAfter(
   for (const [index, round] of [...rounds.entries()].reverse()) {
     if (!round.releasedBeforeStart) break;
     if (round.ineligible) refused += 1;
-    else if (!round.unfunded) unstarted += 1;
+    else if (!isFreeRound(round)) unstarted += 1;
     if (unstarted >= FREE_UNSTARTED_ROUNDS || refused >= MAX_SOURCE_REFUSALS)
       break;
     attempts.push(rounds[index - 1]?.attempt ?? 0);
@@ -150,12 +153,16 @@ function attemptsAskedAfter(
   return attempts;
 }
 
+const isFreeRound = (r: EarlierRound) => r.unfunded || r.conflictGone;
+
 interface EarlierRound {
   readonly attempt: number;
   readonly grantedAtMs: number;
   readonly round: DriveRound;
   readonly unrelatedChecks: readonly string[];
   readonly comparisonRefused: boolean;
+  /** Pre-launch merge-tree confirmed the reported conflict is gone. */
+  readonly conflictGone: boolean;
   /** A release before its agent started, so it was no round at all. */
   readonly releasedBeforeStart: boolean;
   /** Such a release because GitHub showed the pull held or closed. */
@@ -185,6 +192,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       granted_ms: bigint;
       round: string;
       moved: bigint | null;
+      gone: bigint | null;
       unrelated: string | null;
       unstarted: bigint;
       ineligible: bigint;
@@ -192,6 +200,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
     }>(
       sql`SELECT r.attempt_no,a.granted_ms,json_extract(o.payload,'$.round') AS round,
         json_extract(a.proposal,'$.roundComparisonMoved') AS moved,
+        json_extract(a.proposal,'$.roundConflictGone') AS gone,
         json_extract(a.proposal,'$.unrelatedChecks') AS unrelated,
         ${RELEASED_BEFORE_START} AS unstarted,
         (a.terminal='released:source-ineligible') AS ineligible,
@@ -208,6 +217,7 @@ function earlierRounds(db: Queries, workId: string): readonly EarlierRound[] {
       round: parseStoredJson(row.round) as DriveRound,
       unrelatedChecks: storedUnrelatedChecks(row.unrelated),
       comparisonRefused: Number(row.moved) === 1,
+      conflictGone: row.unstarted === 1n && Number(row.gone) === 1,
       releasedBeforeStart: row.unstarted === 1n,
       ineligible: row.unstarted === 1n && row.ineligible === 1n,
       unfunded: row.unstarted === 1n && row.unfunded === 1n,
@@ -290,7 +300,7 @@ function isRoundHeld(
   db: Queries,
   workId: string,
   nowMs: number,
-  judgment: ReturnType<typeof pullJudgment>,
+  judgment: ReturnType<typeof recordedVerdict>,
   policy: PullReadinessFacts["policy"] | undefined,
   labels: readonly string[],
 ): boolean {
@@ -326,11 +336,12 @@ function changedSince(
     sql`SELECT 1 FROM effect WHERE p='work' AND work_id=${workId} AND (consumed_ms>=${readAtMs}
       OR (effect_kind='git.push' AND json_extract(target_body,'$.expectedHeadSha')=${headSha}
         AND ${madeEffect}))
-      UNION ALL SELECT 1 FROM attempt WHERE p='work' AND work_id=${workId} AND granted_ms>=${readAtMs}
+      UNION ALL SELECT 1 FROM attempt AS a WHERE a.p='work' AND a.work_id=${workId} AND a.granted_ms>=${readAtMs}
+        AND NOT (json_extract(a.proposal,'$.roundConflictGone') IS 1 AND ${RELEASED_BEFORE_START})
         AND NOT EXISTS (
           SELECT 1 FROM event_record e
           WHERE e.p='work' AND e.family='source-ineligible'
-            AND e.entity=attempt.work_id AND e.revision=attempt.attempt_no
+            AND e.entity=a.work_id AND e.revision=a.attempt_no
         ) LIMIT 1`,
   );
 }
@@ -384,12 +395,11 @@ function decideRound(
   ref: SourceItemRef,
   facts: RoundFacts,
   rounds: readonly EarlierRound[],
-  counted: readonly EarlierRound[],
 ): RoundDecision {
   const next = nextRound(facts);
   if (next.kind !== "round") return next;
   const { pull, readiness } = facts;
-  const refused = counted.some(
+  const refused = rounds.some(
     ({ comparisonRefused, round }) =>
       comparisonRefused &&
       round.headSha === pull.headSha &&
@@ -425,9 +435,9 @@ function decideWithRequest(
   found: NonNullable<ReturnType<typeof roundOnFacts>>,
   nowMs: number,
 ): Standing {
-  const { ref, managed, facts, rounds, counted, decision: decided } = found;
+  const { ref, managed, facts, rounds, looks, decision: decided } = found;
   const { headSha } = facts.pull;
-  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs);
+  const standing = roundWaitHandoff(db, ref, headSha, decided, nowMs, looks);
   const { decision, since } = standing;
   if (decision.kind !== "person") return standing;
   const oneMoreRound = oneMoreRoundId(workId, headSha, newestAttemptOf(rounds));
@@ -455,7 +465,7 @@ function decideWithRequest(
           ...(since === undefined ? {} : { since, waitSinceMs: since }),
         };
   const beyond = { ...facts, oneMore: true };
-  const more = decideRound(db, ref, beyond, rounds, counted);
+  const more = decideRound(db, ref, beyond, rounds);
   if (more.kind !== "round") return standing;
   if (askedAtMs !== undefined) {
     if (lastReadAtMs(db, managed.item) > askedAtMs) return { decision: more };
@@ -484,19 +494,25 @@ function knownOfAny(
     : undefined;
 }
 
+const withoutEarlier = ({
+  earlierComparison: _,
+  ...tip
+}: PullReadinessFacts): PullReadinessFacts => tip;
+
 function roundFactsOf(
   db: Queries,
   workId: string,
   ref: SourceItemRef,
   managed: NonNullable<ReturnType<typeof managedComparison>>,
   counted: readonly EarlierRound[],
+  looks: () => boolean,
   nowMs: number,
 ) {
   const { item, pull, origin } = managed;
   const { headSha } = pull;
   const works = [workId, origin];
   const among = sql`p='work' AND work_id IN (SELECT value FROM json_each(${JSON.stringify(works)}))`;
-  const judgment = pullJudgment(db, item, nowMs);
+  const judgment = recordedVerdict(db, item, nowMs);
   const readAtMs = judgment?.checkedAtMs ?? 0;
   const { pullLabels, comparison } = item.families;
   // Without its labels nobody knows whether the pull request is held.
@@ -504,9 +520,17 @@ function roundFactsOf(
     !!pullLabels &&
     !!comparison &&
     pullLabels.revision >= comparison.revision &&
+    !publisherBasePending(db, item.partition, item.approval?.baseRef) &&
     !changedSince(db, workId, readAtMs, headSha, nowMs);
   const read = isWhole && readinessFacts(db, item, nowMs);
-  const readiness = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  const current = read ? reviewEvidenceAt(read, nowMs) : undefined;
+  const compared = conflictBase(current, pull.baseSha);
+  const cleared = clearedConflict(db, workId, headSha, compared);
+  // Where no host looks whether an older conflict is real, it says nothing.
+  const readiness =
+    current?.earlierComparison && compared && !cleared && !looks()
+      ? withoutEarlier(current)
+      : current;
   const bound = counted.map(({ round, unrelatedChecks }) => ({
     ...round,
     ...(unrelatedChecks.length ? { unrelatedChecks } : {}),
@@ -535,6 +559,7 @@ function roundFactsOf(
       knownOfAny(db, works, "unsettled") ??
       !!first(db, sql`SELECT 1 FROM effect WHERE ${among} AND ${holdsWork}`),
     ...(readiness ? { readiness } : {}),
+    ...(cleared ? { conflictCleared: true as const } : {}),
     get baseFailedChecks() {
       baseFailedChecks ??= failedCommitChecks(db, ref.partition, pull.baseSha);
       return baseFailedChecks;
@@ -580,7 +605,7 @@ function roundOnFacts(
   db: Queries,
   workId: string,
   nowMs: number,
-  { assumed, openings }: RoundStateOptions = {},
+  { assumed, openings, served }: RoundStateOptions = {},
 ) {
   const ref = sourceItemOf(workId);
   if (!ref || !workId.startsWith("pull:")) return undefined;
@@ -588,9 +613,11 @@ function roundOnFacts(
   if (!managed) return undefined;
   const rounds = earlierRounds(db, workId);
   const counted = countedRounds(rounds);
-  const found = roundFactsOf(db, workId, ref, managed, counted, nowMs);
-  const decision = decideRound(db, ref, found.facts, rounds, counted);
-  return { ref, managed, rounds, counted, ...found, decision };
+  const { repo } = managed.pull;
+  const looks = () => served?.(db, repo, "repair", nowMs, true) ?? true;
+  const found = roundFactsOf(db, workId, ref, managed, counted, looks, nowMs);
+  const decision = decideRound(db, ref, found.facts, rounds);
+  return { ref, managed, rounds, counted, looks, ...found, decision };
 }
 
 /** Where the rounds of a pull request stand, or undefined when it is not one

@@ -39,6 +39,7 @@ import {
   sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
+import { withoutNames } from "./shown-names.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
@@ -586,6 +587,51 @@ function refusalHoldEntry(
   };
 }
 
+function personHoldEntry(
+  work: WorkItem,
+  repoId: string,
+): RankedItem | undefined {
+  if (
+    work.item.kind !== "pull" ||
+    work.settled?.settlement.outcome !== "merged"
+  )
+    return undefined;
+  const hold = work.holds?.find(
+    ({ kind, placedBy }) => kind === "hold" && placedBy !== "hub",
+  );
+  if (!hold) return undefined;
+  const { followup } = work.settled;
+  const finishedWaiting =
+    followup === "working" &&
+    work.attempt?.terminal === null &&
+    isFollowup(work) &&
+    work.attempt.publication !== undefined &&
+    work.attempt.publication.state !== "opened" &&
+    !work.controls.includes("stop");
+  const notBegun =
+    followup === "held" &&
+    work.attempt?.terminal !== null &&
+    work.attempt?.question === undefined;
+  if (!finishedWaiting && !notBegun) return undefined;
+  const lead = finishedWaiting ? "Follow-up result held" : "Follow-up held";
+  return {
+    rank: 2,
+    item: {
+      inboxId: hold.holdId,
+      workId: work.workId,
+      repoId,
+      occurrenceId: hold.holdId,
+      category: "budget-exhausted",
+      summary: clipSummary(`${lead}: ${itemName(work)}`),
+      createdAtMs: Math.max(
+        0,
+        Math.trunc(hold.placedAtMs ?? 0),
+        work.changedAtMs,
+      ),
+    },
+  };
+}
+
 function exhaustedEntry(
   work: WorkItem,
   repoId: string,
@@ -752,6 +798,7 @@ export function createInboxItems({
     return [
       publicationEntry(work, repoId, hostVisible, nowMs),
       refusalHoldEntry(work, repoId),
+      personHoldEntry(work, repoId),
       questionEntry(work, repoId),
       ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
@@ -809,7 +856,8 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      found.push(...workEntries(work, repoId, access, nowMs, escalated));
+      const shown = withoutNames(work, access, repoId);
+      found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)

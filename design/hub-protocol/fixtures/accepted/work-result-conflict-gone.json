@@ -1,0 +1,17 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-conflict-gone-01",
+  "payload": {
+    "idempotencyKey": "end:w7:1",
+    "workId": "pull:github:1:7",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "failed",
+    "roundConflictGone": true,
+    "evidenceRevision": 1,
+    "summary": "The base branch now merges into the pull request without conflicts",
+    "completedAtMs": 1765900040000
+  }
+}

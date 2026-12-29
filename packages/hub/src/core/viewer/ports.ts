@@ -102,6 +102,8 @@ export interface AccessPart {
   readonly capabilities: readonly ViewerCapability[];
   readonly fleetScope: FleetScope;
   readonly visibleHostIds: readonly string[];
+  /** The teams that name the group of this part. */
+  readonly teamIds?: readonly string[];
   /** The session a group part was verified for. The person's terms have none. */
   readonly sessionHash?: string;
 }
@@ -210,8 +212,6 @@ export interface ViewerTokenDirectory {
     ViewerResult<{
       token: ViewerTokenRecord;
       grant: LiveViewerGrant;
-      /** Directory membership projected to the intersection of token scope and grant. */
-      teamIds: readonly string[];
       visibleHostIds: readonly string[];
     }>
   >;

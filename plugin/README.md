@@ -30,13 +30,13 @@ runs, what it hands over to.
 |-------|--------------|-----------|------------|
 | [jig](skills/jig/README.md) | Answers which skill fits a task and how the skills hand work on, from the reference installed with the plugin (these tables, the configuration reference, each skill's pages) and Jig's repository at the installed version's tag; when Jig itself is wrong, decides whether the fault is Jig's, searches for an existing issue, and drafts a bug report in the fields of Jig's bug form, with the repository's own names replaced, for a person to confirm before it is filed on jig-harness/jig | `/jig:jig` | Names the skill that does the work and hands over to it; sends a lesson that is not a defect to [reflect](skills/reflect/README.md), and in Jig's own repository files the bug through [file-issue](skills/file-issue/README.md) |
 
-**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan, and `accept-epic` records whether the finished epic delivered its designed scope; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes. Each also works by hand.
+**Deliver a change.** One item of work, from the tracker to a merged pull request. `file-issue` puts the item on the tracker, labelled by the repository's label taxonomy; `plan-epic` orders an epic's sub-issues as native relations with an execution plan, and `accept-epic` records whether the epic's main promise works; `do-item` opens the pull request and arms `drive-pr`, and `work-batch` does the same for several small issues closed in one pull request; `drive-pr` runs one `resolve-review-comments` pass per review round, works a conflict through `resolve-conflicts`, and repairs red CI in its own repair round; `fix-ci` is the repair by hand when no drive runs or its budget is spent; `followup` settles what the merge still owes. Each also works by hand.
 
 | Skill | What it does | Invoke as | Works with |
 |-------|--------------|-----------|------------|
 | [file-issue](skills/file-issue/README.md) | Files a new tracker issue from a discussion, or plans an existing one (re-labels it, splits it into sub-issues, records its relations): writes a durable issue body, derives the labels from the change's areas or its description, checks them against the repository's label taxonomy, and searches for a duplicate before anything is written; sweeps the open issues for one filed without a type, a priority or a size, and moves those facets from one store to another | `/jig:file-issue` | Writes through [do-item](skills/do-item/SKILL.md)'s tracker scripts, and files what do-item and [work-batch](skills/work-batch/README.md) later pick up; derives labels from [change-areas](skills/change-areas/README.md); holds the label-taxonomy lint and the label validator |
 | [plan-epic](skills/plan-epic/README.md) | Orders an epic's sub-issues and keeps that order current: reads the epic and its children through the tracker interface, records each real dependency as the tracker's own `blocks` relation, derives priorities from one rule, and writes the epic's plan section with its `execution-plan-v1` block; run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval for the changes that need judgment; ranks every open epic by plan health (`sweep`) | `/jig:plan-epic` | Reads and writes only through [do-item](skills/do-item/SKILL.md)'s tracker port; writes the block that do-item reads; takes its filed children from [file-issue](skills/file-issue/README.md) and its batch candidates from [work-batch](skills/work-batch/README.md) |
-| [accept-epic](skills/accept-epic/README.md) | Reviews a finished epic with fresh context against its designed scope and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a tail or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`do-item epic-sweep --close-accepted`, `--settle-followups`) under a person's confirmation |
+| [accept-epic](skills/accept-epic/README.md) | Reviews an epic with fresh context, rejects it only when its main promise does not work, and records an `ACCEPT`, `ACCEPT-WITH-FOLLOWUPS` or `REJECT` verdict: its script reads the epic and every child, binds the verdict to a child watermark, the description's hash and the integration commit, checks the epic's status-page entries and operator checks, and refuses a verdict those facts contradict; it never closes the epic, moves a child or files an issue | `/jig:accept-epic` | Reads through [do-item](skills/do-item/SKILL.md)'s tracker port; its verdict is what do-item's epic sweep closes on (`do-item epic-sweep --close-accepted`, `--settle-followups`) under a person's confirmation |
 | [do-item](skills/do-item/SKILL.md) | Picks up one work item from its tracker adapter, routes it to the right agent, implements it, opens a pull request as the repository's pull-request policy says and starts `drive-pr` on it | `/jig:do-item` | Starts [drive-pr](skills/drive-pr/README.md) on the pull request it opens; runs its own pre-pull-request review in the same tiers as [review](skills/review/SKILL.md), plus each review skill its declared gates name; escalates a dilemma to [decide](skills/decide/SKILL.md) |
 | [work-batch](skills/work-batch/README.md) | Groups several small, independent issues from one area of the code into one pull request, one commit each: proposes a ranked batch within a point budget, holds back every issue a sensitivity flag makes solo-only, claims the batch, opens the pull request and drives it once; after the merge, closes out every issue in it | `/jig:work-batch` | The batched form of [do-item](skills/do-item/SKILL.md), whose batch check suggests it; opens the pull request under do-item's pull-request policy and starts [drive-pr](skills/drive-pr/README.md) on it |
 | [drive-pr](skills/drive-pr/README.md) | Runs a pull request's review rounds unattended until it reaches one named end state (converged, waiting on a human, conflicting, …); each round is a fresh agent process, so a long drive never depends on one session surviving | `/jig:drive-pr` | Started by [do-item](skills/do-item/SKILL.md); runs [resolve-review-comments](skills/resolve-review-comments/README.md) every review round; calls [resolve-conflicts](skills/resolve-conflicts/SKILL.md) when the branch conflicts; repairs red CI in its own repair round, with the repository's CI-repair skill if it has one |
@@ -347,10 +347,11 @@ page](https://github.com/jig-harness/jig/blob/main/plugin/README.md#the-closing-
 
 ## Set up from an agent session
 
-An agent can do the setup with you: check what is installed, tell you the
-one step it cannot take, and run the first audit. Installing is the step it
-leaves to you: the plugin reaches every repository your user opens with that tool's user configuration, and a
-session loads a plugin only when it starts, so the session that installs it
+An agent can do the setup with you: check what is installed, tell you what
+is missing, and get the first audit started. In Claude Code you type
+`/jig:audit` yourself, because the audit starts there only when a person asks
+for it. Installing is also left to you: the plugin reaches every repository
+your user opens with that tool's user configuration, and a session loads a plugin only when it starts, so the session that installs it
 could not use it anyway. Paste this into a session of Claude Code or Codex
 started in the repository you want to adopt Jig in:
 
@@ -358,30 +359,36 @@ started in the repository you want to adopt Jig in:
 Set up Jig (https://github.com/jig-harness/jig) in this repository, then audit it.
 
 1. If this agent tool has no plugin support, say so, give me these steps
-   and stop: clone https://github.com/jig-harness/jig.git; copy or link every
-   folder of its plugin/skills/ into this tool's user skill directory (for
-   example ~/.claude/skills/ or ~/.agents/skills/), side by side, and its
-   plugin/shared/ into a shared/ folder beside that directory; then start a
+   and stop: git clone --branch stable https://github.com/jig-harness/jig.git;
+   copy or link every folder of its plugin/skills/ into this tool's user
+   skill directory (for example ~/.claude/skills/ or ~/.agents/skills/),
+   side by side, and its plugin/shared/ into a shared/ folder beside that directory; then start a
    new session and run the audit skill, under its bare name.
-2. If the jig:audit skill is available in this session, run it and follow
-   it; stop here.
-3. Otherwise look for jig@jig in `claude plugin list` or
-   `codex plugin list`. Act on what it shows:
-   - Installed and enabled: this session started before the install. Tell
-     me to run /reload-plugins (Claude Code) or start a new session
-     (Codex), and stop.
+2. In Codex, if the jig:audit skill is available in this session, run it
+   and follow it; stop here. In Claude Code you cannot start the audit, so
+   go on to step 3.
+3. Look for jig@jig in `claude plugin list` or `codex plugin list`. Act on
+   what it shows:
+   - Installed and enabled, in Claude Code: tell me to type /jig:audit. If
+     this session does not know that command, it started before the install:
+     I run /reload-plugins first. Then stop.
+   - Installed and enabled, in Codex: this session started before the
+     install. Tell me to start a new session and ask for the audit again,
+     and stop.
    - Installed but disabled: tell me to enable it, with
      `claude plugin enable jig@jig` (Claude Code) or by setting
      `enabled = true` under `[plugins."jig@jig"]` in
-     ~/.codex/config.toml (Codex), then to run /reload-plugins or start a
-     new session, and stop.
+     ~/.codex/config.toml (Codex). Then I run /reload-plugins and type
+     /jig:audit (Claude Code), or start a new session and ask for the audit
+     (Codex). Then stop.
    - Not listed: go on to step 4.
 4. Check the requirements: Bun, git 2.36 or later,
    and the GitHub CLI 2.48 or later, signed in (`gh auth login`) to the
    repositories you work on. Tell me what is missing and how to install it.
 5. Then give me the install command for this tool and stop. I run it in a
    terminal and start a new session in this repository, since a plugin
-   loads only when a session starts.
+   loads only when a session starts. There I type /jig:audit (Claude Code)
+   or ask for the jig:audit skill (Codex); tell me that too.
    - Claude Code 2.1.292 or later:
      claude plugin install jig --marketplace https://github.com/jig-harness/jig.git#stable
      Older Claude Code: claude plugin marketplace add

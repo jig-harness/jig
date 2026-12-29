@@ -91,6 +91,13 @@ const reasonOf = (held: EndingAttempt) => {
   );
 };
 
+/** How the lease of an attempt ends that an earlier process left. A follow-up
+ * that no agent started on was cut off as well, and no refusal of the work. */
+const leftEnd = (held: EndingAttempt) =>
+  held.phase === "granted" && held.offer.target.targetKind === "followup"
+    ? "host-shutdown"
+    : reasonOf(held);
+
 const releaseRefusal = (offer: Offer, refusal: Refused) =>
   offer.target.targetKind === "pickup"
     ? pickupRefusalRelease(refusal)
@@ -258,7 +265,7 @@ export async function runHost(
       if (ending.aborted) return undefined;
       if (undone === "worker-exit-pending") return undone;
     }
-    if (!refused) return reasonOf(held);
+    if (!refused) return leftEnd(held);
     const isTold =
       !releaseRefusal(held.offer, refused) &&
       (await ports.refused?.(held, refused, ending));
@@ -314,7 +321,7 @@ export async function runHost(
         const reason = await settle(held);
         if (reason === "worker-exit-pending") {
           log("claim-waiting-for-exit", { workId, attempt });
-          const leave = seats.hold();
+          const { leave } = seats.hold();
           void keepTrack({
             renewNow: () => undefined,
             ended: waitForWorkerExit(slot, held).finally(leave),
@@ -330,14 +337,14 @@ export async function runHost(
     owning = keepOwnerLeases(config, hub, clock, log, ending);
   }
 
-  /** Carry on with a saved publication. Its agent has ended, so it counts
-   * only toward the host's limit. */
+  /** Carry on with a saved publication. It keeps a place of the host's limit
+   * until its agent has surely ended and the Hub has its result. */
   function resumePublication(
     slot: Slot,
     { offer, grant }: EndingAttempt,
     resume: NonNullable<ReturnType<ResumePublication>>,
   ) {
-    const leave = seats.hold();
+    const place = seats.hold();
     const stoppedAttempt = new AbortController();
     const signal = AbortSignal.any([ending, stoppedAttempt.signal]);
     let reason: ReleaseReason = "completed";
@@ -358,6 +365,7 @@ export async function runHost(
           const over = await resume({
             proposed() {
               isProposed = true;
+              place.proposed();
               renewNow();
             },
             signal,
@@ -370,7 +378,7 @@ export async function runHost(
         if (!ending.aborted)
           await attempts.release(slot, offer, grant, reason, false);
       } finally {
-        leave();
+        place.leave();
       }
     })();
     void keepTrack({ renewNow, ended });

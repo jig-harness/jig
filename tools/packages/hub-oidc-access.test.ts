@@ -279,7 +279,7 @@ test.each([
   ["issuer", { issuer: "https://moved.example.test" }],
   ["groupClaim", { groupClaim: "roles" }],
 ])(
-  "another %s ends the provider's open sessions, and a start that changes nothing doesn't",
+  "another %s ends the provider's open sessions and their tokens, and a start that changes nothing doesn't",
   async (_setting, changed) => {
     using scratch = enrollmentScratch();
     const { settings, oidc } = oidcSettings(READERS);
@@ -292,7 +292,25 @@ test.each([
       "viewer.token.issue",
       issue("one").payload,
     );
+    // Somebody allowed by name has a token of a session, and one of the server.
+    const { viewer } = await hub.admin.allowViewer(personal("allowed"));
+    const { payload: made } = await (
+      await signedIn(hub, "allowed", ["readers"])
+    ).read("/feed/tokens/issue", "viewer.token.issue", issue("two").payload);
+    const given = await hub.admin.issueToken({
+      viewer,
+      tokenClass: "human-cli",
+      label: "server",
+      lifetimeMs: HOUR,
+    });
+    const named = () =>
+      Promise.all(
+        [made.token, given.token].map(
+          async (token) => (await hello(hub, bearer(token), "cli")).status,
+        ),
+      );
     await hub.restart();
+    expect(await named()).toEqual([200, 200]);
     expect((await member.me()).status).toBe(200);
     Object.assign(settings, changed);
     await hub.restart();
@@ -302,6 +320,7 @@ test.each([
     ).toBeGreaterThanOrEqual(401);
     const { sessionHash } = hub.hub.findToken(payload.tokenId) ?? {};
     expect(hub.hub.findSession(sessionHash ?? "")).toBeUndefined();
+    expect(await named()).toEqual([401, 200]);
     // A session that no provider opened is not concerned.
     const alice = { Cookie: `__Host-jig_session=${front.token}` };
     expect((await ask(hub, "auth", "/auth/me", alice)).status).toBe(200);
@@ -394,6 +413,17 @@ test("the command allows without a scope only a person of the provider", async (
     ["oidc-subject:one", { scope: null }],
   ] as const)
     expect(() => allow(viewer, more)).toThrow("invalid scope capabilities");
+  // Only a group of the provider puts anybody in a team.
+  for (const fleetScope of ["team-scoped", "owned"]) {
+    const scope = {
+      capabilities: ["fleet.read"],
+      repositories: [],
+      fleetScope,
+    };
+    expect(() => allow("oidc-subject:one", { scope })).toThrow(
+      "invalid scope fleetScope",
+    );
+  }
 });
 
 test("a name that is no digest revokes and allows nobody", async () => {
@@ -603,6 +633,49 @@ test("a narrowed mapping holds from the first request after the start, and raise
   // The same mapping again changes nobody.
   await hub.restart();
   expect(revisionOf(hub, "worker")).toBe(3);
+});
+
+test("turning company sign-in off ends every way in that it opened, also once it is on again", async () => {
+  using scratch = enrollmentScratch();
+  const { settings } = oidcSettings(READERS);
+  let on = true;
+  await using hub = await openWork(scratch, {
+    oidc: () => (on ? settings : undefined),
+  });
+  await hub.admin.allowViewer(personal("allowed"));
+  const browsers = [
+    await signedIn(hub, "allowed", ["readers"]),
+    await signedIn(hub, "member", ["readers"]),
+  ];
+  const headers: Record<string, string>[] = [];
+  for (const { read } of browsers) {
+    const { payload } = await read(
+      "/feed/tokens/issue",
+      "viewer.token.issue",
+      issue("cli").payload,
+    );
+    headers.push(bearer(payload.token));
+  }
+  const answers = async () => ({
+    sessions: await Promise.all(
+      browsers.map(async ({ me }) => (await me()).status),
+    ),
+    tokens: await Promise.all(
+      headers.map(async (proof) => (await hello(hub, proof, "cli")).status),
+    ),
+  });
+  expect(await answers()).toEqual({ sessions: [200, 200], tokens: [200, 200] });
+  const shut = { sessions: [401, 401], tokens: [401, 401] };
+  on = false;
+  await hub.restart();
+  expect(await answers()).toEqual(shut);
+  on = true;
+  await hub.restart();
+  expect(await answers()).toEqual(shut);
+  // Nobody was revoked: each signs in again and has what they had.
+  expect((await (await signedIn(hub, "allowed")).me()).status).toBe(200);
+  const member = await signedIn(hub, "member", ["readers"]);
+  expect((await member.me()).status).toBe(200);
 });
 
 test("a Hub without a provider keeps no mapping and signs nobody in", async () => {

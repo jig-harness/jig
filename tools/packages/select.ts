@@ -55,7 +55,7 @@ export const ROOT_TOOLCHAIN = [
   "lib/files.ts",
   "lib/markdown-code.ts",
   "lib/markdown-marks.ts",
-  "lib/markdown-refs.ts",
+  "lib/vendor/micromark.mjs",
   "lib/record.ts",
   "lib/tree-root.ts",
   "lib/bounded-shell.ts",

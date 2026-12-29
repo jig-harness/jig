@@ -110,6 +110,69 @@ describe("claude adapter: the weekly notice", () => {
     );
   });
 
+  it.each([
+    [
+      "You've hit your weekly limit · resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+      "2026-12-29T11:30:00.000Z",
+      "2027-01-03T09:00:00.000Z",
+      "weekly limit · resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+    ],
+    [
+      "You've hit your weekly limit · resets Jan 3, 2027 10am (Europe/Amsterdam)",
+      "2026-12-29T11:30:00.000Z",
+      "2027-01-03T09:00:00.000Z",
+      "weekly limit · resets Jan 3, 2027 10am (Europe/Amsterdam)",
+    ],
+    [
+      "You've hit your weekly limit · resets Jan 3, 2026, 10:30am (Europe/Amsterdam)",
+      "2026-01-01T11:30:00.000Z",
+      "2026-01-03T09:30:00.000Z",
+      "weekly limit · resets Jan 3, 2026, 10:30am (Europe/Amsterdam)",
+    ],
+  ])(
+    "reads a year-bearing weekly notice %p as a WEEKLY wall",
+    (text, recordAt, expectedReset, expectedEvidence) => {
+      writeClaude("s.jsonl", [weekly(text, recordAt)]);
+      const at = Temporal.Instant.from(recordAt);
+      const b = claudeAdapter.detect({
+        cwd: CWD,
+        since: at.subtract({ seconds: 60 }),
+        now: at.add({ seconds: 60 }),
+      });
+      expect(b?.window).toBe("weekly");
+      expect(b?.resetAt?.toString({ fractionalSecondDigits: 3 })).toBe(
+        expectedReset,
+      );
+      expect(b?.evidence).toBe(expectedEvidence);
+    },
+  );
+
+  it.each([
+    // Explicit past year stays in the past and must not be accepted as a plausible weekly reset.
+    "You've hit your weekly limit · resets Jan 3, 2025, 10am (Europe/Amsterdam)",
+    // Explicit future year beyond the eight-day weekly bound.
+    "You've hit your weekly limit · resets Jan 3, 2028, 10am (Europe/Amsterdam)",
+    // Two-digit year stays unread.
+    "You've hit your weekly limit · resets Jan 3, 27, 10am (Europe/Amsterdam)",
+  ])(
+    "treats an implausible or malformed year-bearing weekly notice as unknown: %p",
+    (text) => {
+      const recordAt = "2026-12-29T11:30:00.000Z";
+      writeClaude("s.jsonl", [weekly(text, recordAt)]);
+      const at = Temporal.Instant.from(recordAt);
+      const b = claudeAdapter.detect({
+        cwd: CWD,
+        since: at.subtract({ seconds: 60 }),
+        now: at.add({ seconds: 60 }),
+      });
+      expect({ text, window: b?.window, resetAt: b?.resetAt }).toEqual({
+        text,
+        window: "unknown",
+        resetAt: null,
+      });
+    },
+  );
+
   it("keeps the unknown-window handling when the clause's reset does not resolve", () => {
     for (const text of [
       // A zone the runtime does not know.

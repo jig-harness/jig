@@ -74,6 +74,11 @@ import {
   comparisonMoved,
   reviewEvidence,
 } from "./github-readiness.ts";
+import {
+  CLOSING_OPERATION,
+  CLOSING_QUERY,
+  withWholeClosing,
+} from "./github-closing-pages.ts";
 import { type PullRead, pullComparison } from "./github-pull-pages.ts";
 import {
   createPullParts,
@@ -446,7 +451,22 @@ async function readPullPages(
         ? unread("incomplete-read")
         : ok(enclosing?.pullRequest);
     },
-    finish: (found, read) => finishPull(session, number, found, read),
+    async finish(found, read: PullRead<Found>) {
+      const whole = await withWholeClosing(found.item, (closing) =>
+        seek(
+          session,
+          {
+            operation: CLOSING_OPERATION,
+            query: CLOSING_QUERY,
+            variables: { number, closing },
+          },
+          sought,
+        ),
+      );
+      if (!whole.ok) return whole;
+      read.complete(whole.value);
+      return finishPull(session, number, { ...found, item: whole.value }, read);
+    },
     generation: () => pages.authorityGeneration,
     isCutShort: (answer) =>
       pages.deadline.expired() ||
@@ -791,9 +811,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
-      if (!repository) return undefined;
+      if (!repository) return unread("outside-scope");
+      // A launch or a finished result waits on this read.
       const answer = await seek(
-        open(repository, signal),
+        open(repository, signal, undefined, true),
         {
           operation: "JigFollowupThreads",
           query: FOLLOWUP_THREADS_QUERY,
@@ -801,9 +822,15 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         },
         { field: "pullRequest", id: "number", value: number },
       );
-      return answer.ok && answer.value.kind === "item" && !answer.value.partial
-        ? followupThreadsOf(answer.value.item, mergeSha)
-        : undefined;
+      if (!answer.ok) return answer;
+      const { value } = answer;
+      if (value.kind !== "item") return unread("not-visible");
+      const threads = followupThreadsOf(value.item, mergeSha);
+      if (value.partial || !threads) return unread("invalid-reply");
+      return {
+        ...answer,
+        value: threads === "left-out" ? undefined : threads,
+      };
     },
     subjectOf(partition, namespace) {
       const repository = repositoryOf(partition, namespace);

@@ -51,7 +51,8 @@ const FOLLOWUPS: Record<
   working: "Its follow-up is under way.",
   unsettled:
     "Its follow-up waits until it is known how an earlier write ended.",
-  waiting: "Its follow-up waits for the tracker's request limit.",
+  waiting:
+    "Its follow-up waits: the tracker's request limit is used up, or its evidence could not be read.",
   held: "Its follow-up waits until the hold or stop is released.",
   person: "Its follow-up failed too often, so a person takes over or retries.",
   done: "Its follow-up is done.",
@@ -145,6 +146,8 @@ export const ROUND_WAITS: Record<
   "round-limit": `Jig used its ${MAX_ROUNDS} rounds for this, so a person takes over.`,
   "comparison-refused":
     "This comparison was refused. The next repair waits until the head or base changes.",
+  "conflict-gone":
+    "GitHub reports a conflict on this head and base, but Jig found none. The next repair waits until the head or base changes.",
   "base-red":
     "The failed check also fails on the base branch, so the next repair round waits until it passes there.",
   "unrelated-check":
@@ -183,6 +186,8 @@ export const ROUND_WAIT_EXPIRED: Record<RepairReadWait | StandingWait, string> =
       "The failed check is outside the pull request's change and did not run again in time",
     "comparison-refused":
       "A machine refused this head and base as moved, and neither changed in time",
+    "conflict-gone":
+      "GitHub reported a conflict on this head and base, but Jig found none, and neither changed in time",
   };
 
 /** Why a pull request gets no repair round now, although something asks for
@@ -414,7 +419,8 @@ const NOT_STARTED: Readonly<Record<string, string>> = {
   "released:runner-budget-exhausted": "its agent's account had no budget left",
   "released:runner-tool-unavailable": "the tool its agent needs was missing",
   "released:refused-before-launch": "its machine refused to start it",
-  "released:tracker-rate-limited": "the tracker's request limit was reached",
+  "released:tracker-rate-limited":
+    "the tracker's request limit was reached, or its evidence could not be read",
   "released:source-ineligible":
     "its machine found it held or closed at its source",
   "released:host-shutdown": "its machine shut down",

@@ -2,7 +2,8 @@
 // pull requests as a trusted read found them, in a repository that Alice may
 // see and in one that she may not.
 import { strict as assert } from "node:assert";
-import { Database } from "bun:sqlite";
+import type { Database } from "bun:sqlite";
+import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { expect } from "bun:test";
 import { connectHub } from "../../packages/harness/src/hub/client.ts";
 import {
@@ -208,7 +209,7 @@ export function client(hub: TestHub, token: string) {
 
 /** Rows that the tracks which offer, claim and end work will store. */
 export function storeWork(hub: TestHub, run: (db: Database) => void) {
-  using db = new Database(hub.config.databasePath, { readwrite: true });
+  using db = databaseAt(hub.config.databasePath);
   run(db);
 }
 

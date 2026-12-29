@@ -120,7 +120,9 @@ export function workBoundary(
 export function workBoundaries(
   tx: Queries,
   workIds: readonly string[],
+  repository = qualifiedRepository,
 ): ReadonlyMap<string, Boundary> {
+  if (!workIds.length) return new Map();
   const offered = tx
     .all<{ work_id: string; inputs: string | null }>(
       sql`SELECT DISTINCT work_id,json_extract(payload,'$.inputs') AS inputs FROM offer
@@ -137,7 +139,7 @@ export function workBoundaries(
   const rows = tracked.length
     ? tx.all<{ p: string; item: string; repo: string | null }>(
         sql`SELECT p,item,repo FROM source_item WHERE (p,item) IN
-          (SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]')
+          (SELECT CAST(json_extract(value,'$[0]') AS TEXT),CAST(json_extract(value,'$[1]') AS TEXT)
             FROM json_each(${JSON.stringify(tracked)}))`,
       )
     : [];
@@ -148,8 +150,7 @@ export function workBoundaries(
   for (const { workId, inputs } of offered) {
     const boundary = union(
       inputs.map(({ partition, target }) => {
-        if (partition.startsWith("repo:"))
-          return qualifiedRepository(partition);
+        if (partition.startsWith("repo:")) return repository(partition);
         const repo = repositories.get(itemKey(partition, target));
         return repo ? [repo] : UNKNOWN;
       }),

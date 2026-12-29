@@ -171,7 +171,8 @@ export function hostFeed(options: HubIdentityOptions) {
     const takesOver = message.payload.takenOverPulls === true;
     const pickup = message.payload.questions === true;
     const followup = message.payload.followupQuestions === true;
-    hub.feedAsked(hostId, takesOver, pickup, grantRevision, followup);
+    const precheck = message.payload.conflictPrecheck === true;
+    hub.feedAsked(hostId, takesOver, pickup, grantRevision, followup, precheck);
     const {
       after,
       publicationAfter = 0,
@@ -199,6 +200,7 @@ export function hostFeed(options: HubIdentityOptions) {
             after,
             deferred,
             takesOver,
+            conflictPrecheck: precheck,
             readsPickupLabel: message.payload.followupPickupLabel === true,
             ...(pickup || followup
               ? {

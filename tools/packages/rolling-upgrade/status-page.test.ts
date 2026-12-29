@@ -8,7 +8,10 @@ import { LiveViewer } from "../../../packages/app/src/live-viewer.ts";
 import { ViewerProtocol } from "../../../packages/app/src/protocol.ts";
 import { createFront } from "../../../packages/front/src/front.ts";
 import { statusOf } from "../../../packages/hub/src/rollout/status.ts";
+import { canonicalJson } from "../../../packages/hub/src/storage/records.ts";
+import { HUB_SCHEMA_VERSION } from "../../../packages/hub/src/storage/version.ts";
 import {
+  enrollmentScratch,
   FRONT_SECRET,
   ORIGIN,
   type TestHub,
@@ -21,13 +24,36 @@ import {
   refused,
   terms,
 } from "../hub-viewer-requests.ts";
-import { cliToken } from "../hub-work-fixture.ts";
+import { signedIn } from "../hub-oidc-fixture.ts";
+import {
+  ADMINS,
+  NORTH,
+  openTeams,
+  SIDES,
+  SOUTH,
+} from "../hub-teams-fixture.ts";
+import {
+  cliToken,
+  keepPull,
+  PULL,
+  storeWork,
+  WIDGETS,
+} from "../hub-work-fixture.ts";
+import {
+  DAY,
+  manifestOf,
+  releaseKey,
+  stepsBetween,
+  transitionOf,
+} from "./files-fixture.ts";
 import {
   installed,
   MINUTE,
   next,
   old,
+  openMember,
   openRollout,
+  operator,
   type World,
 } from "./hub-fixture.ts";
 
@@ -155,7 +181,7 @@ test("who may see some hosts gets those, and counts of no other", async () => {
   const snapshot = hub.hub.rolloutSnapshot();
   assert(snapshot);
   expect(statusOf(snapshot)).toMatchObject({ unavailable: 2 });
-  const part = statusOf(snapshot, new Set([first.hostId]));
+  const part = statusOf(snapshot, new Map([[first.hostId, 0]]));
   expect(part).toMatchObject({
     approval: null,
     stoppedBecause: null,
@@ -163,6 +189,123 @@ test("who may see some hosts gets those, and counts of no other", async () => {
     installations: [{ hostId: first.hostId }],
   });
   expect(JSON.stringify(part)).not.toContain(second.hostId);
+});
+
+test("a team sees its own hosts, with the open work of its repositories only", async () => {
+  using scratch = enrollmentScratch();
+  const release = releaseKey();
+  const by = {
+    ...operator,
+    trust: { roots: [release.root], revocationMaxAgeMs: 30 * DAY },
+  };
+  const running = {
+    hubDigest: old.hub,
+    cleanStop: true,
+    compatible: new Set([old.dispatcher]),
+  };
+  await using scene = await openTeams(scratch, {
+    grants: [{ ...NORTH, repositories: [WIDGETS.repoId] }, SOUTH, ADMINS],
+    rollout: () => ({ ...running, trust: by.trust }),
+  });
+  const { hub, ids, machines } = scene;
+  const source = manifestOf(old, 1, HUB_SCHEMA_VERSION);
+  const target = manifestOf(next, 2, HUB_SCHEMA_VERSION);
+  const transition = transitionOf(
+    source,
+    target,
+    stepsBetween(old, next, [HUB_SCHEMA_VERSION]),
+  );
+  const added = await hub.hub.addRolloutFiles({
+    ...by,
+    hubDigest: running.hubDigest,
+    files: [
+      release.manifest(source),
+      release.manifest(target),
+      release.freshness([]),
+      release.transition(transition),
+    ],
+  });
+  expect(added).toMatchObject({ ok: true });
+  for (const { host } of Object.values(machines)) {
+    const member = openMember({ hub, scratch }, host);
+    expect(await member.hello(installed(old))).toMatchObject({ status: 200 });
+    await member.feed.poll(null);
+  }
+  expect(
+    await hub.hub.startRollout({
+      ...by,
+      transitionId: transition.transitionId,
+      approvedForMs: 3 * DAY,
+      maxUnavailable: 1,
+    }),
+  ).toMatchObject({ ok: true });
+  // Each machine works for both repositories.
+  for (const side of SIDES) {
+    await scene.propose(side);
+    await scene.run(side);
+  }
+  // The north one sends the merge of a pull request too.
+  await keepPull(hub, scratch.clock.now());
+  const nowMs = scratch.clock.now();
+  const merge = {
+    pullId: PULL,
+    repoId: WIDGETS.repoId,
+    workId: PULL,
+    heldBy: [PULL],
+    principalId: "viewer",
+    grantRevision: 1,
+    epoch: hub.hub.fence.recoveryEpoch,
+    baseRef: "main",
+    baseSha: "b".repeat(40),
+    evidenceRevision: 1,
+    wish: {
+      requestId: "wish",
+      mode: "merge",
+      stage: "sending",
+      askedAtMs: nowMs,
+      endsAtMs: nowMs + MINUTE,
+      headSha: "a".repeat(40),
+    },
+    send: {
+      reservation: "merge-send",
+      hostId: ids.north,
+      evidence: "merge-evidence",
+      revision: 1,
+      tries: 1,
+      until: nowMs + MINUTE,
+      identity: "publisher",
+    },
+  };
+  storeWork(hub, (db) => {
+    db.run("INSERT INTO merge_wish VALUES ('work',?,?,?)", [
+      PULL,
+      merge.wish.requestId,
+      canonicalJson(merge),
+    ]);
+  });
+  const admin = await signedIn(hub, "admin", [ADMINS.group]);
+  const whole = await admin.read("/feed/rollout/status", "rollout.status");
+  expect(whole.payload).toMatchObject({
+    installations: expect.arrayContaining([
+      expect.objectContaining({ hostId: ids.north, attempts: 3 }),
+      expect.objectContaining({ hostId: ids.south, attempts: 2 }),
+    ]),
+  });
+  for (const [group, mine, other, attempts] of [
+    [NORTH.group, ids.north, ids.south, 2],
+    [SOUTH.group, ids.south, ids.north, 2],
+  ] as const) {
+    const person = await signedIn(hub, group, [group]);
+    const { status, payload } = await person.read(
+      "/feed/rollout/status",
+      "rollout.status",
+    );
+    expect({ status, payload }).toMatchObject({
+      status: 200,
+      payload: { installations: [{ hostId: mine, attempts }] },
+    });
+    expect(JSON.stringify(payload)).not.toContain(other);
+  }
 });
 
 test("only a signed-in person with access to health reads the status", async () => {

@@ -93,6 +93,7 @@ const coded = (code: string) => [{ extensions: { code } }];
 
 const invalid = { kind: "refused", code: "invalid-reply" };
 const noAccess = { kind: "refused", code: "access-missing" };
+const badToken = { ...noAccess, credentialRefused: true };
 const down = (cause: string) => ({
   kind: "remote-failure",
   cause,
@@ -109,7 +110,7 @@ describe("what an answer means to the governed call", () => {
     ],
     ["no JSON", new Response("private-marker"), invalid],
     ["errors and no data", json({ errors: errors("OTHER") }), invalid],
-    ["a bad token", json({}, 401), noAccess],
+    ["a bad token", json({}, 401), badToken],
     ["a forbidden query", json({}, 403), noAccess],
     ["a redirect", new Response(null, { status: 302 }), invalid],
     ["a fault", json({}, 502), down("server-fault")],
@@ -261,7 +262,7 @@ function endless() {
 
 test.each([
   ["a success", 200, 20, invalid],
-  ["a refusal, which its status decides", 401, 2, noAccess],
+  ["a refusal, which its status decides", 401, 2, badToken],
 ])(
   "the endless body of %s is not read to its end",
   async (_, status, mebibytes, expected) => {

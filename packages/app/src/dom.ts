@@ -14,6 +14,11 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+/** Leaves a text that did not change alone, so nothing announces it again. */
+export function setText(node: HTMLElement, text: string): void {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 export function svg<K extends keyof SVGElementTagNameMap>(
   tag: K,
   attributes: Record<string, string | number>,

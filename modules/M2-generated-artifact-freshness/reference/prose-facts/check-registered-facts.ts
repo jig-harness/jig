@@ -41,11 +41,15 @@
 // disagrees; 2 the registry cannot be read or does not parse, a fact's
 // source cannot be derived (a `files` glob that matches nothing is a wrong
 // path, not an empty set; a command that fails, times out or prints no
-// integer, or one past 2^53), or a
-// prose file cannot be read or is empty.
+// integer, or one past 2^53), a prose file cannot be read or is empty, or
+// reading and searching the Markdown files exceeds the 60-second limit.
 //
 // Usage: check-registered-facts.ts [--root <dir>] <registry.yaml> <prose-file>...
 import { resolve } from "node:path";
+import {
+  type BoundOptions,
+  boundedMarkdown,
+} from "../../../../lib/bounded-markdown.ts";
 import { runShell } from "../../../../lib/bounded-shell.ts";
 import { cli } from "../../../../lib/cli.ts";
 import {
@@ -345,7 +349,30 @@ async function deriveAll(
   return derived;
 }
 
-async function main(args: string[]): Promise<number> {
+interface ScanIn {
+  root: string;
+  derived: Map<Fact, number>;
+  proseFiles: string[];
+}
+const scanAll = boundedMarkdown(import.meta.url, (d: ScanIn, onFile) => {
+  const findings: Finding[] = [];
+  let stated = 0;
+  for (const [i, prose] of d.proseFiles.entries()) {
+    onFile(i);
+    const path = resolve(d.root, prose);
+    const content = readProse(path, prose);
+    if (content instanceof Error) return content.message;
+    const res = scanProse(content, d.derived, repoPath(d.root, path));
+    stated += res.stated;
+    for (const f of res.findings) findings.push(f);
+  }
+  return { stated, findings };
+});
+
+export async function checkRegisteredFacts(
+  args: string[],
+  options?: BoundOptions,
+): Promise<number> {
   const { root, registryPath, proseFiles } = parseArgs(args);
   let facts: Fact[];
   try {
@@ -355,16 +382,12 @@ async function main(args: string[]): Promise<number> {
   }
   const derived = await deriveAll(facts, root);
   if (derived instanceof Error) return couldNotCheck(RULE, derived.message);
-  const findings: Finding[] = [];
-  let stated = 0;
-  for (const prose of proseFiles) {
-    const path = resolve(root, prose);
-    const content = readProse(path, prose);
-    if (content instanceof Error) return couldNotCheck(RULE, content.message);
-    const result = scanProse(content, derived, repoPath(root, path));
-    stated += result.stated;
-    findings.push(...result.findings);
-  }
+  const files = proseFiles.map((p) => repoPath(root, resolve(root, p)));
+  const outcome = await scanAll({ root, derived, proseFiles }, files, options);
+  if (!outcome.ok) return couldNotCheck(RULE, outcome.reason);
+  if (typeof outcome.value === "string")
+    return couldNotCheck(RULE, outcome.value);
+  const { stated, findings } = outcome.value;
   for (const [fact, value] of derived)
     console.log(
       `${RULE}: ${fact.id} derives to ${value} from ${describe(fact)}`,
@@ -379,4 +402,4 @@ async function main(args: string[]): Promise<number> {
   return 0;
 }
 
-if (import.meta.main) cli(() => main(process.argv.slice(2)));
+if (import.meta.main) cli(() => checkRegisteredFacts(process.argv.slice(2)));

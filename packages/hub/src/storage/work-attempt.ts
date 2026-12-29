@@ -46,6 +46,8 @@ export interface WorkAttempt {
   /** Execution place reported with the result, when known. */
   readonly executionPlace?: string;
   readonly runnerChoice?: string;
+  /** Every runner and account that a launch of it named. */
+  readonly launchNames?: readonly string[];
   readonly refusal?: string;
   /** Released before its agent started: no work was done. */
   readonly releasedBeforeStart?: true;
@@ -108,6 +110,14 @@ function answeredField(proposal: string | null) {
   return next ? { answeredNext: next } : {};
 }
 
+/** The names in these stored lists. A launch without a route has none. */
+function launchNamesField(...lists: readonly (string | null)[]) {
+  const names = lists
+    .flatMap((list) => parseStoredJson(list ?? "[]"))
+    .filter((name) => typeof name === "string");
+  return names.length ? { launchNames: [...new Set(names)] } : {};
+}
+
 function writesField(stored: string | null) {
   const lines = parseStoredJson(stored ?? "[]");
   if (!Array.isArray(lines) || !lines.length) return {};
@@ -162,6 +172,8 @@ function readNewestAttempt(
     model: string | null;
     execution_place: string | null;
     runner_choice: string | null;
+    launch_runners: string | null;
+    launch_accounts: string | null;
     refusal_hold_id: string | null;
     refusal: string | null;
     host_refusal: string | null;
@@ -191,6 +203,10 @@ function readNewestAttempt(
         (SELECT json_extract(e.target_body,'$.runnerChoice') FROM effect AS e
           WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no
             AND e.effect_kind='launch' AND e.consumed_ms IS NOT NULL ORDER BY e.consumed_ms DESC LIMIT 1) AS runner_choice,
+        (SELECT json_group_array(json_extract(e.target_body,'$.route.runner')) FROM effect AS e
+          WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launch_runners,
+        (SELECT json_group_array(json_extract(e.target_body,'$.route.account')) FROM effect AS e
+          WHERE e.p=a.p AND e.work_id=a.work_id AND e.attempt_no=a.attempt_no AND e.effect_kind='launch') AS launch_accounts,
         coalesce(json_extract(a.proposal,'$.checkoutRefusal'),json_extract(a.proposal,'$.roundRefusal'),
           json_extract(a.proposal,'$.questionRefusal'),json_extract(a.proposal,'$.workerRefusal')) AS host_refusal,
         json_extract(a.proposal,'$.attemptDecline') AS attempt_decline,
@@ -252,6 +268,7 @@ function readNewestAttempt(
       ...(row.model === null ? {} : { model: row.model }),
       ...(executionPlace ? { executionPlace } : {}),
       ...(row.runner_choice == null ? {} : { runnerChoice: row.runner_choice }),
+      ...launchNamesField(row.launch_runners, row.launch_accounts),
       ...(refusal ? { refusal } : {}),
       ...unstartedField(row.unstarted),
       attemptDecline: row.attempt_decline,
