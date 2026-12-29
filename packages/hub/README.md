@@ -5864,6 +5864,16 @@ facts once it is restored. The removed rows are overwritten in the database file
 with [few exceptions](#back-up-and-restore). A backup from before the purge still
 holds them, so delete it when they must be gone.
 
+Rows removed by a purge of a repository's measurements, and by the clean-up
+after 28 days, are gone from the recovery log and its copy once the Hub begins a
+new log. That is built together with shortening the recovery log
+([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
+no release has a command, route or page that starts such a purge. The accepted
+cost is that the Hub stands still once, estimated at half a minute to four
+minutes, and no older backup can be used after that. It does not erase a person:
+titles, authors and reviewers of current issues and pull requests stay on
+purpose.
+
 ### Limits of the measurements
 
 - Nothing records the findings in the summary of a review yet. A running Hub
@@ -5894,9 +5904,10 @@ holds them, so delete it when they must be gone.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. The recovery log and its
-  copy keep the images of the removed rows. Nothing removes those from the log
-  yet.
+- A purge withdraws the whole day it falls in. Until shortening the recovery
+  log ([#5485](https://github.com/jig-harness/jig/issues/5485)) is built, the
+  log and its copy still hold the images of removed rows, and no command,
+  route or page starts such a purge.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The
