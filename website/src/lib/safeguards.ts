@@ -7,7 +7,7 @@
  */
 import type { Evidence } from "./architecture.ts";
 import type { Sign, Tone } from "./scene.ts";
-import { released } from "./security.ts";
+import { onMain, released } from "./security.ts";
 
 /** Who catches a mistake, and what a reader can expect of each. */
 export type Kind = "rule" | "agent" | "program" | "person";
@@ -293,6 +293,80 @@ export const PRACTICES: readonly (readonly Practice[])[] = [
 const HUB_GUIDE = "packages/hub/README.md";
 const criteria = (name: string) => `plugin/skills/audit/criteria/${name}.yaml`;
 
+/** What the audit asks of each practice, by its criteria file. */
+const ASKED: Readonly<Record<string, Record<string, string>>> = {
+  "M0-instruction-architecture": {
+    "The instructions are measured against the smallest limit":
+      "CI measures the always-loaded context against the smallest budget of every runtime and reviewer that reads it",
+  },
+  "M1-gates-enforcement-ladder": {
+    "A check that could not read its input does not pass":
+      "reports a missing or unreadable input",
+  },
+  "M2-generated-artifact-freshness": {
+    "A generated file that differs from its source fails":
+      "a CI drift check that fails when the file is stale",
+  },
+  "M3-change-area-catalog": {
+    "The files a change touches decide which jobs run":
+      "CI job selection is driven by the resolver",
+  },
+  "M4-docs-governance": {
+    "A check reads the owner and the date of each document":
+      "A check validates every doc's frontmatter against the schema",
+  },
+  "M5-adr-practice": {
+    "A decision that can be tested becomes a check":
+      "a checker enforces them on changed code in CI",
+  },
+  "M6-feature-delivery-pipeline": {
+    "Each stage is challenged before the next one uses it":
+      "red-team critique clears before the next stage consumes the artifact",
+  },
+  "M7-pr-lifecycle-review": {
+    "A reviewer takes nothing from the change it reviews":
+      "never the PR head it reviews",
+  },
+  "M8-learning-loop": {
+    "A missed mistake is recorded, and the reviewer gets a new point":
+      "classify, file with a durable id, pre-fix fixture, additive lens, validate, measure",
+  },
+  "M9-tasks-memory": {
+    "A label keeps an issue for a person":
+      "revokes autonomous execution/merge for the issue and its PR",
+  },
+  "M10-environments-deploy": {
+    "Only what passed after the merge is deployed":
+      "is advanced only by the post-merge verification stage passing",
+  },
+  "M11-process-observability": {
+    "A schedule that stopped is reported":
+      "so a schedule that stopped running never reads as green",
+  },
+  "M12-parallel-agent-ergonomics": {
+    "Each checkout has its own port":
+      "the same worktree identity always maps to the same in-range port",
+    "Each checkout has its own test data":
+      "each worktree's data namespace is derived from its identity by a script",
+  },
+  "M13-pipeline-economy": {
+    "A job that was skipped after a failure does not pass":
+      "fails when a selected job failed, was cancelled or was skipped because a job it needs failed",
+  },
+  "M14-testing-strategy": {
+    "A test job that ran no test fails":
+      "fails when that suite executed zero tests",
+  },
+  "M15-contracts-errors": {
+    "A merged migration is not edited":
+      "A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds",
+  },
+  "M16-releases-versions": {
+    "A version is tagged once its own commit passed":
+      "only once that commit's own required checks have passed",
+  },
+};
+
 export const SAFEGUARD_EVIDENCE = {
   mistakes: [
     ...released("plugin/skills/drive-pr/README.md", {
@@ -387,136 +461,40 @@ export const SAFEGUARD_EVIDENCE = {
     }),
   ] as readonly Evidence[],
   ways: [
-    {
-      says: "The hub's agent never sees the credential that writes",
-      file: HUB_GUIDE,
-      holds:
+    ...onMain(HUB_GUIDE, {
+      "The hub's agent never sees the credential that writes":
         "the publisher, does the rest with a credential the agent never sees",
-    },
-    {
-      says: "A merge names the commit, so GitHub refuses a moved branch",
-      file: "packages/dispatcher/src/publisher/merge-github.ts",
-      holds: "sha: target.headSha,",
-    },
-    {
-      says: "Merge when ready also covers later repairs, for seven days",
-      file: HUB_GUIDE,
-      holds: "seven days and follows repair pushes the Hub can prove",
-    },
-    {
-      says: "A change to a protected file waits for a person before it is pushed",
-      file: HUB_GUIDE,
-      holds:
+      "Merge when ready also covers later repairs, for seven days":
+        "seven days and follows repair pushes the Hub can prove",
+      "A change to a protected file waits for a person before it is pushed":
         "publisher waits for the owner of the host only when the change touches a protected path",
-    },
-    {
-      says: "A team can switch that wait off",
-      file: HUB_GUIDE,
-      holds: "settings disables the approval wait for those changes.",
-    },
-    {
-      says: "What nobody read keeps a pull request from ready",
-      file: "tools/packages/hub-merge-blockers.test.ts",
-      holds: "a summary that nobody read or that cannot be read is never ready",
-    },
-    {
-      says: "One offer of work has one winner",
-      file: "tools/packages/hub-lease.test.ts",
-      holds:
-        "one offer has one winner, and a lost reply gets the first answer again",
-    },
-    {
-      says: "A result that comes too late is not published",
-      file: "tools/design/hub-storage-result.test.ts",
-      holds:
-        "a proposal of a stopped or expired attempt is kept but cannot be published",
-    },
-    {
-      says: "Five rounds of a kind reach a person",
-      file: HUB_GUIDE,
-      holds: "A person takes over after five rounds of a kind",
-    },
-    {
-      says: "So do two in a row that change nothing",
-      file: HUB_GUIDE,
-      holds:
+      "A team can switch that wait off":
+        "settings disables the approval wait for those changes.",
+      "Five rounds of a kind reach a person":
+        "A person takes over after five rounds of a kind",
+      "So do two in a row that change nothing":
         "After five rounds for comments and checks, or after two in a row that left the",
-    },
-  ] as readonly Evidence[],
-  practices: [
-    ...released(criteria("M0-instruction-architecture"), {
-      "The instructions are measured against the smallest limit":
-        "CI measures the always-loaded context against the smallest budget of every runtime and reviewer that reads it",
     }),
-    ...released(criteria("M1-gates-enforcement-ladder"), {
-      "A check that could not read its input does not pass":
-        "reports a missing or unreadable input",
+    ...onMain("packages/dispatcher/src/publisher/merge-github.ts", {
+      "A merge names the commit, so GitHub refuses a moved branch":
+        "sha: target.headSha,",
     }),
-    ...released(criteria("M2-generated-artifact-freshness"), {
-      "A generated file that differs from its source fails":
-        "a CI drift check that fails when the file is stale",
+    ...onMain("tools/packages/hub-merge-blockers.test.ts", {
+      "What nobody read keeps a pull request from ready":
+        "a summary that nobody read or that cannot be read is never ready",
     }),
-    ...released(criteria("M3-change-area-catalog"), {
-      "The files a change touches decide which jobs run":
-        "CI job selection is driven by the resolver",
+    ...onMain("tools/packages/hub-lease.test.ts", {
+      "One offer of work has one winner":
+        "one offer has one winner, and a lost reply gets the first answer again",
     }),
-    ...released(criteria("M4-docs-governance"), {
-      "A check reads the owner and the date of each document":
-        "A check validates every doc's frontmatter against the schema",
-    }),
-    ...released(criteria("M5-adr-practice"), {
-      "A decision that can be tested becomes a check":
-        "a checker enforces them on changed code in CI",
-    }),
-    ...released(criteria("M6-feature-delivery-pipeline"), {
-      "Each stage is challenged before the next one uses it":
-        "red-team critique clears before the next stage consumes the artifact",
-    }),
-    ...released(criteria("M7-pr-lifecycle-review"), {
-      "A reviewer takes nothing from the change it reviews":
-        "never the PR head it reviews",
-    }),
-    ...released(criteria("M8-learning-loop"), {
-      "A missed mistake is recorded, and the reviewer gets a new point":
-        "classify, file with a durable id, pre-fix fixture, additive lens, validate, measure",
-    }),
-    ...released(criteria("M9-tasks-memory"), {
-      "A label keeps an issue for a person":
-        "revokes autonomous execution/merge for the issue and its PR",
-    }),
-    ...released(criteria("M10-environments-deploy"), {
-      "Only what passed after the merge is deployed":
-        "is advanced only by the post-merge verification stage passing",
-    }),
-    ...released(criteria("M11-process-observability"), {
-      "A schedule that stopped is reported":
-        "so a schedule that stopped running never reads as green",
-    }),
-    ...released(criteria("M12-parallel-agent-ergonomics"), {
-      "Each checkout has its own port":
-        "the same worktree identity always maps to the same in-range port",
-    }),
-    ...released(criteria("M12-parallel-agent-ergonomics"), {
-      "Each checkout has its own test data":
-        "each worktree's data namespace is derived from its identity by a script",
-    }),
-    ...released(criteria("M13-pipeline-economy"), {
-      "A job that was skipped after a failure does not pass":
-        "fails when a selected job failed, was cancelled or was skipped because a job it needs failed",
-    }),
-    ...released(criteria("M14-testing-strategy"), {
-      "A test job that ran no test fails":
-        "fails when that suite executed zero tests",
-    }),
-    ...released(criteria("M15-contracts-errors"), {
-      "A merged migration is not edited":
-        "A gate in CI fails a change that modifies, renames or deletes a migration file the base branch already holds",
-    }),
-    ...released(criteria("M16-releases-versions"), {
-      "A version is tagged once its own commit passed":
-        "only once that commit's own required checks have passed",
+    ...onMain("tools/design/hub-storage-result.test.ts", {
+      "A result that comes too late is not published":
+        "a proposal of a stopped or expired attempt is kept but cannot be published",
     }),
   ] as readonly Evidence[],
+  practices: Object.entries(ASKED).flatMap(([name, asked]) =>
+    released(criteria(name), asked),
+  ),
 } as const satisfies Record<string, readonly Evidence[]>;
 
 /** The parts of the page in the evidence page's order. */

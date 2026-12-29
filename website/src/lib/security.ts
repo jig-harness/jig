@@ -259,17 +259,18 @@ export const POINTS: readonly Point[] = [
   },
 ];
 
+/** What a file on main holds: each statement with its words. */
+export const onMain = (
+  file: string,
+  held: Record<string, string>,
+): Evidence[] =>
+  Object.entries(held).map(([says, holds]) => ({ says, file, holds }));
+
 /** What a file of the released plugin holds: each statement with its words. */
 export const released = (
   file: string,
   held: Record<string, string>,
-): Evidence[] =>
-  Object.entries(held).map(([says, holds]) => ({
-    says,
-    file,
-    holds,
-    at: RELEASED,
-  }));
+): Evidence[] => onMain(file, held).map((e) => ({ ...e, at: RELEASED }));
 
 export const SECURITY_EVIDENCE = {
   follow: [
