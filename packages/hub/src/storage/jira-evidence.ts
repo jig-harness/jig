@@ -146,6 +146,10 @@ export interface KeptStops {
   readonly evidence?: EvidenceBySource;
   /** The projects of which more evidence came than their list has room for. */
   readonly unlisted?: Readonly<Record<string, true>>;
+  /** The time from which on evidence counts in a project that stayed stopped
+   * while the operator confirmed the others, because it was not configured. The
+   * first confirmation that covers the project ends it with the stop. */
+  readonly ownSinceMs?: Readonly<Record<string, number>>;
 }
 
 /** What stops one Jira project. */
@@ -176,9 +180,10 @@ const settledOf = (
   read: readonly FoundEvidence[],
   known: readonly FoundEvidence[],
   confirmedAtMs: number,
+  sinceMs = confirmedAtMs,
 ): readonly FoundEvidence[] =>
   [...read, ...known]
-    .filter(({ atMs }) => atMs >= newsFrom(confirmedAtMs))
+    .filter(({ atMs }) => atMs >= newsFrom(sinceMs))
     .map((one) => ({ ...one, atMs: Math.min(one.atMs, confirmedAtMs) }))
     .filter(
       (one, at, all) => all.findIndex((other) => isSame(one, other)) === at,
@@ -190,7 +195,8 @@ const unlessEmpty = <Kept extends object>(kept: Kept): Kept | undefined =>
 
 /** What the owner's record says after a confirmation at `confirmedAtMs`. It
  * speaks for the configured projects, because the operator was shown no other: a
- * stopped project that is not configured stays stopped, with what is kept of it.
+ * stopped project that is not configured stays stopped, with what is kept of it
+ * and its own time, at first `lastMs`, when the operator spoke for all before.
  * `settled` is what the confirmation covers although its time does not say so. */
 export function afterWord(
   {
@@ -198,10 +204,14 @@ export function afterWord(
     otherHubs,
   }: { readonly settled?: EvidenceBySource; readonly otherHubs?: KeptStops },
   confirmedAtMs: number,
+  lastMs: number,
   isConfigured: (key: string) => boolean,
 ): { readonly settled?: EvidenceBySource; readonly otherHubs?: KeptStops } {
   const { seen = {}, evidence = {}, unlisted = {} } = otherHubs ?? {};
   const left = Object.keys(evidence).filter((key) => !isConfigured(key));
+  const ownSinceMs = Object.fromEntries(
+    left.map((key) => [key, otherHubs?.ownSinceMs?.[key] ?? lastMs]),
+  );
   const only = <Value>(values: Readonly<Record<string, Value>>) =>
     Object.fromEntries(
       Object.entries(values).filter(([key]) => left.includes(key)),
@@ -213,7 +223,7 @@ export function afterWord(
           const read = left.includes(key) ? [] : (evidence[key] ?? []);
           return [
             key,
-            settledOf(read, settled[key] ?? [], confirmedAtMs),
+            settledOf(read, settled[key] ?? [], confirmedAtMs, ownSinceMs[key]),
           ] as const;
         })
         .filter(([, covered]) => covered.length),
@@ -228,6 +238,7 @@ export function afterWord(
         sinceMs: confirmedAtMs,
         seen: only(seen),
         evidence: still,
+        ownSinceMs,
         ...(stillUnlisted && { unlisted: stillUnlisted }),
       },
     }),

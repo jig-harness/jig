@@ -444,7 +444,7 @@ test("a person reads before and after the word that more evidence came than is l
   });
   for (const text of marked.texts) {
     expect(text).toMatch(/not listed/);
-    expect(text).toContain("confirmation covers it too");
+    expect(text).toContain("five minutes before");
   }
   await together(world, 6 * MINUTE);
   expect(await bindings.confirm(JIRA_INSTANCE, "operator")).toMatchObject({

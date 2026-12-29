@@ -24,7 +24,8 @@ export interface StoppedProject {
   readonly repositoryId: string;
   /** All that the Hub keeps. */
   readonly evidence: readonly ShownEvidence[];
-  /** Says that more came than the Hub keeps, and that a confirmation covers it. */
+  /** Says that more came than the Hub keeps, and up to when a confirmation
+   * covers it. */
   readonly notListed?: string;
   /** Everything that a person has to know before they confirm. */
   readonly hint: string;
@@ -75,7 +76,7 @@ function shownBy(evidence: readonly ShownEvidence[]) {
   return `${said.join("; ")}.${reasons.map((of) => WHY[of].so).join("")}`;
 }
 
-const NOT_LISTED = `More evidence than these ${MAX_KEPT} pieces came. The rest is not listed, and the confirmation covers it too.`;
+const NOT_LISTED = `More evidence than these ${MAX_KEPT} pieces came. The rest is not listed. The confirmation covers it too, up to five minutes before the confirmation.`;
 
 /** The first piece and how many more there are, with all that a person needs to
  * find and confirm it. A long key leaves less room, and the last form always
@@ -89,10 +90,10 @@ function cardOf(
   const { what, short, brief } = WHY[reason];
   const rest = more ? ` and ${more} more (see doctor)` : "";
   const unlisted = hasUnlisted
-    ? " More came that is not listed. The confirmation covers it too."
+    ? " More came, not listed. The confirmation covers it up to five minutes before."
     : "";
   const last = hasUnlisted
-    ? `Issue ID ${itemId}, ${brief} ${id}${rest}, plus unlisted ones. To confirm all: ${command}`
+    ? `Issue ID ${itemId}, ${brief} ${id}${rest}, plus unlisted. Confirms all to 5 min ago: ${command}`
     : `Issue ID ${itemId}, ${brief} ${id}${rest}. To confirm: ${command}`;
   return (
     [
