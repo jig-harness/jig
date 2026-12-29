@@ -514,7 +514,10 @@ test("validateStorageParts keeps an unmeasured file green with a named notice an
   const withAddedParts = dealt(withAddedFiles, storagePartFiles.length);
   const addedResult = validateStorageParts(withAddedFiles, withAddedParts);
   expect(addedResult.problems).toEqual([]);
-  expect(addedResult.unmeasured).toEqual([added]);
+  expect(addedResult.unmeasured).toContain(added);
+  expect(addedResult.unmeasured).toEqual(
+    withAddedFiles.filter((file) => !hasMeasuredSeconds(file)),
+  );
   const notice = formatUnmeasuredNotice(addedResult.unmeasured);
   expect(notice).toContain(added);
   expect(notice).toContain(`${DEFAULT_SECONDS} s`);
@@ -559,6 +562,28 @@ test("validateStorageParts keeps an unmeasured file green with a named notice an
   expect(
     validateStorageParts(storageTests, storageParts, withStaleEntry).problems,
   ).toContain(`SECONDS entry "deleted-file" has no matching storage test file`);
+});
+
+test("secondsOf ignores inherited Object.prototype keys such as constructor", () => {
+  const proto = "tools/design/hub-storage-constructor.test.ts";
+  expect(hasMeasuredSeconds(proto)).toBe(false);
+  expect(secondsOf(proto)).toBe(DEFAULT_SECONDS);
+
+  const withProto = [...storageTests, proto].sort();
+  const parts = dealt(withProto, storagePartFiles.length);
+  const result = validateStorageParts(withProto, parts);
+  expect(result.problems).toEqual([]);
+  expect(result.unmeasured).toContain(proto);
+  expect(result.unmeasured).toEqual(
+    withProto.filter((file) => !hasMeasuredSeconds(file)),
+  );
+  for (const part of parts) {
+    const slowWall = estimatedPartWallSeconds(part, {
+      factor: SLOW_RUNNER_FACTOR,
+    });
+    expect(Number.isFinite(slowWall)).toBe(true);
+    expect(slowWall).toBeLessThanOrEqual(SLOW_RUNNER_TARGET_SECONDS);
+  }
 });
 
 test("timingSummary reports expected and real seconds with any part multiplier", async () => {

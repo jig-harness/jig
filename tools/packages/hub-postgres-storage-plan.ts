@@ -38,8 +38,8 @@ export const DEFAULT_SECONDS = 30;
 
 /** 95th-percentile slow hosted runner factor across 100 jobs (20 green `main`
  * runs, 2026-12-28 to 2026-12-29). Target 130 s at 1.39x still ends within the
- * 160 s limit at 1.7x (130 / 1.39 * 1.7 = 159.0 s <= 160 s), and the slowest
- * runner in the last hosted run was 1.40x. */
+ * 160 s limit at 1.7x (130 / 1.39 * 1.7 = 159.0 s <= 160 s); the slowest
+ * runner seen on `main` (part 2 of `e38ffd641b`) reached 1.56x. */
 export const SLOW_RUNNER_FACTOR = 1.39;
 export const SLOW_RUNNER_TARGET_SECONDS = 130;
 
@@ -128,7 +128,12 @@ export const hasMeasuredSeconds = (
 export const secondsOf = (
   file: string,
   table: Readonly<Record<string, number>> = SECONDS,
-) => table[shortNameOf(file)] ?? DEFAULT_SECONDS;
+): number => {
+  const name = shortNameOf(file);
+  return Object.hasOwn(table, name)
+    ? (table[name] ?? DEFAULT_SECONDS)
+    : DEFAULT_SECONDS;
+};
 
 export interface StoragePartsValidation {
   readonly problems: readonly string[];
@@ -167,7 +172,7 @@ function staleSecondsProblems(
 ): string[] {
   const presentNames = new Set(files.map(shortNameOf));
   return Object.keys(table)
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .filter((name) => !presentNames.has(name))
     .map((name) => `SECONDS entry "${name}" has no matching storage test file`);
 }
