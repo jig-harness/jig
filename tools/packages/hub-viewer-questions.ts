@@ -40,6 +40,7 @@ const write = (workId: string) => ({
 /** What each route is asked about hidden work: once or in several forms. */
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
+  "api.describe": () => [{}],
   "health.check": () => [{}],
   "health.use": () => [{}],
   "health.stall": () => [{}],
@@ -143,6 +144,10 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "request.show": ({ requestId }) => [{ requestId }],
   "receipt.get": ({ issue: one }) => [{ workId: one, receiptId: "r1" }],
   "thread.get": ({ pull }) => [{ workId: pull, threadId: "t1" }],
+  "working-set": ({ repository }) => [
+    {},
+    { repositories: [repository], expectedRevision: 0 },
+  ],
 };
 
 /** Every route a viewer reaches, on both listeners. */
