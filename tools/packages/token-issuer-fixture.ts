@@ -18,13 +18,15 @@ interface Issued {
   readonly installationId: string;
 }
 
-const nowMs = () => Temporal.Now.instant().epochMilliseconds;
-
 function claims(part = ""): Record<string, unknown> {
   return JSON.parse(Buffer.from(part, "base64url").toString());
 }
 
-export function tokenIssuer() {
+/** `nowMs` is the clock that ends a token: the one that the programs of a test
+ * read, where the test sets that. */
+export function tokenIssuer(
+  nowMs = () => Temporal.Now.instant().epochMilliseconds,
+) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", {
     modulusLength: 2048,
   });

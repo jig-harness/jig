@@ -36,6 +36,11 @@ import {
 } from "./source-bindings/github-registry.ts";
 
 export const PRELOAD = join(import.meta.dirname, "hub-sources-preload.ts");
+/** The same, with a second between two reads that deliveries ask for. */
+export const SOONER_PRELOAD = join(
+  import.meta.dirname,
+  "hub-sources-sooner-preload.ts",
+);
 
 export function webhookHealth(feed: string, token: string) {
   return sendRequest(new URL(feed), {
@@ -527,6 +532,26 @@ export async function openSources(
         ? await appLog(request)
         : await answer(request)),
   });
+  /** What the follow-up of a merge reads of the review threads. */
+  const showThreads = (
+    read: (number: number) => Record<string, unknown> | undefined,
+  ) => {
+    answers.JigFollowupThreads = (_state, { number = 0 }) => {
+      const pull = read(number);
+      return repositoryAnswer({
+        pullRequest: pull && {
+          number,
+          merged: pull.state === "MERGED",
+          mergeCommit: pull.mergeCommit,
+          reviewThreads: pull.followupThreads ?? {
+            nodes: [],
+            totalCount: 0,
+            pageInfo: noMore,
+          },
+        },
+      });
+    };
+  };
   return {
     registry,
     /** What each source query is answered with, by operation name. */
@@ -562,21 +587,7 @@ export async function openSources(
         const baseRef = { target: { oid: pull.baseRefOid, file: null } };
         return repositoryAnswer({ pullRequest: { ...pull, baseRef } });
       };
-      answers.JigFollowupThreads = (_state, { number = 0 }) => {
-        const pull = read(number);
-        return repositoryAnswer({
-          pullRequest: pull && {
-            number,
-            merged: pull.state === "MERGED",
-            mergeCommit: pull.mergeCommit,
-            reviewThreads: pull.followupThreads ?? {
-              nodes: [],
-              totalCount: 0,
-              pageInfo: noMore,
-            },
-          },
-        });
-      };
+      showThreads(read);
       answers.JigPulls = () =>
         repositoryAnswer({
           pullRequests: {
@@ -593,6 +604,7 @@ export async function openSources(
         text: "ci:\n  required_checks: [gates]\n",
         isTruncated: false,
       };
+      showThreads(() => pullData(read()));
       // What the Hub reads before it knows that it looks after it.
       answers.JigPull = () =>
         repositoryAnswer({ pullRequest: pullData(read()) });

@@ -5,11 +5,15 @@
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries } from "./connection.ts";
 
-const FAMILIES = sql`('trusted-confirmation','connector-hint')`;
+const FAMILY_NAMES = ["trusted-confirmation", "connector-hint"] as const;
+const FAMILIES = sql.raw(`('${FAMILY_NAMES.join("','")}')`);
 
-/** When the source last changed the item, or when the Hub last heard of it if
- * the source gave no time. In SQL, for an item aliased `i`. */
-const changedMs = sql`(SELECT MAX(COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms))
+/** When the source last changed the item, as one record `e` says, or when the
+ * Hub heard of it if the source gave no time. */
+const recordMs = sql`COALESCE(NULLIF(json_extract(e.body,'$.sourceUpdatedAtMs'),0),e.occurred_ms)`;
+
+/** The latest of these times. In SQL, for an item aliased `i`. */
+const changedMs = sql`(SELECT MAX(${recordMs})
   FROM event_record AS e WHERE e.p=i.p AND e.entity=i.item
     AND e.family IN ${FAMILIES})`;
 
@@ -107,83 +111,196 @@ function keep(
 const changeStamp = sql`(SELECT count(*)||':'||max(e.revision)||':'||max(e.rowid)
   FROM event_record AS e WHERE e.p=i.p AND e.family IN ${FAMILIES} AND e.entity=i.item)`;
 
-/** The columns `changed` and `stamp` of a list's row read, for an item
- * aliased `i`. A search reads the few items it keeps one by one afterwards; a
- * pinned reader reads stamps and keeps the times; any other reads the times. */
-export function changeColumns(db: Queries, search: unknown): SQL {
-  if (search !== undefined) return sql`NULL AS changed,NULL AS stamp`;
-  if (!keptOf(db)) return sql`${changedMs} AS changed,NULL AS stamp`;
-  return sql`NULL AS changed,${changeStamp} AS stamp`;
-}
+/** The column `changed` of a list's row read, for an item aliased `i`. A
+ * search and a pinned reader leave it out: `changeReader` finds the times. */
+export const changeField = (db: Queries, search: unknown): SQL =>
+  search !== undefined || keptOf(db)
+    ? sql`NULL AS changed`
+    : sql`${changedMs} AS changed`;
 
-interface StampedRow {
+interface ItemKey {
   readonly p: string;
   readonly item: string;
+}
+interface StampedRow extends ItemKey {
+  readonly instance: string;
+  readonly generation: bigint;
   readonly stamp: string | null;
 }
 
-/** How a list finds each row's change time when `changeColumns` left it
- * out, or undefined when the row read has it. */
-export function changeReader(
+/** Of how many items one statement reads the stamps: few at first, then as many
+ * as have about `STAMPED_RECORDS`, by the items before them. On a server each
+ * statement is a round trip, and each holds the loop until it is done. */
+const FEWEST_STAMPED = 32;
+const MOST_STAMPED = 200;
+const STAMPED_RECORDS = 20_000;
+/** Of about how many records one statement reads the bodies. Each may be a page
+ * of its own that is not in memory. */
+const READ_RECORDS = 500;
+/** Where a pinned reader finds how many items it asks for next. */
+const NEXT_STAMPED = "next-stamped-items";
+
+/** How a list finds each row's change time when `changeField` left it
+ * out, or undefined when the row read has it. It pauses between statements. */
+export function* changeReader(
   db: Queries,
   search: unknown,
-  rows: readonly StampedRow[],
-): ((partition: string, item: string) => bigint | null) | undefined {
-  if (search !== undefined)
-    return (partition, item) => sourceChangedAt(db, partition, item);
+  rows: readonly ItemKey[],
+): Generator<
+  void,
+  ((partition: string, item: string) => bigint | null) | undefined
+> {
   const kept = keptOf(db);
-  return kept ? keptChanges(db, kept, rows) : undefined;
+  if (kept) return yield* keptChanges(db, kept, rows);
+  return search === undefined
+    ? undefined
+    : (partition, item) => sourceChangedAt(db, partition, item);
 }
 
 /** The change times of a list's rows: kept where an item's stamp is as it
- * was, and read in one statement for all the others. */
-function keptChanges(db: Queries, kept: Kept, rows: readonly StampedRow[]) {
-  const root = first<{ instance: string; generation: bigint }>(
-    db,
-    sql`SELECT instance_id AS instance,generation FROM instance_root WHERE singleton=1`,
-  );
-  if (!root)
-    return (partition: string, item: string) =>
-      sourceChangedAt(db, partition, item);
-  const keyOf = (partition: string, item: string) =>
-    JSON.stringify([root.instance, String(root.generation), partition, item]);
-  const { found, missing } = knownChanges(kept, rows, keyOf);
-  for (const { p, item, changed } of readChanges(db, [...missing.values()])) {
-    const key = keyOf(p, item);
-    found.set(key, changed);
-    keep(kept, key, { stamp: missing.get(key)?.stamp ?? "", at: changed });
+ * was, and read for the others. */
+function* keptChanges(db: Queries, kept: Kept, rows: readonly ItemKey[]) {
+  const itemKey = (p: string, item: string) => JSON.stringify([p, item]);
+  const found = new Map<string, bigint | null>();
+  for (let start = 0; start < rows.length; ) {
+    yield;
+    const missing = new Map<string, StampedRow>();
+    const asked = rows.slice(start, start + stampedNext(db));
+    start += asked.length;
+    for (const row of readStamps(db, asked)) {
+      // An item without records has no time.
+      if (row.stamp === null) continue;
+      const known = kept.get(keptKey(row));
+      if (known?.stamp === row.stamp) {
+        keep(kept, keptKey(row), known);
+        found.set(itemKey(row.p, row.item), known.at);
+      } else missing.set(itemKey(row.p, row.item), row);
+    }
+    for (const { p, item, changed } of yield* readInParts(db, [
+      ...missing.values(),
+    ])) {
+      const row = missing.get(itemKey(p, item));
+      found.set(itemKey(p, item), changed);
+      if (row?.stamp)
+        keep(kept, keptKey(row), { stamp: row.stamp, at: changed });
+    }
   }
   return (partition: string, item: string) =>
-    found.get(keyOf(partition, item)) ?? null;
+    found.get(itemKey(partition, item)) ?? null;
 }
 
-/** The rows whose stamp is as kept, with their times, and the others. A row
- * without records has no time and is in neither. */
-function knownChanges(
-  kept: Kept,
-  rows: readonly StampedRow[],
-  keyOf: (partition: string, item: string) => string,
-) {
-  const found = new Map<string, bigint | null>();
-  const missing = new Map<string, StampedRow>();
+/** The key `stampOf` gives the same item. */
+const keptKey = ({ instance, generation, p, item }: StampedRow) =>
+  JSON.stringify([instance, String(generation), p, item]);
+
+/** How many records the item has. */
+const recordsOf = (row: StampedRow) => Number.parseInt(row.stamp ?? "0", 10);
+
+/** The items in parts of about `READ_RECORDS` records, which a stamp counts.
+ * An item with more is a part of its own, which `readLongChange` splits. */
+function partsOf(rows: readonly StampedRow[]): StampedRow[][] {
+  const parts: StampedRow[][] = [];
+  let records = Infinity;
   for (const row of rows) {
-    if (row.stamp === null) continue;
-    const key = keyOf(row.p, row.item);
-    const known = kept.get(key);
-    if (known?.stamp === row.stamp) {
-      keep(kept, key, known);
-      found.set(key, known.at);
-    } else missing.set(key, row);
+    const own = recordsOf(row);
+    if (records + own > READ_RECORDS) {
+      parts.push([]);
+      records = 0;
+    }
+    parts.at(-1)?.push(row);
+    records += own;
   }
-  return { found, missing };
+  return parts;
+}
+
+/** The given items as the table `i`. */
+const itemsIn = (rows: readonly ItemKey[]) =>
+  sql`(SELECT json_extract(value,'$[0]') AS p,json_extract(value,'$[1]') AS item
+    FROM json_each(${JSON.stringify(rows.map(({ p, item }) => [p, item]))})) AS i`;
+
+const stampedNext = (db: Queries) =>
+  Number(db.pinned?.get(NEXT_STAMPED) ?? FEWEST_STAMPED);
+
+/** The stamps of the given items, in one statement. */
+function readStamps(db: Queries, rows: readonly ItemKey[]) {
+  const stamped = db.all<StampedRow>(
+    sql`SELECT (SELECT instance_id FROM instance_root WHERE singleton=1) AS instance,
+      (SELECT generation FROM instance_root WHERE singleton=1) AS generation,
+      i.p,i.item,${changeStamp} AS stamp FROM ${itemsIn(rows)}`,
+  );
+  const records = stamped.reduce((sum, row) => sum + recordsOf(row), 1);
+  const next = Math.floor((STAMPED_RECORDS * rows.length) / records);
+  db.pinned?.set(
+    NEXT_STAMPED,
+    Math.min(MOST_STAMPED, Math.max(FEWEST_STAMPED, next)),
+  );
+  return stamped;
+}
+
+interface ChangedRow extends ItemKey {
+  readonly changed: bigint | null;
 }
 
 /** The change times of the given items, in one statement. */
-function readChanges(db: Queries, rows: readonly StampedRow[]) {
-  if (!rows.length) return [];
-  const asked = JSON.stringify(rows.map((row) => [row.p, row.item]));
-  return db.all<{ p: string; item: string; changed: bigint | null }>(
-    sql`SELECT i.p,i.item,${changedMs} AS changed FROM (SELECT json_extract(value,'$[0]') AS p,
-      json_extract(value,'$[1]') AS item FROM json_each(${asked})) AS i`,
+const readChanges = (db: Queries, rows: readonly ItemKey[]) =>
+  db.all<ChangedRow>(
+    sql`SELECT i.p,i.item,${changedMs} AS changed FROM ${itemsIn(rows)}`,
   );
+
+/** The change times of the given items, with a pause before each statement. */
+function* readInParts(db: Queries, rows: readonly StampedRow[]) {
+  const found: ChangedRow[] = [];
+  for (const part of partsOf(rows)) {
+    const [row] = part;
+    if (row && recordsOf(row) > READ_RECORDS)
+      found.push(yield* readLongChange(db, row));
+    else {
+      yield;
+      found.push(...readChanges(db, part));
+    }
+  }
+  return found;
 }
+
+/** The later of two parts' times. A time that damage made a text is above every
+ * number, as in one statement, so that the caller refuses it. */
+const later = (a: bigint | null, b: bigint | null) => {
+  const [isText, isOther] = [a, b].map((at: unknown) => typeof at === "string");
+  if (isText !== isOther) return isText ? a : b;
+  return a === null || (b !== null && b > a) ? b : a;
+};
+
+/** The change time of one item with many records, `READ_RECORDS` of them in
+ * each statement, in the order of the primary key. */
+function* readLongChange(
+  db: Queries,
+  { p, item }: ItemKey,
+): Generator<void, ChangedRow> {
+  let changed: bigint | null = null;
+  for (const family of FAMILY_NAMES) {
+    let after: bigint | null = -1n;
+    while (after !== null) {
+      yield;
+      const part = readNext(db, { p, item }, family, after);
+      changed = later(changed, part.at);
+      after = part.last;
+    }
+  }
+  return { p, item, changed };
+}
+
+/** The latest time of the item's next records after a revision, and the last
+ * revision among them, or null when there are none. */
+const readNext = (
+  db: Queries,
+  { p, item }: ItemKey,
+  family: string,
+  after: bigint,
+) =>
+  first<{ at: bigint | null; last: bigint | null }>(
+    db,
+    sql`SELECT MAX(${recordMs}) AS at,MAX(e.revision) AS last FROM (
+      SELECT revision,occurred_ms,body FROM event_record
+      WHERE p=${p} AND family=${family} AND entity=${item} AND revision>${after}
+      ORDER BY revision LIMIT ${READ_RECORDS}) AS e`,
+  ) ?? { at: null, last: null };

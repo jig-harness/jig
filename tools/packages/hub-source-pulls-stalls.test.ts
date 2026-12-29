@@ -22,6 +22,13 @@ import {
   pullAnswer,
   REPOSITORY,
 } from "./hub-read-fixture.ts";
+import {
+  MEMBER,
+  mayDo,
+  merged,
+  openTakeover,
+  show,
+} from "./hub-takeover-fixture.ts";
 
 function fakeRefreshStorage(
   overrides: Partial<RefreshStorage>,
@@ -142,6 +149,56 @@ test("real GitHub reader throwing in PullRead.finish leaves nothing for the next
   expect(result.samples).toEqual([
     { name: "source-pulls.read", milliseconds: 155, rows: 0, bytes: 0 },
   ]);
+});
+
+test("the question who may write is a wait, and the work after its answer counts", async () => {
+  await using on = await openTakeover();
+  expect(await on.takeOver()).toMatchObject({ recorded: true });
+  const { reads } = on;
+  const report = `Done.\n<!-- jig:followup ${"a".repeat(32)} -->`;
+  let elapsed = 0;
+  let asked = 0;
+  show(reads, {
+    comments: [{ body: report, by: "NONE", author: MEMBER }],
+    more: merged,
+  });
+  reads.answer("JigReviewPermission", async () => {
+    asked += 1;
+    await flush();
+    elapsed += 5_000;
+    await flush();
+    return mayDo("write", MEMBER.login, MEMBER.databaseId);
+  });
+  const samples: LoopStall[] = [];
+  const original = TextEncoder.prototype.encode;
+  // Only a report whose author can write is digested, so after the answer.
+  const witness = spyOn(TextEncoder.prototype, "encode").mockImplementation(
+    function (this: TextEncoder, text?: string) {
+      if (text === report) elapsed += 155;
+      return original.call(this, text);
+    },
+  );
+  try {
+    using _monitor = enableLoopStalls({
+      emit: (stall) => samples.push(stall),
+      now: () => elapsed,
+    });
+    const [answer] = await observeLoopPass("source-pulls", () =>
+      reads.github.readPulls(
+        REPOSITORY.repositoryId,
+        [PULL],
+        new AbortController().signal,
+      ),
+    );
+    await flush();
+    expect(answer).toMatchObject({ ok: true, value: { kind: "found" } });
+    expect(asked).toBe(1);
+    expect(samples).toEqual([
+      { name: "source-pulls", milliseconds: 155, rows: 0, bytes: 0 },
+    ]);
+  } finally {
+    witness.mockRestore();
+  }
 });
 
 test("stale-evidence retry attributes real-reader finish work to source-pulls.read, not refresh", async () => {

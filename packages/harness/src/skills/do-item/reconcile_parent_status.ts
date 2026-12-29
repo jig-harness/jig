@@ -101,14 +101,27 @@ function extractTailReason(
   postMergeState: PostMergeState,
   parentHasManualOps: boolean,
 ): string {
-  const lead = "Every remaining incomplete sub-issue is an extractable tail — ";
-  const extract =
-    "verify an ACCEPT or ACCEPT-WITH-FOLLOWUPS verdict from /jig:accept-epic, or a recorded human waiver (the sweep's --accept); then extract each tail, link and comment it back to this epic, and move it to its standing destination. An ACCEPT-WITH-FOLLOWUPS does not close the epic: settle it with epic-sweep.ts --settle-followups and run a fresh /jig:accept-epic, whose clean ACCEPT closes via epic-sweep.ts --close-accepted";
+  const lead = "Every remaining incomplete sub-issue is an extractable tail";
+  const sweep =
+    "A person closes the epic later, with the sweep, on an ACCEPT-WITH-FOLLOWUPS verdict from /jig:accept-epic (epic-sweep.ts --settle-followups) or a recorded human waiver (its --accept): on their confirmation the sweep extracts each tail, links and comments it back to this epic, moves it to its standing destination and closes the epic.";
   if (parentHasManualOps)
-    return `${lead}but the PARENT itself carries ${labels.manualOps}. ${extract.replace("verify", "Verify")}. Leave the epic open and transition it to "${states.ops_pending}" until its own operator checklist clears.`;
+    return `${lead}, but the PARENT itself carries ${labels.manualOps}. Now: leave the epic open and transition it to "${states.ops_pending}", where it stays until its own operator checklist clears or the sweep records its steps on the standing list. ${sweep}`;
   if (postMergeState !== "done")
-    return `${lead}${extract}. Leave the epic open and transition it to do_item.post_merge_state "${states[postMergeState]}".`;
-  return `${lead}${extract}.`;
+    return `${lead}. Now: leave the epic open and transition it to do_item.post_merge_state "${states[postMergeState]}". ${sweep}`;
+  return `${lead}. Now: leave the epic open. ${sweep}`;
+}
+
+/**
+ * The closing path an epic with open ordinary sub-issues may already have.
+ * The reconciler cannot tell whether the verdict still describes the epic, so
+ * the outcome stays the sub-issues' own and the sweep checks the verdict.
+ */
+function settlementNote(input: ReconcileInput): string {
+  return input.parentIsEpic !== false &&
+    input.acceptance?.unread !== true &&
+    input.acceptance?.verdict === "ACCEPT-WITH-FOLLOWUPS"
+    ? " The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS: a person may instead close it with epic-sweep.ts --settle-followups, which moves the open sub-issues out and refuses when the epic changed since the verdict. Report that choice."
+    : "";
 }
 
 const RUN_ACCEPT_EPIC = "Run /jig:accept-epic, and leave the epic open.";
@@ -147,7 +160,7 @@ const ACCEPTANCE_BLOCKS: Record<
   "ACCEPT-WITH-FOLLOWUPS": {
     verdict: "followups_required",
     reason:
-      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS, which does not close it. Remove the status-page entries in a pull request and merge it, then settle the follow-ups with epic-sweep.ts --settle-followups, then run a fresh /jig:accept-epic: its clean ACCEPT closes the epic via epic-sweep.ts --close-accepted. Leave the epic open.",
+      "The epic's newest acceptance verdict is ACCEPT-WITH-FOLLOWUPS: its main promise works and follow-ups remain. A person closes it with epic-sweep.ts --settle-followups, which records what is left and closes the epic on their confirmation. Leave the epic open until then.",
   },
 };
 
@@ -316,7 +329,7 @@ export function reconcileParentStatus(
     return decide(
       "keep_in_progress",
       null,
-      `At least one sub-issue is still in progress/todo/blocked — keep the parent "${states.in_progress}" and continue with Step 4b.${unmerged}`,
+      `At least one sub-issue is still in progress/todo/blocked — keep the parent "${states.in_progress}" and continue with Step 4b.${unmerged}${settlementNote(input)}`,
     );
   }
 
@@ -331,7 +344,7 @@ export function reconcileParentStatus(
   return decide(
     "set_status",
     parentState,
-    `All sub-issues are merged-and-parked but not all Done — capping the parent at the least-advanced sub-issue state ("${states[parentState]}").`,
+    `All sub-issues are merged-and-parked but not all Done — capping the parent at the least-advanced sub-issue state ("${states[parentState]}").${settlementNote(input)}`,
   );
 }
 

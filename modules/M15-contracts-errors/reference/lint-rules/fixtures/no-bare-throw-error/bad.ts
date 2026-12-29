@@ -1,4 +1,4 @@
-// expect: 8
+// expect: 10
 export function a(): never {
   throw new Error("x");
 }
@@ -22,4 +22,10 @@ export function g(): never {
 }
 export function h(): never {
   throw new Error();
+}
+export function i(): never {
+  throw new Error;
+}
+export function j(): never {
+  throw new globalThis.TypeError;
 }

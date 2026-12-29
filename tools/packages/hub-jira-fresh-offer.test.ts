@@ -102,6 +102,25 @@ for (const [name, change] of Object.entries(CHANGED))
     expect(world.jira.faults).toEqual([]);
   });
 
+test("an issue is offered once its blocker closes in a project that the Hub does not serve", async () => {
+  await using world = await openJiraHub();
+  const longAgo = world.clock.wallMs() - 3 * 24 * 60 * MINUTE;
+  const blocked = (category: "new" | "done") =>
+    world.jira.put(
+      jiraIssue(1, longAgo, {
+        issuelinks: [blockedBy("30001", "OUT-1", category)],
+      }),
+    );
+  blocked("new");
+  await using _running = await started(world, [1]);
+  expect(await offered(world)).toEqual([]);
+  // Jira leaves the time of the blocked issue as it was.
+  blocked("done");
+  await together(world, 11 * MINUTE);
+  expect(await offered(world)).toEqual([1]);
+  expect(world.jira.faults).toEqual([]);
+});
+
 const OUTAGES: Readonly<Record<string, () => Response>> = {
   "a 401": () => refused(401),
   "a 403": () => refused(403),
