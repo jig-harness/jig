@@ -3,19 +3,31 @@
 // stop and restore. Real log damage must still refuse as `recovery-unsafe`.
 import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
-import { expect, test } from "bun:test";
-import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
-import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { expect, spyOn, test } from "bun:test";
+import {
+  expectSpawnExit,
+  expectSpawnExitNot,
+} from "../../lib/test-helpers/expect-spawn-exit.ts";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createSystemClock } from "../../packages/hub/src/adapters/system-clock.ts";
 import { Refusal } from "../../packages/hub/src/program/failure.ts";
+import { mapBackupFailure } from "../../packages/hub/src/program/recovery-commands.ts";
 import {
   recoverAuthority,
   rehearseRestore,
 } from "../../packages/hub/src/program/recovery.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { writeBackup } from "../../packages/hub/src/storage/backup.ts";
+import { disk } from "../../packages/hub/src/storage/disk-flush.ts";
 import { provision } from "../../packages/hub/src/storage/program.ts";
 import { grant } from "../design/hub-storage-fixture.ts";
 import { withProgram } from "./hub-program-install.ts";
@@ -301,6 +313,101 @@ test("stale-fence during backup rehearsal refuses as hub-busy without restore ad
   expect(readdirSync(fx.dir).filter((f) => /backup/.test(f))).toEqual([]);
 });
 
+/** Let the database take `mib` more, without a change to its schema. */
+function widen(databasePath: string, mib: number) {
+  using db = new Database(databasePath);
+  db.run("CREATE TABLE filler(body)");
+  db.run("INSERT INTO filler VALUES (zeroblob(?))", [mib * 1024 * 1024]);
+  db.run("DROP TABLE filler");
+}
+
+test("the copy that a backup's rehearsal makes is paced too, and says when its disk is short", async () => {
+  using fx = openScratch();
+  widen(fx.storage.databasePath, 9);
+  const live = await openServing(fx.storage, fx.anchor);
+  const copyPace = { bytesPerSecond: 1024 ** 3 };
+  let revision = 0;
+  const backUp = () =>
+    writeBackup({ ...fx.storage, copyPace }, fx.backup, async (copy) => {
+      // The Hub decides after the first copy, so the rehearsal replays that.
+      revision += 1;
+      await live.authority.recordDirectoryGrant({
+        ...grant,
+        revision,
+        destinations: ["work"],
+      });
+      using port = openLocalRecoveryAnchor(fx.anchor, {
+        partitions: ["directory", "work"],
+      });
+      return await rehearseRestore({ log: port, coordinator: port }, copy);
+    });
+  const steps: string[] = [];
+  let isShort = true;
+  const free = spyOn(disk, "free").mockImplementation((folder) => {
+    const copy = folder.includes("-rehearsal-") ? "rehearsal" : "backup";
+    steps.push(copy);
+    return isShort && copy === "rehearsal" ? 0 : Number.MAX_SAFE_INTEGER;
+  });
+  try {
+    const error = await backUp().then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+    expect(steps).toEqual(["backup", "backup", "backup", "rehearsal"]);
+    // The program's own rehearsal wraps what stopped it.
+    for (const met of [error, new Refusal("recovery-unavailable", error)]) {
+      const refusal = mapBackupFailure(met, fx.storage.databasePath, fx.backup);
+      expect(refusal.code).toBe("storage-unavailable");
+      expect(refusal.message).toContain(`${fx.dir}: this disk has too little`);
+    }
+    expect(readdirSync(fx.dir).filter((f) => /backup/.test(f))).toEqual([]);
+    isShort = false;
+    await backUp();
+    expect(steps.slice(4)).toEqual([
+      ...["backup", "backup", "backup"],
+      ...["rehearsal", "rehearsal", "rehearsal"],
+    ]);
+  } finally {
+    free.mockRestore();
+    await live.close();
+  }
+  expect(await restoreCopy(fx.backup, fx.anchor, fx.storage)).toBe(1);
+});
+
+test("a backup keeps to the configured rate, and one that a signal ended leaves nothing after the next", async () => {
+  await withProgram(async ({ cwd, config, run, runBeside }) => {
+    const overrides = {
+      ...logAt(join(dirname(config.databasePath), "recovery-log.sqlite")),
+      backupMiBPerSecond: 1,
+    };
+    run("provision", overrides);
+    widen(config.databasePath, 40);
+    const out = join(cwd, "backups");
+    mkdirSync(out);
+    // At this rate the copy takes 40 seconds, so it is not over by then.
+    const preload = join(cwd, "stop-the-copy.js");
+    writeFileSync(
+      preload,
+      `require("node:child_process").spawn("/bin/sh", ["-c", 'until [ -s "$0"/*/hub.sqlite ]; do /bin/sleep 0.05; done; kill -TERM "$1"', ${JSON.stringify(out)}, String(process.pid)], { stdio: "ignore" });`,
+    );
+    const target = join(out, "hub.sqlite");
+    const began = performance.now();
+    const stopped = await runBeside("backup", { overrides, preload }, [target]);
+    expectSpawnExitNot(stopped, 0, "backup ended by a signal");
+    expect(performance.now() - began).toBeLessThan(30_000);
+    expect(readdirSync(out)).toEqual([
+      expect.stringMatching(/^hub-backup-unfinished-/),
+    ]);
+    const whole = await runBeside(
+      "backup",
+      { overrides: { ...overrides, backupMiBPerSecond: 10_000 } },
+      [target],
+    );
+    expectSpawnExit(whole, 0, "backup after a stopped one");
+    expect(readdirSync(out)).toEqual(["hub.sqlite"]);
+  });
+}, 60_000);
+
 async function expectLockedBackupBusy(which: "log" | "database") {
   await withProgram(async ({ cwd, config, run, runBeside }) => {
     const logPath = join(dirname(config.databasePath), "recovery-log.sqlite");
@@ -332,4 +439,60 @@ test("a persistently locked recovery log refuses backup as hub-busy without rest
 
 test("a persistently locked database refuses backup as hub-busy rather than storage-unavailable", async () => {
   await expectLockedBackupBusy("database");
+}, 60_000);
+
+test("a lock that arrives after the check and before the copy is tried again, and refuses as hub-busy when it stays", async () => {
+  await withProgram(async ({ cwd, config, run, runBeside }) => {
+    const overrides = logAt(
+      join(dirname(config.databasePath), "recovery-log.sqlite"),
+    );
+    run("provision", overrides);
+    /** Lock the database when a copy opens it, for this many copies. */
+    const lockedFor = async (copies: number) => {
+      const preload = join(cwd, `lock-${copies}-copies.js`);
+      writeFileSync(
+        preload,
+        `const { DatabaseSync } = require("node:sqlite");
+const { Database } = require("bun:sqlite");
+const exec = DatabaseSync.prototype.exec;
+let copies = 0;
+DatabaseSync.prototype.exec = function (sql) {
+  if (sql !== "BEGIN") return exec.call(this, sql);
+  copies += 1;
+  require("node:fs").writeSync(2, "copy " + copies + "\\n");
+  if (copies > ${copies}) return exec.call(this, sql);
+  this.close();
+  const blocker = new Database(${JSON.stringify(config.databasePath)});
+  blocker.run("PRAGMA locking_mode=EXCLUSIVE");
+  blocker.run("BEGIN EXCLUSIVE");
+  this.open();
+  exec.call(this, "PRAGMA busy_timeout=20");
+  const { prepare } = this;
+  this.prepare = (text) => {
+    try {
+      return prepare.call(this, text);
+    } finally {
+      blocker.run("ROLLBACK");
+      blocker.close();
+    }
+  };
+  return exec.call(this, sql);
+};`,
+      );
+      const target = join(cwd, `after-${copies}-locks.sqlite`);
+      const result = await runBeside("backup", { overrides, preload }, [
+        target,
+      ]);
+      return { result, target, tries: result.stderr.match(/^copy /gm)?.length };
+    };
+    const once = await lockedFor(1);
+    expectSpawnExit(once.result, 0, "backup after one lock");
+    expect(once.tries).toBe(2);
+    expect(existsSync(once.target)).toBe(true);
+    const always = await lockedFor(9);
+    expectSpawnExit(always.result, 1, "backup that is always locked");
+    expect(always.result.stderr).toContain("hub-busy");
+    expect(always.tries).toBe(4);
+    expect(existsSync(always.target)).toBe(false);
+  });
 }, 60_000);
