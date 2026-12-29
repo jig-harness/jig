@@ -8,6 +8,7 @@ import {
   glossary,
   moduleDoc,
   modules,
+  readme,
   skills,
 } from "../lib/data/index.ts";
 import {
@@ -40,7 +41,7 @@ const JOB_LABEL: Record<string, string> = {
 
 const PAGES: [string, string, string][] = [
   [
-    "From issue to merge",
+    readme().opening.headline.replace(/\.$/, ""),
     "/",
     "home jig overview start issue build check repair review merge in your session with a hub steps",
   ],

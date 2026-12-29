@@ -106,7 +106,7 @@ const ROOT_PAGES: readonly Link[] = [
   {
     title: "What's new",
     route: "/whats-new/",
-    note: "the latest releases of the jig plugin, and the open roadmap",
+    note: "what changed in each part of Jig, the latest releases you can install, and the open roadmap",
   },
   {
     title: "Earlier releases",
@@ -251,10 +251,10 @@ export function render(file: LlmsFile): string {
 
 /** README's headline and what Jig is, as the root file's summary and opening. */
 export function readmeLead(readme: string): { summary: string; intro: string } {
-  const { headline, statement } = readmeOpening(readme);
+  const { headline, statement, available } = readmeOpening(readme);
   return {
     summary: plain(headline).replace(/\.$/, ""),
-    intro: plain(statement),
+    intro: plain(`${statement} ${available}`),
   };
 }
 

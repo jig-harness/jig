@@ -297,10 +297,11 @@ is, and "well" promises nothing a reader can check.
 
 After:
 
-> Jig is a plugin for Claude Code and Codex. With it, your coding agent can
-> take an issue to a pull request that is ready to merge.
+> Jig is a system for running many coding agents on a team's repositories.
+> They build, check and repair several changes at the same time. A person
+> answers their questions and decides when to merge.
 
-The first sentence says what kind of thing Jig is, in a word the reader
-already has. The second says what it does, with the agents' names, and ends
-where a person takes over. The README gives the term of art, a
-[harness](../GLOSSARY.md), after these.
+The first sentence says what kind of thing Jig is, in words the reader
+already has. The second says what the agents do, and the third where a person
+takes over. The README says next what a reader can install, and gives the term
+of art, a [harness](../GLOSSARY.md), after that.

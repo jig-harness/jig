@@ -5,10 +5,12 @@
 import { leadOf, listItems, paragraphs, section, sections } from "../source.ts";
 
 export interface ReadmeOpening {
-  /** The bold line under the title: "From issue to merge." */
+  /** The bold line under the title: "Many changes at once, from issue to merge." */
   headline: string;
   /** What Jig is, then what it does to a change, Markdown. */
   statement: string;
+  /** What a reader can install, and what has no public release, Markdown. */
+  available: string;
 }
 
 /** A way to run Jig: in your session, or with a hub. */
@@ -39,7 +41,7 @@ const afterLead = (body: string) =>
  * page a hero that says nothing.
  */
 export function readmeOpening(readme: string): ReadmeOpening {
-  const [headline = "", statement = ""] = paragraphs(
+  const [headline = "", statement = "", available = ""] = paragraphs(
     sections(readme)[0]?.body ?? "",
   )
     .map(oneLine)
@@ -52,7 +54,11 @@ export function readmeOpening(readme: string): ReadmeOpening {
     throw new ReadmeShapeError(
       'README.md: the paragraph after the headline must say what Jig is, starting "Jig is"',
     );
-  return { headline: headline.slice(2, -2), statement };
+  if (!available.startsWith("You can install "))
+    throw new ReadmeShapeError(
+      'README.md: the paragraph after what Jig is must say what a reader can install, starting "You can install"',
+    );
+  return { headline: headline.slice(2, -2), statement, available };
 }
 
 const RUNS = "How a team runs it";
