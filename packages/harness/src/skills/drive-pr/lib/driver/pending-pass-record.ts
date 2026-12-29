@@ -31,16 +31,23 @@ const RECORD = s.object({
   cgroup: s.optional(s.string()),
   cgroupNamespace: s.optional(s.string()),
   reason: s.string(),
+  seq: s.optional(s.integer({ minimum: 1 })),
 });
 
-export type PendingPassRecord = Infer<typeof RECORD>;
+type PendingPassRecord = Infer<typeof RECORD>;
+
+/** The reason of a record written before its pass started. */
+export const RUNNING = "its driver ended while the pass was running";
+
+/** Orders this driver's records; every record of one acquisition is its. */
+let writes = 0;
 
 /**
  * A lock-detail write can fail while the lock row itself remains readable.
  * Keep an adjacent, token-bound witness for that narrow case: a later driver
  * must recheck the pass rather than treating the now-stale row as ordinary.
  */
-function fallbackPath(stateDir: string, token: string): string {
+export function fallbackPath(stateDir: string, token: string): string {
   return join(stateDir, `pending-pass-${token}.json`);
 }
 
@@ -64,7 +71,7 @@ function writeFallback(
 }
 
 /** The fallback witness for this exact stale acquisition, if it is sound. */
-export function fallbackPendingPass(
+function fallbackPendingPass(
   lock: Pick<DriveLock, "stateDir" | "nonce">,
 ): PendingPassRecord | "unreadable" | null {
   if (lock.nonce === undefined) return null;
@@ -103,9 +110,7 @@ function linuxPidNamespace(): string | undefined {
   }
 }
 
-export function pendingPassOf(
-  row: LockRow,
-): PendingPassRecord | "unreadable" | null {
+function pendingPassOf(row: LockRow): PendingPassRecord | "unreadable" | null {
   if (row.detail === null) return null;
   try {
     const detail = JSON.parse(row.detail);
@@ -124,7 +129,17 @@ export function pendingPassOf(
   }
 }
 
-/** Update both exact acquisitions together, or preserve their existing records. */
+/** The later write of the row and its fallback; two that cannot be ordered are `"unreadable"`. */
+function recordedPass(row: LockRow, stateDir: string) {
+  const stored = pendingPassOf(row);
+  const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
+  if (stored === null || fallback === null) return stored ?? fallback;
+  if (stored === "unreadable" || fallback === "unreadable") return "unreadable";
+  if (!stored.seq || !fallback.seq) return "unreadable";
+  return stored.seq > fallback.seq ? stored : fallback;
+}
+
+/** Update both exact acquisitions together, or preserve their existing records; `"lost"`: one is no longer this driver's. */
 export function rememberPendingPass(
   held: readonly DriveLock[],
   pass: {
@@ -136,13 +151,14 @@ export function rememberPendingPass(
     cgroupNamespace?: string;
   },
   reason: string,
-): boolean {
+): "recorded" | "lost" | "failed" {
   const stateDir = held[0]?.stateDir;
-  if (held.length !== 2 || stateDir === undefined) return false;
+  if (held.length !== 2 || stateDir === undefined) return "failed";
   const namespace = linuxPidNamespace();
   const record: PendingPassRecord = {
     token: pass.token,
     reason,
+    seq: ++writes,
     ...(pass.pgid === undefined ? {} : { pgid: pass.pgid }),
     ...(pass.start === undefined ? {} : { start: pass.start }),
     ...(pass.ancestors === undefined ? {} : { ancestors: pass.ancestors }),
@@ -183,18 +199,20 @@ export function rememberPendingPass(
       }
       return true;
     });
-    if (recorded) return true;
+    if (!recorded) return "lost";
+    for (const lock of held) removeFallbackPendingPass(lock);
+    return "recorded";
   } catch (error) {
     swallow(error, "the pass recheck could not be recorded against its locks");
   }
   // The database row can stay readable after an UPDATE failure (for example,
   // a transient SQLite write failure). In that case this token-bound file is
   // the durable fail-closed barrier that acquisition checks below.
-  return writeFallback(held, record);
+  return writeFallback(held, record) ? "recorded" : "failed";
 }
 
 /** Drop the record of a pass that was witnessed gone after all. */
-export function forgetPendingPass(held: readonly DriveLock[]): void {
+export function forgetPendingPass(held: readonly DriveLock[]): null {
   for (const lock of held) {
     removeFallbackPendingPass(lock);
     try {
@@ -207,16 +225,16 @@ export function forgetPendingPass(held: readonly DriveLock[]): void {
       swallow(error, "the settled pass stays recorded until its lock goes");
     }
   }
+  return null;
 }
 
 /** Recheck in the original host and PID namespace; only a clean scan permits replacement. */
 export async function pendingPassFault(
   row: LockRow,
-  fallback: PendingPassRecord | "unreadable" | null = null,
+  stateDir: string,
 ): Promise<string | null> {
-  const pass = pendingPassOf(row) ?? fallback;
+  const pass = recordedPass(row, stateDir);
   if (pass === null) return null;
-  if (pass === "unreadable") return "the retained pass identity is unreadable";
   if (
     !samePidNamespace({
       host: row.host,
@@ -232,6 +250,7 @@ export async function pendingPassFault(
   const { bootId } = lockIdentity();
   if (bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id)
     return null;
+  if (pass === "unreadable") return "the retained pass identity is unreadable";
   if (
     process.platform === "linux" &&
     (pass.namespace === undefined || pass.namespace !== linuxPidNamespace())
@@ -250,8 +269,8 @@ export async function pendingPassFault(
         .join("; ")}`;
 }
 
-export function pendingPassReason(row: LockRow): string | null {
-  const pass = pendingPassOf(row);
+export function pendingPassReason(row: LockRow, dir: string): string | null {
+  const pass = recordedPass(row, dir);
   return pass === "unreadable"
     ? "the retained pass identity is unreadable"
     : (pass?.reason ?? null);

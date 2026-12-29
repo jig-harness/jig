@@ -1,0 +1,325 @@
+/**
+ * drive-pr suite: which record of a pass counts, what a refusal says, and
+ * what a driver does when its pass cannot be put on record.
+ */
+import { afterEach, describe, expect, it, spyOn } from "bun:test";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { join } from "node:path";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { lockIdentity } from "../../../plugin/shared/liveness.ts";
+import {
+  acquire,
+  acquireAfterPendingPass,
+  type DriveLock,
+  release,
+  renewLock,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/locks.ts";
+import {
+  fallbackPath,
+  forgetPendingPass,
+  RUNNING,
+  pendingPassFault,
+  pendingPassReason,
+  rememberPendingPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
+import { refuseWrites, runDriveIn } from "./drive-loop-harness.ts";
+import { useDrivePrSuite, writeFixture } from "./drive-pr-harness.ts";
+import { deadPid, trackedTree } from "./drive-pr-pickup-fixtures.ts";
+import {
+  agentCommand,
+  agentRuns,
+  killDriverAt,
+  livingAgents,
+  type PassBreak,
+  writeDriverHook,
+} from "./pass-record-fixtures.ts";
+import { lockRow, putLock, removeLock } from "./state-rows.ts";
+
+useDrivePrSuite();
+
+const PASS = { token: "11111111-2222", pgid: undefined, start: undefined };
+const NAMES = ["pr-drive-worktree-x", "pr-drive-999"];
+const dirs: string[] = [];
+afterEach(async () => {
+  for (const dir of dirs.splice(0)) {
+    writeFileSync(join(dir, "release"), "");
+    while (livingAgents(dir).length > 0) await Bun.sleep(20);
+  }
+});
+
+function fixture(name: string) {
+  const tree = trackedTree(name);
+  const { dir, stateDir } = writeFixture(
+    { threads: [{ id: "PRRT_a", path: "a.ts", bot: true }] },
+    tree,
+  );
+  dirs.push(dir);
+  return { dir, stateDir, tree };
+}
+
+/** Both locks of a drive, taken by this process. */
+function taken(stateDir: string): [DriveLock, DriveLock] {
+  const locks = NAMES.map((name) => ({ stateDir, name, what: name }));
+  for (const lock of locks) acquire(lock, "999");
+  return locks as [DriveLock, DriveLock];
+}
+
+/** The holder of every lock in `stateDir` dies. */
+async function killHolder(stateDir: string): Promise<void> {
+  const pid = await deadPid();
+  driveDb(stateDir).db.run("UPDATE locks SET pid = ?, start = ''", [pid]);
+}
+
+const tokenOf = (lock: DriveLock) => lock.nonce ?? "";
+const fallbackOf = (lock: DriveLock) =>
+  fallbackPath(lock.stateDir, tokenOf(lock));
+const fallbacks = (stateDir: string) =>
+  readdirSync(stateDir).filter((name) => name.startsWith("pending-pass-"));
+const reasonOf = (lock: DriveLock) => {
+  const row = lockRow(lock.stateDir, lock.name);
+  return row === null ? null : pendingPassReason(row, lock.stateDir);
+};
+const faultOf = (lock: DriveLock) => {
+  const row = lockRow(lock.stateDir, lock.name);
+  if (row === null) throw new Error("the lock vanished");
+  return pendingPassFault(row, lock.stateDir);
+};
+
+/** What a start that refuses says, and its exit. */
+async function refusal(lock: DriveLock): Promise<string> {
+  const said: string[] = [];
+  const spy = spyOn(console, "error").mockImplementation((line) => {
+    said.push(String(line));
+  });
+  try {
+    await acquireAfterPendingPass(lock, "999");
+    throw new Error("the start did not refuse");
+  } catch (error) {
+    expect(error).toMatchObject({ code: 11 });
+    return said.join("\n");
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+describe("the record of a pass", () => {
+  it("survives a renewal that rewrites the lock's diagnostics", () => {
+    const { stateDir } = fixture("renewed");
+    const [lock, other] = taken(stateDir);
+    expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe("recorded");
+    const diag = {
+      pr: "999",
+      worktree: "/tree",
+      log: "/log",
+      started: "2026-12-29T00:00:00.000Z",
+      account: { account: "b", vendor: null, provenance: "p", reason: null },
+    };
+    expect(renewLock(lock, diag)).toBe(true);
+    const detail = JSON.parse(lockRow(stateDir, lock.name)?.detail ?? "{}");
+    expect(detail).toMatchObject({
+      ...diag,
+      pendingPass: { token: PASS.token, reason: RUNNING },
+    });
+  });
+
+  it("is written nowhere once one of the locks is another driver's", () => {
+    const { stateDir } = fixture("lost");
+    const [lock, other] = taken(stateDir);
+    putLock(stateDir, other.name, { token: "another" });
+    expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe("lost");
+    expect(fallbacks(stateDir)).toEqual([]);
+    expect(lockRow(stateDir, lock.name)?.detail).toBeNull();
+    expect(lockRow(stateDir, other.name)?.detail).toBeNull();
+  });
+
+  it("is the later one of the lock row and the fallback file", () => {
+    const { stateDir } = fixture("later");
+    const locks = taken(stateDir);
+    const [lock] = locks;
+    rememberPendingPass(locks, PASS, "first");
+    const allow = refuseWrites(stateDir, "locks", {}, ["detail"]);
+    expect(rememberPendingPass(locks, PASS, "second")).toBe("recorded");
+    expect(reasonOf(lock)).toBe("second");
+    const older = readFileSync(fallbackOf(lock), "utf8");
+    allow();
+    expect(rememberPendingPass(locks, PASS, "third")).toBe("recorded");
+    expect(fallbacks(stateDir)).toEqual([]);
+    // A crash between the row's commit and the file's removal leaves both.
+    writeFileSync(fallbackOf(lock), older);
+    expect(reasonOf(lock)).toBe("third");
+    forgetPendingPass(locks);
+    expect(fallbacks(stateDir)).toEqual([]);
+    expect(reasonOf(lock)).toBeNull();
+  });
+
+  it.each(["cut", "without a number"])(
+    "refuses beside a fallback file that is %s, until the host has restarted",
+    async (how) => {
+      const { stateDir } = fixture(`unreadable-${how.replaceAll(" ", "-")}`);
+      const locks = taken(stateDir);
+      const [lock] = locks;
+      rememberPendingPass(locks, PASS, RUNNING);
+      writeFileSync(
+        fallbackOf(lock),
+        how === "cut" ? "{" : JSON.stringify({ token: "old", reason: "old" }),
+      );
+      await killHolder(stateDir);
+      expect(await faultOf(lock)).toBe(
+        "the retained pass identity is unreadable",
+      );
+      const next = { stateDir, name: lock.name, what: "next" };
+      expect(await refusal(next)).toContain("identity is unreadable");
+      expect(existsSync(fallbackOf(lock))).toBe(true);
+      driveDb(stateDir).db.run("UPDATE locks SET boot_id = 'earlier'");
+      if (lockIdentity().bootId !== "") {
+        await acquireAfterPendingPass(next, "999");
+        expect(fallbacks(stateDir)).toEqual([]);
+      }
+    },
+  );
+
+  it("goes with its own token, on a release as on a takeover", async () => {
+    const { stateDir } = fixture("own-token");
+    const locks = taken(stateDir);
+    const [lock, other] = locks;
+    const allow = refuseWrites(stateDir, "locks", {}, ["detail"]);
+    rememberPendingPass(locks, PASS, RUNNING);
+    allow();
+    expect(fallbacks(stateDir)).toHaveLength(2);
+    release(other);
+    expect(fallbacks(stateDir)).toEqual([`pending-pass-${tokenOf(lock)}.json`]);
+    removeLock(stateDir, lock.name);
+    release(lock);
+    expect(fallbacks(stateDir)).toEqual([]);
+  });
+
+  it("is refused in words that name one row, whose removal frees no other clone's lock", async () => {
+    const { stateDir } = fixture("words");
+    const [lock, other] = taken(stateDir);
+    rememberPendingPass([lock, other], PASS, RUNNING);
+    // Another clone drives a pull request of the same number.
+    const { db, clone } = driveDb(stateDir);
+    db.run(
+      `INSERT INTO locks SELECT 'another-clone', name, 'its-token', label, pid, host_id, host, boot_id, start, platform, detail, acquired_at, renewed_at FROM locks WHERE clone = ?`,
+      [clone],
+    );
+    await killHolder(stateDir);
+    // A namespace this start cannot look into.
+    db.run(
+      "UPDATE locks SET detail = json_set(detail, '$.pendingPass.namespace', 'pid:[1]')",
+    );
+    const next = { stateDir, name: other.name, what: "PR #999" };
+    const said = await refusal(next);
+    const named = /clone (\S+), token (\S+),/.exec(said);
+    expect(named?.slice(1)).toEqual([clone, tokenOf(other)]);
+    expect(said).toContain(hostname());
+    expect(said).toContain(fallbackOf(other));
+    expect(
+      db.run("DELETE FROM locks WHERE clone = ? AND token = ?", [
+        named?.[1] ?? "",
+        named?.[2] ?? "",
+      ]).changes,
+    ).toBe(1);
+    await acquireAfterPendingPass(next, "999");
+  });
+});
+
+describe.skipIf(process.platform !== "linux")(
+  "a driver whose pass cannot be recorded",
+  () => {
+    const breaking = (at: ReturnType<typeof fixture>, how: PassBreak) =>
+      runDriveIn(
+        at.dir,
+        at.stateDir,
+        ["--no-head-sync", "--max-rounds", "2", "--", ...agentCommand(at.dir)],
+        at.tree,
+        { preload: writeDriverHook(at.dir), env: { JIG_BREAK: how } },
+      );
+
+    it("starts no pass when neither the row nor the file can be written", async () => {
+      const at = fixture("unwritable");
+      const r = await breaking(at, "record");
+      expectSpawnExit({ ...r, stdout: null }, 1);
+      expect(r.stderr).toContain("not starting the pass: it could not");
+      expect(agentRuns(at.dir)).toEqual([]);
+      expect(lockRow(at.stateDir, "pr-drive-999")).toBeNull();
+    }, 60_000);
+
+    it("starts no pass once a lock is another driver's", async () => {
+      const at = fixture("stolen");
+      const r = await breaking(at, "lock");
+      expectSpawnExit({ ...r, stdout: null }, 11);
+      expect(r.stderr).toContain("another driver recovered a drive lock");
+      expect(agentRuns(at.dir)).toEqual([]);
+      expect(fallbacks(at.stateDir)).toEqual([]);
+      expect(lockRow(at.stateDir, "pr-drive-999")?.token).toBe("another");
+    }, 60_000);
+
+    it("stops the pass it started when its group's number can be saved in neither place", async () => {
+      const at = fixture("group-unsaved");
+      const r = await breaking(at, "group");
+      expectSpawnExit({ ...r, stdout: null }, 1);
+      expect(r.stderr).toContain("cannot record the started pass; stopping it");
+      expect(livingAgents(at.dir)).toEqual([]);
+      expect(agentRuns(at.dir).length).toBeLessThan(2);
+      expect(lockRow(at.stateDir, "pr-drive-999")).toBeNull();
+    }, 60_000);
+  },
+);
+
+describe.skipIf(process.platform !== "linux")(
+  "a host without /proc (macOS)",
+  () => {
+    const start = async (at: ReturnType<typeof fixture>, args: string[]) => {
+      const preload = writeDriverHook(at.dir);
+      const env = { JIG_AS_MAC: "1", DRIVE_PR_PROC_ROOT: join(at.dir, "none") };
+      return await runDriveIn(at.dir, at.stateDir, args, at.tree, {
+        preload,
+        env,
+      });
+    };
+    const argsOf = (dir: string) => [
+      "--no-head-sync",
+      "--max-rounds",
+      "2",
+      "--",
+      ...agentCommand(dir),
+    ];
+
+    it.each([
+      "between start and the group's number",
+      "in the pass",
+      "between record and start",
+    ] as const)(
+      "a driver killed %s leaves no second agent, and only a group on record lets the next start go on",
+      async (step) => {
+        const at = fixture(`mac-${step.replaceAll(/\W+/g, "-")}`);
+        const args = argsOf(at.dir);
+        await killDriverAt(step, at, args, {
+          JIG_AS_MAC: "1",
+          DRIVE_PR_PROC_ROOT: join(at.dir, "none"),
+        });
+        const ran = agentRuns(at.dir).length;
+        const beside = await start(at, args);
+        expectSpawnExit({ ...beside, stdout: null }, 11);
+        expect(agentRuns(at.dir)).toHaveLength(ran);
+        writeFileSync(join(at.dir, "release"), "");
+        while (livingAgents(at.dir).length > 0) await Bun.sleep(20);
+        const after = await start(at, args);
+        if (step === "in the pass") {
+          expect(after.stderr).not.toContain("unwitnessed pass");
+          expect(agentRuns(at.dir).length).toBeGreaterThan(ran);
+        } else {
+          expectSpawnExit({ ...after, stdout: null }, 11);
+          expect(after.stderr).toMatch(
+            /no process group.*\n.*clone \S+, token/,
+          );
+          expect(agentRuns(at.dir)).toHaveLength(ran);
+        }
+      },
+      60_000,
+    );
+  },
+);

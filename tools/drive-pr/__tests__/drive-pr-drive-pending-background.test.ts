@@ -944,7 +944,7 @@ it
       "--",
       "sh",
       "-c",
-      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
+      `: pass for 999; echo > '${ready}-up'; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
     ];
     const settings = {
       env: {
@@ -953,24 +953,21 @@ it
       },
     };
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
-    const allowWrites = refuseWrites(
-      stateDir,
-      "locks",
-      { name: locks.pr.name },
-      ["detail"],
-    );
     const driver = spawnDriveIn(dir, stateDir, args, tree, settings);
     const running = Promise.all([
       new Response(driver.stderr).text(),
       driver.exited,
     ]).then(([stderr, exitCode]) => ({ stderr, exitCode }));
+    let allowWrites: (() => void) | undefined;
     try {
-      const row = await pollUntil(
-        () => lockRow(stateDir, locks.pr.name) ?? undefined,
-        1200,
-      );
-      if (row === undefined) throw new Error("the drive never took its lock");
+      // Storage refused before the pass starts would start none.
+      await pollUntil(() => existsSync(`${ready}-up`) || undefined, 1200);
+      const row = lockRow(stateDir, locks.pr.name);
+      if (!row) throw new Error("the drive started no pass");
       expect(row.pid).toBe(driver.pid);
+      allowWrites = refuseWrites(stateDir, "locks", { name: locks.pr.name }, [
+        "detail",
+      ]);
       // A directory where the fallback record is staged makes its write fail
       // while the record itself still reads as absent.
       mkdirSync(
@@ -989,10 +986,12 @@ it
       if (ending === "processes end") {
         rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
         const ended = await running;
-        expectSpawnExit({ ...ended, stdout: null }, 9);
+        expectSpawnExit({ ...ended, stdout: null }, 1);
         expect(ended.stderr).toContain("They are gone now.");
         expect(ended.stderr).toContain("Running conflict-resolution pass");
         expect(ended.stderr).toContain("re-running the round");
+        expect(ended.stderr).toContain("not starting the pass: it could not");
+        expect(lockHeld(locks.worktree) || lockHeld(locks.pr)).toBe(false);
         expect(ended.stderr).not.toContain("NOT releasing this drive's locks");
         return;
       }
@@ -1013,7 +1012,7 @@ it
         /retains an unwitnessed pass.*confined-helper/,
       );
     } finally {
-      allowWrites();
+      allowWrites?.();
       if (driver.exitCode === null && driver.signalCode === null) {
         driver.kill("SIGKILL");
         await running;

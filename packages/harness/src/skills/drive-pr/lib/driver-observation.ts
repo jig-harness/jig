@@ -21,7 +21,10 @@ import {
 import { captureRegisteredProcessTrees } from "../../../../../../plugin/shared/process-tree.ts";
 import { partitionProcessTree } from "../../../../../../plugin/shared/process-uncertainty.ts";
 import { inspectLock, prLockName } from "./driver/locks.ts";
+import { pendingPassFault } from "./driver/pending-pass-record.ts";
 import { reserveDeadDriver } from "./driver-recovery.ts";
+import { driveDb } from "./state/db.ts";
+import { readLockRow } from "./state/lock.ts";
 import {
   forgetWindowsPass,
   observeWindowsPass,
@@ -363,6 +366,9 @@ export async function observedDriverGone(
     (lock.start !== "" && lock.start !== v.driver.start)
   )
     return false;
+  const row = readLockRow(driveDb(stateDir), prLockName(pr));
+  if (row !== null && (await pendingPassFault(row, stateDir)) !== null)
+    return false;
   return observationGone(v, table);
 }
 
@@ -428,6 +434,7 @@ export async function recoverObservedDriver(
   record: { started: string; pid: number; host: string; worktree: string },
   recover: () => Promise<void>,
 ): Promise<boolean> {
+  const checked = readLockRow(driveDb(stateDir), prLockName(pr)) ?? undefined;
   if (!(await observedDriverGone(stateDir, pr, record))) return false;
   return reserveDeadDriver(
     stateDir,
@@ -438,5 +445,6 @@ export async function recoverObservedDriver(
       await recover();
     },
     true,
+    checked,
   );
 }

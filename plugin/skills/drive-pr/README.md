@@ -966,6 +966,14 @@ clone after its process check clears. The recheck applies the same
 ancestry proof, so it clears such unrelated processes while they are still
 running. If the forge could not record the
 stop, run the driver directly from that clone after the same recheck.
+Each pass is recorded against both locks before its agent starts, and a pass
+that cannot be recorded does not start. A driver killed at any point of a pass
+therefore leaves locks that the next start checks first: it refuses while
+anything it can find of the pass still runs, and goes on by itself once that
+has ended. Some starts can never see it end: in another PID namespace, on
+macOS when the driver was killed before it saved the process group, and on
+Windows until the host restarts. The refusal then names the clone and token of
+the lock row, and what to make sure of before removing that one row.
 Use a Jig version that understands the retained-pass check in each clone
 that can drive the pull request. On other POSIX hosts (macOS) the driver sees
 only that the pass's process group is empty or not: it ends nothing there and
