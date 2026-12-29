@@ -1,6 +1,6 @@
 ### Fixed
 
-- When a listener fails to close during shutdown, the installed Hub now
-  writes `listener-close-failed` to standard error, exits 1, and does not log
-  `hub.stopped`; before, it reported a clean stop. Normal shutdowns are
-  unchanged: this happens only when a port could not be closed.
+- When closing one of the installed Hub's listeners reports an error during
+  shutdown, the Hub now writes `listener-close-failed` to standard error and
+  exits 1, without logging `hub.stopped`. Before, some of these errors were
+  ignored and the stop looked clean.
