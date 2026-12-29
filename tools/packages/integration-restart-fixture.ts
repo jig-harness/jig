@@ -6,7 +6,7 @@ import {
 } from "node:fs";
 import assert from "node:assert/strict";
 
-const entry = "./installed/main.js";
+const entry = new URL("installed/main.js", import.meta.url).href;
 const { poll }: typeof import("../../packages/integration/src/main.ts") =
   await import(entry);
 const result = await poll({

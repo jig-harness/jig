@@ -163,7 +163,7 @@ a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
-refreshes a token. No browser session opens either. Lists, `revoke` and signing
+refreshes a token. No browser session opens either. Lists, `revoke`, `reason` and signing
 out still work.
 
 ### The recovery log in a file
@@ -1121,6 +1121,16 @@ issue has to be unassigned and in the queue or backlog before the Hub
 offers it again, unless it still shows what the claim of that dispatch wrote, as
 after a host went away.
 
+An issue can lose its place among the pickups with a try left: its pickup label
+was taken off, or the offer of its dispatch ran out and no host had declined it.
+It then gets no offer. Work says that Jig does not start it by itself and that
+Dispatch does, but only where the Hub's own records let a dispatch through. It
+stays silent behind a hold, a stop, an open blocker, an open pull request that
+closes the issue, a retry somebody asked for, or a person who has taken a
+tracker's issue. It is silent too for a tracker's issue in the backlog, because
+the Hub cannot tell that from Triage, and for one that was never up for pickup.
+The pickup label starts the issue as well, where one is configured.
+
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -1168,8 +1178,10 @@ the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups. The
-[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
-of one host, or the Hub, away for ten minutes and count the pull requests.
+outage walkthroughs take the network of
+[one host](../../tools/packages/host-outage.test.ts), or
+[the Hub](../../tools/packages/host-outage-kept.test.ts), away for ten minutes
+and count the pull requests.
 
 ### Rolling upgrades
 
@@ -2559,7 +2571,9 @@ it. Remove the field before you go back.
 The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
 refusals, repeated and simultaneous commands, and a Hub that dies on either side
 of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
-runs the installed Hub and host from the takeover to the follow-up.
+runs the installed Hub and host from the takeover to the follow-up, and
+[another](../../tools/packages/hub-takeover-rivals-program.test.ts) with someone
+else who writes to the pull request.
 
 ## Repair the pull request
 
@@ -2914,9 +2928,12 @@ record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
 
-The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
-squashed merge while the Hub is down, a merge that is seen again, a host that
-dies, a stop, a revert and a pull request closed without a merge.
+The installed walkthroughs cover a
+[squashed merge while the Hub is down](../../tools/packages/after-merge.test.ts)
+and a merge that is seen again, a
+[host that dies](../../tools/packages/after-merge-kills.test.ts), a
+[stop and a revert](../../tools/packages/after-merge-stops.test.ts), and a
+[pull request closed without a merge](../../tools/packages/after-merge-stops.test.ts).
 
 ## When work stops
 
@@ -3152,6 +3169,8 @@ tokens cannot take the merge capability.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
+| `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
 | How a viewer proves itself | Where |
 | --- | --- |
@@ -5870,10 +5889,14 @@ outside the Hub backup set. The recovered storage reaches it by request ID:
   effect stay.
 
 These operations do not check access, so the caller must decide who may read or
-remove a reason. No viewer route serves them and no administrator command calls
-them yet, so a removal needs a program that opens the recovered storage. The
-PostgreSQL server can keep deleted bytes in its own write-ahead archives and
-base backups until they expire. Bound how long it retains them.
+remove a reason. No viewer route serves them; on the server, the Hub's account
+uses `reason hub.json show <request ID>` and `reason hub.json remove <request ID>`
+over the running Hub's administration socket, and `remove` records who removed
+what and when without the text. The Hub's log then has `hub.administration` with
+the action, the account, the request ID and whether the text was already gone.
+The PostgreSQL server can keep deleted bytes in
+its own write-ahead archives and base backups until they expire. Bound how long
+it retains them.
 
 A digest is not the text, but it can confirm a guess. Someone who holds the log
 or the Hub database can hash a likely short reason and compare. The payload

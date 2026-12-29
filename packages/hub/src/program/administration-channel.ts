@@ -4,9 +4,13 @@
 // would fence the Hub it means to administer.
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync } from "node:fs";
 import { createServer, type IncomingMessage } from "node:http";
+import { userInfo } from "node:os";
 import { join } from "node:path";
 import { type HostScope, isHostScope } from "@jig/protocol/contract";
+import type { LogEventRegistry } from "../core/log-record.ts";
+import type { BoundedLogger } from "../core/logger.ts";
 import { NotShown } from "../effects/administration.ts";
+import { ReasonEvidenceError } from "../identity/administration.ts";
 import type { Administration } from "../identity/index.ts";
 import { quarantineEnd } from "../server/quarantine.ts";
 import { RequestRefusal } from "../server/refusal.ts";
@@ -26,6 +30,37 @@ import type { RolloutCommands } from "./rollout-commands.ts";
 import type { SourceBindingCommands } from "./source-binding-commands.ts";
 import type { TakeOver } from "./take-over.ts";
 import { viewerCommands } from "./viewer-commands.ts";
+
+/** What the Hub logs of a removal. Its schema has no field for the text. */
+export const ADMINISTRATION_LOG_EVENTS = {
+  "hub.administration": {
+    action: { codes: ["request-reason-remove"] },
+    actor: "identifier",
+    target: "identifier",
+    outcome: { codes: ["removed", "already-removed"] },
+  },
+} as const satisfies LogEventRegistry;
+
+export type AdministrationAudit = {
+  readonly action: "request-reason-remove";
+  readonly actor: string;
+  readonly target: string;
+  readonly outcome: "removed" | "already-removed";
+};
+
+/** How the Hub's log hears of a defect and of a removal, in the order in which
+ * `openAdministration` takes them. */
+export const logAdministration = (logger: Pick<BoundedLogger, "log">) =>
+  [
+    () =>
+      logger.log({
+        level: "error",
+        event: "hub.defect",
+        fields: { phase: "administration" },
+      }),
+    (fields: AdministrationAudit) =>
+      logger.log({ level: "info", event: "hub.administration", fields }),
+  ] as const;
 
 const MAX_BODY = 1_048_576;
 
@@ -261,6 +296,20 @@ const commands: Readonly<
       hostId: text(input, "target"),
       actor: text(input, "actor"),
     }),
+  "reason-show": (operations, input) =>
+    operations.requestReason({
+      requestId: text(input, "requestId"),
+    }),
+  "reason-remove": (operations, input) => {
+    // Keep the command shape explicit, but do not use its asserted identity.
+    text(input, "actor");
+    return operations.removeRequestReason({
+      requestId: text(input, "requestId"),
+      // Socket access identifies the Hub's local operating-system account;
+      // command JSON is untrusted even within that account.
+      actor: userInfo().username,
+    });
+  },
 };
 
 /** What gives a host or a viewer something new, work included. A quarantined Hub refuses it,
@@ -320,6 +369,8 @@ function refusal(error: unknown, onDefect: (cause: unknown) => void) {
     return { code: "quarantine-active", reason: error.message };
   if (error instanceof NotShown)
     return { code: "reconciliation-proof-invalid", reason: error.message };
+  if (error instanceof ReasonEvidenceError)
+    return { code: error.code, reason: error.message };
   if (
     error instanceof RequestRefusal &&
     error.failure.code !== "internal-defect"
@@ -327,6 +378,27 @@ function refusal(error: unknown, onDefect: (cause: unknown) => void) {
     return { code: error.failure.code, reason: error.failure.reason };
   onDefect(error);
   return { code: "internal-defect", reason: "The Hub could not finish" };
+}
+
+function removalAudit(
+  command: Input,
+  value: unknown,
+): AdministrationAudit | undefined {
+  if (command.command !== "reason-remove") return undefined;
+  if (typeof value !== "object" || value === null) return undefined;
+  const result = value as Record<string, unknown>;
+  if (
+    result.state !== "removed" ||
+    typeof result.requestId !== "string" ||
+    typeof result.removedBy !== "string"
+  )
+    return undefined;
+  return {
+    action: "request-reason-remove",
+    actor: result.removedBy,
+    target: result.requestId,
+    outcome: result.alreadyRemoved === true ? "already-removed" : "removed",
+  };
 }
 
 /** The caller took the coordinator's fence with this token, so a socket with a
@@ -343,6 +415,7 @@ export async function openAdministration(
   },
   operations: Operations,
   onDefect: (cause: unknown) => void,
+  onAudit?: (record: AdministrationAudit) => void,
 ): Promise<AsyncDisposable> {
   const directory = administrationDirectory(databasePath);
   const path = join(directory, String(fenceToken));
@@ -356,10 +429,16 @@ export async function openAdministration(
       const command = await readCommand(request);
       if (command.instanceId !== instanceId)
         throw new RequestRefusal("instance-mismatch");
-      body = {
-        ok: true,
-        value: await perform(operations, command),
-      };
+      const value = await perform(operations, command);
+      const audit = removalAudit(command, value);
+      if (audit) {
+        try {
+          onAudit?.(audit);
+        } catch (cause) {
+          onDefect(cause);
+        }
+      }
+      body = { ok: true, value };
     } catch (error) {
       body = { ok: false, ...refusal(error, onDefect) };
     }
@@ -373,6 +452,7 @@ export async function openAdministration(
       rmSync(join(directory, String(token)), { force: true });
   server.listen(path, listening.resolve);
   await listening.promise;
+  chmodSync(path, 0o600);
   return {
     async [Symbol.asyncDispose]() {
       const closed = Promise.withResolvers<void>();

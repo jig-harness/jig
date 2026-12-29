@@ -14,7 +14,15 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
-import { claimable, type PendingOffer, type PickupRecord } from "./offers.ts";
+import {
+  askedDispatch,
+  claimable,
+  dispatchAccepted,
+  type PendingOffer,
+  type PickupRecord,
+  waitingDispatch,
+} from "./offers.ts";
+import { type DeclineReason, lastDecline } from "./offer-declines.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import {
   canonicalJson,
@@ -28,6 +36,7 @@ import { readPosition } from "./recovery-position.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { sourceIneligibleUntil } from "./repo-hold-labels.ts";
 import {
+  dispatchReturned,
   ownClaimStands,
   returnedDispatch,
   returnedIssues,
@@ -286,6 +295,40 @@ function evaluationOf(
         record: decodeRecord(work.eligibility),
       }
     : { evaluation: 0, record: {} };
+}
+
+/** What Work knows of idle work without an open offer. */
+export interface Unoffered {
+  readonly lastDecline?: DeclineReason;
+  /** The Hub would not offer this issue as it stands, and a person may. */
+  readonly startsByHand?: true;
+}
+
+/** Whether nothing but a person starts this issue, and a dispatch would. An
+ * evaluation leaves no record of one that is not up for pickup. A dispatch that
+ * waits for its next offer, or whose try just came back, has none either. */
+function startsByHand(db: Queries, workId: string, nowMs: number): boolean {
+  const unlisted = first(
+    db,
+    sql`SELECT 1 FROM work_order AS w WHERE w.p='work' AND w.work_id=${workId}
+      AND w.eligibility='{}'
+      AND NOT EXISTS (SELECT 1 FROM offer AS o WHERE o.p=w.p AND o.work_id=w.work_id
+        AND ((${waitingDispatch}) OR (${askedDispatch})))
+      AND NOT ${dispatchReturned(sql`w.work_id`)}`,
+  );
+  return unlisted !== undefined && dispatchAccepted(db, workId, nowMs);
+}
+
+export function unoffered(
+  db: Queries,
+  workId: string,
+  nowMs: number,
+): Unoffered {
+  const decline = lastDecline(db, workId, nowMs);
+  return {
+    ...(decline ? { lastDecline: decline } : {}),
+    ...(startsByHand(db, workId, nowMs) ? { startsByHand: true } : {}),
+  };
 }
 
 /** Keep one record, and end the offer it withdraws, unless the issue has had

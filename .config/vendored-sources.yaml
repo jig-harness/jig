@@ -22,9 +22,9 @@ packages:
       license: dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb
       package.json: b034b006d03650d0995148196898eac08012de40712cb984e968c7b99d96b55e
   js-yaml:
-    integrity: sha512-SFNOvSJ+Dgf/9An904Yx+CgSlIPCkIpao4qo51lpee25TIRejdH3rhR4EZMGoNx3/TP3O+wzWuiTFl4sqbltzA==
+    integrity: sha512-Ba8qCsNXxvfnGJyExbqwstn5IFwq8XC2HkzWmJasttDy0B+wDPhZ6CfwcSpSUcgjChic8VBPQG0yumFhofT0rQ==
     files:
-      dist/js-yaml.mjs: cea276c7e15f409a1adbe5d177aba7824398a474f7cf702bd57962c7d570636f
+      dist/js-yaml.mjs: 1b05350b86cc631f5f6329311ea5b1222b0da672dbc769076762782e01e91952
       LICENSE: a07bc24468b9654ce76a547d47a2db282d07733b715db4c73a98bd63961f9550
   micromark:
     integrity: sha512-oGYfQzHSG5dOMovQcJ3fyTmZlWAWpi0XA0sJwJs+i6OT88o1+Jtw/8z0CmdowSLxGhhFK89rQ/oXph/wN02PNw==
