@@ -386,28 +386,48 @@ function duringFirstFullPass(on: AwaitedRun, insert: () => void) {
   return () => hit;
 }
 
+/** Scripted Jira site with project NEW, issue 25001 (NEW-1) and mutable issue 25042. */
+async function seedProjectHistory(
+  f: AwaitedFixture,
+  clock: ReturnType<typeof createScriptedClock>,
+  initialKey: string,
+  options: { readonly renameTo?: string; readonly advanceMs?: number } = {},
+) {
+  let key = initialKey;
+  const jira = (p: string) =>
+    p === PROJECT
+      ? projectRes("NEW")
+      : p === "/issue/25001"
+        ? shownIssue("25001", "NEW-1")
+        : p === "/issue/25042"
+          ? shownIssue("25042", key)
+          : refused(404);
+  {
+    using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
+    expect((await before.readJira("25001")).kind).toBe("refreshed");
+    if (options.renameTo) {
+      expect((await before.readJira("25042")).kind).toBe("refreshed");
+      await clock.advance(1_000);
+      key = options.renameTo;
+      expect((await before.readJira("25042")).kind).toBe("refreshed");
+    }
+    await clock.advance(options.advanceMs ?? 600_000);
+  }
+  return {
+    jira,
+    setKey: (next: string) => {
+      key = next;
+    },
+  };
+}
+
 for (const lateMs of [9_000, 119_000, 180_000]) {
   test(`late former-key read stored behind a running pass is found (${lateMs} ms late)`, async () => {
     using f = recoveryFixture();
     const clock = createScriptedClock({ wallMs: NOW_MS });
-    let key = "LATE-42";
-    const jira = (p: string) =>
-      p === PROJECT
-        ? projectRes("NEW")
-        : p === "/issue/25001"
-          ? shownIssue("25001", "NEW-1")
-          : p === "/issue/25042"
-            ? shownIssue("25042", key)
-            : refused(404);
-    {
-      using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
-      for (const id of ["25001", "25042"])
-        expect((await before.readJira(id)).kind).toBe("refreshed");
-      await clock.advance(1_000);
-      key = "NEW-42";
-      expect((await before.readJira("25042")).kind).toBe("refreshed");
-      await clock.advance(600_000);
-    }
+    const { jira } = await seedProjectHistory(f, clock, "LATE-42", {
+      renameTo: "NEW-42",
+    });
     seedReads(f, clock.wallMs() - 1);
     const put = takeOutRead(f, '"LATE-42"');
     using on = await openMerges(f, {
@@ -470,27 +490,14 @@ for (const jumpMs of [0, 180_000]) {
   test(`real read held 9 s while clock jumps ${jumpMs} ms is not passed over`, async () => {
     using f = recoveryFixture();
     const clock = createScriptedClock({ wallMs: NOW_MS });
-    let key = "NEW-7";
-    const jira = (p: string) =>
-      p === PROJECT
-        ? projectRes("NEW")
-        : p === "/issue/25001"
-          ? shownIssue("25001", "NEW-1")
-          : p === "/issue/25042"
-            ? shownIssue("25042", key)
-            : refused(404);
-    {
-      using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
-      expect((await before.readJira("25001")).kind).toBe("refreshed");
-      await clock.advance(600_000);
-    }
+    const { jira, setKey } = await seedProjectHistory(f, clock, "NEW-7");
     using on = await openMerges(f, {
       clock,
       isFirst: false,
       configuredKey: "NEW",
       jira,
     });
-    key = "LATE-42";
+    setKey("LATE-42");
     const hub = on.hub as unknown as {
       recordTrustedRead: (x: unknown) => Promise<unknown>;
     };
@@ -510,7 +517,7 @@ for (const jumpMs of [0, 180_000]) {
     go.resolve();
     expect((await reading).kind).toBe("refreshed");
     hub.recordTrustedRead = real;
-    key = "NEW-42";
+    setKey("NEW-42");
     await clock.advance(1_000);
     expect((await on.readJira("25042")).kind).toBe("refreshed");
     await on.mergePull({ title: "Fix LATE-42", headRefName: "fix/late-42" });
@@ -521,20 +528,9 @@ for (const jumpMs of [0, 180_000]) {
 test("a read stored while the clock jumped back is found without losing a former key", async () => {
   using f = recoveryFixture();
   const clock = createScriptedClock({ wallMs: NOW_MS });
-  let key = "BACK-42";
-  const jira = (p: string) =>
-    p === PROJECT
-      ? projectRes("NEW")
-      : p === "/issue/25001"
-        ? shownIssue("25001", "NEW-1")
-        : p === "/issue/25042"
-          ? shownIssue("25042", key)
-          : refused(404);
-  {
-    using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
-    expect((await before.readJira("25001")).kind).toBe("refreshed");
-    await clock.advance(1_000_000);
-  }
+  const { jira, setKey } = await seedProjectHistory(f, clock, "BACK-42", {
+    advanceMs: 1_000_000,
+  });
   using on = await openMerges(f, {
     clock,
     isFirst: false,
@@ -544,7 +540,7 @@ test("a read stored while the clock jumped back is found without losing a former
   await on.look();
   clock.stepWall(-500_000);
   expect((await on.readJira("25042")).kind).toBe("refreshed");
-  key = "NEW-42";
+  setKey("NEW-42");
   await clock.advance(1_000);
   expect((await on.readJira("25042")).kind).toBe("refreshed");
   await on.look();
@@ -556,24 +552,9 @@ test("a read stored while the clock jumped back is found without losing a former
 test("a read that takes a removed top rowid is still found on the next look", async () => {
   using f = recoveryFixture();
   const clock = createScriptedClock({ wallMs: NOW_MS });
-  let key = "REUSE-42";
-  const jira = (p: string) =>
-    p === PROJECT
-      ? projectRes("NEW")
-      : p === "/issue/25001"
-        ? shownIssue("25001", "NEW-1")
-        : p === "/issue/25042"
-          ? shownIssue("25042", key)
-          : refused(404);
-  {
-    using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
-    for (const id of ["25001", "25042"])
-      expect((await before.readJira(id)).kind).toBe("refreshed");
-    await clock.advance(1_000);
-    key = "NEW-42";
-    expect((await before.readJira("25042")).kind).toBe("refreshed");
-    await clock.advance(600_000);
-  }
+  const { jira } = await seedProjectHistory(f, clock, "REUSE-42", {
+    renameTo: "NEW-42",
+  });
   const put = takeOutRead(f, '"REUSE-42"');
   // Put a removable row on top so the scan anchors on it.
   f.db.run(
@@ -607,24 +588,9 @@ test("a read that takes a removed top rowid is still found on the next look", as
 test("incremental scan pages across more than 1,000 newly added observations", async () => {
   using f = recoveryFixture();
   const clock = createScriptedClock({ wallMs: NOW_MS });
-  let key = "BURST-42";
-  const jira = (p: string) =>
-    p === PROJECT
-      ? projectRes("NEW")
-      : p === "/issue/25001"
-        ? shownIssue("25001", "NEW-1")
-        : p === "/issue/25042"
-          ? shownIssue("25042", key)
-          : refused(404);
-  {
-    using before = await openMerges(f, { clock, configuredKey: "NEW", jira });
-    for (const id of ["25001", "25042"])
-      expect((await before.readJira(id)).kind).toBe("refreshed");
-    await clock.advance(1_000);
-    key = "NEW-42";
-    expect((await before.readJira("25042")).kind).toBe("refreshed");
-    await clock.advance(600_000);
-  }
+  const { jira } = await seedProjectHistory(f, clock, "BURST-42", {
+    renameTo: "NEW-42",
+  });
   const put = takeOutRead(f, '"BURST-42"');
   using on = await openMerges(f, {
     clock,

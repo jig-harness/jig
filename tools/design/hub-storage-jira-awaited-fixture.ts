@@ -140,21 +140,30 @@ export async function openMerges(
 ) {
   const proc = await startOutbound(f, clock);
   const { hub } = proc;
-  if (isFirst)
-    for (const partition of [
-      REPO_PARTITION,
-      `tracker:${FORGE}`,
-      ...(jira ? [JIRA_PARTITION] : []),
-      ...(linear ? [LINEAR_PARTITION] : []),
-    ])
-      expect((await hub.addPartition(partition)).ok).toBe(true);
-  const reads = await openReads({
-    storage: hub,
-    nowMs: clock.wallMs,
-    forgeId: FORGE,
-    takeOverAuthors: AUTHORS,
-    teamRepositories: new Map([[TEAM, String(REPO_ID)]]),
-  });
+  let reads: Awaited<ReturnType<typeof openReads>>;
+  try {
+    if (isFirst)
+      for (const partition of [
+        REPO_PARTITION,
+        `tracker:${FORGE}`,
+        ...(jira ? [JIRA_PARTITION] : []),
+        ...(linear ? [LINEAR_PARTITION] : []),
+      ])
+        expect((await hub.addPartition(partition)).ok).toBe(true);
+    reads = await openReads({
+      storage: hub,
+      nowMs: clock.wallMs,
+      forgeId: FORGE,
+      takeOverAuthors: AUTHORS,
+      teamRepositories: new Map([[TEAM, String(REPO_ID)]]),
+    });
+    // `openReads` provisions an unused intake database even when `storage` is
+    // supplied; close it immediately so it holds no PostgreSQL sessions.
+    reads[Symbol.dispose]();
+  } catch (error) {
+    proc[Symbol.dispose]();
+    throw error;
+  }
   reads.answer("JigBase", () => baseAnswer());
   reads.answer("JigMergedPulls", () => pullsAnswer([]));
   const jiraRequests: string[] = [];
