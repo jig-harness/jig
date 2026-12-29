@@ -333,7 +333,10 @@ function observationMatchesDelta(
   }
 }
 
-/** One claim write, and the issue's update time that Linear gave it. */
+/** One claim write, and the issue's update time that Linear gave it, or the
+ * time of its entry in Jira's history. Jira may name a later time there than
+ * the issue's `updated`. A read in between then counts as older than the write:
+ * what it shows of the write is a change, which ends the claim. */
 export interface ClaimedField {
   readonly value: string;
   readonly revision: number;
@@ -342,8 +345,25 @@ export interface ClaimedField {
 /** Claim changes an open attempt itself applied to an external tracker issue,
  * so a later poll observing those exact changes does not stale the attempt. */
 export interface ClaimedTrackerFields {
-  readonly stateMoved?: ClaimedField;
-  readonly assignedTo?: ClaimedField;
+  readonly stateMoved?: ClaimedField | undefined;
+  readonly assignedTo?: ClaimedField | undefined;
+  /** The second move, which the publication of a Jira issue makes. */
+  readonly movedAgain?: ClaimedField | undefined;
+}
+
+/** The values a read of this revision must show for the claim to stand. A read
+ * that is older than a write shows the field as it was before, and is held to
+ * that. Between two writes the Hub often has only the first. */
+export function claimShownAt(
+  claims: ClaimedTrackerFields | undefined,
+  readRevision: number,
+) {
+  const shown = (field?: ClaimedField) =>
+    field && field.revision <= readRevision ? field.value : undefined;
+  return {
+    stateMoved: shown(claims?.movedAgain) ?? shown(claims?.stateMoved),
+    assignedTo: shown(claims?.assignedTo),
+  };
 }
 
 /** The facts of the trusted, complete read committed at this watermark,
@@ -398,14 +418,7 @@ function sameAfterClaim(
   claims: ClaimedTrackerFields,
   readRevision: number,
 ): boolean {
-  // A read that is older than a write shows the field as it was before, and
-  // holds it to that. Between two writes the Hub often has only the first.
-  const shown = (field?: ClaimedField) =>
-    field && field.revision <= readRevision ? field.value : undefined;
-  const claimed = {
-    stateMoved: shown(claims.stateMoved),
-    assignedTo: shown(claims.assignedTo),
-  };
+  const claimed = claimShownAt(claims, readRevision);
   const admitted = parseStoredJson(admittedRaw) as {
     observation?: Record<string, unknown>;
   };

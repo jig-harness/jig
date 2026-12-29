@@ -713,7 +713,8 @@ export function appliedClaimFields(
   workId: string,
   attempt: number,
 ): ClaimedTrackerFields | undefined {
-  if (issueSourceKind(workId) !== "linear") return undefined;
+  const kind = issueSourceKind(workId);
+  if (kind !== "linear" && kind !== "jira") return undefined;
   const rows = tx.all<{
     action: string | null;
     targetState: string | null;
@@ -742,11 +743,11 @@ export function appliedClaimFields(
         }
       : undefined;
   };
-  const stateMoved = written("state-transition", "targetState");
-  const assignedTo = written("assign", "assignee");
   return {
-    ...(stateMoved ? { stateMoved } : {}),
-    ...(assignedTo ? { assignedTo } : {}),
+    stateMoved: written("state-transition", "targetState"),
+    assignedTo: written("assign", "assignee"),
+    movedAgain:
+      kind === "jira" ? written("park-issue", "targetState") : undefined,
   };
 }
 

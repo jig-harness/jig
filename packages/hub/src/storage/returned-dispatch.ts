@@ -6,7 +6,11 @@ import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
 import { ASKED } from "./question-record.ts";
 import type { SourceItemRef, SourceItemView } from "./source-model.ts";
-import { closedSinceDispatch } from "./source.ts";
+import {
+  type ClaimedField,
+  type ClaimedTrackerFields,
+  closedSinceDispatch,
+} from "./source.ts";
 import { appliedClaimFields, decodeOffer } from "./work.ts";
 
 /** The ends that can give the try of an issue back. The stored budget says
@@ -122,9 +126,9 @@ export function ownClaimStands(
   });
   const isOwn = (
     field: "state" | "assigneeId",
-    written: "stateMoved" | "assignedTo",
+    written: (one: ClaimedTrackerFields) => ClaimedField | undefined,
   ) => {
-    const claim = claims.find((one) => one[written])?.[written];
+    const claim = claims.map(written).find((one) => one);
     return (
       claim !== undefined &&
       item[field] === claim.value &&
@@ -136,7 +140,9 @@ export function ownClaimStands(
   const isFree =
     assignee === null && assigneeId === null && presence.assignee === "null";
   return (
-    (inQueue || (workflow === "in-progress" && isOwn("state", "stateMoved"))) &&
-    (isFree || isOwn("assigneeId", "assignedTo"))
+    (inQueue ||
+      (workflow === "in-progress" &&
+        isOwn("state", (one) => one.movedAgain ?? one.stateMoved))) &&
+    (isFree || isOwn("assigneeId", (one) => one.assignedTo))
   );
 }
