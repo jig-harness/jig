@@ -494,11 +494,12 @@ export function createPickups(options: PickupOptions) {
   async function decide(
     choice: HostChoices,
     answers: Answers,
+    waits: ReadonlySet<string>,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
     const holds = reviewerHolds(answers.bases);
     const decision = decidePickups(
-      looked.candidates.filter(readyForBase),
+      looked.candidates.filter(({ issue }) => !waits.has(issue.workId)),
       looked.meta,
       {
         ...answers,
@@ -514,7 +515,8 @@ export function createPickups(options: PickupOptions) {
     const byWorkId = new Map(
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
-    const offered: string[] = [];
+    // An issue that waits for its pull request keeps its record.
+    const offered = [...waits];
     const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
@@ -644,8 +646,11 @@ export function createPickups(options: PickupOptions) {
     };
     const offers = offersBeforeBases(looked, before);
     await readClosers(looked, offers, signal);
+    // Asked once, so that no issue is decided without the base it needs.
     const ready = looked.candidates.filter(readyForBase);
     const workIds = new Set(ready.map(({ issue }) => issue.workId));
+    const ids = looked.candidates.map(({ issue }) => issue.workId);
+    const waits = new Set(ids.filter((id) => !workIds.has(id)));
     const wanted = policyRefreshRepos(
       offers
         .filter(({ workId }) => workIds.has(workId))
@@ -657,11 +662,8 @@ export function createPickups(options: PickupOptions) {
     );
     const bases = await readBases(wanted, signal);
     if (signal.aborted) return null;
-    const { dueAtMs, failed } = await decide(choice, {
-      ...before,
-      bases,
-      holdLabels: readHoldLabels(),
-    });
+    const answers = { ...before, bases, holdLabels: readHoldLabels() };
+    const { dueAtMs, failed } = await decide(choice, answers, waits);
     await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited

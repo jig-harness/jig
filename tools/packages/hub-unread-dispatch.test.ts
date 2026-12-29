@@ -471,6 +471,113 @@ test("the issue, its linked pull, and its repository settings each end a pull-op
   expect(await on.offered()).toEqual([]);
 });
 
+test.each(["open", "unreadable"])(
+  "another decision keeps the waiting pickup record while its pull is %s",
+  async (state) => {
+    await using on = await openPickups();
+    await seedClosingPull(on);
+    if (state === "unreadable") {
+      on.scratch.advance(1);
+      onPull(on, () => refused("access-missing"));
+      await heard(on);
+      await on.reads.refresher.refresh(PULL);
+      on.scratch.advance(1);
+      await on.change(12, hidden());
+    }
+    const storage = on.hub.hub;
+    const { target, watermark, evaluation } = on.stored(12);
+    await storage.keepPickups(
+      [
+        {
+          workId: WORK,
+          target,
+          watermark,
+          evaluation,
+          record: { offerRefused: true },
+        },
+      ],
+      [],
+    );
+    await using loop = steppedPickups(on);
+    await loop.settled();
+    expect(loop.refusals).toEqual(["pull-open"]);
+    const waiting = on.stored(12).record;
+    expect(waiting).toHaveProperty("offerRefused", true);
+    expect(
+      await storage.recordWorkControl({
+        requestId: "unrelated-hold",
+        revision: 1,
+        target: workId(900),
+        action: "hold",
+        actor: "operator",
+      }),
+    ).toMatchObject({ ok: true, changed: true });
+    const before = storage.decisions();
+    expect(await loop.step()).toBe(1);
+    expect(on.stored(12).record).toEqual(waiting);
+    expect(storage.decisions()).toBe(before);
+  },
+);
+
+test("stored hold labels alone end a pull-open wait", async () => {
+  await using on = await openPickups();
+  const { hub, reads, scratch } = on;
+  await seedClosingPull(on);
+  await using loop = steppedPickups(on);
+  await loop.settled();
+  expect(loop.refusals).toEqual(["pull-open"]);
+  const before = reads.requests.length;
+  scratch.advance(1);
+  expect(
+    await hub.hub.recordRepoHoldLabels(
+      repositoryId,
+      ["jig:hold", customHold],
+      scratch.clock.now(),
+    ),
+  ).toEqual({ ok: true, changed: true });
+  expect(await loop.step()).toBe(1);
+  expect(
+    reads.requests.slice(before).map(({ operation }) => operation),
+  ).toContain("JigBase");
+  expect(loop.refusals).toEqual(["pull-open", "pull-open"]);
+});
+
+test("an issue leaving its pull-open wait during a base read waits for the next pass", async () => {
+  await using on = await openPickups();
+  await seedClosingPull(on);
+  await using loop = steppedPickups(on);
+  await loop.settled();
+  expect(loop.refusals).toEqual(["pull-open"]);
+
+  const started = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<ReturnType<typeof refused>>();
+  on.reads.answer("JigBase", () => {
+    started.resolve();
+    return answer.promise;
+  });
+  await on.change(13);
+  const reading = loop.step();
+  try {
+    expect(
+      await Promise.race([
+        started.promise.then(() => true),
+        reading.then(() => false),
+      ]),
+    ).toBe(true);
+    await on.change(12, { ...CLOSED_BY, title: "Changed during the read" });
+  } finally {
+    answer.resolve(refused("access-missing"));
+    await reading;
+  }
+  expect(on.reasons(13)).toContain("missing-base-sha");
+  expect(on.reasons(12)).toBeUndefined();
+  on.reads.answer("JigBase", () => baseAnswer());
+  expect(await loop.step()).toBe(1);
+  expect(loop.refusals.filter((reason) => reason === "pull-open")).toHaveLength(
+    2,
+  );
+});
+
 test("a hold received while the base read is waiting still stops the pickup", async () => {
   await using on = await openPickups();
   await on.change(12);
