@@ -1,8 +1,7 @@
 // Scope: which files a shard takes when the time of each is known
-// (scripts/test.ts). The list of
-// all test files is held against what Bun finds in this repository, since a
-// file missing from it would run in no shard. The shards themselves, with real
-// Bun, are in scripts/test-timings.test.ts.
+// (scripts/test.ts). The list of all test files is held against what Bun finds
+// in this repository, since a file missing from it would run in no shard. The
+// shards themselves, with real Bun, are in scripts/test-timings.test.ts.
 import { afterAll, describe, expect, test } from "bun:test";
 import {
   mkdirSync,
@@ -100,17 +99,30 @@ describe.skipIf(process.platform === "win32")("the list of test files", () => {
 
 const root = mkdtempSync(join(tmpdir(), "jig-test-split-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-/** A folder below `root` with these files, each one passing test. */
+/** A folder below `root` with these files, each one passing test that prints its path. */
 function tree(name: string, files: string[]): string {
   const at = join(root, name);
   for (const file of files) {
     mkdirSync(dirname(join(at, file)), { recursive: true });
     writeFileSync(
       join(at, file),
-      'import { expect, test } from "bun:test";\ntest("runs", () => expect(1).toBe(1));\n',
+      `import { test } from "bun:test";\ntest("runs", () => console.log(${JSON.stringify(`ran ${file}`)}));\n`,
     );
   }
   return at;
+}
+
+/** The files Bun itself runs in a `tree`, sorted. */
+function ranByBun(cwd: string, pattern: string[], filters: readonly string[]) {
+  const ran = Bun.spawnSync(
+    [process.execPath, "test", ...ignoring(pattern), ...filters],
+    { cwd, stdout: "pipe", stderr: "pipe" },
+  );
+  expectSpawnExit(ran, 0, [...pattern, ...filters].join(" "));
+  const said = ran.stdout.toString().matchAll(/^ran (.+)$/gm);
+  return Array.from(said, ([, file = ""]) => file).sort((a, b) =>
+    a < b ? -1 : 1,
+  );
 }
 const suite = tree("suite", [
   "a.test.ts",
@@ -177,14 +189,7 @@ test("an ignored folder leaves out its whole tree, as in Bun", () => {
     ],
   ] as const) {
     expect(testFiles(at, [], [pattern]), pattern).toEqual([...left]);
-    const ran = Bun.spawnSync(
-      [process.execPath, "test", ...ignoring([pattern])],
-      { cwd: at, stdout: "pipe", stderr: "pipe" },
-    );
-    expectSpawnExit(ran, 0, pattern);
-    expect(ran.stderr.toString(), pattern).toContain(
-      `across ${left.length} file`,
-    );
+    expect(ranByBun(at, [pattern], []), pattern).toEqual([...left]);
   }
 });
 
@@ -215,12 +220,7 @@ test("a filter reaches into an ignored folder, not to an ignored file, as in Bun
   ] as const) {
     const said = `${filters.join(" ")} without ${pattern}`;
     expect(testFiles(at, filters, [pattern]), said).toEqual([...left]);
-    const ran = Bun.spawnSync(
-      [process.execPath, "test", ...ignoring([pattern]), ...filters],
-      { cwd: at, stdout: "pipe", stderr: "pipe" },
-    );
-    expectSpawnExit(ran, 0, said);
-    expect(ran.stderr.toString(), said).toContain(`across ${left.length} file`);
+    expect(ranByBun(at, [pattern], filters), said).toEqual([...left]);
   }
 });
 
@@ -231,14 +231,19 @@ test("a filter names one path, not those that begin like it", () => {
     "sub/b.test.ts",
     "subway/c.test.ts",
   ]);
-  expect(testFiles(at, ["./a.test.tsx", "./sub/"], [])).toEqual([
-    "a.test.tsx",
-    "sub/b.test.ts",
-  ]);
-  expect(testFiles(at, ["./a.test.ts", "./subway/"], [])).toEqual([
-    "a.test.ts",
-    "subway/c.test.ts",
-  ]);
+  for (const [filters, left] of [
+    [
+      ["./a.test.tsx", "./sub/"],
+      ["a.test.tsx", "sub/b.test.ts"],
+    ],
+    [
+      ["./a.test.ts", "./subway/"],
+      ["a.test.ts", "subway/c.test.ts"],
+    ],
+  ] as const) {
+    expect(testFiles(at, filters, [])).toEqual([...left]);
+    expect(ranByBun(at, [], filters)).toEqual([...left]);
+  }
 });
 
 test("where Bun follows a link or a configured root there is no list", () => {
