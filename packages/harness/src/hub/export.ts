@@ -28,7 +28,10 @@ async function patiently<R extends Route>(
   for (let tries = 0; ; tries++) {
     const result = await ask();
     if (result.ok) return result;
-    const { code, retryMs = 0 } = result.error.payload;
+    const { payload, meta } = result.error;
+    const { code } = payload;
+    // The Hub says it beside the refusal. The contract also allows it inside.
+    const retryMs = meta?.retryMs ?? payload.retryMs ?? 0;
     // The waits grow, and differ between callers who were refused together.
     const backoff = MIN_WAIT_MS * 2 ** Math.min(tries, 6) * Math.random();
     const waitMs = Math.max(MIN_WAIT_MS, retryMs) + backoff;

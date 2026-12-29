@@ -373,7 +373,7 @@ and a closing line. Without the closing line, the copy is incomplete.
   A page that is being read stops for any other reader, and is asked for again.
   Renewals, claims, webhooks and the pages of people never wait for an export.
 - **A trace.** The history says who began an export, with which token and which
-  collections. `jig-hub exports` lists it on the server.
+  collections. `jig-hub exports hub.json` lists it on the server.
 
 A comparison over a fixed set of measurements is a different thing
 ([#3589](https://github.com/jig-harness/jig/issues/3589)), and so is a [backup](../packages/hub/README.md#back-up-and-restore):

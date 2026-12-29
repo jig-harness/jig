@@ -149,15 +149,16 @@ function fieldsOnly(
               Object.hasOwn(allowed, field) &&
               holds(held, allowed[field] ?? true),
           ));
+  const one = { type: ["string", "number", "boolean", "null"] };
+  /** A value, or a list of such values, as `holds` reads it. */
+  const heldBy = (allowed: true | ExportFields) => {
+    const kinds = allowed === true ? [one] : [one, schemaOf(allowed)];
+    return { anyOf: [...kinds, { type: "array", items: { anyOf: kinds } }] };
+  };
   const schemaOf = (allowed: ExportFields): Record<string, unknown> => ({
     type: "object",
     properties: Object.fromEntries(
-      Object.entries(allowed).map(([field, nested]) => [
-        field,
-        nested === true
-          ? { type: ["string", "number", "boolean", "null", "array"] }
-          : { anyOf: [schemaOf(nested), { type: ["array", "null"] }] },
-      ]),
+      Object.entries(allowed).map(([field, nested]) => [field, heldBy(nested)]),
     ),
     additionalProperties: false,
   });

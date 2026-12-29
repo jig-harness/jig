@@ -3,6 +3,7 @@
 // shows them, what is in no export, and what ends one that is under way.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import Ajv2020 from "ajv/dist/2020.js";
 import { runExport } from "../../packages/harness/src/hub/export.ts";
 import { exportRow } from "../../packages/hub/src/adapters/viewer/export-rows.ts";
 import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
@@ -17,6 +18,7 @@ import {
 import {
   EXPORT_COLLECTIONS,
   EXPORT_FIELDS,
+  EXPORT_ROUTES,
   type ExportFields,
   MAX_EXPORT_ROWS,
 } from "../../packages/protocol/src/hub-export.ts";
@@ -344,6 +346,81 @@ test("a row has the listed fields alone, at every depth", () => {
       blockedBy: [{ namespace: "1001", issueId: "7" }],
     },
   });
+});
+
+test("the described row allows what the Hub's own check allows", () => {
+  const { check, schema } = EXPORT_ROUTES["export.page"].replies[0];
+  const described = new Ajv2020({ strict: false }).compile(
+    schema?.() as object,
+  );
+  const digest = `sha256:${"0".repeat(64)}`;
+  const holds = (row: Record<string, unknown>) => {
+    const reply = {
+      kind: "export.page",
+      v: 1,
+      id: "one",
+      replyTo: "two",
+      payload: {
+        exportId: "three",
+        grantRevision: 1,
+        grantExpiresAtMs: 0,
+        scopeDigest: digest,
+        serverTimeMs: 0,
+        rows: [{ collection: "work", row }],
+        leftOut: [],
+        nextCursor: null,
+      },
+    };
+    return [described(reply), check(reply)];
+  };
+  const issue = { namespace: "1001", issueId: "7" };
+  for (const row of [
+    { workId: "one", issueLabels: ["bug"], issueRef: issue },
+    { blockedBy: [issue, issue] },
+    { blockedBy: [], issueRef: null },
+  ])
+    expect({ row, holds: holds(row) }).toEqual({ row, holds: [true, true] });
+  for (const row of [
+    { blockedBy: [{ ...issue, secret: MARK }] },
+    { blockedBy: [[issue]] },
+    { issueLabels: [{ name: MARK }] },
+    { issueRef: { secret: MARK } },
+    { secret: MARK },
+  ])
+    expect({ row, holds: holds(row) }).toEqual({ row, holds: [false, false] });
+});
+
+test("a page that is refused is asked for again when the Hub said", async () => {
+  const asked: number[] = [];
+  const reply = (payload: object) => ({ ok: true, reply: { payload } });
+  const error = await runExport(
+    {
+      hello: () => Promise.resolve(reply({})),
+      call: (operation: string) => {
+        if (operation === "export.start")
+          return Promise.resolve(reply({ exportId: "one", nextCursor: "a" }));
+        asked.push(performance.now());
+        return Promise.resolve(
+          asked.length > 1
+            ? reply({ rows: [], leftOut: [], nextCursor: null })
+            : {
+                ok: false,
+                error: {
+                  payload: { code: "hub-busy", reason: "busy" },
+                  meta: { retryMs: 700 },
+                },
+              },
+        );
+      },
+    } as unknown as Parameters<typeof runExport>[0],
+    undefined,
+    new AbortController().signal,
+    () => Promise.resolve(),
+  );
+  expect(error).toBeUndefined();
+  const [first = 0, second = 0] = asked;
+  // Without what the Hub said, it would wait 200 ms at most.
+  expect(second - first).toBeGreaterThanOrEqual(690);
 });
 
 test("the term of a device's notices is told as the Hub uses it", () => {
