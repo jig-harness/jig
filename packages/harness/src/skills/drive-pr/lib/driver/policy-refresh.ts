@@ -33,8 +33,12 @@ const POLICY_VARIABLES = [
   POLICY_UNREADABLE_VARIABLE,
 ];
 
-/** The policy variables as this process last resolved them; never what it inherited. */
-let lastRead: Map<string, string> | undefined;
+/** The policy variables of the last valid policy this process read; never what it inherited. */
+let lastValid: Map<string, string> | undefined;
+
+function restoreLastPolicy(): void {
+  for (const [name, value] of lastValid ?? []) process.env[name] = value;
+}
 
 const announcedFields = new Set<string>();
 
@@ -59,9 +63,9 @@ function announceChangedFields(): void {
  * that can wait for its reset; `null` once the policy is in force. Any other
  * lasting failure stops the drive.
  *
- * A failed refresh leaves the last policy this drive read in place: the stop
- * still has to release the CI hold, whose label that policy names. No round
- * is judged by it.
+ * A failed refresh, and one that brought an invalid policy, leave the last
+ * valid policy of this drive in place: the stop still has to release the CI
+ * hold, whose label that policy names. No round is judged by it.
  */
 export async function refreshDrivePolicy(
   pr: string,
@@ -79,17 +83,22 @@ export async function refreshDrivePolicy(
       await wait(again);
       continue;
     }
-    for (const [name, value] of lastRead ?? []) process.env[name] = value;
+    restoreLastPolicy();
     if (limit !== null) return limit;
     fail(
       1,
       `drive policy cannot read the base configuration: ${resolved.error}`,
     );
   }
-  lastRead = new Map(
+  try {
+    validateDriveJudgmentPolicy();
+  } catch (error) {
+    restoreLastPolicy();
+    throw error;
+  }
+  lastValid = new Map(
     POLICY_VARIABLES.map((name) => [name, process.env[name] ?? ""]),
   );
-  validateDriveJudgmentPolicy();
   announceChangedFields();
   return null;
 }

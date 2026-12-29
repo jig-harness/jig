@@ -158,8 +158,9 @@ export async function resolvePolicyBase(
  * Resolve pull request `pr`'s base-branch commit and export it as
  * `$DRIVE_PR_POLICY_BASE`; empty when it cannot be resolved. A variable
  * without a value is exported empty rather than left unset: Bun would fill an
- * unset one from an environment file that the pull request can add. Returns
- * the commit, or the reason it could not be resolved, for the caller to print
+ * unset one from an environment file that the pull request can add. The same
+ * holds for `JIG_OVERLAY`, which names the file the policy is read from.
+ * Returns the commit, or the reason it could not be resolved, for the caller to print
  * beside the autonomy line.
  */
 export async function exportPolicyBase(
@@ -174,6 +175,7 @@ export async function exportPolicyBase(
     ? ""
     : (result.boundBranch ?? result.branch);
   process.env[POLICY_BOUND_VARIABLE] = failed ? "" : (result.bound ?? "");
+  process.env.JIG_OVERLAY ??= "";
   return failed ? result : { commit: result.commit };
 }
 

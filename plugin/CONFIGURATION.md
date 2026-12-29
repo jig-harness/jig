@@ -206,7 +206,8 @@ their usual precedence. Interactive sessions continue to use the working tree.
 
 `JIG_OVERLAY` still names another file. A file outside the checkout belongs to
 the host, where no pull request can edit it, and is read as it is. A file
-inside the checkout is read as the same commit holds it.
+inside the checkout is read as the same commit holds it. A drive stops when the
+file that `JIG_OVERLAY` names does not exist there.
 
 A pull request that targets another long-lived branch, such as a release
 branch, is judged by the integration branch as well. To judge it by its own
@@ -236,15 +237,20 @@ base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
   own base lookup rules. The post-merge `followup` procedure reads its
   validation-plan command from its working tree.
 
-The drive names a setting once if its proposed value differs from the value
-it uses. The new value takes effect once it lands on the branch that the drive
-reads. If the driver cannot read or validate the configuration of the base or,
+The drive names a setting above once if the pull request proposes another value
+in the file that the drive reads. It does not name the size budget and the
+growth settings while `JIG_OVERLAY` names another file, nor any setting while
+that file lies outside the checkout. The new value takes effect once it lands
+on the branch that the drive reads. If the driver cannot read or validate the configuration of the base or,
 for a stacked pull request, of the integration branch, it stops and names the
 reason. It reads again for about 40 seconds first, so a short network failure
 does not end a drive. A spent GitHub rate limit is waited for between rounds
 when its reset is near, and otherwise stops the drive until the reset.
-A readable base with no configuration file takes the ordinary defaults and
-the host's configuration layers.
+A base that has no configuration file yet takes the ordinary defaults and the
+host's configuration layers. The drive stops instead when `.config/jig.yaml` is
+in the checkout but git does not track it, or when the base holds it behind a
+linked folder or a submodule: the drive would otherwise ask for no reviewer and
+no check.
 
 `drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
 It sets the launch's budget within the base's total ceiling. Polling settings

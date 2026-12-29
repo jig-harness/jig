@@ -18,6 +18,9 @@ useDrivePrSuite();
 const INHERITED = "f".repeat(40);
 const HELD = "ci:\n  required_checks: [gates]\n  hold_label: ci:hold\n";
 
+/** Spends the forge's rate limit in the child of `refresh`. */
+const SPENT = `writeFileSync(process.env.PR_LIMITED, "");`;
+
 interface Refreshed {
   /** The waits before another read, in seconds. */
   waits: number[];
@@ -26,8 +29,8 @@ interface Refreshed {
   base: string;
   bound: string;
   holdLabel: string | null;
-  /** The integration commit that a program the pass starts in the checkout sees. */
-  boundInPass: string;
+  /** The integration commit and the named file that a program the pass starts in the checkout sees. */
+  inPass: string[];
 }
 
 /** A `gh` for the front of `PATH` that the forge's limit refuses once `dir` holds the file `spent`. */
@@ -49,13 +52,13 @@ exec "${join(prBaseGh(), "gh")}" "$@"
 
 /**
  * Refresh the policy of #999 in `dir` once for each count of `failures`, that
- * many `ls-remote` calls failing first; `limited` spends the forge's rate
- * limit before the last refresh.
+ * many `ls-remote` calls failing first. `before.last` runs in the child before
+ * the last refresh. `announce` refreshes as a decision or a pass does.
  */
 async function refresh(
   dir: string,
   failures: number[],
-  limited = false,
+  before: { last?: string; announce?: boolean } = {},
 ): Promise<Refreshed & { stderr: string }> {
   const failing = join(dir, "failing");
   writeFileSync(failing, "0");
@@ -63,17 +66,20 @@ async function refresh(
     [
       process.execPath,
       "-e",
-      `const { writeFileSync } = await import("node:fs");
+      `const { appendFileSync, writeFileSync } = await import("node:fs");
        const p = await import(process.env.PR_REFRESH);
        const o = await import(process.env.PR_OVERLAY);
        const waits = [], ended = [];
        const failures = JSON.parse(process.env.PR_FAILURES);
        for (const [i, count] of failures.entries()) {
          writeFileSync(process.env.PR_FAILING, String(count));
-         if (process.env.PR_LIMITED && i === failures.length - 1)
-           writeFileSync(process.env.PR_LIMITED, "");
+         if (i === failures.length - 1) { ${before.last ?? ""} }
          try {
-           const limit = await p.refreshDrivePolicy("999", async (s) => { waits.push(s); });
+           const limit = ${
+             before.announce === true
+               ? `(await p.announcePolicyBase("999"), null)`
+               : `await p.refreshDrivePolicy("999", async (s) => { waits.push(s); })`
+           };
            ended.push(limit === null ? "ok" : "limit");
          } catch (e) { ended.push(e.code ?? String(e)); }
        }
@@ -81,10 +87,10 @@ async function refresh(
        try { holdLabel = o.ciHoldLabelSetting() ?? null; } catch (e) { holdLabel = "unreadable"; }
        process.stdout.write(JSON.stringify({
          waits, ended, holdLabel,
-         boundInPass: Bun.spawnSync(
-           [process.execPath, "-p", "process.env.DRIVE_PR_POLICY_BOUND"],
+         inPass: JSON.parse(Bun.spawnSync(
+           [process.execPath, "-p", "JSON.stringify([process.env.DRIVE_PR_POLICY_BOUND, process.env.JIG_OVERLAY])"],
            { env: process.env },
-         ).stdout.toString().trim(),
+         ).stdout.toString()),
          base: process.env.DRIVE_PR_POLICY_BASE,
          bound: process.env.DRIVE_PR_POLICY_BOUND,
        }));`,
@@ -105,7 +111,7 @@ async function refresh(
         ),
         PR_FAILURES: JSON.stringify(failures),
         PR_FAILING: failing,
-        PR_LIMITED: limited ? join(dir, "spent") : "",
+        PR_LIMITED: join(dir, "spent"),
         JIG_CONSUMER_ROOT: dir,
         JIG_USER_LAYER: "off",
         // The suite points JIG_OVERLAY at its fixture; these cases read the clone.
@@ -127,6 +133,10 @@ async function refresh(
   return { ...(JSON.parse(stdout) as Refreshed), stderr };
 }
 
+/** A clone whose integration branch is `develop`, so its pull request is not stacked. */
+const unstacked = () =>
+  clone(HELD, "{}\n", true, true, "repository:\n  base_branch: develop\n");
+
 describe("refreshDrivePolicy", () => {
   it("reads the base again after a failed call", async () => {
     const r = await refresh(clone(HELD, "{}\n"), [1]);
@@ -137,18 +147,17 @@ describe("refreshDrivePolicy", () => {
   });
 
   it("leaves no variable for an environment file in the checkout to set", async () => {
-    // `develop` is the integration branch, so the pull request is not stacked.
-    const dir = clone(
-      HELD,
-      "{}\n",
-      true,
-      true,
-      "repository:\n  base_branch: develop\n",
+    const dir = unstacked();
+    writeFileSync(
+      join(dir, ".env"),
+      `DRIVE_PR_POLICY_BOUND=${INHERITED}\nJIG_OVERLAY=planted.yaml\n`,
     );
-    writeFileSync(join(dir, ".env"), `DRIVE_PR_POLICY_BOUND=${INHERITED}\n`);
-    const r = await refresh(dir, [0]);
+    // The driver itself starts without environment files.
+    const r = await refresh(dir, [0], {
+      last: "delete process.env.JIG_OVERLAY;",
+    });
     expect(r.ended).toEqual(["ok"]);
-    expect([r.bound, r.boundInPass]).toEqual(["", ""]);
+    expect([r.bound, ...r.inPass]).toEqual(["", "", ""]);
   });
 
   it("stops after its waits, and still names the hold label to release", async () => {
@@ -168,9 +177,44 @@ describe("refreshDrivePolicy", () => {
   });
 
   it("hands a spent rate limit to the caller without another read", async () => {
-    const r = await refresh(clone(HELD, "{}\n"), [0, 0], true);
+    const r = await refresh(clone(HELD, "{}\n"), [0, 0], { last: SPENT });
     expect(r.ended).toEqual(["ok", "limit"]);
     expect(r.waits).toEqual([]);
+  });
+
+  it("stops a decision or a pass on a spent rate limit as rate limited", async () => {
+    const r = await refresh(clone(HELD, "{}\n"), [0, 0], {
+      last: SPENT,
+      announce: true,
+    });
+    expect(r.ended).toEqual(["ok", DRIVE_EXIT.FORGE_RATE_LIMITED]);
+    expect(r.stderr).toContain("met while the drive read its base policy");
+  });
+
+  it("refuses a base that broke mid-drive, and still names the hold label to release", async () => {
+    const dir = unstacked();
+    const git = (...args: string[]) => {
+      const run = Bun.spawnSync(["git", ...args], {
+        cwd: dir,
+        env: gitCleanEnv(),
+        stderr: "pipe",
+      });
+      const stdout = run.stdout.toString().trim();
+      expectSpawnExit({ ...run, stdout, stderr: run.stderr.toString() }, 0);
+      return stdout;
+    };
+    const head = git("rev-parse", "HEAD");
+    writeFileSync(join(dir, ".config", "jig.yaml"), "ci: [");
+    git("commit", "-qam", "broken", "--no-verify");
+    const broken = git("rev-parse", "HEAD");
+    git("reset", "-q", "--hard", head);
+    const push = ["push", "-q", "origin", `${broken}:refs/heads/develop`];
+    const r = await refresh(dir, [0, 0], {
+      last: `Bun.spawnSync(["git", "-C", ${JSON.stringify(dir)}, ...${JSON.stringify(push)}], { env: { ...process.env, PATH: ${JSON.stringify(process.env.PATH)} } });`,
+    });
+    expect(r.ended).toEqual(["ok", 1]);
+    expect(r.stderr).toContain("could not be parsed");
+    expect(r.holdLabel).toBe("ci:hold");
   });
 });
 

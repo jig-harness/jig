@@ -152,6 +152,8 @@ export type PolicySnapshot =
       from: "base";
       commit: string;
       values: Record<string, unknown>;
+      /** Set when the commit holds no configuration file, so `values` is empty. */
+      absent?: true;
       /** The integration branch's policy, which a stacked base cannot widen. */
       bound?: { commit: string; values: Record<string, unknown> };
     }
@@ -597,7 +599,7 @@ function gitTimeoutMs(env: Env): number {
 }
 
 /** One git call in `root`, bounded; its output, or the reason it failed. */
-function gitIn(
+export function gitIn(
   root: string,
   args: string[],
   env: Env,
@@ -659,6 +661,38 @@ export function readPolicySnapshot(
 }
 
 /**
+ * Why git lists nothing at `path` although the commit may hold the file: a
+ * parent of it is a link or a submodule there, which git does not follow.
+ * `null` when the file is simply absent.
+ */
+function unlistedParent(
+  root: string,
+  commit: string,
+  path: string,
+  env: Env,
+): string | null {
+  const folders = path.split("/").slice(0, -1);
+  if (folders.length === 0) return null;
+  const listed = gitIn(
+    root,
+    [
+      "ls-tree",
+      "--full-tree",
+      `${commit}^{commit}`,
+      "--",
+      ...folders.map((_, i) => folders.slice(0, i + 1).join("/")),
+    ],
+    env,
+  );
+  if ("error" in listed) return listed.error;
+  return listed.out
+    .split("\n")
+    .some((entry) => entry !== "" && !entry.startsWith("040000 tree "))
+    ? `${path} at ${short(commit)} must lie in a folder of the repository itself, not behind a link or a submodule`
+    : null;
+}
+
+/**
  * The policy `path` (`.config/jig.yaml`) holds at `commit`, named by
  * `variable`; `branch` only words the reason it cannot be read.
  */
@@ -685,7 +719,12 @@ export function readSnapshotAt(
     env,
   );
   if ("error" in listed) return { from: "unreadable", reason: listed.error };
-  if (listed.out.trim() === "") return { from: "base", commit, values: {} };
+  if (listed.out.trim() === "") {
+    const why = unlistedParent(root, commit, path, env);
+    return why === null
+      ? { from: "base", commit, values: {}, absent: true }
+      : { from: "unreadable", reason: why };
+  }
   if (!/^100(?:644|755) blob /.test(listed.out))
     return {
       from: "unreadable",

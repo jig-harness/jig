@@ -1,5 +1,11 @@
 import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdirSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import {
   publishScratchBase,
@@ -270,11 +276,26 @@ describe("the settings that judge a pull request", () => {
   });
 });
 
+const passEnv = (repo: { base: string }) => ({
+  DRIVE_PR_TARGET: "999",
+  DRIVE_PR_POLICY_BASE: repo.base,
+});
+
+/** Why the drive refuses its policy in `repo` under `env`. */
+const refusal = (
+  repo: ReturnType<typeof fixture>,
+  env: Record<string, string>,
+) =>
+  read(
+    repo,
+    `(() => { try { j.driveJudgmentConfig(); return "accepted"; } catch (e) { return e.message; } })()`,
+    env,
+  );
+
 describe("JIG_OVERLAY in a drive pass", () => {
   const pass = (repo: ReturnType<typeof fixture>, overlay: string) =>
     read(repo, "[o.reviewerApp(), j.changedDriveJudgmentFields()]", {
-      DRIVE_PR_TARGET: "999",
-      DRIVE_PR_POLICY_BASE: repo.base,
+      ...passEnv(repo),
       JIG_OVERLAY: overlay,
     });
   const reviewer = (app: string) =>
@@ -302,6 +323,67 @@ describe("JIG_OVERLAY in a drive pass", () => {
     expect(pass(own, overlay)).toEqual(expected);
     expect(pass(own, "other.yaml")).toEqual(expected);
   });
+
+  test("stops the drive when nothing holds the file that it names", () => {
+    const repo = fixture("lost-overlay");
+    // On disk, but not in the commit that judges: one git ignores, say.
+    writeFileSync(join(repo.dir, "other.yaml"), reviewer("head-reviewer"));
+    const env = passEnv(repo);
+    expect(refusal(repo, { ...env, JIG_OVERLAY: "other.yaml" })).toContain(
+      "JIG_OVERLAY names other.yaml, which is not committed there",
+    );
+    expect(
+      refusal(repo, { ...env, JIG_OVERLAY: join(tmpRoot, "nowhere.yaml") }),
+    ).toContain("which does not exist");
+  });
+});
+
+describe("a base without the configuration file", () => {
+  /** `repo` with a base commit that lacks the file and whatever `edit` leaves. */
+  const without = (name: string, edit: (dir: string) => void) => {
+    const repo = fixture(name);
+    repo.git("switch", "-q", "--detach", repo.base);
+    repo.git("rm", "-q", "--cached", ".config/jig.yaml");
+    edit(repo.dir);
+    repo.git("commit", "-qm", "no configuration file");
+    return { ...repo, base: repo.git("rev-parse", "HEAD") };
+  };
+
+  test("takes the defaults when the pull request adds the first one", () => {
+    const repo = without("first-config", () => undefined);
+    repo.git("add", ".config/jig.yaml");
+    expect(read(repo, "o.reviewerApp()", passEnv(repo))).toBe("");
+  });
+
+  test("stops the drive when the checkout has one that git does not track", () => {
+    const repo = without("untracked-config", () => undefined);
+    expect(refusal(repo, passEnv(repo))).toContain(
+      ".config/jig.yaml is in the checkout, but git does not track it",
+    );
+  });
+
+  test("stops the drive when it lies behind a link", () => {
+    const repo = without("linked-config", (dir) => {
+      rmSync(join(dir, ".config", "jig.yaml"));
+      renameSync(join(dir, ".config"), join(dir, "settings"));
+      writeFileSync(join(dir, "settings", "jig.yaml"), JSON.stringify(BASE));
+      symlinkSync("settings", join(dir, ".config"));
+      Bun.spawnSync(["git", "add", "-A"], { cwd: dir, env: gitCleanEnv() });
+    });
+    expect(refusal(repo, passEnv(repo))).toContain("not behind a link");
+  });
+});
+
+test("the drive also names a changed size budget and growth setting", () => {
+  const repo = fixture(
+    "growth-fields",
+    '{"pull_requests":{"size_budget":200},"drive":{"growth_rounds":2}}',
+    '{"pull_requests":{"size_budget":9000},"drive":{"growth_rounds":9}}',
+  );
+  expect(read(repo, "j.changedDriveJudgmentFields()", passEnv(repo))).toEqual([
+    "pull_requests.size_budget",
+    "drive.growth_rounds",
+  ]);
 });
 
 test("a drive pass still honours environment overrides above the base", () => {
