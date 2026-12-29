@@ -79,11 +79,6 @@ describe("stored values match the schema chapter", () => {
       "reported",
       "machine",
     ]);
-    expect(TOPIC_VALUES.taskOutcomes).toEqual([
-      "confirmed",
-      "not-done",
-      "on-word",
-    ]);
     expect(MAX_ASK_BATCH).toBe(5);
     expect(MAX_QUESTION_BYTES).toBe(8_192);
   });
@@ -301,7 +296,6 @@ describe("topic answer shape", () => {
       note: "Quoted from chat.",
       replacesAnswerNo: 1,
       recordedAtMs: 1_700_000_000_000,
-      outcome: "on-word",
     });
     expect(reported.ok).toBe(true);
 

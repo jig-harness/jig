@@ -20,7 +20,6 @@ export const TOPIC_VALUES = {
   devices: ["phone", "computer", "unstated"],
   linkKinds: ["blocks", "replaces", "affects"],
   answerMethods: ["browser", "chat", "reported", "machine"],
-  taskOutcomes: ["confirmed", "not-done", "on-word"],
 } as const;
 export const MAX_ASK_BATCH = 5;
 export const MAX_QUESTION_BYTES = 8_192;
@@ -31,7 +30,7 @@ const who = S.text(/^[A-Za-z0-9._:/@+-]{1,256}$/);
 const optId = S.text(OPT);
 const pos = S.safeInt(1);
 const ms = S.safeInt(0, 8_640_000_000_000_000);
-const nil = S.nullable;
+const { bool, listOf: ls, nullable: nil } = S;
 const ok = <T>(value: T) => ({ ok: true as const, value });
 const fail = (at: string) => ({ ok: false as const, at });
 const txt =
@@ -85,11 +84,7 @@ export const readTopic = strict(
   },
   { brief: nil(txt(6_000)), endsAtMs: nil(ms) },
 );
-const ASK_REQ = {
-  assignee: who,
-  holdsUp: S.listOf(txt(256), 0, 32),
-  stopped: S.bool,
-};
+const ASK_REQ = { assignee: who, holdsUp: ls(txt(256), 0, 32), stopped: bool };
 const ASK_OPT = {
   dueAtMs: nil(ms),
   device: nil(S.oneOf(V.devices)),
@@ -129,7 +124,6 @@ const ANSWER = strict(
     note: nil(txt(4_096)),
     replacesAnswerNo: nil(pos),
     recordedAtMs: nil(ms),
-    outcome: nil(S.oneOf(V.taskOutcomes)),
   },
 );
 export const readTopicAnswer = (v: unknown, at = "answer") => {
@@ -154,9 +148,7 @@ export const readTopicTask = (v: unknown, at = "task") => {
   const r = TASK(v, at);
   return r.ok ? ok({ ...r.value, ...askDef(r.value) }) : r;
 };
-export type ReadOk<T> = T extends { readonly ok: true; readonly value: infer V }
-  ? V
-  : never;
+export type ReadOk<T> = T extends { ok: true; value: infer V } ? V : never;
 export type TopicLink = ReadOk<ReturnType<typeof readTopicLink>>;
 export type ShelfCitation = ReadOk<ReturnType<typeof readShelfCitation>>;
 export type Topic = ReadOk<ReturnType<typeof readTopic>>;

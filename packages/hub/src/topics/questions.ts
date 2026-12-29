@@ -34,22 +34,38 @@ const clean = (v: unknown): unknown => {
   for (const [k, x] of Object.entries(v)) if (x !== undefined) o[k] = clean(x);
   return o;
 };
+const SHA = /^sha256:[0-9a-f]{64}$/;
+export class TopicDigestError extends Error {
+  readonly code: "conflicting-shelf-manifest" | "missing-shelf-manifest";
+  constructor(code: TopicDigestError["code"], msg: string) {
+    super(msg);
+    this.code = code;
+  }
+}
+function bad(c: TopicDigestError["code"], id: string, v: number): never {
+  throw new TopicDigestError(c, `${id}@${v}`);
+}
 export function topicQuestionDigest(
   q: Pick<P.TopicQuestion, "wording" | "effects" | "evidence"> &
     Partial<Pick<P.TopicQuestion, "combinedOptions">>,
   shelf: readonly {
     shelfId: string;
     version: number;
-    manifestDigest?: string;
+    manifestDigest: string;
   }[] = [],
 ) {
-  const md = new Map<string, string | undefined>();
-  for (const s of shelf) md.set(`${s.shelfId}\0${s.version}`, s.manifestDigest);
+  const md = new Map<string, string>();
+  for (const { shelfId: id, version: v, manifestDigest: d } of shelf) {
+    const k = `${id}\0${v}`;
+    if (md.has(k) && md.get(k) !== d) bad("conflicting-shelf-manifest", id, v);
+    md.set(k, d);
+  }
   const rows = new Map<string, unknown>();
-  for (const { shelfId, version, optionId = "" } of q.evidence) {
-    const manifestDigest = md.get(`${shelfId}\0${version}`);
-    const k = `${shelfId}\0${String(version).padStart(16, "0")}\0${optionId}`;
-    rows.set(k, clean({ shelfId, version, optionId, manifestDigest }));
+  for (const { shelfId: id, version: v, optionId = "" } of q.evidence) {
+    const d = md.get(`${id}\0${v}`);
+    if (!d || !SHA.test(d)) bad("missing-shelf-manifest", id, v);
+    const k = `${id}\0${String(v).padStart(16, "0")}\0${optionId}`;
+    rows.set(k, { shelfId: id, version: v, optionId, manifestDigest: d });
   }
   const comb: Record<string, string[]> = {};
   for (const [k, v] of Object.entries(q.combinedOptions ?? {}))
@@ -67,24 +83,21 @@ export function orderTopicOptions<T extends { readonly id: string }>(
   recommended: string,
   combined: Readonly<Record<string, readonly string[]>> = {},
 ): T[] {
-  const base = [
-    ...options.filter((o) => o.id === recommended),
-    ...options.filter((o) => o.id !== recommended),
-  ];
-  const ids = new Set(base.map((o) => o.id));
-  const map = new Map(Object.entries(combined));
-  const done = new Set<string>();
+  const base = options
+    .filter((o) => o.id === recommended)
+    .concat(options.filter((o) => o.id !== recommended));
+  const s = new Set(base.map((o) => o.id));
+  const m = new Map(Object.entries(combined));
+  const d = new Set<string>();
   const out: T[] = [];
   const ok = (o: T) =>
-    !done.has(o.id) &&
-    (map.get(o.id) ?? []).every(
-      (p) => p === o.id || !ids.has(p) || done.has(p),
-    );
-  for (let next = base.find(ok); next; next = base.find(ok)) {
-    done.add(next.id);
-    out.push(next);
+    !d.has(o.id) &&
+    (m.get(o.id) ?? []).every((p) => p === o.id || !s.has(p) || d.has(p));
+  for (let n = base.find(ok); n; n = base.find(ok)) {
+    d.add(n.id);
+    out.push(n);
   }
-  return [...out, ...base.filter((o) => !done.has(o.id))];
+  return [...out, ...base.filter((o) => !d.has(o.id))];
 }
 export type TopicOrderKey = {
   askId?: string;
@@ -100,7 +113,7 @@ export const compareTopicQuestions = (a: TopicOrderKey, b: TopicOrderKey) =>
 export const orderTopicQuestions = <T extends TopicOrderKey>(
   qs: readonly T[],
 ) => [...qs].sort(compareTopicQuestions);
-function reachesSelf(start: string, g: ReadonlyMap<string, readonly string[]>) {
+function cyclic(start: string, g: ReadonlyMap<string, readonly string[]>) {
   const seen = new Set<string>();
   const s = [...(g.get(start) ?? [])];
   for (let c = s.pop(); c !== undefined; c = s.pop()) {
@@ -123,8 +136,7 @@ function checkCombined(n: number, q: P.TopicQuestion, o: Set<string>, f: Fn) {
     const next = ps.filter((p) => p !== k && o.has(p));
     g.set(k, next);
   }
-  for (const k of g.keys())
-    if (reachesSelf(k, g)) f(n, "combined-option-cycle", k);
+  for (const k of g.keys()) cyclic(k, g) && f(n, "combined-option-cycle", k);
 }
 function checkRefs(n: number, q: P.TopicQuestion, { e, f }: Ctx) {
   const qId = q.wording.call.id;
@@ -135,11 +147,9 @@ function checkRefs(n: number, q: P.TopicQuestion, { e, f }: Ctx) {
     if (!Object.hasOwn(q.effects, o)) f(n, "missing-option-effect", o);
   for (const c of q.evidence) has(c.optionId);
   for (const l of q.links) {
+    has(l.optionId);
     if (l.peerId === qId) f(n, "self-link", qId);
-    else {
-      has(l.optionId);
-      if (l.relation === "blocks") e(qId, l.peerId);
-    }
+    else if (l.relation === "blocks") e(qId, l.peerId);
   }
   checkCombined(n, q, opts, f);
 }
@@ -172,12 +182,10 @@ export function checkAskCall(
     return { ok: false as const, faults };
   }
   const b = new Map<string, number>();
-  const blocks = new Map<string, string[]>();
-  const e = (a: string, x: string) =>
-    blocks.get(a)?.push(x) ?? blocks.set(a, [x]);
+  const g = new Map<string, string[]>();
+  const e = (a: string, x: string) => g.get(a)?.push(x) ?? g.set(a, [x]);
   for (const x of existing) e(x.askId, x.peerId);
   for (let i = 0; i < qs.length; i++) checkOne(i + 1, qs[i], { b, e, f });
-  for (const [id, n] of b)
-    if (reachesSelf(id, blocks)) f(n, "blocks-cycle", id);
+  for (const [id, n] of b) cyclic(id, g) && f(n, "blocks-cycle", id);
   return { ok: faults.length === 0, faults };
 }

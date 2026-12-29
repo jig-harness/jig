@@ -20,6 +20,7 @@ import {
   ORDINARY_QUESTION_KINDS,
   orderTopicOptions,
   orderTopicQuestions,
+  TopicDigestError,
   topicQuestionDigest,
 } from "../questions.ts";
 
@@ -429,6 +430,59 @@ describe("topic question digest", () => {
       topicQuestionDigest(q2, [shelfB1, shelfA1]),
     );
   });
+
+  test("requires one valid manifest digest per cited shelf version and rejects conflicting duplicates", () => {
+    const cited = makeQuestion({
+      evidence: [{ shelfId: "shelf-a", version: 1, optionId: "a" }],
+    });
+    // Missing shelf list or omitted cited version
+    expect(() => topicQuestionDigest(cited)).toThrow(TopicDigestError);
+    expect(() => topicQuestionDigest(cited, [shelfB1])).toThrow(
+      TopicDigestError,
+    );
+    expect(() => topicQuestionDigest(cited, [shelfA2])).toThrow(
+      TopicDigestError,
+    );
+    // Invalid manifestDigest on cited version
+    expect(() =>
+      topicQuestionDigest(cited, [
+        { shelfId: "shelf-a", version: 1, manifestDigest: "not-a-digest" },
+      ]),
+    ).toThrow(TopicDigestError);
+    // Conflicting duplicate shelf entries rejected regardless of input order
+    const conflictA = {
+      ...shelfA1,
+      manifestDigest: `sha256:${"e".repeat(64)}`,
+    };
+    expect(() => topicQuestionDigest(cited, [shelfA1, conflictA])).toThrow(
+      TopicDigestError,
+    );
+    expect(() => topicQuestionDigest(cited, [conflictA, shelfA1])).toThrow(
+      TopicDigestError,
+    );
+    const codeOf = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        expect(e).toBeInstanceOf(TopicDigestError);
+        return (e as TopicDigestError).code;
+      }
+      return "none";
+    };
+    expect(codeOf(() => topicQuestionDigest(cited, [shelfB1]))).toBe(
+      "missing-shelf-manifest",
+    );
+    expect(codeOf(() => topicQuestionDigest(cited, [shelfA1, conflictA]))).toBe(
+      "conflicting-shelf-manifest",
+    );
+    // Identical duplicate shelf entries are idempotent and order-independent
+    expect(topicQuestionDigest(cited, [shelfA1, shelfA1])).toBe(
+      topicQuestionDigest(cited, [shelfA1]),
+    );
+    // Question without evidence works with empty/omitted shelf
+    const noEvidence = makeQuestion({ evidence: [] });
+    expect(topicQuestionDigest(noEvidence)).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
 });
 
 describe("option ordering", () => {
@@ -784,6 +838,34 @@ describe("whole-call check", () => {
           code: "duplicate-question-id",
         }),
       ]);
+    }
+  });
+
+  test("reports both self-link and unknown-option on an affects link to self", () => {
+    const selfAffectsBadOpt = makeQuestion({
+      wordingOverrides: { id: "q1" },
+      links: [
+        {
+          relation: "affects",
+          peerId: "q1",
+          optionId: "nope",
+          closes: true,
+        },
+      ],
+    });
+    const bothRes = checkAskCall([selfAffectsBadOpt]);
+    expect(bothRes.ok).toBe(false);
+    if (!bothRes.ok) {
+      expect(bothRes.faults).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ questionNumber: 1, code: "self-link" }),
+          expect.objectContaining({
+            questionNumber: 1,
+            code: "unknown-option",
+            message: "nope",
+          }),
+        ]),
+      );
     }
   });
 });
