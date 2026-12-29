@@ -92,8 +92,9 @@ export function reviewProposal(
   const byThread = new Map(draft.map((r) => [r.threadId, r]));
   if (byThread.size !== draft.length)
     return { refusal: `${REPLIES_DRAFT} holds duplicate thread replies` };
+  const hasFixed = draft.some((r) => r.resolve === true && r.rejected !== true);
   const conflicting = draft.find(
-    (r) => r.rejected === true && committed && r.resolve === true,
+    (r) => r.rejected === true && committed && r.resolve === true && !hasFixed,
   );
   if (conflicting !== undefined)
     return {

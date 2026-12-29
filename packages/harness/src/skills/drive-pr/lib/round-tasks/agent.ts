@@ -59,7 +59,7 @@ function roundPrompt(req: AgentRequest, vendor: HarnessName): string {
   if (req.order.kind === "review.respond")
     lines.push(
       `Answer the threads ${req.order.payload.threads.map((t) => `${t.threadId}@${t.threadRevision}`).join(", ")}.`,
-      `Write your replies to ${join(req.outDir, REPLIES_DRAFT)} as {"replies":[{"threadId","threadRevision","body","resolve","rejected"}]}, with resolve true for a thread your change or answer settles. Set rejected true (never together with a fix commit for that thread) only when the comment is wrong and nothing was changed for it, not when it is right but left for later.`,
+      `Write your replies to ${join(req.outDir, REPLIES_DRAFT)} as {"replies":[{"threadId","threadRevision","body","resolve","rejected"}]}, with resolve true for a thread your change or answer settles. Set rejected true (never together with a fix commit for that thread) only when the comment is wrong and nothing was changed for it, not when it is right but left for later, and explain why in body.`,
     );
   lines.push("", PROPOSAL_ONLY);
   return lines.join("\n");

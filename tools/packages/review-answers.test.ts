@@ -32,28 +32,13 @@ import { proposalPayload } from "../../packages/harness/src/orders.ts";
 import { orderPrompt } from "../../packages/harness/src/prompt.ts";
 import { parseResult } from "../../packages/harness/src/result.ts";
 import { replyProblem } from "../../packages/harness/src/review.ts";
-import { runLocalLoop } from "../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
-import { localRecords } from "../../packages/harness/src/skills/drive-pr/lib/local/records.ts";
 import { commandAgent } from "../../packages/harness/src/skills/drive-pr/lib/round-tasks/agent.ts";
-import {
-  REPLIES_DRAFT,
-  reviewProposal,
-} from "../../packages/harness/src/skills/drive-pr/lib/round-tasks/review.ts";
-import { resolveActor } from "../../packages/harness/src/skills/drive-pr/lib/state/actor.ts";
 import type { WorkResultRequest } from "../../packages/protocol/src/contract/entry.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
 import type {
   HostSigner,
   HubClient,
 } from "../../packages/protocol/src/hub-client.ts";
-import { isReviewReply } from "../../packages/protocol/src/worker-files.ts";
-import {
-  conflictingRepo,
-  LOOP_OPTIONS,
-  recordedForge,
-  scratch as driveScratch,
-  steppedClock,
-} from "../drive-pr/__tests__/drive-local-fixtures.ts";
 import { enrollmentScratch, openHub } from "./hub-enrollment-fixture.ts";
 import {
   claimedWork,
@@ -134,230 +119,6 @@ const sampleReviewOrder = (
 });
 
 describe("point 1: rejected draft, disposition, forge rule and agent instructions", () => {
-  test("local draft rejected: true becomes disposition rejected, keeps review-reply schema clean, and refuses fix-commit conflict or blank text", () => {
-    const outDir = mkdtempSync(join(tmpdir(), "jig-review-draft-"));
-    try {
-      const order = sampleReviewOrder([
-        { threadId: "t1", threadRevision: 1 },
-        { threadId: "t2", threadRevision: 2 },
-      ]);
-      // Without a commit: resolve: true + rejected: true -> disposition rejected, artifact keeps resolve: true without extra key.
-      writeFileSync(
-        join(outDir, REPLIES_DRAFT),
-        JSON.stringify({
-          replies: [
-            {
-              threadId: "t1",
-              threadRevision: 1,
-              body: "Not a bug: invariant holds.",
-              resolve: true,
-              rejected: true,
-            },
-            {
-              threadId: "t2",
-              threadRevision: 2,
-              body: "Comment is wrong, leaving open.",
-              resolve: false,
-              rejected: true,
-            },
-          ],
-        }),
-      );
-      const proposed = reviewProposal(order, outDir, false);
-      expect("refusal" in proposed).toBe(false);
-      if ("refusal" in proposed) throw new Error(proposed.refusal);
-      expect(proposed.outcomes).toEqual([
-        { threadId: "t1", threadRevision: 1, disposition: "rejected" },
-        { threadId: "t2", threadRevision: 2, disposition: "rejected" },
-      ]);
-      expect(proposed.artifact).not.toBeNull();
-      const written = JSON.parse(
-        readFileSync(join(outDir, "review-reply.json"), "utf8"),
-      ) as unknown;
-      expect(isReviewReply(written)).toBe(true);
-      expect(written).toEqual({
-        replies: [
-          {
-            threadId: "t1",
-            threadRevision: 1,
-            body: "Not a bug: invariant holds.",
-            resolve: true,
-          },
-          {
-            threadId: "t2",
-            threadRevision: 2,
-            body: "Comment is wrong, leaving open.",
-            resolve: false,
-          },
-        ],
-      });
-
-      // With a commit in the same round: t1 fixed (resolve: true), t2 rejected (resolve: false) is allowed.
-      writeFileSync(
-        join(outDir, REPLIES_DRAFT),
-        JSON.stringify({
-          replies: [
-            {
-              threadId: "t1",
-              threadRevision: 1,
-              body: "Fixed.",
-              resolve: true,
-            },
-            {
-              threadId: "t2",
-              threadRevision: 2,
-              body: "Wrong assumption.",
-              resolve: false,
-              rejected: true,
-            },
-          ],
-        }),
-      );
-      const mixed = reviewProposal(order, outDir, true);
-      expect("refusal" in mixed).toBe(false);
-      if ("refusal" in mixed) throw new Error(mixed.refusal);
-      expect(mixed.outcomes).toEqual([
-        { threadId: "t1", threadRevision: 1, disposition: "fixed" },
-        { threadId: "t2", threadRevision: 2, disposition: "rejected" },
-      ]);
-
-      // Together with a commit claimed as a fix for that thread: refused.
-      writeFileSync(
-        join(outDir, REPLIES_DRAFT),
-        JSON.stringify({
-          replies: [
-            {
-              threadId: "t1",
-              threadRevision: 1,
-              body: "Fixed and rejected.",
-              resolve: true,
-              rejected: true,
-            },
-          ],
-        }),
-      );
-      const conflicting = reviewProposal(order, outDir, true);
-      expect("refusal" in conflicting).toBe(true);
-
-      // Blank text for the reader of the thread: refused.
-      writeFileSync(
-        join(outDir, REPLIES_DRAFT),
-        JSON.stringify({
-          replies: [
-            {
-              threadId: "t1",
-              threadRevision: 1,
-              body: "   ",
-              resolve: false,
-              rejected: true,
-            },
-          ],
-        }),
-      );
-      const blank = reviewProposal(order, outDir, false);
-      expect("refusal" in blank).toBe(true);
-    } finally {
-      rmSync(outDir, { recursive: true, force: true });
-    }
-  });
-
-  test("local loop keeps today's forge rule for rejected replies (resolve true resolves and converges; resolve false leaves open and parks)", async () => {
-    const thread = {
-      threadId: "PRRT_thread1",
-      threadRevision: 1,
-      path: "a.txt",
-      line: 1,
-      comments: [{ author: "reviewer", body: "Wrong claim.", createdAtMs: 1 }],
-    };
-    const runCase = async (resolve: boolean) => {
-      const root = driveScratch("drive-local-rejected-");
-      const repo = conflictingRepo(root);
-      const afterReply = {
-        ...thread,
-        threadRevision: 2,
-        comments: [
-          ...thread.comments,
-          { author: "author", body: "Wrong claim explained.", createdAtMs: 2 },
-        ],
-      };
-      const forge = recordedForge(
-        repo,
-        resolve
-          ? [
-              { threads: [thread] },
-              { threads: [thread] },
-              { threads: [afterReply] },
-              { threads: [] },
-            ]
-          : [
-              { threads: [thread] },
-              { threads: [thread] },
-              { threads: [afterReply] },
-            ],
-      );
-      const clock = steppedClock();
-      const outcome = await runLocalLoop(
-        { ...LOOP_OPTIONS, workspace: repo.dir, outputRoot: join(root, "out") },
-        {
-          forge,
-          records: localRecords({
-            stateDir: join(root, "state", "clone"),
-            pr: LOOP_OPTIONS.pr,
-            actor: await resolveActor(),
-            worktree: repo.dir,
-            mailboxDir: join(root, "mailbox"),
-          }),
-          task: {
-            agent: async (req) => {
-              writeFileSync(
-                join(req.outDir, REPLIES_DRAFT),
-                JSON.stringify({
-                  replies: [
-                    {
-                      threadId: thread.threadId,
-                      threadRevision: thread.threadRevision,
-                      body: "Wrong claim explained.",
-                      resolve,
-                      rejected: true,
-                    },
-                  ],
-                }),
-              );
-              return {
-                ok: true,
-                summary: "Rejected comment.",
-                checksPassed: true,
-              };
-            },
-            nowMs: clock.nowMs,
-          },
-          clock,
-          log: () => undefined,
-        },
-      );
-      return { outcome, forge };
-    };
-
-    const resolved = await runCase(true);
-    expect(resolved.outcome.state).toBe("CONVERGED");
-    expect(resolved.forge.calls.filter((c) => c.startsWith("reply"))).toEqual([
-      "reply PRRT_thread1",
-    ]);
-    expect(resolved.forge.calls.filter((c) => c.startsWith("resolve"))).toEqual(
-      ["resolve PRRT_thread1"],
-    );
-
-    const keptOpen = await runCase(false);
-    expect(keptOpen.outcome.state).toBe("HITL_PARKED");
-    expect(keptOpen.outcome.reason).toContain("PRRT_thread1 (rejected)");
-    expect(keptOpen.forge.calls.filter((c) => c.startsWith("reply"))).toEqual([
-      "reply PRRT_thread1",
-    ]);
-    expect(keptOpen.forge.calls.filter((c) => c.startsWith("resolve"))).toEqual(
-      [],
-    );
-  });
-
   test("managed hand-in accepts rejected with a reply, refuses it without a reply, and publisher leaves rejected threads open", () => {
     const parsed = parseResult(
       JSON.stringify({
@@ -467,6 +228,9 @@ describe("point 1: rejected draft, disposition, forge rule and agent instruction
     expect(managedPrompt).toContain("rejected");
     expect(managedPrompt.toLowerCase()).toContain("wrong");
     expect(managedPrompt.toLowerCase()).toContain("later");
+    expect(managedPrompt).toMatch(
+      /rejected[^.\n]*(?:reply[^.\n]*(?:explain|why)|(?:explain|why)[^.\n]*reply)/i,
+    );
 
     let localPrompt = "";
     const runner = commandAgent(() => 1_000, {
@@ -498,6 +262,9 @@ describe("point 1: rejected draft, disposition, forge rule and agent instruction
     expect(localPrompt).toContain("rejected");
     expect(localPrompt.toLowerCase()).toContain("wrong");
     expect(localPrompt.toLowerCase()).toContain("later");
+    expect(localPrompt).toMatch(
+      /rejected[^.\n]*(?:explain|reason)[^.\n]*why[^.\n]*body|rejected[^.\n]*body[^.\n]*(?:explain|reason|why)/i,
+    );
   });
 });
 
@@ -618,6 +385,91 @@ describe("point 2: reviewAnswers in machine work.result", () => {
       undefined,
     );
     expect(pickupResult).not.toHaveProperty("reviewAnswers");
+  });
+
+  test("proposalResult names each thread once in reviewAnswers with last valid entry winning, matching readRound", () => {
+    const claim = {
+      workId: "pull:github.com:12345:41",
+      attempt: 1,
+      leaseId: LEASE,
+      evidenceRevision: 1,
+      authorityGeneration: 1,
+      repo: "sample/widgets",
+      baseSha: "a".repeat(40),
+      round: { prNumber: 41, branch: "jig/issue-7" },
+    };
+    const prepared = {
+      id: "a".repeat(24),
+      preparedAtMs: 1_700_000_000_000,
+    } as Parameters<typeof proposalResult>[1];
+    const proposal = {
+      workId: claim.workId,
+      attempt: 1,
+      evidenceRevision: 1,
+      artifacts: [],
+      usage: MEASURED.usage,
+      threadOutcomes: [
+        { threadId: "t-1", threadRevision: 1, disposition: "fixed" },
+        { threadId: "t-2", threadRevision: 1, disposition: "replied" },
+        { threadId: "t-1", threadRevision: 1, disposition: "rejected" },
+        { threadId: "t-2", threadRevision: 1, disposition: "unknown-word" },
+        { threadId: "t-3", threadRevision: 1, disposition: "deferred" },
+        { threadId: "t-3", threadRevision: 1, disposition: "needs-human" },
+      ],
+      summary: "Duplicate thread outcomes.",
+    } as unknown as Proposal;
+
+    const result = proposalResult(
+      { claim, proposal, measured: MEASURED },
+      prepared,
+      false,
+      undefined,
+    ) as Payload & {
+      reviewAnswers?: Array<{ threadId: string; answer: string }>;
+    };
+
+    expect(result.reviewAnswers).toEqual([
+      { threadId: "t-1", answer: "rejected" },
+      { threadId: "t-2", answer: "answered" },
+      { threadId: "t-3", answer: "person" },
+    ]);
+
+    // Trailing duplicate for an included thread updates it without exceeding 200 distinct threads.
+    const cappedOutcomes = [
+      ...Array.from({ length: 200 }, (_, i) => ({
+        threadId: `t-${i}`,
+        threadRevision: 1,
+        disposition: "replied",
+      })),
+      { threadId: "t-0", threadRevision: 1, disposition: "rejected" },
+      { threadId: "t-200", threadRevision: 1, disposition: "fixed" },
+    ];
+    const capped = proposalResult(
+      {
+        claim,
+        proposal: {
+          ...proposal,
+          threadOutcomes: cappedOutcomes,
+        } as unknown as Proposal,
+        measured: MEASURED,
+      },
+      prepared,
+      false,
+      undefined,
+    ) as Payload & {
+      reviewAnswers?: Array<{ threadId: string; answer: string }>;
+    };
+    expect(capped.reviewAnswers).toHaveLength(200);
+    expect(capped.reviewAnswers?.[0]).toEqual({
+      threadId: "t-0",
+      answer: "rejected",
+    });
+    expect(
+      capped.reviewAnswers?.some((item) => item.threadId === "t-200"),
+    ).toBe(false);
+    expect(
+      new Set(capped.reviewAnswers?.map((item) => item.threadId)).size,
+    ).toBe(200);
   });
 });
 

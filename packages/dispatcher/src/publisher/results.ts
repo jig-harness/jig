@@ -158,32 +158,44 @@ const REVIEW_ANSWERS = {
 } as const;
 const THREAD_ID = /^[A-Za-z0-9._:/-]{1,128}$/;
 
+type ReviewAnswer = (typeof REVIEW_ANSWERS)[keyof typeof REVIEW_ANSWERS];
+
+function validReviewAnswer(
+  one: unknown,
+): { threadId: string; answer: ReviewAnswer } | undefined {
+  if (typeof one !== "object" || one === null) return undefined;
+  const { threadId, disposition } = one as Record<string, unknown>;
+  if (typeof threadId !== "string" || !THREAD_ID.test(threadId))
+    return undefined;
+  if (
+    typeof disposition !== "string" ||
+    !Object.hasOwn(REVIEW_ANSWERS, disposition)
+  )
+    return undefined;
+  return {
+    threadId,
+    answer: REVIEW_ANSWERS[disposition as keyof typeof REVIEW_ANSWERS],
+  };
+}
+
 /** Review thread answers for a review round only: id and disposition, never text
- * or logins, capped at 200. Invalid entries are skipped so a report never fails. */
+ * or logins, one entry per thread (last wins) and capped at 200. Invalid entries
+ * are skipped so a report never fails. */
 function reviewAnswersOf(
   claim: PublicationClaim,
   proposal: Proposal,
 ): WorkResultProposalPayload["reviewAnswers"] {
   if (!claim.round || !("threadOutcomes" in proposal)) return undefined;
   if (!Array.isArray(proposal.threadOutcomes)) return undefined;
-  const answers: NonNullable<WorkResultProposalPayload["reviewAnswers"]> = [];
+  const byThread = new Map<string, ReviewAnswer>();
   for (const one of proposal.threadOutcomes) {
-    if (answers.length >= 200) break;
-    if (
-      typeof one !== "object" ||
-      one === null ||
-      typeof one.threadId !== "string" ||
-      !THREAD_ID.test(one.threadId) ||
-      typeof one.disposition !== "string" ||
-      !Object.hasOwn(REVIEW_ANSWERS, one.disposition)
-    )
-      continue;
-    answers.push({
-      threadId: one.threadId,
-      answer: REVIEW_ANSWERS[one.disposition as keyof typeof REVIEW_ANSWERS],
-    });
+    const valid = validReviewAnswer(one);
+    if (!valid) continue;
+    if (byThread.size >= 200 && !byThread.has(valid.threadId)) continue;
+    byThread.set(valid.threadId, valid.answer);
   }
-  return answers.length > 0 ? answers : undefined;
+  if (byThread.size === 0) return undefined;
+  return [...byThread].map(([threadId, answer]) => ({ threadId, answer }));
 }
 
 /** Build the keyed result once, so every retry sends the same payload. */
