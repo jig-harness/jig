@@ -13,6 +13,7 @@ import {
   joinHost,
   type LoadHost,
   usageReport,
+  withWalk,
 } from "./fleet.ts";
 import {
   allow,
@@ -43,6 +44,7 @@ const UNDER_WAY_MS = 500;
 const RELOAD_EVERY_MS = 5_000;
 /** A usage report waits this long at most for every lease's first renewal. */
 const FIRST_RENEWALS_WITHIN_MS = 20_000;
+export const WALK_SETTLE_MS = 10_000;
 
 type Listeners = Parameters<Parameters<Program["serve"]>[0]>[0];
 type Claims = Awaited<ReturnType<typeof claimEach>>;
@@ -61,9 +63,11 @@ export interface LoadOptions {
   readonly onPresentStart?: () => void;
   readonly onSignupDeadline?: (program: Program) => Promise<void> | void;
   readonly signal?: AbortSignal;
+  readonly walkSettleMs?: number | undefined;
 }
 
 class SignupDeadlineError extends HubFixtureError {}
+export class WalkTimeout extends HubFixtureError {}
 
 /** The figures that a run records and holds to no limit. */
 export interface Costs {
@@ -292,6 +296,7 @@ async function burst(
         path: "/webhooks/github",
         ...delivery,
         deadlineMs: DELIVERY_ENDS_MS,
+        signal: over,
       }).then(
         ({ status }) => ({ status, ms: performance.now() - change.madeAt }),
         // No answer is one the Hub did not record, at the time it took.
@@ -388,7 +393,12 @@ async function work(
   const renewed = new Set<string>();
   const refusals: string[] = [];
   let late = 0;
-  await Promise.all(
+  const drop = (e: unknown) => {
+    if (!over.aborted) throw e;
+  };
+  const all = (ps: Promise<void>[]) =>
+    Promise.all(ps.map((p) => p.catch(drop)));
+  await all(
     hosts.map(async (host, at) => {
       const leases = claims.flatMap(({ holder }) =>
         holder?.host === host ? [holder.lease] : [],
@@ -502,6 +512,7 @@ async function present(
     const over = new AbortController();
     options.signal?.addEventListener("abort", () => over.abort(), {
       once: true,
+      signal: over.signal,
     });
     if (options.signal?.aborted) over.abort();
     const calm = new AbortController();
@@ -546,6 +557,7 @@ async function present(
       ]);
       // A change that never arrives is missing from the full read below.
       await copied(program, sources, profile, options.signal);
+      over.signal.throwIfAborted();
       const [final, left] = await Promise.all([
         readAll(feed, pages.at(-1) as Page),
         readAll(feed, pages[0] as Page),
@@ -677,14 +689,29 @@ async function present(
 
   options.onPresentStart?.();
   const s = options.signal;
-  const runWalk = (l: Listeners) =>
-    !s
-      ? walk(l)
-      : new Promise<void>((ok, no) => {
-          s.addEventListener("abort", () => no(s.reason), { once: true });
-          if (s.aborted) no(s.reason);
-          walk(l).then(ok, no);
-        });
+  const runWalk = async (l: Listeners) => {
+    if (!s) return await walk(l);
+    if (s.aborted) throw s.reason;
+    const ms = options.walkSettleMs ?? WALK_SETTLE_MS;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const stop = new AbortController();
+    const cap = new Promise<void>((r) => {
+      const arm = () => {
+        t = setTimeout(r, ms);
+      };
+      s.addEventListener("abort", arm, { once: true, signal: stop.signal });
+    });
+    const done = Promise.allSettled([withWalk(s, () => walk(l))]);
+    const out = await Promise.race([done, cap]);
+    stop.abort();
+    clearTimeout(t);
+    if (s.aborted) {
+      if (out) throw s.reason;
+      const m = s.reason instanceof Error ? s.reason.message : String(s.reason);
+      throw new WalkTimeout(`${m}; walk did not end within ${ms} ms`);
+    }
+    if (out?.[0]?.status === "rejected") throw out[0].reason;
+  };
   const rows = await program.serve(runWalk, {
     ...sources.start,
     preload: [sources.start.preload, ...(options.hub?.preloads ?? [])],
@@ -716,6 +743,7 @@ async function present(
 }
 
 async function runOnce(profile: Profile, opt: LoadOptions, n: number) {
+  opt.signal?.throwIfAborted();
   let measured: Measured | undefined;
   await withProgram(async (program) => {
     const { clock, run, serve } = program;

@@ -1,6 +1,7 @@
 // Scope: the enrolled hosts of a Team load run. Each joins with the program's
 // own client and signs every request with its own key. They run in this
 // process, since the run measures the Hub and not fifty dispatchers.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +27,12 @@ import { frame } from "../hub-viewer-requests.ts";
 
 /** Longer than the Hub's own limit for a request that it holds. */
 export const ANSWER_WITHIN_MS = 60_000;
+const walk = new AsyncLocalStorage<AbortSignal>();
+export const withWalk = <T>(s: AbortSignal, fn: () => T) => walk.run(s, fn);
+const reqSig = (
+  s = walk.getStore(),
+  t = AbortSignal.timeout(ANSWER_WITHIN_MS),
+) => (s ? AbortSignal.any([t, s]) : t);
 
 /** One administration command of the running Hub, over its own socket. */
 export async function administer<Value>(
@@ -36,7 +43,7 @@ export async function administer<Value>(
   const answer = await fetch("http://administration/", {
     unix: administrationSocket(config.databasePath),
     method: "POST",
-    signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+    signal: reqSig(),
     body: JSON.stringify({
       command,
       instanceId: config.instanceId,
@@ -135,7 +142,7 @@ function hostOn(
         },
         {
           keepalive: !reconnects && !newConnection,
-          signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+          signal: reqSig(),
         },
       );
       return sign();
@@ -234,7 +241,7 @@ export async function retryReset<Value>(
   try {
     return await send(false);
   } catch (error) {
-    if (!isConnectionReset(error)) throw error;
+    if (walk.getStore()?.aborted || !isConnectionReset(error)) throw error;
     return await send(true);
   }
 }
@@ -265,6 +272,7 @@ export async function claimEach(
   const end = performance.now() + OFFERED_WITHIN_MS;
   let offers = await read();
   while (
+    !walk.getStore()?.aborted &&
     performance.now() < end &&
     workIds.some((id) => !offers.some(({ workId }) => workId === id))
   ) {
