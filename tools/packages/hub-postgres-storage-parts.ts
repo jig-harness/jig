@@ -58,6 +58,8 @@ const SECONDS: Readonly<Record<string, number>> = {
   "approval-reads": 46,
   "measurement-portions-expiry": 45,
   "measurement-lineage": 39,
+  // From the first two hosted runs that had it, not yet a median.
+  "jira-listing": 34,
   clock: 32,
   quarantine: 30,
   "measurement-old-work": 30,

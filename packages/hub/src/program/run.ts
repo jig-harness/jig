@@ -10,7 +10,11 @@ import { createBoundedLogger, type BoundedLogger } from "../core/logger.ts";
 import { hostFeed } from "../offers/feed.ts";
 import { LOG_FAULT_CODES } from "../recovery-log/sqlite.ts";
 import { startHub } from "../server.ts";
-import { openAdministration } from "./administration-channel.ts";
+import {
+  ADMINISTRATION_LOG_EVENTS,
+  logAdministration,
+  openAdministration,
+} from "./administration-channel.ts";
 import {
   fenceChecks,
   proveStart,
@@ -36,6 +40,7 @@ import {
   type IssueSource,
   takeTurns,
 } from "./issue-offers.ts";
+import { adoptProvider } from "./adopt-provider.ts";
 import { connectProvider, SIGN_IN_LOG_EVENTS } from "./provider-sign-in.ts";
 import { providerRefusalFor } from "./provider-policy.ts";
 import {
@@ -310,10 +315,8 @@ async function serve(
     observeLoopPass("startup.admission", async () => {
       const settled = await authority.settleHubStart(hubDigest);
       if (!settled.ok) throw new Refusal("recovery-unavailable", settled);
-      // People whom a changed group mapping narrows get a new revision before
-      // anything they asked for under the wider one is served.
       const adopted = await namingDamagedRows(authority, logger, () =>
-        authority.adoptGroupGrants(config.oidc?.groupGrants ?? [], config.oidc),
+        adoptProvider(authority, config.oidc, pushStore),
       );
       if (!adopted.ok) throw new Refusal("recovery-unavailable", adopted);
       // A stop between a revocation and its last partition left work to finish.
@@ -626,12 +629,7 @@ async function serve(
           takeOver,
           priorities: priorities.command,
         },
-        () =>
-          logger.log({
-            level: "error",
-            event: "hub.defect",
-            fields: { phase: "administration" },
-          }),
+        ...logAdministration(logger),
       ),
     ),
   );
@@ -941,6 +939,7 @@ export async function run(command: "start" | "provision", args: string[]) {
         },
         "hub.recovery-failure": FAILURE_EVENT,
         "hub.recovery-pause": PAUSE_EVENT,
+        ...ADMINISTRATION_LOG_EVENTS,
       },
     });
     const startup = createStartupLog({

@@ -36,6 +36,8 @@ export function pressOf(item: ViewerInboxItem | undefined): Press | undefined {
         ? "Retry"
         : undefined;
     case "refused":
+    case "hold":
+    case "hold-result":
       return "Release";
     case "round":
       return "Round";
@@ -75,11 +77,17 @@ function settles(item: ViewerInboxItem) {
       ...(oneMore === undefined ? {} : { oneMore }),
     } as const;
   }
+  const kind = kindOf(item);
   return press === "Release"
     ? ({
         verb: "release",
         inboxId,
         ...(occurrenceId === undefined ? {} : { holdId: occurrenceId }),
+        ...(kind === "hold-result"
+          ? { releaseEffect: "publish-result" as const }
+          : kind === "hold"
+            ? { releaseEffect: "start-followup" as const }
+            : {}),
       } as const)
     : ({ verb: "retry", inboxId } as const);
 }
@@ -200,8 +208,13 @@ export class InboxSettlement {
   ): ViewerRowUpdate | undefined {
     const { view, phase, scopeEpoch } = state;
     const row = item && view?.rows.get(item.workId);
+    const press = pressOf(item);
     const key =
-      item && !row && phase === "live" && mayPress(state, "Retry", item.repoId)
+      item &&
+      !row &&
+      phase === "live" &&
+      press !== undefined &&
+      mayPress(state, press, item.repoId)
         ? JSON.stringify([scopeEpoch, item.inboxId, item.createdAtMs])
         : undefined;
     if (this.#rowRead?.key === key) return row ?? this.#rowRead?.row;

@@ -163,7 +163,7 @@ a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
-refreshes a token. No browser session opens either. Lists, `revoke` and signing
+refreshes a token. No browser session opens either. Lists, `revoke`, `reason` and signing
 out still work.
 
 ### The recovery log in a file
@@ -249,6 +249,13 @@ Keep these rules, because no database server enforces them:
 A refused log ends the command with one line: the cause, the file and the next
 step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
+SQLite reports most reads that the disk refuses exactly like damage, so the Hub
+cannot always tell the two apart. Its line then says so. Check the disk, for
+example with `journalctl -k` for its read errors, and run the command once more.
+A refused start serves nothing, and starting again loses nothing. Only if it says
+the same again, take the step that the line names. If it names another cause,
+follow that one.
+
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
 code it came from. `hub.fatal` is the last line of a Hub that ended by an exit
@@ -260,9 +267,9 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. One failed read of the disk can look the same. |
 | `log-moved` | The log was made at another path. |
-| `log-replaced` | The file is not as the Hub left it. |
+| `log-replaced` | The file is not as the Hub left it. One failed read of the disk can look the same. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
@@ -1114,6 +1121,16 @@ issue has to be unassigned and in the queue or backlog before the Hub
 offers it again, unless it still shows what the claim of that dispatch wrote, as
 after a host went away.
 
+An issue can lose its place among the pickups with a try left: its pickup label
+was taken off, or the offer of its dispatch ran out and no host had declined it.
+It then gets no offer. Work says that Jig does not start it by itself and that
+Dispatch does, but only where the Hub's own records let a dispatch through. It
+stays silent behind a hold, a stop, an open blocker, an open pull request that
+closes the issue, a retry somebody asked for, or a person who has taken a
+tracker's issue. It is silent too for a tracker's issue in the backlog, because
+the Hub cannot tell that from Triage, and for one that was never up for pickup.
+The pickup label starts the issue as well, where one is configured.
+
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
 After a lapse, the agent launch stays for its host to settle when it returns, and
@@ -1161,8 +1178,10 @@ the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups. The
-[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
-of one host, or the Hub, away for ten minutes and count the pull requests.
+outage walkthroughs take the network of
+[one host](../../tools/packages/host-outage.test.ts), or
+[the Hub](../../tools/packages/host-outage-kept.test.ts), away for ten minutes
+and count the pull requests.
 
 ### Rolling upgrades
 
@@ -2552,7 +2571,9 @@ it. Remove the field before you go back.
 The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
 refusals, repeated and simultaneous commands, and a Hub that dies on either side
 of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
-runs the installed Hub and host from the takeover to the follow-up.
+runs the installed Hub and host from the takeover to the follow-up, and
+[another](../../tools/packages/hub-takeover-rivals-program.test.ts) with someone
+else who writes to the pull request.
 
 ## Repair the pull request
 
@@ -2907,9 +2928,12 @@ record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
 
-The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
-squashed merge while the Hub is down, a merge that is seen again, a host that
-dies, a stop, a revert and a pull request closed without a merge.
+The installed walkthroughs cover a
+[squashed merge while the Hub is down](../../tools/packages/after-merge.test.ts)
+and a merge that is seen again, a
+[host that dies](../../tools/packages/after-merge-kills.test.ts), a
+[stop and a revert](../../tools/packages/after-merge-stops.test.ts), and a
+[pull request closed without a merge](../../tools/packages/after-merge-stops.test.ts).
 
 ## When work stops
 
@@ -3145,6 +3169,8 @@ tokens cannot take the merge capability.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
+| `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
 | How a viewer proves itself | Where |
 | --- | --- |
@@ -3168,9 +3194,10 @@ new grant has a higher revision.
 ### People of the company's identity provider
 
 People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
-and the Hub decides what each of them may do. The settings need
-`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
-is required:
+and the Hub decides what each of them may do. For Okta, hand
+[Connect Okta](../../docs/runbooks/connect-okta.md) to the Okta administrator.
+The settings need `"authMode": "both"` and a `dashboardOrigin` with HTTPS, and
+every one of them is required:
 
 ```json
 "oidc": {
@@ -3275,10 +3302,39 @@ what it gives.
 - Somebody with neither gets a page that says so, and the Hub keeps nothing
   about them.
 - A changed mapping counts when the Hub starts with it. A changed `issuer` or
-  `groupClaim` also ends every session that was opened by signing in.
+  `groupClaim` also ends every session that was opened by signing in, and the
+  tokens made in them. Tokens that you made on the server go on, and so does
+  whoever comes in through the front.
 - `POST /auth/logout-all` ends all of a person's sessions and the tokens made
   from them. The provider's own session goes on, so signing in again may ask
   for no password.
+
+#### Turn company sign-in off
+
+On a machine that the installer set up, follow
+[its own steps](../../tools/hub-install/README.md#turn-company-sign-in-off).
+Anywhere else, change both files and then restart the Hub and the front:
+
+1. In `hub.json`, take out `oidc` and the `auth` listener, and set `authMode` to
+   `"front"`.
+2. In `front.json`, take out `hubAuthSocketPath`.
+3. Once both run again, delete the file that `clientSecretFile` named. A Hub that
+   still has `oidc` does not start without it.
+
+A Hub that starts without `oidc` ends every session that signing in opened and
+the tokens made in them, and forgets those people's devices for notices. Turning
+it on again brings none of them back: everybody signs in anew. Until the Hub has
+started again, the old settings count, whatever `hub.json` and `doctor` say.
+
+- **Who still gets in:** the front's own viewers, as before. A token that you
+  made on the server with `token` for one of the company's people also goes on,
+  and so does one that they renewed from it, for at most 24 hours.
+  `viewers hub.json` lists it, and `revoke hub.json token <token ID>` ends it.
+- **What stays:** each person's name, what `allow` gave them, and each
+  revocation. They count again when it is turned on with the same `issuer`. With
+  another one everybody has a new name, and neither counts.
+- **At the provider,** remove the application or its secret yourself. The Hub
+  tells the provider nothing.
 
 ### Follow the work
 
@@ -3798,8 +3854,9 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   the read of the token's profile. Only answers that the Hub can use count, to
   reads that began after the last refusal, with the token that the file holds
   now. An answer for a single issue is not enough. The Hub's next search for
-  changes asks both, at most five minutes later. A new token waits for that too,
-  also when the one before it worked. During this wait Health can show Jira as
+  changes asks both, at most five minutes later. A new token needs that too,
+  also when the one before it worked, so the Hub looks at the file every ten
+  seconds and searches as soon as it holds another token. During this wait Health can show Jira as
   ok. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
@@ -3835,7 +3892,10 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly. A single issue that Jira cannot read does not open the site's
+  directly. An issue counts as changed when its time or one of the facts that the
+  Hub keeps of it is another one than in the search, such as its key after a
+  rename of the project, or a blocker that closed in a project the Hub does not
+  serve. Jira does not have to move the issue's own time for these. A single issue that Jira cannot read does not open the site's
   circuit breaker or stop the listing: the other issues go on, Health stays
   `ok` and names how many issues could not be read, and after a direct issue
   failure the Hub checks the site itself so a real outage still opens
@@ -5829,10 +5889,14 @@ outside the Hub backup set. The recovered storage reaches it by request ID:
   effect stay.
 
 These operations do not check access, so the caller must decide who may read or
-remove a reason. No viewer route serves them and no administrator command calls
-them yet, so a removal needs a program that opens the recovered storage. The
-PostgreSQL server can keep deleted bytes in its own write-ahead archives and
-base backups until they expire. Bound how long it retains them.
+remove a reason. No viewer route serves them; on the server, the Hub's account
+uses `reason hub.json show <request ID>` and `reason hub.json remove <request ID>`
+over the running Hub's administration socket, and `remove` records who removed
+what and when without the text. The Hub's log then has `hub.administration` with
+the action, the account, the request ID and whether the text was already gone.
+The PostgreSQL server can keep deleted bytes in
+its own write-ahead archives and base backups until they expire. Bound how long
+it retains them.
 
 A digest is not the text, but it can confirm a guess. Someone who holds the log
 or the Hub database can hash a likely short reason and compare. The payload

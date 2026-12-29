@@ -354,3 +354,93 @@ test("issue reads and numbered lookups do not fall back to the project across a 
   expect(await reader.issueNumbered("10001", 42, signal)).toBeUndefined();
   expect(projectReads).toBe(0);
 });
+
+test("a credential refusal on an issue read never queries the project or reports absent", async () => {
+  const asked: string[] = [];
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport({ path }) {
+      asked.push(path);
+      return path === "/rest/api/3/project/10001"
+        ? { kind: "success", value: { data: { id: "10001", key: "PROJ" } } }
+        : { kind: "refused", code: "access-missing", credentialRefused: true };
+    },
+  });
+  const { signal } = new AbortController();
+  const read = await reader.read(
+    {
+      partition: "tracker:jira.example-cloud",
+      target: JSON.stringify(["10001", "20042"]),
+    },
+    signal,
+  );
+  expect(read.ok).toBe(false);
+  if (!read.ok) {
+    expect(read.failure.code).toBe("access-missing");
+    expect(read.failure.credentialRefused).toBe(true);
+  }
+  expect(await reader.issueNumbered("10001", 42, signal)).toBeUndefined();
+  expect(asked).toEqual([
+    "/rest/api/3/issue/20042",
+    "/rest/api/3/issue/PROJ-42",
+  ]);
+});
+
+test("openIssues leaves out what the answer does not say and supplies the project repository", async () => {
+  const reader = createJiraReader({
+    ...CONTEXT,
+    key: TRACKER,
+    governed: createHarness(),
+    siteRead: () => () => undefined,
+    requestId: randomUUID,
+    scope: {
+      async check() {
+        return { kind: "served", authorityGeneration: 1 };
+      },
+    },
+    async transport() {
+      return {
+        kind: "success",
+        value: {
+          data: {
+            isLast: true,
+            issues: [
+              {
+                id: "20001",
+                fields: {
+                  project: { id: "10001" },
+                  status: status("new"),
+                  updated: UPDATED,
+                },
+              },
+            ],
+          },
+        },
+      };
+    },
+  });
+  const page = await reader.openIssues("10001", null);
+  expect(page.ok).toBe(true);
+  if (page.ok) {
+    expect(page.value.issues).toEqual([
+      {
+        itemId: "20001",
+        updatedAtMs: at(UPDATED),
+        state: status("new").name,
+        workflowState: "queued",
+        parentIssueId: null,
+        closed: false,
+        expectedRepositoryId: PROJECT.repositoryId,
+      },
+    ]);
+  }
+});

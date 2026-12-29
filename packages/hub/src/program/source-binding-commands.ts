@@ -2,6 +2,7 @@
 // repository or tracker team in this Hub's own store, end a binding, list who
 // serves what, and confirm an owner after a restore. An owner with a registry
 // keeps its bindings there, and no command here changes one.
+import { sourceKindOf } from "@jig/protocol/source-kind";
 import {
   confirmsRepository,
   type TrackerBinding,
@@ -153,7 +154,9 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
     if (!found)
       throw new RefusedCommand(
         "not-found",
-        "the configuration names no such repository or team",
+        config.jira
+          ? "the configuration names no such repository, team or project"
+          : "the configuration names no such repository or team",
       );
     return found;
   }
@@ -317,8 +320,12 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       throw new RefusedCommand(
         "repository-not-mapped",
         subject.kind === "tracker"
-          ? `teamRepositories does not map ${source} to ${repository}. Nothing was changed`
-          : "name a second repository only after a team",
+          ? sourceKindOf(subject.trackerInstanceId) === "jira"
+            ? `sources.jira.projects does not map ${source} to ${repository}. Nothing was changed`
+            : `teamRepositories does not map ${source} to ${repository}. Nothing was changed`
+          : config.jira
+            ? "name a second repository only after a team or project"
+            : "name a second repository only after a team",
       );
     }
     if (targets.length > 1)
