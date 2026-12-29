@@ -16,6 +16,8 @@ export interface JoinAs {
   readonly label: string;
   readonly scope: HostScope;
   readonly slots?: number;
+  /** Whose machine it is. Left out, it is one person's. */
+  readonly kind?: "personal" | "shared";
 }
 
 const LABEL = "runner \u009b31m\u202e\u{e0041}";
@@ -135,7 +137,7 @@ export function enrollmentPrograms(
   const host = (name: string, args: string[] = [], code?: number) =>
     run("dispatcher", [name, ...hostArguments, ...args], code);
 
-  const joinArguments = ({ role, label, slots = 1 }: JoinAs) => [
+  const joinArguments = ({ role, label, slots = 1, kind }: JoinAs) => [
     "--hub",
     hub.hubUrl,
     "--fingerprint",
@@ -148,6 +150,7 @@ export function enrollmentPrograms(
     "scope.json",
     "--slots",
     String(slots),
+    ...(kind ? ["--kind", kind] : []),
   ];
   const writeScope = (scope: HostScope) =>
     writeFileSync(join(cwd, "scope.json"), JSON.stringify(scope));

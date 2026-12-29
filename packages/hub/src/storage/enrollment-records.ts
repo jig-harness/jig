@@ -98,6 +98,7 @@ type EventFamily =
   | "viewer-working-set"
   | "group-grants"
   | "team"
+  | "team-write"
   | "source-binding"
   | "source-owner"
   | "source-give-back";

@@ -3401,7 +3401,9 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes.
+token gets everything the viewer has, except what no token takes and
+`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
+and is only in a token that names it.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3548,8 +3550,8 @@ Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
 `"repositories": "all"` is every repository the Hub serves. `fleetScope` is
 `none` for no machine, `all` for every machine, or `team-scoped` for the
-machines of the group's [teams](#teams). `work.merge` and
-`fleet.admin` are refused there: give them per person, with `allow`.
+machines of the group's [teams](#teams). `work.merge`, `fleet.admin` and
+`teams.configure` are refused there: give them per person, with `allow`.
 
 - A person has what each of their groups gives and what `allow` gave them, side
   by side. Two of these never add up: reading one repository and operating
@@ -3619,6 +3621,11 @@ bun main.js team hub.json remove north
 `--group` and `--machine` may both be repeated. A team may have no machine yet.
 A personal machine and one that is not enrolled are refused.
 
+An administrator's agent can do the same without the server: see
+[Set up teams with an agent](../../docs/runbooks/teams-with-an-agent.md). Both ways
+make the same change, keep the same limits and leave it in the same history. A
+write names no person, no repository and no capability.
+
 A team shows its members nothing by itself. The entry of the group in
 `groupGrants` must say `"fleetScope": "team-scoped"`, with `health.read` or
 `fleet.read` beside it. Then:
@@ -3660,7 +3667,10 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update.
+after the next update. If somebody holds `teams.configure`, also `allow` them
+again without it first, while this release still runs: the earlier one does not
+know it, and that person's dashboard gets an error at every sign-in. Their other
+tokens go on working, and their token for teams is of no use there.
 
 ### Follow the work
 

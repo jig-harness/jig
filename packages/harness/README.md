@@ -33,6 +33,11 @@ jig hub call health.totals --payload '{"days":7}' --json
 
 A Hub from before this call answers `not-found`.
 
+`jig hub teams list`, `history`, `create`, `replace` and `remove` read and set up
+the [teams](../hub/README.md#teams) of the Hub, for a token that names
+`teams.configure`. The [steps](../../docs/runbooks/teams-with-an-agent.md) show each
+of them with its answer.
+
 `jig hub --help` lists the commands and flags. Use `--payload` with a
 JSON object for typed list filters, sorting or other advanced arguments.
 `--json` emits one compact, versioned result. `--jsonl` emits the same

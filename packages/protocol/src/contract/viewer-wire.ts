@@ -64,6 +64,7 @@ export const isJsonObject = (
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const VIEWER_BODY_BYTES = 16 * 1024;
+export const TEAM_BODY_BYTES = 64 * 1024;
 const MIB = 1024 * 1024;
 
 export class ViewerBodyEncodingError extends Error {}
@@ -78,6 +79,13 @@ function decodeUtf8(decoder: TextDecoder, bytes?: Uint8Array): string {
     );
   }
 }
+
+/** The most a request of this call may carry. A whole team names up to 200
+ * machines, which do not fit what every other call has. */
+export const viewerBodyLimit = (route: string): number =>
+  route === "teams.create" || route === "teams.replace"
+    ? TEAM_BODY_BYTES
+    : VIEWER_BODY_BYTES;
 
 /** Transport limits apply to the decoded body, including a chunked response. */
 export function viewerReplyLimit(route: string): number {
@@ -108,6 +116,11 @@ export function viewerDeadlineMs(route: string): number {
     case "work.retry":
     case "work.stop":
       return 5_000;
+    // Whoever a write narrows has it in every partition before the answer.
+    case "teams.create":
+    case "teams.replace":
+    case "teams.remove":
+      return 30_000;
     default:
       return 2_000;
   }

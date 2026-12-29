@@ -27,6 +27,7 @@ import type {
   PrioritiesStatusReply,
   PrioritiesStatusRequest,
 } from "../priorities-status.ts";
+import type { TeamCalls } from "../teams.ts";
 import {
   BESIDE_ROUTES,
   isTokenCall,
@@ -45,6 +46,11 @@ type BesideCalls = {
   "inbox.post": Call<InboxPostRequest, InboxPostReply>;
   "priorities.status": Call<PrioritiesStatusRequest, PrioritiesStatusReply>;
   "work.rounds": Call<WorkRoundsRequest, WorkRoundsReply>;
+} & {
+  [Name in keyof TeamCalls]: Call<
+    TeamCalls[Name]["request"],
+    TeamCalls[Name]["reply"]
+  >;
 };
 export type TokenCalls = Pick<CliCalls & BesideCalls, TokenCall>;
 
