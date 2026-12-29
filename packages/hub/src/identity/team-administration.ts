@@ -19,6 +19,15 @@ const view = ({ teamId, groups, hostIds, status, revision }: StoredTeam) => ({
   revision,
 });
 
+/** Every team, and a damaged one by its name alone. */
+export const teamList = (
+  hub: Pick<IdentityContext["hub"], "teams" | "damagedTeams">,
+) =>
+  [
+    ...hub.teams().map(view),
+    ...hub.damagedTeams().map((team) => ({ team, status: "damaged" as const })),
+  ].toSorted((a, b) => (a.team < b.team ? -1 : 1));
+
 const refusedAs = (code: RefusalCode, reason?: string) =>
   new RequestRefusal(code, undefined, undefined, reason);
 
@@ -75,14 +84,7 @@ export function teamAdministration(
     return { ...view(team), changed };
   };
   return {
-    /** Every team, and a damaged one by its name alone. */
-    teams: () =>
-      [
-        ...hub.teams().map(view),
-        ...hub
-          .damagedTeams()
-          .map((team) => ({ team, status: "damaged" as const })),
-      ].toSorted((a, b) => (a.team < b.team ? -1 : 1)),
+    teams: () => teamList(hub),
     setTeam: ({
       teamId,
       groups,

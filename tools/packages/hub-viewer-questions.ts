@@ -43,6 +43,9 @@ const teamWrite = { teamId: "absent", idempotencyKey: "from-outside" };
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
   "api.describe": () => [{}],
+  "export.start": () => [{}, { collections: ["work"] }],
+  // The places it hands out are asked in hub-export.test.ts.
+  "export.page": ({ cursor }) => [{ cursor }],
   "health.check": () => [{}],
   "health.use": () => [{}],
   "health.stall": () => [{}],

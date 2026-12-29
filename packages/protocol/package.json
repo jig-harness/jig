@@ -51,6 +51,7 @@
     "./teams": "./src/teams.ts",
     "./token-calls": "./src/token-calls.ts",
     "./api-describe": "./src/api-describe.ts",
+    "./hub-export": "./src/hub-export.ts",
     "./api-description": "./generated/contract/api-description.ts",
     "./bindings/mcp": "./src/bindings/mcp.ts",
     "./bindings/worker": "./src/bindings/worker.ts",

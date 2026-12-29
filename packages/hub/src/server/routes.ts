@@ -21,6 +21,7 @@ import {
   isSentTextRequest,
   SENT_TEXT_PATH,
 } from "@jig/protocol/sent-text";
+import { EXPORT_PAGE_PATH, EXPORT_START_PATH } from "@jig/protocol/hub-export";
 import {
   HEALTH_STALL_PATH,
   HEALTH_STALL_ROUTE,
@@ -338,9 +339,20 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   "/v1/join-status",
 ]);
 
+const SHORT_FEED_PATHS: ReadonlySet<string> = new Set([
+  "/feed/merge/wish",
+  "/feed/work/publication/decide",
+  "/feed/work/answer",
+  "/feed/push/config",
+  "/feed/push/subscribe",
+  "/feed/push/unsubscribe",
+  EXPORT_PAGE_PATH,
+  EXPORT_START_PATH,
+]);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
-  if (WRITE_PATHS.has(path)) return 8 * 1024;
+  if (WRITE_PATHS.has(path) || SHORT_FEED_PATHS.has(path)) return 8 * 1024;
   if (SHORT_HOST_PATHS.has(path)) return 16 * 1024;
   if (SMALL_PATHS.has(path)) return 4 * 1024;
   switch (path) {
@@ -348,13 +360,6 @@ export function bodyLimit(listener: HubListener, path: string): number {
       return MAX_INBOX_POST_BYTES;
     case WORKING_SET_PATH:
       return MAX_WORKING_SET_BYTES;
-    case "/feed/merge/wish":
-    case "/feed/work/publication/decide":
-    case "/feed/work/answer":
-    case "/feed/push/config":
-    case "/feed/push/subscribe":
-    case "/feed/push/unsubscribe":
-      return 8 * 1024;
     case TEAMS_PATH:
       return TEAM_BODY_BYTES;
     case "/v1/join":

@@ -1,7 +1,8 @@
 // Scope: an agent's own token with narrow rights, and the one description of
 // what a token can ask. Ada, who may do everything, makes a token that only
 // reads one repository. It is asked on every route that the Hub mounts, and
-// gives nothing beyond that repository.
+// gives nothing beyond that repository. Exporting and setting up teams take a
+// right that whoever makes the token asks for by name.
 import { strict as assert } from "node:assert";
 import { join } from "node:path";
 import { expect, test } from "bun:test";
@@ -54,6 +55,7 @@ import {
 } from "./hub-viewer-questions.ts";
 import {
   ask,
+  asAlice,
   bearer,
   browser,
   frame,
@@ -74,6 +76,7 @@ import {
   WIDGETS,
 } from "./hub-work-fixture.ts";
 
+const RIGHTS = ["hub.export", "teams.configure"] as const;
 const ALL = [
   "work.read",
   "work.operate",
@@ -81,7 +84,7 @@ const ALL = [
   "health.read",
   "fleet.read",
   "fleet.admin",
-  "teams.configure",
+  ...RIGHTS,
 ] as const;
 const everything = {
   ...terms,
@@ -537,7 +540,7 @@ test("jig hub reaches every described call", async () => {
   });
 });
 
-test("a token holds what it was asked for by name, and what no token holds is refused", async () => {
+test("a token exports or configures teams only when it was asked for by name", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
   await hub.admin.allowViewer(everything);
@@ -549,47 +552,41 @@ test("a token holds what it was asked for by name, and what no token holds is re
       hours: 1,
       ...input,
     }) as ReturnType<typeof hub.admin.issueToken>;
-  expect((await command({})).capabilities).toEqual([
+  const plain = await command({});
+  // Neither of the two, nor what no token holds.
+  expect(plain.capabilities).toEqual([
     "fleet.read",
     "health.read",
     "work.operate",
     "work.read",
   ]);
   const narrow = await command({
-    capabilities: ["work.read"],
+    capabilities: ["hub.export", "work.read"],
     repositories: ["sample/widgets"],
   });
-  const holds = {
-    capabilities: ["work.read"],
+  expect(narrow).toMatchObject({
+    capabilities: ["hub.export", "work.read"],
     repositories: ["sample/widgets"],
-  };
-  expect(narrow).toMatchObject(holds);
+  });
   expect((await hello(hub, bearer(narrow.token), "cli")).payload).toMatchObject(
-    { capabilities: ["work.read"] },
+    { capabilities: ["hub.export", "work.read"] },
   );
   expect(hub.admin.viewers()[0]?.tokens).toContainEqual(
-    expect.objectContaining({ tokenId: narrow.tokenId, ...holds }),
+    expect.objectContaining({
+      tokenId: narrow.tokenId,
+      capabilities: ["hub.export", "work.read"],
+    }),
   );
-  // A right that is planned is none until something needs it.
   for (const input of [
     { capabilities: [] },
     { capabilities: ["everything"] },
     { capabilities: "work.read" },
-    { capabilities: ["work.read", "hub.export"] },
     { repositories: ["Not A Repository"] },
     { repositories: [] },
   ])
     expect(() => command(input)).toThrow(
       /^invalid (capabilities|repositories)$/,
     );
-  expect(() =>
-    viewerCommands.allow?.(hub.admin, {
-      viewer: terms.viewer,
-      days: 1,
-      actor: "operator",
-      scope: { capabilities: ["work.read", "hub.export"], repositories: [] },
-    }),
-  ).toThrow("invalid scope capabilities");
   // Setting up teams is not in a token that was asked for nothing by name,
   // though its person may. By name it is, beside the right to see machines.
   expect(
@@ -599,10 +596,15 @@ test("a token holds what it was asked for by name, and what no token holds is re
     command({ repositories: ["sample/secrets"] }),
   ).rejects.toMatchObject({ failure: { code: "outside-scope" } });
 
-  // No token merges or administers, in a browser either.
+  // The same in a browser. No token merges or administers.
   const alice = await browser(hub);
   const page = async (key: string, capabilities: readonly string[]) =>
     await tokens(hub, alice, "issue", issue(key, { capabilities }));
+  const named = ["fleet.read", ...RIGHTS];
+  expect(await page("named", named)).toMatchObject({
+    status: 200,
+    payload: { capabilities: named },
+  });
   for (const never of ["work.merge", "fleet.admin"]) {
     expect(await page(never, ["work.read", never])).toEqual(
       refused(403, "outside-scope"),
@@ -613,13 +615,17 @@ test("a token holds what it was asked for by name, and what no token holds is re
   }
 
   // A replacement has what its token had, though its owner has more.
+  const reads = await page("reads", ["work.read"]);
   const next = await tokens(
     hub,
     alice,
     "refresh",
-    refreshOf(narrow.tokenId, "next"),
+    refreshOf(reads.payload.tokenId, "next"),
   );
-  expect(next).toMatchObject({ status: 200, payload: holds });
+  expect(next).toMatchObject({
+    status: 200,
+    payload: { capabilities: ["work.read"] },
+  });
   // One from before this was decided hands on none of what no token holds.
   const old = await command({});
   storeWork(hub, (db) => {
@@ -640,30 +646,54 @@ test("a token holds what it was asked for by name, and what no token holds is re
   });
   // And its owner may not ask for more than they have.
   await hub.admin.allowViewer({ ...terms, capabilities: ["work.read"] });
-  expect(
-    await tokens(
-      hub,
-      await browser(hub),
-      "issue",
-      issue("wide", { capabilities: ["work.operate"] }),
-    ),
-  ).toEqual(refused(403, "outside-scope"));
+  const reader = await browser(hub);
+  for (const right of RIGHTS)
+    expect(
+      await tokens(
+        hub,
+        reader,
+        "issue",
+        issue(`wide-${right}`, { capabilities: [right] }),
+      ),
+    ).toEqual(refused(403, "outside-scope"));
 }, 30_000);
 
-test("a service's token only reads", async () => {
+test("setting up teams is for a person who sees the whole fleet, and a service may export", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
-  const viewer = "service:bot";
-  await hub.admin.allowViewer({ ...terms, viewer });
-  const service = (capabilities?: "work.operate"[]) =>
+  const teams = ["fleet.read", "teams.configure"] as const;
+  const bot = "service:bot";
+  for (const wrong of [
+    { viewer: bot, capabilities: teams, fleetScope: "all" },
+    { capabilities: teams, fleetScope: "none" },
+    { capabilities: ["work.read", "teams.configure"], fleetScope: "all" },
+  ] as const)
+    await expect(
+      hub.admin.allowViewer({ ...terms, ...wrong }),
+    ).rejects.toMatchObject({ failure: { code: "outside-scope" } });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: teams,
+    fleetScope: "all",
+  });
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer: bot,
+    capabilities: ["work.read", "work.operate", "hub.export"],
+  });
+  const service = (capabilities?: ("work.operate" | "hub.export")[]) =>
     hub.admin.issueToken({
-      viewer,
+      viewer: bot,
       tokenClass: "service-read",
-      label: "report",
+      label: "export",
       lifetimeMs: HOUR,
       capabilities,
     });
   expect((await service()).capabilities).toEqual(["work.read"]);
+  const { token } = await service(["hub.export"]);
+  expect((await hello(hub, bearer(token), "cli")).payload).toMatchObject({
+    capabilities: ["hub.export"],
+  });
   await expect(service(["work.operate"])).rejects.toMatchObject({
     failure: { code: "outside-scope" },
   });
@@ -672,13 +702,17 @@ test("a service's token only reads", async () => {
 test("a right taken from the person ends the call under way and every later one", async () => {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub");
-  await hub.admin.allowViewer(terms);
+  const exporter = {
+    ...terms,
+    capabilities: ["work.read", "hub.export"],
+  } as const;
+  await hub.admin.allowViewer(exporter);
   const { token, tokenId } = await hub.admin.issueToken({
     viewer: terms.viewer,
     tokenClass: "human-cli",
     label: "agent",
     lifetimeMs: HOUR,
-    capabilities: ["work.read", "work.operate"],
+    capabilities: ["work.read", "hub.export"],
   });
   const agent = bearer(token);
   const holds = async () =>
@@ -709,7 +743,7 @@ test("a right taken from the person ends the call under way and every later one"
     return poll;
   };
   const startedAt = performance.now();
-  expect((await holds()).capabilities).toEqual(["work.operate", "work.read"]);
+  expect((await holds()).capabilities).toEqual(["hub.export", "work.read"]);
   const narrowed = held();
   const first = await Promise.all([
     narrowed,
@@ -721,7 +755,7 @@ test("a right taken from the person ends the call under way and every later one"
   expect((await holds()).capabilities).toEqual(["work.read"]);
   // Given again, the token has what it named. It named no more than that.
   await hub.admin.allowViewer(everything);
-  expect((await holds()).capabilities).toEqual(["work.operate", "work.read"]);
+  expect((await holds()).capabilities).toEqual(["hub.export", "work.read"]);
 
   const second = await Promise.all([
     held(),
@@ -778,6 +812,7 @@ test("a token from before this was decided neither merges nor administers", asyn
   expect(await accessOf("human")).toEqual([
     "fleet.read",
     "health.read",
+    "hub.export",
     "teams.configure",
     "work.operate",
     "work.read",
@@ -785,6 +820,27 @@ test("a token from before this was decided neither merges nor administers", asyn
   expect(await accessOf("service")).toEqual([
     "fleet.read",
     "health.read",
+    "hub.export",
     "work.read",
   ]);
 });
+
+test("a viewer without the two rights is told nothing that an earlier reader does not know", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openHub(scratch, "hub");
+  await hub.admin.allowViewer({
+    ...everything,
+    capabilities: ALL.filter((one) => !RIGHTS.some((right) => right === one)),
+  });
+  const known = [
+    "fleet.admin",
+    "fleet.read",
+    "health.read",
+    "work.merge",
+    "work.operate",
+    "work.read",
+  ];
+  expect((await hello(hub, asAlice)).payload).toMatchObject({
+    capabilities: known,
+  });
+}, 30_000);

@@ -16,7 +16,11 @@ import {
   type ViewerResult,
 } from "../../core/viewer/ports.ts";
 import type { RecoveredHubStorage, WorkItems } from "../../storage/index.ts";
-import { scanWork } from "../../storage/viewer-read.ts";
+import {
+  type ReadStorage,
+  type ReadTurn,
+  scanWork,
+} from "../../storage/viewer-read.ts";
 import { sourceItemOf } from "../../storage/work-id.ts";
 import type { WorkCandidate, WorkItem } from "../../storage/work-items.ts";
 import type { SourceItemRef } from "../../storage/source-model.ts";
@@ -471,6 +475,12 @@ export function createRecoveredWorkList({
     readViewer: RecoveredHubStorage["readViewer"],
     signal: AbortSignal,
     outsideProgress = false,
+    /** Read more about the rows of the page, at the moment they were read. */
+    beside?: (
+      read: ReadStorage,
+      turn: ReadTurn,
+      rows: readonly ViewerRowUpdate[],
+    ) => Promise<void>,
   ) => {
     let nowMs = 0;
     return await readViewer(
@@ -489,9 +499,11 @@ export function createRecoveredWorkList({
         const position = read.feedPosition(nowMs, visible(access));
         const found = await scanWork(read, turn, work.args, work.visit);
         await turn();
+        const shown = page(wanted.value, found, access);
+        if (shown.ok) await beside?.(read, turn, shown.value.items);
         return succeed({
           position,
-          page: page(wanted.value, found, access),
+          page: shown,
           repositoryIds: visible(access),
           scopedRepositories: scope(access),
         });

@@ -73,6 +73,10 @@ type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
 const ANSWERS: Readonly<Record<string, Answers>> = {
   "viewer.hello 0": ["200", "200", "200"],
   "api.describe 0": ["200", "200", "200"],
+  // Neither of them may export. hub-export.test.ts has who may.
+  "export.start 0": NEVER,
+  "export.start 1": NEVER,
+  "export.page 0": NEVER,
   "health.use 0": [NO, NO, "200 host"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],

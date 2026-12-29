@@ -77,6 +77,9 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "host.capacity": "id and name",
   "push.config": "nothing",
   "api.describe": "nothing",
+  // Nobody here may export. hub-export.test.ts has who may.
+  "export.start": "nothing",
+  "export.page": "nothing",
   "viewer.token.list": "nothing",
   "viewer.token.issue": "nothing",
   "viewer.token.refresh": "nothing",
@@ -114,6 +117,8 @@ const SHOWS: Readonly<Record<string, Shows>> = {
 };
 /** What this Hub answers nobody, so its row above says nothing yet. */
 const UNANSWERED = [
+  "export.page",
+  "export.start",
   "health.check",
   "health.stall",
   "merge.wish",
