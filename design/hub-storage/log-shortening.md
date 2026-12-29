@@ -13,12 +13,16 @@ until an owner sets it up.
   unmeasured estimate. Deleting single entries in place and switching pieces
   while running were considered and not chosen (reasons in the table below).
 - **Off-host protection** — For a single computer, the first protection is an
-  encrypted backup kept elsewhere every hour; the loss on failure is everything
-  since the last verified backup. A second server that confirms every write is
-  a later choice for teams that may lose nothing.
+  encrypted backup kept elsewhere every hour: after losing the computer, you
+  can lose only what changed since the last backup proved restorable without
+  that computer (without such a backup, the whole history can be lost), so the
+  hourly backup must hold everything such a restore needs, including the
+  recovery log's part; today's database backup alone does not, and how that is
+  built stays undecided. A second server that confirms every write is a later
+  choice for teams that may lose nothing.
 - **Scope and open work** — Nothing is built or switched on by this text, and
-  nothing leaves a computer until an owner sets it up. Everything else on this
-  page stays undecided.
+  nothing leaves a computer until an owner sets it up. What this page calls
+  undecided stays undecided.
 
 ## Why start a fresh log?
 
@@ -122,10 +126,14 @@ can go undetected (`../README.md:228-233,6128-6130`).
 ## Restore on another machine
 
 **Direction decided; implementation design undecided.** For a single computer,
-the first protection is an encrypted backup kept elsewhere every hour; the loss
-on failure is everything since the last verified backup. A second server that
-confirms every write is a later choice for teams that may lose nothing. Nothing
-leaves a computer until an owner sets it up.
+the first protection is an encrypted backup kept elsewhere every hour: after
+losing the computer, you can lose only what changed since the last backup
+proved restorable without that computer (without such a backup, the whole
+history can be lost), so the hourly backup must hold everything such a restore
+needs, including the recovery log's part; today's database backup alone does
+not, and how that is built stays undecided. A second server that confirms every
+write is a later choice for teams that may lose nothing. Nothing leaves a
+computer until an owner sets it up.
 
 The procedure, matrix and safeguards below are an undecided proposal for
 implementing those off-host models (for zero loss, keeping a PostgreSQL
@@ -176,5 +184,9 @@ Refuse on any gap. A stale archive alone cannot prove them
 (`recovery-log/payload.sql:8-31`, `storage/recover.ts:237-260,578-609`).
 Advance beyond all prior generations and epochs. Save and verify the chosen
 set at rotation and on the hourly schedule. Stopping writes when the last
-verified recovery point reaches an age cap is an undecided option for a hard
-bound; without that cap, the loss is everything since the last verified backup.
+backup proved restorable without that computer reaches an age cap is an
+undecided option for a hard bound; without that cap, after losing the computer,
+you can lose only what changed since that last restorable backup (without such
+a backup, the whole history can be lost), which requires the hourly backup to
+hold everything such a restore needs, including the recovery log's part;
+today's database backup alone does not, and how that is built stays undecided.
