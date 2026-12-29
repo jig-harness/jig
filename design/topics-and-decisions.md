@@ -174,6 +174,10 @@ that the question does not cite changes nothing. The card only mentions it.
   picks on each and sends all picks with one press. The rest stay open.
 - **Order.** Questions that stop work come first, then by due time, then the
   oldest.
+- **The recommended option stands first,** on the card, in the comparison and in
+  chat, whatever order the agent sent. The others keep the agent's order. One
+  exception: an option that combines others ("both") names them and stands after
+  them. It is still marked as recommended.
 - **Not now.** Beside the options stand *Later*, *Ask someone else* and *Explain
   this*.
 - **In one's own words.** "Neither, ask Sam first" goes to the leading session.
@@ -373,7 +377,8 @@ pages notify nobody.
 ### In the dashboard
 
 **The Inbox holds everything that waits for a person**, in four tabs. Each item
-stands under exactly one kind, and each tab shows its number.
+stands under exactly one kind. Each tab shows its count in a badge that looks
+like the one in the menu, so it does not read as part of the name.
 
 | Tab | Holds |
 | --- | --- |
@@ -385,6 +390,10 @@ stands under exactly one kind, and each tab shows its number.
 - **All** has the groups *Waits for you*, *Pull requests*, *After another answer*,
   *Asked of others* and *Settled today*. It shows three pull requests at most and
   then a link to *Merges*, so a busy day does not bury a question.
+- **On a phone, what needs a computer comes last,** in a group of its own called
+  *Needs a computer*. There is no filter for it, because it would hide little
+  else than tasks: on one busy topic, 11 of 13 open tasks needed a computer and
+  21 of 23 questions did not. An item that does not say stays in its usual place.
 - **The Merge page goes, and nothing on it is lost.** A pull request that is
   ready already stands in the Inbox today, with the same button. The suggested
   order, one's own order, its reason and the changed lines move to the tab. The
