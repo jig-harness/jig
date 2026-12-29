@@ -305,8 +305,11 @@ function trackPass({ pending: p, locks: l }: Meta, cg: PassScope, t?: number) {
     p.ownedCgroup = cg.init();
     p.syncOwnedCgroup = () => cg.sync(p, pid, false);
   }
-  if (l?.length && !save())
-    fail(1, "drive.ts: cannot record the pass on disk; refusing to start.");
+  if (l?.length && !save()) {
+    const c = driverRuntime.compromised;
+    const m = c ? `${c} lock lost` : "cannot record the pass on disk";
+    fail(c ? 11 : 1, `drive.ts: ${m}; refusing to start.`);
+  }
   return {
     spawn(n: number | undefined) {
       pid = n;

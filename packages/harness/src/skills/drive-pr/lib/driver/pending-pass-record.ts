@@ -1,6 +1,7 @@
 import { procFile } from "./pass-ancestry.ts";
-import { describeTasks, pendingTasks } from "./pass-processes.ts";
-import type { PendingPass } from "./pass-processes.ts";
+import { inspectOwnedCgroup } from "./pass-cgroup.ts";
+import * as pp from "./pass-processes.ts";
+import { driverRuntime } from "./runtime.ts";
 import { windowsRestartedSince } from "./pass-windows-tasks.ts";
 /** Local evidence needed to recheck a stopped drive's retained locks. */
 import {
@@ -22,7 +23,7 @@ import {
 import { dbPathFor, driveDb, inTransaction } from "../state/db.ts";
 import { type LockRow, readLockRow } from "../state/lock.ts";
 import { lockIdentity } from "../../../../../../../plugin/shared/liveness.ts";
-import { samePidNamespace } from "../claim.ts";
+import { parseDiagText, samePidNamespace } from "../claim.ts";
 import type { DriveLock } from "./locks.ts";
 import { passTimeoutSeconds } from "./settings.ts";
 
@@ -154,68 +155,56 @@ export function pendingPassOf(
 /** Update both exact acquisitions together, or preserve their existing records. */
 export function rememberPendingPass(
   held: readonly DriveLock[],
-  pass: PendingPass,
+  pass: pp.PendingPass,
   reason = "a pass was running when its driver stopped",
   active = false,
 ): boolean {
   pass.syncOwnedCgroup?.();
-  const stateDir = held[0]?.stateDir;
-  if (held.length !== 2 || stateDir === undefined) return false;
+  const sd = held[0]?.stateDir;
+  if (held.length !== 2 || !sd || held[1]?.stateDir !== sd) return false;
   pass.uptimeSec ??= Math.floor(bootUptime());
   pass.limitSec ??= passTimeoutSeconds();
   const namespace = linuxPidNamespace();
+  const { pgid, start, ancestors, cgroup } = pass;
+  const opt = { pgid, start, ancestors, cgroup, namespace };
   const record: PendingPassRecord = {
     token: pass.token,
     reason,
-    ...(pass.pgid === undefined ? {} : { pgid: pass.pgid }),
-    ...(pass.start === undefined ? {} : { start: pass.start }),
-    ...(pass.ancestors === undefined ? {} : { ancestors: pass.ancestors }),
-    ...(pass.cgroup === undefined ? {} : { cgroup: pass.cgroup }),
-    ...(pass.cgroupNamespace === undefined
-      ? {}
-      : { cgroupNamespace: pass.cgroupNamespace }),
-    ...(pass.ownedCgroup ? { ownedCgroup: pass.ownedCgroup } : {}),
-    ...(active ? { active: true } : {}),
     seq: ++writeSeq,
     uptimeSec: pass.uptimeSec,
     limitSec: pass.limitSec,
-    ...(namespace === undefined ? {} : { namespace }),
   };
+  for (const [k, v] of Object.entries(opt))
+    if (v !== undefined) Object.assign(record, { [k]: v });
+  if (active) record.active = true;
+  if (pass.cgroupNamespace) record.cgroupNamespace = pass.cgroupNamespace;
+  if (pass.ownedCgroup) record.ownedCgroup = pass.ownedCgroup;
   try {
-    const drive = driveDb(stateDir);
-    const recorded = inTransaction(drive.db, () => {
+    const drive = driveDb(sd);
+    const lost = inTransaction(drive.db, () => {
       const owned: LockRow[] = [];
       for (const lock of held) {
         const row = readLockRow(drive, lock.name);
-        if (
-          row === null ||
-          row.token !== lock.nonce ||
-          lock.stateDir !== stateDir
-        )
-          return false;
+        if (row === null || row.token !== lock.nonce) return lock;
         owned.push(row);
       }
       for (const row of owned) {
         const detail = row.detail === null ? {} : JSON.parse(row.detail);
+        detail.pendingPass = record;
         drive.db.run(
           "UPDATE locks SET detail = ? WHERE clone = ? AND name = ? AND token = ?",
-          [
-            JSON.stringify({
-              ...detail,
-              pendingPass: record,
-            }),
-            drive.clone,
-            row.name,
-            row.token,
-          ],
+          [JSON.stringify(detail), drive.clone, row.name, row.token],
         );
       }
-      return true;
+      return null;
     });
-    if (recorded) {
+    if (!lost) {
       for (const l of held) removeFallbackPendingPass(l);
       return true;
     }
+    if (driverRuntime.onTakeover) driverRuntime.onTakeover(lost);
+    else driverRuntime.compromised ||= lost.what;
+    return false;
   } catch (error) {
     swallow(error, "the pass recheck could not be recorded against its locks");
   }
@@ -241,12 +230,16 @@ export function forgetPendingPass(held: readonly DriveLock[]): void {
   }
 }
 
-type Ctx = { row: LockRow; up: number; s: boolean; m: boolean; log: boolean };
+type Ctx = { row: LockRow; up: number; s: boolean; log: boolean; clr: boolean };
 const noted = new Set<string>();
 const fbOf = (r: LockRow, d?: string) =>
   d ? fallbackPendingPass({ stateDir: d, nonce: r.token }) : null;
 const placeOf = (r: LockRow, f: boolean, d = "") =>
   f ? fallbackPath(d, r.token) : `${r.name}${d && ` in ${dbPathFor(d)}`}`;
+export const clearCmd = (pr: string) =>
+  `run drives.ts --clear-lock ${pr} only when that driver has ended or that computer is off`;
+export const clearHint = (r: LockRow, s: boolean, fb = "<PR>") =>
+  `pid ${r.pid} on ${r.host || (s ? "this host" : "another host")} since ${r.acquired_at}; ${clearCmd(/^pr-drive-(\d+)$/.exec(r.name)?.[1] ?? parseDiagText(r.detail ?? "")?.pr ?? fb)}`;
 function resolvePasses(row: LockRow, fb: Fb = null) {
   const db = pendingPassOf(row);
   if (fb === "unreadable") return "fb" as const;
@@ -257,15 +250,15 @@ function resolvePasses(row: LockRow, fb: Fb = null) {
     : [fb, db];
 }
 function expireOf(c: Ctx, p: PendingPassRecord, at: string, why: string) {
+  if (c.clr) return null;
   const [lim, u, b] = [p.limitSec ?? 5400, p.uptimeSec, lockIdentity().bootId];
-  if (c.m && u !== undefined && !(b && c.row.boot_id === b) && c.up < u)
-    return null;
+  if (u !== undefined && !(b && c.row.boot_id === b) && c.up < u) return null;
   if (lim === 0)
-    return `${why} (record: ${at}; pass deadline disabled; verify no pass process is running and clear it, or restart the host)`;
+    return `${why} (record: ${at}; pass deadline disabled; ${clearHint(c.row, true)}, or restart the host)`;
   const [win, now] = [lim + 600, tm.currentMs()];
-  const ms = tm.parseMs(c.row.acquired_at) || tm.parseMs(c.row.renewed_at);
+  const ms = tm.parseMs(c.row.renewed_at) || tm.parseMs(c.row.acquired_at);
   const el = Number.isFinite(ms) ? Math.max(0, (now - ms) / 1000) : 0;
-  const rem = c.m && u !== undefined ? Math.min(win, u + win - c.up) : win - el;
+  const rem = u !== undefined ? Math.min(win, u + win - c.up) : win - el;
   if (rem > 0)
     return `${why} (record: ${at}; clears automatically at ${tm.isoFromMs(now + Math.ceil(rem) * 1000)})`;
   const msg = `drive.ts: uninspectable pass record at ${at} (${why}) passed its ${lim}s + 10m limit; proceeding.`;
@@ -280,11 +273,21 @@ const hostRebooted = (row: LockRow, bootId: string) =>
   process.platform === "win32"
     ? windowsRestartedSince(tm.parseMs(row.renewed_at))
     : bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id;
+const badPass = (all: string, at0: string, row: LockRow, s: boolean) =>
+  `${BAD_PASS} in ${at0}; check that no pass process is running and ${all === "fb" ? `remove ${at0} or ` : ""}${clearHint(row, s)}${s ? ", or restart the host" : ""}`;
+function scopeBusy(p: PendingPassRecord) {
+  if (process.platform !== "linux") return null;
+  const { ownedCgroup: g, cgroupNamespace: n } = p;
+  const o = inspectOwnedCgroup(g, n, pp.currentCgroupNamespace());
+  if ("pids" in o && o.pids.size) return `scope ${o.path} is not empty`;
+  if (o.kind === "unknown" && o.reason.includes("populated")) return o.reason;
+  return null;
+}
 export async function pendingPassFault(
   row: LockRow,
   fb: Fb = null,
   dir?: string,
-  opt?: number | boolean,
+  opt?: number | boolean | "clear",
 ): Promise<string | null> {
   const rfb = fb ?? fbOf(row, dir);
   const all = resolvePasses(row, rfb);
@@ -295,10 +298,9 @@ export async function pendingPassFault(
   if (s && (await hostRebooted(row, bootId))) return null;
   const at0 = placeOf(row, all === "fb", dir);
   if (typeof all === "string")
-    return `${BAD_PASS} in ${at0}; check that no pass process is running and ${all === "fb" ? `remove ${at0}` : `clear lock ${row.name}`}, or restart the host`;
+    return opt === "clear" ? null : badPass(all, at0, row, s);
   const up = typeof opt === "number" ? opt : bootUptime();
-  const m = s || (bootId !== "" && bootId === row.boot_id);
-  const c = { row, up, s, m, log: opt === true };
+  const c = { row, up, s, log: opt === true, clr: opt === "clear" };
   for (const x of all) {
     const f = await faultOne(c, x, placeOf(row, x === rfb, dir));
     if (f !== null) return f;
@@ -307,25 +309,27 @@ export async function pendingPassFault(
 }
 async function faultOne(c: Ctx, pass: PendingPassRecord, at: string) {
   const exp = (why: string) => expireOf(c, pass, at, why);
-  if (!c.s) return exp("retained pass belongs to another host or platform");
+  const sb = c.clr ? scopeBusy(pass) : null;
+  if (sb) return sb;
+  if (!c.s && c.clr) return null;
+  if (!c.s)
+    return `retained pass belongs to another host or platform (record: ${at}; ${clearHint(c.row, false)})`;
   if (process.platform === "win32") return exp(W);
   if (
     process.platform === "linux" &&
     (pass.namespace === undefined || pass.namespace !== linuxPidNamespace())
   )
     return exp(NS);
-  const scan = await pendingTasks({
+  const scan = await pp.pendingTasks({
     ...pass,
     pgid: pass.pgid,
     start: pass.start,
   });
   if ("unknown" in scan)
     return scan.uninspectable ? exp(scan.unknown) : scan.unknown;
-  return scan.tasks.length === 0
-    ? null
-    : `the old pass still has processes: ${describeTasks(scan.tasks)
-        .map((line) => line.trim())
-        .join("; ")}`;
+  if (!scan.tasks.length) return null;
+  const ts = pp.describeTasks(scan.tasks).map((l) => l.trim());
+  return `the old pass still has processes: ${ts.join("; ")}`;
 }
 
 export function pendingPassMeta(r: LockRow, dir?: string) {

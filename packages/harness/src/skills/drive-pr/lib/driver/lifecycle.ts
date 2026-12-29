@@ -315,3 +315,4 @@ export function noteTakeover(lock: Pick<DriveLock, "what">): void {
   void stopActivePass(`the ${lock.what} lock was recovered by another driver`);
   driverRuntime.quotaSleepAbort?.abort();
 }
+driverRuntime.onTakeover = noteTakeover;

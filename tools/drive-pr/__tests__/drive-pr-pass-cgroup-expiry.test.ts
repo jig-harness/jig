@@ -370,7 +370,8 @@ describe.skipIf(!linux)(
         await pendingPassFault(nsRow, null, stateDir, afterLimit),
       ).toBeNull();
 
-      // 1b. Restarted container with different container hostname/host_id on the SAME Linux boot
+      // 1b. Restarted container with different container hostname/host_id on the SAME Linux boot:
+      // foreign host locks never expire automatically and name drives.ts --clear-lock.
       const diffHostRow: LockRow = {
         ...nsRow,
         host: "other-container-hostname",
@@ -383,10 +384,14 @@ describe.skipIf(!linux)(
         beforeLimit,
       );
       expect(diffBlocked).toContain("another host or platform");
-      expect(diffBlocked).toMatch(/clears automatically at \d{4}-\d{2}-\d{2}T/);
+      expect(diffBlocked).toContain("drives.ts --clear-lock 999");
+      expect(diffBlocked).toContain(
+        "only when that driver has ended or that computer is off",
+      );
+      expect(diffBlocked).not.toContain("clears automatically at");
       expect(
         await pendingPassFault(diffHostRow, null, stateDir, afterLimit),
-      ).toBeNull();
+      ).toContain("drives.ts --clear-lock 999");
 
       await withEnvAsync(
         { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot },

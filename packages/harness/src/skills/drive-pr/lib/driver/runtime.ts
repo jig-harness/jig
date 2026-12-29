@@ -161,6 +161,7 @@ interface DriverRuntime {
    * (`compromised`), so only the current owner ever renames the log.
    */
   driverLogRotates: boolean;
+  onTakeover?: (lock: { what: string }) => void;
 }
 
 /** What a signal settles while no settlement is open. */
