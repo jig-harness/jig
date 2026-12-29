@@ -208,7 +208,7 @@ export const POINTS: readonly Point[] = [
     title: "Who may see and do what",
     holds:
       "An administrator grants each person repositories and rights by name, for 90 days by default. Revoking a grant ends its sessions and tokens at once. Asking for a merge is a separate right.",
-    gap: "There is no single sign-on. The program supplied for sign-in relies on a Tailscale network.",
+    gap: "Company sign-in works with one OpenID Connect provider, and its groups can give rights as well. The program supplied for sign-in relies on a Tailscale network.",
     link: {
       label: "How access is granted",
       href: `${HUB_GUIDE}#let-a-viewer-in`,
@@ -356,10 +356,9 @@ export const SECURITY_EVIDENCE = {
       holds: "Delete them yourself.",
     },
     {
-      says: "Nothing offers an administrator the removal of a recorded reason",
+      says: "A recorded reason can be removed, but its digest stays",
       file: HUB_GUIDE,
-      holds:
-        "No viewer route serves them and no administrator command calls them yet",
+      holds: "A digest is not the text, but it can confirm a guess.",
     },
   ],
   hostile: [
@@ -562,9 +561,15 @@ export const SECURITY_EVIDENCE = {
       holds: "Grants exactly this scope for `--days` (90)",
     },
     {
-      says: "Nobody can sign in to the hub with a company account yet",
-      file: "design/hub-enterprise-auth.md",
-      holds: "Not built: the check of an OpenID Connect",
+      says: "Company sign-in works with one provider",
+      file: HUB_GUIDE,
+      holds: "People can sign in with one [OpenID Connect]",
+    },
+    {
+      says: "The provider's groups can give rights",
+      file: HUB_GUIDE,
+      holds:
+        "Each entry of `groupGrants` names one group value as the provider sends it",
     },
     {
       says: "Each decision goes to the log before the database",
