@@ -103,6 +103,47 @@ function isListeningOnPort(server: HttpServer, port: number): boolean {
   );
 }
 
+function spyOnHostCloseFailures(hostPort: number, failures: number) {
+  const realClose = HttpServer.prototype.close;
+  let hostServer: HttpServer | undefined;
+  const closeCalls = new Map<HttpServer, number>();
+  let failHostClose = failures;
+  const spy = spyOn(HttpServer.prototype, "close").mockImplementation(function (
+    this: HttpServer,
+    callback?: (err?: Error) => void,
+  ) {
+    if (!hostServer && isListeningOnPort(this, hostPort)) hostServer = this;
+    closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
+    if (this === hostServer && failHostClose > 0 && callback) {
+      failHostClose -= 1;
+      queueMicrotask(() =>
+        callback(new Error("simulated listener close failure")),
+      );
+      return this;
+    }
+    return realClose.call(this, callback);
+  });
+
+  return {
+    get hostServer() {
+      return hostServer;
+    },
+    closeCalls,
+    async [Symbol.asyncDispose]() {
+      failHostClose = 0;
+      try {
+        if (hostServer?.listening) {
+          await new Promise<void>((resolve) =>
+            realClose.call(hostServer, () => resolve()),
+          );
+        }
+      } finally {
+        spy[Symbol.dispose]();
+      }
+    },
+  };
+}
+
 test("openHub stop retries only the still-open listener after a one-time close failure", async () => {
   using scratch = enrollmentScratch();
   const hub = await openHub(scratch, "hub");
@@ -111,53 +152,29 @@ test("openHub stop retries only the still-open listener after a one-time close f
   if (process.platform === "linux") {
     expect(openDbFds(hubDb).length).toBeGreaterThan(0);
   }
-  const realClose = HttpServer.prototype.close;
-  let hostServer: HttpServer | undefined;
-  const closeCalls = new Map<HttpServer, number>();
-  let failHostClose = 1;
-  using _close = spyOn(HttpServer.prototype, "close").mockImplementation(
-    function (this: HttpServer, callback?: (err?: Error) => void) {
-      if (!hostServer && isListeningOnPort(this, hostPort)) hostServer = this;
-      closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
-      if (this === hostServer && failHostClose > 0 && callback) {
-        failHostClose -= 1;
-        queueMicrotask(() =>
-          callback(new Error("simulated listener close failure")),
-        );
-        return this;
-      }
-      return realClose.call(this, callback);
-    },
+  await using closeSpy = spyOnHostCloseFailures(hostPort, 1);
+
+  await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
+    "listener-close-failed",
   );
-
-  try {
-    await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
-      "listener-close-failed",
-    );
-    if (process.platform === "linux") {
-      expect(openDbFds(hubDb)).toEqual([]);
-    }
-    expect(Number(hub.listeners.host.port)).toBe(hostPort);
-    await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
-      code: "EADDRINUSE",
-    });
-
-    await hub[Symbol.asyncDispose]();
-    expect(() => hub.hub).toThrow("the Hub is stopped");
-    expect(hostServer).toBeDefined();
-    if (hostServer) expect(closeCalls.get(hostServer)).toBe(2);
-    for (const [server, count] of closeCalls) {
-      if (server !== hostServer) expect(count).toBe(1);
-    }
-    await bindLoopbackPortOnce(hostPort);
-  } finally {
-    failHostClose = 0;
-    if (hostServer?.listening) {
-      await new Promise<void>((resolve) =>
-        realClose.call(hostServer, () => resolve()),
-      );
-    }
+  if (process.platform === "linux") {
+    expect(openDbFds(hubDb)).toEqual([]);
   }
+  expect(Number(hub.listeners.host.port)).toBe(hostPort);
+  await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
+    code: "EADDRINUSE",
+  });
+
+  await hub[Symbol.asyncDispose]();
+  expect(() => hub.hub).toThrow("the Hub is stopped");
+  expect(closeSpy.hostServer).toBeDefined();
+  if (closeSpy.hostServer) {
+    expect(closeSpy.closeCalls.get(closeSpy.hostServer)).toBe(2);
+  }
+  for (const [server, count] of closeSpy.closeCalls) {
+    if (server !== closeSpy.hostServer) expect(count).toBe(1);
+  }
+  await bindLoopbackPortOnce(hostPort);
 });
 
 test("openHub stop keeps reporting listener-close-failed across repeated failures while the socket stays open", async () => {
@@ -165,62 +182,40 @@ test("openHub stop keeps reporting listener-close-failed across repeated failure
   const hub = await openHub(scratch, "hub");
   const hostPort = Number(hub.listeners.host.port);
   const hubDb = hub.config.databasePath;
-  const realClose = HttpServer.prototype.close;
-  let hostServer: HttpServer | undefined;
-  const closeCalls = new Map<HttpServer, number>();
-  let failHostClose = 2;
-  using _close = spyOn(HttpServer.prototype, "close").mockImplementation(
-    function (this: HttpServer, callback?: (err?: Error) => void) {
-      if (!hostServer && isListeningOnPort(this, hostPort)) hostServer = this;
-      closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
-      if (this === hostServer && failHostClose > 0 && callback) {
-        failHostClose -= 1;
-        queueMicrotask(() =>
-          callback(new Error("simulated listener close failure")),
-        );
-        return this;
-      }
-      return realClose.call(this, callback);
-    },
+  await using closeSpy = spyOnHostCloseFailures(hostPort, 2);
+
+  await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
+    "listener-close-failed",
   );
+  await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
+    code: "EADDRINUSE",
+  });
 
-  try {
-    await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
-      "listener-close-failed",
-    );
-    await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
-      code: "EADDRINUSE",
-    });
-
-    await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
-      "listener-close-failed",
-    );
-    expect(hostServer).toBeDefined();
-    if (hostServer) expect(closeCalls.get(hostServer)).toBe(2);
-    for (const [server, count] of closeCalls) {
-      if (server !== hostServer) expect(count).toBe(1);
-    }
-    await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
-      code: "EADDRINUSE",
-    });
-
-    await hub[Symbol.asyncDispose]();
-    if (hostServer) expect(closeCalls.get(hostServer)).toBe(3);
-    for (const [server, count] of closeCalls) {
-      if (server !== hostServer) expect(count).toBe(1);
-    }
-    if (process.platform === "linux") {
-      expect(openDbFds(hubDb)).toEqual([]);
-    }
-    await bindLoopbackPortOnce(hostPort);
-  } finally {
-    failHostClose = 0;
-    if (hostServer?.listening) {
-      await new Promise<void>((resolve) =>
-        realClose.call(hostServer, () => resolve()),
-      );
-    }
+  await expect(hub[Symbol.asyncDispose]()).rejects.toThrow(
+    "listener-close-failed",
+  );
+  expect(closeSpy.hostServer).toBeDefined();
+  if (closeSpy.hostServer) {
+    expect(closeSpy.closeCalls.get(closeSpy.hostServer)).toBe(2);
   }
+  for (const [server, count] of closeSpy.closeCalls) {
+    if (server !== closeSpy.hostServer) expect(count).toBe(1);
+  }
+  await expect(bindLoopbackPortOnce(hostPort)).rejects.toMatchObject({
+    code: "EADDRINUSE",
+  });
+
+  await hub[Symbol.asyncDispose]();
+  if (closeSpy.hostServer) {
+    expect(closeSpy.closeCalls.get(closeSpy.hostServer)).toBe(3);
+  }
+  for (const [server, count] of closeSpy.closeCalls) {
+    if (server !== closeSpy.hostServer) expect(count).toBe(1);
+  }
+  if (process.platform === "linux") {
+    expect(openDbFds(hubDb)).toEqual([]);
+  }
+  await bindLoopbackPortOnce(hostPort);
 });
 
 test("a refused restart on an occupied port closes recovered storage and push store", async () => {
