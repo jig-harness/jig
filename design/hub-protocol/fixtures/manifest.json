@@ -2269,6 +2269,38 @@
         "additionalProperties"
       ],
       "expectedInstancePath": "/payload"
+    },
+    {
+      "path": "accepted/host-feed-conflict-precheck.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "accept",
+      "description": "A feed request says that the host checks conflicts before launch"
+    },
+    {
+      "path": "rejected/host-feed-conflict-precheck-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/hostFeedRequest",
+      "expect": "reject",
+      "description": "Rejects conflictPrecheck set to false on a feed request",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/conflictPrecheck"
+    },
+    {
+      "path": "accepted/work-result-conflict-gone.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "accept",
+      "description": "A terminal failed work result reports roundConflictGone"
+    },
+    {
+      "path": "rejected/work-result-conflict-gone-invalid.json",
+      "schemaRef": "host.schema.json#/$defs/workResultRequest",
+      "expect": "reject",
+      "description": "Rejects roundConflictGone set to false on a work result",
+      "expectedKeywords": [
+        "const"
+      ],
+      "expectedInstancePath": "/payload/roundConflictGone"
     }
   ]
 }

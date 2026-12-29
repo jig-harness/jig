@@ -298,15 +298,15 @@ function unwanted(
     baseBranch,
   }: Pick<TakeoverTerms, "authors" | "repo" | "baseBranch">,
   nowMs: number,
+  served?: RepairServing,
 ): TakeoverRefusal | undefined {
   if (!authors) return undefined;
   if (!isAuthor(authors, author)) return "other-author";
   const branch = headBranch?.name ?? "";
   const assumed = { repo, branch, baseBranch, issue, actor: "" };
   if (blockingControls(tx, issue, issue, nowMs).length) return "held";
-  return roundState(tx, workId, nowMs, { assumed })?.decision.kind === "round"
-    ? undefined
-    : "no-work";
+  const state = roundState(tx, workId, nowMs, { assumed, served });
+  return state?.decision.kind === "round" ? undefined : "no-work";
 }
 
 type MergedTakeover = Pick<
@@ -490,7 +490,7 @@ function repairPlaceReads(
         const nowMs = safeInteger(now(), "Hub clock");
         let wrote = false;
         for (const { workId, ref } of transitions) {
-          const state = roundState(tx, workId, nowMs);
+          const state = roundState(tx, workId, nowMs, { served });
           if (recordPlaceWait(tx, ref, state?.waitToRecord ?? null, nowMs))
             wrote = true;
         }
@@ -559,6 +559,7 @@ export function takeOverOperations(
               facts,
               { authors, repo, baseBranch },
               nowMs,
+              served,
             );
           });
       });

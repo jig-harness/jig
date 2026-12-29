@@ -262,6 +262,7 @@ const ASK_AGAIN_MS = 600_000;
  * pickup label of a follow-up, that it carries the questions of its pickups,
  * and that it carries on pull requests which were handed over. */
 const FEED_WORDS = [
+  "conflictPrecheck",
   "followupQuestions",
   "followupPickupLabel",
   "questions",
@@ -334,7 +335,11 @@ export function hostHub(
   let { incarnation } = opened;
   let publicationEvents = false;
   /** What this host tells the Hub in the feed. */
-  const says = new Set<FeedWord>(["followupPickupLabel", "takenOverPulls"]);
+  const says = new Set<FeedWord>([
+    "conflictPrecheck",
+    "followupPickupLabel",
+    "takenOverPulls",
+  ]);
   /** What the Hub refused to hear. It is asked again once it was away, and now
    * and then, since it may have been replaced between two requests. */
   const unheard = new Set<string>();

@@ -744,6 +744,7 @@ export const hostPart1 = {
           followupPickupLabel: Type.Optional(Type.Literal(true)),
           questions: Type.Optional(Type.Literal(true)),
           followupQuestions: Type.Optional(Type.Literal(true)),
+          conflictPrecheck: Type.Optional(Type.Literal(true)),
           ackedStreamSeq: Type.Optional(
             Type.Ref("common.schema.json#/$defs/nonNegSeq"),
           ),

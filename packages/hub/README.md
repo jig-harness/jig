@@ -3114,14 +3114,16 @@ the work and releases the stop.
 | `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
 | `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
 | `comparison-refused` | The head or the base changes | an hour, then a person |
+| `conflict-gone` | The head or the base changes | an hour, then a person |
 | `round-limit` | A person takes over after five rounds of a kind | a person |
 | `no-progress` | A person takes over, or somebody pushes a commit | a person |
 | `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
 | `wait-expired` | A person takes over, or a read shows that something changed | a person |
 
-For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
-one head, one base commit and one run of the check, and a change of any of them
-ends the wait and its card. A check that is red on a base branch gets one card,
+For `base-red` and `unrelated-check` the hour counts for one head, one base
+commit and one run of the check. For `comparison-refused` and `conflict-gone` it
+counts for one head and one base commit. A change of any of them ends the wait
+and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
 The card says what waits and what ends the wait, and that nothing is wrong with
 the pull request itself as far as the Hub knows.

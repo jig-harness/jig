@@ -26,6 +26,8 @@ export const BASE_MOVED =
   "The base branch moved while the round resolved its conflict";
 export const BASE_REWRITTEN =
   "The base branch no longer contains the round's recorded base commit";
+export const NO_CONFLICT =
+  "The base branch now merges into the pull request without conflicts";
 /** The lines by which Git marks a conflict in a file, at each of these widths. */
 const markerOf = (widths: Iterable<number>) =>
   `^(${[...widths].map((n) => `<{${n}}|[|]{${n}}|={${n}}|>{${n}}`).join("|")})([[:space:]]|$)`;
@@ -360,6 +362,12 @@ export function gitRepository(
     ];
   }
 
+  const fetchRef = (spec: string, signal?: AbortSignal) =>
+    remote(
+      ["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url, spec],
+      signal,
+    );
+
   /** Fetch one branch into `BASE` without checking any ancestor. */
   async function fetchBase(baseBranch: string): Promise<void> {
     mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -367,15 +375,7 @@ export function gitRepository(
     const ref = `refs/heads/${baseBranch}`;
     if ((await git(["check-ref-format", ref])).code !== 0)
       throw person("base-branch-invalid");
-    const fetched = await remote([
-      "fetch",
-      "--quiet",
-      "--no-tags",
-      "--no-write-fetch-head",
-      url,
-      `+${ref}:${BASE}`,
-    ]);
-    if (fetched.code !== 0)
+    if ((await fetchRef(`+${ref}:${BASE}`)).code !== 0)
       throw new Unanswered("The base branch could not be fetched");
   }
 
@@ -441,15 +441,7 @@ export function gitRepository(
     async roundBaseTip(branch: string, ancestor: string) {
       const ref = `refs/jig/round/${randomUUID()}`;
       try {
-        const fetched = await remote([
-          "fetch",
-          "--quiet",
-          "--no-tags",
-          "--no-write-fetch-head",
-          url,
-          `+refs/heads/${branch}:${ref}`,
-        ]);
-        if (fetched.code !== 0)
+        if ((await fetchRef(`+refs/heads/${branch}:${ref}`)).code !== 0)
           throw new Unanswered("The base branch could not be fetched");
         const tip = await done(["rev-parse", ref]);
         const contained = await git([
@@ -476,6 +468,39 @@ export function gitRepository(
         return tip;
       } finally {
         await done(["update-ref", "-d", ref]);
+      }
+    },
+
+    /** Report whether merging `base` into `head` on `branch` still conflicts,
+     * with the branch's merge attributes or without them: the forge may not
+     * read them, and the round's own checkout does. */
+    async hasConflict(
+      branch: string,
+      head: string,
+      base: string,
+      sig?: AbortSignal,
+    ) {
+      const src = `refs/heads/${branch}`;
+      if ((await git(["check-ref-format", src])).code !== 0)
+        throw new PublicationProblem("failed", MOVED);
+      const ref = `refs/jig/head/${randomUUID()}`;
+      try {
+        if ((await fetchRef(`+${src}:${ref}`, sig)).code !== 0)
+          throw new Unanswered("The pull request branch could not be fetched");
+        if ((await done(["rev-parse", ref])) !== head)
+          throw new PublicationProblem("failed", MOVED);
+        const merge = ["merge-tree", "--write-tree", "--no-messages"];
+        for (const attributes of [[], [`--attr-source=${head}`]]) {
+          const args = [...attributes, ...merge, head, base];
+          const { code, stdout } = await git(args, {}, LOCAL_MS, "", sig);
+          if (code > 1 || !SHA.test(stdout.split("\n", 1)[0] ?? ""))
+            throw person("git-merge-failed");
+          if (code === 1) return true;
+        }
+        return false;
+      } finally {
+        // A cleanup that is cut off must not hide what the look found.
+        await git(["update-ref", "-d", ref]).catch(() => undefined);
       }
     },
 
@@ -638,11 +663,7 @@ export function gitRepository(
 
     /** Whether the branch's commit `tip` has this commit in its history. */
     async contains(branch: string, tip: string, sha: string) {
-      const fetched = await remote([
-        ...["fetch", "--quiet", "--no-tags", "--no-write-fetch-head", url],
-        `+refs/heads/${branch}:${PUSHED}`,
-      ]);
-      if (fetched.code !== 0)
+      if ((await fetchRef(`+refs/heads/${branch}:${PUSHED}`)).code !== 0)
         throw new Unanswered("The remote branch cannot be read");
       return (await git(["merge-base", "--is-ancestor", sha, tip])).code === 0;
     },
