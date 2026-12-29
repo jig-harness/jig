@@ -215,222 +215,75 @@ const FORMAL_JOB = {
   ],
 };
 
-type ShellState = {
-  quote: "'" | '"' | "$'" | null;
-  continued: boolean;
-  atWordStart: boolean;
-  afterBlank: boolean;
-  uncertain: boolean;
-};
-
-const WORD_BREAK = new Set([" ", "\t", ";", "&", "|", "(", ")", "<", ">"]);
-// Characters that can combine with the start of the next line across an
-// escaped newline to form a two-character shell token (`<<`, `((`, `$(`,
-// `${`, `$'`, `<(`, `>(`, `&>`, `&&`, `||`, `;;`, `>>`).
-const SPLITTABLE_PREFIX = new Set(["<", ">", "(", ")", "&", "|", ";", "$"]);
-const SIMPLE_DQ_VAR = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}/;
-const SIMPLE_UQ_VAR = /^\$\{[A-Za-z_][A-Za-z0-9_]*(?:##?[A-Za-z0-9_.*:/-]+)?\}/;
+// Scripts carrying CRLF, GitHub Actions expressions (`${{`), or shell options
+// that alter how later lines parse (`extglob`, `shopt`, `alias`) stay verbatim.
+const UNSAFE_SCRIPT = /\r|\$\{\{|extglob|\b(?:shopt|alias)\b/;
+// One safe token of an unquoted single line: closed single or double quotes,
+// an escaped character, simple `${...}` or `$(...)`, plain `$`, `<<<`, single
+// `<` or `[`, or an ordinary character (excluding backticks, parens and braces
+// including extglobs `?*+@!(...)` / `((...))` / `<(...)`, `<<`, `[[`, and
+// inline `#`).
+const SAFE_TOKEN = new RegExp(
+  [
+    "'[^']*'",
+    String.raw`"(?:\\.|[^"\\$\x60]|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$(?![({]))*"`,
+    String.raw`\\.`,
+    String.raw`\$\{[A-Za-z_][A-Za-z0-9_]*(?:##?[A-Za-z0-9_.*:/-]+)?\}`,
+    String.raw`\$\((?:'[^']*'|<(?!<)|[A-Za-z0-9_./:=>\t -])+\)`,
+    String.raw`\$(?!['"{(])`,
+    "<<<(?!<)",
+    "<(?!<)",
+    String.raw`\[(?!\[)`,
+    String.raw`[^'"\\$<[\x60(){}#]`,
+  ].join("|"),
+  "y",
+);
 
 /**
- * Match a simple single-line `$(...)` containing no nested parens, double
- * quotes, expansions, backticks, backslashes, heredocs, or `#`. Returns the
- * index after the closing `)`, or `-1` when outside this simple subset.
+ * Check whether one non-comment line stays within the single-line shell subset.
+ * Returns `"continued"` for a trailing `\` after unescaped whitespace, `"ok"`
+ * for a closed single line, or `"unsafe"` for anything outside the allowlist.
  */
-function matchSimpleCommandSubst(raw: string, start: number): number {
-  let inSingle = false;
-  for (let j = start + 2; j < raw.length; j++) {
-    const c = raw[j];
-    if (inSingle) {
-      if (c === "'") inSingle = false;
-      continue;
+function scanSafeLine(line: string): "ok" | "continued" | "unsafe" {
+  let pos = 0;
+  let afterBlank = false;
+  while (pos < line.length) {
+    if (line[pos] === "\\" && pos + 1 === line.length) {
+      return afterBlank ? "continued" : "unsafe";
     }
-    if (c === "'") {
-      inSingle = true;
-      continue;
-    }
-    if (c === ")") return j + 1;
-    if (
-      c === "(" ||
-      c === '"' ||
-      c === "`" ||
-      c === "$" ||
-      c === "\\" ||
-      c === "#" ||
-      (c === "<" && raw[j + 1] === "<")
-    ) {
-      return -1;
-    }
+    SAFE_TOKEN.lastIndex = pos;
+    const match = SAFE_TOKEN.exec(line);
+    if (!match) return "unsafe";
+    afterBlank = match[0] === " " || match[0] === "\t";
+    pos = SAFE_TOKEN.lastIndex;
   }
-  return -1;
-}
-
-function scanDoubleQuoted(raw: string, i: number, state: ShellState): number {
-  const ch = raw[i];
-  if (ch === "\\") {
-    if (i + 1 === raw.length) {
-      // A line continuation inside double quotes can split `$(` or `${` across
-      // lines; preserve the remainder verbatim.
-      state.continued = true;
-      state.uncertain = true;
-      return raw.length;
-    }
-    return i + 2;
-  }
-  if (ch === "`" || (ch === "$" && raw[i + 1] === "(")) {
-    state.uncertain = true;
-    return raw.length;
-  }
-  if (ch === "$" && raw[i + 1] === "{") {
-    const simple = SIMPLE_DQ_VAR.exec(raw.slice(i));
-    if (simple) return i + simple[0].length;
-    state.uncertain = true;
-    return raw.length;
-  }
-  if (ch === '"') state.quote = null;
-  return i + 1;
-}
-
-function scanSingleQuoted(raw: string, i: number, state: ShellState): number {
-  const ch = raw[i];
-  if (state.quote === "$'" && ch === "\\") return i + 2;
-  if (ch === "'") state.quote = null;
-  return i + 1;
-}
-
-function scanDollar(raw: string, i: number, state: ShellState): number {
-  const next = raw[i + 1];
-  if (next === "'") {
-    state.quote = "$'";
-    state.atWordStart = false;
-    state.afterBlank = false;
-    return i + 2;
-  }
-  if (next === "{") {
-    const simple = SIMPLE_UQ_VAR.exec(raw.slice(i));
-    if (simple) {
-      state.atWordStart = false;
-      state.afterBlank = false;
-      return i + simple[0].length;
-    }
-    state.uncertain = true;
-    return raw.length;
-  }
-  if (next === "(") {
-    const end = raw[i + 2] === "(" ? -1 : matchSimpleCommandSubst(raw, i);
-    if (end !== -1) {
-      state.atWordStart = false;
-      state.afterBlank = false;
-      return end;
-    }
-    state.uncertain = true;
-    return raw.length;
-  }
-  state.atWordStart = false;
-  state.afterBlank = false;
-  return i + 1;
-}
-
-function scanUnquoted(raw: string, i: number, state: ShellState): number {
-  const ch = raw[i];
-  if (ch === "#" && state.atWordStart) return raw.length;
-  if (ch === "\\") {
-    if (i + 1 === raw.length) {
-      state.continued = true;
-      const prev = raw[i - 1];
-      if (prev !== undefined && SPLITTABLE_PREFIX.has(prev)) {
-        state.uncertain = true;
-        return raw.length;
-      }
-    } else {
-      state.atWordStart = false;
-      state.afterBlank = false;
-    }
-    return i + 2;
-  }
-  if (ch === "'" || ch === '"') {
-    state.quote = ch;
-    state.atWordStart = false;
-    state.afterBlank = false;
-    return i + 1;
-  }
-  if (ch === "$") return scanDollar(raw, i, state);
-  if (ch === "<" && raw[i + 1] === "<") {
-    if (raw[i + 2] === "<") {
-      state.atWordStart = true;
-      state.afterBlank = false;
-      return i + 3;
-    }
-    state.uncertain = true;
-    return raw.length;
-  }
-  if (
-    ch === "`" ||
-    (ch === "(" && raw[i + 1] === "(") ||
-    ((ch === "<" || ch === ">") && raw[i + 1] === "(")
-  ) {
-    state.uncertain = true;
-    return raw.length;
-  }
-  state.afterBlank = ch === " " || ch === "\t";
-  state.atWordStart = ch !== undefined && WORD_BREAK.has(ch);
-  return i + 1;
-}
-
-function advanceShellLine(raw: string, state: ShellState): void {
-  if (!state.continued) {
-    state.atWordStart = true;
-    state.afterBlank = true;
-  }
-  state.continued = false;
-  let i = 0;
-  while (i < raw.length && !state.uncertain) {
-    if (state.quote === '"') i = scanDoubleQuoted(raw, i, state);
-    else if (state.quote !== null) i = scanSingleQuoted(raw, i, state);
-    else i = scanUnquoted(raw, i, state);
-  }
+  return "ok";
 }
 
 /**
- * Strip standalone blank lines, standalone `#` comment lines free of GitHub
- * Actions `${{ ... }}` expressions, and leading horizontal indentation at
- * top-level blank-separated boundaries. Assumes the compared script does not
- * inspect source line numbers (`LINENO` / `BASH_LINENO`) as data. Anything
- * continued across a backslash, inside quotes, bearing an Actions expression,
- * or outside this simple subset (heredocs, backticks, arithmetic `((...))` /
- * `$((...))`, process substitutions `<(...)` / `>(...)`, non-trivial `${...}`
- * or `$(...)`, or operators split across `\<newline>`) stays verbatim so the
- * comparison errs toward reporting a difference rather than hiding one.
+ * Strip standalone blank lines, standalone `#` comment lines, and leading
+ * horizontal indentation when the whole script stays within the simple
+ * single-line shell subset; otherwise compare every line verbatim so unknown
+ * forms err toward reporting a difference rather than hiding one. Assumes the
+ * script does not inspect source line numbers (`LINENO` / `BASH_LINENO`) as
+ * data.
  */
 function readableScript(run: string): string[] {
+  const lines = run.split("\n");
+  if (UNSAFE_SCRIPT.test(run)) return lines;
   const out: string[] = [];
-  const state: ShellState = {
-    quote: null,
-    continued: false,
-    atWordStart: true,
-    afterBlank: true,
-    uncertain: false,
-  };
+  let continued = false;
 
-  for (const raw of run.split("\n")) {
-    if (state.uncertain || raw.includes("\r") || raw.includes("${{")) {
-      state.uncertain = true;
-      out.push(raw);
-      continue;
-    }
+  for (const raw of lines) {
     const trimmed = raw.replace(/^[ \t]+/, "");
-    if (
-      state.quote === null &&
-      !state.continued &&
-      (trimmed === "" || trimmed.startsWith("#"))
-    ) {
-      state.atWordStart = true;
-      state.afterBlank = true;
+    if (trimmed === "" || trimmed.startsWith("#")) {
+      if (continued) return lines;
       continue;
     }
-    const trimLeading =
-      state.quote === null && (!state.continued || state.afterBlank);
-    out.push(trimLeading ? trimmed : raw);
-    advanceShellLine(raw, state);
+    const kind = scanSafeLine(trimmed);
+    if (kind === "unsafe") return lines;
+    out.push(trimmed);
+    continued = kind === "continued";
   }
 
   return out;
@@ -622,6 +475,13 @@ const READABLE_CASES: readonly ReadableCase[] = [
     left: "cat <<< x\n# comment\nprintf '[%s]' ok",
     right: "cat <<< x\nprintf '[%s]' ok",
     same: true,
+  },
+  {
+    name: "a # line inside a multi-line extended glob pattern stays significant",
+    left: "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\n# data\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    right:
+      "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    same: false,
   },
 ];
 
