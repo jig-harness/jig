@@ -122,7 +122,9 @@ const FIELDS: readonly JiraClaimField[] = ["assignee", "status"];
 const isId = (value: unknown) => typeof value === "string" && value !== "";
 const isValue = (value: unknown) => value === null || isId(value);
 const isItem = (item: JiraHistoryEntry["items"][number]) =>
-  isId(item?.fieldId) && isValue(item.from) && isValue(item.to);
+  isId(item?.fieldId) &&
+  (!FIELDS.some((field) => field === item.fieldId) ||
+    (isValue(item.from) && isValue(item.to)));
 const isEntry = (entry: JiraHistoryEntry) =>
   isId(entry?.id) && Array.isArray(entry.items);
 const isMarker = (marker: JiraMarkerComment) =>
@@ -150,11 +152,14 @@ function isUsable(evidence: JiraClaimEvidence) {
   );
 }
 
-/** Whether everything that was read from Jira can be understood.
+/** Whether everything new that was read from Jira can be understood, as far as
+ * it can touch the claim: the values of other fields need not be IDs.
  * What cannot be is left out below, so a stop still shows beside it. */
-const isWhole = ({ history, markers }: JiraClaimEvidence) =>
+const isWhole = ({ intent, history, markers }: JiraClaimEvidence) =>
   history.entries.every(
-    (entry) => isEntry(entry) && entry.items.every(isItem),
+    (entry) =>
+      isEntry(entry) &&
+      (intent.seenEntryIds.includes(entry.id) || entry.items.every(isItem)),
   ) && markers.comments.every(isMarker);
 
 const itemsOf = (entry: JiraHistoryEntry): Item[] =>

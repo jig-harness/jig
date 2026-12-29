@@ -554,6 +554,19 @@ test("malformed: an entry, item or marker that cannot be understood proves nothi
   }
 });
 
+test("what does not touch the claim need not be understood: old entries and the values of other fields", () => {
+  // Jira names no value ID for a label, and the pickup label is such an entry.
+  const label = { fieldId: "labels", from: "", to: "" };
+  const link = { field: "Link", from: null, to: "PROJ-2" };
+  const before = { ...entry("2", person), items: [label, link] };
+  const since = { ...entry("103", person), items: [label] };
+  for (const one of [before, since])
+    expect(broken(["history.entries.2", one])).toMatchObject({
+      kind: "claimed",
+      mayTakeBack: BOTH,
+    });
+});
+
 test("a missing author is somebody else, not a fault", () => {
   const theirs = entry("103", null, status(PROGRESS, REVIEW));
   for (const author of [null, undefined])

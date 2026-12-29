@@ -194,8 +194,8 @@ two of them apart. The lease, the effect ledger and the marker do.
      it from another server, so it stops the project too.
 
    A write explains a change only if Jira applied it or its answer was lost,
-   never if Jira refused it. A marker whose lease this Hub knows is no news,
-   whoever wrote it: a copy can neither prove nor stop anything, and only the
+   never if Jira refused it. A marker with this Hub's ID and a lease it knows
+   is no news, whoever wrote it: a copy can neither prove nor stop anything, and only the
    marker that the Hub's own account wrote for the present lease is proof. The
    Hub knows every lease it ever gave out, not only this issue's, because an
    app that clones an issue takes its markers along. A foreign marker from
@@ -212,7 +212,8 @@ two of them apart. The lease, the effect ledger and the marker do.
    only while the issue's history and comments, both read to their end, show
    one change to that field since the intent, by the Hub's account and just
    like that write, and the issue still shows its value. It puts back a
-   replaced assignee on the same condition. After a foreign marker or an
+   replaced assignee on the same condition. A comment has no such history: its
+   own marker the dispatcher deletes by the comment's ID. After a foreign marker or an
    unexplained change by the Hub's own account it undoes nothing, because the
    change may then be another server's. Anything it cannot undo safely it
    leaves as it is and raises as a need for a person.
@@ -220,9 +221,11 @@ two of them apart. The lease, the effect ledger and the marker do.
    One race remains. Jira has no conditional write, so a change that somebody
    makes between the last read and the undo can be lost. The dispatcher reads
    right before the undo to keep that time short, and reads the history again
-   after it. An undo that started from another value than ours shows that a
-   change was lost, and the dispatcher raises a need for a person with the lost
-   value; it does not write a third time.
+   after it until the undo's own entry shows, since the history can be late. An
+   undo that started from another value than ours shows that a change was lost,
+   and the dispatcher raises a need for a person with the lost value; it does
+   not write a third time. If the entry does not show in time, it raises a need
+   as well.
 6. **A lost answer is settled from history** on the next pass, so an
    uncertain write is not made twice. An issue in progress with the marker
    of the Hub's own live lease is the dispatcher's, not someone else's.
