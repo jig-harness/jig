@@ -556,10 +556,9 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
     });
   });
 
-  // Catches in packages/ (non-app) & plugin/ files naming fetch/RequestInit/new Request: literal PUT/DELETE inits (incl. string keys, new Request, allowlisted files) without keepalive: false;
-  // dynamic-method fetch/init objects without keepalive: false or <same method path> === "GET" (allowing ??/|| default on method); & 2nd-arg spread inits on fetch/fetchImpl/sendFetch/*.fetch/new Request (bare, signal, trailing) without trailing safe keepalive.
-  // Not covered: spread inits on renamed fetch aliases, bare/helper init vars, computed keys, cross-file wrappers, post-init mutations, conditional spreads, & dynamic/spread inits in 5 allowlisted files.
-  test("guardrail catches PUT/DELETE, unrelated GET keepalive, bare/signal fetch spreads & prior faults", () => {
+  // It turns red for the planted forms listed in this file.
+  // Other ways to write the same mistake can pass.
+  test("It turns red for the planted forms listed in this file. Other ways to write the same mistake can pass.", () => {
     const root = resolve(import.meta.dir, "../..");
     const srcRe = /^(?:packages\/(?!app\/)[^/]+\/src\/|plugin\/).*\.ts$/;
     const skipRe = /(?:__tests__|fixtures)\/|\.(?:test|d)\.ts$/;
