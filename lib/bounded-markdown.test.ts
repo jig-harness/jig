@@ -35,6 +35,7 @@ function writeDocs(dir: string, docs: Docs): string[] {
   // Hard-link repeated bodies so many-file fixtures cost one file on disk;
   // fall back to copying when the filesystem does not allow hard links.
   const written = new Map<string, string>();
+  let copiedBytes = 0;
   for (const [rel, body] of Object.entries(docs)) {
     const full = join(dir, rel);
     fs.mkdirSync(dirname(full), { recursive: true });
@@ -46,6 +47,12 @@ function writeDocs(dir: string, docs: Docs): string[] {
       } catch (e) {
         if (!LINK_UNSUPPORTED.has((e as NodeJS.ErrnoException)?.code ?? "")) {
           throw e;
+        }
+        copiedBytes += Buffer.byteLength(body);
+        if (copiedBytes > 1024 * 1024 * 1024) {
+          throw new Error(
+            `hard links are not possible in ${dir}, and copies would need more than 1 GiB`,
+          );
         }
         fs.copyFileSync(existing, full);
       }
