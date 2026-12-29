@@ -17,11 +17,6 @@ import {
 } from "./settings.ts";
 
 import {
-  type MarkReady,
-  prPolicy,
-} from "../../../../../../../plugin/shared/drive/pr-policy.ts";
-
-import {
   resolvePr,
   git,
   gitCallTimeoutSeconds,
@@ -104,7 +99,7 @@ import {
   type RearmPass,
   type RearmRouting,
 } from "./rearm.ts";
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import { armLedger, ledgerIdentity, publishStartup } from "./ledger.ts";
 import { ledgerSettlement } from "./ledger-settlement.ts";
@@ -244,7 +239,8 @@ async function afterDrive(ctx: DriveContext, exit: number): Promise<void> {
 async function drive(ctx: DriveContext): Promise<number> {
   const options = parseDriverOptions(process.argv.slice(2));
   ctx.dryRun = options.dryRun;
-  let { pr, keepDraft, handoffAt } = options;
+  const { keepDraft } = options;
+  let { pr, handoffAt } = options;
   const { maxRounds, dryRun, botsOnly, passTimeout, forward } = options;
   const { takeOver, windowReopened } = options;
   // The pass command as it runs, its model and extra arguments decided
@@ -275,19 +271,6 @@ async function drive(ctx: DriveContext): Promise<number> {
   driverRuntime.passModel = pass.model;
 
   const maxRoundsN = resolveMaxRounds(maxRounds);
-  const deadlineRetryBudget = resolvePassDeadlineRetries();
-  const transportRetryBudget = resolvePassTransportRetries();
-
-  // When a draft is marked Ready: `--keep-draft` wins, else the repository's
-  // `pull_requests.mark_ready`. Read once, up front: an unreadable policy
-  // stops the drive rather than guessing when to summon more reviewers.
-  let markReadyPolicy: MarkReady = 1;
-  try {
-    markReadyPolicy = prPolicy().markReady;
-  } catch (e) {
-    fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  if (markReadyPolicy === "never") keepDraft = true;
 
   applyPassTimeout(passTimeout);
 
@@ -510,9 +493,10 @@ async function drive(ctx: DriveContext): Promise<number> {
   // to any later check (`context-ignore.ts`): the attach made sure of it
   // before it moved the tree, and the branch it left may ignore less.
   await ignoreDriveContext(diag.worktree, dryRun);
-  // The base-branch commit the autonomy policy is read from, before
-  // anything below reads the level (the re-arm does); every round refreshes it.
+  // Resolve the drive policy before reading the limits.
   await announcePolicyBase(pr);
+  const deadlineRetryBudget = resolvePassDeadlineRetries();
+  const transportRetryBudget = resolvePassTransportRetries();
   const registry = createDriverRegistry(held);
   await startDriverObservation(
     stateDir,
@@ -694,7 +678,6 @@ async function drive(ctx: DriveContext): Promise<number> {
           circuit: budget.circuit,
           forward,
           probeFlags,
-          markReadyPolicy,
           deadlineRetryBudget,
           transportRetryBudget,
           firstPassNotice,

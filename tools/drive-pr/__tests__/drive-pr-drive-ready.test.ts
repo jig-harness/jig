@@ -13,7 +13,6 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
-import { load as loadYaml } from "../../../plugin/shared/yaml.ts";
 
 import {
   binDir,
@@ -789,116 +788,6 @@ if (args[0] === "pr" && args[1] === "view" && args.includes("state,isDraft") &&
    * `pull_requests` section: replacing the file would change what
    * convergence means.
    */
-  function withPolicy(dir: string, pullRequests: Record<string, unknown>) {
-    const path = join(dir, "policy-overlay.json");
-    const suite = loadYaml(
-      readFileSync(process.env.JIG_OVERLAY as string, "utf8"),
-    ) as Record<string, unknown>;
-    writeFileSync(
-      path,
-      JSON.stringify({ ...suite, pull_requests: pullRequests }),
-    );
-    return { env: { JIG_OVERLAY: path } };
-  }
-
-  it("pull_requests.mark_ready: N waits for round N before marking Ready", async () => {
-    const early = writeFixture({
-      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
-      isDraft: true,
-    });
-    const r1 = await runDriveIn(
-      early.dir,
-      early.stateDir,
-      ["--no-head-sync", "--max-rounds", "1", "--", ...PASS_LOUD],
-      undefined,
-      withPolicy(early.dir, { mark_ready: 2 }),
-    );
-    expect(r1.stderr).toContain("RAN_THE_PASS");
-    expect(existsSync(join(early.dir, "ready-calls"))).toBe(false);
-  });
-
-  it("pull_requests.mark_ready: N marks Ready once round N completes", async () => {
-    const due = writeFixture({
-      threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
-      isDraft: true,
-    });
-    const r2 = await runDriveIn(
-      due.dir,
-      due.stateDir,
-      ["--no-head-sync", "--max-rounds", "2", "--", ...PASS_NOOP],
-      undefined,
-      {
-        env: {
-          ...withPolicy(due.dir, { mark_ready: 2 }).env,
-          DRIVE_PR_STALL_ROUNDS: "0",
-        },
-      },
-    );
-    expect(r2.stderr).toContain("round 2 completed");
-    expect(
-      readFileSync(join(due.dir, "ready-calls"), "utf8").trim().split("\n"),
-    ).toHaveLength(1);
-  }, 120_000);
-
-  it.each(["never", "converged"])(
-    "pull_requests.mark_ready: %s does not mark Ready after a round",
-    async (markReady) => {
-      const { dir, stateDir } = writeFixture({
-        threads: [{ id: "PRRT_a", path: "a.ts", bot: true }],
-        isDraft: true,
-      });
-      const r = await runDriveIn(
-        dir,
-        stateDir,
-        ["--no-head-sync", "--max-rounds", "1", "--", ...PASS_LOUD],
-        undefined,
-        withPolicy(dir, { mark_ready: markReady }),
-      );
-      expect(r.stderr).toContain("RAN_THE_PASS");
-      expect(existsSync(join(dir, "ready-calls"))).toBe(false);
-    },
-  );
-
-  it("pull_requests.mark_ready: never also keeps a converged draft a draft", async () => {
-    const { dir, stateDir } = writeFixture({
-      threads: [],
-      reviewedSha: scratchClean.head,
-      head: scratchClean.head,
-      isDraft: true,
-    });
-    const r = await runDriveIn(
-      dir,
-      stateDir,
-      ["--no-head-sync", "--", ...PASS_NOOP],
-      undefined,
-      withPolicy(dir, { mark_ready: "never" }),
-    );
-    // Converged and stopped normally, so the absent call is the policy, not a
-    // drive that died before reaching the transition.
-    expect(r.exitCode).toBe(0);
-    expect(r.stderr).toContain("converged after");
-    expect(existsSync(join(dir, "ready-calls"))).toBe(false);
-  });
-
-  it("pull_requests.mark_ready: converged marks a converged draft Ready", async () => {
-    const { dir, stateDir } = writeFixture({
-      threads: [],
-      reviewedSha: scratchClean.head,
-      head: scratchClean.head,
-      isDraft: true,
-    });
-    const r = await runDriveIn(
-      dir,
-      stateDir,
-      ["--no-head-sync", "--", ...PASS_NOOP],
-      undefined,
-      withPolicy(dir, { mark_ready: "converged" }),
-    );
-    expect(r.exitCode).toBe(0);
-    expect(r.stderr).toContain("converged after");
-    expect(readFileSync(join(dir, "ready-calls"), "utf8").trim()).toBe("999");
-  });
-
   it("--keep-draft still records an already-Ready PR via the round-loop pre-pass call", async () => {
     // `--keep-draft` exists to suppress the outward draft→Ready DISPATCH, not
     // the harmless, side-effect-free record of an already-Ready observation.

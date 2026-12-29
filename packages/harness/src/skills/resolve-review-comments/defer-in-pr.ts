@@ -33,11 +33,9 @@ import {
   readStdinAll,
   runMain,
 } from "../../../../../plugin/shared/cli.ts";
-import {
-  parseReviewConfig,
-  readConfig,
-} from "../../../../../plugin/shared/consumer.ts";
+import { readConfig } from "../../../../../plugin/shared/consumer.ts";
 import { deferralTrackerConfig } from "./lib/deferral-config.ts";
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { openTracker } from "../../shared/tracker/index.ts";
 import { valueAt } from "../../../../../plugin/shared/config-layers.ts";
 import {
@@ -72,9 +70,7 @@ export function deferralRoute(
   if (adapter === "github") return { route: "defer-batch" };
   if (adapter === "jira") {
     try {
-      openTracker(
-        deferralTrackerConfig(values, parseReviewConfig(values.review)),
-      );
+      openTracker(deferralTrackerConfig(values, procedureReviewConfig(values)));
       return { route: "defer-batch" };
     } catch (err) {
       return {
@@ -258,7 +254,7 @@ export async function main(): Promise<number> {
     usage();
   }
   const args = deferralArgs(parsed.values, parsed.positionals) ?? usage();
-  const taxonomy = parseReviewConfig(readConfig().review).taxonomy ?? {};
+  const taxonomy = procedureReviewConfig(readConfig()).taxonomy ?? {};
   const refused = recordedError(args.recorded, taxonomy);
   if (refused !== null) fail(2, `defer-in-pr: ${refused}`);
   const finding = await readStdinAll();

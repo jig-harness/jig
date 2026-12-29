@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { procedureReviewConfig } from "./lib/review-config.ts";
 import { deferralTrackerConfig } from "./lib/deferral-config.ts";
 /**
  * File the findings a pull request deferred into its own `## Deferred`
@@ -68,8 +69,6 @@ import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   consumerRoot,
   readConfig,
-  reviewConfig,
-  parseReviewConfig,
 } from "../../../../../plugin/shared/consumer.ts";
 import { facetsOf } from "../../../../../plugin/shared/tracker/config.ts";
 import {
@@ -460,7 +459,7 @@ async function issueOf(
     : {
         issue: await deferToTracker(tracker, {
           repo:
-            reviewConfig().repo_label ??
+            procedureReviewConfig().repo_label ??
             new URL(context.url).pathname.split("/").slice(1, 3).join("/"),
           pr: context.pr,
           type: draft.type ?? entry.type ?? "unknown",
@@ -894,7 +893,7 @@ export function configuredTracker(
   why?: string;
 } {
   try {
-    const review = parseReviewConfig(values.review);
+    const review = procedureReviewConfig(values);
     const config = deferralTrackerConfig(values, review);
     return {
       tracker: openTracker(config),

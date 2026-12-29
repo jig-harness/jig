@@ -1,5 +1,5 @@
 /** Read the live round report and preview conflicts from positively measured dry-run evidence. */
-import { announcePolicyBase } from "./policy-base.ts";
+import { refreshDrivePolicy } from "./policy-refresh.ts";
 import type { DriveRoundContext } from "./round-context.ts";
 import { backlogVerificationFlags } from "./backlog-verification.ts";
 
@@ -9,6 +9,7 @@ import {
   fixRemote,
 } from "./settings.ts";
 
+import { limitLine, reportLimit } from "../forge-limit.ts";
 import { runDriveStatus } from "../run-drive-status.ts";
 
 import { measureUnpushed } from "./unpushed.ts";
@@ -129,8 +130,15 @@ export async function readRoundStatus(
     context.inheritedHead === ""
       ? []
       : ["--inherited-head", context.inheritedHead];
-  // Refresh the base branch policy before the gate evaluates the round.
-  await announcePolicyBase(context.pr);
+  // Refresh the base branch policy before the gate evaluates the round. A
+  // spent rate limit is answered as the gate's own (`forge-limit-stop.ts`).
+  const limit = await refreshDrivePolicy(context.pr);
+  if (limit !== null)
+    return {
+      code: DRIVE_EXIT.FORGE_RATE_LIMITED,
+      status: { rateLimit: reportLimit(limit) },
+      reasonLine: `  ${limitLine(limit)}`,
+    };
   const statusRes = await runDriveStatus(
     [
       context.pr,

@@ -9,7 +9,7 @@ import { retryWitness } from "./ci-retry-wait.ts";
 import { reviewedRerunFailedOnceSetting } from "./ci-attempts-config.ts";
 import { failedCheckForge } from "./ci-retry-forge.ts";
 import { recordCiAttempt } from "./ci-attempt-record.ts";
-import { exportPolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 import { failedRunsField } from "./failed-runs.ts";
 import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
 import {
@@ -212,13 +212,7 @@ export async function beforeRepairRecovery(
   if (infra !== null) return infra;
   if (context.dryRun || context.agent.length === 0) return null;
   // A base that moved or a retargeted PR must not leave the previous base's permission in force.
-  const policyBase = await exportPolicyBase(context.pr);
-  if ("error" in policyBase) {
-    // No retry authority without a readable base; the repair pass reads its
-    // own routing from the same base and fails closed there.
-    console.error(`CI retry skipped, policy unreadable: ${policyBase.error}`);
-    return null;
-  }
+  await announcePolicyBase(context.pr);
   const enabled = reviewedRerunFailedOnceSetting();
   if (!enabled.ok) {
     // A local setting read; a re-drive re-reads it.
