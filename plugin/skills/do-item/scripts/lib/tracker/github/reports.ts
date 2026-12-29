@@ -14,24 +14,31 @@
  * reported late rather than early.
  */
 
+import { childrenUnless } from "../graphql.ts";
 import type {
+  CanonicalState,
   CommentFact,
   FoundComment,
   IssueFact,
   LabelledIssueState,
   LedgerIssue,
-  PoolIssue,
+  PoolQuery,
   StartedIssueActivity,
-  Tracker,
   WindowSpec,
 } from "../port.ts";
+import type { CorePoolIssue, CoreTracker } from "../facets/tracker.ts";
 import { TrackerRequestError } from "../port.ts";
-import type { Client } from "./client.ts";
+import { checkPoolQuery, inWindow } from "../requests.ts";
+import { epicTypesOfLabel } from "../../../../../../shared/tracker-labels.ts";
+import type { Client, IssueListing } from "./client.ts";
+import { dispatchSource } from "./dispatch-source.ts";
+import { changeProbe } from "./dispatch-reads.ts";
 import { STATE_TYPES } from "./model.ts";
 import {
   ancestorFields,
   completedAt,
   type GhIssue,
+  nativeTypeOf,
   onePage,
   PAGE,
   parseAncestors,
@@ -41,10 +48,11 @@ import {
   wholeLabels,
 } from "./read.ts";
 import { GitHubApiError } from "./transport.ts";
-import type { CommentNode } from "./tracker.ts";
+import type { CommentNode, ReadCommentsOptions } from "./comments.ts";
+import { isoFromMs } from "../../../../../../shared/time.ts";
 
 type ReportOps = Pick<
-  Tracker,
+  CoreTracker,
   | "issuesByKeys"
   | "issuesInWindow"
   | "startedIssueActivity"
@@ -55,6 +63,13 @@ type ReportOps = Pick<
   | "openIssues"
   | "openChildren"
   | "poolIssue"
+  | "assignedIssues"
+  | "unassignedIssues"
+  | "unassignedCount"
+  | "openPopulation"
+  | "facetReport"
+  | "dispatchSource"
+  | "changedSince"
 >;
 
 /** What the reports borrow from the pickup operations. */
@@ -62,6 +77,7 @@ export interface Readers {
   comments(
     key: string,
     signal?: AbortSignal,
+    options?: ReadCommentsOptions,
   ): Promise<{ id: string; comments: CommentNode[] }>;
   children(
     key: string,
@@ -72,23 +88,60 @@ export interface Readers {
 
 /** Ancestors read past the attribution walk's depth, to detect a longer chain. */
 const PARENT_DEPTH = 5;
-const ANCESTORS = ancestorFields(PARENT_DEPTH + 1);
 
 /** Whether each sub-issue is open, for `hasOpenChildren`. */
 const OPEN_CHILDREN = `subIssues(first: ${PAGE}) { pageInfo { hasNextPage } nodes { state } }`;
+
+/** The canonical states that only a closed issue is in. */
+const CLOSED_STATES: ReadonlySet<string> = new Set([
+  "done",
+  "canceled",
+  "duplicate",
+]);
+
+/** Above this many alternative pushdowns, one broad listing is cheaper. */
+const MAX_SELECTOR_REQUESTS = 4;
 
 const LABELED_EVENTS = `timelineItems(itemTypes: [LABELED_EVENT], last: ${PAGE}) {
   nodes { ... on LabeledEvent { createdAt label { name } } }
 }`;
 
-const inWindow = (at: string | null, w: WindowSpec | undefined) =>
-  w === undefined ||
-  (at !== null && Date.parse(at) >= w.sinceMs && Date.parse(at) < w.untilMs);
-
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export function reportOperations(client: Client, readers: Readers): ReportOps {
   const { model, ctx, home } = client;
+  const epic = client.facetSlots;
+  const typedEpics = epic.epicTypes.length > 0;
+  const ANCESTORS = ancestorFields(PARENT_DEPTH + 1, typedEpics);
+
+  /**
+   * The issues `listing` selects that carry `label`; for the epic label,
+   * also those of the epic's issue types, each issue once.
+   */
+  async function labelled(
+    label: string,
+    listing: Omit<IssueListing, "labels" | "type">,
+    extra = "",
+    signal?: AbortSignal,
+  ): Promise<Array<{ issue: GhIssue; raw: Record<string, unknown> }>> {
+    const read = await client.list(
+      { ...listing, labels: [label] },
+      extra,
+      signal,
+    );
+    const seen = new Set(read.map(({ issue }) => issue.key));
+    for (const type of epicTypesOfLabel(label, epic))
+      for (const found of await client.list(
+        { ...listing, type },
+        extra,
+        signal,
+      ))
+        if (!seen.has(found.issue.key)) {
+          seen.add(found.issue.key);
+          read.push(found);
+        }
+    return read;
+  }
 
   function fact(issue: GhIssue, raw: Record<string, unknown>): IssueFact {
     const ancestors = parseAncestors(raw, ctx, model, `issue ${issue.key}`);
@@ -97,40 +150,58 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         `issue ${issue.key}: more than ${PARENT_DEPTH} ancestors, so its epic may lie beyond the read`,
       );
     const labels = wholeLabels(issue);
+    const state = model.stateOf({ ...issue, labels });
+    const term = CLOSED_STATES.has(state) ? issue.closedAt : null;
     return {
       id: issue.key,
       title: issue.title,
       labels: model.visibleLabels(labels),
       createdAt: issue.createdAt,
       completedAt: completedAt(issue, model),
-      stateType: STATE_TYPES[model.stateOf({ ...issue, labels })],
+      ...(term === null ? {} : { terminalAt: term }),
+      stateType: STATE_TYPES[state],
       description: issue.body,
+      nativeType: typedEpics
+        ? nativeTypeOf(raw.issueType, `issue ${issue.key}`)
+        : null,
       ancestors,
     };
   }
 
-  function pool(issue: GhIssue, raw: Record<string, unknown>): PoolIssue {
+  async function pool(
+    issue: GhIssue,
+    raw: Record<string, unknown>,
+    signal?: AbortSignal,
+    verifySize?: true,
+  ): Promise<CorePoolIssue> {
     const labels = wholeLabels(issue);
     const state = model.stateOf({ ...issue, labels });
+    const term = CLOSED_STATES.has(state) ? issue.closedAt : null;
     const kids = onePage(raw.subIssues, `issue ${issue.key}.subIssues`);
+    const assigneeCount = record(raw.assignees, "issue assignees").totalCount;
     return {
       identifier: issue.key,
       title: issue.title,
       url: issue.url,
-      priority: model.priorityOf(labels),
+      ...(await client.facets.read(issue, raw, labels, signal, verifySize)),
+      hiddenLabels: labels.filter(model.isReserved),
       createdAt: issue.createdAt,
+      updatedAt: issue.updatedAt,
+      ...(term === null ? {} : { terminalAt: term }),
       // The state's id is its canonical key: GitHub has no state objects,
       // and a claim re-check compares ids.
       state: {
         id: state,
-        name: model.stateName(state),
+        name: model.stateName(state) ?? "",
         type: STATE_TYPES[state],
       },
       assignee:
         issue.assignee === null
           ? null
           : { id: issue.assignee.id, name: issue.assignee.login },
+      ...(typeof assigneeCount === "number" ? { assigneeCount } : {}),
       labels: model.visibleLabels(labels),
+      ...(kids.length > 0 ? { hasChildren: true } : {}),
       hasOpenChildren: kids.some(
         (k) => record(k, "sub-issue").state === "OPEN",
       ),
@@ -138,13 +209,40 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     };
   }
 
-  /** The labelled issues of the home repository, every state; refuses an unknown label. */
+  /** Each read issue in pool form, one at a time: a facet may need a read of its own. */
+  async function pools(
+    read: Array<{ issue: GhIssue; raw: Record<string, unknown> }>,
+    signal?: AbortSignal,
+  ): Promise<CorePoolIssue[]> {
+    const out: CorePoolIssue[] = [];
+    for (const { issue, raw } of read) out.push(await pool(issue, raw, signal));
+    return out;
+  }
+
+  /**
+   * Refuses a label the home repository does not have; the epic label read
+   * with the epic's issue types needs none, but each type must be one of the
+   * repository's.
+   */
   async function requireLabel(label: string): Promise<void> {
+    const types = epicTypesOfLabel(label, epic);
+    if (types.length > 0) return requireTypes(types);
     const labels = await client.repoLabels();
     if (!labels.some((l) => same(l.name, label)))
       throw new TrackerRequestError(
         "unresolved",
         `the configured label '${label}' is not a label of ${home.owner}/${home.name}; a name that resolves to nothing silently shrinks the population`,
+      );
+  }
+
+  /** Refuses an epic type the home repository does not have. */
+  async function requireTypes(types: ReadonlyArray<string>): Promise<void> {
+    const have = await client.facets.issueTypes();
+    const lacking = types.filter((t) => !have.some((h) => same(h, t.trim())));
+    if (lacking.length > 0)
+      throw new TrackerRequestError(
+        "unresolved",
+        `issue_tracker.labels.epic_types names ${lacking.map((t) => `'${t}'`).join(", ")}, which is no issue type of ${home.owner}/${home.name}; a name that resolves to nothing silently shrinks the population`,
       );
   }
 
@@ -182,7 +280,10 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       : str(last.createdAt, `${where}.createdAt`);
   }
 
-  function ledgerEntry(issue: GhIssue): LedgerIssue {
+  async function ledgerEntry(
+    issue: GhIssue,
+    raw: Record<string, unknown>,
+  ): Promise<LedgerIssue> {
     const state = model.stateOf(issue);
     const abandoned = state === "canceled" || state === "duplicate";
     return {
@@ -191,7 +292,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       completedAt: completedAt(issue, model),
       canceledAt: abandoned ? issue.closedAt : null,
       stateType: STATE_TYPES[state],
-      priority: model.priorityOf(issue.labels),
+      priority: (await client.facets.read(issue, raw, issue.labels)).priority,
       parent: issue.parent?.key ?? null,
       project: issue.milestone,
       labels: model.visibleLabels(issue.labels),
@@ -199,7 +300,98 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     };
   }
 
+  /** Alternative listings that each implement one necessary selector group. */
+  function selectorGroups(selectors?: PoolQuery): IssueListing[][] {
+    const groups: IssueListing[][] = (selectors?.withSomeOf ?? []).map(
+      (labels) => labels.map((label) => ({ labels: [label] })),
+    );
+    const types = selectors?.facets?.oneOf?.type;
+    if (client.facetSlots.type.store === "native" && types !== undefined)
+      groups.push(
+        (client.facetSlots.type.map?.names ?? []).flatMap(([value, names]) =>
+          types.some((type) => same(type, value))
+            ? names.map((type) => ({ type }))
+            : [],
+        ),
+      );
+    return groups;
+  }
+
+  /** The union of the cheapest selector group's listings, deduplicated by issue. */
+  async function selectedIssues(
+    filter: IssueListing,
+    selectors: PoolQuery | undefined,
+    signal?: AbortSignal,
+  ) {
+    // Each group is necessary and GitHub's issue listing has no OR filter.
+    // Beyond the cap, one broad listing avoids repeating every page per label.
+    const fewest =
+      selectorGroups(selectors).sort((a, b) => a.length - b.length)[0] ?? [];
+    const narrow =
+      fewest.length === 0 || fewest.length > MAX_SELECTOR_REQUESTS
+        ? [{}]
+        : fewest;
+    const byKey = new Map<
+      string,
+      Awaited<ReturnType<Client["list"]>>[number]
+    >();
+    for (const selector of narrow)
+      for (const found of await client.list(
+        { ...filter, ...selector },
+        OPEN_CHILDREN,
+        signal,
+      ))
+        byKey.set(found.issue.key, found);
+    return [...byKey.values()];
+  }
+
+  /**
+   * The issues in one of `states`, narrowed by `listing`. The state is a
+   * label or a board column, so it is applied locally; the listing is
+   * open-only unless a closed state is asked for.
+   */
+  async function inStates(
+    states: ReadonlyArray<CanonicalState>,
+    listing: { assignee?: string; openOnly?: true },
+    signal?: AbortSignal,
+    selectors?: PoolQuery,
+  ): Promise<CorePoolIssue[]> {
+    if (states.length === 0)
+      throw new TrackerRequestError(
+        "invalid",
+        "a query of issues by state needs at least one state",
+      );
+    const { openOnly, ...query } = listing;
+    const closed =
+      openOnly !== true && states.some((s) => CLOSED_STATES.has(s));
+    const open = openOnly === true || states.some((s) => !CLOSED_STATES.has(s));
+    const filter: IssueListing = {
+      states: [
+        ...(open ? ["OPEN" as const] : []),
+        ...(closed ? ["CLOSED" as const] : []),
+      ],
+      ...query,
+      ...(openOnly === true ? { assignee: null } : {}),
+    };
+    const found = await selectedIssues(filter, selectors, signal);
+    return pools(
+      found.filter(
+        ({ issue }) =>
+          (openOnly !== true || issue.open) &&
+          (openOnly !== true || issue.assignee === null) &&
+          states.includes(
+            model.stateOf({ ...issue, labels: wholeLabels(issue) }),
+          ),
+      ),
+      signal,
+    );
+  }
+
   return {
+    changedSince: changeProbe(client),
+    dispatchSource: dispatchSource(client, (raw, signal) =>
+      pool(parseIssue(raw, ctx), raw, signal),
+    ),
     async issuesByKeys(keys) {
       const out = new Map<string, IssueFact>();
       const numbers = [
@@ -219,10 +411,15 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         }`;
         let data: unknown;
         try {
-          data = await client.transport(query, {
-            owner: home.owner,
-            name: home.name,
-          });
+          data = await client.transport(
+            query,
+            {
+              owner: home.owner,
+              name: home.name,
+            },
+            undefined,
+            true,
+          );
         } catch (err) {
           // A number that is no issue (absent, or a pull request) is absent
           // from the answer; GitHub reports it beside the issues it found.
@@ -252,18 +449,18 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
       const starts = [query.createdIn, query.completedIn]
         .filter((w): w is WindowSpec => w !== undefined)
         .map((w) => w.sinceMs);
-      const read = await client.list(
-        {
-          ...(query.label === undefined ? {} : { labels: [query.label] }),
-          ...(starts.length === 0
-            ? {}
-            : { since: new Date(Math.min(...starts)).toISOString() }),
-          ...(query.completedIn === undefined
-            ? {}
-            : { states: ["CLOSED" as const] }),
-        },
-        ANCESTORS,
-      );
+      const listing = {
+        ...(starts.length === 0
+          ? {}
+          : { since: isoFromMs(Math.min(...starts)) }),
+        ...(query.completedIn === undefined
+          ? {}
+          : { states: ["CLOSED" as const] }),
+      };
+      const read =
+        query.label === undefined
+          ? await client.list(listing, ANCESTORS, query.signal)
+          : await labelled(query.label, listing, ANCESTORS, query.signal);
       return read
         .filter(
           ({ issue }) =>
@@ -273,9 +470,10 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         .map(({ issue, raw }) => fact(issue, raw));
     },
 
-    async startedIssueActivity(label, signal) {
-      const epics = await client.list(
-        { labels: [label], states: ["OPEN"] },
+    async startedIssueActivity(label, signal, childless) {
+      const epics = await labelled(
+        label,
+        { states: ["OPEN"] },
         ctx.board === null ? LABELED_EVENTS : "",
         signal,
       );
@@ -286,7 +484,9 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
         const labels = wholeLabels(issue);
         if (STATE_TYPES[model.stateOf({ ...issue, labels })] !== "started")
           continue;
-        const kids = await readers.children(issue.key, "", signal);
+        const kids = await childrenUnless(childless, () =>
+          readers.children(issue.key, "", signal),
+        );
         out.push({
           epic: issue.key,
           startedAt: startedAt(issue, raw),
@@ -305,28 +505,29 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     },
 
     async commentsContaining(query) {
-      const issues = await client.list({
-        labels: [query.issueLabel],
-        since: new Date(query.createdIn.sinceMs).toISOString(),
+      const issues = await labelled(query.issueLabel, {
+        since: isoFromMs(query.createdIn.sinceMs),
       });
+      const matches = (c: CommentNode) =>
+        c.body.includes(query.text) && inWindow(c.createdAt, query.createdIn);
       const out: FoundComment[] = [];
       for (const { issue } of issues)
-        for (const c of (await readers.comments(issue.key)).comments)
-          if (
-            c.body.includes(query.text) &&
-            inWindow(c.createdAt, query.createdIn)
-          )
-            out.push({ issue: issue.key, ...c });
+        for (const c of (
+          await readers.comments(issue.key, undefined, { verify: matches })
+        ).comments)
+          if (matches(c)) out.push({ issue: issue.key, ...c });
       return out;
     },
 
-    async issueComments(key) {
+    async issueComments(key, signal) {
       if (!/^#[1-9]\d*$/.test(key))
         throw new TrackerRequestError(
           "invalid",
           `not an issue key of ${home.owner}/${home.name}: ${key}`,
         );
-      const { id, comments } = await readers.comments(key);
+      const { id, comments } = await readers.comments(key, signal, {
+        verify: () => true,
+      });
       return {
         uuid: id,
         comments: comments.map((c): CommentFact => ({ ...c })),
@@ -340,22 +541,22 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
           ? null
           : await client.milestone(query.project);
       const read = [
-        ...(await client.list({ labels: [query.label] })),
+        ...(await labelled(query.label, {})),
         ...(milestone === null
           ? []
           : await client.list({ milestoneNumber: String(milestone.number) })),
       ];
       const byKey = new Map<string, LedgerIssue>();
-      for (const { issue } of read) {
+      for (const { issue, raw } of read) {
         if (byKey.has(issue.key)) continue;
-        byKey.set(issue.key, ledgerEntry(issue));
+        byKey.set(issue.key, await ledgerEntry(issue, raw));
         onPage?.(byKey.size);
       }
       return [...byKey.values()];
     },
 
     async labelledIssues(label, signal, withDescription = false) {
-      const read = await client.list({ labels: [label] }, "", signal);
+      const read = await labelled(label, {}, "", signal);
       return read.map(({ issue }): LabelledIssueState => {
         const base = {
           identifier: issue.key,
@@ -370,14 +571,7 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
     },
 
     async openIssues(query) {
-      if (
-        query.withSomeOf.length === 0 ||
-        query.withSomeOf.some((l) => l.length === 0)
-      )
-        throw new TrackerRequestError(
-          "invalid",
-          "a pool query needs at least one non-empty label list; an empty one would read every open issue",
-        );
+      checkPoolQuery(query);
       // GitHub's label filter requires every listed label, so each
       // alternative of the first group is read on its own and the union is
       // deduplicated; every group is then applied locally.
@@ -391,16 +585,16 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
           OPEN_CHILDREN,
         ))
           if (!byKey.has(found.issue.key)) byKey.set(found.issue.key, found);
-      return [...byKey.values()]
-        .filter(({ issue }) => {
+      return pools(
+        [...byKey.values()].filter(({ issue }) => {
           const labels = wholeLabels(issue);
           const has = (l: string) => labels.some((x) => same(x, l));
           return (
             query.withSomeOf.every((list) => list.some(has)) &&
             !(query.withNoneOf ?? []).some(has)
           );
-        })
-        .map(({ issue, raw }) => pool(issue, raw));
+        }),
+      );
     },
 
     async openChildren(key) {
@@ -409,19 +603,44 @@ export function reportOperations(client: Client, readers: Readers): ReportOps {
           "invalid",
           `not an issue key of ${home.owner}/${home.name}: ${key}`,
         );
-      return (await readers.children(key, OPEN_CHILDREN))
-        .filter(
+      return pools(
+        (await readers.children(key, OPEN_CHILDREN)).filter(
           ({ issue }) =>
             issue.open &&
             same(issue.ref.owner, home.owner) &&
             same(issue.ref.name, home.name),
-        )
-        .map(({ issue, raw }) => pool(issue, raw));
+        ),
+      );
     },
 
-    async poolIssue(key) {
-      const found = await client.issue(client.ref(key), OPEN_CHILDREN);
-      return found === null ? null : pool(found.issue, found.raw);
+    async poolIssue(key, signal, verifySize) {
+      const found = await client.issue(client.ref(key), OPEN_CHILDREN, signal);
+      return found === null
+        ? null
+        : pool(found.issue, found.raw, signal, verifySize);
     },
+
+    async openPopulation(signal) {
+      const read = await client.list(
+        { states: ["OPEN"] },
+        OPEN_CHILDREN,
+        signal,
+      );
+      const out: CorePoolIssue[] = [];
+      for (const { issue, raw } of read)
+        out.push(await pool(issue, raw, signal));
+      return out;
+    },
+
+    facetReport: (options) => client.facets.report(options),
+
+    async assignedIssues(identity, states, signal) {
+      return inStates(states, { assignee: identity }, signal);
+    },
+
+    unassignedCount: (states, signal) => client.countUnassigned(states, signal),
+
+    unassignedIssues: (states, signal, query) =>
+      inStates(states, { openOnly: true }, signal, query),
   };
 }

@@ -9,7 +9,9 @@
  * `drive-status.ts` must report CONVERGED (posting reviewer completed on this
  * exact head, its recorded reviewed-SHA equal to that head, zero unresolved
  * threads, zero unaddressed summary findings) AND its non-reviewer CI verdict
- * must be exactly `green` AND this worktree must be clean. That verdict
+ * must be exactly `green` AND the reviewers that skip drafts must have run on
+ * the head since it was marked Ready (`lib/announce-draft-skippers.ts`) AND
+ * this worktree must be clean. That verdict
  * accepts a completed `neutral` or `skipped` check run as not-failing, so the
  * posted wording says that rather than claiming every check passed; the
  * clean-tree gate exists because the other two are claims about the remote
@@ -28,31 +30,54 @@
  * their eyes.
  */
 
+import { checkWorktreeClean } from "./lib/announce-clean.ts";
+import { envWithoutThreadScope } from "./lib/thread-scope.ts";
+import {
+  draftSkippersRan,
+  withdrawIfSkippersPending,
+} from "./lib/announce-draft-skippers.ts";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { announcedIds, announcements, OPENER } from "./lib/announce.ts";
+import {
+  type Announcement,
+  announcedIds,
+  announcements,
+  announcementsOf,
+  headMarker,
+  OPENER,
+  postAnnouncement,
+  readAnnouncement,
+  unreadableNote,
+  withdrawAnnouncement,
+} from "./lib/announce.ts";
+import { APPROVAL_WARNING } from "./lib/announce-wording.ts";
+import {
+  laneHolds,
+  readyOrWithdraw,
+  reconcileStanding,
+} from "./lib/announce-ready.ts";
 import { parsePrSnapshot } from "./lib/ci-hold.ts";
 import { ciHoldLabelSetting } from "./lib/overlay.ts";
+import { announcePolicyBaseForCaller } from "./lib/driver/policy-base.ts";
 
 /** How messages name the repository's CI-hold label. */
 const holdName = (): string => ciHoldLabelSetting() ?? "CI hold";
 import { fail, isDigits, readStdinAll, runMain, short } from "./lib/cli.ts";
+import { reviewedClaim } from "./lib/status/reviewed-sha.ts";
+import { DRIVE_EXIT } from "./lib/status/terminal-states.ts";
 import {
   ciHoldTimeoutSeconds,
   ghCall,
   git,
-  gitCallTimeoutSeconds,
   readTimeoutEnv,
   resolvePr,
   run,
   tsArgv,
-  unconcludedGitOpMarker,
 } from "./lib/proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
+import { runDriveState } from "./lib/state/client.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const driveStatus = join(here, "drive-status.ts");
-const driveState = join(here, "drive-state.ts");
 const ciHold = join(here, "ci-hold.ts");
 
 interface Liveness {
@@ -86,154 +111,62 @@ async function readLiveness(pr: string): Promise<Liveness | null> {
   }
 }
 
-/**
- * Is the worktree clean, right now? Called at the up-front pass and again at
- * the last possible point before every success path this script can take —
- * never trusted from an earlier call, since real work (a comment sweep, a
- * liveness re-read, an API round-trip) sits between each of those points and
- * an edit can land in that window. `0` means confirmed clean; `1` means dirty
- * or unreadable, with the reason already on stderr — the caller returns it
- * verbatim.
- */
-async function checkWorktreeClean(reviewedHead: string): Promise<number> {
-  // Every check below answers "is the tree clean", never "is this the commit
-  // that was reviewed" — and those are different questions. If another
-  // process (a concurrent pane, a stray `git commit`) commits a new local
-  // change while this script is mid-run — there are several API round-trips
-  // between calls, and `drive.ts` similarly runs its handoff helper first —
-  // `git status` reads EMPTY (nothing uncommitted) and no unconcluded-op
-  // marker is present, so every check below would pass over local HEAD
-  // having silently moved from the reviewed commit to an unreviewed one that
-  // was never pushed.
-  // Checked first, since a HEAD mismatch makes every check below beside the
-  // point regardless of what they would have found.
-  const headTimeoutSec = gitCallTimeoutSeconds();
-  const localHeadRes = await git(["rev-parse", "HEAD"], {
-    stderr: "ignore",
-    timeoutSec: headTimeoutSec,
-  });
-  if (localHeadRes.code !== 0) {
-    console.error(
-      "announce-merge-ready: cannot read the working tree — refusing to announce",
+/** Stop over trusted announcements that name no head: none can be told from a standing one, so none is guessed at. */
+function refuseUnreadable(all: Announcement[], when: string): void {
+  const note = unreadableNote(all);
+  if (note !== null) {
+    fail(
+      1,
+      `announce-merge-ready: announcements naming no head, ${when}: ${note} — remove or repair them by hand.`,
     );
-    console.error("without confirming nothing here is still uncommitted.");
-    return 1;
   }
-  const localHead = localHeadRes.stdout.trim();
-  if (localHead !== reviewedHead) {
-    console.error(
-      `announce-merge-ready: local HEAD is ${localHead}, but the reviewed head is`,
-    );
-    console.error(
-      `${reviewedHead} — a commit landed here that was never pushed or reviewed.`,
-    );
-    console.error(
-      "Refusing to announce. Push it, or reset to the reviewed head, then re-run.",
-    );
-    return 1;
-  }
+}
 
-  // A `git status --porcelain` predicate — however hardened — answers "is
-  // anything uncommitted", not "is a git operation still open": resolving a
-  // conflict back to a tree that matches what was already committed leaves
-  // `MERGE_HEAD` behind while porcelain status reports empty. Checked next,
-  // before the status call below, because a marker present makes the status
-  // answer beside the point either way.
-  const opTimeoutSec = gitCallTimeoutSeconds();
-  const op = await unconcludedGitOpMarker(opTimeoutSec);
-  if (!op.ok) {
-    console.error(
-      "announce-merge-ready: cannot read the working tree — refusing to announce",
-    );
-    console.error("without confirming nothing here is still uncommitted.");
-    return 1;
-  }
-  if (op.marker !== null) {
-    console.error(
-      `announce-merge-ready: an unconcluded git operation is present (${op.marker}) —`,
-    );
-    console.error(
-      "refusing to announce. Resolve or abort it (git merge/cherry-pick/revert --abort),",
-    );
-    console.error("then re-run.");
-    return 1;
-  }
+/** What to say before withdrawing an announcement the live state no longer backs. */
+function withdrawNote(
+  failed: "state" | "tree" | "ci" | null,
+  pr: string,
+  head: string,
+): string[] {
+  if (failed === "state")
+    return [
+      `announce-merge-ready: posted, but PR #${pr} no longer confirms the claim above`,
+      `(see the reason immediately preceding) — withdrawing this announcement of ${head}.`,
+    ];
+  if (failed === "tree")
+    return [
+      "announce-merge-ready: posted, but this worktree now holds uncommitted state —",
+      `withdrawing this announcement of ${head}.`,
+    ];
+  return [];
+}
 
-  // `--untracked-files=normal` is explicit, not decorative: `--porcelain` alone
-  // inherits `status.showUntrackedFiles` from repo or user config, and `=no`
-  // there makes a plain `git status --porcelain` report an untracked scratch
-  // file as a clean tree — silently certifying a leftover as shipped. An
-  // explicit mode overrides whatever the config says, the same way
-  // `--porcelain`'s own stable machine format is chosen over the human one
-  // regardless of `status.short`. `--ignore-submodules=none` closes the same
-  // class of bypass one level down: `submodule.<name>.ignore`/`.gitmodules` can
-  // set `ignore = all` on a tracked submodule, which makes a plain `git status`
-  // hide modifications inside it regardless of the untracked-files mode.
-  const dirtyRes = await git(
-    [
-      "status",
-      "--porcelain",
-      "--untracked-files=normal",
-      "--ignore-submodules=none",
-    ],
-    {
-      stderr: "ignore",
-      timeoutSec: gitCallTimeoutSeconds(),
-    },
+/** The draft-skipper gate's refusal as an exit code, and whether it positively said `not-yet`. */
+async function skippersGate(
+  pr: string,
+  head: string,
+): Promise<{ rc: number; pending: boolean }> {
+  const skippers = await draftSkippersRan(pr, head);
+  if (skippers.ok) return { rc: 0, pending: false };
+  const notYet = skippers.failure.code !== "unreadable";
+  console.error(
+    `announce-merge-ready: ${skippers.failure.reason} — refusing to announce${notYet ? "; re-run once it has run on the Ready pull request" : ""}`,
   );
-  if (dirtyRes.code !== 0) {
-    console.error(
-      "announce-merge-ready: cannot read the working tree — refusing to announce",
-    );
-    console.error("without confirming nothing here is still uncommitted.");
-    return 1;
-  }
-  if (dirtyRes.stdout !== "") {
-    console.error(
-      "announce-merge-ready: review converged, but this worktree still has uncommitted state:",
-    );
-    process.stderr.write(dirtyRes.stdout);
-    console.error(
-      "These edits shipped in no round — commit or discard them, then re-run.",
-    );
-    return 1;
-  }
+  return { rc: notYet ? 4 : 1, pending: notYet };
+}
 
-  // Re-read local HEAD once more, immediately before reporting clean. The check
-  // at the top of this function narrows the window a commit can land in
-  // undetected; it cannot close it, because the operation-marker and status
-  // probes above are themselves further elapsed time after that read — a commit
-  // landing in that gap leaves `git status` reporting a clean H2 while this
-  // function was about to vouch for reviewed H1. This is the same "narrows,
-  // does not close, so re-check at the latest possible point" treatment
-  // `retractStale`'s own comment describes for the analogous PR head race —
-  // applied here to the LOCAL head instead.
-  const finalHeadRes = await git(["rev-parse", "HEAD"], {
-    stderr: "ignore",
-    timeoutSec: headTimeoutSec,
-  });
-  if (finalHeadRes.code !== 0) {
-    console.error(
-      "announce-merge-ready: cannot read the working tree — refusing to announce",
-    );
-    console.error("without confirming nothing here is still uncommitted.");
-    return 1;
-  }
-  const finalHead = finalHeadRes.stdout.trim();
-  if (finalHead !== reviewedHead) {
-    console.error(
-      `announce-merge-ready: local HEAD is ${finalHead}, but the reviewed head is`,
-    );
-    console.error(
-      `${reviewedHead} — a commit landed here during this check that was never pushed`,
-    );
-    console.error(
-      "or reviewed. Refusing to announce. Push it, or reset to the reviewed head,",
-    );
-    console.error("then re-run.");
-    return 1;
-  }
-  return 0;
+/** Why a standing announcement is stale, from the positively confirmed live facts; null when none. */
+function staleCause(f: {
+  held: boolean;
+  draft: boolean;
+  skippers: boolean;
+  conflicting: boolean;
+}): string | null {
+  if (f.held) return `${holdName()} was applied`;
+  if (f.draft) return "the PR is a draft again";
+  if (f.skippers)
+    return "the draft-skipping reviewers have not run since it was marked Ready";
+  return f.conflicting ? "mergeability changed" : null;
 }
 
 async function main(): Promise<number> {
@@ -248,6 +181,11 @@ async function main(): Promise<number> {
   if (!isDigits(pr)) {
     fail(2, "announce-merge-ready: could not resolve a PR number");
   }
+
+  // A driver pass inherits its base-branch policy commit, but only for the
+  // pull request it drives; any other announcement resolves its own, so the
+  // draft-skipping reviewers come from the announced PR's base either way.
+  await announcePolicyBaseForCaller(pr);
 
   // Read stdin BEFORE the status call: a terminal with no redirect would
   // otherwise block here after the network round-trip, looking like a hung
@@ -301,9 +239,12 @@ async function main(): Promise<number> {
   // gated by its own checks.
   async function retractStale(liveHead: string): Promise<void> {
     if (liveHead === "") return;
-    const all = await announcements(pr, TRUSTED_ASSOCIATIONS);
+    const all = await announcements(pr);
     if (all === null) return;
-    for (const { id, head: sha } of all) {
+    for (const { id, head: sha, unreadable } of all) {
+      // An announcement that names no head is not guessed at: the final
+      // sweep refuses over it.
+      if (unreadable !== undefined) continue;
       if (sha === liveHead) continue;
       // "Not the head I read" is NOT the same as "stale", and treating it as
       // such is what makes this cleanup dangerous. The live head was read
@@ -343,11 +284,7 @@ async function main(): Promise<number> {
       console.error(
         `vouches for ${sha}, which PR #${pr} has moved past (now ${liveHead}).`,
       );
-      const del = await ghCall(
-        ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/comments/${id}`],
-        { stdout: "ignore", stderr: "ignore" },
-      );
-      if (del.code !== 0) {
+      if (!(await withdrawAnnouncement(pr, id))) {
         console.error(
           `announce-merge-ready: could NOT delete comment ${id} — remove it by hand.`,
         );
@@ -400,7 +337,7 @@ async function main(): Promise<number> {
     // ordinary stale-head cleanup above cannot remove it because its marker
     // still names the live head, so retract it explicitly before refusing.
     if (!dryRun) {
-      const standing = await announcements(pr, TRUSTED_ASSOCIATIONS);
+      const standing = await announcements(pr);
       if (standing === null) {
         fail(
           1,
@@ -408,29 +345,38 @@ async function main(): Promise<number> {
         );
       }
       for (const id of announcedIds(standing, live.head)) {
-        const del = await ghCall(
-          ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/comments/${id}`],
-          { stdout: "ignore", stderr: "inherit" },
-        );
-        if (del.code !== 0) {
+        if (!(await withdrawAnnouncement(pr, id))) {
           fail(
-            del.code,
+            1,
             `announce-merge-ready: could not withdraw held-head announcement ${id} — remove it by hand.`,
           );
         }
       }
+      // After the withdrawals: a malformed announcement is left for manual
+      // repair, but it must not keep a readable stale one standing.
+      refuseUnreadable(standing, `while ${holdName()} is present`);
     }
   }
 
-  // Bounded, unlike drive.ts's own status spawn: that one forwards `--timeout`
-  // and is SUPPOSED to poll for as long as the driver asked. This one passes
-  // `--once`, so a single evaluation is the whole contract and an invocation
-  // outliving the helper deadline is a stall rather than a long wait. Left
-  // unbounded it parks the one script whose job is to post a comment a human
-  // acts on without re-deriving it.
+  // Skipper staleness is reconciled here, ahead of every refusal below (the
+  // status, CI, verified-SHA and clean-tree exits all precede the live-state
+  // gate that would otherwise see it), so none leaves a same-head "Safe to
+  // merge" standing once a skipper is positively not-yet since the Ready mark.
+  const early = await withdrawIfSkippersPending(pr, live.head, !dryRun);
+  if (early.failed)
+    fail(
+      1,
+      `announce-merge-ready: could not withdraw the standing announcement of ${live.head} while a draft-skipping reviewer has not run since the Ready mark.`,
+    );
+  const skippersPendingEarly = early.pending;
+
+  // Bounded, unlike drive.ts's polling status spawn: a `--once` read outliving
+  // the helper deadline is a stall, not a long wait. Every open thread counts
+  // here, a person's too, whatever scope a drive counts by (`thread-scope.ts`).
+  const env = envWithoutThreadScope();
   const statusRes = await run(
     tsArgv(driveStatus, [pr, "--json", "--once", "--no-count"]),
-    { timeoutSec: helperTimeoutSec, stderr: "ignore" },
+    { timeoutSec: helperTimeoutSec, stderr: "ignore", env },
   );
   const code = statusRes.code;
   let status: Record<string, unknown> = {};
@@ -463,7 +409,10 @@ async function main(): Promise<number> {
     // decision is taken". Every other read point in this script already
     // answers that condition with 5; a status call that discovered it first
     // must not be the exception.
-    return code === 5 ? 5 : 1;
+    if (code === 5) return 5;
+    // A skipper that has not run since the Ready mark is what an
+    // AWAITING_REVIEWER read is waiting for: the documented waiting exit.
+    return code === 4 && skippersPendingEarly ? 4 : 1;
   }
 
   const convergedHead = String(
@@ -489,7 +438,6 @@ async function main(): Promise<number> {
       `announce-merge-ready: review converged but CI is '${ci}' — refusing to announce`,
     );
   }
-
   // Extracted here — as soon as `status` is parsed — rather than after the
   // up-front clean check below, so that check can compare local HEAD against it
   // too. Pure extraction from data already in hand; no new I/O.
@@ -500,11 +448,16 @@ async function main(): Promise<number> {
   const source = String(
     (status.reviewer as Record<string, unknown>)?.reviewedShaSource ?? "",
   );
+  const reviewedWhat = reviewedClaim(
+    source,
+    String((status.reviewer as Record<string, unknown>)?.reviewedSha ?? ""),
+    head,
+  );
 
   // A green aggregate can still be the skipped-success residue from a held
   // synchronize run. Require both the global pointer written only by
   // set-verified and ci-hold's transition/freshness proof for this exact head.
-  const verified = await run(tsArgv(driveState, ["verified", pr]), {
+  const verified = await runDriveState(["verified", pr], {
     stderr: "ignore",
     timeoutSec: helperTimeoutSec,
   });
@@ -533,12 +486,14 @@ async function main(): Promise<number> {
       ]),
       { stderr: "inherit", timeoutSec: ciHoldTimeoutSeconds() },
     );
-    return result.code;
+    // A check-runs listing cut short proves nothing: to an announcement it is
+    // stale evidence like any other.
+    return result.code === DRIVE_EXIT.CHECK_RUNS_UNREADABLE ? 4 : result.code;
   }
   const finalCi = await finalCiProof();
   if (finalCi !== 0) {
     if (!dryRun && finalCi === 4) {
-      const standing = await announcements(pr, TRUSTED_ASSOCIATIONS);
+      const standing = await announcements(pr);
       if (standing === null) {
         fail(
           1,
@@ -546,17 +501,14 @@ async function main(): Promise<number> {
         );
       }
       for (const id of announcedIds(standing, head)) {
-        const del = await ghCall(
-          ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/comments/${id}`],
-          { stdout: "ignore", stderr: "inherit" },
-        );
-        if (del.code !== 0) {
+        if (!(await withdrawAnnouncement(pr, id))) {
           fail(
             1,
             `announce-merge-ready: final CI proof is stale, but comment ${id} could not be withdrawn; remove it manually.`,
           );
         }
       }
+      refuseUnreadable(standing, "as the final CI proof is stale");
     }
     fail(
       finalCi === 5 ? 5 : finalCi === 4 ? 4 : 1,
@@ -586,7 +538,7 @@ async function main(): Promise<number> {
 
   // Idempotent per head: a driver re-run, or a resumed session, must not
   // stack announcements on the same SHA.
-  const marker = `<!-- drive-pr-merge-ready: ${head} -->`;
+  const marker = headMarker(head);
 
   // The head the gate above confirmed live must be the head the status call
   // describes; the pre-POST read covers any drift after this point.
@@ -602,7 +554,7 @@ async function main(): Promise<number> {
   // The sweep runs AFTER the cleanup, so it can never name a comment the
   // cleanup has just deleted — which would otherwise exit 0 reporting
   // "already announced" about a comment that no longer exists.
-  const sweep = await announcements(pr, TRUSTED_ASSOCIATIONS);
+  const sweep = await announcements(pr);
   if (sweep === null) {
     fail(
       1,
@@ -610,40 +562,22 @@ async function main(): Promise<number> {
       "on an unknown state, since a duplicate announcement cannot be unposted.",
     );
   }
+  refuseUnreadable(sweep, "before announcing");
   const existingIds = announcedIds(sweep, head);
 
   async function confirmFinalCi(staleIds: number[] = []): Promise<number> {
     const rc = await finalCiProof();
     if (!dryRun && rc === 4) {
-      for (const id of staleIds) {
-        const del = await ghCall(
-          ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/comments/${id}`],
-          { stdout: "ignore", stderr: "inherit" },
-        );
-        if (del.code !== 0) return del.code;
-      }
+      for (const id of staleIds)
+        if (!(await withdrawAnnouncement(pr, id))) return 1;
     }
     return rc === 5 ? 5 : rc === 0 ? 0 : 1;
   }
 
-  // CONVERGED is a claim about the posting reviewer, which reviews drafts — it
-  // says nothing about CodeRabbit, which refuses one outright (§ Drafts are
-  // driven, SKILL.md). A still-draft PR reaching here is exactly the false
-  // terminal `drive.ts` itself now refuses to report as exit 0 (the same gap
-  // one script over): announcing "safe to merge" about a PR CodeRabbit has
-  // never seen, and by repo policy never will until a human or a drive marks it
-  // Ready, is the claim this script exists to avoid overstating.
-  //
-  // Handled by `checkLiveState()` below, not a bespoke up-front check here —
-  // there used to be one, keyed on `status.draft` from the `drive-status.ts`
-  // read at the top of this function. Moving it after `existingIds` fixed the
-  // missing withdrawal but not the deeper problem: `status` is
-  // captured before the comment sweep and worktree checks that follow it, all
-  // real elapsed time, so a human marking the PR Ready in that exact window
-  // left `status.draft` stale — true when the announcement it was about to
-  // delete had already become valid again. `checkLiveState()` is the fresh read
-  // this needs, and it already runs next — folding this case into it rather
-  // than keeping a second, worse copy of the same question.
+  // CONVERGED is a claim about the posting reviewer, which reviews drafts; a
+  // reviewer that skips drafts has not seen one, so a draft is refused here.
+  // `checkLiveState()` re-reads `isDraft` each time it runs, since a person
+  // can mark the PR Ready or draft again while the checks below run.
   //
   // Re-read the head + mergeability now, BEFORE deciding "nothing to do" — not
   // just before posting. The CONVERGED gate above is a mergeability gate too
@@ -663,6 +597,9 @@ async function main(): Promise<number> {
   // A positive ci:hold read invalidates an existing same-head announcement
   // just as conclusively as a draft or conflict transition does.
   let liveConfirmedHeld = false;
+  // Set only on a positive `not-yet` from the draft-skipper gate, never on an
+  // unreadable timeline or check-run read.
+  let liveConfirmedSkippersPending = false;
   async function checkLiveState(): Promise<number> {
     // Reset on every call (this function runs several times) so a stale flag
     // from an earlier call never survives into a call that failed for an
@@ -670,6 +607,7 @@ async function main(): Promise<number> {
     liveConfirmedConflicting = false;
     liveConfirmedDraft = false;
     liveConfirmedHeld = false;
+    liveConfirmedSkippersPending = false;
     const r = await ghCall(
       [
         "pr",
@@ -838,6 +776,13 @@ async function main(): Promise<number> {
       );
       return 4;
     }
+    // The reviewers that skip drafts must have run since the Ready mark. It
+    // is asked here, with the other live facts, because a person can convert
+    // the PR to draft and back to Ready on the same head at any point of the
+    // run, and only a read taken after that transition sees it.
+    const skippers = await skippersGate(pr, head);
+    liveConfirmedSkippersPending = skippers.pending;
+    if (skippers.rc !== 0) return skippers.rc;
     return 0;
   }
 
@@ -860,23 +805,17 @@ async function main(): Promise<number> {
     rc: number,
     ids: number[] = existingIds,
   ): Promise<number> {
-    if (
-      !dryRun &&
-      rc === 4 &&
-      (liveConfirmedConflicting || liveConfirmedDraft || liveConfirmedHeld) &&
-      ids.length > 0
-    ) {
+    const cause = staleCause({
+      held: liveConfirmedHeld,
+      draft: liveConfirmedDraft,
+      skippers: liveConfirmedSkippersPending,
+      conflicting: liveConfirmedConflicting,
+    });
+    if (!dryRun && rc === 4 && cause !== null && ids.length > 0) {
       console.error(
-        `announce-merge-ready: withdrawing now-stale announcement(s) on ${head} — ` +
-          `${liveConfirmedHeld ? `${holdName()} was applied` : liveConfirmedDraft ? "the PR is a draft again" : "mergeability changed"} after they were posted.`,
+        `announce-merge-ready: withdrawing now-stale announcement(s) on ${head} — ${cause} after they were posted.`,
       );
-      for (const id of ids) {
-        const del = await ghCall(
-          ["api", "-X", "DELETE", `repos/{owner}/{repo}/issues/comments/${id}`],
-          { stdout: "ignore", stderr: "inherit" },
-        );
-        if (del.code !== 0) return del.code;
-      }
+      for (const id of ids) if (!(await withdrawAnnouncement(pr, id))) return 1;
     }
     return rc;
   }
@@ -885,6 +824,9 @@ async function main(): Promise<number> {
   if (liveRc !== 0) {
     return await withdrawIfConfirmedStale(liveRc);
   }
+  // The Ready predicate adds the forge's protection and review requirements.
+  const forge = await readyOrWithdraw(pr, head, dryRun ? [] : existingIds);
+  if (forge.rc !== 0) return forge.rc;
 
   if (existingIds.length > 0) {
     // Re-confirm at the LAST moment before reporting success — with
@@ -912,24 +854,28 @@ async function main(): Promise<number> {
     const lateFinalCiRc = await confirmFinalCi(existingIds);
     if (lateFinalCiRc !== 0) return lateFinalCiRc;
 
+    const wordingRc = await reconcileStanding(pr, head, existingIds, dryRun);
+    if (wordingRc !== 0) return wordingRc;
+    const reconciledCleanRc = await checkWorktreeClean(head);
+    if (reconciledCleanRc !== 0) return reconciledCleanRc;
     console.error(
       `announce-merge-ready: already announced for ${head} — nothing to do`,
     );
     return 0;
   }
 
-  let body = `${OPENER}
-
-The review drive converged on \`${short(head)}\`:
-
-- \`${reviewer}\` completed its review of this exact head (reviewed-SHA verified via ${source})
-- zero unresolved review threads
-- zero unaddressed summary-only findings
-- every non-reviewer check run completed \`success\`, \`neutral\` or \`skipped\`, and
-  every commit status is \`success\` — a \`neutral\` or \`skipped\` run is treated as
-  not-failing, which is weaker evidence than a pass
-
-One thing the third bullet does NOT mean: a SUMMARY-ONLY finding answered
+  // What the reviewer's evidence is depends on its source: a head the reviewer
+  // skipped had no pass of its own, so the paragraphs on its re-emission and on
+  // a pass over a fix do not apply to it.
+  const reviewerEvidence =
+    source === "skip-notice"
+      ? `One thing the third bullet does NOT mean: no reviewer pass ran on this head.
+It skipped this head, and its earlier review stands for it only because the
+pull request's diff is the same at both. Any finding answered \`accepted\` or
+\`moot\` at this head, inline thread or summary-only, rests on the driver's
+claim that the fix is real, and nothing the reviewer did on this head can have
+falsified it.`
+      : `One thing the third bullet does NOT mean: a SUMMARY-ONLY finding answered
 \`accepted\` or \`moot\` at this head rests on the driver's claim that the fix is
 real, and no reviewer pass can have falsified it. The reviewer re-emits a
 carried-forward finding at every head, including this one — but a fix-dependent
@@ -944,309 +890,242 @@ precedes the push, the reviewer then completes on the pushed head, and a fix
 that did not hold comes back as fresh unresolved work with no marker to suppress
 it — which the second bullet would then not be able to report. That is a
 reviewer pass over the fix, not proof of it: the reviewer may stay silent for
-reasons that have nothing to do with the change.
+reasons that have nothing to do with the change.`;
+
+  let text = `
+The review drive converged on \`${short(head)}\`:
+
+- \`${reviewer}\` ${reviewedWhat} (reviewed-SHA verified via ${source})
+- zero unresolved review threads
+- zero unaddressed summary-only findings
+- every non-reviewer check run completed \`success\`, \`neutral\` or \`skipped\`, and
+  every commit status is \`success\` — a \`neutral\` or \`skipped\` run is treated as
+  not-failing, which is weaker evidence than a pass
+
+${reviewerEvidence}
 
 The reasoning for every answer is in its own outcome comment on this PR; that is
 the artefact to read back if a finding matters.
 
-Merging it remains a human decision — unless the repository marks Ready
+${forge.lane === "approve-first" ? APPROVAL_WARNING : ""}Merging it remains a human decision — unless the repository marks Ready
 never, the driver marks a converged PR Ready for review itself (after the
 round the repository declares, or here if it converged before reaching it),
 so this is the driver reporting that it has nothing left to do, not an
 approval.`;
 
   if (followups.replace(/\s/g, "") !== "") {
-    body += `
+    text += `
 
 ## Suggested follow-ups
 
 ${followups}`;
   }
 
-  body += `
+  text += `
 
 ${marker}`;
 
+  // The merge-readiness predicate: the PR's live state, then the tree, then
+  // the final CI proof, each read afresh, and the first that fails answers.
+  // The dry-run return and the post itself sit behind it. The two paths that
+  // answer without posting (an announcement of this head already standing,
+  // and a lost race) run the same three checks inline, each with its own
+  // withdrawal policy, so a check added here must be added to them too.
+  async function mergeReady(): Promise<{
+    rc: number;
+    failed: "state" | "tree" | "ci" | null;
+  }> {
+    const checks = [
+      ["state", checkLiveState],
+      ["state", () => laneHolds(pr, head, forge.lane)],
+      ["tree", () => checkWorktreeClean(head)],
+      ["ci", () => confirmFinalCi()],
+    ] as const;
+    for (const [failed, check] of checks) {
+      const rc = await check();
+      if (rc !== 0) return { rc, failed };
+    }
+    return { rc: 0, failed: null };
+  }
+
   if (dryRun) {
-    // Same re-check once more, this time before the dry-run success return:
-    // `--dry-run` never posts, but it is still a success return, and everything
-    // since the up-front pass (the sweep, the liveness re-reads, body
-    // construction itself) is elapsed time an edit can land in. Printing "here
-    // is what would be announced" over a tree that no longer matches the
-    // up-front check is the same false success as posting it for real would be.
-    //
-    // State before tree, matching every other guard pair in this function —
-    // including `isDraft`, not just mergeability: a Ready→draft conversion in
-    // the same window is exactly what the withdrawal guards elsewhere in this
-    // function exist for, and `--dry-run` reporting "would announce" on a
-    // now-draft PR is the same stale-eligibility mistake as posting for real
-    // would be.
-    const preDryRunLiveRc = await checkLiveState();
-    if (preDryRunLiveRc !== 0) return preDryRunLiveRc;
-    const preDryRunCleanRc = await checkWorktreeClean(head);
-    if (preDryRunCleanRc !== 0) return preDryRunCleanRc;
-    const preDryRunFinalCiRc = await confirmFinalCi();
-    if (preDryRunFinalCiRc !== 0) return preDryRunFinalCiRc;
-    process.stdout.write(`${body}\n`);
+    // Asked once more before the dry-run success return: `--dry-run` never
+    // posts, but it is still a success return, and everything since the
+    // up-front pass (the sweep, the liveness re-reads, body construction
+    // itself) is elapsed time an edit, a Ready→draft conversion or a base
+    // advance can land in. Reporting "would announce" then is the same false
+    // success as posting would be.
+    const { rc: dryRunRc } = await mergeReady();
+    if (dryRunRc !== 0) return dryRunRc;
+    process.stdout.write(`${OPENER}\n${text}\n`);
     return 0;
   }
 
-  // Re-check the head one more time, immediately before posting. The
-  // `checkLiveState` above already covered the idempotence decision;
-  // composing the body and the dry-run branch open a second, smaller window
-  // after that, and this is the narrowest point left to close it before a new
-  // comment actually gets written.
-  // Nothing was posted yet on this path, so a failure here is a plain refusal
-  // — there is no announcement to withdraw.
-  const prePostRc = await checkLiveState();
+  // Asked one more time immediately before posting. The `checkLiveState`
+  // above already covered the idempotence decision; composing the body and
+  // the dry-run branch open a second, smaller window after that, and this is
+  // the narrowest point left to close it before a comment gets written.
+  // Nothing was posted yet on this path, so a failure here is a plain
+  // refusal — there is no announcement to withdraw.
+  const { rc: prePostRc } = await mergeReady();
   if (prePostRc !== 0) return prePostRc;
 
-  // Same reasoning as the head re-check just above, for the tree rather than
-  // the PR: body construction and the dry-run branch are further elapsed time
-  // since the up-front cleanliness pass, and this is the narrowest point left
-  // to close that window before a real comment gets written. Nothing was
-  // posted yet, so a failure here is a plain refusal.
-  const prePostCleanRc = await checkWorktreeClean(head);
-  if (prePostCleanRc !== 0) return prePostCleanRc;
-  const prePostFinalCiRc = await confirmFinalCi();
-  if (prePostFinalCiRc !== 0) return prePostFinalCiRc;
-
-  const post = await ghCall(
-    ["api", `repos/{owner}/{repo}/issues/${pr}/comments`, "--input", "-"],
-    { stdin: JSON.stringify({ body }), stderr: "inherit" },
-  );
-  if (post.code !== 0) return post.code;
-  let posted: Record<string, unknown>;
-  try {
-    posted = JSON.parse(post.stdout) as Record<string, unknown>;
-  } catch {
-    posted = {};
-  }
-  const postedId = Number(posted.id ?? 0);
-  // A comment is LIVE on the PR at this point. Without its id, every mechanism
-  // that follows targets comment 0: `withdrawPosted` DELETEs a non-existent
-  // comment, so the post-write fail-closed withdrawal silently cannot retract
-  // the real one; the duplicate reconciliation compares `lowest !== postedId`,
-  // which is always true, so it deletes 0 and leaves two announcements
-  // standing. This script's stated posture — withdraw THIS PROCESS'S OWN
-  // comment if the world moved — is unachievable from here, so say so and name
-  // the artefact rather than proceed through it.
-  if (!Number.isInteger(postedId) || postedId <= 0) {
-    fail(
-      1,
-      `announce-merge-ready: POSTED an announcement for ${head} on PR #${pr}, but the`,
-      "API response carried no usable comment id. This process can no longer withdraw",
-      "its own comment, so neither the post-write recheck nor the duplicate",
-      "reconciliation below can run. Inspect the PR by hand and delete the comment if",
-      "the head has moved or the PR is no longer open.",
+  // The announce posts only inside its claim: the comment is a claim on this
+  // head (`lib/announce.ts`, through the shared forge-claims module), posted
+  // only while `mergeReady` holds, and it stands only once the read-back
+  // shows it the earliest trusted announcement of the head and `mergeReady`
+  // still holds. Every other outcome withdraws it.
+  const published = await postAnnouncement(pr, head, text);
+  if (!published.ok) {
+    // A comment without a usable id may be LIVE on the PR, and nothing
+    // after this point can withdraw a comment it cannot name.
+    if (published.failure.code === "no-comment-id")
+      fail(
+        1,
+        `announce-merge-ready: POSTED an announcement for ${head} on PR #${pr}, but ${published.failure.reason}.`,
+        "This process can no longer withdraw its own comment, so neither the post-write",
+        "recheck nor the duplicate reconciliation below can run. Inspect the PR by hand",
+        "and delete the comment if the head has moved or the PR is no longer open.",
+      );
+    console.error(
+      `announce-merge-ready: could not post the announcement: ${published.failure.reason}`,
     );
+    return 1;
   }
+  const { id: postedId, url, posted } = published.value;
 
-  // The check above is still check-then-act: the GET and the POST are
-  // separate operations, so a push landing between them narrows the window
-  // without closing it, and the reconciliation below only dedupes MARKER IDS
-  // — two announcements for one head, not one announcement for a head nobody
-  // reviewed.
-  //
-  // Closing it needs the only move available after an unconditional write:
-  // re-read, and withdraw THIS PROCESS'S OWN comment if the world moved. The
-  // withdrawal machinery already exists for the duplicate-announcement race,
-  // and deleting by the posted id means it can never touch a comment written
-  // by anyone else. Between the wrong announcement standing and a brief one
-  // that is then retracted, the retraction is the honest artefact.
+  // The checks before the post are check-then-act: the reads and the POST are
+  // separate operations, so a push, a base advance, a Ready→draft conversion
+  // or an edit in the working directory landing between them, or during the
+  // POST itself, narrows the window without closing it. The only move left
+  // after an unconditional write is to ask again, and withdraw THIS
+  // PROCESS'S OWN comment, by its own id, if the answer changed. Every
+  // non-zero answer withdraws here, including the ones the pre-post
+  // withdrawal guard refuses to act on (an unreadable read, a mergeability
+  // GitHub is still computing): that guard decides whether to delete an
+  // announcement an EARLIER run posted and may still be correct, while this
+  // one is this process's own comment, written seconds ago, and "cannot
+  // confirm" fails its claim as surely as "confirmed changed". The exit codes
+  // are the checks' own, so a merged PR still exits 5 and a moved head 4.
   //
   // Residual, stated rather than papered over: a reader who sees the comment
   // in the seconds before the withdrawal has still seen it, and a failed
-  // DELETE leaves it standing — which is why that path says so loudly rather
-  // than exiting 0. The post-write re-read below is held to the same
-  // fail-closed posture as everything before it: an UNREADABLE confirmation
-  // is not weaker evidence than a confirmed change, it is the same absence of
-  // proof, so it withdraws and refuses exactly like one.
+  // DELETE leaves it standing, which is why that path says so loudly.
   async function withdrawPosted(): Promise<boolean> {
-    const del = await ghCall(
-      [
-        "api",
-        "-X",
-        "DELETE",
-        `repos/{owner}/{repo}/issues/comments/${postedId}`,
-      ],
-      { stdout: "ignore", stderr: "ignore" },
-    );
-    if (del.code === 0) return true;
+    if (await withdrawAnnouncement(pr, postedId)) return true;
     console.error(
       `announce-merge-ready: could NOT withdraw comment ${postedId} — it is still`,
     );
     console.error(`on PR #${pr}, vouching for ${head}. Delete it by hand.`);
     return false;
   }
-
-  // The post-write re-read is `checkLiveState`, NOT `readLiveness`.
-  //
-  // `readLiveness` answers state and head only, and the comment's claim is
-  // broader than both: a base branch that advances between the pre-POST check
-  // and the POST flips this PR to CONFLICTING while the head stays exactly
-  // where it was, so a state+head confirmation passes and leaves a "Safe to
-  // merge" comment standing on a PR that no longer merges. `checkLiveState`
-  // reads mergeability in the same round-trip and is already the pre-POST gate,
-  // so asking the same question on both sides of the write is one function
-  // rather than two divergent copies of the predicate.
-  //
-  // EVERY non-zero return withdraws here, including the ones the PRE-POST
-  // withdrawal guard deliberately refuses to act on (rc 1 unreadable, rc 4 with
-  // mergeable UNKNOWN/malformed). That is not a contradiction of that guard —
-  // it is a different question. Pre-POST, a withdrawal deletes an announcement
-  // some EARLIER run posted and may still be correct, so it demands
-  // positively-parsed CONFLICTING. Here the target is this process's own
-  // comment, written seconds ago; "cannot confirm" and "confirmed changed" both
-  // fail the one claim it makes, and the cost of being wrong is a re-run rather
-  // than a destroyed artefact. That is the same fail-closed posture the
-  // unreadable-state branch already has.
-  //
-  // The exit codes are `checkLiveState`'s own, so a merged/closed PR still
-  // exits 5 and a moved head still exits 4 — split, because a merge usually
-  // leaves the head untouched and folding it into the retry class invites a
-  // caller to wait for a new head that is not coming.
-  const afterRc = await checkLiveState();
-  if (afterRc !== 0) {
-    console.error(
-      `announce-merge-ready: posted, but PR #${pr} no longer confirms the claim above`,
-    );
-    console.error(
-      `(see the reason immediately preceding) — withdrawing this announcement of ${head}.`,
-    );
-    if (!(await withdrawPosted())) return 1;
-    return afterRc;
+  async function stillReady(): Promise<number> {
+    const { rc, failed } = await mergeReady();
+    if (rc === 0) return 0;
+    for (const line of withdrawNote(failed, pr, head)) console.error(line);
+    return (await withdrawPosted()) ? rc : 1;
   }
 
-  // Same question once more, on the tree rather than the PR: the POST is itself
-  // a real round-trip, and an edit can land in the working directory while it
-  // is in flight — the exact loss mode this whole guard exists to close, now
-  // discovered on the far side of a write that already happened.
-  // withdrawPosted() is the only response available after an unconditional
-  // write: this process's own comment, deleted by its own id, never anyone
-  // else's — between a wrong announcement standing and a brief one that gets
-  // retracted, the retraction is the honest artefact, same as `afterRc` above.
-  const afterCleanRc = await checkWorktreeClean(head);
-  if (afterCleanRc !== 0) {
-    console.error(
-      `announce-merge-ready: posted, but this worktree now holds uncommitted state —`,
-    );
-    console.error(`withdrawing this announcement of ${head}.`);
-    if (!(await withdrawPosted())) return 1;
-    return afterCleanRc;
-  }
-  const afterFinalCiRc = await confirmFinalCi();
-  if (afterFinalCiRc !== 0) {
-    if (!(await withdrawPosted())) return 1;
-    return afterFinalCiRc;
-  }
+  const afterRc = await stillReady();
+  if (afterRc !== 0) return afterRc;
 
-  // The check above is check-then-act, and GitHub offers no create-if-absent
-  // for a comment: two drivers on one PR can both finish the sweep before
-  // either posts, and both then announce. Serialising is not available, so
-  // converge afterwards instead — comment ids are monotonic, so "the lowest
-  // id carrying this marker wins, everyone else withdraws their OWN comment"
-  // settles to exactly one announcement no matter how the two interleave, and
-  // never touches a comment this process did not write.
+  // GitHub offers no create-if-absent for a comment: two drivers on one PR
+  // can both finish the sweep before either posts, and both then announce.
+  // The claim settles it afterwards instead: the read-back weighs every
+  // trusted announcement of this head, the earliest comment wins, and every
+  // other driver withdraws its OWN comment, which settles to one
+  // announcement however the two interleave and never touches a comment this
+  // process did not write. A read-back that does not list this comment yet
+  // reads again a few times; one that never lists it cannot say whether an
+  // earlier announcement stands, so this one is withdrawn.
   //
-  // Residual, stated rather than papered over: if list-after-write lags for
-  // BOTH drivers they each see only themselves and both survive. That is
-  // strictly better than before and cannot be closed without a real lease.
-  const reconcileSweep = await announcements(pr, TRUSTED_ASSOCIATIONS);
-  if (reconcileSweep !== null) {
-    const ids = announcedIds(reconcileSweep, head);
-    const lowest = ids.at(0);
-    if (lowest !== undefined && lowest !== postedId) {
-      console.error(
-        `announce-merge-ready: raced another driver on ${head} — withdrawing this duplicate`,
-      );
-      const del = await ghCall(
-        [
-          "api",
-          "-X",
-          "DELETE",
-          `repos/{owner}/{repo}/issues/comments/${postedId}`,
-        ],
-        { stdout: "ignore", stderr: "inherit" },
-      );
-      if (del.code !== 0) return del.code;
-      // Our own duplicate is gone — the rival's announcement is what stands.
-      // This process wrote none of its content, but "leaves nothing on the
-      // floor" is a claim about the PR's actual state, not just about this
-      // process's own artefacts, and the DELETE above was itself a real
-      // round-trip an edit could have landed during — so it is re-checked
-      // like every other exit-0 in this function, one last time.
-      //
-      // State before tree, same as everywhere else — including `isDraft`
-      // — and on a
-      // confirmed answer this now withdraws the RIVAL's surviving comment
-      // too, not merely refuses: a
-      // confirmed draft must not retain a standing announcement, whoever
-      // posted it, so `withdrawIfConfirmedStale` runs against `[lowest]` —
-      // what's actually standing at this point — rather than the pre-POST
-      // `existingIds`, which named nothing here (the rival's comment did not
-      // exist yet when that sweep ran).
-      const raceLiveRc = await withdrawIfConfirmedStale(
-        await checkLiveState(),
-        [lowest],
-      );
-      if (raceLiveRc !== 0) return raceLiveRc;
-      const raceCleanRc = await checkWorktreeClean(head);
-      if (raceCleanRc !== 0) return raceCleanRc;
-      const raceFinalCiRc = await confirmFinalCi([lowest]);
-      if (raceFinalCiRc !== 0) return raceFinalCiRc;
-      return 0;
-    }
-  } else {
+  // Residual, stated rather than papered over: if the listing lags for BOTH
+  // drivers past each one's read-back, each sees itself the earliest and
+  // both survive. That cannot be closed without a conditional create.
+  // The weighing below discards unreadable records, so a trusted announcement
+  // naming no head that appeared during the POST is checked for here, and
+  // this process's own comment is withdrawn before refusing.
+  const after = await announcements(pr);
+  const afterNote = after === null ? null : unreadableNote(after);
+  if (afterNote !== null) {
     console.error(
-      "announce-merge-ready: posted, but could not re-read comments to check for a",
+      `announce-merge-ready: posted, but announcements naming no head now stand: ${afterNote} — withdrawing this announcement of ${head}; remove or repair them by hand.`,
     );
+    await withdrawPosted();
+    return 1;
+  }
+  const back = await readAnnouncement(pr, posted);
+  if (back.ok && back.value.verdict === "lost") {
     console.error(
-      "concurrent duplicate — verify by eye if two drivers may have been running.",
+      `announce-merge-ready: posted, but ${back.value.reason}, so whether an earlier announcement of ${head} stands is unknown — withdrawing this one; re-run.`,
     );
+    await withdrawPosted();
+    return 1;
+  }
+  // The listing the weighing below used can differ from the sweep above (a
+  // lagging page, a comment that landed between the two), so unreadable
+  // trusted announcements are looked for in it too.
+  const backNote = back.ok
+    ? unreadableNote(announcementsOf(back.value.listing))
+    : null;
+  if (backNote !== null) {
+    console.error(
+      `announce-merge-ready: posted, but announcements naming no head stand in the read-back: ${backNote} — withdrawing this announcement of ${head}; remove or repair them by hand.`,
+    );
+    await withdrawPosted();
+    return 1;
+  }
+  const lowest =
+    back.ok && back.value.verdict === "lost-to" ? back.value.winner?.id : null;
+  if (lowest !== undefined && lowest !== null) {
+    console.error(
+      `announce-merge-ready: raced another driver on ${head} — withdrawing this duplicate`,
+    );
+    if (!(await withdrawAnnouncement(pr, postedId))) return 1;
+    // Our own duplicate is gone — the rival's announcement is what stands.
+    // This process wrote none of its content, but "leaves nothing on the
+    // floor" is a claim about the PR's actual state, not just about this
+    // process's own artefacts, and the DELETE above was itself a real
+    // round-trip an edit could have landed during — so it is re-checked
+    // like every other exit-0 in this function, one last time.
+    //
+    // State before tree, same as everywhere else — including `isDraft` — and
+    // on a confirmed answer this withdraws the RIVAL's surviving comment
+    // too, not merely refuses: a confirmed draft must not retain a standing
+    // announcement, whoever posted it, so `withdrawIfConfirmedStale` runs
+    // against `[lowest]`, what is actually standing at this point, rather
+    // than the pre-POST `existingIds`, which named nothing here (the rival's
+    // comment did not exist yet when that sweep ran).
+    const raceLiveRc = await withdrawIfConfirmedStale(await checkLiveState(), [
+      lowest,
+    ]);
+    if (raceLiveRc !== 0) return raceLiveRc;
+    const raceCleanRc = await checkWorktreeClean(head);
+    if (raceCleanRc !== 0) return raceCleanRc;
+    const raceFinalCiRc = await confirmFinalCi([lowest]);
+    if (raceFinalCiRc !== 0) return raceFinalCiRc;
+    const raceWordingRc = await reconcileStanding(pr, head, [lowest], false);
+    if (raceWordingRc !== 0) return raceWordingRc;
+    return await checkWorktreeClean(head);
+  }
+  if (!back.ok) {
+    console.error(
+      `announce-merge-ready: posted, but could not re-read comments to check for an earlier announcement of ${head} — withdrawing this one; re-run.`,
+    );
+    await withdrawPosted();
+    return 1;
   }
 
   // The LAST possible point before the last possible success return: the
-  // reconciliation sweep just above is itself a real round-trip, and this is
-  // the narrowest window left to close before reporting the announcement — by
+  // read-back just above is itself a real round-trip, and this is the
+  // narrowest window left to close before reporting the announcement — by
   // now confirmed OURS — as done. Unlike the race branch above, our own
-  // comment IS the one standing here, so anything the state check below
-  // catches means withdrawing it, same as `afterRc` right after the POST.
-  //
-  // State before tree, matching every other guard pair in this function
-  // (`prePostRc`/`prePostCleanRc`, `afterRc`/`afterCleanRc`) — `isDraft`
-  // included, not just mergeability, because the reconciliation sweep is a
-  // real round-trip an owner's Ready→draft conversion can land in exactly
-  // like any other.
-  const finalLiveRc = await checkLiveState();
-  if (finalLiveRc !== 0) {
-    console.error(
-      `announce-merge-ready: posted, but PR #${pr} no longer confirms the claim above`,
-    );
-    console.error(
-      `(see the reason immediately preceding) — withdrawing this announcement of ${head}.`,
-    );
-    if (!(await withdrawPosted())) return 1;
-    return finalLiveRc;
-  }
+  // comment IS the one standing here, so anything this catches means
+  // withdrawing it, as right after the POST.
+  const finalRc = await stillReady();
+  if (finalRc !== 0) return finalRc;
 
-  // Same reasoning as the state check above, for the tree rather than the PR.
-  const finalCleanRc = await checkWorktreeClean(head);
-  if (finalCleanRc !== 0) {
-    console.error(
-      `announce-merge-ready: posted, but this worktree now holds uncommitted state —`,
-    );
-    console.error(`withdrawing this announcement of ${head}.`);
-    if (!(await withdrawPosted())) return 1;
-    return finalCleanRc;
-  }
-  const finalFinalCiRc = await confirmFinalCi();
-  if (finalFinalCiRc !== 0) {
-    if (!(await withdrawPosted())) return 1;
-    return finalFinalCiRc;
-  }
-
-  process.stdout.write(`${String(posted.html_url ?? "")}\n`);
+  process.stdout.write(`${url}\n`);
   return 0;
 }
 

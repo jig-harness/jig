@@ -1,7 +1,8 @@
 # The changelog scripts
 
 The commands behind [`/jig:changelog`](../README.md): the branch check, the
-release step, the conversion of a branch, the status report, the tag plan and
+whole-changelog check, the
+release step, the [consumer-actions record](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), the conversion of a branch, the status report, the tag plan and
 the release-access check. They read the repository's `changelog:`
 section of `.config/jig.yaml` ([the configuration
 reference](../../../CONFIGURATION.md#changelog)), so none takes the notes folder,
@@ -109,7 +110,15 @@ commit dates, which two merges can share and an author can set), and:
    `JIG_AFTER_VERSION_TIMEOUT_SEC` seconds (1800 by default). A process it
    leaves running in the background when it returns is stopped, and the
    release fails (POSIX only).
-6. Deletes the notes it wrote, last, so a failing `after_version` leaves them.
+6. Where `changelog.consumer_actions_record` names a file, the release derives
+   the [consumer-actions record](#the-consumer-actions-record) from the
+   changelog it is about to write, before any file is written, and writes it
+   with the changelog and the version files (so `after_version`, step 5, finds
+   the record already written, and a change that command makes to the
+   changelog is not derived again), so the record and the release share one
+   commit. A malformed declaration in a released section, or a record path
+   that goes through a symbolic link, stops the release.
+7. Deletes the notes it wrote, last, so a failing `after_version` leaves them.
 
 It computes every file before writing the first, and writes nothing when a note
 is malformed, the version files disagree, a version cannot be set, two notices
@@ -137,6 +146,75 @@ note asked for a release, `notes` are the notes written and `waiting` the notes
 left for a release, `changelog` is the changelog's path and `release` is
 `{ "push", "branch" }` from `changelog.release`.
 
+## The consumer-actions record
+
+```sh
+bun consumer-actions-record.ts [--root <dir>] --check
+bun consumer-actions-record.ts [--root <dir>] --write
+```
+
+Reads the changelog's released sections (never Unreleased), finds every
+entry's `**Consumer action:**` declaration of a
+[consumer action](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+([the form](../README.md#consumer-actions); `consumer-actions.ts` reads it)
+and derives the record at `changelog.consumer_actions_record`:
+
+```json
+{
+  "$comment": "Derived from the changelog's released sections ...",
+  "schema": 1,
+  "releases": [
+    {
+      "version": "1.3.0",
+      "actions": [
+        {
+          "id": "1.3.0#3fa9c2b1",
+          "strength": "required",
+          "levels": ["machine", "instructions"],
+          "description": "**Breaking:** A stopped drive is re-armed by the dispatcher, not by hand.",
+          "instruction": "Remove the manual restart step from runbooks.",
+          "hints": [{ "kind": "text", "value": "restart the drive" }]
+        }
+      ],
+      "retracts": []
+    }
+  ]
+}
+```
+
+- `schema` is the record's format version; a reader refuses one it does not
+  know.
+- `releases` lists, oldest first, only the releases with at least one action
+  or retraction, so the record starts at the first release that declares one.
+  An entry that declares `none`, or nothing, adds nothing.
+- An action's `levels` are distinct and in the order `machine`,
+  `configuration`, `instructions`, whatever order the entry names them in. Its
+  `description` is the entry's text before the declaration and its
+  `instruction` the text after the levels, each with its list marker dropped
+  and whitespace collapsed. A hint is `{ "kind", "value" }`; a `config:` hint
+  also has `"absent"`, true for `config:!key`. The hints are listed once
+  each, sorted by their `kind:value` text.
+- An entry is the list item and the lines indented under it: a paragraph or a
+  link reference definition after a blank line ends it, so the file's
+  comparison links never join the last entry of the oldest release.
+- The `id` is the version, `#` and the first eight hexadecimal digits of the
+  SHA-256 of the JSON array `[description, strength, levels, instruction,
+  hints]`, each hint written `kind:value` (`config:!key` for an absent key).
+  It does not depend on the entry's position. Two entries with the same id in
+  one release are one action; the same description with another declaration
+  is another action with another id.
+- `retracts` lists the ids an entry of the release withdraws with
+  `**Consumer action:** retracts <id>.`
+
+`--write` writes the file; `--check` fails when the committed file is not what
+the changelog derives. Both fail on a malformed declaration in a released
+section, naming its version. Exit 0 written, fresh or `not configured` (no
+`changelog.consumer_actions_record`), 1 stale or malformed, 2 a usage error,
+an invalid configuration or an unreadable file. The field is refused in a
+Common Changelog repository, whose release step appends a reference and the
+authors to every entry, and for a path that is the changelog, a version file
+or a workflow.
+
 ## The branch check
 
 ```sh
@@ -153,7 +231,14 @@ and what is under it, never a longer name that starts the same (`plugin` holds
 `plugin/x`, not `plugin-docs/x`), and a file moved out of a path counts as a
 change to it. In Common Changelog a `**Breaking:**` entry needs `release: major`
 (`minor` before 1.0.0), a note whose commits are all by bots needs `authors:`, and
-a summary is refused when a note waiting on the base has one. Correcting an
+a summary is refused when a note waiting on the base has one. Every waiting
+note's consumer-action declarations must read, and two entries of the waiting
+notes that declare the same action written differently are refused. With the
+base's `consumer_actions: true`, every breaking entry of a note the branch adds
+carries a declaration, and a marker nearly written or a `**Detect:**` with no
+declaration is refused; with its `consumer_actions_record`, a `retracts` in
+such a note names an action the changelog has released, and a released
+declaration the record cannot read is a finding of its own. Correcting an
 earlier release's text stays allowed, and so does correcting or removing an
 entry already under Unreleased: each is rare and touches lines no other branch
 does. Adding a section or an entry to Unreleased is refused, and so is deleting
@@ -210,6 +295,62 @@ the head of the pull request that started the CI job (from the event, then
 the merge base it was written on, so a move of the base does not fail the
 check; every push to the integration branch regenerates the release branch on
 the new tip, and the check runs again on it.
+
+## The whole-changelog check
+
+```sh
+bun lint.ts [--root <dir>] [--json]
+```
+
+The whole changelog against the rules of its format, and of no other: the
+format is `changelog.format`, else the one the file names (`formats.ts`), and
+`lint.ts` runs that format's rules alone. Modules beside it:
+
+- `markdown-tree.ts` reads a Markdown document through Bun's own CommonMark
+  parser (`Bun.markdown`) into the blocks it renders as, each heading,
+  paragraph and list item with the text, links and code it shows. A link is
+  one that renders, its destination resolved by the parser, so no rule reads
+  Markdown syntax from the source: a reference with no definition, a
+  definition inside an HTML block, a link in a code span are what they render
+  as.
+- `lint-structure.ts` reads the file into what the rules look at: the title,
+  the blocks above the first `##` section, each section with its `###` groups,
+  and the line each starts on. The parser reports no positions, so the lines
+  come from the `#` heading lines outside fenced code where those are the
+  rendered headings, level for level, and otherwise from a search over the
+  file's prefixes. It also holds the date rule (year-month-day, a day that exists)
+  and Semantic Versioning precedence.
+- `lint-keep-a-changelog.ts` holds Keep a Changelog 1.1.0's rules.
+- `lint-common-changelog.ts` holds Common Changelog's.
+
+Each rule is an entry `{ id, section, url }`, its id `<format>/<rule>`, with a
+comment quoting the specification where the rule is defined; the
+[skill's README](../README.md#checking-the-whole-changelog) lists them. A
+finding is `{ rule, file, line, problem, remedy }`, the remedy ending with the
+section and its address. Release coverage compares the release headings with
+the version the version files hold, where the version lives in files (a
+Common Changelog check only where it is stable), and with each tag
+`<tag_prefix><version>` that names a Semantic Versioning version and sits
+in the checkout's history (the tags git lists as merged into `HEAD`: a tag made after the
+branch forked names a release its changelog cannot have yet). A shallow
+clone's tags are not read as the whole history: a CI checkout needs
+`fetch-depth: 0`.
+
+Every file the configuration names (the changelog, the version files) is
+read through one reader that refuses a path a link leads outside the
+repository root, or one that is not a regular file, before reading it, so
+the check never reads what it refuses.
+
+Findings go to standard error as `<file>:<line>: [<rule>] <problem>` then
+`  fix: <remedy>`, and in a GitHub Actions job (`GITHUB_ACTIONS=true`) also as
+`::error` annotations on standard output. `--json` prints `{ "plugin",
+"configured", "format", "file", "findings", "unchecked" }`, `unchecked` saying
+why coverage could not be checked against the tags (a shallow clone, tags git
+cannot list) or the version files (they disagree), or null. Exit 0 clean or
+`not configured`; 1 findings; 2 a usage error, an invalid configuration, an
+unreadable changelog (or one a link leads outside the repository root, or
+that is not a regular file), a root that is not a git repository's top level,
+or `unchecked` with no finding.
 
 ## Converting a branch
 
@@ -311,27 +452,23 @@ A version is tagged on the commit that released it and on no other: its
 first-parent line (its own history, without the commits of the branches merged
 into it) whose changelog has the version's heading. However the release reached
 the branch (a squash, a merge commit, a rebase, a direct push), that commit
-holds exactly the release. A version is owed a tag when it has a heading, no
-`<tag_prefix><version>` tag on `origin` (any tag of that name counts), and is
-newer than the newest `<tag_prefix>x.y.z` tag on `origin`; with no such tag
-on `origin`, only the newest release heading is owed one. So a repository
-that adopts the workflow with an untagged history never has its old versions
-tagged and published: `status.ts` shows what the first run would tag, and
-tagging the newest released version by hand first leaves nothing older owed.
-Versions are tagged oldest first, since a newer tag on `origin` leaves an
-older version no longer owed one: a version whose checks passed waits while
-an older owed version is `pending` or `rerun`. An older `failed` version
-holds nothing back; it is left for a person, its failed `tag.ts` run is the
-report, and once a newer version is tagged it is no longer owed a tag, so
-neither `tag.ts` nor `status.ts` lists it again.
+holds exactly the release. Every release heading without its
+`<tag_prefix><version>` tag on `origin` is owed one, whatever newer tags
+exist. Only versions newer than the newest release tag can be tagged
+automatically; with no release tag, only the newest release can. Older releases
+have state `manual`, trigger no retries and hold no newer version back.
+Automatically eligible versions are tagged oldest first: a version whose checks passed waits
+while an older owed version is `pending` or `rerun`. An older `failed` version
+holds nothing back and remains listed for a person until tagged.
 Each version owed gets one state:
 
 | State | Meaning |
 |-------|---------|
 | `ready` | every required check on the releasing commit itself passed, and no older owed version is `pending` or `rerun`: the tag can be made |
 | `pending` | a required check is queued, running or has not reported yet; or every check passed and the version waits for an older one, whose tag `waitsFor` names |
-| `rerun` | a required check was cancelled, none failed, and its workflow run's attempt number is still 1 |
-| `failed` | a required check failed, or was cancelled again after a re-run, or was cancelled outside a workflow run, or `--rerun` asked GitHub to run it again and was refused (GitHub refuses a run older than 30 days): left untagged for a person |
+| `rerun` | a required check was cancelled and its workflow run's attempt number is still 1, or it failed and its completed run has retries left under `changelog.release.rerun_failed_gates` (default `1`, `0` disables failed-check retries) |
+| `failed` | a required check failed with no retry left, or was cancelled again after a re-run, or was cancelled outside a workflow run, or `--rerun` asked GitHub to run it again and was refused (GitHub refuses a run older than 30 days): left untagged for a person |
+| `manual` | outside automatic tagging eligibility: remains listed for a person to tag by hand |
 | `imported` | its heading came in one commit with other release headings (a changelog brought in with its history), so no commit released it: tagged by hand if it is owed a tag at all |
 
 The required checks are `ci.required_checks` when the integration branch's
@@ -350,7 +487,7 @@ The changelog, the `changelog:` section, `ci.required_checks` and the history
 are read from the integration branch, the tags from `origin` (`git ls-remote` with `--tags`), never from
 the working tree or this clone's tags; a shallow clone is refused.
 
-It makes no tag. `--rerun` re-runs, once, the workflow runs of the `rerun`
+It makes no tag. `--rerun` re-runs each eligible workflow run once per invocation, within the configured budget, for the `rerun`
 entries (it needs a token with Actions write); without it the script only
 reads. A re-run GitHub refuses fails the versions that needed it, with the
 reason in their `detail`; the plan, `ready` included, still holds for the

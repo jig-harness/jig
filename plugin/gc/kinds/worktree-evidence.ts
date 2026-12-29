@@ -1,73 +1,150 @@
 /** Each live condition vetoes on its own; age never establishes lifecycle death. */
 import type { Proof } from "../types.ts";
+import type { IgnoredContent } from "./worktree-ignored.ts";
+
+export type { IgnoredContent };
 export interface WorktreeRequest {
   state: "OPEN" | "MERGED" | "CLOSED";
   head: string;
+  /** The pull request's number, when the forge answered one. */
+  number?: number;
 }
 export interface WorktreeEvidence {
   dirty: boolean;
   hiddenIndexChanges: boolean;
   operation: string | null;
-  ignoredContent: boolean;
+  ignoredContent: IgnoredContent;
+  /**
+   * The one-time archive planned for a worktree created before marking
+   * began: its ignored content no rule accounts for, and its size. Set, the
+   * content is preserved before removal instead of vetoing it.
+   */
+  archive?: { paths: string[]; bytes: number } | null;
   requests: WorktreeRequest[] | null;
   localOnlyCommits: boolean | null;
   mergedHeadCovers: boolean | null;
   aheadOfBase: number | null;
   held: boolean | null;
+  /** Why `held` is null: what made the holder reading unknown. */
+  heldUnknown?: string;
   idleMs: number | null;
+  emptyHeadReflog?: boolean;
+  /**
+   * A workspace runtime manages the worktree and its registry showed no agent
+   * in it (`orcaLiveness`), so collection runs through the runtime rather
+   * than waiting for the opener to share session admission.
+   */
+  coordinated?: boolean;
+  /** The shared-admission opener registered an owner, whose launches all ended. */
+  processOwned?: boolean;
+  /**
+   * An agent tool made the worktree inside the clone (`.claude/worktrees`)
+   * for one subagent, whose session ends with its parent's: no process in it
+   * and the idle guard past stand in for session admission.
+   */
+  agentTool?: boolean;
 }
 const unknown = (reason: string): Proof => ({ state: "unverified", reason });
 const live = (reason: string): Proof => ({ state: "live", reason });
+/** At most 5 names, so an ignored build directory of many files stays a short reason. */
+const NAMED_PATHS_LIMIT = 5;
+export function namedPaths(paths: string[]): string {
+  const shown = paths.slice(0, NAMED_PATHS_LIMIT).join(", ");
+  const rest = paths.length - NAMED_PATHS_LIMIT;
+  return rest > 0 ? `${shown}, and ${rest} more` : shown;
+}
 export function localWorktreeVeto(
   facts: Pick<
     WorktreeEvidence,
-    "dirty" | "hiddenIndexChanges" | "operation" | "ignoredContent"
+    "dirty" | "hiddenIndexChanges" | "operation" | "ignoredContent" | "archive"
   >,
 ): Proof | null {
   if (facts.dirty) return live("uncommitted or untracked changes");
   if (facts.hiddenIndexChanges)
     return live("index flags hide possible changes from git status");
   if (facts.operation) return live(`in-progress ${facts.operation}`);
-  if (facts.ignoredContent)
+  if (facts.ignoredContent.other.length && !facts.archive)
     return {
       state: "finding",
-      reason: "ignored local content has no independent preservation proof",
+      reason: `ignored local content (${namedPaths(facts.ignoredContent.other)}) has no independent preservation proof`,
     };
   return null;
 }
+/** What stands in for session admission, as the evidence says. */
+function coordination(facts: WorktreeEvidence): Coordination {
+  if (facts.processOwned === true) return "process";
+  if (facts.coordinated === true) return "runtime";
+  return facts.agentTool === true ? "agent-tool" : null;
+}
 function lifecycle(facts: WorktreeEvidence): Proof {
+  const coordinated = coordination(facts);
   if (facts.localOnlyCommits === null)
     return unknown("remote commit coverage could not be verified");
-  if (!facts.requests?.length) return withoutRequest(facts.aheadOfBase);
+  if (!facts.requests?.length)
+    return withoutRequest(facts.aheadOfBase, coordinated);
   const merged = facts.requests.some((request) => request.state === "MERGED");
   if (!merged && facts.localOnlyCommits)
     return live("closed pull request has commits on no remote branch");
   if (merged && facts.localOnlyCommits)
-    return mergedCoverage(facts.mergedHeadCovers);
+    return mergedCoverage(facts.mergedHeadCovers, coordinated);
   return candidate(
     merged
       ? "pull request merged; commits are retained on remote branches"
       : "pull request closed; every commit is retained on a remote branch",
+    coordinated,
   );
 }
-function withoutRequest(aheadOfBase: number | null): Proof {
+function withoutRequest(
+  aheadOfBase: number | null,
+  coordinated: Coordination,
+): Proof {
   if (aheadOfBase === null)
     return unknown("base ancestry could not be verified");
   if (aheadOfBase > 0)
     return live("branch without a pull request is ahead of the base");
+  // An agent tool's subagent ends with its session, so a clean tree with no
+  // commit of its own past the idle guard holds nothing the base lacks.
+  if (coordinated === "agent-tool" || coordinated === "process")
+    return candidate(
+      "worktree without a pull request holds no commit the base lacks",
+      coordinated,
+    );
   return {
     state: "finding",
     reason: "worktree without a pull request has no registered session owner",
   };
 }
-function mergedCoverage(covered: boolean | null): Proof {
+function mergedCoverage(
+  covered: boolean | null,
+  coordinated: Coordination,
+): Proof {
   if (covered === null)
     return unknown("merged pull request head ancestry could not be verified");
   return covered
-    ? candidate("merged pull request head covers the worktree's commits")
+    ? candidate(
+        "merged pull request head covers the worktree's commits",
+        coordinated,
+      )
     : live("commits are outside remote branches and merged pull request heads");
 }
-function candidate(reason: string): Proof {
+/** What stands in for session admission: a runtime's registry, an agent tool's lifetime, or nothing. */
+type Coordination = "runtime" | "agent-tool" | "process" | null;
+function candidate(reason: string, coordinated: Coordination): Proof {
+  if (coordinated === "process")
+    return {
+      state: "dead",
+      reason: `${reason}; shared admission owner has only ended launches and dead recorded processes`,
+    };
+  if (coordinated === "runtime")
+    return {
+      state: "dead",
+      reason: `${reason}; the runtime's registry shows no agent at work in it`,
+    };
+  if (coordinated === "agent-tool")
+    return {
+      state: "dead",
+      reason: `${reason}; an agent tool's worktree with no process in it, idle past the guard`,
+    };
   return {
     state: "dead",
     reason,
@@ -77,7 +154,11 @@ function candidate(reason: string): Proof {
 }
 function holderGuard(facts: WorktreeEvidence, guardMs: number): Proof | null {
   if (facts.held === null)
-    return unknown("process holders could not be enumerated");
+    return unknown(
+      facts.heldUnknown === undefined
+        ? "process holders could not be enumerated"
+        : `process holders could not be enumerated: ${facts.heldUnknown}`,
+    );
   if (facts.held)
     return live(
       "a process has a working directory or open file inside the worktree",
@@ -98,5 +179,11 @@ export function classifyWorktree(
     return unknown("pull request inventory could not be verified");
   if (facts.requests.some((request) => request.state === "OPEN"))
     return live("branch has an open pull request");
-  return holderGuard(facts, guardMs) ?? lifecycle(facts);
+  const proof = holderGuard(facts, guardMs) ?? lifecycle(facts);
+  return facts.emptyHeadReflog
+    ? {
+        ...proof,
+        reason: `${proof.reason}; HEAD reflog has no entries, so its observed write time and the worktree’s own times guard idleness`,
+      }
+    : proof;
 }

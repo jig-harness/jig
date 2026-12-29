@@ -11,17 +11,73 @@ import {
 
 import { loopEconomy, leftoverReport, severityWarnings } from "./reports.ts";
 
-import { run, tsArgv } from "./../proc.ts";
+import { describeLeftovers, passLeftovers } from "./restart.ts";
+
+import type { run } from "./../proc.ts";
 
 import { fail, isDigits } from "./../cli.ts";
 
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { reflectDepthPastLast } from "./../state/schema.ts";
 
 import { prepareQuotaSpawn } from "./../quota/index.ts";
 
 import { passEnv } from "./repair.ts";
+
+import {
+  linesSince,
+  narrativeLines,
+  recordedDecisions,
+  stallNotice,
+} from "./restart.ts";
+
+import { recordDriveEvent } from "./rearm.ts";
+
+import { circuitStop } from "./circuit-breaker.ts";
+
+import { driverRuntime } from "./runtime.ts";
+import {
+  type StallReasons,
+  stallReasonsLine,
+  stallReasonsOf,
+} from "./../state/events.ts";
+
+import {
+  CI_HOLD_DEADLOCK,
+  CI_HOLD_DEADLOCK_REASON,
+  CI_HOLD_DEADLOCK_NEXT,
+  finishSince,
+  readRoundFinishes,
+  type RoundFinish,
+  sharedFinish,
+} from "./../state/round-finish.ts";
+
+import { resolveStateDir } from "./../state/store.ts";
+
+import { swallow } from "../../../../../shared/errors.ts";
+
+import { measureStop } from "./stop-measure.ts";
+
+import { exportPolicyBase, policyBaseNotice } from "./policy-base.ts";
+
+import {
+  currentAutonomy,
+  describeAutonomy,
+} from "../../../../../shared/autonomy.ts";
+
+/**
+ * The autonomy level this round's pass decides under, and where it came
+ * from, read afresh each round so a change applies to the next one. An
+ * invalid setting is reported here and refused by the pass's own read.
+ */
+function autonomyLine(): string {
+  try {
+    return describeAutonomy(currentAutonomy());
+  } catch (err) {
+    return `autonomy: unreadable (${err instanceof Error ? err.message : String(err)})`;
+  }
+}
 
 export async function checkRoundStall(
   status: Record<string, unknown>,
@@ -43,67 +99,208 @@ export async function checkRoundStall(
     context.noopRounds,
   );
   context.prevFingerprint = fingerprint;
+  if (context.noopRounds === 0) {
+    context.stallExtraRound = false;
+    context.stallFinishes = [];
+  } else
+    context.stallFinishes = [
+      ...(context.stallFinishes ?? []),
+      await lastPassFinish(context.pr),
+    ];
   if (stallRounds > 0 && context.noopRounds >= stallRounds) {
-    const work = (status.work ?? {}) as Record<string, unknown>;
-    // A count can be null per-field while the fingerprint still matched on
-    // the other one; "?" reads as "unmeasured", which is what null means.
-    const count = (v: unknown) => (typeof v === "number" ? String(v) : "?");
-    const apiHeadShort = String(
-      (status.head as Record<string, unknown> | undefined)?.api ?? "",
-    ).slice(0, 12);
+    const held = sharedFinish(context.stallFinishes ?? []);
+    // Passes that agree are named by their shared finish; a tally beside it
+    // would repeat the same reason.
+    const reasons =
+      held === null
+        ? (stallReasonsOf(context.stallFinishes ?? []) ?? null)
+        : null;
+    const diagnostics = [
+      ...stallDiagnostics(status, context),
+      ...passFinishLines(held, reasons),
+    ];
+    for (const line of diagnostics) console.error(line);
+    // One more round before the stop, with these diagnostics in the pass's
+    // notice: a pass that stood down for a reason it can see past once told
+    // is the measured case, and a second identical gate after it stops.
+    if (!context.stallExtraRound) {
+      context.stallExtraRound = true;
+      context.stallNarrative = await narrativeLines(context.pr);
+      context.passNotice = stallNotice(
+        diagnostics,
+        describeLeftovers(await passLeftovers({ fingerprint: false })),
+      );
+      await recordDriveEvent(context.pr, "restart", "stall");
+      console.error(
+        "  Running ONE more round with these diagnostics in the pass notice before stopping.",
+      );
+      return null;
+    }
     console.error(
-      `the last ${context.noopRounds} completed pass(es) on PR #${context.pr} changed NOTHING this loop can observe:`,
+      `  The extra round changed nothing either. Stopping rather than spending the rest of --max-rounds (${context.maxRoundsN})`,
     );
     console.error(
-      `  head ${apiHeadShort} unmoved, ${count(work.unresolvedThreads)} unresolved thread(s) and`,
+      `  on no-ops; fix why the passes did not act, then re-arm. ($DRIVE_PR_STALL_ROUNDS=${stallRounds}; 0 disables this stop.)`,
     );
-    console.error(
-      `  ${count(work.summaryUnaddressed)} unaddressed summary finding(s), with ${count(work.parkedThreads)} thread(s)`,
-    );
-    console.error(
-      `  and ${count(work.parkedSummaryFindings)} summary finding(s) parked — identical before and after.`,
-    );
-    console.error(
-      "  The SAME thread ids and finding fingerprints, not merely the same totals —",
-    );
-    console.error(
-      "  nothing was resolved, addressed, parked or replaced, and local HEAD did not",
-    );
-    console.error(
-      "  move. A pass that exits 0 without acting — e.g. one that stood down after",
-    );
-    console.error("  mistaking its own parent driver for a competing drive —");
-    console.error(
-      `  looks exactly like this. Stopping rather than spending the rest of --max-rounds (${context.maxRoundsN})`,
-    );
-    console.error(
-      "  on no-ops. Read the pass output above for what it decided, fix why it did",
-    );
-    console.error(
-      `  not act, then re-arm. ($DRIVE_PR_STALL_ROUNDS=${stallRounds}; 0 disables this stop.)`,
-    );
+    for (const line of await stallDecisions(context)) console.error(line);
     // WHY it stopped is above; WHAT it left behind is here. A pass can make
     // substantive, correct edits and still trip this stop by standing down
     // before committing them — the stall predicate keys on what the loop can
     // observe (head, threads, findings), and an uncommitted edit moves none
-    // of those. So the two reports are independent, and the one an operator
-    // acts on FIRST is this one.
-    //
-    // EXECUTE `loopEconomy()` before `leftoverReport()` even though it is
-    // PRINTED after it — the same reordering the CONVERGED path already
-    // uses, for the same reason: `loopEconomy()` is up to 120s of network
-    // work, and an edit landing in that window would make a report that
-    // already ran and printed "clean" false by the time this function
-    // actually returns.
-    // Certifying the worktree LAST, right before the exit, is what keeps
-    // that window as narrow as it can be.
+    // of those. `loopEconomy()` runs before `leftoverReport()` although it
+    // prints after it, so the worktree is certified last, right before the
+    // exit, and an edit landing during the network work is not missed.
     const economyReport = await loopEconomy(context.pr);
     process.stderr.write(await leftoverReport());
     process.stderr.write(economyReport);
+    await recordStallOutcome(status, held);
+    driverRuntime.stallReasons = reasons;
     return STALLED_EXIT;
   }
 
   return null;
+}
+
+/**
+ * Capture the stall's remaining work against the head the gate observed.
+ * The deadlock name needs positive evidence on both sides: local commits the
+ * pull request head lacks, and a failing check the gate's fresh CI read
+ * names on that head. `CI_HOLD_WAIT` also covers ordinary queued or running
+ * checks and transient reads, whose wait clears on its own — naming those a
+ * deadlock parks for a person what a re-drive finishes once the checks
+ * complete. A pull request head the clone cannot read measures the stop's
+ * left work the normal way, against the driven branch's remote ref, so an
+ * unreadable probe never records "no work" over commits the remote lacks.
+ */
+export async function recordStallOutcome(
+  status: Record<string, unknown>,
+  held: { state: string; reason: string } | null,
+): Promise<void> {
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  const holdWaitHead =
+    held?.state === "CI_HOLD_WAIT" &&
+    typeof apiHead === "string" &&
+    /^[0-9a-f]{40}$/.test(apiHead)
+      ? apiHead
+      : undefined;
+  const leftovers = await passLeftovers({
+    fingerprint: false,
+    ...(holdWaitHead === undefined ? {} : { base: holdWaitHead }),
+  });
+  const probed =
+    holdWaitHead === undefined ||
+    (leftovers.unpushed !== null && leftovers.onRemote !== null);
+  if (!probed)
+    console.error(
+      "  CI hold stall: could not read local commits against the pull request head.",
+    );
+  const holdDeadlock =
+    holdWaitHead !== undefined &&
+    probed &&
+    leftovers.onRemote === true &&
+    (leftovers.unpushed ?? 0) > 0 &&
+    namedFailingChecks(status);
+  driverRuntime.stopLeftWork = await measureStop(
+    probed ? leftovers : undefined,
+  );
+  driverRuntime.stallFinish = holdDeadlock
+    ? { state: CI_HOLD_DEADLOCK, reason: CI_HOLD_DEADLOCK_REASON }
+    : held;
+  if (holdDeadlock)
+    console.error(`  ${CI_HOLD_DEADLOCK_REASON}. ${CI_HOLD_DEADLOCK_NEXT}`);
+}
+
+/**
+ * Whether the gate's fresh CI read names a failing check on the head — the
+ * evidence that separates a hold waiting on a check that already failed from
+ * one waiting for queued or running checks to finish. `null`, an unreadable
+ * listing, names nothing and never witnesses a deadlock.
+ */
+function namedFailingChecks(status: Record<string, unknown>): boolean {
+  const failing = status.failingCheckNames;
+  return Array.isArray(failing) && failing.length > 0;
+}
+
+/** What the stalled passes recorded as they finished, as the stop prints it: the state they all ended on, and how each finished. */
+function passFinishLines(
+  held: { state: string; reason: string } | null,
+  reasons: StallReasons | null,
+): string[] {
+  return [
+    ...(held === null
+      ? []
+      : [
+          `  Every one of those passes ended finish-round.ts ${held.state}: ${held.reason}`,
+        ]),
+    ...(reasons === null
+      ? []
+      : [`  How those passes finished: ${stallReasonsLine(reasons)}`]),
+  ];
+}
+
+/**
+ * How the last pass's round finished (`state/round-finish.ts`): the newest
+ * finish recorded since that pass started; `null` when it recorded none or
+ * the state directory cannot be resolved.
+ */
+async function lastPassFinish(pr: string): Promise<RoundFinish | null> {
+  const started = driverRuntime.passStartedAt;
+  if (started === null) return null;
+  try {
+    return finishSince(readRoundFinishes(await resolveStateDir(), pr), started);
+  } catch (error) {
+    swallow(error, "the stalled pass's round finish is unreadable");
+    return null;
+  }
+}
+
+/**
+ * What the passes recorded deciding, as the stall stop prints it: what the
+ * extra round's pass wrote, which names what stops the round now; when it
+ * wrote nothing, the narrative's last lines, said to predate that round,
+ * since what they describe may no longer hold.
+ */
+async function stallDecisions(context: DriveRoundContext): Promise<string[]> {
+  const now = await narrativeLines(context.pr);
+  const fresh = linesSince(context.stallNarrative ?? [], now).slice(-12);
+  if (fresh.length > 0)
+    return [
+      "  What the passes decided (what the extra round's pass recorded, the end of the handoff narrative):",
+      ...fresh.map((line) => `    ${line}`),
+    ];
+  const earlier = await recordedDecisions(context.pr);
+  if (earlier.length === 0)
+    return [
+      "  What the passes decided: nothing recorded in the handoff narrative — read the pass output.",
+    ];
+  return [
+    "  What the passes decided: the extra round's pass recorded nothing. The narrative's last lines predate it, so what they describe may no longer hold:",
+    ...earlier.map((line) => `    ${line}`),
+  ];
+}
+
+/** What the stalled passes left unchanged, as the stop and the notice print it. */
+function stallDiagnostics(
+  status: Record<string, unknown>,
+  context: DriveRoundContext,
+): string[] {
+  const work = (status.work ?? {}) as Record<string, unknown>;
+  // A count can be null per-field while the fingerprint still matched on
+  // the other one; "?" reads as "unmeasured", which is what null means.
+  const count = (v: unknown) => (typeof v === "number" ? String(v) : "?");
+  const apiHeadShort = String(
+    (status.head as Record<string, unknown> | undefined)?.api ?? "",
+  ).slice(0, 12);
+  return [
+    `the last ${context.noopRounds} completed pass(es) on PR #${context.pr} changed NOTHING this loop can observe:`,
+    `  head ${apiHeadShort} unmoved, ${count(work.unresolvedThreads)} unresolved thread(s) and`,
+    `  ${count(work.summaryUnaddressed)} unaddressed summary finding(s), with ${count(work.parkedThreads)} thread(s)`,
+    `  and ${count(work.parkedSummaryFindings)} summary finding(s) parked — identical before and after.`,
+    "  The SAME thread ids, comment versions and finding fingerprints, not merely the same totals —",
+    "  nothing was replied to, resolved, addressed, parked or replaced, and local HEAD did not",
+    "  move. A pass that exits 0 without acting — e.g. one that stood down after",
+    "  mistaking its own parent driver for a competing drive — looks exactly like this.",
+  ];
 }
 
 async function peekRoundState(
@@ -197,7 +394,7 @@ export async function readRoundBudget(
   const apiHead = String(
     (status.head as Record<string, unknown> | undefined)?.api ?? "",
   );
-  const countedRes = await run(tsArgv(driveState, ["rounds", context.pr]), {
+  const countedRes = await runDriveState(["rounds", context.pr], {
     stderr: "inherit",
   });
   if (countedRes.code !== 0) {
@@ -223,7 +420,7 @@ export async function readRoundBudget(
   // still be reading state from BEFORE this round's commit, understating
   // `reflectDepthPastLast` by exactly one round every time (caught in
   // testing after the restructuring away from charge-then-refund).
-  const peekRes = await run(tsArgv(driveState, ["get", context.pr]), {
+  const peekRes = await runDriveState(["get", context.pr], {
     stderr: "inherit",
   });
   if (peekRes.code !== 0) {
@@ -240,7 +437,11 @@ export async function readRoundBudget(
   const countedRaw = countedRes.stdout.trim();
   const counted = isDigits(countedRaw) ? Number.parseInt(countedRaw, 10) : 0;
   const round = Math.max(counted, peekedAttempts);
-  if (counted > context.maxRoundsN || peekedAttempts > context.maxRoundsN) {
+  // The round ceiling and the wall-clock cap stop before the budget's own
+  // bound: a pull request past either is a person's to drive on.
+  const circuit = await circuitStop(context.circuit, counted, context.dryRun);
+  if (circuit !== null) return circuit;
+  if (counted > context.maxRoundsN || peekedAttempts > context.maxAttemptsN) {
     console.error(
       `hit --max-rounds (${context.maxRoundsN}) on PR #${context.pr} without converging`,
     );
@@ -252,9 +453,15 @@ export async function readRoundBudget(
     return MAX_ROUNDS_EXIT;
   }
 
+  context.budgetAtLimit =
+    counted >= context.maxRoundsN && peekedAttempts >= context.maxAttemptsN;
   console.error(
     `--- round ${round}/${context.maxRoundsN} on PR #${context.pr} ---`,
   );
+  const policyBase = await exportPolicyBase(context.pr);
+  console.error(autonomyLine());
+  const policyNotice = policyBaseNotice(policyBase);
+  if (policyNotice !== null) console.error(policyNotice);
   console.error(reasonLine);
   process.stderr.write(await severityWarnings(context.pr));
 

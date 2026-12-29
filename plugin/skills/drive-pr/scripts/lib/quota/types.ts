@@ -4,7 +4,7 @@
  *
  * WHY AN ADAPTER SEAM AT ALL. `drive.ts` spawns an arbitrary pass command —
  * `claude -p`, `codex exec`, or whatever else a caller puts after `--` — and
- * the skill's whole portability claim (SKILL.md § Runtime) is that the scripts
+ * the skill's whole portability claim (references/states.md § Runtime) is that the scripts
  * do not care which. Quota is the first thing in this skill that has to care,
  * because the wall is announced in a vendor-specific place, in a
  * vendor-specific format, with vendor-specific fidelity. The seam keeps that
@@ -45,6 +45,11 @@
  * report `unknown`, and `unknown` is treated exactly like `weekly` — stop and
  * notify. Sleeping on a guess is the one outcome that can strand a drive for
  * days, which is the failure this whole module exists to prevent.
+ *
+ * On a provider account the window is the class of the provider's refusal
+ * instead (`provider.ts`): `rate-limited` reopens at the reset it carries and
+ * is slept through as a short window is; `too-costly` and `unauthorized`
+ * stop the drive, and the class travels in its park to the dispatcher.
  */
 import {
   closeSync,
@@ -54,8 +59,10 @@ import {
   openSync,
   readSync,
 } from "node:fs";
+import { swallow } from "../../../../../shared/errors.ts";
+import type { ProviderRefusalClass } from "../../../../../shared/outbound/provider-refusal.ts";
 
-export type QuotaWindow = "short" | "weekly" | "unknown";
+export type QuotaWindow = "short" | "weekly" | "unknown" | ProviderRefusalClass;
 
 export interface QuotaBlock {
   /** The adapter that recognised this — `claude`, `codex`. */
@@ -66,7 +73,7 @@ export interface QuotaBlock {
    * could not resolve an instant. `null` is never "reopens now": every
    * consumer treats an unresolved reset as unsleepable, the same as `weekly`.
    */
-  resetAt: Date | null;
+  resetAt: Temporal.Instant | null;
   /**
    * When the EVIDENCE was recorded — the record's own `timestamp` field, not
    * `resetAt`. This is what "newest wall across every vendor" means: an
@@ -75,7 +82,7 @@ export interface QuotaBlock {
    * resolved a reset instant, regardless of which one was actually seen more
    * recently.
    */
-  observedAt: Date;
+  observedAt: Temporal.Instant;
   /**
    * The verbatim evidence, trimmed to one line — the vendor's own wording, so
    * a log or a handoff shows what was actually read rather than this module's
@@ -84,6 +91,12 @@ export interface QuotaBlock {
   evidence: string;
   /** Absolute path of the file the evidence was read from. */
   source: string;
+  /**
+   * For an `unauthorized` block, whether the refusal came before the pass's
+   * first model turn, so the pass changed nothing. Only such a refusal
+   * releases a repair pass uncharged; absent when the adapter cannot say.
+   */
+  atStartup?: boolean;
 }
 
 export interface DetectOpts {
@@ -100,7 +113,7 @@ export interface DetectOpts {
    * from THIS pass's wall, and a drive re-armed after an earlier block would
    * immediately re-read that stale block and park itself again.
    */
-  since: Date;
+  since: Temporal.Instant;
   /**
    * The instant detection is running, injected rather than read inline so a
    * test can pin it. A transcript or rollout is append-only but not
@@ -111,7 +124,7 @@ export interface DetectOpts {
    * unrelated pass failure to stale evidence. Bounded above by `now` plus a
    * small allowance for real clock skew between the writer and this process.
    */
-  now: Date;
+  now: Temporal.Instant;
   /**
    * Every session file that ALREADY EXISTED when the pass was spawned —
    * `snapshotQuotaSessions`, called immediately before the spawn. Evidence
@@ -185,6 +198,13 @@ export interface DetectOpts {
    * name fall back to `preexistingSessions` + `cwd` + `since`.
    */
   correlation?: SpawnCorrelation;
+  /**
+   * Called with the adapter's vendor when its detection-time walk was cut
+   * short by either bound and it found no wall: "no wall" is then not a
+   * finding, and the caller says so where a person reads the stop (the
+   * drive's closing report), beside the line the adapter prints.
+   */
+  onScanTruncated?: (vendor: string) => void;
 }
 
 /**
@@ -234,6 +254,21 @@ export interface PreparedSpawn {
  * on `DetectOpts.now` is meant to still reject.
  */
 export const MAX_CLOCK_SKEW_MS = 5 * 60 * 1000;
+
+/**
+ * Match whole-second transcript timestamps and filesystem mtimes without
+ * rejecting a record written in the pass's first millisecond-precise second.
+ * The upper bound permits only the shared, bounded amount of clock skew.
+ */
+export function detectionTimeBounds(opts: Pick<DetectOpts, "since" | "now">): {
+  sinceFloorMs: number;
+  untilMs: number;
+} {
+  return {
+    sinceFloorMs: Math.floor(opts.since.epochMilliseconds / 1000) * 1000,
+    untilMs: opts.now.epochMilliseconds + MAX_CLOCK_SKEW_MS,
+  };
+}
 
 /**
  * Whether a record's `cwd` places it in the worktree this drive is running
@@ -308,11 +343,8 @@ export const MAX_TRANSCRIPT_READ_BYTES = 8 * 1024 * 1024;
  * assumes Codex's Y/M/D directories are visited in any particular order
  * either), so there is no way to guarantee "stop after the newest N" short
  * of stat-ing everything first — the exact cost this bound exists to cap.
- * Hitting it on a real machine would mean a tree many orders of magnitude
- * larger than anything measured so far; the honest residual is that a tree
- * THAT large could have its newest file skipped if the walk reaches the cap
- * before reaching it, which is a materially better failure mode than the
- * previously fully-unbounded scan.
+ * A large tree can have its newest file skipped if the walk reaches the cap
+ * before reaching it. The truncated flag records that the read is incomplete.
  *
  * A SECOND residual appears once `snapshotSessions` shares this walk:
  * the snapshot and the later detection scan are two separate
@@ -323,8 +355,8 @@ export const MAX_TRANSCRIPT_READ_BYTES = 8 * 1024 * 1024;
  * calls do not share, so it can diverge the two walks even while both stay
  * under this entry count. Below both caps the two
  * walks enumerate the same set and the divergence cannot occur at all; the
- * measured tree on the machine this was written for scans ~7,400 entries,
- * well under the count cap. Once either walk truncates, `CandidateScan.truncated`
+ * count includes directories and subagent transcript entries, not only
+ * top-level transcripts. Once either walk truncates, `CandidateScan.truncated`
  * says so and `DetectOpts.preexistingSessionsTruncated` carries it to
  * `detect`, which is what stops the missed file from being silently read as
  * new — see that field's own doc comment for the (adapter-scoped) residual
@@ -374,7 +406,7 @@ export function maxCandidateScanMs(): number {
  * circuit breakers are tested deterministically: no test needs to
  * manufacture `MAX_CANDIDATE_FILES_SCANNED` files or wait real milliseconds
  * for `maxCandidateScanMs()` to elapse. Production call sites pass their own
- * `scanned` counter and `Date.now()` twice (once to compute `deadlineAt`,
+ * `scanned` counter and `currentMs()` twice (once to compute `deadlineAt`,
  * once here) — this function itself reads no clock and counts nothing, so
  * it cannot drift from what its caller actually measured.
  */
@@ -439,14 +471,23 @@ export function forEachDirEntry(
   try {
     handle = opendirSync(dir);
   } catch (err) {
-    return isConfirmedAbsence(err);
+    if (isConfirmedAbsence(err)) return true;
+    swallow(
+      err,
+      "directory scan could not be opened; absence is not confirmed",
+    );
+    return false;
   }
   try {
     for (;;) {
       let entry: Dirent | null;
       try {
         entry = handle.readSync();
-      } catch {
+      } catch (err) {
+        swallow(
+          err,
+          "directory scan could not be completed; absence is not confirmed",
+        );
         return false;
       }
       if (entry === null) return true;
@@ -528,10 +569,31 @@ export function readFullySync(
   return filled;
 }
 
+/** A bounded tail read: its text, and whether the read reached the file's first byte. */
+export interface BoundedTailRead {
+  text: string;
+  /**
+   * Whether `text` starts at the file's beginning. A tail that begins
+   * mid-file has dropped the prefix the cap left out, so nothing the
+   * beginning held is visible in `text` — a caller reading "was there no
+   * earlier work" from the tail cannot answer it from a `fromStart: false`
+   * read.
+   */
+  fromStart: boolean;
+}
+
 export function readBoundedTail(
   path: string,
   maxBytes: number = MAX_TRANSCRIPT_READ_BYTES,
 ): string {
+  return readBoundedTailInfo(path, maxBytes).text;
+}
+
+/** `readBoundedTail` with the bounds it read, for a caller that must know what the tail left out. */
+export function readBoundedTailInfo(
+  path: string,
+  maxBytes: number = MAX_TRANSCRIPT_READ_BYTES,
+): BoundedTailRead {
   const fd = openSync(path, "r");
   try {
     const size = fstatSync(fd).size;
@@ -539,14 +601,20 @@ export function readBoundedTail(
     if (start === 0) {
       const buf = Buffer.alloc(size);
       const filled = readFullySync(fd, buf, 0);
-      return buf.subarray(0, filled).toString("utf8");
+      return {
+        text: buf.subarray(0, filled).toString("utf8"),
+        fromStart: true,
+      };
     }
     const length = size - start;
     const buf = Buffer.alloc(length);
     const filled = readFullySync(fd, buf, start);
     const text = buf.subarray(0, filled).toString("utf8");
     const firstNewline = text.indexOf("\n");
-    return firstNewline === -1 ? "" : text.slice(firstNewline + 1);
+    return {
+      text: firstNewline === -1 ? "" : text.slice(firstNewline + 1),
+      fromStart: false,
+    };
   } finally {
     closeSync(fd);
   }
@@ -564,6 +632,13 @@ export interface QuotaAdapter {
    * throw here would replace a real diagnosis with this module's own stack.
    */
   detect(opts: DetectOpts): QuotaBlock | null;
+  /**
+   * Whether the session's last record is still the wall `block` names, for a
+   * reader whose records are not Claude Code's. Optional: without it the
+   * dispatch probe reads the record as Claude Code's rate-limit error.
+   * MUST NOT THROW.
+   */
+  isStillWall?(block: QuotaBlock, sessionId: string): boolean;
   /**
    * Every session file this adapter would consider evidence, RIGHT NOW —
    * unfiltered by mtime, because the question is "what already exists", not
@@ -624,4 +699,18 @@ export interface QuotaAdapter {
     argv: readonly string[],
     env: NodeJS.ProcessEnv,
   ): PreparedSpawn | null;
+}
+
+/**
+ * Say that an adapter's detection-time walk was cut short before it found a
+ * wall: `message` on the driver's output, and `opts.onScanTruncated` for the
+ * caller that carries it to where a person reads the stop.
+ */
+export function reportTruncatedScan(
+  opts: DetectOpts,
+  vendor: string,
+  message: string,
+): void {
+  console.error(message);
+  opts.onScanTruncated?.(vendor);
 }

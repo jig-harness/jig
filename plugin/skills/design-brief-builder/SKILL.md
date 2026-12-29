@@ -1,7 +1,7 @@
 ---
 name: design-brief-builder
-description: "Prepare a numbered brief for an external design session, derive its facts, and merge the returned bundle against repository fixes before a mechanical browser landing check. Use for external design preparation and handback."
-user-invocable: true
+description: "Prepare a numbered brief for an external design session, derive its facts, and merge the returned bundle before a browser landing check. Not for building or tuning UI code."
+disable-model-invocation: true
 allowed-tools:
   - Read
   - Grep

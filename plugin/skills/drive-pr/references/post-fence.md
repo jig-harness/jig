@@ -1,5 +1,15 @@
 # The `POST` fence is an optional dependency
 
+## Contents
+
+- [Why an absent `drive-pr` may skip](#why-an-absent-drive-pr-may-skip)
+- [Why the fence is not vendored into `resolve-review-comments`](#why-the-fence-is-not-vendored-into-resolve-review-comments)
+- [Why the integration is not declared in a manifest](#why-the-integration-is-not-declared-in-a-manifest)
+- [The residual](#the-residual)
+- [What would change this decision](#what-would-change-this-decision)
+- [Note: a second cross-skill spawn exists, and it is NOT a fence](#note-a-second-cross-skill-spawn-exists-and-it-is-not-a-fence)
+- [Note: the existing parity copies have no drift gate](#note-the-existing-parity-copies-have-no-drift-gate)
+
 **Where the fence is installed**, no **outcome reply or summary-finding answer**
 reaches GitHub without first meeting the lease, so a pass whose lease another
 live session has taken over cannot get an irreversible `**accepted**` onto a
@@ -14,11 +24,12 @@ not, are what follows. Take the guarantee as conditional and read on; do not
 quote the first sentence on its own.
 
 The guarantee is also scoped to the fenced callers below and
-not to every drive-authored post: `announce-merge-ready.ts` posts and deletes
-its own announcement comment directly, with no fence — it is gated on
-convergence, CI and a clean tree instead, and its comment is one this repo's
-own tooling withdraws rather than an unrepairable entry in the
-reviewer-scoring sample. Extending the fence to it is a separate question this
+not to every drive-authored post: `announce-merge-ready.ts` posts and
+withdraws its own announcement as a claim of the shared forge-claims module
+(`shared/records/forge-claims.ts`), with no lease fence — it is gated on
+convergence, CI, a clean tree and the claim's read-back instead, and its
+comment is one this repo's own tooling withdraws rather than an
+unrepairable entry in the reviewer-scoring sample. Extending the fence to it is a separate question this
 page does not decide. The fenced callers meet it differently, and that is the
 whole subject of this page:
 
@@ -242,6 +253,6 @@ compare the *shared* export set symbol by symbol; none exists.
 None of that changes the decision above — it argues for it. The reason to keep
 the lease reader out of `resolve-review-comments` is precisely that a hand-ported
 copy drifts, and the copy that drifted here is the cheap one, whose contract
-belongs to the runtime. A copy of `drive-pr`'s lease file format would be the
+belongs to the runtime. A copy of `drive-pr`'s lease rows' format would be the
 expensive one, and its drift would be silent in the direction that posts.
 This decision introduces no new copy, so it adds no gate.

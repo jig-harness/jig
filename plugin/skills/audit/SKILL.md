@@ -1,7 +1,8 @@
 ---
 name: audit
-description: "Audit a repository against Jig's practice modules: check its Jig configuration, score each module's maturity criteria with file-path evidence against the target profile, compare with the last audit's committed record, and report prioritized recommendations as an HTML audit sheet; records the team's decisions when pasted back. Read-only unless asked to apply a recommendation. Use to see where a repository stands, re-check it for drift, or compare several repositories."
+description: "Audit a repository against Jig's practice modules: validate configuration, score maturity with evidence, compare against the committed audit, and recommend priorities in HTML. Writes its audit record; changes nothing else unless applying."
 argument-hint: "[apply <ref> ...] | [portfolio <name>=<record> ...] | (paste an audit_feedback block)"
+disable-model-invocation: true
 allowed-tools: "Read Write Edit Grep Glob Agent Bash(bun *) Bash(git *) Bash(gh *)"
 ---
 
@@ -98,13 +99,30 @@ bun "${CLAUDE_SKILL_DIR}/scripts/config-fit.ts"
 
 It checks the repository's `.config/jig.yaml` against the plugin's
 configuration schema (`${CLAUDE_SKILL_DIR}/config-schema.yaml`) and against the
-repository: unknown, refused and deprecated fields, wrong types, what the
-skills' own validation rejects, commands and paths that do not exist, required
-checks that never run, a tracker that cannot be reached, declared values the
+repository: unknown, refused, retired and deprecated fields, wrong types, what the
+skills' own validation rejects (a rule that names an unknown fact or gives a
+value of the wrong kind, in any field the
+[rule matchers' chapter](../../protocol/rule-matchers.md) lists, included), commands and paths that do not exist, required
+checks that never run, a tracker that cannot be reached (on Jira, with each
+`issue_tracker.jira.field_labels` entry resolved against the site), configured
+facet stores that cannot be used (GitHub, Jira and Linear; on Jira, a facet's
+field missing from the create screen of an issue type Jig files), Jira's
+estimate of the open issues before and after `issue_tracker.jira.pool_issue_types`
+limits the pool (one estimate request each; the transport may resend one after a transient failure; past 5 seconds the counts are a warning,
+`unchecked:issue_tracker.pool_scope`, naming the bound), recent integration-branch commit subjects that do not follow
+`pull_requests.title_pattern` (an inference about pull request titles that holds
+for squash merges; merge or rebase merging leaves other subjects), a base `pull_requests.base_rules`
+names that the repository lacks, declared values the
 repository contradicts, tracker labels that the label taxonomy
 (`issue_tracker.taxonomy`, or `label-taxonomy.yaml` when that is unset) does
 not define, a `review.taxonomy.types` that differs from that taxonomy
-(`taxonomy:<field>`), and settings its shape suggests. Each finding has an id
+(`taxonomy:<field>`), a repository that keeps issue facets on its tracker and
+runs no weekly sweep for issues filed without them
+(`suggestion:issue_tracker.sweep`), a comment-only scheduled sweep without
+`--position <file>` to reach issues past the read cap
+(`suggestion:issue_tracker.sweep.position`), workflow steps that open pull requests
+(`peter-evans/create-pull-request`, `gh pr create`) without an `automation:`
+label (`suggestion:automation-labels`), and settings its shape suggests. Each finding has an id
 (`config/<id>`). Exit 1 means at least one error; it is a finding, not a reason
 to stop. Without network access or `gh`, add `--offline`; the forge and
 tracker questions are then reported as unchecked, never as passing.
@@ -112,8 +130,12 @@ tracker questions are then reported as unchecked, never as passing.
 It judges the repository's file alone: the user file (`~/.jig/jig.yaml`) and
 `JIG__*` variables belong to whoever runs the audit. What they add on this
 machine is reported as facts (`fact:user-layer`, `fact:environment-layer`),
-and a user file that sets a field only a repository may set is a warning
-(`fact:user-layer-refused`). The tracker check is the exception: it probes the
+a user file that sets a field only a repository may set is a warning
+(`fact:user-layer-refused`), and so is one whose `drive.pass_args`,
+`drive.codex_pass_args` or `drive.codex_bypass` a drive would stop on
+(`fact:user-layer-invalid`). A
+repository's file that sets a field only the host may is an error, whatever it
+sets it to (`user-only:<field>`). The tracker check is the exception: it probes the
 tracker the skills here select, so it reads all three layers, and layers that
 cannot be loaded are an error, since every skill here refuses them too.
 
@@ -144,18 +166,18 @@ show branch protection and the other host settings as unchecked.
 
 ## 2. Surveys and stack
 
-Write the draft record first (step 3): the surveys
-score into copies of it. Run the survey prompts in
+Write the draft record first (step 3) and slice it by survey so each
+subagent reads only its own modules' criteria and never writes the draft
+([survey workers](references/survey-workers.md)). Run the survey prompts in
 `${CLAUDE_SKILL_DIR}/references/survey-prompts/` as read-only surveys, each
 with `00-shared-preamble.md` prepended and given `<scratch>/fit.json` (the
-host facts step 1 read, so no survey queries the host again) and the draft.
-Each returns its synthesis and answers for its own modules' open criteria,
-in the format `record.ts`’s `fill` operation reads. Run them in parallel subagents where
-the harness has them; otherwise one after another, with the same evidence
-rules. A repository of under about 300 tracked files needs no subagents:
-survey it yourself, prompt by prompt. Parallel surveys of a mature
-repository take a few hundred thousand tokens in all; say so before
-starting when the user may not expect it.
+host facts step 1 read, so no survey queries the host again) and its own
+module-sliced draft. Each returns its synthesis and answers for its own
+modules' open criteria, in the format `record.ts`’s `fill` operation reads.
+Run them in parallel subagents where the harness has them; otherwise one
+after another, with the same evidence rules. Under about 300 tracked files,
+survey it yourself, prompt by prompt. A mature repository's parallel
+surveys take a few hundred thousand tokens: say so before starting.
 
 For M12's merge-conflict evidence where work runs in parallel, run the
 sibling skill's read-only replay once from the target repository:
@@ -213,7 +235,7 @@ the commit out into a temporary worktree and keeps it: the draft's first
 line, `# snapshot: <dir>`, names it. Every survey reads the repository's
 files there, not the checkout's, so pass that folder to the surveys. When the
 record is done, remove it with
-`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git worktree remove --force <dir>`.
+`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git worktree remove --force <dir>`.
 
 The draft holds one entry per criterion of every module, with the criterion
 and its pass bar as comments and the prior audit's answer when there is one
@@ -243,6 +265,12 @@ that disagree, and say what is still unscored. Before accepting a survey's answe
 against the files: every `mechanical` score and one claim per module.
 Score from the survey
 results; read the files yourself where a survey did not settle a criterion. A
+survey that reports a required criterion unresolved, because evidence that
+could change its score could not be read (an unchecked host channel, or a
+setting only an administrator can see), has not answered it: close the gap
+yourself, and if you cannot, stop and report the audit incomplete, naming the
+criterion and the evidence you could not read. A criterion that evidence
+cannot change is scored as usual. A
 probe's `absent` stands unless you find what the probe could not see; then
 score it and replace the evidence with your own. Evidence beginning `probe: `
 marks a score the probe decided, and the sheet credits the probe only for
@@ -478,6 +506,5 @@ and follow `${CLAUDE_SKILL_DIR}/references/portfolio-methodology.md` with
 - No finding without file-path evidence, or the search that found nothing.
 - A setting you could not read is **unchecked**, never assumed.
 - Do not repeat a declined recommendation while it is held.
-- Read-only: the audit writes `.config/jig-audit.yaml` and nothing else in
-  the repository; the sheet and its text go to the scratch folder unless the
-  user names a folder.
+- Read-only: the audit writes only `.config/jig-audit.yaml` in the repo;
+  the sheet and its text go to the scratch folder unless a folder is named.

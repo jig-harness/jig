@@ -1,5 +1,12 @@
 # Scar classes, the keep test, and where removed content goes
 
+## Contents
+
+- [Scar classes](#scar-classes)
+- [What is not a scar: the keep test](#what-is-not-a-scar-the-keep-test)
+- [Where removed content goes](#where-removed-content-goes)
+- [Registers: the closure invariant, and the completeness-register exception](#registers-the-closure-invariant-and-the-completeness-register-exception)
+
 This is the de-scarring rule the `descar` skill applies when the repository's
 own wiki schema does not spell it out in this detail. Where the repository's
 schema does, the schema wins; where it is stricter (a register's own closure

@@ -1,6 +1,9 @@
 /** One bounded, platform-native snapshot for identity and descendant checks. */
 import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { swallow } from "./errors.ts";
+import { parseMs } from "./time.ts";
+import { fixtureObserver } from "./fixture-observer.ts";
 
 export interface ProcessRow {
   pid: number;
@@ -12,6 +15,38 @@ export interface ProcessRow {
   /** Windows has no POSIX zombies and uses R for an extant process. */
   stat: string;
   args: string;
+}
+
+const LSTART_TEXT =
+  /^\w{3} (\w{3}) +(\d{1,2}) (\d{2}):(\d{2}):(\d{2}) (\d{4})$/;
+const MONTHS = "JanFebMarAprMayJunJulAugSepOctNovDec";
+
+/**
+ * A row's `start` in milliseconds since the epoch: `ps`'s
+ * `Www Mon DD HH:MM:SS YYYY`, a wall clock read in `timeZone` (by default the
+ * machine's, which `ps` wrote it in), or Windows's ISO time as it is; `NaN`
+ * for any other text.
+ */
+export function processStartMs(
+  text: string,
+  timeZone: string = Temporal.Now.timeZoneId(),
+): number {
+  const m = LSTART_TEXT.exec(text.trim());
+  if (m === null) return parseMs(text);
+  const month = MONTHS.indexOf(m[1] ?? "") / 3 + 1;
+  if (!Number.isInteger(month) || month < 1) return Number.NaN;
+  const [day, hour, minute, second, year] = [m[2], m[3], m[4], m[5], m[6]].map(
+    Number,
+  ) as [number, number, number, number, number];
+  try {
+    return Temporal.ZonedDateTime.from(
+      { year, month, day, hour, minute, second, timeZone },
+      { overflow: "reject" },
+    ).epochMilliseconds;
+  } catch (error) {
+    if (error instanceof RangeError) return Number.NaN;
+    throw error;
+  }
 }
 
 export function parsePosixProcessTable(output: string): ProcessRow[] | null {
@@ -33,6 +68,91 @@ export function parsePosixProcessTable(output: string): ProcessRow[] | null {
     });
   }
   return rows.length ? rows : null;
+}
+
+/**
+ * Linux's ps lstart is only precise to one second. A caller that holds a
+ * process tree can opt into /proc's start tick, so a PID reused within that
+ * second is not adopted. Ordinary process identities retain ps's portable
+ * form for compatibility with persisted locks.
+ */
+export function preciseLinuxIdentity(
+  row: ProcessRow,
+  readProc: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): ProcessRow {
+  if (process.platform !== "linux") return row;
+  try {
+    const stat = readProc(`/proc/${row.pid}/stat`);
+    const close = stat.lastIndexOf(")");
+    if (close < 0) return row;
+    const fields = stat
+      .slice(close + 2)
+      .trim()
+      .split(/\s+/);
+    // Fields after comm begin at state (field 3). Bind the tick to this ps
+    // row's stable ancestry before retaining it: a pid can be reused between
+    // the two reads. State is intentionally excluded because it can change
+    // while one process remains live.
+    const [, ppid, pgrp] = fields;
+    if (Number(ppid) !== row.ppid || Number(pgrp) !== row.pgid)
+      return { ...row, start: "" };
+    // starttime is field 22.
+    const ticks = fields[19];
+    if (ticks && /^\d+$/.test(ticks))
+      return { ...row, start: `${row.start} [linux-start:${ticks}]` };
+  } catch {
+    // A process can exit between ps and /proc. Keep the portable identity;
+    // callers preserve a precision-only change as uncertain.
+  }
+  return row;
+}
+
+function childrenByParent(rows: readonly ProcessRow[]): Map<number, number[]> {
+  const byPpid = new Map<number, number[]>();
+  for (const row of rows) {
+    let children = byPpid.get(row.ppid);
+    if (children === undefined) {
+      children = [];
+      byPpid.set(row.ppid, children);
+    }
+    children.push(row.pid);
+  }
+  return byPpid;
+}
+
+function reachablePids(
+  rows: readonly ProcessRow[],
+  seedPids: Iterable<number>,
+): Set<number> {
+  const byPpid = childrenByParent(rows);
+  const reachable = new Set<number>(seedPids);
+  const queue = [...reachable];
+  for (let i = 0; i < queue.length; i++) {
+    for (const child of byPpid.get(queue[i] as number) ?? []) {
+      if (!reachable.has(child)) {
+        reachable.add(child);
+        queue.push(child);
+      }
+    }
+  }
+  return reachable;
+}
+
+/**
+ * Enrich only `seedPids` and their descendants in `rows` with `/proc` start
+ * ticks on Linux, avoiding a host-wide `/proc/<pid>/stat` read on every poll.
+ */
+export function preciseLinuxSubtree(
+  rows: ProcessRow[],
+  seedPids: Iterable<number>,
+  readProc: (path: string) => string = (path) => readFileSync(path, "utf8"),
+): ProcessRow[] {
+  if (process.platform !== "linux") return rows;
+  const reachable = reachablePids(rows, seedPids);
+  if (reachable.size === 0) return rows;
+  return rows.map((row) =>
+    reachable.has(row.pid) ? preciseLinuxIdentity(row, readProc) : row,
+  );
 }
 
 /** Decode one CIM row; inaccessible properties retain an explicit unknown identity. */
@@ -97,6 +217,8 @@ const WINDOWS_SNAPSHOT =
 /** Unavailable or malformed enumeration is unknown, never an empty tree. */
 export async function processTable(
   timeoutSec = 5,
+  timeZone?: string,
+  preciseLinux = false,
 ): Promise<ProcessRow[] | null> {
   const windows = process.platform === "win32";
   const argv = windows
@@ -113,11 +235,17 @@ export async function processTable(
   // this very process table to end a Windows child tree. Its direct, bounded
   // native probe has no descendants and cannot recursively enumerate itself.
   return new Promise((resolve) => {
-    const child = spawn(argv[0] as string, argv.slice(1), {
-      stdio: ["ignore", "pipe", "pipe"],
-      env: { ...process.env, LC_ALL: "C" },
-      windowsHide: true,
-    });
+    const child = fixtureObserver(() =>
+      spawn(argv[0] as string, argv.slice(1), {
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          LC_ALL: "C",
+          ...(!windows && timeZone !== undefined ? { TZ: timeZone } : {}),
+        },
+        windowsHide: true,
+      }),
+    );
     let output = "";
     let stderrTail = "";
     let done = false;
@@ -168,7 +296,11 @@ export async function processTable(
         code === 0
           ? windows
             ? parseWindowsProcessTable(output)
-            : parsePosixProcessTable(output)
+            : (() => {
+                const parsed = parsePosixProcessTable(output);
+                if (!preciseLinux || parsed === null) return parsed;
+                return parsed.map((row) => preciseLinuxIdentity(row));
+              })()
           : null,
       ),
     );

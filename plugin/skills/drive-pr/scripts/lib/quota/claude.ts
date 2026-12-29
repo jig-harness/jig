@@ -17,40 +17,58 @@
  *    "message":{"content":[{"type":"text",
  *      "text":"You've hit your session limit · resets 3:20am (Europe/Amsterdam)"}]}}
  *
- * WHAT THIS ADAPTER CANNOT DO, stated rather than papered over: it has never
- * seen a WEEKLY wall. Every `rate_limit` record in 371 samples here is the
- * five-hour "session limit" wording. So `session limit` is the only phrasing
- * classified `short`; every other recognised `rate_limit` is `unknown`, which
- * the caller treats exactly like `weekly` — stop and notify. That is the
- * correct behaviour for a weekly wall arriving in wording we have not seen,
- * and adding its recogniser later is additive. Guessing `short` from an
- * unrecognised phrase is the one mistake that would sleep a drive for days.
+ * TWO WORDINGS ARE RECOGNISED, each only as a whole text block:
+ *
+ *   - the five-hour notice, `You've hit your session limit · resets 3:20am
+ *     (Europe/Amsterdam)`, classified `short` with the next occurrence of
+ *     that clock as its reset;
+ *   - the weekly notice, `You've hit your weekly limit · resets Nov 27, 11am
+ *     (Europe/Amsterdam)`, classified `weekly` with the dated reset it
+ *     states, when that reset resolves and falls within a week and a day of
+ *     the record.
+ *
+ * Every other `rate_limit` record, including a weekly notice whose reset does
+ * not resolve, is `unknown` with no reset, which the caller treats exactly
+ * like `weekly` — stop and notify. Guessing `short` from an unrecognised
+ * phrase is the one mistake that would sleep a drive for days.
  */
 
 import { randomUUID } from "node:crypto";
-import { statSync } from "node:fs";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import {
   belongsToWorktree,
   type CandidateScan,
   type DetectOpts,
-  forEachDirEntry,
-  isConfirmedAbsence,
-  MAX_CANDIDATE_FILES_SCANNED,
-  MAX_CLOCK_SKEW_MS,
-  maxCandidateScanMs,
+  detectionTimeBounds,
   type PreparedSpawn,
   type QuotaAdapter,
   type QuotaBlock,
-  readBoundedTail,
-  scanBudgetExceeded,
+  readBoundedTailInfo,
+  reportTruncatedScan,
 } from "./types.ts";
 import {
+  DATED_RESET_CLAUSE_RE,
+  matchDatedResetClauseText,
   matchResetClauseText,
+  parseDatedResetClause,
   parseResetClause,
   RESET_CLAUSE_RE,
 } from "./wallclock.ts";
+import { parseMs } from "../../../../../shared/time.ts";
+import {
+  isWallRecord,
+  mayHoldWall,
+  onProviderAccount,
+  providerBlockOf,
+} from "./provider.ts";
+import {
+  afterStartup,
+  isWorkLine,
+  markStartup,
+  signInBlockOf,
+  workLineOfThisPass,
+} from "./sign-in.ts";
+import { candidateFiles, withSessionFiles } from "./claude-transcripts.ts";
 
 // The measured notice (this file's header comment) is a SELF-CONTAINED text
 // block — the phrase, then the reset clause, and nothing else. Every earlier
@@ -68,112 +86,73 @@ const SESSION_LIMIT_NOTICE_RE = new RegExp(
   "i",
 );
 
-/**
- * Where Claude Code keeps transcripts. Overridable so the tests can point at a
- * fixture tree without writing to a developer's real one.
- */
-function projectsRoot(): string {
-  const override = process.env.DRIVE_PR_CLAUDE_PROJECTS_DIR;
-  if (override !== undefined && override !== "") return override;
-  // `CLAUDE_CONFIG_DIR` relocates Claude Code's own state directory — an
-  // execution service may provision it per slot outside the worktree (for
-  // example `CLAUDE_CONFIG_DIR=/srv/agents/<slot>/claude`). See the Codex
-  // adapter's identical `CODEX_HOME` handling.
-  const configDir = process.env.CLAUDE_CONFIG_DIR;
-  return configDir !== undefined && configDir !== ""
-    ? join(configDir, "projects")
-    : join(homedir(), ".claude", "projects");
-}
+/** The weekly notice, anchored end to end the same way, on the dated reset clause. */
+const WEEKLY_LIMIT_NOTICE_RE = new RegExp(
+  `^you(?:'|’)ve hit your weekly limit\\s*·\\s*${DATED_RESET_CLAUSE_RE.source}$`,
+  "i",
+);
 
 /**
- * Files are found by MTIME and confirmed by CONTENT, never by the directory
- * name. Claude Code derives a project directory from the cwd by a punctuation
- * substitution it has changed before and does not document; a driver that
- * computed that slug would silently stop finding evidence the day it changes,
- * and silently-stops-detecting is the failure mode this module is here to
- * remove. The mtime filter keeps the scan small; the `cwd` field inside the
- * record is what actually binds evidence to this worktree.
+ * The furthest a weekly notice's reset may lie after its record: a week and
+ * a day. A reset further out means the clause was not what it seemed (a date
+ * resolved into the wrong year), and the wall is then read as one whose reset
+ * is unknown rather than walling an account for months.
  */
-function candidateFiles(sinceMs: number): CandidateScan {
-  const root = projectsRoot();
-  const out: string[] = [];
-  let scanned = 0;
-  let truncated = false;
-  // Wall-clock half of the same circuit breaker as the entry count below —
-  // see `maxCandidateScanMs()`'s own doc comment for why a count alone
-  // cannot bound how long a degraded filesystem keeps this walk running.
-  const deadlineAt = Date.now() + maxCandidateScanMs();
-  // Walked entry-by-entry via `forEachDirEntry`, never `readdirSync`: an
-  // eager `readdirSync` materializes the WHOLE listing before the
-  // `scanned` budget below gets to check even once, so a root (or a single
-  // project directory) with far more entries than the cap still pays the
-  // full enumeration cost upfront — the exact failure the cap exists to
-  // prevent.
-  const rootComplete = forEachDirEntry(root, (rootEntry) => {
+const WEEKLY_RESET_MAX_MS = 8 * 24 * 60 * 60 * 1000;
+
+/** What one text block of a `rate_limit` record says, when it is a recognised notice. */
+interface Notice {
+  window: "short" | "weekly" | "unknown";
+  label: string;
+  reset: Temporal.Instant | null;
+  clause: string | null;
+}
+
+/** The notice one text block is, end to end, or `null` when it is none. */
+function noticeOf(block: string, at: Temporal.Instant): Notice | null {
+  if (SESSION_LIMIT_NOTICE_RE.test(block))
+    return {
+      window: "short",
+      label: "session limit",
+      reset: parseResetClause(block, at)?.at ?? null,
+      clause: matchResetClauseText(block),
+    };
+  if (!WEEKLY_LIMIT_NOTICE_RE.test(block)) return null;
+  const reset = parseDatedResetClause(block, at)?.at ?? null;
+  const plausible =
+    reset !== null &&
+    reset.epochMilliseconds - at.epochMilliseconds <= WEEKLY_RESET_MAX_MS;
+  return {
+    window: plausible ? "weekly" : "unknown",
+    label: "weekly limit",
+    reset: plausible ? reset : null,
+    clause: matchDatedResetClauseText(block),
+  };
+}
+
+const NOTICE_RANK = { short: 0, unknown: 1, weekly: 2 } as const;
+
+/**
+ * The most restrictive whole recognised notice among `blocks`, read at the
+ * record's instant `at`; `null` when none is. A weekly notice outranks one
+ * whose reset cannot be trusted (`unknown`), which outranks a session limit,
+ * so a short notice never hides a longer wall in the same record. Only the
+ * chosen block's own reset clause is ever trusted.
+ */
+function recognisedNotice(
+  blocks: readonly string[],
+  at: Temporal.Instant,
+): Notice | null {
+  let best: Notice | null = null;
+  for (const block of blocks) {
+    const notice = noticeOf(block, at);
     if (
-      scanBudgetExceeded(
-        scanned,
-        MAX_CANDIDATE_FILES_SCANNED,
-        deadlineAt,
-        Date.now(),
-      )
-    ) {
-      truncated = true;
-      return false;
-    }
-    scanned++;
-    if (!rootEntry.isDirectory()) return true;
-    const dirPath = join(root, rootEntry.name);
-    // `forEachDirEntry`'s own return distinguishes an I/O failure (EACCES, a
-    // vanished mount, ...) from a clean walk — an outcome the budget check
-    // above cannot see, since it never runs when the directory could not be
-    // read at all.
-    const dirComplete = forEachDirEntry(dirPath, (fileEntry) => {
-      // A circuit breaker on the AGGREGATE enumeration/stat cost across
-      // every project directory, not on how many turn out relevant — see
-      // MAX_CANDIDATE_FILES_SCANNED's own doc comment for the residual gap
-      // this accepts.
-      if (
-        scanBudgetExceeded(
-          scanned,
-          MAX_CANDIDATE_FILES_SCANNED,
-          deadlineAt,
-          Date.now(),
-        )
-      ) {
-        truncated = true;
-        return false;
-      }
-      scanned++;
-      if (fileEntry.name.endsWith(".jsonl")) {
-        const path = join(dirPath, fileEntry.name);
-        try {
-          if (statSync(path).mtimeMs >= sinceMs) out.push(path);
-        } catch (err) {
-          // A confirmed disappearance (ENOENT: rotated or removed mid-scan) is
-          // not evidence and not truncation — the file genuinely does not exist
-          // right now. Any OTHER stat failure (EACCES, a stalled or degraded
-          // mount, ...) is NOT confirmed absence: if it is transient and clears
-          // before detect()'s own separate walk moments later, that walk would
-          // find the file, it would be missing from `preexistingSessions`
-          // purely because THIS walk's stat failed, and detect() would
-          // misattribute a pre-existing transcript to this pass — the same
-          // misattribution MAX_CANDIDATE_FILES_SCANNED and maxCandidateScanMs()
-          // already close, through a different door. Mark the walk truncated so
-          // the caller degrades exactly as it does for those circuit breakers,
-          // rather than trusting this file's absence.
-          if (!isConfirmedAbsence(err)) {
-            truncated = true;
-          }
-        }
-      }
-      return true;
-    });
-    if (!dirComplete) truncated = true;
-    return true;
-  });
-  if (!rootComplete) truncated = true;
-  return { files: out, truncated };
+      notice !== null &&
+      (best === null || NOTICE_RANK[notice.window] > NOTICE_RANK[best.window])
+    )
+      best = notice;
+  }
+  return best;
 }
 
 /**
@@ -270,6 +249,71 @@ function textBlocks(record: Record<string, unknown>): string[] {
     if (typeof t === "string") out.push(t.replace(/\s+/g, " ").trim());
   }
   return out;
+}
+
+/** A reset clause found in any block, shown as evidence only, never trusted. */
+function anyResetClause(blocks: readonly string[]): string | null {
+  for (const b of blocks) {
+    const m = matchDatedResetClauseText(b) ?? matchResetClauseText(b);
+    if (m !== null) return m;
+  }
+  return null;
+}
+
+/**
+ * The wall one `rate_limit` record at instant `ts` in `path` reports.
+ */
+function blockOf(
+  record: Record<string, unknown>,
+  ts: number,
+  path: string,
+): QuotaBlock {
+  const blocks = textBlocks(record);
+  // Classified from a SINGLE block, never the join of all of them: a
+  // vendor message can bundle more than one block, and an incidental
+  // "session limit" mention in one block combined with an unrelated
+  // `resets ...` clause substring from a DIFFERENT block would report a
+  // false SHORT classification for a wall that is actually unknown or
+  // weekly — defeating the fail-closed policy this file otherwise
+  // follows. The first block that is itself a whole notice wins
+  // (`recognisedNotice`, matched end to end — see
+  // `SESSION_LIMIT_NOTICE_RE` for why a partial match at any position
+  // leaves a bypass); its OWN reset clause is the only one trusted.
+  const notice = recognisedNotice(
+    blocks,
+    Temporal.Instant.fromEpochMilliseconds(ts),
+  );
+  // `evidence` is what a human reads via `describeQuota()`, and what
+  // drive.ts logs unattended to a clone-wide log file. A vendor
+  // message's blocks can include ordinary reply content bundled
+  // alongside its own rate-limit line, not just the limit notice
+  // itself. Storing all of it risks logging unrelated transcript
+  // content the user typed, with no classification, redaction, or
+  // retention bound. Record only what was actually RECOGNISED: the
+  // notice's phrase (a fixed label, not a quote) and the `resets ...`
+  // clause substring itself — never the free text either was found in.
+  // For an unrecognised wall, still surface any resets clause found in
+  // ANY block purely as evidence — it is never trusted for `resetAt`
+  // or `window` unless it came from the block that is the notice.
+  const resetClauseText = notice ? notice.clause : anyResetClause(blocks);
+  const recognised = [notice?.label ?? null, resetClauseText].filter(
+    (p): p is string => p !== null,
+  );
+  return {
+    vendor: claudeVendor,
+    window: notice?.window ?? "unknown",
+    // A reset clause is only trusted for wording we classified. On an
+    // unrecognised phrase the instant may well parse, but it would be an
+    // instant for a window whose LENGTH we do not know — and length is
+    // what decides sleepability. Report the block, withhold the reset.
+    resetAt: notice?.reset ?? null,
+    observedAt: Temporal.Instant.fromEpochMilliseconds(ts),
+    evidence:
+      recognised.length > 0
+        ? recognised.join(" · ")
+        : "(rate_limit record with no recognised wording)",
+    source: path,
+  };
 }
 
 /**
@@ -520,18 +564,11 @@ export const claudeAdapter: QuotaAdapter = {
     };
   },
   detect(opts: DetectOpts): QuotaBlock | null {
-    const sinceMs = opts.since.getTime();
-    // Floored to the second: the measured record shape's `timestamp` field and
-    // some runner filesystems' transcript mtimes have whole-second precision,
-    // while `since` (`passStartedAt` in drive.ts) is millisecond-precise.
-    // Comparing either directly rejects a genuine wall recorded in the SAME
-    // second the pass started as "older than the pass", turning correct quota
-    // handling into a generic exit-1 failure.
-    const sinceFloorMs = Math.floor(sinceMs / 1000) * 1000;
-    const untilMs = opts.now.getTime() + MAX_CLOCK_SKEW_MS;
+    const { sinceFloorMs, untilMs } = detectionTimeBounds(opts);
     let best: QuotaBlock | null = null;
     let bestAt = -1;
     let bestPath = "";
+    const provider = onProviderAccount();
 
     // Only meaningful when the correlation names THIS adapter. A Codex
     // correlation says nothing about which Claude transcript is ours — the
@@ -561,7 +598,7 @@ export const claudeAdapter: QuotaAdapter = {
     let discardedByTruncatedSnapshot = 0;
 
     // A SEPARATE walk from `snapshotSessions()` above — taken now, at
-    // detection time, over files touched since `sinceMs` rather than every
+    // detection time, over files touched since `sinceFloorMs` rather than every
     // file that exists — so it can truncate independently of the pre-spawn
     // snapshot even below `MAX_CANDIDATE_FILES_SCANNED`, the same wall-clock
     // divergence `preexistingSessionsTruncated`'s own doc comment describes
@@ -569,7 +606,15 @@ export const claudeAdapter: QuotaAdapter = {
     // transcript this walk never reached read as "no wall" indistinguishably
     // from a genuinely clean one.
     const scan = candidateFiles(sinceFloorMs);
-    for (const path of scan.files) {
+    // With the pass's own session id, its transcripts are also read by name
+    // (`sessionFiles`), so a walk cut short by either bound on a large tree
+    // cannot hide this pass's own wall. The walk still runs: a transcript in
+    // a layout the lookup does not know is found there, and matched on the
+    // same record id.
+    const lookup = withSessionFiles(scan.files, ourSessionId, sinceFloorMs);
+    // Cleared when a transcript the lookup counted as read fails to read.
+    let ownReadFailed = false;
+    for (const path of lookup.files) {
       const isPreexisting = opts.preexistingSessions?.has(path) ?? false;
       // A file that already existed when the pass was spawned ORDINARILY
       // belongs to a session that started before it — a human's chat in this
@@ -619,17 +664,59 @@ export const claudeAdapter: QuotaAdapter = {
         continue;
       }
       let body: string;
+      let tailFromStart: boolean;
       try {
-        body = readBoundedTail(path);
+        const tail = readBoundedTailInfo(path);
+        body = tail.text;
+        tailFromStart = tail.fromStart;
       } catch {
+        if (lookup.own.has(path)) ownReadFailed = true;
         continue;
       }
       // Cheap reject before parsing tens of thousands of JSON lines: a
       // transcript with no rate-limit record anywhere cannot contribute one.
-      if (!body.includes('"rate_limit"')) continue;
+      if (!mayHoldWall(body)) continue;
 
+      // A refused sign-in counts only before the pass's first model turn.
+      // Two reads of the transcript cannot establish "before": a tail that
+      // begins mid-file (`readBoundedTailInfo`'s cap) cannot show the turns
+      // the beginning held, and a deliberately resumed session's file
+      // carries the earlier invocation's turns before this pass's spawn
+      // (`workLineOfThisPass` names which turns count). Both read as after
+      // the startup — the direction that never releases a repair pass
+      // uncharged, or skips its settleMerge, on evidence it cannot see.
+      let worked = afterStartup(path) || !tailFromStart;
       for (const line of body.split("\n")) {
-        if (!line.includes('"rate_limit"')) continue;
+        const workedBefore = worked;
+        worked ||= isWorkLine(line) && workLineOfThisPass(line, sinceFloorMs);
+        // A startup refusal this file already selected is evidence only
+        // while this pass never ran a model turn after it: a retry that
+        // succeeds makes the earlier refusal stale, and a pass that then
+        // works and stops for an unrelated reason is an ordinary failed
+        // pass whose stop settles what it left — not a sign-in park that
+        // releases a repair uncharged while the tree may have changed. The
+        // startup reading is therefore settled over the whole transcript,
+        // not at the position the scan had reached when the refusal record
+        // passed: `worked` turning true drops a refusal block this same file
+        // selected while the pass still read as un-started. Same file only —
+        // a work line in another transcript does not prove THIS pass
+        // progressed (a human's concurrent session writes those after the
+        // floor too) — and a wall the refusal had already shadowed in the
+        // newest-wins comparison goes with it: the miss degrades to an
+        // ordinary pass failure, the fail-closed direction every
+        // attribution check in this file takes.
+        if (
+          worked &&
+          !workedBefore &&
+          best !== null &&
+          best.window === "unauthorized" &&
+          bestPath === path
+        ) {
+          best = null;
+          bestAt = -1;
+          bestPath = "";
+        }
+        if (!mayHoldWall(line)) continue;
         let record: Record<string, unknown>;
         try {
           const parsed: unknown = JSON.parse(line);
@@ -646,19 +733,17 @@ export const claudeAdapter: QuotaAdapter = {
         // `error`/`isApiErrorMessage`/`apiErrorStatus`/`cwd`/`timestamp`/
         // text fields becomes authoritative account telemetry too.
         if (record.type !== "assistant") continue;
-        if (record.error !== "rate_limit") continue;
-        // The documented shape (this file's header comment) carries further
-        // discriminators alongside `error: "rate_limit"`:
+        // The documented shape (this file's header comment) carries the
+        // discriminators `error: "rate_limit"`,
         // `isApiErrorMessage: true` and `apiErrorStatus: 429`. Without them,
         // any record that merely reuses the `rate_limit` error string for an
         // unrelated reason becomes authoritative account telemetry — able to
         // manufacture a sleep/QUOTA_PARKED for an unrelated pass failure.
-        if (record.isApiErrorMessage !== true) continue;
-        if (record.apiErrorStatus !== 429) continue;
+        if (!isWallRecord(record, provider, !worked)) continue;
         if (!belongsToWorktree(record.cwd, opts.cwd)) continue;
         const ts =
           typeof record.timestamp === "string"
-            ? Date.parse(record.timestamp)
+            ? parseMs(record.timestamp)
             : Number.NaN;
         if (!Number.isFinite(ts) || ts < sinceFloorMs || ts > untilMs) continue;
         // The exact, authoritative binding when we have one: every record
@@ -701,69 +786,14 @@ export const claudeAdapter: QuotaAdapter = {
         if (ts < bestAt) continue;
         if (ts === bestAt && path !== bestPath) continue;
 
-        const blocks = textBlocks(record);
-        // Classified from a SINGLE block, never the join of all of them: a
-        // vendor message can bundle more than one block, and an incidental
-        // "session limit" mention in one block combined with an unrelated
-        // `resets ...` clause substring from a DIFFERENT block would report a
-        // false SHORT classification for a wall that is actually unknown or
-        // weekly — defeating the fail-closed policy this file otherwise
-        // follows. First block that itself contains the phrase wins; its OWN
-        // reset clause is the only one ever trusted. Matched against the WHOLE
-        // block via `SESSION_LIMIT_NOTICE_RE` (defined above, next to why it is
-        // anchored end to end) — see that comment for why a partial match at
-        // any position kept leaving a fresh bypass, one position after another.
-        let isSession = false;
-        let reset: { at: Date; zone: string } | null = null;
-        let sessionBlock = "";
-        for (const block of blocks) {
-          if (SESSION_LIMIT_NOTICE_RE.test(block)) {
-            isSession = true;
-            reset = parseResetClause(block, new Date(ts));
-            sessionBlock = block;
-            break;
-          }
-        }
         bestAt = ts;
         bestPath = path;
-        // `evidence` is what a human reads via `describeQuota()`, and what
-        // drive.ts logs unattended to a clone-wide log file. A vendor
-        // message's blocks can include ordinary reply content bundled
-        // alongside its own rate-limit line, not just the limit notice
-        // itself. Storing all of it risks logging unrelated transcript
-        // content the user typed, with no classification, redaction, or
-        // retention bound. Record only what was actually RECOGNISED: the
-        // session-limit phrase (a fixed label, not a quote) and the `resets
-        // ...` clause substring itself — never the free text either was
-        // found in. For an
-        // unrecognised wall, still surface any resets clause found in ANY
-        // block purely as evidence — it is never trusted for `resetAt` or
-        // `window` unless it came from the block that also matched the
-        // session-limit phrase.
-        const resetClauseText = isSession
-          ? matchResetClauseText(sessionBlock)
-          : (blocks
-              .map((b) => matchResetClauseText(b))
-              .find((m) => m !== null) ?? null);
-        const recognised = [
-          isSession ? "session limit" : null,
-          resetClauseText,
-        ].filter((p): p is string => p !== null);
-        best = {
-          vendor: claudeVendor,
-          window: isSession ? "short" : "unknown",
-          // A reset clause is only trusted for wording we classified. On an
-          // unrecognised phrase the instant may well parse, but it would be an
-          // instant for a window whose LENGTH we do not know — and length is
-          // what decides sleepability. Report the block, withhold the reset.
-          resetAt: isSession && reset !== null ? reset.at : null,
-          observedAt: new Date(ts),
-          evidence:
-            recognised.length > 0
-              ? recognised.join(" · ")
-              : "(rate_limit record with no recognised wording)",
-          source: path,
-        };
+        best = markStartup(
+          providerBlockOf(record, ts, path, claudeVendor, provider, !worked) ??
+            (worked ? null : signInBlockOf(record, ts, path, claudeVendor)) ??
+            blockOf(record, ts, path),
+          worked,
+        );
       }
     }
     if (best === null && rejectedBySession > 0) {
@@ -794,14 +824,18 @@ export const claudeAdapter: QuotaAdapter = {
         "  If this recurs, the ~/.claude/projects tree may be too large to scan within budget; DRIVE_PR_QUOTA_MAX_SCAN_MS raises the wall-clock allowance.",
       );
     }
-    if (best === null && scan.truncated) {
+    if (best === null && scan.truncated && (!lookup.read || ownReadFailed)) {
       // A DIFFERENT walk from the two above: this is the detection-time scan
       // itself giving up before reaching every transcript touched since the
       // pass started, not the pre-spawn snapshot. "No wall found" here is not
       // the same claim as "no wall exists" — the walk may simply not have
       // reached the transcript carrying one. Say so rather than letting the
-      // caller read this as an ordinary, fully-investigated pass failure.
-      console.error(
+      // caller read this as an ordinary, fully-investigated pass failure;
+      // unless the session lookup read this pass's own transcripts whole,
+      // when the walk's truncation hides nothing of this pass.
+      reportTruncatedScan(
+        opts,
+        claudeVendor,
         "drive-pr quota: the detection scan over ~/.claude/projects was truncated (see MAX_CANDIDATE_FILES_SCANNED/DRIVE_PR_QUOTA_MAX_SCAN_MS) before it finished — a Claude quota wall may exist in a transcript this walk did not reach.",
       );
     }

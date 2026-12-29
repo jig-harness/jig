@@ -14,8 +14,11 @@ the service that runs the repository's checks on every push; this skill turns
 its red run into a green one without guessing. The checks it repairs are the
 repository's quality gates, the subject of Jig module
 [M1 (gates & enforcement ladder)](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
-GitHub Actions is the one CI service it fetches logs from so far; with another
-CI service, save the failed run's log to a file and pass it with `--log`.
+It fetches a GitHub Actions run's log with `gh`. A CI service that reports
+as commit statuses instead (Jenkins through its GitHub Branch Source plugin,
+for one) keeps its logs on its own server: a pull request's failing statuses
+are read through the repository's `ci.log_command`. With any other CI
+service, save the failed log to a file and pass it with `--log`.
 
 Jig maintains this procedure and ships it in the `jig` plugin.
 Each repository supplies its own values in `.config/jig.yaml`
@@ -39,11 +42,12 @@ run the repository's own commands.
 
 ## Arguments
 
-`$ARGUMENTS` — optional:
+Optional skill arguments:
 
 - nothing: the latest failed run on the current branch;
 - a run ID, `12345678`: that run;
-- a pull request, `#123` or `--pr 123`: the latest failed run on its branch;
+- a pull request, `#123` or `--pr 123`: the latest failed run on its branch,
+  and every failing commit status on its head;
 - a branch, `feature/x` or `--branch feature/x`: the latest failed run on it.
 
 **Local only, no pull request yet.** There is no failed run to fetch, so skip
@@ -69,6 +73,7 @@ Prints the values this procedure uses:
 | `gates.command` | the overlay: the repository's complete local checks | the checks the repository's instruction file (`AGENTS.md` or equivalent) names |
 | `drive.validation_plan_command` | the overlay: prints the checks a diff needs | the plan is `gates.command` |
 | `fix_ci.regenerate_commands` | the overlay: commands that regenerate committed generated files | none: find the command as Step 2 describes |
+| `ci.log_command` | the overlay: prints a failing commit status's log | a status's log is read by hand from its `target_url` |
 
 Exit 2 means the configuration file exists but is invalid: report the message
 and stop.
@@ -76,7 +81,14 @@ and stop.
 ### `scripts/parse-ci-log.ts`
 
 Fetches the failed run's log with `gh` and sorts its errors into categories,
-in fix-priority order.
+in fix-priority order. With a pull request it also reads every failing commit
+status on the pull request's head and, when the default branch's
+`.config/jig.yaml` sets `ci.log_command`, each status's log through it, run in a temporary copy of the default
+branch's files, never the pull request's checkout, so nothing installed in that checkout
+(`node_modules`) and no git repository is there for it (with a 300-second
+deadline, or `JIG_FIX_CI_LOG_COMMAND_TIMEOUT_SEC` seconds); a
+status in state `error` whose description says the build was aborted is no
+failure and is left out.
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts"                # latest failure on the current branch
@@ -113,21 +125,40 @@ Output:
   "errors_found": 5,
   "summary": {"typescript": 3, "biome_lint": 2},
   "files_affected": ["src/cart/total.ts"],
-  "errors": [{"category": "typescript", "job": "build", "step": "Run tsc", "file": "src/cart/total.ts", "line": 12, "column": 7, "code": "TS2322", "message": "...", "raw": "..."}]
+  "errors": [{"category": "typescript", "job": "build", "step": "Run tsc", "file": "src/cart/total.ts", "line": 12, "column": 7, "code": "TS2322", "message": "...", "raw": "..."}],
+  "infrastructure": {"infrastructure": false, "why": "job 'build': a typescript diagnostic: ...", "jobs": [{"job": "build", "infrastructure": false, "why": "..."}]}
 }
 ```
 
+`infrastructure` is the reading of the rule this skill shares with
+`drive-pr`, which re-runs such a run instead of spending a CI-repair pass on
+it ([`shared/ci-infra.ts`](https://github.com/jig-harness/jig/blob/main/plugin/shared/ci-infra.ts)):
+a failed job failed on the infrastructure when its runner was lost, or every
+failed step is a setup step (the job's set-up, a checkout, a tool download or
+install, a cache restore, a tool's initialisation) that failed on the network
+(an HTTP 5xx, a timeout, a reset or refused connection), and its log prints no
+code diagnostic. Anything ambiguous is not. The run reads `true` only when
+every failed job does; `why` names the deciding line or step.
+
 `job` and `step` name the job and step that printed the line; the parser
-keeps one entry per step for a line repeated across steps. When there is
+keeps one entry per step for a line repeated across steps. An error from a
+commit status's log names the status's context as its `job`. With a pull
+request the output adds `statuses`, one entry per failing status:
+`{"context", "target_url", "log"}`, `log` being `read`, `gone` (the command
+exited 3; `reason` is the first line it printed) or `unread`
+(`ci.log_command` is not set).
+`infrastructure` reads the Actions run's log only. When there is
 nothing to parse it prints `{"error": "no_failed_runs", ...}`
-(`gh` listed no failed run) or `{"error": "PR #<n> not found", ...}` (`gh`
+(`gh` listed no failed run, nor a failing status on the pull request's head) or `{"error": "PR #<n> not found", ...}` (`gh`
 reported no such pull request) with `errors_found: 0` and exits 0.
-Exit 1 means a lookup or the log could not be fetched (or, with `--log`,
+Exit 1 means a lookup or a log could not be fetched (or, with `--log`,
 read), or `gh` answered with something unreadable (for example, an
-authentication failure, a timeout, or a run still in progress); `gh`'s
-message is on stderr. Report it and stop: it says nothing about whether CI
+authentication failure, a timeout, or a run still in progress), or
+`ci.log_command` failed or ran past its deadline, or the default branch that
+sets it could not be read; the message is on stderr. Report it and stop: it says nothing about whether CI
 failed. Exit 2 is a usage error, including a detached `HEAD` with no run ID,
-`--pr` or `--branch` to say which run to read.
+`--pr` or `--branch` to say which run to read, or an invalid `ci.log_command`
+or `JIG_FIX_CI_LOG_COMMAND_TIMEOUT_SEC`.
 
 ### `scripts/probe-base.ts`
 
@@ -178,7 +209,8 @@ what it installed without activation: `uv run pytest`, `.venv/bin/python -m
 pytest`, `bundle exec rspec`, never a bare `pytest` that resolves from the
 caller's environment.
 
-It fetches `<remote> <base>` first, into a ref of its own, and checks out
+It fetches `<remote> <base>` first (`--remote`, by default the repository's
+remote: `repository.remote`, else `origin`), into a ref of its own, and checks out
 the commit that ref names: never the remote-tracking ref already present
 locally, which is only as fresh as the last fetch, and never `FETCH_HEAD`,
 which another fetch can overwrite. `--timeout` bounds each git call, the
@@ -204,8 +236,30 @@ bun "${CLAUDE_SKILL_DIR}/scripts/parse-ci-log.ts" <run-id-or-options>
 Read the JSON. If `errors_found` is 0:
 
 - `"error": "no_failed_runs"`: report that no failed run was found.
-- The run failed but no error was parsed: fetch the raw log with
+- `run_id` is nonempty and no error was parsed from that run: fetch its raw log with
   `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh run view <RUN_ID> --log-failed` and investigate.
+
+When `statuses` is present, `errors_found` also counts the statuses' errors, so
+judge the run by `run_errors_found` instead: if `run_id` is nonempty and
+`run_errors_found` is 0, fetch the run's raw log as above, however many errors
+the statuses supplied.
+
+Whatever `errors_found` says, check every entry of `statuses`
+(the count aggregates all sources, so one parsed error does not account for
+another status):
+
+- A status whose `log` is `unread` or `gone`: open its `target_url` to find
+  the failed build's log, only when it is an `https` link on the CI service's
+  own host (never a loopback, internal-network or metadata address); when
+  there is none, say so and fix nothing for it.
+- A status whose `log` is `read` and which carries a `log_tail`: the parser
+  found no diagnostic it knows in that log; read the tail, and fetch the full
+  log through `ci.log_command` with the entry's `context` and `target_url`
+  when it is not enough.
+
+`infrastructure.infrastructure` is true only when no commit status failed;
+with one failing, inspect its log to determine whether the cause is in the code
+or the infrastructure.
 
 > **Cancelled, not broken?** Check the run's conclusion and its jobs'
 > annotations before analyzing code. A job's ID is also the ID of its check
@@ -330,8 +384,19 @@ preference, not an either-or.
 **Attribute before you fix.** Where the failing test, the file it tests or
 their directory is not in the branch's diff, do not assume the change broke
 it: run the fresh-base probe on that one file, with the base the pull
-request merges into (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh pr view --json baseRefName --jq .baseRefName`, or
-the repository's default branch).
+request merges into (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh pr view <PR> --json baseRefName --jq .baseRefName`).
+`<PR>` is the pull request you were given; otherwise the open pull request
+of the branch you were given, or of the failed run's head branch
+(`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh run view <run-id> --json headBranch --jq .headBranch`,
+with the `run_id` `parse-ci-log.ts` reported, which also covers a detached
+working tree): list every match with
+`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh pr list --head <branch> --state open --json number,baseRefName`.
+One match is `<PR>`. Several (pull requests from the same branch name into
+different bases) are told apart only by the run: take the one the run names
+(`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh api "repos/<owner>/<repo>/actions/runs/<run-id>" --jq '.pull_requests[].number'`),
+and when that does not single one out, stop and ask which pull request the
+failure belongs to rather than pick one. Use the repository's default branch
+only when that branch has no pull request.
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/scripts/probe-base.ts" --base <base> --setup "<install_command>" --expect "<the failing test's name from the CI log>" --junit probe.xml -- <the repository's test command> <failing test file> <the runner's flag writing a JUnit report to probe.xml>
@@ -468,14 +533,39 @@ would also commit unrelated work in the
 checkout. Check `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status --short` afterwards for anything left out.
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git add -- <each file this repair changed or regenerated>
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git commit -F ci-fix-message.txt
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git add -- <each file this repair changed or regenerated>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F ci-fix-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- ci-fix-message.txt
+bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/commit-prefix.ts" [--branch <head branch>]
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git push
 ```
 
 Remove the message file only after the commit succeeds, so a refused commit
 can be retried with it; left behind, it makes the worktree dirty.
+
+The commit runs the repository's commit hooks, whose length Jig does not
+know, so like the push it gets an hour where the command wrapper would give
+120 seconds. Give your shell tool's call a timeout to match, or, where its
+ceiling is shorter, wait for it as resolve-conflicts'
+[Commands that run the repository's hooks](../resolve-conflicts/SKILL.md#commands-that-run-the-repositorys-hooks)
+says. A commit that exits `124` was killed at that deadline with its hooks.
+When `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git log -1` shows
+this repair's commit, it landed and only a later hook was killed: go on.
+Otherwise read `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status`,
+settle any change the killed hook left (a formatter's edit, a stash it
+never restored) and commit again with
+`--timeout-seconds 7200`; never skip the hooks (`--no-verify`). Killed at
+that deadline too, or killed once inside a drive pass, whose own deadline the
+longer one would outrun, the hook is treated as hung: stop with the fixes
+staged and uncommitted, and report the command, its deadline and what
+`git status` shows.
+
+`commit-prefix.ts` puts the issue key in every unpushed commit where the
+repository sets `pull_requests.commit_prefix`, and does nothing where it
+does not; pass `--branch` with the pull request's head branch on a detached
+tree. Push on exit `0`, and on exit `4` (a commit already pushed lacks the
+prefix) too, naming it in the report. Exit `3` (no key in the branch name,
+or a git operation open) and `1` stop the push: report them.
 
 Add the co-author trailer your repository uses for agent commits, if any.
 
@@ -485,8 +575,12 @@ Add the co-author trailer your repository uses for agent commits, if any.
   → `CI_FIXED: All <N> errors resolved and pushed`
 - **Partial**: errors remain after 10 iterations.
   → `CI_PARTIAL: Fixed <N>/<M> errors. Remaining: <list>`
-- **Infrastructure**: no code errors found (at most a `process_exit` whose
-  step failed for an infrastructure reason).
+- **Infrastructure**: `infrastructure.infrastructure` is `true`, or, reading
+  the log yourself, no code errors found (at most a `process_exit` whose step
+  failed for an infrastructure reason). Re-run the failed jobs rather than
+  pushing a fix (in a drive's repair pass, only a run
+  `$DRIVE_PR_ROUND_FAILED_RUNS` names):
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh run rerun <RUN_ID> --failed`.
   → `CI_INFRA: No code errors - likely infrastructure/flaky issue`
 
 Whichever applies, report the errors you fixed, those you could not reproduce,

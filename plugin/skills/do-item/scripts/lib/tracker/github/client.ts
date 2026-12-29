@@ -8,9 +8,21 @@
  * is refused before anything is written.
  */
 
+import { cancellableRequest } from "../cancellation.ts";
+import { sharedDispatchRead } from "../dispatch-shared.ts";
 import { TrackerConfigError } from "../config-error.ts";
+import { defaultFacets, type Facets } from "../facets/config.ts";
+import {
+  type GitHubFacetOptions,
+  type GitHubFacets,
+  gitHubFacets,
+} from "./facets.ts";
 import type { GitHubSettings } from "./settings.ts";
-import { TrackerRequestError } from "../port.ts";
+import {
+  type CanonicalState,
+  type DependencyState,
+  TrackerRequestError,
+} from "../port.ts";
 import type { GitHubModel } from "./model.ts";
 import {
   type Board,
@@ -19,13 +31,21 @@ import {
   onePage,
   PAGE,
   parseIssue,
+  poolCountFields,
+  unassignedOpenState,
   type ReadContext,
   record,
   str,
 } from "./read.ts";
 import { type IssueRef, type Repo, requireRef, slug } from "./refs.ts";
 import { isRecord } from "../../../../../../shared/guards.ts";
-import { GitHubApiError, type GitHubTransport, pageAll } from "./transport.ts";
+import type { PermissionStore } from "../../../../../../shared/permission-cache.ts";
+import {
+  credentialOf,
+  GitHubApiError,
+  type GitHubTransport,
+  pageAll,
+} from "./transport.ts";
 
 /** Which of a repository's issues a listing reads; every field narrows it. */
 export interface IssueListing {
@@ -36,14 +56,25 @@ export interface IssueListing {
   since?: string;
   /** The milestone's number, as GitHub's filter takes it. */
   milestoneNumber?: string;
+  /** Assigned to this login, or unassigned with null. */
+  assignee?: string | null;
+  /** Of this issue type, by name. */
+  type?: string;
 }
 
 export interface Client {
+  shareReads(reads: Map<string, Promise<unknown>>): void;
   readonly home: Repo;
   readonly model: GitHubModel;
   readonly ctx: ReadContext;
   readonly transport: GitHubTransport;
-  /** The fields `parseIssue` reads, for a query of the caller's own. */
+  /** Optional permission cache override for comment-author write checks (`null` disables disk cache). */
+  readonly permissionStore?: PermissionStore | null;
+  /** The facets the adapter keeps in GitHub's own fields, and priority. */
+  readonly facets: GitHubFacets;
+  /** The repository's facets, resolved. */
+  readonly facetSlots: Facets;
+  /** The fields `parseIssue` reads and the facets' own, for a query of the caller's own. */
   readonly fields: string;
   ref(key: string): IssueRef;
   /** One issue, with `extra` fields read beside the usual ones; `null` when it does not exist. */
@@ -52,6 +83,10 @@ export interface Client {
     extra?: string,
     signal?: AbortSignal,
   ): Promise<{ issue: GhIssue; raw: Record<string, unknown> } | null>;
+  dependencyState(
+    ref: IssueRef,
+    signal?: AbortSignal,
+  ): Promise<DependencyState | null>;
   /** One issue that must exist. */
   mustIssue(key: string, signal?: AbortSignal): Promise<GhIssue>;
   /** Every issue of the home repository the listing selects, raw and parsed. */
@@ -60,27 +95,40 @@ export interface Client {
     extra?: string,
     signal?: AbortSignal,
   ): Promise<Array<{ issue: GhIssue; raw: Record<string, unknown> }>>;
+  countUnassigned(
+    states: readonly CanonicalState[],
+    signal?: AbortSignal,
+  ): Promise<number>;
   /**
    * The home repository's node id. A call with a `signal` asks afresh and
    * leaves the remembered answer alone, so an abort never poisons it.
    */
   repositoryId(signal?: AbortSignal): Promise<string>;
   /** Every label of the home repository, with its id. */
-  repoLabels(): Promise<Array<{ id: string; name: string }>>;
+  repoLabels(
+    signal?: AbortSignal,
+  ): Promise<Array<{ id: string; name: string }>>;
   /** Label names to ids; each must name a label of the home repository. */
   labelIds(
     names: string[],
     why?: (name: string) => string,
+    signal?: AbortSignal,
   ): Promise<Map<string, string>>;
   /** A milestone of the home repository by its title. */
-  milestone(title: string): Promise<{ id: string; number: number }>;
+  milestone(
+    title: string,
+    signal?: AbortSignal,
+  ): Promise<{ id: string; number: number }>;
   /** Run a mutation and return its data. */
   mutate(
     query: string,
     variables: Record<string, unknown>,
+    signal?: AbortSignal,
+    /** The repository of the issue the mutation changes, when it is not the home repository. */
+    target?: Repo,
   ): Promise<Record<string, unknown>>;
   /** The board, its status field and that field's options (project mode). */
-  board(): Promise<BoardIds>;
+  board(signal?: AbortSignal): Promise<BoardIds>;
 }
 
 export interface BoardIds {
@@ -148,54 +196,122 @@ export interface ClientOptions {
   model: GitHubModel;
   settings: GitHubSettings;
   transport: GitHubTransport;
+  /** The repository's facets; default: every facet at the adapter's default. */
+  facets?: Facets;
+  /** Names the credential the transport uses, for messages; default from the environment. */
+  credential?: string;
+  /** Where detection answers are kept, and the token that fingerprints them; none by default. */
+  detection?: Pick<GitHubFacetOptions, "cache" | "token" | "detected">;
+  /** Where verified collaborator permissions are kept (`null` disables disk cache). */
+  permissionStore?: PermissionStore | null;
 }
 
+const DISPATCH_READS = new WeakMap<
+  GitHubTransport,
+  Map<string, Promise<unknown>>
+>();
+
 export function gitHubClient(opts: ClientOptions): Client {
-  const { home, model, settings, transport } = opts;
+  const { home, model, settings } = opts;
+  const transport: GitHubTransport = (
+    query,
+    variables,
+    signal,
+    idempotent = false,
+    target,
+  ) =>
+    cancellableRequest(signal, () =>
+      idempotent && /\bquery\s+TrackerFacet\w*/.test(query)
+        ? sharedDispatchRead(
+            DISPATCH_READS.get(opts.transport),
+            { query, variables },
+            () => opts.transport(query, variables, signal, idempotent, target),
+          )
+        : opts.transport(query, variables, signal, idempotent, target),
+    );
   const board: Board | null =
     settings.statesFrom === "project" && settings.project !== null
       ? { url: settings.project.url, statusField: settings.statusField }
       : null;
   const ctx: ReadContext = { home, board };
-  const fields = issueFields(board);
+  const facetSlots =
+    opts.facets ?? defaultFacets("github", settings.priorityLabels);
+  const facets = gitHubFacets({
+    facets: facetSlots,
+    home,
+    model,
+    transport: (query, variables, signal) =>
+      transport(query, variables, signal, true),
+    credential: opts.credential ?? credentialOf(),
+    ...opts.detection,
+  });
+  const fields =
+    facets.fields === ""
+      ? issueFields(board)
+      : `${issueFields(board)}\n${facets.fields}`;
   const repoVars = { owner: home.owner, name: home.name };
 
   let repoId: Promise<string> | undefined;
   let labels: Promise<Array<{ id: string; name: string }>> | undefined;
   let boardIds: Promise<BoardIds> | undefined;
 
+  async function readIssue(
+    ref: IssueRef,
+    selected: string,
+    signal?: AbortSignal,
+  ) {
+    let data: unknown;
+    try {
+      data = await transport(
+        ISSUE_QUERY(selected),
+        { owner: ref.owner, name: ref.name, number: ref.number },
+        signal,
+        true,
+      );
+    } catch (err) {
+      // The issue is absent only when its repository answered: a
+      // repository the token cannot see is a setting or access problem.
+      if (
+        err instanceof GitHubApiError &&
+        err.notFound &&
+        isRecord(err.data) &&
+        isRecord(err.data.repository)
+      )
+        return null;
+      throw err;
+    }
+    const repo = record(record(data, "data").repository, "repository");
+    if (repo.issue === null || repo.issue === undefined) return null;
+    return record(repo.issue, "repository.issue");
+  }
+
   const client: Client = {
+    shareReads: (reads) => {
+      DISPATCH_READS.set(opts.transport, reads);
+    },
     home,
     model,
     ctx,
     transport,
+    ...(opts.permissionStore === undefined
+      ? {}
+      : { permissionStore: opts.permissionStore }),
+    facets,
+    facetSlots,
     fields,
     ref: (key) => requireRef(key, home),
 
     async issue(ref, extra = "", signal) {
-      let data: unknown;
-      try {
-        data = await transport(
-          ISSUE_QUERY(`${fields} ${extra}`),
-          { owner: ref.owner, name: ref.name, number: ref.number },
-          signal,
-        );
-      } catch (err) {
-        // The issue is absent only when its repository answered: a
-        // repository the token cannot see is a setting or access problem.
-        if (
-          err instanceof GitHubApiError &&
-          err.notFound &&
-          isRecord(err.data) &&
-          isRecord(err.data.repository)
-        )
-          return null;
-        throw err;
-      }
-      const repo = record(record(data, "data").repository, "repository");
-      if (repo.issue === null || repo.issue === undefined) return null;
-      const raw = record(repo.issue, "repository.issue");
-      return { issue: parseIssue(raw, ctx), raw };
+      const raw = await readIssue(ref, `${fields} ${extra}`, signal);
+      return raw === null ? null : { issue: parseIssue(raw, ctx), raw };
+    },
+
+    async dependencyState(ref, signal) {
+      const raw = await readIssue(ref, "state", signal);
+      if (raw === null) return null;
+      if (raw.state === "OPEN") return "open";
+      if (raw.state === "CLOSED") return "closed";
+      throw new GitHubApiError(`issue #${ref.number} has an unreadable state`);
     },
 
     async mustIssue(key, signal) {
@@ -212,6 +328,8 @@ export function gitHubClient(opts: ClientOptions): Client {
       const filterBy: Record<string, unknown> = {};
       if (listing.labels !== undefined) filterBy.labels = listing.labels;
       if (listing.since !== undefined) filterBy.since = listing.since;
+      if (listing.assignee !== undefined) filterBy.assignee = listing.assignee;
+      if (listing.type !== undefined) filterBy.type = listing.type;
       if (listing.milestoneNumber !== undefined)
         filterBy.milestoneNumber = listing.milestoneNumber;
       const nodes = await pageAll(
@@ -228,10 +346,26 @@ export function gitHubClient(opts: ClientOptions): Client {
       });
     },
 
+    async countUnassigned(states, signal) {
+      const nodes = await pageAll(
+        transport,
+        LIST_QUERY(poolCountFields(ctx.board)),
+        { ...repoVars, states: ["OPEN"], filterBy: { assignee: null } },
+        (d) => record(d.repository, "repository").issues,
+        `unassigned issue count of ${slug(home)}`,
+        signal,
+      );
+      const wanted = new Set(states);
+      return nodes.filter((node) => {
+        const state = unassignedOpenState(node, ctx.board, model);
+        return state !== null && wanted.has(state);
+      }).length;
+    },
+
     repositoryId(signal) {
       const ask = async () => {
         const data = record(
-          await transport(REPO_ID_QUERY, repoVars, signal),
+          await transport(REPO_ID_QUERY, repoVars, signal, true),
           "data",
         );
         return str(record(data.repository, "repository").id, "repository.id");
@@ -241,14 +375,15 @@ export function gitHubClient(opts: ClientOptions): Client {
       return repoId;
     },
 
-    repoLabels() {
-      labels ??= (async () => {
+    repoLabels(signal) {
+      const ask = async () => {
         const nodes = await pageAll(
           transport,
           LABELS_QUERY,
           repoVars,
           (d) => record(d.repository, "repository").labels,
           `labels of ${slug(home)}`,
+          signal,
         );
         return nodes.map((n, i) => {
           const l = record(n, `labels[${i}]`);
@@ -257,14 +392,16 @@ export function gitHubClient(opts: ClientOptions): Client {
             name: str(l.name, `labels[${i}].name`),
           };
         });
-      })();
+      };
+      if (signal !== undefined) return ask();
+      labels ??= ask();
       return labels;
     },
 
-    async labelIds(names, why) {
+    async labelIds(names, why, signal) {
       const ids = new Map<string, string>();
       if (names.length === 0) return ids;
-      const all = await client.repoLabels();
+      const all = await client.repoLabels(signal);
       const problems: string[] = [];
       for (const name of new Set(names)) {
         // GitHub label names are unique regardless of case.
@@ -283,13 +420,14 @@ export function gitHubClient(opts: ClientOptions): Client {
       return ids;
     },
 
-    async milestone(title) {
+    async milestone(title, signal) {
       const nodes = await pageAll(
         transport,
         MILESTONES_QUERY,
         { ...repoVars, query: title },
         (d) => record(d.repository, "repository").milestones,
         `milestones of ${slug(home)}`,
+        signal,
       );
       const matches = nodes.filter(
         (n) => record(n, "milestone").title === title,
@@ -306,12 +444,22 @@ export function gitHubClient(opts: ClientOptions): Client {
       return { id: str(m.id, "milestone.id"), number };
     },
 
-    async mutate(query, variables) {
-      return record(await transport(query, variables), "data");
+    async mutate(query, variables, signal, target) {
+      signal?.throwIfAborted();
+      return record(
+        await transport(
+          query,
+          variables,
+          signal,
+          false,
+          target === undefined ? undefined : slug(target),
+        ),
+        "data",
+      );
     },
 
-    board() {
-      boardIds ??= (async () => {
+    board(signal) {
+      const ask = async () => {
         const project = settings.project;
         if (project === null)
           throw new TrackerConfigError(
@@ -320,11 +468,16 @@ export function gitHubClient(opts: ClientOptions): Client {
           );
         let answer: unknown;
         try {
-          answer = await transport(BOARD_QUERY(project.ownerType), {
-            owner: project.owner,
-            number: project.number,
-            field: settings.statusField,
-          });
+          answer = await transport(
+            BOARD_QUERY(project.ownerType),
+            {
+              owner: project.owner,
+              number: project.number,
+              field: settings.statusField,
+            },
+            signal,
+            true,
+          );
         } catch (err) {
           if (!(err instanceof GitHubApiError && err.notFound)) throw err;
           answer = { [project.ownerType]: { projectV2: null } };
@@ -358,7 +511,9 @@ export function gitHubClient(opts: ClientOptions): Client {
           fieldId: str(f.id, "field.id"),
           options,
         };
-      })();
+      };
+      if (signal !== undefined) return ask();
+      boardIds ??= ask();
       return boardIds;
     },
   };

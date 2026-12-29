@@ -17,9 +17,10 @@
  */
 import { readFileSync } from "node:fs";
 import { Defect } from "../../../../shared/errors.ts";
+import { REVIEWER } from "../../../../shared/forge-logins.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import { load as loadYaml } from "../../../../shared/yaml.ts";
-import { globProblem } from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { globProblem } from "../../../../shared/glob.ts";
 
 /** Kebab-case area ids and `impliedBy` references. */
 export const AREA_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
@@ -69,6 +70,8 @@ export interface GeneratedEntry {
   command: string;
   /** Exits non-zero when the outputs are stale. */
   check: string;
+  /** Runs concurrently with other checks that declare it; absent, alone. */
+  parallel?: boolean;
   notes?: string;
 }
 
@@ -110,6 +113,10 @@ export interface Area {
   validation?: ValidationBlock;
   generated?: GeneratedEntry[];
   review?: { skills: string[]; notes?: string };
+  /** Skills and notes the implementing agent is given for a change here. */
+  implementation?: { skills?: string[]; notes?: string };
+  /** Labels and reviewers a pull request touching the area opens with. */
+  pr?: { labels?: string[]; reviewers?: string[] };
   postDeploy?: PostDeployAction[];
   tracker?: TrackerBlock;
   /** The older spelling of `tracker`. */
@@ -118,6 +125,8 @@ export interface Area {
   agent?: string;
   /** The area's own labels. */
   labels?: string[];
+  /** Pull requests that touch the area are driven one at a time (the dispatcher). */
+  serialize?: boolean;
   [field: string]: unknown;
 }
 
@@ -212,11 +221,17 @@ const isTextList = (v: unknown): v is string[] =>
 const when = (ok: boolean, problem: string) => (ok ? [] : [problem]);
 
 const anything: Check = () => [];
+const hasItems = (v: unknown): boolean => Array.isArray(v) && v.length > 0;
 const text: Check = (v, f) => when(isText(v), `\`${f}\` is not text`);
 const filled: Check = (v, f) =>
   when(isFilled(v), `\`${f}\` must be non-empty text`);
 const textList: Check = (v, f) =>
   when(isTextList(v), `\`${f}\` must be a list of non-empty text`);
+const reviewers: Check = (v, f) =>
+  when(
+    isTextList(v) && v.every((r) => REVIEWER.test(r)),
+    `\`${f}\` must be a list of logins or org/team names`,
+  );
 const commands: Check = (v, f) =>
   when(isTextList(v), `\`${f}\` must be a list of commands`);
 
@@ -294,7 +309,14 @@ const listOf =
 // M2's inventory entry, with the wording of M2's own runner, plus what the
 // resolver relies on: an output is one literal file (a hand edit to it must
 // resolve back to its area), and a source glob compiles.
-const GENERATED_FIELDS = ["outputs", "source", "command", "check", "notes"];
+const GENERATED_FIELDS = [
+  "outputs",
+  "source",
+  "command",
+  "check",
+  "parallel",
+  "notes",
+];
 
 /** One generated entry's problems; `at` names it. */
 function generatedEntryProblems(
@@ -322,6 +344,8 @@ function generatedEntryProblems(
   for (const field of ["command", "check"])
     if (!isFilled(entry[field]))
       problems.push(`${at}.${field}: must be a command`);
+  if (entry.parallel !== undefined && typeof entry.parallel !== "boolean")
+    problems.push(`${at}.parallel: must be true or false`);
   if (entry.notes !== undefined && !isText(entry.notes))
     problems.push(`${at}.notes: not text`);
   return problems;
@@ -410,6 +434,30 @@ function areaSpec(doc: Record<string, unknown>, fields: FieldExtensions): Spec {
           notes: { check: text },
         }),
       },
+      implementation: {
+        check: (v, f) => [
+          ...mapping({
+            skills: { check: textList },
+            notes: { check: text },
+          })(v, f),
+          ...when(
+            !isRecord(v) || hasItems(v.skills) || isFilled(v.notes),
+            `\`${f}\` must give skills or notes`,
+          ),
+        ],
+      },
+      pr: {
+        check: (v, f) => [
+          ...mapping({
+            labels: { check: textList },
+            reviewers: { check: reviewers },
+          })(v, f),
+          ...when(
+            !isRecord(v) || hasItems(v.labels) || hasItems(v.reviewers),
+            `\`${f}\` must give labels or reviewers`,
+          ),
+        ],
+      },
       postDeploy: {
         check: listOf({
           action: { required: true, check: filled },
@@ -422,6 +470,7 @@ function areaSpec(doc: Record<string, unknown>, fields: FieldExtensions): Spec {
       linear: { check: tracker },
       agent: { check: word(vocab.agent) },
       labels: { check: textList },
+      serialize: { check: extension("boolean") },
       // Reserved for projections a repository's own tooling reads; their
       // shape is that tooling's.
       ci: { check: anything },

@@ -8,22 +8,41 @@
  * Type: Decision
  *
  * Usage:
- *     bun pr-plan.ts branch --issue <KEY> --title <issue title> [--json]
- *     bun pr-plan.ts open [--issue <KEY>] [--stack-on <branch>]
+ *     bun pr-plan.ts branch --issue <KEY> --title <issue title>
+ *                           [--issue-json <file>] [--json]
+ *     bun pr-plan.ts open [--issue <KEY>] [--issue-json <file>]
+ *                         [--stack-on <branch>]
  *                         [--accept-oversize <reason>] [--json]
  *
- * `branch` prints the branch name the policy gives the issue (one line, or
- * `{ "branch": ... }` with `--json`). Run it before the first commit.
+ * `branch` prints the branch name the policy gives the issue on its first
+ * line and, on its second, the base to cut it from with what chose it
+ * (`base: <branch> (<source>)`); `--json` prints
+ * `{ "branch", "base", "baseSource" }`. Run it before the first commit.
+ *
+ * The base is the integration branch unless `pull_requests.base_rules`
+ * names another for one of the issue's labels: the first rule one of whose
+ * labels the issue carries wins. With rules declared, both commands need
+ * `--issue-json` to read the labels.
  *
  * `open` prints the plan for opening the current branch's pull request:
- * the base branch, the `gh pr create` arguments the policy fixes (base,
+ * the base branch and the rule that chose it (refusing a rule's base the
+ * remote does not have), the git remote to push to (`repository.remote`, else
+ * `origin`), the `gh pr create` arguments the policy fixes (base,
  * draft or Ready, labels), the commands to run after it (linking a native
- * stack), the title convention, the template(s) to fill in, the line linking
+ * stack), the title convention (under `title_format: pattern`, the title
+ * with the issue's key filled in, and with its title too when the issue is
+ * given), the template(s) to fill in, the line linking
  * the issue, the size against its budget (leaving out, and naming, the files
  * in `UNCOUNTED` such as the audit record), and warnings. `--stack-on` asks to base the pull request on
  * another open pull request's head branch instead of the trunk; the policy
  * decides whether that is allowed. Run it after the validation plan passes,
  * before `gh pr create`.
+ *
+ * `--issue-json` is the issue as do-item's Step 1 wrote it: its `labels`
+ * are matched, in any case, against `pull_requests.labels_from_issue` and
+ * `pull_requests.reviewers_from_issue`, and the touched change areas' `pr`
+ * blocks add theirs, so the plan adds those labels and requests those
+ * reviewers (`--reviewer`). Each such label must exist in the repository.
  *
  * Exit codes:
  *   0  the plan (or branch name) is printed
@@ -34,13 +53,25 @@
  *   1  the policy or a repository fact could not be read
  */
 
-import { consumerRoot, readConfig } from "../../../shared/consumer.ts";
+import { formatJson } from "../../../shared/json-out.ts";
+import { parsePostMerge } from "./lib/post-merge.ts";
+import { readFileSync } from "node:fs";
+import {
+  consumerRoot,
+  readConfig,
+  remoteName,
+} from "../../../shared/consumer.ts";
 import {
   baseBranch,
   reviewsDrafts,
 } from "../../drive-pr/scripts/lib/overlay.ts";
 import {
+  baseSource,
+  type ChosenBase,
+  chooseBase,
   detectTitleFormat,
+} from "../../drive-pr/scripts/lib/pr-conventions.ts";
+import {
   findCodeowners,
   findPrTemplates,
   issueLinkLine,
@@ -54,10 +85,23 @@ import {
   readRepoSettings,
   renderBranchName,
   resolveOpenAs,
+  type TitleFormat,
   walkChain,
 } from "../../drive-pr/scripts/lib/pr-policy.ts";
 import { ghCall, git } from "../../drive-pr/scripts/lib/proc.ts";
+import { uniqueLogins } from "../../../shared/forge-logins.ts";
+import { renderTitle } from "../../../shared/title-pattern.ts";
+import { JigError } from "../../../shared/errors.ts";
+import { isRecord } from "../../../shared/guards.ts";
 import { parseArgs, runEntry } from "./lib/cli.ts";
+import {
+  measureChange,
+  type Uncounted,
+  uncountedNote,
+} from "./lib/change-size.ts";
+import { prDiffContext, type Signal } from "./lib/pr-diff-context.ts";
+import { lookup } from "../../../shared/rule-matcher.ts";
+import { linkKeyFor } from "./lib/link-key.ts";
 import { trackerConfigFrom } from "./lib/tracker/config.ts";
 import {
   ANY_TEAM_KEY,
@@ -69,8 +113,8 @@ import {
 const PR_PLACEHOLDER = "<PR URL>";
 
 const USAGE = [
-  "usage: pr-plan.ts branch --issue <KEY> --title <issue title> [--json]",
-  "       pr-plan.ts open [--issue <KEY>] [--stack-on <branch>] [--accept-oversize <reason>] [--json]",
+  "usage: pr-plan.ts branch --issue <KEY> --title <issue title> [--issue-json <file>] [--json]",
+  "       pr-plan.ts open [--issue <KEY>] [--issue-json <file>] [--stack-on <branch>] [--accept-oversize <reason>] [--json]",
 ].join("\n");
 
 /**
@@ -100,8 +144,13 @@ class Refusal extends Error {
 }
 
 export interface OpenPlan {
+  /** The git remote the branch is pushed to: `repository.remote`, else `origin`. */
+  remote: string;
   base: string;
+  /** The branch the pull request, or the stack it joins, lands on. */
   trunk: string;
+  /** What chose `trunk`: a base rule and the label it matched, or the integration branch. */
+  baseSource: string;
   stack: {
     mode: PrPolicy["stacking"];
     on: { branch: string; pr: number } | null;
@@ -113,7 +162,14 @@ export interface OpenPlan {
   /** Run after `gh pr create`, `<PR URL>` replaced by the URL it prints for the new pull request. */
   afterCreate: string[][];
   openAs: { value: "draft" | "ready"; source: string };
-  title: { format: "conventional" | "free"; source: string };
+  title: {
+    format: TitleFormat;
+    source: string;
+    /** Under `pattern`: the pull-request title with the issue key filled in and `<summary>` left for the title. */
+    pattern: string | null;
+    /** The pattern rendered for the issue's key and title; `null` without both. */
+    rendered: string | null;
+  };
   body: { templates: string[]; issueLink: string | null };
   size: {
     changedLines: number;
@@ -124,53 +180,75 @@ export interface OpenPlan {
     uncounted: Uncounted[];
   };
   codeowners: string | null;
+  /** The labels and reviewers the issue's labels and the touched areas add, each with where it came from. */
+  signals: { labels: Signal[]; reviewers: Signal[] };
   warnings: string[];
 }
 
 /**
- * Files whose changed lines the size budget does not count, and why: the
- * audit record (`/jig:audit`) is rewritten whole by every audit, so counting
- * it would put any pull request that commits it over a budget its own change
- * fits.
+ * The labels and reviewers the issue's labels map to under
+ * `pull_requests.labels_from_issue` and `pull_requests.reviewers_from_issue`,
+ * matched in any case, in the issue's label order.
  */
-export const UNCOUNTED: ReadonlyMap<string, string> = new Map([
-  [".config/jig-audit.yaml", "the audit record, rewritten by every audit"],
-]);
-
-/** A file left out of the size, with its changed lines and why. */
-export interface Uncounted {
-  path: string;
-  lines: number;
-  why: string;
+export function issueSignals(
+  policy: Pick<PrPolicy, "labelsFromIssue" | "reviewersFromIssue">,
+  issueLabels: readonly string[],
+): { labels: Signal[]; reviewers: Signal[] } {
+  const facts = { labels: issueLabels };
+  const from = (m: { value: string }) => `issue label ${m.value}`;
+  const labels: Signal[] = lookup(
+    "pull_requests.labels_from_issue",
+    policy.labelsFromIssue,
+    facts,
+  ).map((m) => ({ value: m.result, from: from(m) }));
+  const reviewers: Signal[] = lookup(
+    "pull_requests.reviewers_from_issue",
+    policy.reviewersFromIssue,
+    facts,
+  ).flatMap((m) => m.result.map((value) => ({ value, from: from(m) })));
+  return { labels, reviewers };
 }
 
-/**
- * Changed lines (added plus deleted, binary files ignored) of `git diff
- * --numstat`, and the files in `UNCOUNTED` left out of that total.
- */
-export function measureChange(numstat: string): {
-  changedLines: number;
-  uncounted: Uncounted[];
-} {
-  let changedLines = 0;
-  const uncounted: Uncounted[] = [];
-  for (const line of numstat.split("\n")) {
-    const [added, deleted, path] = line.split("\t");
-    if (added === undefined || deleted === undefined) continue;
-    const lines =
-      (/^\d+$/.test(added) ? Number(added) : 0) +
-      (/^\d+$/.test(deleted) ? Number(deleted) : 0);
-    const why = path === undefined ? undefined : UNCOUNTED.get(path);
-    if (path !== undefined && why !== undefined)
-      uncounted.push({ path, lines, why });
-    else changedLines += lines;
+/** `signals` without a value seen before (labels and logins in any case), keeping the first. */
+export function firstOfEach(signals: readonly Signal[]): Signal[] {
+  const seen = new Set<string>();
+  return signals.filter((s) => {
+    const k = s.value.toLowerCase();
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
+}
+
+/** The repository's label names, lowercased, or why they cannot be read. */
+async function readRepoLabels(
+  root: string,
+): Promise<Set<string> | { unreadable: string }> {
+  const r = await ghCall(
+    ["label", "list", "--limit", "1000", "--json", "name"],
+    { cwd: root, stderr: "pipe" },
+  );
+  if (r.code !== 0)
+    return { unreadable: r.stderrTail.trim() || `gh exited ${r.code}` };
+  try {
+    const list: unknown = JSON.parse(r.stdout);
+    if (!Array.isArray(list)) return { unreadable: "not a label listing" };
+    return new Set(
+      list.flatMap((l) =>
+        isRecord(l) && typeof l.name === "string" ? [l.name.toLowerCase()] : [],
+      ),
+    );
+  } catch (e) {
+    return { unreadable: errorText(e) };
   }
-  return { changedLines, uncounted };
 }
 
-/** Changed lines between `baseRef` and HEAD, as `measureChange` counts them. */
-export function countChangedLines(numstat: string): number {
-  return measureChange(numstat).changedLines;
+/** The mapped labels the repository does not have, each with where it came from. */
+export function missingLabels(
+  signals: readonly Signal[],
+  existing: ReadonlySet<string>,
+): Signal[] {
+  return signals.filter((s) => !existing.has(s.value.toLowerCase()));
 }
 
 async function revParses(root: string, ref: string): Promise<boolean> {
@@ -208,20 +286,208 @@ async function ghStackInstalled(root: string): Promise<boolean> {
   return r.code === 0;
 }
 
+/**
+ * The labels and reviewers the issue's labels and the touched areas add:
+ * the labels the pull request opens with (the policy's and the areas'
+ * tracker labels first) and the reviewers to request. A mapped label the
+ * repository does not have stops planning; one whose existence cannot be
+ * read is a warning.
+ */
+async function planSignals(
+  root: string,
+  policy: PrPolicy,
+  issueLabels: string[] | null,
+  context: { labels: string[]; areaLabels: Signal[]; areaReviewers: Signal[] },
+  warnings: string[],
+): Promise<{
+  signals: OpenPlan["signals"];
+  labels: string[];
+  reviewers: string[];
+}> {
+  const fromIssue = issueSignals(policy, issueLabels ?? []);
+  if (
+    issueLabels === null &&
+    (policy.labelsFromIssue.length > 0 || policy.reviewersFromIssue.length > 0)
+  )
+    warnings.push(
+      "pull_requests.labels_from_issue or reviewers_from_issue is set, but the issue's labels were not read: pass --issue-json <the issue JSON> so the plan adds what they map to",
+    );
+  const signals = {
+    labels: firstOfEach([...fromIssue.labels, ...context.areaLabels]),
+    reviewers: firstOfEach([...fromIssue.reviewers, ...context.areaReviewers]),
+  };
+  if (signals.labels.length > 0)
+    await checkMappedLabels(root, signals.labels, warnings);
+  const labels = [...context.labels];
+  for (const { value } of signals.labels)
+    if (!labels.some((l) => l.toLowerCase() === value.toLowerCase()))
+      labels.push(value);
+  const reviewers = uniqueLogins(signals.reviewers.map((r) => r.value));
+  return { signals, labels, reviewers };
+}
+
+/**
+ * Stop on a mapped label the repository does not have, since `gh pr create`
+ * would fail on it; warn when the repository's labels cannot be read.
+ */
+async function checkMappedLabels(
+  root: string,
+  mapped: readonly Signal[],
+  warnings: string[],
+): Promise<void> {
+  const existing = await readRepoLabels(root);
+  if ("unreadable" in existing) {
+    warnings.push(
+      `could not read the repository's labels (${existing.unreadable}): whether ${mapped.map((l) => l.value).join(", ")} exist is unchecked`,
+    );
+    return;
+  }
+  const missing = missingLabels(mapped, existing);
+  if (missing.length > 0)
+    throw new JigError(
+      "pr-label-missing",
+      `${missing.map((m) => `${m.value} (from ${m.from})`).join(", ")} does not exist in the repository; create it (gh label create <name>) or change pull_requests.labels_from_issue or the area's pr.labels`,
+    );
+}
+
+/** Reviewers requested on a draft hear of it only once it is marked Ready. */
+function draftReviewersWarning(
+  policy: PrPolicy,
+  reviewers: readonly string[],
+  warnings: string[],
+): void {
+  if (reviewers.length > 0)
+    warnings.push(
+      `the reviewers requested on a draft are not notified until it is marked Ready (pull_requests.mark_ready: ${policy.markReady})`,
+    );
+}
+
+/** How the pull request opens: draft or not, and the `gh pr create` arguments for its base, labels and reviewers. */
+async function planOpening(
+  opts: {
+    root: string;
+    policy: PrPolicy;
+    base: string;
+    issueLabels: string[] | null;
+  },
+  context: Awaited<ReturnType<typeof prDiffContext>>,
+  warnings: string[],
+) {
+  const { root, policy, base } = opts;
+  const openAs = resolveOpenAs(policy, reviewsDrafts());
+  const { signals, labels, reviewers } = await planSignals(
+    root,
+    policy,
+    opts.issueLabels,
+    context,
+    warnings,
+  );
+  const createArgs = ["--base", base];
+  if (openAs.value === "draft") createArgs.push("--draft");
+  createArgs.push(
+    ...labels.flatMap((label) => ["--label", label]),
+    ...reviewers.flatMap((reviewer) => ["--reviewer", reviewer]),
+  );
+  if (openAs.value === "draft")
+    draftReviewersWarning(policy, reviewers, warnings);
+  return { openAs, signals, labels, createArgs };
+}
+
+/** The integration branch, or an error naming how to set it. */
+async function integrationBranch(
+  root: string,
+  remote: string,
+): Promise<string> {
+  const trunk = await baseBranch(root);
+  if (trunk === null)
+    throw new Error(
+      `the integration branch is unknown: set repository.base_branch in .config/jig.yaml, or give this clone a ${remote}/HEAD (git remote set-head ${remote} --auto)`,
+    );
+  return trunk;
+}
+
+/** Refuse a base a rule chose that the remote does not have; an unreadable remote is an error. */
+async function requireRemoteBranch(
+  root: string,
+  remote: string,
+  chosen: ChosenBase,
+): Promise<void> {
+  const r = await git(
+    [
+      "-C",
+      root,
+      "ls-remote",
+      "--exit-code",
+      "--heads",
+      remote,
+      `refs/heads/${chosen.base}`,
+    ],
+    { stderr: "pipe", timeoutSec: 120 },
+  );
+  if (r.code === 2)
+    throw new Refusal(
+      `refused: ${baseSource(chosen)} names the base ${chosen.base}, which ${remote} does not have.`,
+      `Create ${chosen.base} on ${remote}, or correct pull_requests.base_rules, then re-run.`,
+    );
+  if (r.code !== 0)
+    throw new JigError(
+      "remote-unreadable",
+      `could not read whether ${remote} has ${chosen.base} (git ls-remote exited ${r.code}${r.stderrTail.trim() === "" ? "" : `: ${r.stderrTail.trim()}`})`,
+    );
+}
+
+/** The title convention, with the pattern rendered for the issue when both its key and title are known. */
+function planTitle(
+  title: { value: TitleFormat; source: string },
+  pattern: string | null,
+  issue: string | null,
+  issueJson: IssueJson | null,
+): OpenPlan["title"] {
+  const using = title.value === "pattern" ? pattern : null;
+  const summary = issueJson?.title ?? null;
+  return {
+    format: title.value,
+    source: title.source,
+    pattern:
+      using === null ? null : renderTitle(using, issue ?? "<KEY>", "<summary>"),
+    rendered:
+      using === null || issue === null || summary === null
+        ? null
+        : renderTitle(using, issue, summary.trim()),
+  };
+}
+
+/** The title line of the plan. */
+function titleLine(title: OpenPlan["title"]): string {
+  const what =
+    title.format === "conventional"
+      ? "Conventional Commits, type(scope): summary"
+      : title.format === "pattern"
+        ? (title.rendered ?? title.pattern ?? "a title pattern")
+        : "free-form";
+  return `title:       ${what} (${title.source})`;
+}
+
 async function buildOpenPlan(opts: {
   root: string;
   policy: PrPolicy;
   issue: string | null;
   stackOn: string | null;
   acceptOversize: string | null;
+  /** The issue from `--issue-json`; `null` when it was not given. */
+  issueJson: IssueJson | null;
 }): Promise<OpenPlan> {
   const { root, policy, issue, stackOn } = opts;
   const warnings: string[] = [];
-  const trunk = await baseBranch(root);
-  if (trunk === null)
-    throw new Error(
-      "the integration branch is unknown: set repository.base_branch in .config/jig.yaml, or give this clone an origin/HEAD (git remote set-head origin --auto)",
-    );
+  const remote = remoteName(root);
+  const integration = await integrationBranch(root, remote);
+  const chosen = chooseBase(
+    policy.baseRules,
+    opts.issueJson?.labels ?? [],
+    integration,
+  );
+  const trunk = chosen.base;
+  if (chosen.rule !== null) await requireRemoteBranch(root, remote, chosen);
 
   const settings = await readRepoSettings(root);
   if (settings === null)
@@ -341,10 +607,10 @@ async function buildOpenPlan(opts: {
   }
 
   // --- Size ---------------------------------------------------------------
-  const baseRef = `origin/${base}`;
+  const baseRef = `${remote}/${base}`;
   if (!(await revParses(root, baseRef)))
     throw new Error(
-      `${baseRef} is not available locally; run git fetch origin ${base}`,
+      `${baseRef} is not available locally; run git fetch ${shellQuote(remote)} ${shellQuote(base)}`,
     );
   const numstat = await git(
     ["-C", root, "diff", "--numstat", `${baseRef}...HEAD`],
@@ -365,28 +631,40 @@ async function buildOpenPlan(opts: {
     );
 
   // --- Opening ------------------------------------------------------------
-  const openAs = resolveOpenAs(policy, reviewsDrafts());
-  const createArgs = ["--base", base];
-  if (openAs.value === "draft") createArgs.push("--draft");
-  for (const label of policy.labels) createArgs.push("--label", label);
+  const context = await prDiffContext(root, baseRef, policy.labels);
+  warnings.push(...context.warnings);
+  const { openAs, signals, labels, createArgs } = await planOpening(
+    { root, policy, base, issueLabels: opts.issueJson?.labels ?? null },
+    context,
+    warnings,
+  );
 
-  const title = await detectTitleFormat(root, policy, `origin/${trunk}`);
-  if (policy.labels.length > 0)
+  const title = await detectTitleFormat(
+    root,
+    policy,
+    `${remote}/${integration}`,
+  );
+  if (labels.length > 0)
     warnings.push(
-      `gh pr create fails when a label does not exist in the repository; the labels are ${policy.labels.join(", ")}`,
+      `gh pr create fails when a label does not exist in the repository; the labels are ${labels.join(", ")}`,
     );
 
   return {
+    remote,
     base,
     trunk,
+    baseSource: baseSource(chosen),
     stack: { mode: policy.stacking, on, depth, maxDepth: policy.maxStackDepth },
     createArgs,
     afterCreate,
     openAs,
-    title: { format: title.value, source: title.source },
+    title: planTitle(title, policy.titlePattern, issue, opts.issueJson),
     body: {
       templates: findPrTemplates(root),
-      issueLink: issue === null ? null : issueLinkLine(policy.issueLink, issue),
+      issueLink:
+        issue === null
+          ? null
+          : issueLinkLine(policy.issueLink, linkKeyFor(root, issue)),
     },
     size: {
       changedLines,
@@ -396,20 +674,23 @@ async function buildOpenPlan(opts: {
       uncounted,
     },
     codeowners: findCodeowners(root),
+    signals,
     warnings,
   };
-}
-
-/** What the size leaves out, as a clause after it: `, not counting <path> (<n> lines, <why>)`. */
-function uncountedNote(uncounted: readonly Uncounted[]): string {
-  if (uncounted.length === 0) return "";
-  return `, not counting ${uncounted.map((u) => `${u.path} (${u.lines} lines, ${u.why})`).join(", ")}`;
 }
 
 /** One argument as POSIX shell text, so a printed command runs as planned. */
 export function shellQuote(arg: string): string {
   if (arg === PR_PLACEHOLDER || /^[\w@%+=:,./-]+$/.test(arg)) return arg;
   return `'${arg.replaceAll("'", `'\\''`)}'`;
+}
+
+/** Each added label and reviewer with where it came from. */
+function signalLines(signals: OpenPlan["signals"]): string[] {
+  return [
+    ...signals.labels.map((l) => `label:       ${l.value} (${l.from})`),
+    ...signals.reviewers.map((r) => `reviewer:    ${r.value} (${r.from})`),
+  ];
 }
 
 /** The plan as the lines a person or agent reads. */
@@ -420,18 +701,17 @@ export function formatOpenPlan(plan: OpenPlan): string {
       ? `not stacked (pull_requests.stacking: ${plan.stack.mode})`
       : `layer ${plan.stack.depth} of a ${plan.stack.mode} stack on ${plan.stack.on.branch} (#${plan.stack.on.pr})${plan.stack.maxDepth === null ? "" : `, at most ${plan.stack.maxDepth}`}`;
   lines.push(
-    `base:        ${plan.base}${plan.base === plan.trunk ? "" : ` (lands on ${plan.trunk})`}`,
+    `base:        ${plan.base} (${plan.base === plan.trunk ? "" : `lands on ${plan.trunk}, `}${plan.baseSource})`,
   );
   lines.push(`stack:       ${stack}`);
+  lines.push(`remote:      ${plan.remote}`);
   lines.push(`open as:     ${plan.openAs.value} (${plan.openAs.source})`);
   lines.push(
     `create:      gh pr create ${plan.createArgs.map(shellQuote).join(" ")} --title <title> --body-file <body>`,
   );
   for (const cmd of plan.afterCreate)
     lines.push(`then:        ${cmd.map(shellQuote).join(" ")}`);
-  lines.push(
-    `title:       ${plan.title.format === "conventional" ? "Conventional Commits, type(scope): summary" : "free-form"} (${plan.title.source})`,
-  );
+  lines.push(titleLine(plan.title));
   lines.push(
     `template:    ${plan.body.templates.length === 0 ? "none" : plan.body.templates.join(", ")}`,
   );
@@ -440,6 +720,7 @@ export function formatOpenPlan(plan: OpenPlan): string {
   lines.push(
     `size:        ${plan.size.changedLines} changed lines${plan.size.budget === null ? "" : ` of ${plan.size.budget}`}${plan.size.acceptedReason === null ? "" : ` (over budget, accepted: ${plan.size.acceptedReason})`}${uncountedNote(plan.size.uncounted)}`,
   );
+  lines.push(...signalLines(plan.signals));
   if (plan.codeowners !== null)
     lines.push(
       `codeowners:  ${plan.codeowners} (GitHub requests the reviewers)`,
@@ -469,9 +750,13 @@ function readKeys(): IssueKeys | null {
   }
 }
 
-/** The pull-request policy; exit 1 when it is invalid. */
+/**
+ * The pull-request policy; exit 1 when it is invalid, or when
+ * `do_item.post_merge_state` needs an issue link the policy does not set.
+ */
 function readPolicy(): PrPolicy {
   try {
+    parsePostMerge(readConfig());
     return prPolicy();
   } catch (e) {
     throw new CliExit(1, `ERROR: ${errorText(e)}`);
@@ -496,7 +781,7 @@ function issueOf(
   return issue;
 }
 
-/** `branch`: print the branch name the policy gives the issue. */
+/** `branch`: print the branch name the policy gives the issue, and the base to cut it from. */
 async function branchCommand(
   values: Map<string, string>,
   issue: IssueArg | null,
@@ -509,6 +794,7 @@ async function branchCommand(
   for (const v of ["stack-on", "accept-oversize"])
     if (values.has(v))
       throw new CliExit(2, `--${v} applies to open, not branch\n${USAGE}`);
+  const issueJson = readIssueJsonFor(values, issue.key, policy);
   const branch = renderBranchName(policy.branchName, issue.branchKey, title);
   const check = await git(["check-ref-format", "--branch", branch], {
     stderr: "ignore",
@@ -518,8 +804,123 @@ async function branchCommand(
       1,
       `ERROR: pull_requests.branch_name (${policy.branchName}) renders ${JSON.stringify(branch)}, which is not a valid branch name`,
     );
-  console.log(json ? JSON.stringify({ branch }) : branch);
+  const root = consumerRoot();
+  let chosen: ChosenBase;
+  try {
+    chosen = chooseBase(
+      policy.baseRules,
+      issueJson?.labels ?? [],
+      await integrationBranch(root, remoteName(root)),
+    );
+  } catch (e) {
+    throw new CliExit(1, `ERROR: ${errorText(e)}`);
+  }
+  const source = baseSource(chosen);
+  console.log(
+    json
+      ? JSON.stringify({ branch, base: chosen.base, baseSource: source })
+      : `${branch}\nbase: ${chosen.base} (${source})`,
+  );
   return 0;
+}
+
+/**
+ * The issue `--issue-json` names, checked against `issue`; exit 2 when
+ * `pull_requests.base_rules` is declared and it is missing, since the base
+ * then depends on the issue's labels.
+ */
+function readIssueJsonFor(
+  values: Map<string, string>,
+  issue: string | null,
+  policy: PrPolicy,
+): IssueJson | null {
+  const issueJson = readIssueJson(
+    values.get("issue-json"),
+    issue,
+    policy.baseRules.length > 0,
+  );
+  if (issueJson === null && policy.baseRules.length > 0)
+    throw new CliExit(
+      2,
+      `pull_requests.base_rules chooses the base from the issue's labels: pass --issue-json <the issue JSON>\n${USAGE}`,
+    );
+  return issueJson;
+}
+
+/** What the plan reads of the issue JSON: its labels and its title. */
+export interface IssueJson {
+  labels: string[];
+  /** `null` when the JSON has no title. */
+  title: string | null;
+  /** The issue's key as the JSON carries it; `null` when it has none. */
+  identifier: string | null;
+}
+
+/**
+ * The labels and title of the issue JSON `--issue-json` names; `null`
+ * without it. Exit 2 when it cannot be read, is no issue, or is another
+ * issue than `--issue` names.
+ */
+export function readIssueJson(
+  file: string | undefined,
+  issue: string | null,
+  labelsRequired = false,
+): IssueJson | null {
+  if (file === undefined) return null;
+  let data: unknown;
+  try {
+    data = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    throw new CliExit(2, `--issue-json ${file}: ${errorText(e)}\n${USAGE}`);
+  }
+  const labels = issueLabelsOf(data, file, issue, labelsRequired);
+  const title = isRecord(data) ? data.title : undefined;
+  return {
+    labels,
+    title: typeof title === "string" && title.trim() !== "" ? title : null,
+    identifier:
+      isRecord(data) && typeof data.identifier === "string"
+        ? data.identifier
+        : null,
+  };
+}
+
+/** The labels of a parsed issue JSON, checked as `readIssueJson` says. */
+function issueLabelsOf(
+  data: unknown,
+  file: string,
+  issue: string | null,
+  labelsRequired: boolean,
+): string[] {
+  if (!isRecord(data))
+    throw new CliExit(
+      2,
+      `--issue-json ${file}: not an issue (expected a JSON object)`,
+    );
+  if (labelsRequired && !Array.isArray(data.labels))
+    throw new CliExit(
+      2,
+      `--issue-json ${file}: pull_requests.base_rules chooses the base from the labels, so \`labels\` must be an array of strings (an empty array for none)`,
+    );
+  const labels = data.labels ?? [];
+  if (!Array.isArray(labels) || labels.some((l) => typeof l !== "string"))
+    throw new CliExit(
+      2,
+      `--issue-json ${file}: \`labels\` must be an array of strings`,
+    );
+  if (issue !== null) {
+    if (typeof data.identifier !== "string")
+      throw new CliExit(
+        2,
+        `--issue-json ${file}: \`identifier\` must be the issue's key (${issue})`,
+      );
+    if (data.identifier !== issue)
+      throw new CliExit(
+        2,
+        `--issue-json ${file} is ${data.identifier}, not ${issue}`,
+      );
+  }
+  return labels as string[];
 }
 
 /** `open`: print the plan for opening the current branch's pull request. */
@@ -532,29 +933,40 @@ async function openCommand(
   if (values.has("title"))
     throw new CliExit(2, `--title applies to branch, not open\n${USAGE}`);
   const acceptOversize = values.get("accept-oversize") ?? null;
+  const issueJson = readIssueJsonFor(values, issue, policy);
   if (acceptOversize !== null && acceptOversize.trim() === "")
     throw new CliExit(2, `--accept-oversize needs a reason\n${USAGE}`);
+  const fromJson =
+    issue === null && issueJson !== null
+      ? readIssueArg(issueJson.identifier ?? "", readKeys())
+      : null;
+  if (issue === null && issueJson !== null && fromJson === null)
+    throw new CliExit(
+      2,
+      `--issue-json: \`identifier\` ${JSON.stringify(issueJson.identifier)} is not a key of the configured tracker\n${USAGE}`,
+    );
   let plan: OpenPlan;
   try {
     plan = await buildOpenPlan({
       root: consumerRoot(),
       policy,
-      issue,
+      issue: issue ?? fromJson?.key ?? null,
       stackOn: values.get("stack-on") ?? null,
       acceptOversize,
+      issueJson,
     });
   } catch (e) {
     if (e instanceof Refusal) throw new CliExit(3, e.lines.join("\n"));
     throw new CliExit(1, `ERROR: ${errorText(e)}`);
   }
-  console.log(json ? JSON.stringify(plan, null, 2) : formatOpenPlan(plan));
+  console.log(json ? formatJson(plan) : formatOpenPlan(plan));
   return 0;
 }
 
 async function run(argv: string[]): Promise<number> {
   const parsed = parseArgs(argv, {
     flags: ["json"],
-    values: ["issue", "title", "stack-on", "accept-oversize"],
+    values: ["issue", "title", "issue-json", "stack-on", "accept-oversize"],
     usage: USAGE,
   });
   if (!parsed.ok) throw new CliExit(2, parsed.message);

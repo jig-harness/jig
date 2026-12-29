@@ -6,7 +6,9 @@
  * Usage (from inside the repository whose CI failed):
  *   bun parse-ci-log.ts                  latest failed run on the current branch
  *   bun parse-ci-log.ts <run_id>         that run
- *   bun parse-ci-log.ts --pr <number>    latest failed run on the PR's branch
+ *   bun parse-ci-log.ts --pr <number>    latest failed run on the PR's branch,
+ *                                        and the failing commit statuses on
+ *                                        its head (logs via ci.log_command)
  *   bun parse-ci-log.ts '#<number>'      the same, PR written as #<number>
  *   bun parse-ci-log.ts --branch <name>  latest failed run on that branch
  *   bun parse-ci-log.ts --log <file> [run_id]
@@ -15,231 +17,157 @@
  * Prints one JSON object on stdout:
  *   { run_id, errors_found, summary: {category: count}, files_affected,
  *     errors: [{category, job?, step?, raw, file?, line?, column?, code?, rule?,
- *               message}] }
+ *               message}],
+ *     run_errors_found?, infrastructure: {infrastructure, why, jobs: [{job, infrastructure, why}]},
+ *     statuses?: [{context, target_url, log, reason?, log_tail?}] }
  * `job` and `step` name the job and step that printed the line, when the log
- * line carries gh's prefix.
- * or, when there is nothing to parse, { error, errors_found: 0, errors: [] }
- * with `error` set to `no_failed_runs` (gh listed no failed run) or
- * `PR #<n> not found` (gh reported no such pull request).
+ * line carries gh's prefix; an error from a commit status's log names the
+ * status's context as its `job`. `infrastructure` is the shared reading of
+ * `shared/ci-infra.ts` over the Actions run's log: true only when every
+ * failed job failed on the infrastructure and printed no code diagnostic, and
+ * never when a commit status also failed. `run_errors_found`, present with
+ * `statuses`, counts the errors parsed from the Actions run's own log alone. A status log read with no known
+ * diagnostic carries its last characters as `log_tail`.
+ * With a pull request, `statuses` lists each failing commit status on its
+ * head, `log` being `read`, `gone` (`ci.log_command` exited 3; `reason` is
+ * the first line it printed) or `unread` (no `ci.log_command` is set).
+ * When there is nothing to parse it prints { error, errors_found: 0, errors: [] }
+ * with `error` set to `no_failed_runs` (gh listed no failed run, and the pull
+ * request's head has no failing status) or `PR #<n> not found` (gh reported
+ * no such pull request).
  *
- * Exit codes: 0 parsed (or nothing to parse, see `error`); 1 a lookup or the
- * log could not be fetched or read, or gh answered with something unreadable;
- * 2 usage error.
+ * Exit codes: 0 parsed (or nothing to parse, see `error`); 1 a lookup or a
+ * log could not be fetched or read (`ci.log_command` failing or running past
+ * its deadline, or the default branch that sets it unreadable, included), or
+ * gh answered with something unreadable; 2 usage error, or an invalid
+ * `ci.log_command` or `JIG_FIX_CI_LOG_COMMAND_TIMEOUT_SEC`.
  *
- * `gh` and `git` are reached only through the `Runner` passed to `main`, so
- * tests feed saved log text without a network or a repository.
+ * `gh` and `git` are reached only through the `Runner` passed to `main`, and
+ * `ci.log_command` only through its `StatusLogs`, so tests feed saved log
+ * text without a network or a repository.
  */
 
 import { readFileSync } from "node:fs";
+import {
+  type InfraReading,
+  readInfrastructure,
+} from "../../../shared/ci-infra.ts";
+import {
+  head,
+  parseCiErrors,
+  summarizeCiErrors,
+} from "../../../shared/ci-log.ts";
+import {
+  ciRepairSettings,
+  combinedStatuses,
+  type FailingStatus,
+  failingStatus,
+  isFailingStatus,
+} from "../../../shared/ci-status.ts";
 import { runMain } from "../../../shared/cli.ts";
-import { run } from "../../../shared/proc.ts";
+import { swallow } from "../../../shared/errors.ts";
+import { detachedTreeRecord } from "../../../shared/driven-tree.ts";
+import { attempt, type Outcome, ok } from "../../../shared/outcome.ts";
+import { gitIdentityEnv, run } from "../../../shared/proc.ts";
+import { consumerRoot } from "../../../shared/consumer.ts";
+import {
+  logCommandOf,
+  logCommandSeconds,
+  readStatusLogs,
+  type StatusLog,
+} from "./status-log.ts";
 
-export type Category =
-  | "schema_drift"
-  | "build_error"
-  | "drift_check"
-  | "typescript"
-  | "biome_lint"
-  | "test_failure"
-  | "gate_failure"
-  | "process_exit";
+export {
+  type Category,
+  type CiError,
+  type ParseResult,
+  PRIORITY,
+  parseCiErrors,
+} from "../../../shared/ci-log.ts";
 
-export interface CiError {
-  category: Category;
-  /** The job that printed the line, from gh's log prefix. */
-  job?: string;
-  /** The step that printed the line, from gh's log prefix. */
-  step?: string;
-  raw: string;
-  file?: string;
-  line?: number;
-  column?: number;
-  code?: string;
-  rule?: string;
-  message?: string;
+/** The parsed errors and the infrastructure reading of one log, as printed. */
+function reading(log: string, runId: string): string {
+  const parsed = parseCiErrors(log, runId);
+  return JSON.stringify(
+    { ...parsed, infrastructure: readInfrastructure(log) },
+    null,
+    2,
+  );
 }
 
-export interface ParseResult {
-  run_id: string;
-  errors_found: number;
-  summary: Partial<Record<Category, number>>;
-  files_affected: string[];
-  errors: CiError[];
+/** One failing commit status as printed, with what became of its log. */
+export interface StatusEntry extends FailingStatus {
+  log: "read" | "gone" | "unread";
+  reason?: string;
+  /**
+   * The end of a log that was read but held no diagnostic the parser knows,
+   * so the failure is not lost with the parse.
+   */
+  log_tail?: string;
 }
 
-/** Fix order: a stale schema or a missing module causes errors further down. */
-export const PRIORITY: Record<Category, number> = {
-  schema_drift: 0,
-  build_error: 1,
-  drift_check: 2,
-  typescript: 3,
-  biome_lint: 4,
-  test_failure: 5,
-  gate_failure: 6,
-  process_exit: 7,
-};
+/** Characters of an unparsed status log kept as its `log_tail`. */
+const LOG_TAIL_CHARS = 4000;
+
+/** A failing status's entry, with its log when the command printed one. */
+interface StatusReading {
+  entry: StatusEntry;
+  log: string | null;
+}
 
 /**
- * Line patterns, tried in order; the first that matches a line claims it.
- * The `s` flag lets `.` match any character except the line break the log is
- * split on, and `u` gives case-insensitive matching Unicode case folding.
+ * The Actions run's log (when one failed) and the failing statuses' logs as
+ * one reading. The infrastructure reading is the run's alone: a status's log
+ * is the CI service's own form, which the shared rule does not read.
  */
-const PATTERNS: [RegExp, Category][] = [
-  // TypeScript compiler: file(line,col): error TSxxxx: message
-  [/(\S+)\((\d+),(\d+)\):\s+error\s+(TS\d+):\s+(.+)/su, "typescript"],
-  // Biome lint: path/file.ts lint/category/rule  message
-  [/(\S+\.tsx?)\s+(lint\/\S+)\s+(.+)/su, "biome_lint"],
-  // Biome diagnostic with a cross marker. The two characters before `error`
-  // are the cross (U+00D7) as it reads when its UTF-8 bytes were decoded as
-  // Latin-1, the form it takes in some captured logs.
-  [/(\S+\.tsx?):(\d+):(\d+)\s+.*(?:\xc3\x97|error)\s+(.+)/su, "biome_lint"],
-  // Test runner: FAIL path/to/file.spec.ts
-  [/FAIL\s+(\S+\.(?:spec|test)\.tsx?)/su, "test_failure"],
-  // Test assertion: file > suite > ... > test, split on the `>` delimiters in
-  // `entryFor` so the message keeps the whole path.
-  [/(\S+\.(?:spec|test)\.tsx?)\s+>\s+(.+)/su, "test_failure"],
-  [/Cannot find module '([^']+)'/su, "build_error"],
-  [/Module not found/su, "build_error"],
-  // Database schema drift (an ORM schema or a schema dump checked against
-  // migrations).
-  [/schema.drift|Schema drift detected|schema:check.*fail/su, "schema_drift"],
-  // Generated-artifact drift checks: API specs, type surfaces, error-code
-  // registries, generated API clients. Usually fixed by a generate or sync
-  // script.
-  [
-    /(drift detected|out[- ]of[- ]sync|OpenAPI (spec )?drift|type[- ]surface drift|error[- ]code drift|Eden coverage|regenerate the (schema|spec|types|SDK|Eden|OpenAPI)|run [`']?(?:pnpm|npm run|yarn|bun run) [\p{L}\p{N}_:-]+:(generate|sync))/isu,
-    "drift_check",
-  ],
-  // The runner's own note that a step exited nonzero. It accompanies a failed
-  // gate and an infrastructure failure (a timeout, a lost runner) alike, so it
-  // gets its own category rather than counting as a gate diagnostic.
-  [/^##\[error\]Process completed with exit code \d+\.?$/su, "process_exit"],
-  // Any other failed check that reports an error annotation (a grep gate, a
-  // ratchet, a self-test). Without it such a run would count zero errors and
-  // read as a flaky runner. Kept last so a specific category wins.
-  [/^\s*(::error|##\[error\]|❌|✗|(?:error|failed):)/isu, "gate_failure"],
-];
-
-/**
- * `gh run view --log-failed` prefixes every line with
- * `<job>\t<step>\t<ISO-timestamp> `; stripping it lets anchored patterns and
- * the captured `raw` text work on the real content.
- */
-const LOG_PREFIX = /^.*?\d{4}-\d{2}-\d{2}T[\d:.]+Z\s+/su;
-
-/** The job and step named in a stripped prefix, when it has both fields. */
-function provenance(prefix: string): { job?: string; step?: string } {
-  const fields = prefix.split("\t");
-  if (fields.length < 3) return {};
-  return { job: fields[0] as string, step: fields[1] as string };
-}
-
-/** The first `n` characters, counted in code points rather than UTF-16 units. */
-function head(text: string, n: number): string {
-  return Array.from(text).slice(0, n).join("");
-}
-
-/** Code-point order, so sorting agrees for characters outside the BMP. */
-function byCodePoint(a: string, b: string): number {
-  const x = Array.from(a);
-  const y = Array.from(b);
-  for (let i = 0; i < Math.min(x.length, y.length); i++) {
-    const d = (x[i]?.codePointAt(0) ?? 0) - (y[i]?.codePointAt(0) ?? 0);
-    if (d !== 0) return d;
-  }
-  return x.length - y.length;
-}
-
-function entryFor(
-  category: Category,
-  origin: { job?: string; step?: string },
-  line: string,
-  groups: (string | undefined)[],
-): CiError {
-  const entry: CiError = { category, ...origin, raw: head(line, 200) };
-  const g = (i: number) => groups[i] ?? "";
-  switch (category) {
-    case "typescript":
-      entry.file = g(0);
-      entry.line = Number.parseInt(g(1), 10);
-      entry.column = Number.parseInt(g(2), 10);
-      entry.code = g(3);
-      entry.message = g(4).trim();
-      break;
-    case "biome_lint":
-      entry.file = g(0);
-      entry.rule = g(1).includes("/") ? g(1) : "";
-      entry.message = g(groups.length - 1).trim();
-      break;
-    case "test_failure":
-      entry.file = g(0);
-      entry.message =
-        groups.length > 1
-          ? g(1)
-              .split(/\s+>\s+/u)
-              .map((part) => part.trim())
-              .join(" > ")
-          : "";
-      break;
-    case "schema_drift":
-      entry.message =
-        "Schema drift detected - regenerate the schema (fix_ci.regenerate_commands)";
-      break;
-    default:
-      // build_error, drift_check, gate_failure, process_exit: the line itself
-      // says it best.
-      entry.message = head(line, 200);
-  }
-  return entry;
-}
-
-/** Categorize every error line in a failed run's log. */
-export function parseCiErrors(logContent: string, runId = ""): ParseResult {
-  const errors: CiError[] = [];
-  const seen = new Set<string>();
-  for (const rawLine of logContent.replace(/\r\n?/g, "\n").split("\n")) {
-    const trimmed = rawLine.trim();
-    const origin = provenance(LOG_PREFIX.exec(trimmed)?.[0] ?? "");
-    const line = trimmed.replace(LOG_PREFIX, "").trim();
-    if (line === "") continue;
-    for (const [pattern, category] of PATTERNS) {
-      const match = pattern.exec(line);
-      if (match === null) continue;
-      const entry = entryFor(category, origin, line, match.slice(1));
-      // The whole line, not the possibly truncated or constant `message`, and
-      // the step that printed it, so only a repeat of the same diagnostic from
-      // the same step collapses: two steps' identical exit notes stay apart.
-      const key = JSON.stringify([
-        entry.category,
-        entry.job ?? null,
-        entry.step ?? null,
-        entry.file ?? null,
-        entry.line ?? null,
-        entry.column ?? null,
-        entry.code ?? null,
-        entry.rule ?? null,
-        line,
-      ]);
-      if (!seen.has(key)) {
-        seen.add(key);
-        errors.push(entry);
-      }
-      break;
+function combinedReading(
+  runLog: string | null,
+  runId: string,
+  statuses: readonly StatusReading[],
+): string {
+  const entries: StatusEntry[] = [];
+  const statusErrors = statuses.flatMap(({ entry, log }) => {
+    if (log === null) {
+      entries.push(entry);
+      return [];
     }
-  }
-  errors.sort((a, b) => PRIORITY[a.category] - PRIORITY[b.category]);
-  const summary: Partial<Record<Category, number>> = {};
-  for (const e of errors) summary[e.category] = (summary[e.category] ?? 0) + 1;
-  const files = [
-    ...new Set(errors.map((e) => e.file ?? "").filter((f) => f !== "")),
-  ].sort(byCodePoint);
-  return {
-    run_id: runId,
-    errors_found: errors.length,
-    summary,
-    files_affected: files,
-    errors,
-  };
+    const parsed = parseCiErrors(log).errors;
+    entries.push(
+      parsed.length > 0
+        ? entry
+        : {
+            ...entry,
+            log_tail: Array.from(log).slice(-LOG_TAIL_CHARS).join(""),
+          },
+    );
+    return parsed.map((e) => ({ ...e, job: e.job ?? entry.context }));
+  });
+  const runErrors = runLog === null ? [] : parseCiErrors(runLog, runId).errors;
+  const errors = [...runErrors, ...statusErrors];
+  const actions: InfraReading | null =
+    runLog === null ? null : readInfrastructure(runLog);
+  // Infrastructure only when every failure source is the Actions run: a
+  // commit status's log is the CI service's own form, which the shared rule
+  // cannot read, so any failing status keeps the verdict at "not
+  // infrastructure" and the repair on the code.
+  const infrastructure: InfraReading =
+    statuses.length > 0
+      ? {
+          infrastructure: false,
+          why: "a failing commit status is present; its log is not read for infrastructure",
+          jobs: actions?.jobs ?? [],
+        }
+      : (actions as InfraReading);
+  return JSON.stringify(
+    {
+      ...summarizeCiErrors(errors, runId),
+      run_errors_found: runErrors.length,
+      infrastructure,
+      statuses: entries,
+    },
+    null,
+    2,
+  );
 }
 
 export interface CommandResult {
@@ -252,10 +180,70 @@ export interface CommandResult {
 export type Runner = (argv: string[]) => Promise<CommandResult>;
 
 /** `gh` lookups get the shared default deadline; a log download gets longer. */
+// Git runs without inherited location variables: an exported `GIT_DIR`
+// would read another tree's branch and attach record.
 export const defaultRunner: Runner = (argv) =>
   run(argv, {
     timeoutSec: argv[1] === "run" && argv[2] === "view" ? 300 : 30,
+    ...(argv[0] === "git" ? { env: gitIdentityEnv() } : {}),
   });
+
+/**
+ * `ci.log_command`, the commit of the default branch that sets it (whose files
+ * it runs from), the deadline each of its runs gets, and the repository that
+ * holds that commit.
+ */
+export interface LogCommand {
+  command: string;
+  commit: string;
+  seconds: number;
+  root: string;
+}
+
+/** How `main` reaches `ci.log_command`; tests replace it. */
+export interface StatusLogs {
+  /**
+   * The command, `null` when none is set; an `invalid-config` failure when
+   * it or its deadline is invalid, an `unreadable` one when the default
+   * branch that sets it cannot be read.
+   */
+  settings(): Promise<Outcome<LogCommand | null>>;
+  /**
+   * Each failing status's log, in order, or why the command could not give
+   * one; one run of the command's files for all of them.
+   */
+  read(
+    command: LogCommand,
+    statuses: readonly FailingStatus[],
+  ): Promise<Outcome<StatusLog[]>>;
+}
+
+export const defaultStatusLogs: StatusLogs = {
+  async settings() {
+    // The working tree's file says only whether a command is set at all:
+    // the one that runs is the default branch's.
+    const config = attempt("invalid-config", "the configuration", () =>
+      ciRepairSettings(),
+    );
+    if (!config.ok) return config;
+    if (!config.value.ok) return config.value;
+    const root = consumerRoot();
+    const command = await logCommandOf(root, config.value.value.logCommand);
+    if (!command.ok) return command;
+    if (command.value === null) return ok(null);
+    const seconds = logCommandSeconds();
+    return seconds.ok
+      ? ok({
+          command: command.value.command,
+          commit: command.value.commit,
+          seconds: seconds.value,
+          root,
+        })
+      : seconds;
+  },
+  read: ({ command, commit, seconds, root }, statuses) =>
+    readStatusLogs(command, commit, statuses, seconds, root),
+};
 
 export interface Args {
   runId: string;
@@ -347,6 +335,89 @@ async function latestFailedRun(
 const PR_NOT_FOUND =
   /Could not resolve to a PullRequest|no pull requests found/iu;
 
+/** `text` parsed as JSON, `null` when it is not JSON. */
+function jsonOrNull(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    swallow(err, "the output is not JSON: the caller reads it as unread");
+    return null;
+  }
+}
+
+/** A pull request's head branch and commit, or why they could not be read. */
+async function pullRequestHead(
+  runner: Runner,
+  pr: string,
+): Promise<{ branch: string; sha: string } | "not-found" | { error: string }> {
+  const r = await runner([
+    "gh",
+    "pr",
+    "view",
+    pr,
+    "--json",
+    "headRefName,headRefOid",
+  ]);
+  if (r.code !== 0 && PR_NOT_FOUND.test(r.stderr)) return "not-found";
+  const view = r.code === 0 ? jsonOrNull(r.stdout) : null;
+  const { headRefName: branch, headRefOid: sha } = (view ?? {}) as Record<
+    string,
+    unknown
+  >;
+  if (typeof branch !== "string" || branch === "" || typeof sha !== "string")
+    return {
+      error: `gh pr view ${pr} exited ${r.code} without a branch: ${r.stderr.trim() || head(r.stdout, 200)}`,
+    };
+  return { branch, sha };
+}
+
+/** The failing commit statuses on `sha`, an aborted build left out. */
+async function failingStatusesOn(
+  runner: Runner,
+  sha: string,
+): Promise<FailingStatus[] | { error: string }> {
+  const path = `repos/{owner}/{repo}/commits/${sha}/status?per_page=100`;
+  const r = await runner(["gh", "api", "--paginate", "--slurp", path]);
+  if (r.code !== 0)
+    return { error: `gh api ${path} exited ${r.code}: ${r.stderr.trim()}` };
+  const statuses = combinedStatuses(r.stdout);
+  if (statuses === null)
+    return { error: `gh api ${path} printed malformed JSON` };
+  return statuses.filter(isFailingStatus).map(failingStatus);
+}
+
+/** Each status's log through `ci.log_command`; a failure stops the reading. */
+async function readStatuses(
+  statuses: readonly FailingStatus[],
+  command: LogCommand | null,
+  logs: StatusLogs,
+): Promise<Outcome<StatusReading[]>> {
+  if (command === null)
+    return ok(
+      statuses.map((status) => ({
+        entry: {
+          ...status,
+          log: "unread" as const,
+          reason: "ci.log_command is not set",
+        },
+        log: null,
+      })),
+    );
+  const answers = await logs.read(command, statuses);
+  if (!answers.ok) return answers;
+  return ok(
+    statuses.map((status, i): StatusReading => {
+      const answer = answers.value[i] as StatusLog;
+      return answer.kind === "log"
+        ? { entry: { ...status, log: "read" }, log: answer.text }
+        : {
+            entry: { ...status, log: "gone", reason: answer.reason },
+            log: null,
+          };
+    }),
+  );
+}
+
 export interface Io {
   out: (text: string) => void;
   err: (text: string) => void;
@@ -359,86 +430,158 @@ const defaultIo: Io = {
   readFile: (path) => readFileSync(path, "utf8"),
 };
 
+/**
+ * The checked-out branch, or, on a detached tree a drive attached, the branch
+ * its record names; '' when neither says.
+ */
+async function currentBranch(runner: Runner): Promise<string> {
+  const r = await runner(["git", "branch", "--show-current"]);
+  const branch = r.code === 0 ? r.stdout.trim() : "";
+  if (branch !== "") return branch;
+  return (await detachedTreeRecord((a) => runner(["git", ...a])))?.branch ?? "";
+}
+
+/**
+ * A pull request's failing statuses, each with its log; the exit code, its
+ * reason printed, when they could not be read.
+ */
+async function pullRequestStatuses(
+  runner: Runner,
+  logs: StatusLogs,
+  io: Io,
+  sha: string,
+): Promise<StatusReading[] | number> {
+  const command = await logs.settings();
+  if (!command.ok) {
+    io.err(`parse-ci-log: ${command.failure.reason}`);
+    return command.failure.code === "invalid-config" ? 2 : 1;
+  }
+  const failing = await failingStatusesOn(runner, sha);
+  if (!Array.isArray(failing)) {
+    io.err(`parse-ci-log: ${failing.error}`);
+    return 1;
+  }
+  const read = await readStatuses(failing, command.value, logs);
+  if (!read.ok) {
+    io.err(`parse-ci-log: ${read.failure.reason}`);
+    return 1;
+  }
+  return read.value;
+}
+
+/** What to read: the failed run (`""` for none), and a pull request's statuses. */
+interface Failure {
+  runId: string;
+  /** Read only for a pull request: its head names the commit whose statuses count. */
+  statuses: StatusReading[] | null;
+}
+
+/**
+ * The branch whose latest failed run to read and, for a pull request, its
+ * failing statuses; an exit code, its reason printed, when there is none.
+ */
+async function branchToRead(
+  args: Args,
+  runner: Runner,
+  io: Io,
+  logs: StatusLogs,
+): Promise<{ branch: string; statuses: StatusReading[] | null } | number> {
+  if (args.pr !== "") {
+    const pr = await pullRequestHead(runner, args.pr);
+    if (pr === "not-found") {
+      io.out(nothingToParse(`PR #${args.pr} not found`));
+      return 0;
+    }
+    if ("error" in pr) {
+      io.err(`parse-ci-log: ${pr.error}`);
+      return 1;
+    }
+    const read = await pullRequestStatuses(runner, logs, io, pr.sha);
+    return typeof read === "number"
+      ? read
+      : { branch: pr.branch, statuses: read };
+  }
+  const branch = args.branch || (await currentBranch(runner));
+  if (branch !== "") return { branch, statuses: null };
+  io.err(
+    "parse-ci-log: no current branch (detached HEAD?); pass a run ID, --pr or --branch",
+  );
+  return 2;
+}
+
+/** The run named, or the latest failed one, with the statuses beside it. */
+async function failureToRead(
+  args: Args,
+  runner: Runner,
+  io: Io,
+  logs: StatusLogs,
+): Promise<Failure | number> {
+  if (args.runId !== "") return { runId: args.runId, statuses: null };
+  const target = await branchToRead(args, runner, io, logs);
+  if (typeof target === "number") return target;
+  const latest = await latestFailedRun(runner, target.branch);
+  if (typeof latest === "string")
+    return { runId: latest, statuses: target.statuses };
+  io.err(`parse-ci-log: ${latest.error}`);
+  return 1;
+}
+
+/** A failed run's log; `null`, its reason printed, when gh cannot give it. */
+async function runLogOf(
+  runner: Runner,
+  io: Io,
+  runId: string,
+): Promise<string | null> {
+  const log = await runner(["gh", "run", "view", runId, "--log-failed"]);
+  if (log.code === 0) return log.stdout;
+  io.err(
+    `parse-ci-log: gh run view ${runId} --log-failed exited ${log.code}: ${log.stderr.trim()}`,
+  );
+  return null;
+}
+
+/** A saved log, parsed; `--log` reads no forge. */
+function savedLog(args: Args, io: Io): number {
+  let text: string;
+  try {
+    text = io.readFile(args.logFile);
+  } catch (e) {
+    io.err(
+      `parse-ci-log: cannot read ${args.logFile}: ${e instanceof Error ? e.message : e}`,
+    );
+    return 1;
+  }
+  io.out(reading(text, args.runId));
+  return 0;
+}
+
 export async function main(
   argv: string[],
   runner: Runner = defaultRunner,
   io: Io = defaultIo,
+  logs: StatusLogs = defaultStatusLogs,
 ): Promise<number> {
   const args = parseArgs(argv);
   if (typeof args === "string") {
     io.err(args);
     return args === USAGE ? 0 : 2;
   }
+  if (args.logFile !== "") return savedLog(args, io);
 
-  if (args.logFile !== "") {
-    let text: string;
-    try {
-      text = io.readFile(args.logFile);
-    } catch (e) {
-      io.err(
-        `parse-ci-log: cannot read ${args.logFile}: ${e instanceof Error ? e.message : e}`,
-      );
-      return 1;
-    }
-    io.out(JSON.stringify(parseCiErrors(text, args.runId), null, 2));
-    return 0;
-  }
-
-  let runId = args.runId;
-  if (runId === "") {
-    let branch = args.branch;
-    if (args.pr !== "") {
-      const r = await runner([
-        "gh",
-        "pr",
-        "view",
-        args.pr,
-        "--json",
-        "headRefName",
-        "-q",
-        ".headRefName",
-      ]);
-      if (r.code !== 0 && PR_NOT_FOUND.test(r.stderr)) {
-        io.out(nothingToParse(`PR #${args.pr} not found`));
-        return 0;
-      }
-      branch = r.code === 0 ? r.stdout.trim() : "";
-      if (branch === "") {
-        io.err(
-          `parse-ci-log: gh pr view ${args.pr} exited ${r.code} without a branch: ${r.stderr.trim()}`,
-        );
-        return 1;
-      }
-    } else if (branch === "") {
-      const r = await runner(["git", "branch", "--show-current"]);
-      branch = r.code === 0 ? r.stdout.trim() : "";
-      if (branch === "") {
-        io.err(
-          "parse-ci-log: no current branch (detached HEAD?); pass a run ID, --pr or --branch",
-        );
-        return 2;
-      }
-    }
-    const latest = await latestFailedRun(runner, branch);
-    if (typeof latest !== "string") {
-      io.err(`parse-ci-log: ${latest.error}`);
-      return 1;
-    }
-    runId = latest;
-  }
-  if (runId === "") {
+  const failure = await failureToRead(args, runner, io, logs);
+  if (typeof failure === "number") return failure;
+  const { runId, statuses } = failure;
+  if (runId === "" && (statuses ?? []).length === 0) {
     io.out(nothingToParse("no_failed_runs"));
     return 0;
   }
-
-  const log = await runner(["gh", "run", "view", runId, "--log-failed"]);
-  if (log.code !== 0) {
-    io.err(
-      `parse-ci-log: gh run view ${runId} --log-failed exited ${log.code}: ${log.stderr.trim()}`,
-    );
-    return 1;
-  }
-  io.out(JSON.stringify(parseCiErrors(log.stdout, runId), null, 2));
+  const runLog = runId === "" ? null : await runLogOf(runner, io, runId);
+  if (runId !== "" && runLog === null) return 1;
+  io.out(
+    statuses === null
+      ? reading(runLog ?? "", runId)
+      : combinedReading(runLog, runId, statuses),
+  );
   return 0;
 }
 

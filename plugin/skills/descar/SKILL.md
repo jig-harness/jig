@@ -1,6 +1,6 @@
 ---
 name: descar
-description: "Remove the historical layers (review traces, struck corrections, superseded statements) from a promoted docs page so it states only what is true now; use before promoting a document or to sweep a docs subtree."
+description: "Strip historical review traces and superseded statements from promoted docs or one draft about to be promoted. Skip drafts in sweeps. Not for false claims (file an issue)."
 argument-hint: "[path/to/doc.md | docs/subtree/] [--apply]"
 allowed-tools:
   - Read
@@ -51,15 +51,18 @@ Find these once, at the start:
   file names another. The commands below write `docs`; substitute.
 - **Promoted status**: `approved` in M4's schema. The repository's
   frontmatter schema may name more (a corpus where `active` is the promoted
-  status, say); use all of them.
+  status, say); use all of them, and list them in `docs.promoted_statuses` so
+  the docs skill's scar lint scans them too.
 - **Scar lint**: read `descar.lint_command` from the repository's Jig
   configuration with
   `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" descar.lint_command`
   (every layer, `.config/jig.yaml` among them; exit 2 means no layer sets
   it), a command that takes document paths as arguments. When it is absent, look for the lint the repository adopted from
   M4 (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git ls-files '*check-descarring-scars*'`) and run it with `bun` (or the
-  interpreter its extension implies). When there is none, there is no lint:
-  inventory S1 to S3 by hand as well as S4, and say so in the report.
+  interpreter its extension implies). When there is none, run M4's lint from
+  the sibling `docs` skill:
+  `bun "${CLAUDE_SKILL_DIR}/../docs/scripts/scar-lint/check-descarring-scars.ts"`
+  with the document paths.
 - **Lint exemptions**: the paths the lint leaves out (M4's lint reads them
   from an `ALLOWLIST` environment variable, usually set in the CI workflow
   that runs it) and the `descar_allow: true` frontmatter opt-out.
@@ -122,9 +125,10 @@ default branch (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh repo vi
 
 A lint only partly covers S1, S2 and S3 (the "Detectable" column of the scar
 classes). Read the lint to see which shapes it matches. M4's reference lint,
-for example, matches strikethrough, and resolution phrasing or a reviewer
-label only where it opens a list or quote item; it does not see a bare
-*"addressed"* in ordinary prose, an unstruck *"Corrected \<date\>"*
+for example, matches strikethrough, resolution phrasing that opens a list or
+quote item, a reviewer label in a list or quote item, a table's first cell or
+the opening of a plain paragraph, and a review bot's account name anywhere in
+the body; it does not see a bare *"addressed"* in ordinary prose, an unstruck *"Corrected \<date\>"*
 paragraph, or a plain `- [x]`, *"N/A"*, *"Superseded"* or *"Covered by …"*
 row. Read the document by hand for those shapes: the lint's silence on them is
 not evidence they are absent.

@@ -1,20 +1,25 @@
 /**
  * The drive mailbox: a one-way-per-file channel between a live session (a
- * human, or the orchestrating session that spawned this drive) and a
- * headless `drive.ts` run in the same working tree.
+ * human, the orchestrating session that spawned this drive, or `drives.ts
+ * --stop`) and a headless `drive.ts` run in the same working tree. It is the
+ * one way to steer or stop a running drive: append-only JSONL logs under
+ * `.context/drive-mailbox/` (ignored, `context-ignore.ts`; tagged disposable with a
+ * `CACHEDIR.TAG` for `jig gc`, workspace-scoped — the same
+ * granularity as the worktree lock in `store.ts`'s `worktreeLockName`, and NOT
+ * the clone-wide state dir: a mailbox is a conversation with THIS tree's
+ * driver).
  *
- * Nothing in this skill previously let a live session get a message INTO a
- * running headless drive at all, short of `drives.ts --stop` (a hard kill).
- * This is deliberately the smallest thing that closes that gap:
- * append-only JSONL logs under `.context/drive-mailbox/` (gitignored,
- * workspace-scoped — the same granularity as the worktree lock in
- * `store.ts`'s `worktreeLockName`, and NOT the clone-wide state dir: a
- * mailbox is a conversation with THIS tree's driver, not with whichever
- * driver a shared clone-wide file happens to belong to).
+ *   inbox.jsonl   one line per message, APPENDED BY ANY SENDER. Never
+ *                 mutated, never truncated.
+ *   outbox.jsonl  one line per acknowledgement or response, appended on the
+ *                 drive's side: a pass's `ack`/`respond`, and the driver's own
+ *                 `ack` of a directive it acted on (`mailbox-stop.ts`).
  *
- *   inbox.jsonl   one line per message, APPENDED BY ANY SENDER (a human, an
- *                 orchestrating session). Never mutated, never truncated.
- *   outbox.jsonl  one line per ack/response, APPENDED BY THE DRIVER ONLY.
+ * A `stop` directive may name the driver generation it addresses (the number
+ * a driver draws at its start, prints, and carries in its lock's claim): it
+ * ends that driver alone, and a later driver ignores it. A `stop` naming no
+ * generation stays in force for every later driver in the tree until
+ * `resume --target stop`, which also withdraws every addressed stop.
  *
  * Separate files rather than one, so a sender never has to coordinate a write
  * with the driver's own — `fsutil.ts`'s `atomicWrite` (temp-then-rename) is
@@ -22,36 +27,19 @@
  * wrong one here: two independent senders racing the same temp name would
  * have one's rename clobber the other's message.
  *
- * ── Why every append IS lock-guarded, despite the name of this section ──
+ * ── Why every append is locked ──
  *
- * Originally: a plain `write(2)` in `a`-mode, no lock — the kernel does not
- * interleave two `write` calls on an append-mode fd against the same file, so
- * concurrent appends from independent processes were safe without one, and a
- * lock file per append (`lib/state/lock.ts`'s mutex) would have bought
- * correctness this channel did not need. That reasoning held only as long as an
- * append WAS a single `write(2)` call with no decision attached to it.
- *
- * The self-healing fix (below) broke that premise: healing a prior interrupted
- * write means READING the file, DECIDING whether to prepend a delimiter, and
- * THEN writing — a multi-step span, not one atomic syscall. Two concurrent
- * appenders can interleave across that span (sender A's read observes a clean
- * file; sender B's own interrupted write leaves an undelimited tail before A's
- * write lands; A's healthy record ends up glued to B's garbage anyway), and
- * `repairInbox` then drops the combined, unparsable line WHOLESALE —
- * permanently losing A's record, not merely poisoning the fold.
- * `MAILBOX_LINE_MAX_BYTES` closes a DIFFERENT gap (a high-level `writeFileSync`
- * is not contractually one `write(2)` syscall even for content under the cap)
- * that this same lock also closes as a side effect: while it is held, no other
- * process's append can even begin, so a short-write retry inside
- * `writeFileSync` can never have another writer's bytes land in the gap.
- *
- * So every append (`appendLine`, below) and every `repairInbox` run now
- * holds the SAME per-file lock (`lib/state/lock.ts`'s `createLock`, keyed
- * on the target path) for its entire read-decide-write span, making all of
- * them fully mutually exclusive against each other. Traffic here is still
- * human-rate (a handful of messages an hour, not a queue), so the lock's
- * cost is negligible in practice; what changed is that self-healing made
- * "no lock needed" genuinely false, not merely conservative.
+ * Appending is not one `write(2)`: healing a prior interrupted write means
+ * READING the file, DECIDING whether to prepend a delimiter, and THEN
+ * writing. Two appenders interleaving across that span could glue one's
+ * healthy record to the other's torn tail, which `repairInbox` then drops
+ * whole. So every append (`appendLine`, below) and every `repairInbox` run
+ * holds the SAME per-file lock (`file-lock.ts`'s `fileLock`, keyed on the
+ * target path) for its entire read-decide-write span. While it is held no
+ * other process's append can begin, so a short-write retry inside
+ * `writeFileSync` cannot have another writer's bytes land in the gap either.
+ * Traffic here is human-rate, a handful of messages an hour, and a released
+ * lock leaves no file behind.
  *
  * ── Absent vs unreadable, and which callers may treat them alike ───────
  *
@@ -146,62 +134,32 @@ import {
   fsyncDirectoryBestEffort,
   writeAllSync,
 } from "./fsutil.ts";
-import { createLock } from "./lock.ts";
+import { fileLock } from "./file-lock.ts";
+import { helperExitCode } from "../status/terminal-states.ts";
+import { markDisposable } from "../../../../../shared/disposable-mark.ts";
+import { currentIso, parseMs } from "../../../../../shared/time.ts";
+import type { DirectiveCommand, GateName } from "./mailbox-values.ts";
 
 export const MAILBOX_DIRNAME = "drive-mailbox";
 
 /** One JSONL line, whole, must fit in a single atomic `write(2)` — see header. */
 export const MAILBOX_LINE_MAX_BYTES = 4096;
 
-export const DIRECTIVE_COMMANDS = [
-  "hold-push",
-  "pause",
-  "stop",
-  "resume",
-] as const;
-export type DirectiveCommand = (typeof DIRECTIVE_COMMANDS)[number];
-
-/** The directive classes `resume` may target — never `resume` itself. */
-export const GATE_NAMES = ["hold-push", "pause", "stop"] as const;
-export type GateName = (typeof GATE_NAMES)[number];
-
-export interface NoteMessage {
-  id: string;
-  ts: string;
-  kind: "note";
-  from: string;
-  pr: string;
-  body: string;
-}
-
-export interface DirectiveMessage {
-  id: string;
-  ts: string;
-  kind: "directive";
-  from: string;
-  pr: string;
-  command: DirectiveCommand;
-  /** Required (and only meaningful) when `command === 'resume'`. */
-  target?: GateName;
-  body?: string;
-}
-
-export type InboxMessage = NoteMessage | DirectiveMessage;
-
-export interface OutboxRecord {
-  id: string;
-  ts: string;
-  /**
-   * The PR this ack/response belongs to. Required so `unseenMessages` can
-   * scope the ack cursor per PR — see that function's own comment: without
-   * this, a message id is the ONLY key, and a worktree reused across PRs (or
-   * a collision among the 64-bit random ids `newId()` mints) lets one PR's
-   * outbox record silently acknowledge another PR's still-unseen message.
-   */
-  pr: string;
-  status: "received" | "done";
-  response?: string;
-}
+export type {
+  NoteMessage,
+  DirectiveMessage,
+  InboxMessage,
+  OutboxRecord,
+} from "./mailbox-shapes.ts";
+import {
+  MAILBOX_MESSAGE_SHAPE,
+  MAILBOX_OUTBOX_SHAPE,
+  type NoteMessage,
+  type DirectiveMessage,
+  type InboxMessage,
+  type OutboxRecord,
+} from "./mailbox-shapes.ts";
+import { matches } from "../../../../../shared/shapes.ts";
 
 export function mailboxDir(worktreeRootPath: string): string {
   return join(worktreeRootPath, ".context", MAILBOX_DIRNAME);
@@ -242,7 +200,7 @@ function newId(): string {
 }
 
 function nowIso(): string {
-  return new Date().toISOString();
+  return currentIso();
 }
 
 /** `readLeaseForFence`'s absent/unreadable/ok split, ported for this module. */
@@ -278,10 +236,6 @@ export function readMailboxFile(path: string): MailboxFileRead {
   }
 }
 
-function isNonEmptyString(v: unknown): v is string {
-  return typeof v === "string" && v.length > 0;
-}
-
 /**
  * A PR string in the ONE canonical form every writer in this module produces
  * (`resolvePrArg`'s own `BigInt(...).toString()`), not merely digits:
@@ -308,77 +262,54 @@ function isCanonicalPr(s: string): boolean {
  * partial record here is debris, not a legacy shape to tolerate.
  */
 export function parseInboxMessage(v: unknown): InboxMessage | null {
-  if (typeof v !== "object" || v === null) return null;
-  const r = v as Record<string, unknown>;
-  if (!isNonEmptyString(r.id)) return null;
-  if (!isNonEmptyString(r.ts) || !Number.isFinite(Date.parse(r.ts)))
+  if (!matches(MAILBOX_MESSAGE_SHAPE, v) || !Number.isFinite(parseMs(v.ts)))
     return null;
-  if (!isNonEmptyString(r.from)) return null;
-  if (!isNonEmptyString(r.pr)) return null;
-  if (r.kind === "note") {
-    if (typeof r.body !== "string") return null;
-    return {
-      id: r.id,
-      ts: r.ts,
-      kind: "note",
-      from: r.from,
-      pr: r.pr,
-      body: r.body,
-    };
-  }
-  if (r.kind === "directive") {
-    if (!DIRECTIVE_COMMANDS.includes(r.command as DirectiveCommand))
-      return null;
-    const command = r.command as DirectiveCommand;
-    if (command === "resume") {
-      if (!GATE_NAMES.includes(r.target as GateName)) return null;
-    } else if (r.target !== undefined) {
-      // A non-resume directive carrying a target is not a shape this
-      // module's own writer produces — refuse rather than silently ignore
-      // the extra field, the same "partial/malformed record is debris"
-      // ruling `schema.ts` applies to `DriveState`.
-      return null;
-    }
-    if (r.body !== undefined && typeof r.body !== "string") return null;
-    const msg: DirectiveMessage = {
-      id: r.id,
-      ts: r.ts,
-      kind: "directive",
-      from: r.from,
-      pr: r.pr,
-      command,
-    };
-    if (command === "resume") msg.target = r.target as GateName;
-    if (typeof r.body === "string") msg.body = r.body;
-    return msg;
-  }
-  return null;
+  const { id, ts, from, pr } = v;
+  if (v.kind === "note")
+    return { id, ts, kind: "note", from, pr, body: v.body };
+  return {
+    id,
+    ts,
+    kind: "directive",
+    from,
+    pr,
+    command: v.command,
+    ...(v.target === undefined ? {} : { target: v.target }),
+    ...(v.body === undefined ? {} : { body: v.body }),
+    ...(v.generation === undefined ? {} : { generation: v.generation }),
+    ...(v.now === undefined ? {} : { now: v.now }),
+  };
+}
+
+/** A driver generation: a positive whole number. */
+export function isGeneration(v: unknown): v is number {
+  return typeof v === "number" && Number.isSafeInteger(v) && v > 0;
+}
+
+/**
+ * A directive's address: a `generation` only on `stop`, `now` only beside a
+ * generation; `null` for any other shape, which poisons the fold like every
+ * malformed directive.
+ */
+function stopAddress(
+  r: Record<string, unknown>,
+  command: DirectiveCommand,
+): { generation?: number; now?: true } | null {
+  if (r.generation === undefined) return r.now === undefined ? {} : null;
+  if (command !== "stop" || !isGeneration(r.generation)) return null;
+  if (r.now === undefined) return { generation: r.generation };
+  return r.now === true ? { generation: r.generation, now: true } : null;
 }
 
 export function parseOutboxRecord(v: unknown): OutboxRecord | null {
-  if (typeof v !== "object" || v === null) return null;
-  const r = v as Record<string, unknown>;
-  if (!isNonEmptyString(r.id)) return null;
-  if (!isNonEmptyString(r.ts) || !Number.isFinite(Date.parse(r.ts)))
+  if (!matches(MAILBOX_OUTBOX_SHAPE, v) || !Number.isFinite(parseMs(v.ts)))
     return null;
-  if (!isNonEmptyString(r.pr)) return null;
-  if (r.status !== "received" && r.status !== "done") return null;
-  // A discriminated shape, not "response, if present, must be a string": a
-  // malformed writer or a hand-edited recovery line could otherwise produce
-  // `status: 'done'` with a missing or empty `response`, which `mailbox.ts
-  // outbox` would then report as a completed answer with nothing IN it, while
-  // `unseenMessages` treats the id as acknowledged and suppresses redelivery —
-  // leaving the original sender with neither a response nor a warning. `done`
-  // REQUIRES a non-empty response; `received` must NOT carry one, since it is
-  // not an answer yet.
-  if (r.status === "done") {
-    if (!isNonEmptyString(r.response)) return null;
-  } else if (r.response !== undefined) {
-    return null;
-  }
-  const rec: OutboxRecord = { id: r.id, ts: r.ts, pr: r.pr, status: r.status };
-  if (r.status === "done") rec.response = r.response as string;
-  return rec;
+  const { id, ts, pr, status } = v;
+  if (v.status === "ack")
+    return { id, ts, pr, status, generation: v.generation };
+  return v.status === "done"
+    ? { id, ts, pr, status, response: v.response }
+    : { id, ts, pr, status };
 }
 
 /** Non-blank lines only — a trailing newline must not read as an empty record. */
@@ -410,7 +341,10 @@ async function appendLine(path: string, line: string): Promise<void> {
   // for why it is not, on its own, a safe basis for deciding whether to
   // fsync at all.
   const firstCreatedDir = mkdirSync(dirname(path), { recursive: true });
-  const lock = createLock(path, "mailbox.ts (append)", "mailbox");
+  // Nothing needs the mailbox once the work is finished: the tag lets a
+  // collector set the directory aside. An untagged one is only kept longer.
+  markDisposable(dirname(path));
+  const lock = fileLock(path, "mailbox.ts (append)");
   await lock.acquire();
   try {
     const existing = readMailboxFile(path);
@@ -585,7 +519,6 @@ async function appendLine(path: string, line: string): Promise<void> {
     }
   } finally {
     lock.release();
-    lock.dispose();
   }
 }
 
@@ -612,13 +545,25 @@ export async function appendDirective(
   pr: string,
   from: string,
   command: DirectiveCommand,
-  opts: { target?: GateName; body?: string } = {},
+  opts: {
+    target?: GateName;
+    body?: string;
+    generation?: number;
+    now?: true;
+  } = {},
 ): Promise<DirectiveMessage> {
   if (command === "resume" && opts.target === undefined) {
     fail(2, "mailbox: 'resume' requires --target hold-push|pause|stop");
   }
   if (command !== "resume" && opts.target !== undefined) {
     fail(2, `mailbox: --target is only valid with 'resume', not '${command}'`);
+  }
+  const address = stopAddress(opts, command);
+  if (address === null) {
+    fail(
+      2,
+      "mailbox: --generation is a positive whole number, and only a 'stop' takes one",
+    );
   }
   const msg: DirectiveMessage = {
     id: newId(),
@@ -627,6 +572,7 @@ export async function appendDirective(
     from,
     pr,
     command,
+    ...address,
   };
   if (opts.target !== undefined) msg.target = opts.target;
   if (opts.body !== undefined) msg.body = opts.body;
@@ -802,10 +748,20 @@ interface DirectiveState {
   by: string | null;
 }
 
+/** A `stop` addressed to one driver generation, in force until a `resume --target stop`. */
+export interface AddressedStop {
+  generation: number;
+  now: boolean;
+  since: string;
+  by: string;
+}
+
 export interface GateState {
   "hold-push": DirectiveState;
   pause: DirectiveState;
+  /** A `stop` naming no generation: every later driver stops on it. */
   stop: DirectiveState;
+  addressed: AddressedStop[];
 }
 
 function freshGateState(): GateState {
@@ -814,7 +770,12 @@ function freshGateState(): GateState {
     since: null,
     by: null,
   });
-  return { "hold-push": inactive(), pause: inactive(), stop: inactive() };
+  return {
+    "hold-push": inactive(),
+    pause: inactive(),
+    stop: inactive(),
+    addressed: [],
+  };
 }
 
 export type GateStateResult =
@@ -937,7 +898,7 @@ export function foldGateState(dir: string, pr: string): GateStateResult {
     // note produces no warning — nothing was actually dropped.
     if (asRecord.kind === "note") {
       // A record with `kind: 'note'` that ALSO carries a directive-only
-      // field (`command`/`target`) is not "unambiguously a note attempt" —
+      // field (`command`/`target`/`generation`) is not "unambiguously a note attempt" —
       // `parseInboxMessage`'s note branch only reads `body` and silently
       // ignores the rest, so a well-formed note with `command: 'hold-push'`
       // riding along would pass this carve-out as clear even though it
@@ -947,7 +908,7 @@ export function foldGateState(dir: string, pr: string): GateStateResult {
       // BEFORE the note carve-out decides to skip gating, so this poisons
       // the fold the same way any other ambiguous shape does, rather than
       // being waved through as a merely-malformed note.
-      if (asRecord.command !== undefined || asRecord.target !== undefined) {
+      if (DIRECTIVE_ONLY_FIELDS.some((f) => asRecord[f] !== undefined)) {
         return {
           ok: false,
           why: `note carries a directive-only field: ${line.slice(0, 120)}`,
@@ -990,15 +951,31 @@ export function foldGateState(dir: string, pr: string): GateStateResult {
       };
     }
     if (msg.pr !== pr) continue;
-    if (msg.command === "resume") {
-      // Validated at parse time: `target` is present for every 'resume'.
-      const target = msg.target as GateName;
-      state[target] = { active: false, since: msg.ts, by: msg.id };
-    } else {
-      state[msg.command] = { active: true, since: msg.ts, by: msg.id };
-    }
+    applyDirective(state, msg);
   }
   return { ok: true, state, warnings };
+}
+
+/** The fields only a directive carries: one on a note poisons the fold. */
+const DIRECTIVE_ONLY_FIELDS = ["command", "target", "generation"] as const;
+
+/** Fold one directive into `state`: latest per class wins, a `resume --target stop` withdrawing addressed stops too. */
+function applyDirective(state: GateState, msg: DirectiveMessage): void {
+  if (msg.command === "resume") {
+    // Validated at parse time: `target` is present for every 'resume'.
+    const target = msg.target as GateName;
+    state[target] = { active: false, since: msg.ts, by: msg.id };
+    if (target === "stop") state.addressed = [];
+  } else if (msg.generation !== undefined) {
+    state.addressed.push({
+      generation: msg.generation,
+      now: msg.now === true,
+      since: msg.ts,
+      by: msg.id,
+    });
+  } else {
+    state[msg.command] = { active: true, since: msg.ts, by: msg.id };
+  }
 }
 
 /**
@@ -1028,12 +1005,11 @@ export function isPushHeld(
 }
 
 /**
- * Exit code for "a `hold-push` directive is blocking this push" — shared by
- * `guarded-push.ts` (its own pre-push refusal, and the mapping of a push the
- * hook aborted) and `push-hold-recheck.ts` (the hook step itself). See
- * `guarded-push.ts`'s exit-code doc for why 17 and not a lower number.
+ * Exit code for "a `hold-push` directive is blocking this push", which
+ * `guarded-push.ts` and `push-hold-recheck.ts` return: the drive numbering's
+ * `PUSH_HELD` entry, read from `lib/status/terminal-states.ts`.
  */
-export const PUSH_HELD_EXIT = 17;
+export const PUSH_HELD_EXIT = helperExitCode("PUSH_HELD");
 
 /**
  * Printed by `push-hold-recheck.ts` when it aborts a push for a hold but could
@@ -1066,10 +1042,10 @@ export function holdAbortUnmarkedSentinel(nonce: string): string {
  * one delimited append under it, so a read here observes either the whole
  * line or none of it — never a torn tail, which `foldGateState` would
  * (correctly) fail closed on and abort a push over a hold nobody intended.
- * `mkdirSync` mirrors `appendLine`'s own non-recursive-lock-needs-its-parent
- * requirement — harmless on a fresh worktree that never sent anything, since
- * an empty mailbox directory is equivalent to no mailbox everywhere else in
- * this module.
+ * `mkdirSync` mirrors `appendLine`'s: the lock file needs its directory —
+ * harmless on a fresh worktree that never sent anything, since an empty
+ * mailbox directory is equivalent to no mailbox everywhere else in this
+ * module.
  */
 export async function readPushHoldUnderLock(
   dir: string,
@@ -1078,13 +1054,13 @@ export async function readPushHoldUnderLock(
 ): Promise<{ blocked: boolean; reason: string }> {
   const path = inboxPath(dir);
   mkdirSync(dirname(path), { recursive: true });
-  const lock = createLock(path, label, "mailbox");
+  markDisposable(dirname(path));
+  const lock = fileLock(path, label);
   await lock.acquire();
   try {
     return isPushHeld(dir, pr);
   } finally {
     lock.release();
-    lock.dispose();
   }
 }
 
@@ -1193,16 +1169,9 @@ export async function repairInbox(
 ): Promise<RepairResult> {
   const path = inboxPath(dir);
   // If the mailbox directory doesn't exist at all, the inbox is unambiguously
-  // absent — report that without ever touching the filesystem. This is not just
-  // an optimization: unconditionally `mkdirSync`-ing the directory here (a
-  // first attempt at fixing `createLock`'s own non-recursive `mkdirSync(lock)`
-  // needing the parent to exist) made `repairInbox(dir, true)` — `--dry-run`,
-  // documented as "reports without writing" — silently CREATE the mailbox
-  // directory on a fresh worktree, contradicting its own contract.
-  // Short-circuiting before any filesystem write closes both problems at once:
-  // dry-run never mutates anything, and a real repair against a directory that
-  // doesn't exist never reaches `lock.acquire()` at all, so there is nothing
-  // for its own non-recursive `mkdirSync(lock)` to fail against.
+  // absent — report that without ever touching the filesystem: a dry run
+  // ("reports without writing") must not create the mailbox directory, and a
+  // real repair against a directory that doesn't exist has nothing to lock.
   //
   // `existsSync` collapses EVERY lookup error to `false` — not just `ENOENT`,
   // but also an inaccessible directory (e.g. its own parent lacking search
@@ -1232,16 +1201,10 @@ export async function repairInbox(
     };
   }
   // `lstatSync(dir)` succeeding only means SOMETHING exists at `dir` — not
-  // that it's a directory. `dir` existing as a regular FILE used to sail
-  // past this check and, on the real (non-dry-run) path below, reach
-  // `lock.acquire()`; its `mkdirSync(inbox.jsonl.lock)` then fails with
-  // ENOTDIR on every attempt (a path component, `dir` itself, is the wrong
-  // type), which the lock treats as ordinary contention and eventually
-  // reports as "another driver is updating state" — a misdiagnosis that
-  // sends an operator chasing a nonexistent rival driver instead of the
-  // actual broken path. Caught here, before either the dry-run or the
-  // locking branch, so both report the same `ok: false` a broken location
-  // deserves.
+  // that it's a directory. `dir` as a regular FILE would make the lock's
+  // creation fail with ENOTDIR on the real path below. Caught here, before
+  // either the dry-run or the locking branch, so both report the same
+  // `ok: false` a broken location deserves.
   //
   // The type check itself uses `statSync`, not `dirStat` (the earlier
   // `lstatSync`): `lstat` does not follow a symlink, so a mailbox
@@ -1273,12 +1236,9 @@ export async function repairInbox(
     // A dry run never writes, so it needs no coordination against a
     // concurrent WRITER — only against reading a torn write mid-flight,
     // which only affects a REPORT here, never a decision (the write
-    // itself, below, still goes through the lock). Acquiring the
-    // mutating per-file lock anyway broke this command's own "reports
-    // without writing" contract: it creates
-    // .lock.stale.*/.lock.recovering.stale.* tombstone directories as a
-    // side effect and fails outright against a genuinely read-only
-    // mailbox directory.
+    // itself, below, still goes through the lock). Taking the lock would
+    // write its file, which "reports without writing" rules out, and would
+    // fail outright against a read-only mailbox directory.
     const r = readAndClassifyInbox(path);
     if (!r.ok) return { ok: false, path, why: r.why };
     return {
@@ -1298,7 +1258,7 @@ export async function repairInbox(
   // append fully mutually exclusive, so an appender either completes
   // entirely before repair starts, or waits until repair (and its
   // `atomicWrite`) has finished.
-  const lock = createLock(path, "mailbox.ts (repair)", "mailbox");
+  const lock = fileLock(path, "mailbox.ts (repair)");
   await lock.acquire();
   try {
     const before = readAndClassifyInbox(path);
@@ -1327,16 +1287,14 @@ export async function repairInbox(
         };
       }
       const suffix = appendedSince(before.before.raw, after.raw);
-      // `atomicWrite` (temp-file-then-rename), not a plain `writeFileSync`,
-      // which truncates the live file in place before writing the new content:
-      // a kill, power loss, or write failure between truncation and completion
-      // would leave the inbox empty (or partial) — and an EMPTY file folds as
-      // CLEAR, so an active hold-push directive `repair` was in the middle of
-      // rewriting could vanish and let a push through that should have been
-      // blocked. `renameSync` is atomic on every filesystem this runs on: the
-      // target either has the OLD complete content or the NEW complete content,
-      // never a partial mixture.
+      // Publish complete content atomically: a partial inbox could lose a
+      // hold-push directive and incorrectly clear the push gate.
       atomicWrite(path, kept.map((l) => `${l}\n`).join("") + suffix);
+    } else {
+      // A previous repair may have published content but failed its directory
+      // flush. Repeating it even on a clean inbox survives retries in another
+      // process, without relying on a process-local pending flag.
+      fsyncDirectoryBestEffort(dir);
     }
     return {
       ok: true,
@@ -1347,6 +1305,5 @@ export async function repairInbox(
     };
   } finally {
     lock.release();
-    lock.dispose();
   }
 }

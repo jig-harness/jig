@@ -1,5 +1,5 @@
-import { GcError } from "../shared/gc-error.ts";
 import { isMapping } from "../shared/config-layers.ts";
+import { failed, ok, type Outcome } from "../shared/outcome.ts";
 import {
   closeSync,
   fsyncSync,
@@ -16,6 +16,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { Receipt } from "./types.ts";
+import { parseMs } from "../shared/time.ts";
 
 export function stateRoot(): string {
   return join(homedir(), ".local", "state", "jig", "gc");
@@ -25,8 +26,15 @@ function receiptPath(receipt: Receipt, root: string): string {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   return join(dir, `${receipt.runId}.json`);
 }
-/** A file's fsync does not persist the directory entry that names it. */
+/**
+ * A file's fsync does not persist the directory entry that names it. Windows
+ * refuses to fsync a directory (EPERM), and Node offers no other flush of a
+ * directory entry there, so on Windows the entry is left to the file system:
+ * NTFS keeps it consistent across a crash, but a power loss just after
+ * publication can lose the newest receipt or its latest update.
+ */
 function syncDirectory(path: string): void {
+  if (process.platform === "win32") return;
   const fd = openSync(path, "r");
   try {
     fsyncSync(fd);
@@ -59,7 +67,10 @@ export function writeReceipt(receipt: Receipt, root = stateRoot()): string {
   publish(receipt, path, false);
   return path;
 }
-/** One file per run, atomically updated; intent is durable before removal. */
+/**
+ * One file per run, atomically updated; intent is durable before removal,
+ * except for the directory entry on Windows (see syncDirectory).
+ */
 export function openReceipt(
   receipt: Receipt,
   root = stateRoot(),
@@ -93,13 +104,20 @@ export function receiptPaths(root = stateRoot()): string[] {
         .sort(),
     );
 }
-const KIND_NAMES = ["scratch", "worktrees", "tool-state", "receipts"];
+const KIND_NAMES = [
+  "scratch",
+  "worktrees",
+  "tool-state",
+  "receipts",
+  "orca-terminals",
+  "dispatch-state",
+];
 /** Retention orders these as text, which is chronological only in this form. */
 function isDate(value: unknown): boolean {
   return (
     typeof value === "string" &&
     /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) &&
-    Number.isFinite(Date.parse(value))
+    Number.isFinite(parseMs(value))
   );
 }
 function isKnownKind(value: unknown): boolean {
@@ -121,7 +139,11 @@ function isKindRecord(value: unknown): boolean {
     isMapping(value) &&
     isKnownKind(value.name) &&
     typeof value.declaration === "string" &&
-    (value.repository === undefined || typeof value.repository === "string")
+    (value.repository === undefined || typeof value.repository === "string") &&
+    (value.status === undefined ||
+      value.status === "run" ||
+      value.status === "failed") &&
+    (value.reason === undefined || typeof value.reason === "string")
   );
 }
 function isResourceRecord(value: unknown): boolean {
@@ -141,6 +163,16 @@ function isResourceRecord(value: unknown): boolean {
     ].includes(value.outcome)
   );
 }
+/** A run's failure, where a receipt names one: a stable code and its reason. */
+function isFailureRecord(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isMapping(value) &&
+      typeof value.code === "string" &&
+      typeof value.reason === "string" &&
+      (value.kind === undefined || isKnownKind(value.kind)))
+  );
+}
 function isReceipt(value: unknown): value is Receipt {
   return (
     isMapping(value) &&
@@ -148,12 +180,29 @@ function isReceipt(value: unknown): value is Receipt {
     Array.isArray(value.kinds) &&
     Array.isArray(value.resources) &&
     value.kinds.every(isKindRecord) &&
-    value.resources.every(isResourceRecord)
+    value.resources.every(isResourceRecord) &&
+    isFailureRecord(value.failure)
   );
 }
-export function readReceipt(path: string): Receipt {
-  const value: unknown = JSON.parse(readFileSync(path, "utf8"));
+/**
+ * The receipt at `path`: `unreadable` when the file cannot be read or holds
+ * no JSON (the reason is the platform's message), `invalid` when it is not a
+ * collection receipt.
+ */
+export function readReceipt(
+  path: string,
+): Outcome<Receipt, "unreadable" | "invalid"> {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return failed(
+      "unreadable",
+      error instanceof Error ? error.message : String(error),
+      error,
+    );
+  }
   if (!isReceipt(value))
-    throw new GcError(`Invalid collection receipt: ${path}`);
-  return value;
+    return failed("invalid", `Invalid collection receipt: ${path}`);
+  return ok(value);
 }

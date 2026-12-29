@@ -1,5 +1,12 @@
 # The decision record
 
+## Contents
+
+- [Template](#template)
+- [The verdicts](#the-verdicts)
+- [Field notes](#field-notes)
+- [Where it lands](#where-it-lands)
+
 What a `/decide` ruling must contain, and why each field is load-bearing. This
 is the artifact phase 4 routes — as an issue comment, as the body of an
 escalation issue, or (rarely) as the Context/Decision of an ADR (architecture

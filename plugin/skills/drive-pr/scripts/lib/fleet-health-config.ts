@@ -62,6 +62,8 @@ export interface ConfigContext {
   keys: IssueKeys | null;
   /** `review.taxonomy.epic_label`. */
   epicLabel: string | null;
+  /** `issue_tracker.labels.epic_types`: issue types that mark an epic. */
+  epicTypes: string[];
   /** `review.taxonomy.provenance_label`. */
   followupLabel: string | null;
   /** `review.taxonomy.repos`: the labels that name a repository. */
@@ -76,6 +78,7 @@ export const EMPTY_CONTEXT: ConfigContext = {
   root: null,
   keys: null,
   epicLabel: null,
+  epicTypes: [],
   followupLabel: null,
   repositoryLabels: [],
   catalogPath: null,
@@ -161,6 +164,7 @@ export function overlayContext(root: string): ConfigContext {
     // Only a label the consumer named counts: an unnamed follow-up label
     // means follow-ups are not measured, not that the default is measured.
     epicLabel: labels.declared.has("epic") ? labels.epic : null,
+    epicTypes: labels.epicTypes,
     followupLabel: labels.declared.has("followup") ? labels.followup : null,
     repositoryLabels: repositoryLabelsOf(config),
     catalogPath: at(stringAt(overlay, "drive", "change_areas_catalog")),
@@ -196,6 +200,7 @@ export interface FleetHealthConfig {
       roundsBeyondFree: number;
       followupsMinted: number;
       sdlcIssuesOpened: number;
+      driveRearms?: number;
     };
     /** unit name → why it cannot be measured. */
     unmeasured: Record<string, string>;
@@ -219,6 +224,8 @@ export interface FleetHealthConfig {
   keys: IssueKeys | null;
   labels: {
     epic: string;
+    /** Issue types that mark an epic beside its label (`issue_tracker.labels.epic_types`). */
+    epicTypes: string[];
     /** `null`: follow-ups are not measured. */
     followup: string | null;
     /** `null`: the delivery-system share and its issues are not measured. */
@@ -307,6 +314,7 @@ function parseLabels(
   const repositories = optLabelList(obj, "repositories", "labels");
   return {
     epic: epic ?? ctx.epicLabel ?? "epic",
+    epicTypes: ctx.epicTypes,
     followup: followup === undefined ? ctx.followupLabel : followup,
     deliverySystem: delivery ?? null,
     repositories: repositories ?? ctx.repositoryLabels,
@@ -414,6 +422,50 @@ function num(
   return v;
 }
 
+/** Validate ceremony weights and the remaining gaps in measurement. */
+function parseCeremony(raw: unknown): FleetHealthConfig["ceremony"] {
+  const ceremony = record(raw, "ceremony");
+  exactKeys(ceremony, "ceremony", ["free_rounds", "weights", "unmeasured"]);
+  const cw = record(ceremony.weights, "ceremony.weights");
+  exactKeys({ drive_rearms: 1, ...cw }, "ceremony.weights", [
+    "rounds_beyond_free",
+    "followups_minted",
+    "sdlc_issues_opened",
+    "drive_rearms",
+  ]);
+  const unmeasuredRaw = record(ceremony.unmeasured, "ceremony.unmeasured");
+  const unmeasured: Record<string, string> = {};
+  for (const [k, v] of Object.entries(unmeasuredRaw)) {
+    if (typeof v !== "string" || v.trim() === "") {
+      bad(`ceremony.unmeasured.${k}`, "must state why it cannot be measured");
+    }
+    if (k !== "drive_rearms") unmeasured[k] = v as string;
+  }
+
+  return {
+    freeRounds: num(ceremony, "free_rounds", "ceremony", {
+      min: 0,
+      integer: true,
+    }),
+    weights: {
+      driveRearms:
+        cw.drive_rearms === undefined
+          ? 1
+          : num(cw, "drive_rearms", "ceremony.weights", { min: 0 }),
+      roundsBeyondFree: num(cw, "rounds_beyond_free", "ceremony.weights", {
+        min: 0,
+      }),
+      followupsMinted: num(cw, "followups_minted", "ceremony.weights", {
+        min: 0,
+      }),
+      sdlcIssuesOpened: num(cw, "sdlc_issues_opened", "ceremony.weights", {
+        min: 0,
+      }),
+    },
+    unmeasured,
+  };
+}
+
 export function parseConfig(
   raw: unknown,
   ctx: ConfigContext = EMPTY_CONTEXT,
@@ -465,22 +517,7 @@ export function parseConfig(
     "epic_accepted",
   ]);
 
-  const ceremony = record(root.ceremony, "ceremony");
-  exactKeys(ceremony, "ceremony", ["free_rounds", "weights", "unmeasured"]);
-  const cw = record(ceremony.weights, "ceremony.weights");
-  exactKeys(cw, "ceremony.weights", [
-    "rounds_beyond_free",
-    "followups_minted",
-    "sdlc_issues_opened",
-  ]);
-  const unmeasuredRaw = record(ceremony.unmeasured, "ceremony.unmeasured");
-  const unmeasured: Record<string, string> = {};
-  for (const [k, v] of Object.entries(unmeasuredRaw)) {
-    if (typeof v !== "string" || v.trim() === "") {
-      bad(`ceremony.unmeasured.${k}`, "must state why it cannot be measured");
-    }
-    unmeasured[k] = v as string;
-  }
+  const ceremony = parseCeremony(root.ceremony);
 
   // `tail_blocked` is optional (its defaults are the epic census's definition),
   // so a file written before the census still loads.
@@ -544,10 +581,7 @@ export function parseConfig(
   }
   // fleet-health.ts skips sampling a PR with at most `free_rounds` reviewed
   // heads, so a carousel threshold at or below it could never be measured.
-  const freeRounds = num(ceremony, "free_rounds", "ceremony", {
-    min: 0,
-    integer: true,
-  });
+  const freeRounds = ceremony.freeRounds;
   if (minRounds <= freeRounds) {
     bad(
       "signals.review_carousel.min_rounds",
@@ -574,24 +608,7 @@ export function parseConfig(
         epicAccepted: num(pw, "epic_accepted", "progress.weights", { min: 0 }),
       },
     },
-    ceremony: {
-      freeRounds: num(ceremony, "free_rounds", "ceremony", {
-        min: 0,
-        integer: true,
-      }),
-      weights: {
-        roundsBeyondFree: num(cw, "rounds_beyond_free", "ceremony.weights", {
-          min: 0,
-        }),
-        followupsMinted: num(cw, "followups_minted", "ceremony.weights", {
-          min: 0,
-        }),
-        sdlcIssuesOpened: num(cw, "sdlc_issues_opened", "ceremony.weights", {
-          min: 0,
-        }),
-      },
-      unmeasured,
-    },
+    ceremony,
     signals: {
       stuckEpic: {
         days: num(stuck, "days", "signals.stuck_epic", {

@@ -18,6 +18,7 @@
  * changed since `verifiedAt.commit`, or a cited path does not exist at that
  * commit (nothing written).
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import {
@@ -214,12 +215,16 @@ function main(argv: string[]): number {
             freshness,
             freshnessScope: FRESHNESS_SCOPE,
             files,
+            // What `tracker.ts attach` reads: this sheet replaces an older
+            // explainer of the same file name or title once the issue lists it.
             attachment: {
+              path: files.sheet,
               filename: sheetFilename(source),
               contentType: "text/html",
               size: Buffer.byteLength(html),
               title: `Explainer: ${source.title}`,
               subtitle: `facts verified ${source.verifiedAt.date} @ ${source.verifiedAt.commit}`,
+              replace: true,
             },
           },
           null,
@@ -233,7 +238,7 @@ function main(argv: string[]): number {
       const source = parseSource(
         extractEmbedded(html, SOURCE_BLOCK_ID, "explainer source").value,
       );
-      console.log(JSON.stringify(source, null, 2));
+      console.log(formatJson(source));
       return 0;
     }
     default:

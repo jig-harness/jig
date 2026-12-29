@@ -1,11 +1,33 @@
 /** Spend the conflict-repair budget before reporting a base-merge stop. */
-import { conflictRepairRounds } from "./settings.ts";
+import {
+  conflictFixCommands,
+  conflictRepairRounds,
+  fixRemote,
+  type RepairDispatch,
+} from "./settings.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { handleRepairProviderWall } from "./review-quota.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
 import { runRepairPass } from "./repair.ts";
+import { announcePolicyBase } from "./policy-base.ts";
+
+import { beforeConflictPass, mergeOpen } from "./conflict-merge.ts";
+import { launchOf } from "../../../../../shared/launched-session.ts";
+import {
+  CONCLUDED_MAX,
+  CLOSING_REPORT_SCHEMA,
+} from "../../../../../shared/closing-report.ts";
+import { currentIso } from "../../../../../shared/time.ts";
+import { swallow } from "../../../../../shared/errors.ts";
+import {
+  ROUND_REPORT_SCHEMA,
+  readRoundReport,
+  writeRoundReport,
+} from "../state/round-report.ts";
+import { cutTo } from "./closing-report.ts";
 
 export async function runConflictPhase(
   context: DriveRoundContext,
@@ -48,7 +70,10 @@ export async function runConflictPhase(
     (status.base as Record<string, unknown> | undefined)?.refName ?? "",
   );
   const conflictBudget = conflictRepairRounds();
+  const escalated = context.escalateConflicts === true;
+  if (escalated) console.error(escalatedConflictNote(context.pr));
   if (
+    !escalated &&
     context.conflictRepairs < conflictBudget &&
     // An unreadable base name does NOT spend repair budget — the same
     // fail-closed rule the CI side applies to a verdict naming no
@@ -68,12 +93,16 @@ export async function runConflictPhase(
     if (repairExit !== undefined) return repairExit;
   }
   console.error(
-    `PR #${context.pr} conflicts with its base and has nothing left to work — stopping.`,
+    `PR #${context.pr} conflicts with its base and has nothing left that the drive can work — stopping.`,
   );
   console.error(reasonLine);
+  if ((await mergeOpen()) === true)
+    console.error(
+      "  This tree still holds an open merge (MERGE_HEAD): conclude it, or run git merge --abort, before the fix below.",
+    );
   if (base !== "") {
     console.error(
-      `  Fix: bun "<skill-dir>/../../shared/command.ts" -- git fetch origin; after success, bun "<skill-dir>/../../shared/command.ts" -- git merge origin/${base}, resolve, run the gates, push.`,
+      `  Fix: ${conflictFixCommands(base)}, resolve, run the gates, push.`,
     );
   } else {
     console.error(
@@ -81,6 +110,11 @@ export async function runConflictPhase(
     );
   }
   return 9;
+}
+
+/** The line that says the conflict-resolution pass is left to a conflict re-drive on another account (`--escalate-conflicts`). */
+export function escalatedConflictNote(pr: string): string {
+  return `PR #${pr} conflicts with its base: conflict resolution is escalated to a conflict re-drive on an account that does not escalate repairs (escalate_repairs: false), so this drive starts no conflict-resolution pass and leaves the tree untouched.`;
 }
 
 async function attemptConflictRepair(
@@ -91,7 +125,7 @@ async function attemptConflictRepair(
 ): Promise<number | "continue" | undefined> {
   if (context.dryRun || context.agent.length === 0) {
     console.error(
-      `(dry-run) would run a conflict-resolution pass against origin/${base}`,
+      `(dry-run) would run a conflict-resolution pass against ${fixRemote()}/${base}`,
     );
     return 9;
   }
@@ -100,7 +134,7 @@ async function attemptConflictRepair(
     return mailboxBeforeConflictRepair;
   if (mailboxBeforeConflictRepair === "resumed") return "continue";
   console.error(
-    `PR #${context.pr} conflicts with its base and has nothing left to work.`,
+    `PR #${context.pr} conflicts with its base and has nothing left that the drive can work.`,
   );
   console.error(reasonLine);
   console.error(
@@ -108,6 +142,10 @@ async function attemptConflictRepair(
     // comment for why.
     `  Running conflict-resolution pass ${context.conflictRepairs + 1}/${conflictBudget} (DRIVE_PR_CONFLICT_REPAIR_ROUNDS=${conflictBudget}; 0 stops here instead).`,
   );
+  const settleMerge = await beforeConflictPass(context.pr, context.held);
+  // The repair dispatches ahead of the round's own refresh: resolve the
+  // policy base again, for a pull request retargeted since.
+  await announcePolicyBase(context.pr);
   const resolve = await runRepairPass(
     context.agent,
     context.held,
@@ -128,18 +166,45 @@ async function attemptConflictRepair(
     await rejoinConflictTakeover(context);
     return "continue";
   }
+  const settlement = await settleMerge();
+  if (
+    settlement !== null ||
+    (resolveCode !== 0 && resolve.providerWall == null)
+  )
+    recordConflictSettlement(context.pr, resolveCode, settlement);
+  return await conflictPassOutcome(context, resolve);
+}
+
+async function conflictPassOutcome(
+  context: DriveRoundContext,
+  resolve: Extract<RepairDispatch, { dispatched: true }>,
+): Promise<number | "continue" | undefined> {
   // Same post-pass mailbox precedence as the CI-repair call site
   // above — see its own comment for why.
   if (resolve.postPassMailboxExit !== null) return resolve.postPassMailboxExit;
+  if (resolve.postPassStop !== undefined) return resolve.postPassStop;
   // Same PR_NOT_OPEN preservation as the CI-repair call site above —
   // see its own comment for why.
-  if (resolveCode === 5) {
+  if (resolve.code === 5) {
     console.error(
       `PR #${context.pr} stopped being open during the conflict-resolution pass; stopping.`,
     );
     return 5;
   }
-  if (resolveCode === 0) return "continue";
+  if (resolve.providerWall != null)
+    return await handleRepairProviderWall(
+      resolve.providerWall,
+      context,
+      resolve.providerIdentity,
+      // The pass was charged above; when that spent the last conflict-repair
+      // attempt, a reopened window has nothing left to retry — parking lets a
+      // re-arm after the reset start a fresh budget, where sleeping would hold
+      // this drive's locks for hours to reach the same stop.
+      context.conflictRepairs < conflictRepairRounds()
+        ? undefined
+        : "no conflict-resolution pass remains to use the reopened window",
+    );
+  if (resolve.code === 0) return "continue";
   console.error(
     "the conflict-resolution pass failed; stopping with the manual fix below.",
   );
@@ -155,5 +220,59 @@ async function rejoinConflictTakeover(
     !(await driverRuntime.passStopWitness)
   ) {
     context.held.length = 0;
+  }
+}
+
+/** Keep the observed cleanup with the pass's own explanation, when it wrote one. */
+function recordConflictSettlement(
+  pr: string,
+  code: number,
+  settlement: string | null,
+): void {
+  const launch = launchOf(process.env);
+  const stateDir = process.env.DRIVE_PR_STATE_DIR;
+  const { passRound, passStartedAt } = driverRuntime;
+  if (
+    launch === null ||
+    !stateDir ||
+    passRound === null ||
+    passStartedAt === null
+  )
+    return;
+  try {
+    const previous = readRoundReport(
+      stateDir,
+      pr,
+      launch,
+      passRound,
+      passStartedAt,
+    );
+    if (previous !== null && settlement === null) return;
+    const reason =
+      previous?.concluded ?? `The conflict-resolution pass exited ${code}.`;
+    writeRoundReport(stateDir, {
+      schema: ROUND_REPORT_SCHEMA,
+      pr: Number(pr),
+      launch,
+      round: passRound,
+      at: currentIso(),
+      report: {
+        ...(previous ?? {
+          schema: CLOSING_REPORT_SCHEMA,
+          suggested_next: {
+            step: "Read the conflict-resolution stop and retry the merge once the worktree is ready.",
+            owner: "person",
+            act: "Investigate",
+          },
+          evidence: [`pr:#${pr}`],
+        }),
+        concluded: cutTo(
+          settlement === null ? reason : `${settlement} ${reason}`,
+          CONCLUDED_MAX,
+        ),
+      },
+    });
+  } catch (error) {
+    swallow(error, "the conflict-resolution settlement could not be recorded");
   }
 }

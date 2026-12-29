@@ -6,7 +6,7 @@
  * Usage: bun conflict-map.ts [--json] [--integration ours|theirs]
  *   Run from inside the repository. Prints which operation stopped, the role
  *   of each side ("ours" and "theirs" swap meaning in a rebase), and for every
- *   conflicted path: how it conflicts, its class (lockfile, generated, binary,
+ *   conflicted path: how it conflicts, its class (lockfile, generated, migration, binary,
  *   text), its conflict regions, and the commits on each side that changed
  *   it. --json prints the map as JSON. --integration names the side that
  *   carries the base branch when the merge heuristic would guess wrong.
@@ -31,6 +31,7 @@
  * the stored snapshot is unreadable (it is never replaced: it holds what git
  * forgot about the paths already staged).
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, runMain } from "../../../shared/cli.ts";
@@ -42,6 +43,8 @@ import {
   type PathClass,
   type Regenerate,
   regenerateFor,
+  migrationClass,
+  migrationGroups,
 } from "./lib/classify.ts";
 import { indexAttributesGit } from "./lib/attributes.ts";
 import { git, isBinaryBlob, splitNul, topLevel } from "./lib/git.ts";
@@ -73,6 +76,7 @@ import {
   sameOperation,
   saveSnapshot,
 } from "./lib/snapshot.ts";
+import { currentIso } from "../../../shared/time.ts";
 
 /** At most this many commits per side and path; the rest is `truncated`. */
 export const INTENT_CAP = 20;
@@ -290,10 +294,12 @@ export function classifyPaths(
     "conflict-marker-size",
   ]);
   const result = new Map<string, Classification>();
+  const groups = migrationGroups(root);
   for (const [path, stages] of stagesByPath) {
     const pathAttrs = attrs.get(path) ?? {};
     const markerSize = markerSizeOf(pathAttrs);
-    const derived = regenerateFor(path, entries);
+    const derived =
+      migrationClass(path, groups, entries) ?? regenerateFor(path, entries);
     result.set(path, {
       class: derived
         ? derived.class
@@ -667,7 +673,7 @@ async function main(): Promise<number> {
     },
     warning: warningOf(op.warning, catalog),
     catalogIncomplete: catalog.incomplete,
-    mappedAt: new Date().toISOString(),
+    mappedAt: currentIso(),
     attribution: attributionOf(process.env),
     paths,
   };
@@ -683,7 +689,7 @@ async function main(): Promise<number> {
     console.log(summary(snapshot, Object.keys(paths), file, note));
     return 0;
   }
-  console.log(JSON.stringify(snapshot, null, 2));
+  console.log(formatJson(snapshot));
   if (snapshot.warning) console.error(`WARNING: ${snapshot.warning}`);
   return 0;
 }

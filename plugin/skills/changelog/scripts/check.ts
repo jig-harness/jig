@@ -38,6 +38,13 @@ import { swallow } from "../../../shared/errors.ts";
 import { consumerRoot } from "../../../shared/consumer.ts";
 import { type ChangeNote, parseNote } from "./change-notes.ts";
 import { banner } from "./banner.ts";
+import {
+  branchRules,
+  type NoteEntries,
+  twinDeclarations,
+} from "./consumer-actions.ts";
+import { releasedIds } from "./consumer-actions-record.ts";
+import { ok } from "../../../shared/outcome.ts";
 import { checkBase } from "./branches.ts";
 import { creditRefusals, isBreaking } from "./common-changelog.ts";
 import {
@@ -56,8 +63,11 @@ import {
   isReleasePullRequest,
 } from "./release-pr.ts";
 import {
+  fileAt,
+  GitReadError,
   isNoteFile,
   type NotesConfig,
+  readGit,
   readNotes,
   tryGit,
   workingTree,
@@ -73,6 +83,10 @@ export interface CheckOptions extends NotesConfig {
   authors: boolean;
   /** The branch the change merges into; null checks only the notes. */
   base: string | null;
+  /** `changelog.consumer_actions`: a breaking entry declares a consumer action. */
+  consumerActions?: boolean;
+  /** `changelog.consumer_actions_record`: where the record is derived; null or absent, none. */
+  record?: string | null;
 }
 
 export interface CheckResult {
@@ -103,7 +117,20 @@ function readBranch(
   base: string,
 ): Branch | { skipped: string } | { failed: string } {
   const head = tryGit(root, ["rev-parse", "HEAD"])?.trim();
-  const mergeBase = tryGit(root, ["merge-base", "HEAD", base])?.trim();
+  // An open merge's resulting commit has both parents. Compare the working
+  // tree with their prospective merge base so imported releases stay base work.
+  const incoming = tryGit(root, [
+    "rev-parse",
+    "--verify",
+    "-q",
+    "MERGE_HEAD^{commit}",
+  ])?.trim();
+  const mergeBase = tryGit(root, [
+    "merge-base",
+    base,
+    "HEAD",
+    ...(incoming ? [incoming] : []),
+  ])?.trim();
   if (!head || !mergeBase)
     return {
       failed: `the branch cannot be compared with ${base} (no such revision, or no merge base): fetch it, or give a base git can find`,
@@ -131,7 +158,7 @@ function readBranch(
   return {
     changed: [...paths(diff), ...paths(untracked)],
     mergeBase,
-    atBase: (path) => tryGit(root, ["show", `${mergeBase}:${path}`]),
+    atBase: (path) => fileAt(root, mergeBase, path),
     now: workingTree(root),
   };
 }
@@ -374,6 +401,7 @@ function versionAtBase(options: CheckOptions, branch: Branch): string | null {
       tags: () => (tryGit(options.root, ["tag", "--list"]) ?? "").split("\n"),
     });
   } catch (error) {
+    if (error instanceof GitReadError) throw error;
     swallow(error, "the version at the base cannot be told");
     return null;
   }
@@ -393,7 +421,7 @@ function noticesAtBase(options: CheckOptions, base: string): string[] {
   ]);
   return paths(listing ?? "").flatMap((file) => {
     const text = isNoteFile(options.notes, file)
-      ? tryGit(options.root, ["show", `${base}:${file}`])
+      ? readGit(options.root, ["show", `${base}:${file}`])
       : null;
     return text !== null && parseNote(file, text, options.format).note?.lead
       ? [file]
@@ -469,6 +497,12 @@ function creditable(options: CheckOptions, notes: ChangeNote[]): string[] {
   return notes.flatMap((note) => creditRefusals(note, links));
 }
 
+/** A note's entries, for the consumer-action rules. */
+const noteEntries = (note: ChangeNote): NoteEntries => ({
+  file: note.file,
+  items: [...note.sections.values()].flat(),
+});
+
 /** Notes of an earlier branch that this one changes or deletes, for the reviewer. */
 function editedNotices(options: CheckOptions, branch: Branch): string[] {
   return branch.changed
@@ -481,7 +515,11 @@ function editedNotices(options: CheckOptions, branch: Branch): string[] {
 
 export function checkNotes(options: CheckOptions): CheckResult {
   const read = readNotes(options);
-  const findings = [...read.errors, ...creditable(options, read.notes)];
+  const findings = [
+    ...read.errors,
+    ...creditable(options, read.notes),
+    ...twinDeclarations(read.notes.map(noteEntries)),
+  ];
   if (!options.base)
     return { findings, notices: [], skipped: "no base branch given" };
   const branch = readBranch(options.root, options.base);
@@ -494,11 +532,30 @@ export function checkNotes(options: CheckOptions): CheckResult {
   if ("skipped" in branch)
     return { findings, notices: [], skipped: branch.skipped };
   const notes = branchNotes(options, branch);
+  // A changelog whose released declarations cannot be read is its own
+  // finding, and leaves the retractions unchecked rather than all refused.
+  const released =
+    options.record || (options.consumerActions && !options.format.credits)
+      ? releasedIds(branch.now(options.changelog), options.format)
+      : ok(null);
+  if (!released.ok)
+    findings.push(`${options.changelog}: ${released.failure.reason}`);
   findings.push(
     ...versionFindings(options, branch),
     ...changelogFindings(options, branch),
     ...pathFindings(options, branch, notes),
     ...creditFindings(options, branch, notes),
+    ...branchRules(
+      notes.map(({ note }) => noteEntries(note)),
+      {
+        required: options.consumerActions ?? false,
+        released: released.ok ? released.value : null,
+        unverifiable:
+          !!options.consumerActions &&
+          !options.record &&
+          options.format.credits,
+      },
+    ),
   );
   return {
     findings,
@@ -642,9 +699,7 @@ export function checkBranch(
   const notices = proposalNotices(atBase, proposed);
   let resolved: ReturnType<typeof resolveConfig>;
   try {
-    resolved = resolveConfig(root, atBase, (path) =>
-      tryGit(root, ["show", `${base}:${path}`]),
-    );
+    resolved = resolveConfig(root, atBase, (path) => fileAt(root, base, path));
   } catch (error) {
     return notConfigured({
       findings: [
@@ -664,20 +719,33 @@ export function checkBranch(
       reproduced: reproduction.reproduced,
     };
   }
-  const result = checkNotes({
-    ...resolved,
-    releasePaths: atBase.releasePaths,
-    notePaths: atBase.notePaths,
-    authors: atBase.authors,
-    base,
-  });
-  return {
-    findings: [...findings, ...result.findings],
-    notices: [...notices, ...result.notices],
-    skipped: result.skipped,
-    configured: true,
-    reproduced: null,
-  };
+  try {
+    const result = checkNotes({
+      ...resolved,
+      releasePaths: atBase.releasePaths,
+      notePaths: atBase.notePaths,
+      authors: atBase.authors,
+      base,
+      consumerActions: atBase.consumerActions,
+      record: atBase.consumerActionsRecord,
+    });
+    return {
+      findings: [...findings, ...result.findings],
+      notices: [...notices, ...result.notices],
+      skipped: result.skipped,
+      configured: true,
+      reproduced: null,
+    };
+  } catch (error) {
+    if (!(error instanceof GitReadError)) throw error;
+    return {
+      findings: [...findings, error.message],
+      notices,
+      skipped: null,
+      configured: true,
+      reproduced: null,
+    };
+  }
 }
 
 /** Run the check and report it; the exit status for the command line. */

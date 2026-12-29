@@ -2,7 +2,7 @@
 import { DecodeError } from "../../../../shared/guards.ts";
 import { indexAttributesGit } from "./attributes.ts";
 import { git, gitRaw, splitNul } from "./git.ts";
-import type { Operation } from "./operation.ts";
+import { type Operation, recordedMergeBase } from "./operation.ts";
 import type { Snapshot, Stage } from "./snapshot.ts";
 
 type Inputs = Pick<Snapshot, "operation" | "sides">;
@@ -56,6 +56,10 @@ function mergeArguments(root: string, op: Inputs["operation"]): string[] {
   const args = ["merge-tree", "--write-tree", "--name-only", "-z"];
   if (isMerging(root, op)) {
     if (op.base === null) args.push("--allow-unrelated-histories");
+    // A merge started with the earlier base's merge base was merged with
+    // it, so its automatic result is rebuilt with the same base.
+    else if (recordedMergeBase(root, op.head) === op.base)
+      args.push(`--merge-base=${op.base}`);
   } else {
     const base =
       op.base ??
@@ -168,6 +172,10 @@ export function stagedEntries(root: string): Map<string, Stage> {
 }
 
 type Problem = { path: string; message: string };
+type InspectMigrations = (
+  staged: ReadonlyMap<string, Stage>,
+  proof: Provenance,
+) => { problems: Problem[]; verified: Set<string> };
 const OUTSIDE_OPERATION =
   "staged path is outside this operation: unstage the unrelated change and carry it in a separate commit";
 
@@ -204,10 +212,12 @@ function inspectProvenance(
   root: string,
   snapshot: Snapshot,
   unmerged: ReadonlySet<string>,
+  inspectMigrations?: InspectMigrations,
 ): Problem[] {
   const proof = provenance(root, snapshot);
   const staged = stagedEntries(root);
-  const problems: Problem[] = [];
+  const migrations = inspectMigrations?.(staged, proof);
+  const problems = [...(migrations?.problems ?? [])];
   for (const path of new Set([
     ...staged.keys(),
     ...proof.automatic.keys(),
@@ -215,6 +225,7 @@ function inspectProvenance(
     ...Object.keys(snapshot.paths),
   ])) {
     if (unmerged.has(path)) continue;
+    if (migrations?.verified.has(path) && !proof.conflicts.has(path)) continue;
     const message = pathProblem(path, proof, staged, snapshot);
     if (message !== null) problems.push({ path, message });
   }
@@ -226,9 +237,10 @@ export function provenanceProblems(
   root: string,
   snapshot: Snapshot,
   unmerged: ReadonlySet<string>,
+  inspectMigrations?: InspectMigrations,
 ): Problem[] {
   try {
-    return inspectProvenance(root, snapshot, unmerged);
+    return inspectProvenance(root, snapshot, unmerged, inspectMigrations);
   } catch (err) {
     return [
       {

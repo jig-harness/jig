@@ -11,9 +11,16 @@ import { fstatSync, statSync } from "node:fs";
 // ones, so a failure thrown by shared code (`proc.ts`'s refusals) exits with
 // its own code here too, and `JIG_LOG=debug` reports every failure's stack
 // and causes the same way.
-import { fail } from "../../../../shared/cli.ts";
+import {
+  cliScopeSignal,
+  ExitError,
+  fail,
+  isDigits,
+  sleep,
+} from "../../../../shared/cli.ts";
 
 export {
+  cliScopeSignal,
   isDigits,
   sleep,
   shellQuote,
@@ -22,14 +29,28 @@ export {
   fail,
   failFrom,
   runMain,
+  writeCliStdout,
+  writeCliStderr,
+  printCliOut,
+  printCliErr,
+  runCliInProcess,
+  type InProcessCliOptions,
+  type InProcessCliResult,
 } from "../../../../shared/cli.ts";
+
+/** The value after an argv flag, or a usage error naming that flag. */
+export function valueAfter(argv: readonly string[], index: number): string {
+  const value = argv[index + 1];
+  if (value === undefined) fail(2, `${argv[index]} requires a value`);
+  return value;
+}
 
 /**
  * A full, lowercase, 40-character SHA-1 hex string — the exact grammar every
  * documented caller derives via `git rev-parse HEAD` (never `--short`, never an
  * abbreviation). Rejecting anything looser than that at the argument boundary
  * is what closes a whole class of malformed-input, not just CR/LF: a value this
- * permits can never contain a newline (it fails-closed the shared state file on
+ * permits can never contain a newline (it fails-closed the shared stored state on
  * the next read) or a backtick/pipe (it corrupts the handoff's markdown table,
  * which renders both SHAs and actor ids inside backtick code spans and
  * pipe-delimited rows).
@@ -103,6 +124,20 @@ export function testDelaySeconds(envVar: string, label: string): number {
 }
 
 /**
+ * Wait a test seam's validated delay, cancelled by the enclosing in-process
+ * CLI scope: a stalled command that outlives its caller's deadline must not
+ * resume and run the mutation the stall was holding open. Exported together
+ * with `testDelaySeconds` so every seam has one cooperative wait instead of a
+ * bare `sleep` the scope cannot stop.
+ */
+export async function testStall(seconds: number): Promise<void> {
+  if (seconds <= 0) return;
+  const signal = cliScopeSignal();
+  await sleep(seconds, signal);
+  if (signal?.aborted === true) throw new ExitError(124);
+}
+
+/**
  * Is this process's OWN stderr the null device? The delivery-aware orphan
  * warning must not claim its once-only marker for a warning written into the
  * void — the bash original tested `[ /dev/fd/2 -ef /dev/null ]`, comparing
@@ -121,6 +156,24 @@ export function stderrIsDevNull(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * The whole number from 1 to `max` that `flag` was given, or exit 2 with
+ * `usage` when `raw` is missing, not digits, or out of range.
+ */
+export function positiveIntArg(
+  flag: string,
+  raw: string | undefined,
+  max: number,
+  usage: readonly string[],
+): number {
+  if (raw === undefined || !isDigits(raw))
+    fail(2, `${flag} takes a whole number`, ...usage);
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isSafeInteger(n) || n < 1 || n > max)
+    fail(2, `${flag} must be between 1 and ${max}`, ...usage);
+  return n;
 }
 
 /** First 12 characters, the SHA-abbreviation used across the skill's output. */

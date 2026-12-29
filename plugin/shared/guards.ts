@@ -11,6 +11,7 @@
  * an array. (`config-layers.ts`'s `isMapping` is stricter, a plain object
  * only, for what a YAML document can hold.)
  */
+import { JigError } from "./outcome.ts";
 
 /** A function that narrows `unknown` to `T`. */
 export type Guard<T> = (value: unknown) => value is T;
@@ -18,6 +19,13 @@ export type Guard<T> = (value: unknown) => value is T;
 /** A non-null object that is not an array. */
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The value at `path` inside `value`, each key read from a record; `undefined` where a step is no record. */
+export function valueAt(value: unknown, ...path: string[]): unknown {
+  let at = value;
+  for (const key of path) at = isRecord(at) ? at[key] : undefined;
+  return at;
 }
 
 export function isString(value: unknown): value is string {
@@ -42,12 +50,13 @@ export function isDistinctNameList(value: unknown): value is string[] {
  * file, a command's output), `path` the place inside it (`$` for the whole
  * value, `$.state` for a field).
  */
-export class DecodeError extends Error {
+export class DecodeError extends JigError<"undecodable"> {
   readonly what: string;
   readonly path: string;
   readonly detail: string;
   constructor(what: string, path: string, detail: string, cause?: unknown) {
     super(
+      "undecodable",
       `${what === "" ? "" : `${what}: `}${path} ${detail}`,
       cause === undefined ? undefined : { cause },
     );

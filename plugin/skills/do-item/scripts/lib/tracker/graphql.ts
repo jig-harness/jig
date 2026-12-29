@@ -11,6 +11,8 @@ import type {
 } from "../../../../drive-pr/scripts/lib/proc.ts";
 import { registerCancellationGroup } from "../../../../../shared/proc.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
+import { admitCommentPage } from "./comment-bounds.ts";
+import { footprintCommentQuery } from "./footprint-batch.ts";
 
 /** One page of a connection: the response's `data` for the cursor `after`. */
 export type PageReader = (after: string | null) => Promise<unknown>;
@@ -74,6 +76,7 @@ export async function readConnection(
   const ids = new Set<string>();
   let after: string | null = null;
   do {
+    admitCommentPage();
     const data = await read(after);
     if (!isRecord(data))
       throw rules.fail(`${rules.where}: response is not an object`);
@@ -95,6 +98,7 @@ export type Transport = (
   query: string,
   variables: Record<string, unknown>,
   signal?: AbortSignal,
+  idempotent?: boolean,
 ) => Promise<unknown>;
 
 /**
@@ -112,7 +116,13 @@ export function pager(rules: Pick<PageRules, "idOf" | "fail">) {
     signal?: AbortSignal,
   ): Promise<unknown[]> =>
     readConnection(
-      (after) => transport(query, { ...variables, after }, signal),
+      (after) =>
+        footprintCommentQuery(
+          transport,
+          query,
+          { ...variables, after },
+          signal,
+        ),
       { ...rules, pick, where },
     );
 }
@@ -123,6 +133,7 @@ export type Runner = (
   opts: {
     stdin?: string;
     timeoutSec: number;
+    env?: Record<string, string | undefined>;
     onSpawn: (handle: RunHandle) => void;
   },
 ) => Promise<RunResult>;
@@ -137,7 +148,13 @@ export type Runner = (
 export async function runClient(
   runner: Runner,
   argv: string[],
-  opts: { stdin?: string; timeoutMs: number; signal: AbortSignal | undefined },
+  opts: {
+    stdin?: string;
+    timeoutMs: number;
+    signal: AbortSignal | undefined;
+    /** The client's whole environment, when it is not this process's. */
+    env?: Record<string, string | undefined>;
+  },
 ): Promise<RunResult> {
   let handle: RunHandle | undefined;
   let release: (() => void) | undefined;
@@ -146,6 +163,7 @@ export async function runClient(
   try {
     return await runner(argv, {
       ...(opts.stdin === undefined ? {} : { stdin: opts.stdin }),
+      ...(opts.env === undefined ? {} : { env: opts.env }),
       timeoutSec: opts.timeoutMs / 1000,
       onSpawn: (spawned) => {
         handle = spawned;
@@ -187,4 +205,12 @@ export function postGraphQL(
         ? timeout
         : AbortSignal.any([timeout, opts.signal]),
   });
+}
+
+/** An epic's children, or none, unsent, for a `childless` census. */
+export function childrenUnless<T>(
+  childless: boolean | undefined,
+  read: () => Promise<T[]>,
+): Promise<T[]> {
+  return childless === true ? Promise.resolve([]) : read();
 }

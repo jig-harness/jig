@@ -14,10 +14,12 @@ criteria:
       The PR lifecycle is written down once — open as a draft (or Ready, where
       the repository declares that no reviewer reviews drafts), self-review,
       review, resolve threads, Ready (by a human or an adopted review driver),
-      human merges — and referenced by the instructions.
+      a person merges by default (any delegation is narrow, bound to the exact
+      reviewed and checked head, under a policy the PR cannot change) — and
+      referenced by the instructions.
     observe:
       - "a pr-lifecycle doc states the draft -> review -> resolve loop (Ready inside it) -> merge, or, where the repository declares that no reviewer reviews drafts, the Ready-at-open review -> resolve -> merge loop"
-      - "it names merging as a human-only step and says who marks Ready"
+      - "it names a person as the default merger, states any delegated class with its dedicated identity, protected policy and exact-head binding (with none, merging is human-only), and says who marks Ready"
 
   - id: self-review-before-request
     level: lite
@@ -42,21 +44,25 @@ criteria:
     level: standard
     requires: convention
     statement: >-
-      Any automated reviewer runs comment-only, and a pre-committed precision
-      bar for ever flipping it (or a lens) to blocking is written down.
+      At least one automated reviewer reviews pull requests, each runs
+      comment-only until it clears a pre-committed precision bar for flipping
+      it (or a lens) to blocking, and that bar is written down.
     observe:
-      - "the review config sets a comment-only posture for new reviewers/lenses"
-      - "a precision bar (and who measures it) is recorded, not implied"
+      - "an automated reviewer is active: a workflow step invokes it on pull requests, or reviews, comments or check results its own app or bot account posted show it reviewed recent pull requests (configuration alone, a badge or a sponsor mention is not a reviewer; with none, this is absent)"
+      - "for every active reviewer or lens, the review config sets a comment-only starting posture; one already promoted shows its comment-only history and the bar it cleared"
+      - "a precision bar (and who measures it) is recorded, not implied, and applies to every active reviewer or lens"
 
   - id: automated-review-source-independent
     level: standard
     requires: mechanical
     statement: >-
-      A secret-bearing or merge-relevant automated reviewer gets its runtime,
-      prompts, and active policy from a pinned external source, separately
-      hosted service, or target base branch — never the PR head it reviews.
+      The repository runs an automated reviewer, and every one that bears a
+      secret or affects the merge gets its runtime, prompts, and active
+      policy from a pinned external source, separately hosted service, or
+      target base branch — never the PR head it reviews.
     observe:
-      - "review wiring identifies a trusted runtime and policy source outside the PR head"
+      - "an automated reviewer is wired (with none, there is no reviewer whose source is independent: absent)"
+      - "for every secret-bearing or merge-relevant reviewer, review wiring identifies a trusted runtime, prompt source and active policy source outside the PR head"
       - "proposed reviewer changes can only affect a separate unprivileged shadow run, not their own authoritative review"
 
   - id: comment-resolution-loop-gated
@@ -137,8 +143,12 @@ criteria:
       - "the lifecycle doc has a post-merge stage naming those classes, each ending owed or not owed with evidence ('nothing found' is not evidence)"
       - "the stage re-lists resolved threads and summary findings and confirms each deferred reply's referenced item exists, instead of relying on the reply's text"
       - "the stage picks the next item with a bias toward closure (a nearly-done epic, then operations that can be cleared, then a batch of small items) and leaves the pick to a person"
-      - "the stage reverts temporary scaffolding in the repository and outside it (timeouts, gates, drivers, branches, environments, flags) and asks for live verification only when the change has a runtime surface, has reached an environment and is not covered by CI"
+      - "the stage reverts temporary scaffolding in the repository and outside it (timeouts, gates, drivers, environments, flags) and asks for live verification only when the change has a runtime surface, has reached an environment and is not covered by CI"
+      - "routine local branches, retired workspaces and scratch notes are left to periodic cleanup, even without collector coverage, and do not make the follow-up incomplete or require a human retention decision; evidence of unlanded work or an active operational problem remains in scope"
       - "on recent merges, a closing comment or pass report records each class as owed or not owed (a scheduled or hook-run pass that only reports is advisory; mechanical needs a check that fails while a merge has a class nobody recorded)"
+      - "a repository whose post-merge command is the plugin's /jig:followup (dispatch.followup_command, or the stage run by hand) has the stage's procedure: its arms are these classes and its settle step refuses to end a run with an arm unrecorded; the evidence of a settled merge is still the recorded report on recent merges, and an arm turned off in followup.off is a class the repository does not settle"
+      - "an obligation only this repository has after a merge (a site, a ledger, a status page) is settled in the same report as the classes above, by whatever procedure the repository runs; a check that cannot answer is recorded unread, never not owed, and an obligation kept only in a procedure the stage never runs is not settled"
+      - "a repository that adopts the plugin's /jig:followup declares such an obligation as a repository arm in followup.arms (an instructions file read from the integration branch, a read-only check command, or a skill), settled in the same report"
     since: 0.52.0
 
   - id: pr-target-wiring-fork-safe
@@ -155,13 +165,17 @@ criteria:
     level: strict
     requires: mechanical
     statement: >-
-      Merging is mechanically reserved to humans — branch protection requires
-      a human actor and green required checks. (Who may mark Ready is a
+      Merging is mechanically reserved to humans, except for a delegation the
+      repository declares — a dedicated identity, a policy the pull request
+      cannot change and a merge bound to the exact reviewed and checked head —
+      and branch protection requires green required checks and review on every
+      path. (Who may mark Ready is a
       convention, scored under hitl-registry-published: GitHub and GitLab let
       any writer take the draft-to-Ready transition.)
     observe:
       - "branch protection requires required checks + review before merge"
-      - "automation cannot self-merge (no bot bypass of the human merge step)"
+      - "automation cannot merge outside a declared delegation: no bot or app can merge by bypassing branch protection, and without a delegation only a human can merge"
+      - "a declared delegation is read from the default branch, uses a dedicated identity with no protection bypass, pins the reviewed and checked head, and never admits a pull request or linked item carrying the hitl label"
 
   - id: pr-shape-policy-declared
     level: standard
@@ -190,14 +204,18 @@ criteria:
     level: strict
     requires: convention
     statement: >-
-      The human-only decision classes (merge, promote a reviewer to blocking,
+      The human-only decision classes (merge, by default where a narrow
+      delegation is declared; promote a reviewer to blocking,
       expand scope, overrule a human, and mark Ready unless delegated to a
       review driver; where the repository runs a post-merge stage or closes
       epics on a verdict, also picking the next item and reopening on a
       rejecting verdict or waiving a missing acceptance review) are listed in
-      one registry, and a hitl label revokes autonomous merge.
+      one registry, which reserves parking an autonomous run to its classes,
+      and a hitl label revokes autonomous merge.
     observe:
-      - "a HITL decision registry enumerates the human-only decisions with a trigger each"
+      - "a HITL decision registry enumerates the human-only decisions with a trigger each, the merge row naming any delegation the repository approved"
+      - "the registry has a row reserving parking (an autonomous run stopping for a person) to the registry's classes, each park carrying its class and a framed decision"
+      - "the registry requires a framed Authorize decision to offer refusal as an option"
       - "a hitl label is defined and revokes autonomous merge for the linked PR"
       - "the registry names who may mark Ready: humans, plus the review driver when the repository delegates to it"
       - "where the repository runs a post-merge stage or closes epics on a verdict, the registry also lists picking the next item and reopening on a rejecting verdict or waiving a missing acceptance review, the latter naming an approver other than whoever runs the post-merge pass or the epic-closing step"
@@ -207,10 +225,13 @@ criteria:
     level: strict
     requires: mechanical
     statement: >-
-      Promoting a reviewer or lens from comment-only to blocking is gated on
-      measured precision (from the M8 corpus / parity report), not a hunch.
+      The repository runs an automated reviewer, and promoting it or a lens
+      from comment-only to blocking is gated on measured precision (from the
+      M8 corpus / parity report), not a hunch.
     observe:
+      - "an automated reviewer is wired (with none, there is no promotion to gate: absent)"
       - "a lens flipped to blocking carries a recorded precision measurement clearing the bar"
+      - "the promotion path rejects a missing or below-bar measurement for both reviewers and lenses (observable before the first promotion)"
       - "the measurement source (M8 parity report) is wired, not aspirational"
 
   - id: review-gates-self-tested

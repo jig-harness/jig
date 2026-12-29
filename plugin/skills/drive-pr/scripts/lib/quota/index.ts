@@ -23,6 +23,10 @@ import type {
   QuotaAdapter,
   QuotaBlock,
 } from "./types.ts";
+import { harnesses } from "../../../../../shared/agent-harness/index.ts";
+import { isoOf } from "../../../../../shared/time.ts";
+import { swallow } from "../../../../../shared/errors.ts";
+import { SESSION_VARIABLE } from "../../../../../shared/launched-session.ts";
 
 export type {
   DetectOpts,
@@ -41,7 +45,48 @@ export type {
  * on a path that is already handling a failure, and an absent vendor's state
  * dir simply yields nothing.
  */
-const ADAPTERS: readonly QuotaAdapter[] = [claudeAdapter, codexAdapter];
+/**
+ * The wall readers, by the key a harness names in its `wallReader`. The
+ * adapters run in the order the harness registry lists their harnesses, and
+ * a harness that names no reader (or one not here) contributes none.
+ */
+const READERS: Map<string, QuotaAdapter> = new Map(
+  [claudeAdapter, codexAdapter].map((adapter) => [adapter.vendor, adapter]),
+);
+
+/**
+ * Register the wall reader a harness names in its `wallReader`; returns the
+ * function that removes it. A harness whose key has no reader reads no walls.
+ */
+export function registerWallReader(
+  key: string,
+  adapter: QuotaAdapter,
+): () => void {
+  READERS.set(key, adapter);
+  return () => {
+    if (READERS.get(key) === adapter) READERS.delete(key);
+  };
+}
+
+/** The registered wall reader under `key`, or `undefined`. */
+export function wallReaderFor(key: string): QuotaAdapter | undefined {
+  return READERS.get(key);
+}
+
+/**
+ * The adapters of every registered harness's wall reader, with the key each
+ * is registered under. With `only`, just the reader registered under that key.
+ */
+function adapters(only?: string): QuotaAdapter[] {
+  const found: QuotaAdapter[] = [];
+  for (const harness of harnesses()) {
+    const key = harness.wallReader;
+    if (key === null || (only !== undefined && key !== only)) continue;
+    const adapter = READERS.get(key);
+    if (adapter !== undefined && !found.includes(adapter)) found.push(adapter);
+  }
+  return found;
+}
 
 /**
  * The longest a drive may sleep waiting for a window to reopen.
@@ -74,12 +119,16 @@ export function maxSleepMs(): number {
  * Which of two EQUALLY-recent blocks to keep. The adapters normalize evidence
  * to whole-second precision, so a genuine tie across vendors is reachable —
  * e.g. a Claude short-window wall and a Codex weekly wall observed in the same
- * second — and array order in `ADAPTERS` is not a signal about which one
+ * second — and array order in `adapters()` is not a signal about which one
  * actually still blocks the account. Resolved by asking `planFor` itself:
  * whichever block it would refuse to sleep through wins, and between two
  * sleepable blocks the longer wait wins.
  */
-function moreRestrictive(a: QuotaBlock, b: QuotaBlock, now: Date): QuotaBlock {
+function moreRestrictive(
+  a: QuotaBlock,
+  b: QuotaBlock,
+  now: Temporal.Instant,
+): QuotaBlock {
   const planA = planFor(a, now);
   const planB = planFor(b, now);
   if (planA.action !== planB.action) return planA.action === "stop" ? a : b;
@@ -102,9 +151,10 @@ function moreRestrictive(a: QuotaBlock, b: QuotaBlock, now: Date): QuotaBlock {
 export function detectQuotaBlock(
   opts: DetectOpts,
   truncatedByVendor?: ReadonlyMap<string, boolean>,
+  only?: string,
 ): QuotaBlock | null {
   let best: QuotaBlock | null = null;
-  for (const adapter of ADAPTERS) {
+  for (const adapter of adapters(only)) {
     const truncated =
       truncatedByVendor?.get(adapter.vendor) ??
       opts.preexistingSessionsTruncated;
@@ -126,8 +176,8 @@ export function detectQuotaBlock(
       best = found;
       continue;
     }
-    const foundAt = found.observedAt.getTime();
-    const bestAt = best.observedAt.getTime();
+    const foundAt = found.observedAt.epochMilliseconds;
+    const bestAt = best.observedAt.epochMilliseconds;
     if (foundAt > bestAt) {
       best = found;
     } else if (foundAt === bestAt) {
@@ -182,7 +232,7 @@ export interface QuotaSnapshot {
 export function snapshotQuotaSessions(): QuotaSnapshot {
   const files = new Set<string>();
   const truncatedByVendor = new Map<string, boolean>();
-  for (const adapter of ADAPTERS) {
+  for (const adapter of adapters()) {
     try {
       const scan = adapter.snapshotSessions();
       for (const path of scan.files) files.add(path);
@@ -199,6 +249,18 @@ export function snapshotQuotaSessions(): QuotaSnapshot {
     }
   }
   return { files, truncatedByVendor };
+}
+
+/**
+ * A pass's own session names it for a worker it starts: the id minted for this
+ * pass replaces whatever the driver's environment carried.
+ */
+function withPassSession(prepared: PreparedSpawn): PreparedSpawn {
+  const sessionId = prepared.correlation.sessionId ?? "";
+  const env = { ...prepared.env };
+  delete env[SESSION_VARIABLE];
+  if (sessionId !== "") env[SESSION_VARIABLE] = sessionId;
+  return { ...prepared, env };
 }
 
 /**
@@ -226,29 +288,59 @@ export function prepareQuotaSpawn(
   env: NodeJS.ProcessEnv,
 ): PreparedSpawn | null {
   if (process.env.DRIVE_PR_QUOTA_NO_SPAWN_PREP === "1") return null;
-  for (const adapter of ADAPTERS) {
+  for (const adapter of adapters()) {
     if (adapter.prepareSpawn === undefined) continue;
     let prepared: PreparedSpawn | null;
     try {
       prepared = adapter.prepareSpawn(argv, env);
-    } catch {
+    } catch (error) {
+      swallow(
+        error,
+        "quota pass-session preparation failed; spawning without attribution",
+      );
       continue;
     }
-    if (prepared !== null) return prepared;
+    if (prepared !== null) return withPassSession(prepared);
   }
   return null;
 }
 
+/** State the attribution a pass launch received, including any argv rewrite. */
+export function reportPreparedQuotaSpawn(
+  agent: readonly string[],
+  prepared: PreparedSpawn | null,
+): void {
+  if (prepared === null) return;
+  const amended = prepared.argv.length !== agent.length;
+  console.error(
+    amended
+      ? `pass argv amended for quota attribution: --session-id ${prepared.correlation.sessionId} (DRIVE_PR_QUOTA_NO_SPAWN_PREP=1 disables)`
+      : `pass correlated for quota attribution without amending argv: ${prepared.correlation.vendor} session ${prepared.correlation.sessionId ?? "(no exact id — a deliberately resumed/continued session)"} (DRIVE_PR_QUOTA_NO_SPAWN_PREP=1 disables)`,
+  );
+}
+
 export type QuotaPlan =
-  | { action: "sleep"; until: Date; ms: number; block: QuotaBlock }
+  | { action: "sleep"; until: Temporal.Instant; ms: number; block: QuotaBlock }
   | { action: "stop"; why: string; block: QuotaBlock };
+
+/** Why a provider's refusal that is not a rate limit is not slept through. */
+const REFUSAL_STOPS: Readonly<Record<string, string>> = {
+  "too-costly":
+    "the provider refused the account as too costly (its credit is spent), which waiting does not clear",
+  unauthorized:
+    "the account's sign-in or credential was refused, which waiting does not clear",
+};
 
 /**
  * Turn a block into the driver's move. `now` is injected rather than read so
  * the tests pin the arithmetic instead of racing it.
  */
-export function planFor(block: QuotaBlock, now: Date): QuotaPlan {
-  if (block.window !== "short") {
+export function planFor(block: QuotaBlock, now: Temporal.Instant): QuotaPlan {
+  const stops = Object.hasOwn(REFUSAL_STOPS, block.window)
+    ? REFUSAL_STOPS[block.window]
+    : undefined;
+  if (stops !== undefined) return { action: "stop", why: stops, block };
+  if (block.window !== "short" && block.window !== "rate-limited") {
     return {
       action: "stop",
       why:
@@ -265,7 +357,7 @@ export function planFor(block: QuotaBlock, now: Date): QuotaPlan {
       block,
     };
   }
-  const rawMs = block.resetAt.getTime() - now.getTime();
+  const rawMs = block.resetAt.epochMilliseconds - now.epochMilliseconds;
   // A reset that has already passed — the window reopened between the pass
   // dying and this check, OR `nextWallClock()`'s own minute-granularity "at or
   // after" comparison resolved to the CURRENT minute, whose second-0 instant
@@ -287,7 +379,15 @@ export function planFor(block: QuotaBlock, now: Date): QuotaPlan {
 
 /** One-line, log-shaped rendering of a block — the same text in every surface. */
 export function describe(block: QuotaBlock): string {
-  const reset =
-    block.resetAt === null ? "unresolved" : block.resetAt.toISOString();
+  const reset = block.resetAt === null ? "unresolved" : isoOf(block.resetAt);
+  // A refused sign-in or credential has no reset: it lifts when the
+  // account is signed in again, or its credential replaced.
+  if (block.window === "unauthorized")
+    return `${block.vendor} account refusal, unauthorized: ${block.evidence}`;
+  if (
+    block.window === "rate-limited" ||
+    Object.hasOwn(REFUSAL_STOPS, block.window)
+  )
+    return `${block.vendor} provider refusal, ${block.window} (resets ${reset}): ${block.evidence}`;
   return `${block.vendor} ${block.window}-window quota wall (resets ${reset}): ${block.evidence}`;
 }

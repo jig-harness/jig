@@ -1,3 +1,4 @@
+import { passAncestors } from "./pass-ancestry.ts";
 /** Prepare quota attribution, charge the attempt at dispatch and join all post-pass acquisition work. */
 import type { DriveRoundContext } from "./round-context.ts";
 
@@ -12,37 +13,72 @@ import {
 
 import { driverRuntime } from "./runtime.ts";
 
-import { snapshotQuotaSessions, prepareQuotaSpawn } from "./../quota/index.ts";
+import {
+  snapshotQuotaSessions,
+  prepareQuotaSpawn,
+  reportPreparedQuotaSpawn,
+} from "./../quota/index.ts";
+
+import { resolveAccountIdentity } from "./../identity.ts";
 
 import { passEnv } from "./repair.ts";
+import {
+  currentCgroupNamespace,
+  newPassToken,
+  PASS_TOKEN_VARIABLE,
+  pendingPassStart,
+  pendingPassCgroup,
+} from "./pass-processes.ts";
 
-import { run, tsArgv, helperTimeoutSeconds } from "./../proc.ts";
+import {
+  type RoundPassResult,
+  cleanupPreparedPass,
+  prepareRoundPass,
+  runRoundPass,
+  withPassRound,
+} from "./pass-round.ts";
+
+import { helperTimeoutSeconds } from "./../proc.ts";
 
 import type { RunHandle } from "../proc.ts";
 
-import { driveState } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
 import { DRIVE_HELD_ELSEWHERE_EXIT } from "./../state/lease.ts";
 
+import { boundPassNotice } from "./../state/pass-handoff.ts";
+
+import { unpushedNoticeFor } from "./unpushed.ts";
+
+import { resolveStateDir } from "./../state/store.ts";
+
 import { fail } from "./../cli.ts";
+import {
+  passDeadlineUnderCap,
+  stopAtCeiling,
+  wallClockReached,
+} from "./circuit-breaker.ts";
 
 import { span } from "./../../../../../shared/trace.ts";
 
 import { requireDriverPassRegistrations } from "./lifecycle.ts";
 
-export async function prepareReviewPass(context: DriveRoundContext): Promise<
+export async function prepareReviewPass(
+  context: DriveRoundContext,
+  round: number,
+): Promise<
   | number
   | "continue"
   | {
       prepared: PreparedSpawn | null;
       baseEnv: NodeJS.ProcessEnv;
       passDeadlineSec: number;
-      passStartedAt: Date;
+      passStartedAt: Temporal.Instant;
       preexistingSessions: ReadonlySet<string>;
       preexistingSnapshot: QuotaSnapshot;
     }
 > {
-  const passStartedAt = new Date();
+  const passStartedAt = Temporal.Now.instant();
   // Progress, not merely a claim heartbeat. `startHeartbeat`'s
   // timer refreshes the CLAIM on a schedule independent of anything
   // happening in this round, so a driver that hit a quota wall, exhausted
@@ -76,7 +112,10 @@ export async function prepareReviewPass(context: DriveRoundContext): Promise<
   // accessor for exactly this (one spawned helper, whole-invocation bound,
   // 120s default); expiring it is the same bounded loss as any other
   // failure on this best-effort path.
-  const passDeadlineSec = passTimeoutSeconds();
+  const passDeadlineSec = passDeadlineUnderCap(
+    context.circuit,
+    passTimeoutSeconds(),
+  );
   // One more refresh, immediately before THIS spawn — not only at the
   // PRIOR pass's exit. The exit-time call closes the gap up to that
   // instant, but everything between it and here (triage, fixes, the full
@@ -134,30 +173,45 @@ export async function prepareReviewPass(context: DriveRoundContext): Promise<
   // residual, which is why nothing is interposed between them.
   const preexistingSnapshot = snapshotQuotaSessions();
   const preexistingSessions = preexistingSnapshot.files;
-  const baseEnv = passEnv();
-  const prepared = prepareQuotaSpawn(context.agent, baseEnv);
-  if (prepared !== null) {
-    // Said out loud, once per round. This is the only place the driver
-    // rewrites a command the caller gave it, and an operator whose CLI
-    // does not understand the injected flag sees the round die instantly
-    // with a usage error for a command they never typed — with nothing
-    // anywhere connecting the two, or naming the way out.
-    //
-    // Two shapes, told apart by argv length rather than the correlation's
-    // own `sessionId` being non-null: a minted or exact-resume-value
-    // correlation both leave `sessionId` a real string, but only the
-    // MINTED one actually injects `--session-id` into argv — an
-    // exact-resume-value or a vendor-confirmed-no-id correlation (a
-    // deliberate `--continue`/`-c`/ambiguous `--resume`) leaves argv
-    // unchanged, so describing either of those as an "amended" flag
-    // injection would name a mutation that never happened.
-    const amended = prepared.argv.length !== context.agent.length;
-    console.error(
-      amended
-        ? `pass argv amended for quota attribution: --session-id ${prepared.correlation.sessionId} (DRIVE_PR_QUOTA_NO_SPAWN_PREP=1 disables)`
-        : `pass correlated for quota attribution without amending argv: ${prepared.correlation.vendor} session ${prepared.correlation.sessionId ?? "(no exact id — a deliberately resumed/continued session)"} (DRIVE_PR_QUOTA_NO_SPAWN_PREP=1 disables)`,
+  const baseEnv = withPassRound(passEnv(), round);
+  // Everything the pass starts inherits it, so a task it leaves running when
+  // it exits can be found (`pending-background.ts`).
+  baseEnv[PASS_TOKEN_VARIABLE] = newPassToken();
+  // A stop the driver recovered from (a killed pass, a stall, a takeover, a
+  // re-arm with answers) is told to every review pass until one completes,
+  // and the commits the last gate found unpushed to every pass they remain
+  // for. One environment string has an OS limit, so a long notice reaches the
+  // pass through a file the variable names.
+  const stateDir = await resolveStateDir();
+  let notice: string;
+  try {
+    notice = boundPassNotice(
+      stateDir,
+      context.pr,
+      [
+        ...(context.settleWorktree
+          ? [
+              "WORKTREE_UNCLEAN recovery: this tree holds uncommitted work from a stopped drive. Inspect it, validate and commit work that belongs to this change, and discard only work you establish does not belong. Push through the guarded push and leave a clean tree; do not stand down merely because review already converged.",
+            ]
+          : []),
+        context.passNotice,
+        unpushedNoticeFor(context),
+        context.carriedNotice,
+      ]
+        .filter((part) => part !== "")
+        .join("\n\n"),
+    );
+  } catch (err) {
+    return fail(
+      1,
+      `cannot keep PR #${context.pr}'s pass notice whole in ${stateDir} (${String(err)}); stopping rather than dispatching a pass without it`,
     );
   }
+  if (notice !== "") baseEnv.DRIVE_PR_PASS_NOTICE = notice;
+  const prepared = prepareQuotaSpawn(context.agent, baseEnv);
+  // Said out loud, once per round. This is the only place the driver rewrites
+  // a command the caller gave it, and repair passes use the same account.
+  reportPreparedQuotaSpawn(context.agent, prepared);
 
   return {
     prepared,
@@ -169,56 +223,45 @@ export async function prepareReviewPass(context: DriveRoundContext): Promise<
   };
 }
 
-export async function dispatchReviewPass(
+/**
+ * Commit the durable charge and the local pass counter for a review pass,
+ * or the drive's exit when the round must stop instead (a spent wall-clock
+ * cap, a head that cannot be recorded). Nothing above the caller's final
+ * mailbox checkpoint may spend real budget, so the charge runs after it:
+ * "never charge until certain" needs no compensating refund (the earlier
+ * charge-then-refund design's compensating action had its own ABA gap on
+ * the compare-and-swap). The `bump-attempt` round-trip is the one
+ * irreducible await between that checkpoint and the spawn: a directive
+ * landing in it is caught only at the next checkpoint — accepted
+ * deliberately, because closing it would need the charge and the spawn to
+ * be literally the same operation, which they cannot be.
+ */
+async function chargeReviewPass(
   context: DriveRoundContext,
   apiHead: string,
   round: number,
-  prepared: PreparedSpawn | null,
-  baseEnv: NodeJS.ProcessEnv,
-  passDeadlineSec: number,
-): Promise<
-  | number
-  | "continue"
-  | { passRes: Awaited<ReturnType<typeof run>>; passHandle: RunHandle | null }
-> {
-  // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
-  // stamp's own promise, so it can be joined once the pass itself has
-  // finished — see the comment at that join point for why this ordering
-  // is load-bearing.
-  let passSpawnProgressStamp: Promise<unknown> | null = null;
-  // Several awaited state/account reads separate the earlier round check
-  // from this spawn, and a directive sent during one of them must still
-  // prevent a new pass — this checkpoint is the LAST await before the
-  // charge below and the spawn that follows it.
-  const mailboxAtSpawn = await context.mailboxCheckpoint();
-  if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
-  if (mailboxAtSpawn === "resumed") return "continue";
-  // Commit the durable charge and the local pass counter HERE, not
-  // earlier: everything above this line can still abort without a pass
-  // running, so nothing above it may spend real budget. This replaced an
-  // earlier charge-then-refund design whose compensating refund had its
-  // own correctness gap (an ABA case on its compare-and-swap) — "never
-  // charge until certain" needs no compensating action at all. The one
-  // irreducible residual is the `bump-attempt` call's own round-trip
-  // immediately below: a directive landing in that single await is not
-  // caught before this dispatch, only at the next checkpoint — accepted
-  // deliberately, because closing it would need the charge and the spawn
-  // to be literally the same operation, which they cannot be.
+): Promise<number | null> {
+  // The wall-clock cap is read here, after every await above it in the
+  // dispatch, so the time those reads took is not lost to the pass: a spent
+  // cap stops the drive before any budget is charged.
+  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
+    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
+  }
   context.passes += 1;
-  const bump = await run(
-    tsArgv(driveState, ["bump-attempt", context.pr, "--head", apiHead]),
+  const bump = await runDriveState(
+    ["bump-attempt", context.pr, "--head", apiHead],
     { stderr: "inherit" },
   );
   // A PR-wide refusal is not a persistence fault, and flattening it into
-  // one costs exactly what the gate provides. `drive.ts`'s own
-  // per-PR lock does NOT cover this case: that lock is only ever held by
-  // another `drive.ts`, so an INTERACTIVE pass in another worktree — an
-  // agent walking SKILL.md by hand, which takes no lock at all — is
-  // invisible to it, and this is the first call that meets that session's
-  // lease. Propagated with its own code so a log reads as "another tree is
-  // driving this PR" rather than "the state dir is unwritable"; the child's
-  // stderr is already inherited and names the tree, its session and how to
-  // check it.
+  // one costs exactly what the gate provides. `drive.ts`'s own per-PR
+  // lock does NOT cover this case: that lock is only ever held by another
+  // `drive.ts`, so an INTERACTIVE pass in another worktree — an agent
+  // walking SKILL.md by hand, which takes no lock at all — is invisible
+  // to it, and this is the first call that meets that session's lease.
+  // Propagated with its own code so a log reads as "another tree is
+  // driving this PR" rather than "the state dir is unwritable"; the
+  // child's stderr is already inherited and names the tree, its session
+  // and how to check it.
   if (bump.code === DRIVE_HELD_ELSEWHERE_EXIT) {
     fail(
       DRIVE_HELD_ELSEWHERE_EXIT,
@@ -231,39 +274,115 @@ export async function dispatchReviewPass(
       `cannot record this pass against PR #${context.pr}'s head; stopping rather than driving unbounded`,
     );
   }
-  const passRes = await span("pass", { round }, () =>
-    run(prepared?.argv ?? context.agent, {
-      stdout: "inherit",
-      stderr: "inherit",
-      detached: true,
-      env: prepared?.env ?? baseEnv,
-      // `0` disables, matching every other deadline knob in this skill; `run()`
-      // takes the absence of the field as "no deadline" rather than a zero.
-      ...(passDeadlineSec > 0 ? { timeoutSec: passDeadlineSec } : {}),
-      onSpawn: (handle) => {
-        driverRuntime.activePass = handle;
-        passSpawnProgressStamp = run(
-          tsArgv(driveState, [
-            "progress",
-            context.pr,
-            "--phase",
-            "pass-spawned",
-          ]),
-          { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
-        ).then((progressStamp) => {
-          if (progressStamp.code !== 0) {
-            console.error(
-              `drive.ts: could not stamp progress for round ${round}'s pass (drive-state.ts exited ${progressStamp.code}) — continuing anyway.`,
-            );
-          }
-        });
-      },
-    }),
-  );
-  // Captured before `activePass` is cleared: the PASS_DEADLINE branch below
-  // needs it to witness the pass tree's termination, which happens after
-  // this point.
-  const passHandle = driverRuntime.activePass;
+  // The attempt write above is the last await before the spawn; a cap that
+  // ran out during it stops the drive here instead of starting an agent
+  // with a one-second deadline. The write landed, so the local pass counter
+  // is given back to stay in step with what ran.
+  if (context.circuit !== undefined && wallClockReached(context.circuit)) {
+    context.passes -= 1;
+    return await stopAtCeiling(context.circuit, "wall-clock", round, false);
+  }
+  return null;
+}
+
+export async function dispatchReviewPass(
+  context: DriveRoundContext,
+  apiHead: string,
+  round: number,
+  prepared: PreparedSpawn | null,
+  baseEnv: NodeJS.ProcessEnv,
+): Promise<
+  | number
+  | "continue"
+  | {
+      passRes: RoundPassResult;
+      passHandle: RunHandle | null;
+      passStartTicks: number | undefined;
+      ancestors: number[] | undefined;
+      passCgroup: string | undefined;
+      passCgroupNamespace: string | undefined;
+    }
+> {
+  // Populated by `onSpawn` below with the fire-and-forget `pass-spawned`
+  // stamp's own promise, so it can be joined once the pass itself has
+  // finished — see the comment at that join point for why this ordering
+  // is load-bearing.
+  let passSpawnProgressStamp: Promise<unknown> | null = null;
+  let passStartTicks: number | undefined;
+  // The pass is prepared — harness argv and the pass-guard shims, whose
+  // installation probes git synchronously — BEFORE the checkpoint below:
+  // while a probe blocks, the event loop can process no heartbeat, takeover
+  // notification or directive, so an install placed after the checkpoint
+  // would let a claim revoked or a directive posted during its probes still
+  // spawn a pass. Prepared first, the checkpoint below stays the last await
+  // before the charge and the spawn, exactly as its own comment promises.
+  const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
+    env: prepared?.env ?? baseEnv,
+  });
+  let passRes: RoundPassResult;
+  let passHandle: RunHandle | null;
+  let ancestors: number[] | undefined;
+  let passCgroup: string | undefined;
+  let passCgroupNamespace: string | undefined;
+  try {
+    // Several awaited state/account reads separate the earlier round check
+    // from this spawn, and a directive sent during one of them must still
+    // prevent a new pass — this checkpoint is the LAST await before the
+    // charge below and the spawn that follows it, and it reads the ledger's
+    // claims too.
+    const mailboxAtSpawn = await context.mailboxCheckpoint({
+      beforePass: true,
+    });
+    if (typeof mailboxAtSpawn === "number") return mailboxAtSpawn;
+    if (mailboxAtSpawn === "resumed") return "continue";
+    const charged = await chargeReviewPass(context, apiHead, round);
+    if (charged !== null) return charged;
+    context.passIdentity = resolveAccountIdentity(context.agent);
+    const session = prepared?.correlation.sessionId ?? null;
+    // Recalculated immediately before the spawn: the preparation, the mailbox
+    // checkpoint and the attempt write all ran after the first calculation.
+    const spawnDeadlineSec = passDeadlineUnderCap(
+      context.circuit,
+      passTimeoutSeconds(),
+    );
+    ancestors = passAncestors();
+    passCgroup = pendingPassCgroup();
+    passCgroupNamespace = currentCgroupNamespace();
+    passRes = await span("pass", { round }, () =>
+      runRoundPass(
+        passPrepared,
+        { pr: context.pr, round, session },
+        {
+          env: prepared?.env ?? baseEnv,
+          // `0` disables, matching every other deadline knob in this skill; `run()`
+          // takes the absence of the field as "no deadline" rather than a zero.
+          ...(spawnDeadlineSec > 0 ? { timeoutSec: spawnDeadlineSec } : {}),
+          onSpawn: (handle) => {
+            passStartTicks = pendingPassStart(handle.pid);
+            passSpawnProgressStamp = runDriveState(
+              ["progress", context.pr, "--phase", "pass-spawned"],
+              { stderr: "inherit", timeoutSec: helperTimeoutSeconds() },
+            ).then((progressStamp) => {
+              if (progressStamp.code !== 0) {
+                console.error(
+                  `drive.ts: could not stamp progress for round ${round}'s pass (drive-state.ts exited ${progressStamp.code}) — continuing anyway.`,
+                );
+              }
+            });
+          },
+        },
+      ),
+    );
+    // Captured before `activePass` is cleared: the PASS_DEADLINE branch below
+    // needs it to witness the pass tree's termination, which happens after
+    // this point.
+    passHandle = driverRuntime.activePass;
+  } finally {
+    // The pass is spawned (or the dispatch refused before it); the shims
+    // `prepareRoundPass` installed are this dispatch's to remove. Idempotent
+    // with `runRoundPass`'s own cleanup, which runs when the pass ends.
+    cleanupPreparedPass(passPrepared);
+  }
   await requireDriverPassRegistrations(context.held);
   driverRuntime.activePass = null;
   // Joined here, before the pass result is interpreted or anything below
@@ -327,5 +446,12 @@ export async function dispatchReviewPass(
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
 
-  return { passRes, passHandle };
+  return {
+    passRes,
+    passHandle,
+    passStartTicks,
+    ancestors,
+    passCgroup,
+    passCgroupNamespace,
+  };
 }

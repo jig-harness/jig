@@ -1,0 +1,325 @@
+/**
+ * Claude Code behind the agent-harness interface (`port.ts`).
+ *
+ * A headless pass is `claude -p <prompt>`, with the session id the launch
+ * minted (`--session-id`), the model and effort, then the host's
+ * `drive.pass_args` before `-p`. A plugin skill runs from its slash
+ * command, so a prompt carries the invocation as written. A launch sets the
+ * account's directory in `CLAUDE_CONFIG_DIR`; Claude Code marks its own
+ * sessions with `CLAUDECODE`. Its walls are read by drive-pr's Claude quota
+ * adapter, keyed `claude`.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { swallow } from "../errors.ts";
+import { failed } from "../outcome.ts";
+import { resolved, tokenFingerprint, unresolved } from "./account-identity.ts";
+import { normalizeRoleKey } from "./role-key.ts";
+import { routeWords } from "./route-words.ts";
+import {
+  claudeCodeUsage,
+  claudeCodeUsageBySource,
+} from "./transcript-usage.ts";
+import { claudeCodeSessionFiles } from "./session-files.ts";
+import { claudeCodeTelemetryReader } from "./session-telemetry.ts";
+import type {
+  AccountIdentity,
+  AgentHarness,
+  HarnessCapabilities,
+  HarnessEnvironment,
+  InteractiveRequest,
+  PassRequest,
+  SubagentTranscript,
+  TranscriptQuery,
+} from "./port.ts";
+import { CLAUDE_CODE_RUNTIME } from "./port.ts";
+
+const NAME = "claude";
+
+type Env = Record<string, string | undefined>;
+
+/** The most project directories a transcript search reads. */
+const SEARCH_ENTRIES = 5000;
+
+/**
+ * `$CLAUDE_CONFIG_DIR/.claude.json`, or `~/.claude.json` when unset: the
+ * variable relocates the whole configuration directory `.claude.json` lives
+ * in, the same override the quota adapter's `projects/` read honours.
+ */
+function effectiveClaudeJsonPath(env: Env): string {
+  const configDir = env.CLAUDE_CONFIG_DIR;
+  return configDir !== undefined && configDir !== ""
+    ? join(configDir, ".claude.json")
+    : join(homedir(), ".claude.json");
+}
+
+/** `oauthAccount.emailAddress` from a `.claude.json` file, or `null` when the file is missing, unparsable or carries none. */
+function readOauthAccountEmail(path: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    swallow(error, "no .claude.json to read an account from");
+    return null;
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    swallow(error, ".claude.json does not read as JSON");
+    return null;
+  }
+  if (typeof parsed !== "object" || parsed === null) return null;
+  const oauthAccount = (parsed as Record<string, unknown>).oauthAccount;
+  if (typeof oauthAccount !== "object" || oauthAccount === null) return null;
+  const email = (oauthAccount as Record<string, unknown>).emailAddress;
+  return typeof email === "string" && email !== "" ? email : null;
+}
+
+/**
+ * The Claude identity from the effective `.claude.json`, or, when
+ * `CLAUDE_CODE_OAUTH_TOKEN` is set, from the token itself.
+ *
+ * The token, when set, is the account in effect, and `oauthAccount` can be
+ * stale relative to it: an account-switching wrapper mints the token from
+ * the account active in its own state, while `.claude.json` reflects the last
+ * login. An opaque token cannot be turned into an account without a network
+ * round-trip, so the token's fingerprint is the account and `oauthAccount`'s
+ * read is a hedged hint in `provenance`. `ANTHROPIC_API_KEY` is API billing,
+ * a different mode from a subscription, and gets the same fingerprint.
+ */
+function accountIdentity(env: Env): AccountIdentity {
+  const token = env.CLAUDE_CODE_OAUTH_TOKEN ?? "";
+  if (token !== "") {
+    const email = readOauthAccountEmail(effectiveClaudeJsonPath(env));
+    const hint =
+      email !== null
+        ? `; oauthAccount reads ${email}, which may be a different, staler account than the token's`
+        : "";
+    return resolved(
+      NAME,
+      `token:${tokenFingerprint(token)}`,
+      `CLAUDE_CODE_OAUTH_TOKEN${hint}`,
+    );
+  }
+  const apiKey = env.ANTHROPIC_API_KEY ?? "";
+  if (apiKey !== "")
+    return resolved(
+      NAME,
+      `api-key:${tokenFingerprint(apiKey)}`,
+      "ANTHROPIC_API_KEY",
+    );
+  const path = effectiveClaudeJsonPath(env);
+  const email = readOauthAccountEmail(path);
+  if (email === null)
+    return unresolved(
+      NAME,
+      "oauthAccount",
+      `no oauthAccount.emailAddress in ${path}`,
+    );
+  return resolved(NAME, email, "oauthAccount");
+}
+
+function sessionWords(sessionId: string | null | undefined): string[] {
+  return sessionId == null ? [] : ["--session-id", sessionId];
+}
+
+function model(value: string): string[] {
+  return ["--model", value];
+}
+
+function effort(value: string): string[] {
+  return ["--effort", value];
+}
+
+function route(request: {
+  model?: string | null;
+  effort?: string | null;
+}): string[] {
+  return routeWords(request, model, effort);
+}
+
+const ONE_MILLION_TOKENS = 1_000_000;
+
+function contextWindowVariables(
+  contextWindow: number,
+  model?: string,
+): Record<string, string> {
+  return {
+    CLAUDE_CODE_MAX_CONTEXT_TOKENS: String(contextWindow),
+    ...(model !== undefined &&
+    /\[1m\]/i.test(model) &&
+    contextWindow < ONE_MILLION_TOKENS
+      ? { CLAUDE_CODE_DISABLE_1M_CONTEXT: "1" }
+      : {}),
+  };
+}
+
+const environment: HarnessEnvironment = {
+  directoryVariable: "CLAUDE_CONFIG_DIR",
+  accountVariables: (configDir) => ({ CLAUDE_CONFIG_DIR: configDir }),
+  launchUnset: [
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    "CLAUDE_CODE_DISABLE_1M_CONTEXT",
+  ],
+  providerPin: () => null,
+  providerPinFiles: () => null,
+  providerPlugin: "claude-plugin",
+  workspaceTrust: "claude-json",
+  contextWindowVariables,
+  credentialVariables: ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"],
+  isSessionMarker: (variable) => variable === "CLAUDECODE",
+  sessionMarkers: () => ({ CLAUDECODE: "1" }),
+  sessionStores: [
+    "projects",
+    "file-history",
+    "todos",
+    "shell-snapshots",
+    "session-env",
+    "debug",
+    "history.jsonl",
+  ],
+};
+
+const capabilities: HarnessCapabilities = {
+  sessionId: "minted",
+  turnCap: true,
+  bypassOptIn: false,
+  hostArgsAt: "launch",
+  subscriptionLogin: true,
+  signInProbe: true,
+  backgroundTasks: true,
+  subagents: true,
+  hooks: true,
+  slashCommands: true,
+  permissionModes: true,
+  structuredQuestion: true,
+  usage: true,
+  classifyStop: false,
+  telemetry: true,
+  readOnlySandbox: false,
+};
+
+/** Claude Code's transcript of the session under the account's directory, in any project. */
+function transcript(query: TranscriptQuery): string | null {
+  const root = join(query.configDir, "projects");
+  let found: string | null = null;
+  let entries = 0;
+  query.walk(root, (entry) => {
+    if (++entries > SEARCH_ENTRIES) return false;
+    if (!entry.isDirectory()) return true;
+    const path = join(root, entry.name, `${query.session}.jsonl`);
+    if (existsSync(path)) found = path;
+    return found === null;
+  });
+  return found;
+}
+
+/** The most entries a session's subagent directory is read for. */
+const SUBAGENT_ENTRIES = 1000;
+
+/** The role a subagent's metadata beside its transcript names (`agentType`), normalized to a bounded printable key; `null` when absent or unreadable. */
+function subagentRole(path: string): string | null {
+  try {
+    const meta: unknown = JSON.parse(
+      readFileSync(path.replace(/\.jsonl$/, ".meta.json"), "utf8"),
+    );
+    const role =
+      typeof meta === "object" && meta !== null && "agentType" in meta
+        ? meta.agentType
+        : null;
+    return normalizeRoleKey(role);
+  } catch (error) {
+    swallow(error, "a subagent's metadata names no role that reads");
+    return null;
+  }
+}
+
+/**
+ * The transcripts of the session's subagents: Claude Code files each beside
+ * the session's own, under `<session>/subagents/agent-<id>.jsonl`, with the
+ * role it ran as in `agent-<id>.meta.json`. `null` when the directory
+ * could not be listed whole: a failed read, or more entries than
+ * `SUBAGENT_ENTRIES`.
+ */
+function subagentTranscripts(
+  path: string,
+  walk: TranscriptQuery["walk"],
+): SubagentTranscript[] | null {
+  if (!path.endsWith(".jsonl")) return [];
+  const dir = join(path.slice(0, -".jsonl".length), "subagents");
+  const found: SubagentTranscript[] = [];
+  let entries = 0;
+  let cut = false;
+  const whole = walk(dir, (entry) => {
+    if (++entries > SUBAGENT_ENTRIES) {
+      cut = true;
+      return false;
+    }
+    if (entry.isFile() && entry.name.endsWith(".jsonl")) {
+      const file = join(dir, entry.name);
+      found.push({ path: file, role: subagentRole(file) });
+    }
+    return true;
+  });
+  if (!whole || cut) return null;
+  return found.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+const NOT_SUPPLIED = (operation: string) =>
+  failed(
+    "not-supplied" as const,
+    `Claude Code's ${operation} is not read yet: no caller needs it`,
+  );
+
+export const claudeCode: AgentHarness = {
+  name: NAME,
+  label: "Claude Code",
+  program: "claude",
+  runtime: CLAUDE_CODE_RUNTIME,
+  identify: () => ({
+    name: NAME,
+    label: "Claude Code",
+    program: "claude",
+    runtime: CLAUDE_CODE_RUNTIME,
+    versions: null,
+  }),
+  passCommand: (request: PassRequest) => [
+    "claude",
+    ...sessionWords(request.sessionId),
+    ...route(request),
+    ...(request.hostArgs ?? []),
+    "-p",
+    request.prompt,
+  ],
+  interactiveCommand: (request: InteractiveRequest) => [
+    "claude",
+    ...sessionWords(request.sessionId),
+    ...route(request),
+    request.prompt,
+  ],
+  resumeCommand: (session) => ["claude", "--resume", session],
+  skillPrompt: (invocation) => invocation,
+  model,
+  effort,
+  modelFlags: ["--model"],
+  withModel: (argv, value, firstAt) => {
+    const at = firstAt ?? 1;
+    return [...argv.slice(0, at), ...model(value), ...argv.slice(at)];
+  },
+  environment,
+  accountIdentity,
+  wallReader: NAME,
+  sessionIdIn: () => null,
+  transcript,
+  subagentTranscripts,
+  usage: claudeCodeUsage,
+  usageBySource: claudeCodeUsageBySource,
+  classifyStop: () => NOT_SUPPLIED("stop classification"),
+  capabilities,
+  telemetry: {
+    sessionFiles: claudeCodeSessionFiles,
+    reader: claudeCodeTelemetryReader,
+  },
+};

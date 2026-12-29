@@ -21,15 +21,18 @@
  * see.
  */
 
+import { categoryOf, severityOf } from "../summary-findings.ts";
 import {
-  categoryOf,
-  severityOf,
-  TRUSTED_ASSOCIATIONS,
-} from "../summary-findings.ts";
+  repositoryAuthorTrust,
+  verifyGitHubComments,
+} from "../../../../shared/trusted-authors.ts";
 import { fail } from "./cli.ts";
 import { cachedRepoView } from "./gh-conditional.ts";
+import { sampleCodeScanningSeverity } from "./sample-code-scanning.ts";
 import { type Outcome, qualifyingOutcome } from "./outcome.ts";
 import { ghCall } from "./proc.ts";
+import { type ThreadAutonomy, threadAutonomy } from "./metrics-autonomy.ts";
+import { parseMs } from "../../../../shared/time.ts";
 
 export interface CommitSample {
   oid: string;
@@ -252,6 +255,8 @@ export interface ThreadSample {
    * Local unreachability is not part of this field's own null case.
    */
   reviewedHeadOid: string | null;
+  /** Provisional replies, their reversals, chat acknowledgements (`metrics-autonomy.ts`). */
+  autonomy?: ThreadAutonomy;
 }
 
 export interface PrSample {
@@ -469,7 +474,7 @@ query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){
           id isResolved isOutdated path line originalLine diffSide
           comments(first:100){
             pageInfo{ hasNextPage }
-            nodes{ url authorAssociation createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
+            nodes{ url authorAssociation viewerDidAuthor createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
           }
         }
       }
@@ -492,7 +497,7 @@ query($threadId:ID!,$endCursor:String){
     ... on PullRequestReviewThread {
       comments(first:100, after:$endCursor){
         pageInfo{ hasNextPage endCursor }
-        nodes{ url authorAssociation createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
+        nodes{ url authorAssociation viewerDidAuthor createdAt lastEditedAt author{ login __typename } body originalCommit{ oid } }
       }
     }
   }
@@ -525,6 +530,27 @@ query($reviewId:ID!,$endCursor:String){
 
 type CommentNode = Record<string, unknown>;
 
+/** Parse all comment pages together: an unreadable page invalidates the top-up. */
+function commentPages(stdout: string): CommentNode[] | null {
+  let pages: unknown;
+  try {
+    pages = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const comments: CommentNode[] = [];
+  for (const page of Array.isArray(pages) ? pages : [pages]) {
+    const nodes = (
+      page as {
+        data?: { node?: { comments?: { nodes?: unknown[] } | null } | null };
+      }
+    )?.data?.node?.comments?.nodes;
+    if (!Array.isArray(nodes)) return null;
+    comments.push(...(nodes as CommentNode[]));
+  }
+  return comments;
+}
+
 /**
  * Every comment on one thread, or `null` when they could not all be read.
  *
@@ -551,26 +577,8 @@ async function allCommentsOf(threadId: string): Promise<CommentNode[] | null> {
     { stderr: "ignore" },
   );
   if (r.code !== 0) return null;
-  let pages: unknown;
-  try {
-    pages = JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-  const out: CommentNode[] = [];
-  for (const page of Array.isArray(pages) ? pages : [pages]) {
-    const nodes = (
-      page as {
-        data?: { node?: { comments?: { nodes?: unknown[] } | null } | null };
-      }
-    )?.data?.node?.comments?.nodes;
-    // Fail CLOSED on a shape this does not recognise: a page silently read as
-    // zero comments would DROP replies the prefix already had, turning a
-    // partial answer into a wrong one.
-    if (!Array.isArray(nodes)) return null;
-    out.push(...(nodes as CommentNode[]));
-  }
-  return out.length === 0 ? null : out;
+  const out = commentPages(r.stdout);
+  return out === null || out.length === 0 ? null : out;
 }
 
 /**
@@ -620,28 +628,8 @@ async function reviewHasNonReply(reviewId: string): Promise<boolean | null> {
     { stderr: "ignore" },
   );
   if (r.code !== 0) return null;
-  let pages: unknown;
-  try {
-    pages = JSON.parse(r.stdout);
-  } catch {
-    return null;
-  }
-  let found = false;
-  for (const page of Array.isArray(pages) ? pages : [pages]) {
-    const nodes = (
-      page as {
-        data?: { node?: { comments?: { nodes?: unknown[] } | null } | null };
-      }
-    )?.data?.node?.comments?.nodes;
-    // Fail CLOSED on an unrecognised shape, exactly as `allCommentsOf` does: a
-    // page read as zero comments would answer "no non-reply" from a page that
-    // was never read, which is the wrong answer stated confidently.
-    if (!Array.isArray(nodes)) return null;
-    for (const c of nodes as Array<{ replyTo?: unknown }>) {
-      if (c.replyTo == null) found = true;
-    }
-  }
-  return found;
+  const comments = commentPages(r.stdout);
+  return comments === null ? null : comments.some((c) => c.replyTo == null);
 }
 
 /**
@@ -662,7 +650,7 @@ function settledFrom(
     body: string;
   } | null = null;
   for (const c of commentNodes) {
-    if (!TRUSTED_ASSOCIATIONS.has(String(c.authorAssociation ?? ""))) continue;
+    if (c.authorRepositoryWriter !== true) continue;
     const body = String(c.body ?? "");
     const q = qualifyingOutcome(body);
     if (q !== null) settled = { ...q, at: String(c.createdAt ?? ""), body };
@@ -688,7 +676,7 @@ function stamp(v: unknown): string | null {
 }
 
 /**
- * A `stamp()`-validated instant, as epoch milliseconds — `null` if `Date.parse`
+ * A `stamp()`-validated instant, as epoch milliseconds — `null` if `parseMs`
  * cannot resolve it (a structurally ISO-8601-shaped but calendrically invalid
  * value; `ISO_INSTANT` checks digit shape, not that e.g. month 13 is real).
  *
@@ -701,7 +689,7 @@ function stamp(v: unknown): string | null {
  * dependency entirely.
  */
 function epochOf(iso: string): number | null {
-  const ms = Date.parse(iso);
+  const ms = parseMs(iso);
   return Number.isNaN(ms) ? null : ms;
 }
 
@@ -828,15 +816,7 @@ export function threadFrom(
       )
         ? "unknown"
         : categoryOf(typeof first?.body === "string" ? first.body : ""),
-    // Same guard, same expression, same reason as `category` directly above:
-    // a raising comment edited after the cutoff has no recoverable as-of body,
-    // so its severity is withheld rather than read at the current version.
-    //
-    // `firstAuthor?.login` is threaded through so `severityOf`'s CodeRabbit
-    // path only ever fires on a comment CodeRabbit actually posted — a
-    // shape-only match is defeated by any reviewer's prose that happens to
-    // land on the same three-field pipe-delimited form (see `severityOf`'s
-    // own doc).
+    // An edited raising comment has no recoverable severity at the cutoff.
     severity:
       asOf !== undefined &&
       first !== undefined &&
@@ -854,6 +834,7 @@ export function threadFrom(
       firstOriginalCommit.oid !== ""
         ? firstOriginalCommit.oid
         : null,
+    autonomy: threadAutonomy(commentNodes, truncated),
   };
 }
 
@@ -970,6 +951,7 @@ export async function samplePr(
   }
 
   const threads: ThreadSample[] = [];
+  const trust = repositoryAuthorTrust(`${repo.owner}/${repo.name}`);
   for (const page of await graphqlPages(THREADS_QUERY, repo, pr)) {
     const node = pullRequestOf(page, pr);
     const nodes = ((node.reviewThreads as { nodes?: unknown[] } | undefined)
@@ -998,7 +980,21 @@ export async function samplePr(
           truncated = false;
         }
       }
-      threads.push(threadFrom(t, commentNodes, truncated, opts.asOf));
+      if (!truncated) {
+        commentNodes = await verifyGitHubComments(
+          commentNodes,
+          trust,
+          () => true,
+        );
+      }
+      const sampled = threadFrom(t, commentNodes, truncated, opts.asOf);
+      if (opts.asOf === undefined)
+        await sampleCodeScanningSeverity(
+          sampled,
+          String(commentNodes[0]?.body ?? ""),
+          repo,
+        );
+      threads.push(sampled);
     }
   }
 

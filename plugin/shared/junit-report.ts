@@ -25,6 +25,7 @@
  * only as the root; a case skipped holds a <skipped> child, a case failed a
  * <failure> or an <error> child.
  */
+import { JigError } from "./errors.ts";
 
 /** One test case: its name, its class name, and its result. */
 export interface JunitCase {
@@ -32,7 +33,23 @@ export interface JunitCase {
   classname: string;
   failed: boolean;
   skipped: boolean;
+  /** A failed case's failure message: the `message` attribute of its first <failure> or <error>, empty when it has none. */
+  message?: string;
+  /** What its `time` attribute declared, in seconds, when that is a non-negative finite number. */
+  time?: number;
+  /** The suites that hold it, as indexes into `JunitReport.suites`, outermost first. */
+  suites: number[];
 }
+
+export type CaseResult = "passed" | "failed" | "skipped";
+
+/**
+ * A case's one result. A case holding a <skipped> child is skipped whatever
+ * else it holds: it never counts as run, as the suites' counts here, M14's
+ * tests-executed check and fix-ci's fresh-base probe all read it.
+ */
+export const caseResult = (c: JunitCase): CaseResult =>
+  c.skipped ? "skipped" : c.failed ? "failed" : "passed";
 
 /** One suite, with the cases counted under it, nested suites included. */
 export interface JunitSuite {
@@ -43,6 +60,10 @@ export interface JunitSuite {
   skipped: number;
   /** What its `tests` attribute declared, when that is a count. */
   declaredTests: number | undefined;
+  /** The `file` attribute, when the runner wrote one. */
+  file?: string;
+  /** What its `time` attribute declared, in seconds, when that is a non-negative finite number. */
+  time?: number;
 }
 
 export interface JunitReport {
@@ -55,8 +76,11 @@ export interface JunitReport {
 }
 
 /** A report this reader could not read: not well-formed, or not JUnit. */
-export class JunitReportError extends Error {
+export class JunitReportError extends JigError<"unreadable-report"> {
   override name = "JunitReportError";
+  constructor(reason: string, options?: { cause?: unknown }) {
+    super("unreadable-report", reason, options);
+  }
 }
 
 interface Element {
@@ -397,6 +421,18 @@ function declaredTests(element: Element): number | undefined {
   return value !== undefined && /^\d+$/.test(value) ? Number(value) : undefined;
 }
 
+/** A decimal number, as `time="S"` must spell it; `Number` would also read hex, binary and octal. */
+const DECIMAL = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+
+/** A `time="S"` attribute in seconds; absent or not a decimal non-negative finite number gives undefined. */
+function declaredTime(element: Element): number | undefined {
+  const value = element.attributes.get("time")?.trim();
+  if (value === undefined || !DECIMAL.test(value)) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0) return undefined;
+  return parsed === 0 ? 0 : parsed;
+}
+
 const hasChild = (element: Element, ...names: string[]) =>
   element.children.some((child) => names.includes(child.name));
 
@@ -410,45 +446,46 @@ function checkPlaces(element: Element, parent: string | undefined): void {
   for (const child of element.children) checkPlaces(child, element.name);
 }
 
+/** A suite open around the element being read, with its index in `JunitReport.suites`. */
+type Open = { index: number; suite: JunitSuite }[];
+
 /** Record one case, counted into every suite that holds it. */
-function readCase(
-  element: Element,
-  open: JunitSuite[],
-  report: JunitReport,
-): void {
+function readCase(element: Element, open: Open, report: JunitReport): void {
   const skipped = hasChild(element, "skipped");
+  const failure = element.children.find(
+    (child) => child.name === "failure" || child.name === "error",
+  );
+  const time = declaredTime(element);
   report.cases.push({
     name: element.attributes.get("name") ?? "",
     classname: element.attributes.get("classname") ?? "",
-    failed: hasChild(element, "failure", "error"),
+    failed: failure !== undefined,
     skipped,
+    suites: open.map((o) => o.index),
+    ...(failure ? { message: failure.attributes.get("message") ?? "" } : {}),
+    ...(time !== undefined ? { time } : {}),
   });
-  for (const suite of open) suite[skipped ? "skipped" : "executed"]++;
+  for (const { suite } of open) suite[skipped ? "skipped" : "executed"]++;
 }
 
 /** The suites open inside `element`: those around it, and itself when it is a suite. */
-function suitesWithin(
-  element: Element,
-  open: JunitSuite[],
-  report: JunitReport,
-): JunitSuite[] {
+function suitesWithin(element: Element, open: Open, report: JunitReport): Open {
   if (element.name !== "testsuite") return open;
+  const file = element.attributes.get("file") || undefined;
+  const time = declaredTime(element);
   const suite: JunitSuite = {
     name: element.attributes.get("name") ?? "(unnamed)",
     depth: open.length,
     executed: 0,
     skipped: 0,
     declaredTests: declaredTests(element),
+    ...(file !== undefined ? { file } : {}),
+    ...(time !== undefined ? { time } : {}),
   };
-  report.suites.push(suite);
-  return [...open, suite];
+  return [...open, { index: report.suites.push(suite) - 1, suite }];
 }
 
-function readSuites(
-  element: Element,
-  open: JunitSuite[],
-  report: JunitReport,
-): void {
+function readSuites(element: Element, open: Open, report: JunitReport): void {
   if (element.name === "testcase") {
     readCase(element, open, report);
     return;

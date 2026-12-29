@@ -25,7 +25,7 @@
  * Usage:
  *   fractal-metrics.ts [--pr-days N] [--days N] [--until YYYY-MM-DD]
  *                      [--limit N] [--concurrency N] [--json] [--out FILE]
- *                      [--skip-prs] [--skip-linear]
+ *                      [--skip-prs] [--skip-tracker]
  *                      [--skip-self-inflicted] [--no-fetch-heads]
  *
  *   --until D    the exclusive end of BOTH windows, default tomorrow (so today's
@@ -41,9 +41,10 @@
  *                assume the baselines were recorded over the same length.
  *   --limit N    most PRs sampled (default 300). A window past it is reported
  *                as capped, never silently truncated.
- *   --skip-prs / --skip-linear   measure one half only. The baseline-window
- *                reproduction runs `--skip-linear`, since Linear state cannot
- *                be rewound.
+ *   --skip-prs / --skip-tracker  measure one half only. The baseline-window
+ *                reproduction runs `--skip-tracker`, since tracker state
+ *                cannot be rewound. `--skip-linear` is accepted as an alias
+ *                of `--skip-tracker`.
  *   --skip-self-inflicted        skip the per-thread `git blame` pass, the
  *                slowest part of a PR-side run.
  *   --no-fetch-heads             do not `git fetch` each PR's `pull/N/head`;
@@ -63,6 +64,7 @@
  * refs). Record a run's figures where the consumer keeps its baselines.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import {
   conflictCoverage,
   CONFLICT_LIMITS,
@@ -71,11 +73,12 @@ import {
   realConflictDeps,
   type ConflictObservation,
 } from "./lib/fractal-conflicts.ts";
+import { consumerRoot, remoteName } from "../../../shared/consumer.ts";
 import { Defect } from "../../../shared/errors.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { calendarDate, type MergedPr, mergedPrs } from "./defect-escape.ts";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import { fail, positiveIntArg, runMain } from "./lib/cli.ts";
 import {
   readRecordedEscapeBaseline,
   renderEscapeAnchor,
@@ -116,6 +119,7 @@ import {
   samplePr,
 } from "./lib/sample.ts";
 import { gitDeps, labelRecord } from "./self-inflicted.ts";
+import { currentMs, isoFromMs, parseMs } from "../../../shared/time.ts";
 
 const DAY_MS = 86_400_000;
 const DEFAULT_DAYS = 37;
@@ -146,7 +150,7 @@ export interface RunOptions {
   limit: number;
   concurrency: number;
   skipPrs: boolean;
-  skipLinear: boolean;
+  skipTracker: boolean;
 }
 
 export interface LadderShape {
@@ -189,10 +193,10 @@ export interface RunResult {
 }
 
 function isoDate(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 10);
+  return isoFromMs(ms).slice(0, 10);
 }
 
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: ReadonlyArray<T>,
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
@@ -269,7 +273,7 @@ export async function runScoreboard(
   deps: RunDeps,
 ): Promise<RunResult> {
   const nowMs = deps.nowMs();
-  const untilMs = Date.parse(`${opts.until}T00:00:00Z`);
+  const untilMs = parseMs(`${opts.until}T00:00:00Z`);
   const sinceMs = untilMs - opts.days * DAY_MS;
   const prSinceMs = untilMs - opts.prDays * DAY_MS;
   const gaps: string[] = [];
@@ -302,7 +306,7 @@ export async function runScoreboard(
     }
     // Outcomes are frozen at the window's end when that end is in the past, so
     // a reply added after the window cannot rewrite a recorded window's mix.
-    const asOf = untilMs <= nowMs ? new Date(untilMs).toISOString() : undefined;
+    const asOf = untilMs <= nowMs ? isoFromMs(untilMs) : undefined;
     const failed: number[] = [];
     const samples: PrSample[] = [];
     const records = (
@@ -401,7 +405,7 @@ export async function runScoreboard(
   }
 
   let linear: LinearSide | null = null;
-  if (!opts.skipLinear) {
+  if (!opts.skipTracker) {
     try {
       linear = await deps.fetchLinear({ sinceMs, untilMs, nowMs });
     } catch (err) {
@@ -418,7 +422,7 @@ export async function runScoreboard(
 
   const sides = new Set<"pr" | "linear">();
   if (!opts.skipPrs) sides.add("pr");
-  if (!opts.skipLinear) sides.add("linear");
+  if (!opts.skipTracker) sides.add("linear");
   const specs = deps.specs ?? METRICS;
   const values = currentValues(pr, linear, specs);
   // A PR that could not be sampled is missing from every PR-side aggregate, so
@@ -455,11 +459,11 @@ export async function runScoreboard(
     gaps,
     scoreboard: {
       version: 1,
-      generatedAt: new Date(nowMs).toISOString(),
+      generatedAt: isoFromMs(nowMs),
       window: {
-        until: new Date(untilMs).toISOString(),
-        pr: { since: new Date(prSinceMs).toISOString(), days: opts.prDays },
-        linear: { since: new Date(sinceMs).toISOString(), days: opts.days },
+        until: isoFromMs(untilMs),
+        pr: { since: isoFromMs(prSinceMs), days: opts.prDays },
+        linear: { since: isoFromMs(sinceMs), days: opts.days },
       },
       pr,
       mergeConflicts,
@@ -554,6 +558,7 @@ export function makeSelfInflictedLabeler(
     stderr: "ignore" as const,
     timeoutSec: gitCallTimeoutSeconds(),
   };
+  const remote = remoteName(consumerRoot(repo));
   const fetchedRefs = new Map<string, Promise<void>>();
   const fetchOnce = (key: string, args: string[]): Promise<void> => {
     let p = fetchedRefs.get(key);
@@ -564,7 +569,7 @@ export function makeSelfInflictedLabeler(
           "--no-tags",
           "--no-write-fetch-head",
           "--quiet",
-          "origin",
+          remote,
           ...args,
         ],
         opts,
@@ -668,25 +673,14 @@ export function makeSelfInflictedLabeler(
 
 // ── CLI ─────────────────────────────────────────────────────────────────────
 
+/** `--skip-tracker`, and `--skip-linear`, accepted as its alias. */
+const SKIP_TRACKER_FLAGS = new Set(["--skip-tracker", "--skip-linear"]);
+
 const USAGE = [
   "usage: fractal-metrics.ts [--pr-days N] [--days N] [--until YYYY-MM-DD] [--limit N]",
-  "                          [--concurrency N] [--json] [--out FILE] [--skip-prs] [--skip-linear]",
+  "                          [--concurrency N] [--json] [--out FILE] [--skip-prs] [--skip-tracker]",
   "                          [--skip-self-inflicted] [--no-fetch-heads]",
 ] as const;
-
-function positiveInt(
-  flag: string,
-  raw: string | undefined,
-  max: number,
-): number {
-  if (raw === undefined || !isDigits(raw))
-    fail(2, `${flag} takes a whole number`, ...USAGE);
-  const n = Number.parseInt(raw, 10);
-  if (!Number.isSafeInteger(n) || n < 1 || n > max) {
-    fail(2, `${flag} must be between 1 and ${max}`, ...USAGE);
-  }
-  return n;
-}
 
 export interface CliArgs extends RunOptions {
   json: boolean;
@@ -706,7 +700,7 @@ export function parseArgs(
     limit: DEFAULT_LIMIT,
     concurrency: DEFAULT_CONCURRENCY,
     skipPrs: false,
-    skipLinear: false,
+    skipTracker: false,
     json: false,
     out: null,
     skipSelfInflicted: false,
@@ -716,14 +710,17 @@ export function parseArgs(
     const a = argv[i] as string;
     if (a === "--json") args.json = true;
     else if (a === "--skip-prs") args.skipPrs = true;
-    else if (a === "--skip-linear") args.skipLinear = true;
+    else if (SKIP_TRACKER_FLAGS.has(a)) args.skipTracker = true;
     else if (a === "--skip-self-inflicted") args.skipSelfInflicted = true;
     else if (a === "--no-fetch-heads") args.fetchHeads = false;
-    else if (a === "--days") args.days = positiveInt(a, argv[++i], 366);
-    else if (a === "--pr-days") args.prDays = positiveInt(a, argv[++i], 366);
-    else if (a === "--limit") args.limit = positiveInt(a, argv[++i], 5000);
+    else if (a === "--days")
+      args.days = positiveIntArg(a, argv[++i], 366, USAGE);
+    else if (a === "--pr-days")
+      args.prDays = positiveIntArg(a, argv[++i], 366, USAGE);
+    else if (a === "--limit")
+      args.limit = positiveIntArg(a, argv[++i], 5000, USAGE);
     else if (a === "--concurrency")
-      args.concurrency = positiveInt(a, argv[++i], 16);
+      args.concurrency = positiveIntArg(a, argv[++i], 16, USAGE);
     else if (a === "--until") {
       const d = calendarDate(argv[++i] ?? "");
       if (d === null)
@@ -736,8 +733,8 @@ export function parseArgs(
       args.out = f;
     } else fail(2, `unknown argument: ${a}`, ...USAGE);
   }
-  if (args.skipPrs && args.skipLinear)
-    fail(2, "--skip-prs and --skip-linear leave nothing to measure", ...USAGE);
+  if (args.skipPrs && args.skipTracker)
+    fail(2, "--skip-prs and --skip-tracker leave nothing to measure", ...USAGE);
   return args;
 }
 
@@ -763,7 +760,7 @@ function conflictInputs(
 async function main(): Promise<number> {
   // One read feeds both the default window end and every `nowMs` below, so a
   // UTC-midnight crossing mid-run cannot make them disagree.
-  const startMs = Date.now();
+  const startMs = currentMs();
   const args = parseArgs(process.argv.slice(2), startMs);
   const repo = args.skipPrs ? null : await resolveRepo();
   const root = args.skipPrs ? "" : await repoRoot();
@@ -821,7 +818,7 @@ async function main(): Promise<number> {
     readRecordedEscapeBaseline(root),
   ).trim();
   const text = args.json
-    ? `${JSON.stringify(scoreboard, null, 2)}\n`
+    ? `${args.out === null ? formatJson(scoreboard) : JSON.stringify(scoreboard, null, 2)}\n`
     : renderScoreboard(scoreboard);
   if (args.out === null) process.stdout.write(text);
   else {

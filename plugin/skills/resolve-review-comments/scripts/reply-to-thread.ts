@@ -2,9 +2,12 @@
 import {
   hasLeaveOpenMarker,
   hasNoOutcomeMarker,
+  hasProvisionalMarker,
   LEAVE_OPEN_MARKER,
   LEAVE_OPEN_MARKER_PRODUCER_ENV,
   NO_OUTCOME_MARKER,
+  PROVISIONAL_MARKER,
+  PROVISIONAL_MARKER_PRODUCER_ENV,
 } from "../../../shared/reply-markers.ts";
 import { siblingSkill } from "../../../shared/consumer.ts";
 /**
@@ -27,8 +30,35 @@ import { siblingSkill } from "../../../shared/consumer.ts";
 import { existsSync, lstatSync, statSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fail, readStdinAll, runMain } from "../../../shared/cli.ts";
-import { ghCall, run } from "../../../shared/proc.ts";
+import {
+  ghCallTimeoutSeconds,
+  heldRun,
+  run,
+  type RunOptions,
+  type RunResult,
+} from "../../../shared/proc.ts";
+import { traceGhRunner } from "../../../shared/trace.ts";
+import { realGhForAuthorizedCall } from "./lib/gh.ts";
 import { assertThreadPrOpen } from "./lib/thread-liveness.ts";
+
+/**
+ * The reply POST's `gh`: the real binary by absolute path
+ * (`realGhForAuthorizedCall`, this skill's `lib/gh.ts` chokepoint), the
+ * authorized route `guarded-push.ts` established for the push. This script's
+ * own checks — the liveness read, the lease fence, the marker rules above —
+ * are what authorize the post, so it does not also depend on the request
+ * inspection of the pass-guard PATH shims a driver installs on a pass (their
+ * size limit and read deadline). Outside a pass the shim directory is unset and
+ * this resolves to plain `gh` again, so a standalone install behaves exactly
+ * as before.
+ */
+export const replyGh = traceGhRunner<RunResult, RunOptions>(
+  (args, opts) => run([realGhForAuthorizedCall(), ...args], opts),
+  ghCallTimeoutSeconds,
+  {},
+  heldRun,
+  true,
+);
 
 const OUTCOME_HELP = `reply-to-thread.ts: body must begin with an outcome token.
 
@@ -169,7 +199,7 @@ export function skillsParentIsIntact(parent = SKILLS_ROOT): boolean {
  *
  * ABSENCE of a lease is not a refusal — that is the standalone path this skill
  * has to keep working, and the fence itself makes that call (it exits 0 when
- * there is no git dir for drive state to live in, no lease file, a lease that
+ * there is no git dir for drive state to live in, no lease, a lease that
  * is this session's own, or a foreign one whose owner is gone). Only a lease
  * held by another LIVE session refuses.
  *
@@ -525,6 +555,20 @@ function validateReplyMarkers(body: string): void {
     );
   }
 
+  // A provisional reply is reversible by a person's comment and skipped by
+  // every sweep, so only drive-pr's `provisional-reply.ts`, which checks the
+  // autonomy level and records the decision, may post one.
+  if (
+    hasProvisionalMarker(body) &&
+    process.env[PROVISIONAL_MARKER_PRODUCER_ENV] !== "1"
+  ) {
+    fail(
+      2,
+      `reply-to-thread.ts: this body's own trailing line matches PROVISIONAL_MARKER ('${PROVISIONAL_MARKER}') — refusing to post it.`,
+      "Post a provisional decision with drive-pr's provisional-reply.ts, its only producer.",
+    );
+  }
+
   // Same accident-class protection, unconditional: this script is the SOLE
   // producer of NO_OUTCOME_MARKER (appended below, never supplied by a
   // caller), so a body already ending in it has nothing legitimate to mean.
@@ -562,7 +606,7 @@ async function postReply(threadId: string, postBody: string): Promise<number> {
   // applies to standalone and harness callers alike.
   await assertThreadPrOpen("reply-to-thread", threadId);
   await assertPostAllowed();
-  const r = await ghCall(
+  const r = await replyGh(
     [
       "api",
       "graphql",

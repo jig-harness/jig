@@ -2,9 +2,9 @@
  * The drive-state document: its shape, its validator, and its fresh default.
  *
  * ABSENT and MALFORMED are different answers, and collapsing them is a
- * fail-open. A drive with no state file has nothing to lose, so a fresh empty
+ * fail-open. A drive with no stored state has nothing to lose, so a fresh empty
  * object is correct. A file that EXISTS but does not parse is the opposite
- * case: it is the only record of the parked human decisions, the durable round
+ * case: it records parked human decisions, the durable round
  * budget and the verified SHA, and substituting fresh state there silently
  * grants a new round budget and re-arms work a human deliberately parked —
  * precisely the re-arm loop drive-state exists to close, reached by the one
@@ -14,30 +14,57 @@
  * The check is the SHAPE, not merely the syntax. `{}` is valid JSON, and under
  * a syntax-only predicate it read as usable state: `.rounds` emitted `null`,
  * drive.ts coerced that to zero, and a resumed drive was handed a fresh round
- * budget with its parked decisions silently gone — the exact outcome the
- * reader exists to refuse, reached by a file that parses. The PR identity is
- * checked too, so a file copied or mis-named cannot lend one PR's budget to
- * another.
+ * budget with its parked decisions silently gone — the exact outcome the reader
+ * exists to refuse, reached by a file that parses. The PR identity is checked
+ * too, so a file copied or mis-named cannot lend one PR's budget to another.
  *
  * The shape check reaches INSIDE `parked`, not just to the container. Checking
- * only that it is an array stops one level short of the thing the array is
- * for: `{"parked":[{}]}` passed, `parked-keys` then emitted `null` for that
- * entry, drive-status matched no thread or fingerprint against it, and the
- * drive re-armed work a human had parked — the re-arm loop the parked set
- * exists to close, reached through the validator that exists to protect it.
- * Every field a consumer reads is required: `key` (the match token), `kind`,
- * `reason` and `round` (rendered into the handoff table). The predicate is
- * deliberately the same one `park` enforces at the write side — non-empty key
- * with no CR or LF in it, one of the two kinds, non-empty reason — so the
- * validator restates the writer's invariant rather than inventing a second,
- * weaker one for it to drift from. The newline ban is load-bearing on BOTH
- * sides: `parked-keys` is a line-delimited channel, so a key containing one is
- * read back as two match tokens, and the phantom second token suppresses live
- * work nobody parked.
+ * only that it is an array stops one level short of the thing the array is for:
+ * `{"parked":[{}]}` passed, `parked-keys` then emitted `null` for that entry,
+ * drive-status matched no thread or fingerprint against it, and the drive
+ * re-armed work a human had parked — the re-arm loop the parked set exists to
+ * close, reached through the validator that exists to protect it. Every field a
+ * consumer reads is required: `key` (the match token), `kind`, `reason` and
+ * `round` (rendered into the handoff table). The predicate is deliberately the
+ * same one `park` enforces at the write side — non-empty key with no CR or LF
+ * in it, one of the two kinds, non-empty reason — so the validator restates the
+ * writer's invariant rather than inventing a second, weaker one for it to drift
+ * from. The newline ban is load-bearing on BOTH sides: `parked-keys` is a
+ * line-delimited channel, so a key containing one is read back as two match
+ * tokens, and the phantom second token suppresses live work nobody parked.
  */
 
 import { isGitSha } from "../cli.ts";
+import { isFixDependentOutcome, isOutcome, type Outcome } from "../outcome.ts";
 import { isActorId } from "./actor.ts";
+import type { DrivenBranch } from "./driven-branch.ts";
+import type { CircuitBreakerState } from "./circuit-breaker.ts";
+import { isAccountHash } from "../identity.ts";
+import type { TakeoverRecord } from "./takeover.ts";
+import { type ParkedItem, isParkedItem } from "./park-frame.ts";
+export { type ParkedItem, isParkedItem } from "./park-frame.ts";
+import type { UnattendedDecision } from "./decisions.ts";
+import type { DriveEvent } from "./events.ts";
+import type { CiAction } from "./ci-actions.ts";
+import type { ArbiterRuling } from "./rulings.ts";
+import type { RoundRecord } from "./round-records.ts";
+import type { RecordedLadderVerdict } from "./ladder-verdict-model.ts";
+import { hasUsableOptionalFields } from "./optional-fields.ts";
+import { isoOf, parseMs } from "../../../../../shared/time.ts";
+import { isUsableRoundPaths, type RoundPaths } from "./round-paths.ts";
+export {
+  type EscalationState,
+  foldRoundPaths,
+  normalizeRoundPaths,
+  normalizeRoundPathsUncapped,
+  pruneRoundPaths,
+  ROUND_PATH_MAX_LENGTH,
+  ROUND_PATHS_MAX_PER_ROUND,
+  ROUND_PATHS_WINDOW,
+  type RoundPaths,
+  structuralEscalationArmed,
+  structuralEscalationInvariant,
+} from "./round-paths.ts";
 
 /**
  * The persisted shape of a recorded quota park — what
@@ -65,39 +92,14 @@ export interface QuotaParkRecord {
   resetAt: string | null;
   /** When THIS park was recorded — not when the wall was first observed. */
   at: string;
-}
-
-export interface ParkedItem {
-  key: string;
-  kind: "thread" | "finding";
-  reason: string;
-  round: number;
-}
-
-/**
- * Which files this PR's reviewer findings anchored to, in one round — the
- * durable evidence `structuralEscalationDue` is derived from.
- *
- * A ROUND-KEYED RECORD rather than a running set, because the question the
- * signal asks is about CONSECUTIVENESS ("the same file two rounds running"),
- * which a flattened set cannot answer: a file found in rounds 1 and 7 with
- * five clean rounds between them is a different fact from a file found in
- * rounds 6 and 7, and only the second is evidence that the last round's own
- * fix drew the next finding.
- *
- * `paths` is a SET, stored sorted and de-duplicated — three findings on one
- * file in one round is one file, not three, and the comparison the predicate
- * makes is set intersection.
- */
-export interface RoundPaths {
-  round: number;
-  paths: string[];
+  /** The billing account the wall belongs to, hashed (`accountHash`); absent when unknown. */
+  account?: string;
 }
 
 export interface HeldItem {
   key: string;
   kind: "thread" | "finding";
-  outcome: "accepted" | "moot";
+  outcome: Outcome;
   round: number;
   /**
    * The qualifying comment's own permalink — REQUIRED for `kind: 'thread'` on
@@ -113,7 +115,7 @@ export interface HeldItem {
    * WHICH driver created this hold — `lib/state/actor.ts`'s worktree-derived
    * id, recorded by every writer (`hold`, `restore-held`) for both kinds.
    *
-   * The state file is shared by every driver working one PR (`store.ts` keys
+   * The stored state is shared by every driver working one PR (`store.ts` keys
    * it per clone, by default under `~/.local/state/jig/drive-pr/<cloneKey>/`,
    * on purpose), so without this the batch is one anonymous list and nothing
    * can tell driver A's holds from driver B's.
@@ -169,6 +171,8 @@ export type CiHoldState =
     }
   | {
       phase: "held";
+      /** A pre-existing label must survive failed pushes, including retries. */
+      adopted?: boolean;
       eventId: string;
       addedAtHead: string;
       actor: string;
@@ -178,6 +182,7 @@ export type CiHoldState =
     }
   | {
       phase: "releasing";
+      adopted?: boolean;
       heldEventId: string;
       addedAtHead: string;
       heldActor: string;
@@ -186,6 +191,8 @@ export type CiHoldState =
       actor: string;
       createdAt: string;
       checkRunWatermark: number;
+      /** A proven intervening release race still needs reconciliation. */
+      raceDetected?: boolean;
     }
   | {
       phase: "released";
@@ -203,7 +210,7 @@ export type CiHoldState =
  * optional-and-defaulted tier.
  *
  * Four of these once carried `?`, with the validator and every consumer reading
- * them through `?? 0` / `?? []`, so a state file written before the field
+ * them through `?? 0` / `?? []`, so a stored state written before the field
  * existed and one written after were both accepted by one parser. That is the
  * accepts-both-shapes tolerance this state format deliberately does not carry
  * before general availability, and it was reported as such on the two newest of
@@ -211,11 +218,10 @@ export type CiHoldState =
  * and `held` were the identical construct and would have kept the dual-shape
  * path alive on their own.
  *
- * An older file is now rejected by `isUsableState`, which surfaces as the
- * explicit refusal in `store.read()` — never truncated, never silently
- * migrated. Recovering one is a deliberate `drive-state.ts reset`.
+ * An older file is rejected by `isUsableState` (`store.read()` refuses it, never
+ * truncated or silently migrated); recovering one is a `drive-state.ts reset`.
  */
-export interface DriveState {
+export interface DriveState extends CircuitBreakerState {
   pr: number;
   rounds: number;
   lastCountedHead: string;
@@ -281,7 +287,7 @@ export interface DriveState {
    * REQUIRED, not `?? ''`-defaulted — the same "no optional-and-defaulted
    * tier" stance this interface already takes for `lastEscalatedRound` and
    * `lastEscalatedInvariant` (see their own comments), for the identical
-   * reason: a state file written before this field existed has no opinion on
+   * reason: a stored state written before this field existed has no opinion on
    * whether the drive it describes ever progressed, and defaulting that
    * silence to `''` ("never") would be indistinguishable from a REAL "never"
    * on a drive that is in fact healthy — exactly the false reading a
@@ -313,31 +319,10 @@ export interface DriveState {
    * the same thing if the field cannot have existed at all, which is exactly
    * what refusing an older file (rather than defaulting) preserves.
    *
-   * TWO KNOWN, ACCEPTED RESIDUALS, neither closed
-   * by additional machinery — both are consequences of this field being
-   * best-effort-written and PR-GLOBAL, the same trade-offs the rest of this
-   * feature already makes:
-   *
-   *   - A LOST STAMP LEAVES A STALE PARK. If the best-effort progress call
-   *     that would clear this (`drive-state.ts progress`, or any of
-   *     `bump-round`/`stamp-held`/`set-verified`/`release-held`) itself
-   *     fails to run, `withProgress` never executes, and this field is left
-   *     set even though the drive genuinely resumed. The cost is a
-   *     `--doctor` verdict staying `QUOTA_PARKED` one sweep longer than
-   *     reality — never a false `HEALTHY`, and never the drive itself,
-   *     which is the same bound every other best-effort call in this
-   *     feature already accepts.
-   *   - A DIFFERENT DRIVER'S PROGRESS CLEARS THIS ONE'S PARK. Being
-   *     PR-global (not per-driver), a second worktree that takes over this
-   *     PR and genuinely progresses clears whatever park the FIRST driver
-   *     recorded, same as `verifiedSha`'s own PR-global pointer can be
-   *     moved by a concurrent driver (see that field's comment). Building
-   *     a per-driver park record to close this would need the same
-   *     actor-scoping `HeldItem.actor`/`verifiedSha` already carry for the
-   *     held batch — deliberately not done here, since two drivers
-   *     legitimately racing this one PR is already the rarer, more
-   *     supervised case the lease mechanism (not this field) is meant to
-   *     prevent in the first place.
+   * Best-effort and PR-global, so two residuals are accepted: a lost progress
+   * stamp leaves a stale park (`--doctor` reads `QUOTA_PARKED` one sweep
+   * longer, never a false `HEALTHY`), and any driver's progress clears it,
+   * which is what a re-arm from another account relies on.
    */
   quotaPark: QuotaParkRecord | null;
   /**
@@ -394,37 +379,54 @@ export interface DriveState {
    * mutation and a 40-round drive on a wide diff would otherwise grow it
    * without limit; the window is far past the two consecutive rounds the
    * predicate reads, so the bound can never change an answer it would
-   * otherwise have given FOR AN ACKNOWLEDGED ENTRY.
-   *
-   * NOT unconditionally bounded: an entry more recent than `lastEscalatedRound`
-   * survives past the window regardless, so a drive that never acknowledges a
-   * standing escalation can retain more than `ROUND_PATHS_WINDOW` entries
-   * indefinitely — accepted, and bounded in practice by the reviewer's own
-   * round ceiling instead (`pruneRoundPaths`'s own header).
+   * otherwise have given FOR AN ACKNOWLEDGED ENTRY. An entry newer than
+   * `lastEscalatedRound` survives the window, so a drive that never
+   * acknowledges keeps more than `ROUND_PATHS_WINDOW` entries, bounded only by
+   * the reviewer's own round ceiling (`pruneRoundPaths`'s own header).
    */
   roundPaths: RoundPaths[];
+  /** Per-round review/CI/conflict observations mirrored on the drive ledger (`ledger-round-evidence.ts`); absent until recorded. */
+  roundEvidence?: import("./ledger-round-evidence.ts").LedgerRoundObservation[];
+  /**
+   * The round the structural-churn brake last parked at (`churn.ts`): the
+   * round evidence at or before it is consumed, so the brake fires again only
+   * on rounds recorded after it. Absent until the brake first parks.
+   */
+  churnAckRound?: number;
+  /** What each counted round's gate observed (`round-records.ts`). */
+  roundRecords?: RoundRecord[];
+  /** The last round whose record was kept and then lost (`ledger-rounds.ts`); absent for none. */
+  roundRecordsLost?: number;
+  /** The tree the last attach prepared, `null` before one (`driven-branch.ts`). */
+  drivenBranch?: DrivenBranch | null;
+  /** Every `drive.ts --take-over` of this drive, oldest first (`takeover.ts`). */
+  takeovers?: TakeoverRecord[];
+  /** The drive ledger's generation this state was last written or seeded at (`ledger.ts`). */
+  ledgerGeneration?: number;
+  /** Passes killed at their deadline this drive restarted from (`deadline-retries.ts`). */
+  deadlineRetries?: number;
+  /** Passes restarted after a transient provider transport reset (`deadline-retries.ts`). */
+  transportRetries?: number;
+  /** Rounds a re-arm added to the round budget (`round-grant.ts`). */
+  roundsGranted?: number;
+  /** Decisions the agent took and recorded, oldest first (`decisions.ts`). */
+  decisions?: UnattendedDecision[];
+  /** The drive's self-restarts and re-arms, oldest first (`events.ts`). */
+  events?: DriveEvent[];
+  /** Additive CI telemetry; older readers can omit it without changing control state. */
+  ciActions?: CiAction[];
+  /** The review arbiter's ruling per thread (`rulings.ts`). */
+  rulings?: ArbiterRuling[];
+  ladderVerdicts?: RecordedLadderVerdict[];
+  resolvedParks?: import("./resolution-receipt.ts").ResolutionReceipt[];
+  resolvedParksLost?: boolean; // receipts evicted or cut: absence proves nothing
+  churnEvidenceLost?: boolean; // unacknowledged roundPaths cut: brake fails closed
   [extra: string]: unknown;
 }
 
 /**
- * How many rounds of finding anchors to keep, once every entry outside the
- * window is safely ACKNOWLEDGED (`foldRoundPaths` below). The predicate reads
- * exactly two adjacent entries, so anything ≥2 is behaviourally sufficient;
- * the surplus is for a human reading `drive-state.ts round-paths` (or the
- * state file), who wants the shape of the whole drive rather than only its
- * last two rounds. This is a floor, not a hard cap — see `foldRoundPaths`.
- */
-export const ROUND_PATHS_WINDOW = 12;
-
-/** Cap on distinct anchor paths recorded per round. */
-export const ROUND_PATHS_MAX_PER_ROUND = 200;
-
-/** Cap on a single recorded path's length. */
-export const ROUND_PATH_MAX_LENGTH = 512;
-
-/**
  * Cap on `lastEscalatedInvariant`'s length — generous for "one
- * sentence" while still bounding a state file rewritten under a lock on every
+ * sentence" while still bounding a stored state rewritten under a lock on every
  * mutation. The CLI refuses an over-cap `--invariant` outright rather than
  * silently truncating it: a truncated claim can read as a DIFFERENT, narrower
  * claim than the one actually made, which is worse than asking the caller to
@@ -433,55 +435,6 @@ export const ROUND_PATH_MAX_LENGTH = 512;
  * channel, so refusing is the only fail-closed option).
  */
 export const ESCALATION_INVARIANT_MAX_LENGTH = 500;
-
-/**
- * Normalize one round's raw anchor paths into the stored form: trimmed,
- * newline-free, non-empty, length-capped, de-duplicated, sorted, count-capped.
- *
- * The newline ban is the same one `parked`/`held` keys carry, though for a
- * weaker reason than theirs: those keys travel on line-delimited channels
- * (`parked-keys`, `held-keys`), where a newline is read back as two tokens and
- * the phantom second one suppresses live work nobody parked. Nothing reads
- * `paths` line-delimited today — `round-paths` emits JSON, and the handoff
- * does not render them at all. It is banned anyway because the ONE consumer
- * that would want a line-delimited channel is the `--stdin` writer that
- * already exists, and a value it could not round-trip has no business being
- * stored by the flag-based one either.
- *
- * Shared by the writer (`record-paths`) and the validator, so a stored value
- * can never be one the writer would not have produced.
- */
-export function normalizeRoundPaths(raw: readonly string[]): string[] {
-  return normalizeRoundPathsUncapped(raw).slice(0, ROUND_PATHS_MAX_PER_ROUND);
-}
-
-/**
- * The same trim/empty/newline/length filtering and de-duplication as
- * `normalizeRoundPaths`, but WITHOUT the `ROUND_PATHS_MAX_PER_ROUND` cap —
- * so a caller that needs to know whether the cap actually dropped anything
- * can compare this length against the capped one, rather than re-deriving
- * the same filtering by hand and risking it drift from the writer's real
- * rule. `record-paths` uses this to warn when a round's real anchor count
- * exceeds what gets stored: sorting then slicing is silent by construction,
- * so without this comparison a truncated round drops real evidence with
- * nothing in state or the report recording that it happened.
- */
-export function normalizeRoundPathsUncapped(raw: readonly string[]): string[] {
-  const seen = new Set<string>();
-  for (const p of raw) {
-    // `.trim()` is used ONLY to test for a whitespace-only/oversized entry —
-    // the ORIGINAL, untrimmed `p` is what gets stored. Two legitimate,
-    // distinct repository paths can differ only by leading or trailing
-    // whitespace (`a.ts` vs ` a.ts`); storing the trimmed form would alias
-    // them to the same recurrence key, arming `structuralEscalationDue` on
-    // findings from two different files — the same identity bug
-    // `evaluate.ts`'s `openThreadPaths` had.
-    if (p.trim() === "" || p.length > ROUND_PATH_MAX_LENGTH) continue;
-    if (/[\n\r]/.test(p)) continue;
-    seen.add(p);
-  }
-  return [...seen].sort();
-}
 
 /**
  * Every counter in this state is a NON-NEGATIVE INTEGER — round positions,
@@ -493,21 +446,115 @@ export function normalizeRoundPathsUncapped(raw: readonly string[]): string[] {
  * Tolerating them is not neutral, because the consumers treat these fields as
  * positions and sentinels rather than as arbitrary numbers. A persisted
  * `readyMarkedRound: 0.5` is non-zero, so every consumer reads it as "already
- * marked" and the draft→Ready transition is suppressed forever — while
- * `mark-ready.ts`'s own `isDigits` check rejects the same value's decimal
- * point and exits 1, wedging the drive rather than the field. A negative round
- * is the same shape pointed the other way. Fail closed here instead: an
- * unusable state is the store's documented, recoverable refusal
- * (`drive-state.ts reset`), where a silently-accepted malformed counter is
- * neither.
- *
- * Applied to the whole CLASS rather than the one field a review found it on:
- * `rounds`, `attempts`, both reflect
- * positions, `readyMarkedRound`, and the `round` on every parked and held
- * item are the same construct with the same invariant.
+ * marked" and the draft→Ready transition is suppressed forever. Fail closed
+ * instead: an unusable state is the store's documented, recoverable refusal
+ * (`drive-state.ts reset`). Every counter and every item `round` here is
+ * held to it.
  */
 function isCount(v: unknown): boolean {
   return typeof v === "number" && Number.isInteger(v) && v >= 0;
+}
+
+/**
+ * A recorded quota park (`QuotaParkRecord`). `vendor`/`window` are
+ * newline-free for the same reason every other free-text field here is: the
+ * record round-trips through `console.error` lines in `drive.ts`, and a
+ * hand-edited value containing one could make a single park read, on a
+ * terminal, as two.
+ */
+function isQuotaParkRecord(v: unknown): boolean {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false;
+  const park = v as Record<string, unknown>;
+  const text = (f: unknown) =>
+    typeof f === "string" && f.length > 0 && !/[\n\r]/.test(f);
+  const instant = (f: unknown) =>
+    typeof f === "string" && Number.isFinite(parseMs(f));
+  return (
+    text(park.vendor) &&
+    text(park.window) &&
+    (park.resetAt === null || instant(park.resetAt)) &&
+    instant(park.at) &&
+    (park.account === undefined || isAccountHash(park.account))
+  );
+}
+
+const isNonEmptyString = (v: unknown): v is string =>
+  typeof v === "string" && v.length > 0;
+const isSingleLine = (v: unknown): boolean =>
+  isNonEmptyString(v) && !/\r|\n/.test(v);
+const isSha = (v: unknown): boolean => typeof v === "string" && isGitSha(v);
+const isTimestamp = (v: unknown): boolean =>
+  typeof v === "string" && Number.isFinite(parseMs(v));
+const isOptionalBoolean = (v: unknown): boolean =>
+  v === undefined || typeof v === "boolean";
+
+/** The fields only one phase of a recorded CI hold carries. */
+function usableAcquiringPhase(hold: Record<string, unknown>): boolean {
+  return (
+    (hold.previousEventId === null || isNonEmptyString(hold.previousEventId)) &&
+    isSha(hold.head) &&
+    (hold.label === undefined || isNonEmptyString(hold.label))
+  );
+}
+
+function usableHeldPhase(hold: Record<string, unknown>): boolean {
+  return (
+    isNonEmptyString(hold.eventId) &&
+    isOptionalBoolean(hold.adopted) &&
+    isSha(hold.addedAtHead)
+  );
+}
+
+function usableReleasingPhase(hold: Record<string, unknown>): boolean {
+  return (
+    isOptionalBoolean(hold.adopted) &&
+    isOptionalBoolean(hold.raceDetected) &&
+    isSha(hold.head) &&
+    isNonEmptyString(hold.heldEventId) &&
+    isSha(hold.addedAtHead) &&
+    isSingleLine(hold.heldActor) &&
+    isTimestamp(hold.heldCreatedAt)
+  );
+}
+
+function usableReleasedPhase(hold: Record<string, unknown>): boolean {
+  return (
+    isNonEmptyString(hold.eventId) &&
+    isSha(hold.head) &&
+    (hold.source === "external" ||
+      (hold.source === "drive" && hold.checkRunWatermark !== 0))
+  );
+}
+
+function hasUsablePhaseFields(hold: Record<string, unknown>): boolean {
+  switch (hold.phase) {
+    case "acquiring":
+      return usableAcquiringPhase(hold);
+    case "held":
+      return usableHeldPhase(hold);
+    case "releasing":
+      return usableReleasingPhase(hold);
+    case "released":
+      return usableReleasedPhase(hold);
+    default:
+      return false;
+  }
+}
+
+/** Whether a recorded CI hold has the shape its phase requires. */
+function isUsableCiHold(value: unknown): boolean {
+  if (typeof value !== "object" || value === null || Array.isArray(value))
+    return false;
+  const hold = value as Record<string, unknown>;
+  const watermark = hold.checkRunWatermark;
+  return (
+    hasUsablePhaseFields(hold) &&
+    typeof watermark === "number" &&
+    Number.isSafeInteger(watermark) &&
+    watermark >= 0 &&
+    isSingleLine(hold.actor) &&
+    isTimestamp(hold.createdAt)
+  );
 }
 
 export function isUsableState(v: unknown, pr: number): v is DriveState {
@@ -518,107 +565,24 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
   if (typeof s.lastCountedHead !== "string") return false;
   if (typeof s.verifiedSha !== "string") return false;
   if (typeof s.phase !== "string") return false;
+  if (!hasUsableOptionalFields(s)) return false;
   if (!Array.isArray(s.parked)) return false;
-  for (const p of s.parked as unknown[]) {
-    if (typeof p !== "object" || p === null) return false;
-    const e = p as Record<string, unknown>;
-    if (typeof e.key !== "string" || e.key.length === 0) return false;
-    if (/[\n\r]/.test(e.key)) return false;
-    if (e.kind !== "thread" && e.kind !== "finding") return false;
-    if (typeof e.reason !== "string" || e.reason.length === 0) return false;
-    if (!isCount(e.round)) return false;
-  }
+  // Local state predates the recipient grammar version carried by forge
+  // ledgers. Read a previously persisted recipient with that grammar so a
+  // valid parked decision remains resumable; writers still use the strict
+  // default in `isParkedItem`.
+  if (!(s.parked as unknown[]).every((parked) => isParkedItem(parked, true)))
+    return false;
   // Present AND well-typed, not "well-typed if present" — see `DriveState`.
   if (!isCount(s.attempts)) return false;
   if (typeof s.attemptsHead !== "string") return false;
   if (!isCount(s.lastReflectedRound)) return false;
   if (!isCount(s.lastReflectedAttempts)) return false;
   if (!isCount(s.readyMarkedRound)) return false;
-  if (s.ciHold !== null) {
-    if (typeof s.ciHold !== "object" || Array.isArray(s.ciHold)) return false;
-    const hold = s.ciHold as Record<string, unknown>;
-    if (
-      hold.phase !== "acquiring" &&
-      hold.phase !== "held" &&
-      hold.phase !== "releasing" &&
-      hold.phase !== "released"
-    )
-      return false;
-    if (
-      (hold.phase === "held" || hold.phase === "released") &&
-      (typeof hold.eventId !== "string" || hold.eventId.length === 0)
-    )
-      return false;
-    if (hold.phase === "acquiring") {
-      if (
-        hold.previousEventId !== null &&
-        (typeof hold.previousEventId !== "string" ||
-          hold.previousEventId.length === 0)
-      )
-        return false;
-      if (typeof hold.head !== "string" || !isGitSha(hold.head)) return false;
-      if (
-        hold.label !== undefined &&
-        (typeof hold.label !== "string" || hold.label.length === 0)
-      )
-        return false;
-    }
-    if (hold.phase === "held") {
-      if (typeof hold.addedAtHead !== "string" || !isGitSha(hold.addedAtHead))
-        return false;
-    } else if (
-      hold.phase !== "acquiring" &&
-      (typeof hold.head !== "string" || !isGitSha(hold.head))
-    ) {
-      return false;
-    }
-    if (
-      (hold.phase === "acquiring" ||
-        hold.phase === "held" ||
-        hold.phase === "released" ||
-        hold.phase === "releasing") &&
-      (typeof hold.checkRunWatermark !== "number" ||
-        !Number.isSafeInteger(hold.checkRunWatermark) ||
-        hold.checkRunWatermark < 0)
-    )
-      return false;
-    if (
-      hold.phase === "released" &&
-      hold.source !== "drive" &&
-      hold.source !== "external"
-    )
-      return false;
-    if (
-      hold.phase === "released" &&
-      hold.source === "drive" &&
-      hold.checkRunWatermark === 0
-    )
-      return false;
-    if (hold.phase === "releasing") {
-      if (
-        typeof hold.heldEventId !== "string" ||
-        hold.heldEventId.length === 0 ||
-        typeof hold.addedAtHead !== "string" ||
-        !isGitSha(hold.addedAtHead) ||
-        typeof hold.heldActor !== "string" ||
-        hold.heldActor.length === 0 ||
-        /\r|\n/.test(hold.heldActor) ||
-        typeof hold.heldCreatedAt !== "string" ||
-        !Number.isFinite(Date.parse(hold.heldCreatedAt))
-      )
-        return false;
-    }
-    if (typeof hold.actor !== "string" || hold.actor.length === 0) return false;
-    if (/\r|\n/.test(hold.actor)) return false;
-    if (
-      typeof hold.createdAt !== "string" ||
-      !Number.isFinite(Date.parse(hold.createdAt))
-    )
-      return false;
-  }
+  if (s.ciHold !== null && !isUsableCiHold(s.ciHold)) return false;
   // Present AND well-typed, on the same terms as every other counter here —
   // backward compatibility before general availability is deliberately not
-  // offered, so a state file written before this field existed is REFUSED by
+  // offered, so a stored state written before this field existed is REFUSED by
   // `store.read` rather than silently migrated to a zeroed baseline. A
   // tolerated-absent `lastEscalatedRound` would read as "never acknowledged",
   // which re-arms a duty a human already discharged — the same re-arm shape
@@ -638,7 +602,7 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
   )
     return false;
   // Same REQUIRED-not-optional stance as `lastEscalatedRound` above, added in
-  // the same PR that added the field: a state file written before
+  // the same PR that added the field: a stored state written before
   // it existed is refused rather than tolerated with a `?? ''` default,
   // consistent with this interface's own "no optional-and-defaulted tier"
   // rule. Length-capped and newline-free against the writer's own refusal
@@ -660,97 +624,18 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
   // different unparsable string.
   if (
     typeof s.lastProgressAt !== "string" ||
-    (s.lastProgressAt !== "" && !Number.isFinite(Date.parse(s.lastProgressAt)))
+    (s.lastProgressAt !== "" && !Number.isFinite(parseMs(s.lastProgressAt)))
   )
     return false;
-  if (s.quotaPark !== null) {
-    if (typeof s.quotaPark !== "object" || Array.isArray(s.quotaPark)) {
-      return false;
-    }
-    const park = s.quotaPark as Record<string, unknown>;
-    // `vendor`/`window` newline-free for the same reason every other
-    // free-text field here is (`actor`, `lastEscalatedInvariant`): this
-    // record round-trips through `console.error` lines in `drive.ts` and a
-    // hand-edited value containing one could make a single park read, on a
-    // terminal, as two.
-    if (
-      typeof park.vendor !== "string" ||
-      park.vendor.length === 0 ||
-      /[\n\r]/.test(park.vendor)
+  if (s.quotaPark !== null && !isQuotaParkRecord(s.quotaPark)) return false;
+  if (
+    !isUsableRoundPaths(
+      s.roundPaths,
+      s.rounds as number,
+      s.lastEscalatedRound as number,
     )
-      return false;
-    if (
-      typeof park.window !== "string" ||
-      park.window.length === 0 ||
-      /[\n\r]/.test(park.window)
-    )
-      return false;
-    if (
-      park.resetAt !== null &&
-      (typeof park.resetAt !== "string" ||
-        !Number.isFinite(Date.parse(park.resetAt)))
-    )
-      return false;
-    if (typeof park.at !== "string" || !Number.isFinite(Date.parse(park.at))) {
-      return false;
-    }
-  }
-  if (!Array.isArray(s.roundPaths)) return false;
-  // Collection-level invariants, restating `foldRoundPaths`'s own writer
-  // contract rather than a weaker one the validator could drift from — the
-  // same reason the per-entry `paths` check below re-derives its expectation
-  // from `normalizeRoundPaths`. `foldRoundPaths` never produces a round
-  // beyond the state's own `rounds`, and never two entries for one round —
-  // it replaces, sorted ascending. A hand-edited file violating either of
-  // those changes what `structuralEscalationArmed`'s adjacency check is even
-  // looking at: duplicate or descending rounds can make two SNAPSHOTS of one
-  // round look like consecutive ones, and a future round beyond `s.rounds`
-  // can pre-arm a recurrence nothing has measured yet.
-  //
-  // The length itself is NOT capped at `ROUND_PATHS_WINDOW` outright:
-  // `foldRoundPaths` only evicts an entry outside the window once it is
-  // acknowledged (`round <= lastEscalatedRound`) — an unacknowledged entry
-  // beyond the window is exactly what keeps `structuralEscalationArmed` honest
-  // past round `ROUND_PATHS_WINDOW`. So the per-entry check below restates THAT
-  // invariant instead: an entry outside the window is refused only when it
-  // could no longer have a legitimate reason to survive.
-  const roundPathsArr = s.roundPaths as unknown[];
-  const windowCut = roundPathsArr.length - ROUND_PATHS_WINDOW;
-  const lastEscalatedRound = s.lastEscalatedRound as number;
-  let lastRound = -1;
-  for (let i = 0; i < roundPathsArr.length; i++) {
-    const rp = roundPathsArr[i];
-    if (typeof rp !== "object" || rp === null || Array.isArray(rp))
-      return false;
-    const e = rp as Record<string, unknown>;
-    if (!isCount(e.round)) return false;
-    const round = e.round as number;
-    // Round 0 is not a counted round (`freshState`'s own baseline, before
-    // `bump-round`/`bump-attempt` ever runs) and `record-paths` now refuses
-    // to write one — so an entry naming it can only be a hand-edited or
-    // pre-guard file, and admitting it would let round 1's real entry look
-    // adjacent to a round that measured nothing.
-    if (round < 1) return false;
-    if (round > (s.rounds as number)) return false;
-    if (round <= lastRound) return false;
-    lastRound = round;
-    if (i < windowCut && round <= lastEscalatedRound) return false;
-    if (!Array.isArray(e.paths)) return false;
-    for (const p of e.paths as unknown[]) {
-      if (typeof p !== "string") return false;
-    }
-    // The validator restates the WRITER's invariant rather than a weaker one
-    // it could drift from — the same rule `parked` follows. Comparing against
-    // `normalizeRoundPaths` output is the strongest available form of that:
-    // sorted, de-duplicated, newline-free, capped. A hand-edited file carrying
-    // an unsorted or duplicated list is refused, because the predicate's set
-    // intersection is only as trustworthy as the sets it reads.
-    const norm = normalizeRoundPaths(e.paths as string[]);
-    if (norm.length !== (e.paths as string[]).length) return false;
-    for (let i = 0; i < norm.length; i++) {
-      if (norm[i] !== (e.paths as string[])[i]) return false;
-    }
-  }
+  )
+    return false;
   if (!Array.isArray(s.held)) return false;
   for (const h of s.held as unknown[]) {
     if (typeof h !== "object" || h === null) return false;
@@ -761,7 +646,7 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
     // an item nobody held.
     if (/[\n\r]/.test(e.key)) return false;
     if (e.kind !== "thread" && e.kind !== "finding") return false;
-    if (e.outcome !== "accepted" && e.outcome !== "moot") return false;
+    if (!isOutcome(e.outcome)) return false;
     // An INTEGER, but not a `isCount` one: `hold --unconfirmed` deliberately
     // writes `round: -1`, a position `claim-held` can never match, so a
     // reply found already posted stays unresolved until a live pass re-holds
@@ -778,6 +663,7 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
     // validator restates the writer's invariant rather than tolerating a
     // record no consumer can use.
     if (e.kind === "thread") {
+      if (!isFixDependentOutcome(e.outcome)) return false;
       if (typeof e.commentUrl !== "string" || e.commentUrl.length === 0)
         return false;
     }
@@ -792,14 +678,8 @@ export function isUsableState(v: unknown, pr: number): v is DriveState {
     // means a hand-edited file, and the validator restates the writer's
     // invariant rather than tolerating a record no consumer can use.
     //
-    // The EXACT grammar `resolveActor()` produces (`wt-` + 16 lowercase hex),
-    // not merely "non-empty, no newline". `restore-held` already enforces this
-    // at the write side (its own comment explains why: a hand-edited value
-    // like `"x|forged"` both names a DIFFERENT worktree — letting that tree's
-    // `stamp-held` wrongly vouch for this hold — and breaks the handoff's
-    // backtick-delimited table row, which a bare newline ban never caught).
-    // Backward compatibility before general availability is deliberately not
-    // offered, so a wider stored shape is refused rather than tolerated.
+    // Match the writer's actor grammar: a wider value could name another
+    // working tree or break the handoff's backtick-delimited table row.
     if (typeof e.actor !== "string" || !isActorId(e.actor)) return false;
     // Optional (absent until the holding actor pushes), but when present must
     // be the exact grammar `stamp-held`/`restore-held` write — a full
@@ -836,6 +716,7 @@ export function freshState(pr: number): DriveState {
     roundPaths: [],
     lastProgressAt: "",
     quotaPark: null,
+    drivenBranch: null,
   };
 }
 
@@ -854,11 +735,11 @@ export function freshState(pr: number): DriveState {
  * enumerates it) instead of a property every future `store.update` caller
  * has to remember to preserve or deliberately opt out of.
  *
- * `now` is INJECTED, not read (`new Date` inline) — not because an
+ * `now` is INJECTED, not read (`Temporal.Now` inline) — not because an
  * injected-clock rule binds this file (these are one-shot CLI entrypoints,
  * which such a rule would exclude), but because an injected instant is what
  * lets a test pin the exact stamp and assert `lastProgressAt ===
- * now.toISOString` rather than parsing back whatever the wall clock produced —
+ * isoOf(now)` rather than parsing back whatever the wall clock produced —
  * the identical reasoning `lib/quota/index.ts`'s `planFor(block, now)` already
  * gives for its own `now` parameter.
  *
@@ -893,165 +774,14 @@ export const PROGRESS_PHASES = [
 export function withProgress(
   s: DriveState,
   phase: string,
-  now: Date,
+  now: Temporal.Instant,
 ): DriveState {
   return {
     ...s,
-    lastProgressAt: now.toISOString(),
+    lastProgressAt: isoOf(now),
     phase: phase === "" ? s.phase : phase,
     quotaPark: null,
   };
-}
-
-/**
- * An INPUT contract, the same shape and for the same reason as
- * `ReflectCounters`: a caller legitimately holds a partial set (drive-status
- * reads it back out of `drive-state.ts get`'s stdout), and tolerating absence
- * at a FUNCTION boundary is not the accepts-both-stored-shapes tolerance
- * `DriveState` documents rejecting. Nothing here decides whether a state FILE
- * is usable.
- */
-export interface EscalationState {
-  roundPaths?: RoundPaths[];
-  lastEscalatedRound?: number;
-  lastEscalatedInvariant?: string;
-}
-
-/**
- * Is a structural escalation owed — has a reviewer finding landed on the same
- * file in two CONSECUTIVE rounds since the last acknowledgment?
- *
- * Deliberately SHARPER than `reflectDue`'s round-depth trigger, and the
- * sharpness is the point. `reflectDue` fires on depth — "this drive has run
- * long" — which was measured arriving at round 4 when the signal had been
- * unambiguous since round 2. This one fires on RECURRENCE, so it arms while
- * there is one narrow fix to reconsider rather than three. The two do not
- * substitute for each other and neither is derived from the other.
- *
- * What it does NOT try to be: a claim that the recurrence is self-inflicted.
- * That question is answered per-finding, against the commits, by
- * `self-inflicted.ts` — a file drawing findings two rounds running is evidence
- * enough to stop and ask, whoever wrote the line.
- *
- * ARMED-UNTIL-DISCHARGED, mirroring `reflectDue`: once a qualifying pair
- * exists it keeps answering true until `set-escalated` (or a `/reflect`, which
- * subsumes it) stamps a round past it. A signal that un-armed itself on the
- * next round would be silent exactly when the pattern is worst — the round
- * after the one that should have stopped to generalize.
- *
- * The acknowledgment comparison is against the pair's LATER round, strictly:
- * an escalation acknowledged at round 3 is not re-armed by the (2,3) pair it
- * was raised on, but IS re-armed by (3,4), because round 4 is new evidence
- * that the acknowledgment did not settle the class.
- */
-export function structuralEscalationArmed(s: EscalationState): boolean {
-  const entries = [...(s.roundPaths ?? [])].sort((a, b) => a.round - b.round);
-  const since = s.lastEscalatedRound ?? 0;
-  for (let i = 1; i < entries.length; i++) {
-    const prev = entries[i - 1];
-    const cur = entries[i];
-    if (prev === undefined || cur === undefined) continue;
-    if (cur.round !== prev.round + 1) continue;
-    if (cur.round <= since) continue;
-    const prevSet = new Set(prev.paths);
-    if (cur.paths.some((p) => prevSet.has(p))) return true;
-  }
-  return false;
-}
-
-/**
- * The claim the last `set-escalated --invariant` recorded, echoed back ONLY
- * while {@link structuralEscalationArmed} is true — never while
- * the duty it was recorded against is discharged, which is what would happen
- * if this read `lastEscalatedInvariant` unconditionally: a drive that is
- * currently clean on every file would surface a sentence about a recurrence
- * that is no longer live, reading as active guidance for a round that owes
- * nothing.
- *
- * `null`, not `''`, both when nothing is armed and when it is armed but the
- * acknowledging round stated no invariant — the same "null is not the
- * positive claim of an empty measurement" convention `drive-status.ts`'s own
- * JSON payload documents for `drift`/`draft`. A consumer branching on this
- * field never needs to distinguish the two `null` causes: either way, there
- * is no prior claim for this round to check its own finding against.
- *
- * PR-GLOBAL, not per-file, for the reason `lastEscalatedInvariant`'s own doc
- * gives — a non-null result is "what the last acknowledgment believed it
- * closed," not a guarantee that it was about the specific file the CURRENT
- * arming's finding anchors to.
- */
-export function structuralEscalationInvariant(
-  s: EscalationState,
-): string | null {
-  if (!structuralEscalationArmed(s)) return null;
-  const text = s.lastEscalatedInvariant ?? "";
-  return text === "" ? null : text;
-}
-
-/**
- * Keep the newest `ROUND_PATHS_WINDOW` entries — PLUS any entry more recent
- * than `lastEscalatedRound`, whichever is more. `entries` must already be
- * sorted ascending by round, the shape both callers below maintain.
- *
- * That second clause is not an enlargement of the window for its own sake:
- * without it, a drive that runs past `ROUND_PATHS_WINDOW` rounds while an
- * escalation from its early rounds sits unacknowledged has that evidence
- * evicted out from under `structuralEscalationArmed` — the qualifying pair
- * simply falls off the stored history, and the ARMED-UNTIL-DISCHARGED duty
- * that function documents goes silent with no `set-escalated` or `/reflect`
- * ever having discharged it. An entry at
- * or before `lastEscalatedRound` carries no such risk — `set-escalated`
- * already silenced every pair ending at or before it — so ONLY those are
- * still safe to prune once the window is full; the acknowledgment is what
- * makes eviction sound, not the passage of rounds by itself. A drive that
- * never acknowledges therefore grows `roundPaths` without the window bound —
- * accepted, because the same drive is already bounded by the reviewer's own
- * round ceiling (SKILL.md § "When the reviewer will not answer") long before
- * this could matter in practice.
- *
- * Exported separately from `foldRoundPaths` (not just inlined there) because
- * `drive-state.ts`'s `set-reflected`/`set-escalated` need to re-apply this SAME
- * filter the instant they advance `lastEscalatedRound`, not only on the next
- * `record-paths` call. Advancing the acknowledgment without re-pruning left a
- * state `isUsableState` immediately rejected: a drive retaining more than the
- * window's worth of unacknowledged entries writes `lastEscalatedRound:
- * s.rounds`, and on the very next read `isUsableState`'s own invariant — an
- * entry outside the window with `round <= lastEscalatedRound` is refused — now
- * condemns the entries THIS update just newly acknowledged, because nothing
- * pruned them in the same write. Every acknowledging writer must therefore
- * prune in the same update that advances the acknowledgment, not rely on the
- * next fold.
- */
-export function pruneRoundPaths(
-  entries: readonly RoundPaths[],
-  lastEscalatedRound: number,
-): RoundPaths[] {
-  const windowCut = entries.length - ROUND_PATHS_WINDOW;
-  return entries.filter(
-    (e, i) => i >= windowCut || e.round > lastEscalatedRound,
-  );
-}
-
-/**
- * Fold one round's anchor paths into the stored window: replace the entry for
- * that round if it already exists (a second pass on an unmoved head re-reads
- * the same threads and must not create a second entry for one round), append
- * otherwise, then prune via {@link pruneRoundPaths}.
- *
- * Lives here rather than in the CLI command for the reason
- * `reflectDepthPastLast` does: the writer and the validator have to agree
- * about what a stored entry looks like, and two copies of that would drift.
- */
-export function foldRoundPaths(
-  existing: readonly RoundPaths[],
-  round: number,
-  paths: readonly string[],
-  lastEscalatedRound = 0,
-): RoundPaths[] {
-  const entry: RoundPaths = { round, paths: normalizeRoundPaths(paths) };
-  const kept = existing.filter((e) => e.round !== round);
-  const merged = [...kept, entry].sort((a, b) => a.round - b.round);
-  return pruneRoundPaths(merged, lastEscalatedRound);
 }
 
 /**
@@ -1087,7 +817,7 @@ export function foldRoundPaths(
  * the counters one at a time out of `drive-state.ts`'s stdout and assembles
  * them here, so a caller legitimately holds a partial set. Tolerating absence
  * at a function boundary is not the accepts-both-stored-shapes tolerance
- * `DriveState` documents rejecting; nothing here decides whether a state FILE
+ * `DriveState` documents rejecting; nothing here decides whether a stored STATE
  * is usable.
  */
 export interface ReflectCounters {
@@ -1102,7 +832,7 @@ export function reflectDepthPastLast(s: ReflectCounters): number {
     (s.rounds ?? 0) - (s.lastReflectedRound ?? 0),
     (s.attempts ?? 0) - (s.lastReflectedAttempts ?? 0),
   );
-  // A state file that PARSES but carries a non-numeric counter (`{"rounds":"x"}`)
+  // A stored state that PARSES but carries a non-numeric counter (`{"rounds":"x"}`)
   // yields NaN, and every consumer compares with `depth > threshold`, which NaN
   // makes false — the duty would go silently OFF on the one input that cannot
   // be trusted, against the stated fail-open. The

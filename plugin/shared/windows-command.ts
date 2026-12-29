@@ -2,6 +2,7 @@
 import { type SpawnOptions, spawn } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { win32 } from "node:path";
+import { JigError } from "./errors.ts";
 
 interface WindowsCommandOptions {
   cwd: string;
@@ -38,12 +39,10 @@ type WindowsCommandErrorCode =
   | "command-too-long";
 
 /** A launcher shape cmd cannot preserve safely; the caller reports a spawn failure. */
-class WindowsCommandError extends Error {
+class WindowsCommandError extends JigError<WindowsCommandErrorCode> {
   override name = "WindowsCommandError";
-  readonly code: WindowsCommandErrorCode;
   constructor(code: WindowsCommandErrorCode, message: string) {
-    super(message);
-    this.code = code;
+    super(code, message);
   }
 }
 
@@ -196,6 +195,31 @@ function expandedShimLength(
   );
 }
 
+/**
+ * `cmd.exe /d /s /c <command line>`, a configured shell command run through
+ * the platform shell: the command line is cmd's own syntax, so it reaches cmd
+ * as written, inside the one pair of quotes `/s` strips. The argv quoting
+ * native programs get would escape its quotes with backslashes, which cmd
+ * does not read. Null for any other cmd.exe argv.
+ */
+function cmdCommandLine(command: string, args: string[]): Command | null {
+  if (!/^cmd(\.exe)?$/i.test(win32.basename(command))) return null;
+  const switches = args.slice(0, -1);
+  const line = args.at(-1);
+  if (
+    line === undefined ||
+    !switches.every((arg) => /^\/[a-z](:[a-z]+)?$/i.test(arg)) ||
+    !/^\/c$/i.test(switches.at(-1) ?? "") ||
+    !switches.some((arg) => /^\/s$/i.test(arg))
+  )
+    return null;
+  return {
+    command,
+    args: [...switches, `"${line}"`],
+    windowsVerbatimArguments: true,
+  };
+}
+
 /** Native binaries stay shell-free; only .cmd/.bat files enter cmd.exe. */
 export function windowsCommand(
   argv: string[],
@@ -203,6 +227,8 @@ export function windowsCommand(
 ): Command {
   const command = resolveWindowsCommand(argv[0] ?? "", options);
   const args = argv.slice(1);
+  const commandLine = cmdCommandLine(command, args);
+  if (commandLine !== null) return commandLine;
   if (!/\.(cmd|bat)$/i.test(command)) return { command, args };
   if ([command, ...args].some((value) => /[\r\n\0]/.test(value))) {
     throw new WindowsCommandError(
@@ -257,7 +283,21 @@ export function windowsCommand(
   };
 }
 
-/** Preserve argv on POSIX and native Windows binaries; adapt batch shims once. */
+/**
+ * Preserve argv on POSIX and native Windows binaries; adapt batch shims once.
+ *
+ * No shell reads the argv on POSIX or for a native Windows image: it reaches
+ * the child as separate arguments, unless the caller sets `shell` in
+ * `options`, which passes through unchanged. cmd.exe reads it in two cases only. A
+ * `.cmd` or `.bat` launcher, which Windows can start only through cmd.exe,
+ * gets its resolved path and every argument caret-escaped (`escapeMeta`,
+ * `batchArgument`, one more layer for an npm shim's `%*`), and a line break
+ * or an unrecognized argument-forwarding wrapper is refused. A
+ * `cmd.exe /s /c <line>` argv is a command the repository configured as a
+ * shell command, run as written by contract. The tests in
+ * `__tests__/windows-command.test.ts` hold both, a batch file whose own path
+ * holds `&`, `%PATH%`, `!` and `^` among them.
+ */
 export function spawnCommand(
   argv: string[],
   options: SpawnOptions,

@@ -13,6 +13,7 @@
  */
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import { isPrettyJson } from "../../../../shared/json-out.ts";
 import { Defect } from "../../../../shared/errors.ts";
 import { isRecord } from "../../../../shared/guards.ts";
 import {
@@ -33,8 +34,11 @@ import {
   type CheckContext,
   checkCatalog,
   graphProblems,
+  INVARIANTS,
+  type InvariantOverrides,
   outputNameProblems,
   repositoryFiles,
+  unknownInvariants,
 } from "./check.ts";
 import {
   type ResolutionContext,
@@ -82,6 +86,12 @@ export interface CheckOptions {
   fields?: FieldExtensions;
   /** More invariants, reported after the generic ones. */
   checks?: (catalog: Catalog, ctx: CheckContext) => string[];
+  /**
+   * Exempt a generic invariant (`false`) or replace it with the composer's
+   * own check, by name: `graph`, `output-names`, `workspace`, `generated`.
+   * A name that is none of them is refused.
+   */
+  invariants?: InvariantOverrides;
 }
 
 const FORMATS = [
@@ -119,6 +129,8 @@ interface Args {
   outputGha?: string;
   /** With `--format json`: no validation plan (`validation: null`). */
   noValidation?: boolean;
+  /** With `--format json`: indent JSON output. */
+  pretty?: boolean;
   areaPaths?: string;
   catalog?: string;
   help?: boolean;
@@ -186,6 +198,9 @@ const SWITCHES: Record<string, (args: Args) => void> = {
   },
   "--no-validation": (a) => {
     a.noValidation = true;
+  },
+  "--pretty": (a) => {
+    a.pretty = true;
   },
   "-h": (a) => {
     a.help = true;
@@ -272,6 +287,7 @@ const HELP = [
   "  --output <path>        Write to a file (default: stdout; gha appends to $GITHUB_OUTPUT when set)",
   "  --output-gha [path]    With json: also append the GitHub outputs to <path> (default: $GITHUB_OUTPUT)",
   "  --no-validation        With json: plan no validation (validation: null), for a catalog read only to classify or route reviews",
+  "  --pretty               With json: indent JSON output (default: compact)",
   "  --area-paths <area>    Print one area's paths, one per line",
   "  --catalog <path>       The catalog (default: drive.change_areas_catalog in the Jig configuration)",
 ].join("\n");
@@ -484,7 +500,13 @@ function eventOf(args: Args): GitEvent | undefined {
 /** Print the projection `--format` asks for. */
 function emit(args: Args, ctx: ResolutionContext, options: CliOptions): void {
   const gha = () => toGhaOutputs(ctx, options.ghaOutputs?.(ctx) ?? []);
-  const json = () => toJson(ctx, args.noValidation ? null : options.validation);
+  const json = () =>
+    toJson(
+      ctx,
+      args.noValidation ? null : options.validation,
+      // A file keeps its indentation; stdout is compact unless asked.
+      args.output !== undefined || args.pretty === true || isPrettyJson([]),
+    );
   const checklist = () => toPostDeployChecklist(ctx) || NO_ACTIONS;
   if (args.format === "gha")
     write(gha(), args.output ?? process.env.GITHUB_OUTPUT, true);
@@ -620,7 +642,7 @@ function checkProblems(
   const root = consumerRoot();
   const ctx: CheckContext = { root, trackedFiles: repositoryFiles(root) };
   return [
-    ...checkCatalog(catalog, ctx),
+    ...checkCatalog(catalog, ctx, options.invariants),
     ...(options.checks?.(catalog, ctx) ?? []),
   ];
 }
@@ -651,6 +673,11 @@ export async function runCheck(
       console.log(CHECK_HELP);
       return 0;
     }
+    const unknown = unknownInvariants(options.invariants ?? {});
+    if (unknown.length > 0)
+      throw new UsageError(
+        `unknown invariant ${unknown.join(", ")} (known: ${Object.keys(INVARIANTS).join(", ")})`,
+      );
     path = catalogPath(args.catalog, options.catalogPath);
     doc = readCatalogFile(path);
   } catch (err) {

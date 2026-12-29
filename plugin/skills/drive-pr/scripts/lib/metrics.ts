@@ -61,9 +61,16 @@
  * `postReviewShare` as a cost-of-review figure in the meantime.
  */
 
+import { isCodeScanningLogin } from "../../../resolve-review-comments/scripts/lib/code-scanning.ts";
 import type { Outcome } from "./outcome.ts";
 import { OUTCOMES } from "./outcome.ts";
 import type { CommitSample, PrSample, ReviewSample } from "./sample.ts";
+import {
+  type AutonomyMetrics,
+  autonomyMetrics,
+  type DurableAutonomy,
+  renderAutonomyMetrics,
+} from "./metrics-autonomy.ts";
 
 export interface SizeBlock {
   /** Non-merge, non-sibling commits — the ones that authored something HERE. */
@@ -265,6 +272,8 @@ export interface LoopMetrics {
    * Churn over churn, so the ratio is coherent; `null` when nothing was added.
    */
   postReviewShare: number | null;
+  /** What the drive decided and recovered from without a person (`metrics-autonomy.ts`). */
+  autonomy: AutonomyMetrics;
 }
 
 /**
@@ -399,6 +408,21 @@ export function initiatingBotReviews(
     .sort((a, b) => a.submittedAt.localeCompare(b.submittedAt));
 }
 
+/**
+ * First-review time of each bot-reviewed head, in round order. Beside
+ * `initiatingBotReviews` so the two never drift on what a round is.
+ */
+export function roundTimes(sample: PrSample): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of initiatingBotReviews(sample.reviews)) {
+    if (seen.has(r.oid)) continue;
+    seen.add(r.oid);
+    out.push(r.submittedAt);
+  }
+  return out;
+}
+
 export function computeLoopMetrics(
   sample: PrSample,
   durableRounds: number | null,
@@ -416,6 +440,8 @@ export function computeLoopMetrics(
    * that omitting the argument is no longer possible.
    */
   siblingCommitOids: ReadonlySet<string>,
+  /** The drive state this clone holds for the pull request, `null` for none. */
+  durable: DurableAutonomy | null = null,
 ): LoopMetrics {
   // Only INITIATING bot reviews mark a round. A thread reply is recorded as a
   // review, for bots exactly as for humans — the driver's own outcome replies
@@ -584,6 +610,18 @@ export function computeLoopMetrics(
       changedFiles: sample.changedFiles,
     },
     postReviewShare: authored === 0 ? null : inducedSize.additions / authored,
+    autonomy: autonomyMetrics(
+      sample.threads.map((t) => ({
+        autonomy: t.autonomy ?? {
+          provisional: false,
+          reversedAt: null,
+          chatAcknowledgements: 0,
+          incomplete: false,
+        },
+      })),
+      sample.mergedAt,
+      durable,
+    ),
   };
 }
 
@@ -615,6 +653,12 @@ export function isSeverityOutage(bucket: SeverityBucket): boolean {
  * loop-economy report: bot inline threads only, current round when known, and
  * a lifetime fallback only when that round cannot be attributed.
  */
+function severityAdvice(author: string): string {
+  return isCodeScanningLogin(author)
+    ? "its code-scanning alert severity could not be read (check alert access and review.code_scanning_severities)"
+    : "this reviewer's severity format is not recognized (add it in review.severity_formats)";
+}
+
 export function renderSeverityOutageWarnings(m: LoopMetrics): string {
   const flagged = Object.entries(m.severityByAuthor)
     .filter(([, bucket]) => isSeverityOutage(bucket))
@@ -628,7 +672,7 @@ export function renderSeverityOutageWarnings(m: LoopMetrics): string {
       const span = bucket.recentRoundKnown
         ? "EVERY finding this round"
         : "EVERY attributable finding over the PR lifetime";
-      return `  ⚠ ${span} — ${author}: ${scope} has an unreadable severity; this reviewer's severity format is not recognized (add it in review.severity_formats), and its ladder is fully inert`;
+      return `  ⚠ ${span} — ${author}: ${scope} has an unreadable severity; ${severityAdvice(author)}, and its ladder is fully inert`;
     })
     .join("\n");
 }
@@ -733,7 +777,7 @@ export function renderLoopMetrics(m: LoopMetrics): string {
       ? "EVERY finding this round"
       : "EVERY attributable finding over the PR lifetime";
     lines.push(
-      `             ${a}: ${b.unknown}/${b.total} lifetime (${pct(b.unknownShare)})${recent}${outage ? ` ⚠ ${outageSpan} — this reviewer's severity format is not recognized (add it in review.severity_formats), and its ladder is fully inert` : ""}`,
+      `             ${a}: ${b.unknown}/${b.total} lifetime (${pct(b.unknownShare)})${recent}${outage ? ` ⚠ ${outageSpan} — ${severityAdvice(a)}, and its ladder is fully inert` : ""}`,
     );
   }
 
@@ -820,5 +864,6 @@ export function renderLoopMetrics(m: LoopMetrics): string {
   lines.push(
     `  merged     net diff ${m.merged.additions}+/${m.merged.deletions}- across ${plural(m.merged.changedFiles, "file")} (net, not churn — not comparable to the churn figures above)`,
   );
+  lines.push(...renderAutonomyMetrics(m.autonomy));
   return `${lines.join("\n")}\n`;
 }

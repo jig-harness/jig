@@ -1,5 +1,12 @@
 # Audit methodology
 
+## Contents
+
+- [1. Fan out parallel surveys](#1-fan-out-parallel-surveys)
+- [2. Detect the stack and repository-host enforcement](#2-detect-the-stack-and-repository-host-enforcement)
+- [3. Score modules on the enforcement ladder](#3-score-modules-on-the-enforcement-ladder)
+- [4. Synthesize the report](#4-synthesize-the-report)
+
 Four steps, executable by any capable agent runtime with read access to the
 target repo. Terms: [GLOSSARY.md](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md).
 
@@ -60,8 +67,9 @@ For each Jig module, grade the target:
 
 - **absent** — the practice doesn't exist (mark "expected-absent" only where
   the repo's shape rules the practice out for good — e.g. no deploy pipeline
-  in a library; a practice that waits on another module's practice not yet
-  adopted, such as a CI check in a repository without CI, is absent);
+  in a library; a practice not yet adopted is absent whichever module asks
+  for it, such as a CI check in a repository without CI, or M7's automated
+  reviewer criteria in a repository whose pull requests only people review);
 - **convention-only** — practiced or documented, but nothing mechanical fails
   when it's violated;
 - **advisory** — a check runs mechanically but cannot block (non-blocking CI

@@ -20,6 +20,7 @@ import {
   type RunOptions,
   tsArgv,
 } from "./proc.ts";
+import { isoFromMs, parseMs } from "../../../../shared/time.ts";
 
 export type ConflictObservation = "conflicted" | "observed-clean" | "unknown";
 export interface ConflictCoverage {
@@ -94,14 +95,14 @@ export function renderConflictCoverage(c: ConflictCoverage): string {
 export const CONFLICT_LIMITS =
   "Conflict evidence covers replayed PR ancestry and this clone's live events. Live silence never proves clean. Force-pushed or unavailable heads remain unknown unless a conflict is recorded. Cherry-pick and revert conflicts resolved in other clones can remain invisible; a clean git merge can still break the build.";
 
-interface LiveEvent {
+export interface LiveEvent {
   type: "merge_conflict";
   ts: string;
   commit: string;
   path: string;
   pr: number | null;
 }
-interface ReplayEvidence {
+export interface ReplayEvidence {
   schema: "merge-conflicts/v1";
   shallow: boolean;
   merges: {
@@ -128,12 +129,12 @@ function replayEvidence(value: unknown): value is ReplayEvidence {
     )
   );
 }
-function liveEvent(value: unknown): value is LiveEvent {
+export function liveEvent(value: unknown): value is LiveEvent {
   return (
     isRecord(value) &&
     value.type === "merge_conflict" &&
     typeof value.ts === "string" &&
-    Number.isFinite(Date.parse(value.ts)) &&
+    Number.isFinite(parseMs(value.ts)) &&
     typeof value.commit === "string" &&
     typeof value.path === "string" &&
     (value.pr === null || Number.isInteger(value.pr))
@@ -158,25 +159,28 @@ export interface ConflictDeps {
 }
 
 type CohortPr = { number: number; mergedAt: string };
-type Ancestry = Awaited<ReturnType<ConflictDeps["ancestry"]>>;
+export type Ancestry = Awaited<ReturnType<ConflictDeps["ancestry"]>>;
 
 /** Direct PR marks remain useful even when its head has disappeared. */
-function directlyConflicted(pr: CohortPr, evidence: ConflictEvidence): boolean {
+export function directlyConflicted(
+  pr: CohortPr,
+  evidence: ConflictEvidence,
+): boolean {
   return (
     evidence.events.some(
-      (e) => e.pr === pr.number && Date.parse(e.ts) <= Date.parse(pr.mergedAt),
+      (e) => e.pr === pr.number && parseMs(e.ts) <= parseMs(pr.mergedAt),
     ) ||
     (evidence.report?.merges ?? []).some(
       (m) =>
         m.conflicted &&
         m.pullRequest === pr.number &&
-        Date.parse(m.date) <= Date.parse(pr.mergedAt),
+        parseMs(m.date) <= parseMs(pr.mergedAt),
     )
   );
 }
 
-function historyConflicted(
-  sample: PrSample,
+export function historyConflicted(
+  sample: Pick<PrSample, "mergeCommitOid">,
   ancestry: Ancestry,
   evidence: ConflictEvidence,
 ): boolean {
@@ -190,7 +194,7 @@ function historyConflicted(
   );
 }
 
-function replayComplete(
+export function replayComplete(
   ancestry: Ancestry,
   evidence: ConflictEvidence,
   replayed: ReadonlySet<string>,
@@ -202,6 +206,26 @@ function replayComplete(
     evidence.complete !== false &&
     [...ancestry.merges].every((oid) => replayed.has(oid))
   );
+}
+
+/**
+ * A pull request's ancestry from `git rev-list --first-parent --parents`
+ * over its head, less its merge's first parent (`listed`), and its merge
+ * commit's own `--parents` row (`landed`); null when nothing was listed.
+ */
+export function ancestryFrom(listed: string, landed: string[]): Ancestry {
+  if (listed.trim() === "") return null;
+  const rows = listed
+    .trim()
+    .split("\n")
+    .map((line) => line.split(" "));
+  rows.push(landed);
+  return {
+    commits: new Set(rows.map((r) => r[0] as string)),
+    merges: new Set(
+      rows.filter((r) => r.length > 2).map((r) => r[0] as string),
+    ),
+  };
 }
 
 /** Only this PR's ancestry counts, excluding base and imported branch history. */
@@ -298,10 +322,10 @@ export function replaySince(
     ]),
     ...cohort.map((pr) => pr.mergedAt),
   ]) {
-    const ms = Date.parse(t);
+    const ms = parseMs(t);
     if (ms < earliest) earliest = ms;
   }
-  return earliest === Infinity ? null : new Date(earliest).toISOString();
+  return earliest === Infinity ? null : isoFromMs(earliest);
 }
 
 /** Before git 2.45 nothing stops a partial clone's `rev-list` from fetching the objects it lacks. */
@@ -426,18 +450,8 @@ export function realConflictDeps(
         ],
         gitOpts,
       );
-      if (result.code !== 0 || result.stdout.trim() === "") return null;
-      const rows = result.stdout
-        .trim()
-        .split("\n")
-        .map((line) => line.split(" "));
-      rows.push(finalParents);
-      return {
-        commits: new Set(rows.map((r) => r[0] as string)),
-        merges: new Set(
-          rows.filter((r) => r.length > 2).map((r) => r[0] as string),
-        ),
-      };
+      if (result.code !== 0) return null;
+      return ancestryFrom(result.stdout, finalParents);
     },
     async noForcePush(sample) {
       const query = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){headRefOid timelineItems(first:1,itemTypes:[HEAD_REF_FORCE_PUSHED_EVENT]){nodes{__typename}}}}}`;

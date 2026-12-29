@@ -21,6 +21,19 @@ five closures cost about what one costs.
 [SKILL.md](SKILL.md); the constraints and their reasons are in
 [references/batch-policy.md](references/batch-policy.md).
 
+A dispatcher can launch a batch from a served person's queue. Its named
+items are the maximum scope, and each claim preserves that person as
+assignee. The claim checks inherited assignment and writer provenance live;
+a refused item stops the batch. A question needing a person stops the
+headless pass and is recorded with the launch result. When it concerns
+particular members, include their exact tracker keys in the question, so the
+dispatcher places it on those members. Members the question does
+not name, and that the pass never claimed, are picked up again by the usual
+rules; a claimed member is not restarted automatically. Leave keys out for a
+batch-wide question, which is shown once on the batch anchor; the siblings
+wait on it with no need of their own, and answering it releases those the
+pass never claimed.
+
 Contents: [the procedure](#the-procedure) · [anchors](#anchors) ·
 [solo-only issues](#solo-only-issues) · [batch size](#batch-size) ·
 [ranking](#ranking) · [tracker reads](#tracker-reads) ·
@@ -35,13 +48,17 @@ Contents: [the procedure](#the-procedure) · [anchors](#anchors) ·
    the open issues that match it, holds back every issue that may not join a
    batch, ranks the rest and fills a batch up to a [size budget](#batch-size).
    It prints the proposed batch, the issues it held back with the reason for
-   each, and the matching issues that carry no size label at all (a
-   labelling gap, which would otherwise make an area look empty).
+   each, and the matching issues that have no size or no priority (a
+   labelling gap, which would otherwise make an area look empty, or leave an
+   unranked issue to be batched as the least urgent).
 2. **Check.** The agent reads each proposed issue in full (description and
    comments) and confirms what the script cannot: the issues are
    independent of each other, none is larger than its size label says, and
    each `medium` issue gets an explicit decision: re-size it,
-   keep it, or leave it for its own pull request.
+   keep it, or leave it for its own pull request. A batch the dispatcher
+   forms has nobody to decide, so an issue of the most expensive batchable
+   size (`medium` by default) stays out of it and is picked up on its own;
+   when every batchable size costs the same, none is kept out.
 3. **Claim.** Just before claiming, the agent runs the proposal again and
    drops any issue whose state, assignee, priority, size, type, context or
    flags changed since the first run: a new flag or an urgent priority holds
@@ -74,7 +91,7 @@ Contents: [the procedure](#the-procedure) · [anchors](#anchors) ·
 
 | Anchor | Pool |
 |--------|------|
-| Change-area name | Open issues carrying a label that names the area, and a batchable size label |
+| Change-area name | Open issues carrying a label that names the area, and a batchable size |
 | Path in the repository | The same, for each area the path belongs to |
 | Epic | The epic's open children |
 | One issue | Open issues sharing its area-naming label; the issue itself is kept first when it is eligible, and an ineligible one ends the proposal with a recommendation to work it alone |
@@ -115,14 +132,27 @@ configuration can only add to it:
 - `work_batch.solo_flags`, for flags the catalog does not project (a privacy
   label applied by hand, for example).
 
-No setting removes a label the first two sources supply.
+No setting removes a label the first two sources supply. An issue carrying
+any of them, in any case, is held out of a batch: the flags are one rule over
+the issue's labels, matched as the
+[rule matchers' chapter](../../protocol/rule-matchers.md) says.
 
 Every other read that cannot be completed holds the issue back rather than
 admitting it. An issue whose label list came back truncated is held back,
 because a solo-only flag could be on the part that was not read. An issue
-with no size label, no type label, or only context or area labels the
-configuration does not know is held back too, with a reason that says which label to add. The issue is not dropped
-without a word.
+with no size, no type, or only context or area labels the
+configuration does not know is held back too. When the issue's Jira edit
+screen does not offer the size field, work-batch skips the suggestion to set
+it. The issue still needs a batchable size to join.
+An issue with no priority is
+held back last and listed as a labelling gap: it is unranked, not the least
+urgent. The issue is not dropped without a word.
+
+Where the repository's label taxonomy has a size group, size and type are
+[issue facets](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): the
+tracker reads them wherever it keeps them, labels or its own fields, and
+each size a setting names is read as a size or as the label of one. Without
+a size group they are read from labels, as before.
 
 Provenance labels are not sensitivity flags. An issue filed from a review
 finding (`issue_tracker.labels.followup`) is already-owed work, already
@@ -188,7 +218,8 @@ The `work_batch` section, in [CONFIGURATION.md](../../CONFIGURATION.md#work_batc
 
 The rest comes from fields other skills read too: the batchable sizes
 (`issue_tracker.labels.batch_sizes`), the repository label a batch item must
-carry (`review.repo_label`, one of `review.taxonomy.repos`), the type labels
+carry (`review.repo_label`, one of `review.taxonomy.repos`; not required on a
+GitHub tracker whose taxonomy names no other repository), the type labels
 and context-label prefixes (`review.taxonomy`), the follow-up label, the
 line budget, and the catalog path. The audit skill's configuration check
 refuses `size_points` that do not price exactly the batchable sizes.
@@ -199,14 +230,19 @@ Every issue the batch closes needs the steps a single issue gets after its
 pull request merges: the closing comment, label reconciliation, and moving
 its epic forward (`do-item`'s `reconcile_parent_status.ts`). The batch's own
 `Closes` table is the list: the skill runs the post-merge steps for each row,
-not once for the pull request.
+not once for the pull request. Each issue stops where `do-item`'s
+post-merge rule says, `do_item.post_merge_state` included, and where the
+repository names a `pr_open` state each issue moves there when the batch's
+pull request opens.
 
 ## Evidence
 
-The skill ends each batch by recording its close-to-open ratio: issues it
-closed, against new follow-up issues its review rounds filed. That ratio is
-the only evidence that batching closes small issues faster than review
-creates them, rather than just feeling faster.
+The skill ends each batch by recording its processed/follow-up ratio: issues
+it processed, against new follow-up issues its review rounds filed, with how
+many processed issues reached `done` and how many stay open under the
+post-merge policy reported separately. That ratio is the only evidence that
+batching completes small issues faster than review creates follow-up work,
+rather than just feeling faster.
 
 ## The eligibility mode
 
@@ -230,4 +266,4 @@ the contract; its format is in [SKILL.md](SKILL.md#the-eligibility-mode).
   `medium` issue usually passes the line count at which a review finding
   that widens scope is deferred rather than fixed in place. Whether that
   rule should change for batches is a separate decision, made from the
-  close-to-open ratios.
+  processed/follow-up ratios.

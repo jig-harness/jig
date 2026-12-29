@@ -3,15 +3,24 @@
  * `.config/jig.yaml`; every field is optional:
  *
  *   github:
- *     repository: owner/name   # default: the `origin` remote's repository
+ *     repository: owner/name   # default: the git remote's repository
  *     states_from: labels      # or `project`, a board's Status field
  *     project: https://github.com/orgs/owner/projects/1
  *     status_field: Status
- *     priority_labels: { urgent: …, high: …, medium: …, low: … }
+ *     priority_labels: { urgent: …, high: …, medium: …, low: … }   # each a label or a list, the first written
  */
 
 import { isRecord } from "../../../../../../shared/guards.ts";
 import { TrackerConfigError } from "../config-error.ts";
+import { PRIORITY_NAMES, type PriorityName } from "../facets/values.ts";
+import {
+  nameList,
+  nonEmpty,
+  refuseSharedNames,
+  settingsSection,
+} from "../settings-fields.ts";
+
+export { PRIORITY_NAMES, type PriorityName };
 
 /** Where the GitHub adapter keeps an open issue's workflow state. */
 export const GITHUB_STATE_SOURCES = ["labels", "project"] as const;
@@ -20,10 +29,6 @@ export const DEFAULT_STATES_FROM: GitHubStateSource = "labels";
 
 /** The board field that holds the state when none is named. */
 export const DEFAULT_STATUS_FIELD = "Status";
-
-/** The priorities a label stands for, 1 (urgent) to 4 (low), by name. */
-export const PRIORITY_NAMES = ["urgent", "high", "medium", "low"] as const;
-export type PriorityName = (typeof PRIORITY_NAMES)[number];
 
 /** A GitHub Projects board, as its web address names it. */
 export interface GitHubProject {
@@ -34,15 +39,17 @@ export interface GitHubProject {
 }
 
 export interface GitHubSettings {
-  /** `owner/name`; `null` = the repository the `origin` remote points to. */
+  /** `owner/name`; `null` = the repository the git remote (`repository.remote`, else `origin`) points to. */
   repository: string | null;
   statesFrom: GitHubStateSource;
   /** Required when `statesFrom` is `project`. */
   project: GitHubProject | null;
   /** The board's single-select field that holds the state. */
   statusField: string;
-  /** The label that carries each priority. */
-  priorityLabels: Record<PriorityName, string>;
+  /** The labels that carry each priority: every one is read as it, the first is written. */
+  priorityLabels: Record<PriorityName, string[]>;
+  /** `priority_labels` is set, so the repository keeps priority in labels. */
+  priorityLabelsDeclared: boolean;
 }
 
 const FIELDS = [
@@ -63,26 +70,8 @@ export function defaultPriorityLabel(name: PriorityName): string {
   return `priority: ${name}`;
 }
 
-function nonEmpty(v: unknown, at: string): string {
-  if (typeof v !== "string" || v.trim() === "")
-    throw new TrackerConfigError(at, `${at} must be a nonempty string`);
-  return v;
-}
-
 function sectionOf(raw: unknown): Record<string, unknown> {
-  if (raw !== undefined && raw !== null && !isRecord(raw))
-    throw new TrackerConfigError(
-      "issue_tracker.github",
-      "issue_tracker.github must be a mapping",
-    );
-  const section = (raw ?? {}) as Record<string, unknown>;
-  const unknown = Object.keys(section).find((k) => !FIELDS.includes(k));
-  if (unknown !== undefined)
-    throw new TrackerConfigError(
-      field(unknown),
-      `${field(unknown)} is not a field (${FIELDS.join(", ")})`,
-    );
-  return section;
+  return settingsSection(raw, "github", FIELDS);
 }
 
 function repositoryOf(v: unknown): string | null {
@@ -122,11 +111,11 @@ function projectOf(v: unknown): GitHubProject | null {
   };
 }
 
-/** The configured priority labels over the defaults; each must differ. */
-function priorityLabelsOf(v: unknown): Record<PriorityName, string> {
+/** The configured priority labels over the defaults; every label must differ. */
+function priorityLabelsOf(v: unknown): Record<PriorityName, string[]> {
   const labels = Object.fromEntries(
-    PRIORITY_NAMES.map((p) => [p, defaultPriorityLabel(p)]),
-  ) as Record<PriorityName, string>;
+    PRIORITY_NAMES.map((p) => [p, [defaultPriorityLabel(p)]]),
+  ) as Record<PriorityName, string[]>;
   if (v !== undefined && v !== null && !isRecord(v))
     throw new TrackerConfigError(
       field("priority_labels"),
@@ -139,17 +128,14 @@ function priorityLabelsOf(v: unknown): Record<PriorityName, string> {
         at,
         `${at} is not a priority (${PRIORITY_NAMES.join(", ")})`,
       );
-    labels[key as PriorityName] = nonEmpty(name, at);
+    labels[key as PriorityName] = nameList(name, at, "label");
   }
-  const names = PRIORITY_NAMES.map((p) => labels[p]);
-  const twice = names.find(
-    (n, i) => names.findIndex((m) => m.toLowerCase() === n.toLowerCase()) !== i,
+  refuseSharedNames(
+    field("priority_labels"),
+    PRIORITY_NAMES.map((p) => [p, labels[p]] as const),
+    "label",
+    new Set(Object.keys(v ?? {})),
   );
-  if (twice !== undefined)
-    throw new TrackerConfigError(
-      field("priority_labels"),
-      `${field("priority_labels")} names '${twice}' twice; each priority needs its own label`,
-    );
   return labels;
 }
 
@@ -172,5 +158,7 @@ export function parseGitHubSettings(raw: unknown): GitHubSettings {
         ? DEFAULT_STATUS_FIELD
         : nonEmpty(section.status_field, field("status_field")),
     priorityLabels: priorityLabelsOf(section.priority_labels),
+    priorityLabelsDeclared:
+      section.priority_labels !== undefined && section.priority_labels !== null,
   };
 }

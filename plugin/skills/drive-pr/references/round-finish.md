@@ -1,5 +1,15 @@
 # Round-finish mechanics — what `finish-round.ts` sequences, and why each step is there
 
+## Contents
+
+- [0. The pre-push refusals](#0-the-pre-push-refusals)
+- [1. The push](#1-the-push)
+- [2. The stamp](#2-the-stamp)
+- [3. The head-sync wait](#3-the-head-sync-wait)
+- [4. The held batch](#4-the-held-batch)
+- [Concurrency: who may drive, and who may finish a hold](#concurrency-who-may-drive-and-who-may-finish-a-hold)
+- [Draining a `kind: finding`](#draining-a-kind-finding)
+
 `SKILL.md` § 6 is one command. This is the record of what that command does,
 what every check inside it proves, and the failure each one closes.
 You do not need it to run a clean round; you need it when a refusal names
@@ -25,6 +35,22 @@ unconcluded git operation (`MERGE_HEAD`, `CHERRY_PICK_HEAD`, `REVERT_HEAD`,
 makes every later check's premise false while every one of them still
 passes: everything below treats a successful push as evidence that the
 validated tree is on the PR.
+
+**The commit prefix.** Where the repository sets
+`pull_requests.commit_prefix`, an organisation refuses any commit on its
+protected branches whose message lacks the issue key, and one commit
+without it gets the merge refused. So right after the refusal above,
+`finish-round.ts` runs `bun "<skill-dir>/scripts/commit-prefix.ts" --branch <the PR's head branch>`
+(`lib/commit-prefix-step.ts`), which rewords each unpushed commit lacking
+the prefix, merge commits included, keeping trees, parents and authors, and
+moves HEAD to the result. It runs before anything records a head: the CI
+hold's `--expect-head`, the push, `stamp-held` and the head-sync wait all
+read the reworded HEAD. A commit already pushed without the prefix is named
+on stderr and the push goes ahead, since rewording it needs a force-push a
+person decides on. When the check cannot run (the head branch carries no
+key, a git operation is open, an unreadable configuration, repository or
+pull request) `finish-round.ts` refuses with exit `9` (`REFUSED_COMMIT_PREFIX`)
+and pushes nothing. Without the setting the step does nothing.
 
 **The untriaged-thread refusal.** SKILL.md's documented round loop
 is gate → enumerate → triage *each* thread via `bun "<skill-dir>/scripts/triage-thread.ts"` → validate →
@@ -52,17 +78,18 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   a never-triaged thread on file B, so the guard correlates the held set
   against each candidate thread individually. A hold on *this* thread's own key still is not
   enough on its own: the hold's recorded `commentUrl` must also match the
-  thread's *latest* comment — **or** be followed only by a trusted reviewer
-  bot's own automated confirmation of it (`isThreadHoldCurrent`;
-  see the paragraph on this below). A reviewer or human can post a new
+  thread's *latest* comment — **or** be followed only by transparent
+  comments: a review bot's confirmation, or a listed bot's acknowledgement
+  that carries no outcome token and no finding (`isThreadHoldCurrent`, through
+  `lib/bot-confirmation.ts`; see the paragraph on this below). A reviewer or human can post a new
   comment on a thread after it was held but before this round's push
   completes, and a key-only match would still exempt it — silently closing
   the fresh comment with no outcome reply ever posted.
 - **(b) at least one unresolved review thread is anchored to a file this
   round's own local non-merge commits touch.** "This round's own non-merge
   commits" means since the last verified SHA (`bun "<skill-dir>/scripts/drive-state.ts" verified`) when
-  one validates, else the cumulative merge-base against `origin/<base>` (the
-  configured base branch) — `roundBase()` in `scripts/lib/round-delta.ts`, the
+  one validates, else the cumulative merge-base against `<remote>/<base>` (the
+  configured base branch, through `repository.remote`) — `roundBase()` in `scripts/lib/round-delta.ts`, the
   *same* fail-closed base resolution `round-plan.ts` shares (though
   `round-plan.ts`'s own validation file list uses its separately computed
   cumulative/delta base — `roundBase()`'s `rb.base` return goes unused there;
@@ -90,8 +117,7 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   too, not "no record at all". The narrowest case is checked via `currentReplyOutcome`, which
   requires the qualifying reply to be the thread's own literal *latest*
   comment. `currentReplyOutcome` shares its primitives with `triage-thread.ts`
-  (`TRUSTED_ASSOCIATIONS` +
-  `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
+  (verified GitHub author permission and `qualifyingOutcome`) but is deliberately *stricter* than it: `triage-
   thread.ts`'s own "last qualifying reply" scan walks backward and accepts
   the first trusted qualifying reply it finds anywhere in the thread's
   history, which is right for *its* purpose (deciding what outcome a
@@ -122,21 +148,33 @@ The guard (`checkUntriagedThreads` in `finish-round.ts`) refuses only when
   with the *other* half of the dispatch never having happened. `isThreadTriaged`
   (the combined predicate `checkUntriagedThreads` actually filters on) treats
   this differently by outcome, and both halves of the gap matter —
-  `accepted`, and `moot` *without* the leave-open marker, always
-  create a *hold* when the dispatch completes, so for those two the exemption
-  requires a *current* hold to exist (`isThreadHoldCurrent`). `rejected`,
-  `wont-fix` and `deferred` never create a hold — `triage-thread.ts`'s normal
+  `accepted`, and `moot` *without* the leave-open marker, create a *hold*
+  when the dispatch completes, so for those the exemption requires a
+  *current* hold to exist (`isThreadHoldCurrent`). `rejected`, `wont-fix`
+  and `deferred` never create a hold — `triage-thread.ts`'s normal
   completion for them calls `resolve-thread.ts` and *resolves* the thread
   instead. Since this guard only ever sees threads `list-unresolved-
   threads.ts` reports as unresolved, an unmarked merit reply sitting here
-  cannot be a legitimately-finished dispatch (a finished one would have
-  resolved the thread and it would not be in this list at all) — it is
+  is ordinarily not a legitimately-finished dispatch (a finished one would
+  have resolved the thread and it would not be in this list at all) — it is
   `triage-thread.ts` crashing between the reply and the resolve, the same
   shape of gap as the accepted/moot one, just on the other side of the
-  fork. The *one* way a merit reply (or an unmarked moot) legitimately stays
-  unresolved forever is the LEAVE_OPEN marker — `bun "<skill-dir>/scripts/triage-thread.ts"
+  fork. Both rules have exceptions, where a merit reply (or an unmarked
+  moot) legitimately stays unresolved with no hold. The LEAVE_OPEN marker
+  on a confirmed human-started thread is one — `bun "<skill-dir>/scripts/triage-thread.ts"
   --leave-open` works identically across every non-hold outcome (its own
-  header), not only `moot`, so this check does too. Either crash's remedy is
+  header), not only `moot`, so this check does too. A thread GitHub's code
+  scanning account opened is another (`awaitsAlert` in
+  `scripts/lib/scanner-sweep-guard.ts`): its merit reply or `moot` is never
+  held and waits on its alert rather than a hold or a resolve, and the
+  replied-thread sweep closes it once the alert is settled — a `moot`
+  resting on this round's own fix settles only after this very push. Do not
+  create a hold to recover such a thread; re-run `triage-thread.ts`, which
+  leaves it open (exit `4`) until the alert settles. A scanner `moot` held
+  before that rule drains through `resolve-held-thread.ts`, which reads the
+  alert too, ahead of its final comment and head checks, and over an
+  unsettled one drops the hold and leaves the thread open; the round's report
+  names that item `left-open`, not `resolved`. Either crash's remedy is
   the same *shape*, naming the correct missing half: re-run `bun "<skill-dir>/scripts/triage-thread.ts"`
   on the *same* thread with *any* valid outcome body on stdin (not an empty
   one: `triage-thread.ts` refuses *empty* stdin outright, before it ever
@@ -320,9 +358,10 @@ separate `claim-held`/`release-held` call for you to make; skip straight to
 dispatching via the wrapper. After the claim, the wrapper re-reads the
 thread's live comments and refuses (restoring the hold) when anything landed
 after the held reply — except a thread already resolved on GitHub, which
-drains without a mutation, and CodeRabbit's own confirmation follow-up
-(`coderabbit-skip-review-comment-follow-up` marker, no outcome token), which
-is compatible with the hold. Calling `release-held --key` on a thread
+drains without a mutation, and a transparent follow-up (a bot's
+confirmation marker, or the chat marker of a bot in the effective reviewer bot list with no
+finding shape a severity format known to be the bot's reads, and no outcome
+token), which is compatible with the hold. Calling `release-held --key` on a thread
 afterward finds nothing there and refuses loudly, by the same "no silent
 no-op on an already-released key" design `release-held` uses everywhere else.
 A refusal — round mismatch, `verifiedSha` mismatch, or racing another claim —
@@ -352,8 +391,8 @@ needed.
 ## Concurrency: who may drive, and who may finish a hold
 
 **The provenance model, and what it does about a second driver.**
-This state file is shared by every driver of the PR — `drive-state.ts` keeps
-it in the per-clone state directory precisely so two linked worktrees see one
+This state is shared by every driver of the PR — `drive-state.ts` keys it
+by the clone in the drive's database precisely so two linked worktrees see one
 round budget and one held batch. A single PR-global `verifiedSha` would
 therefore be moved by whichever driver pushed last, and would then vouch for
 every held item on the PR: driver A holds a thread and stalls before pushing
@@ -429,7 +468,7 @@ you do need to know:
 lease above is scoped to *(working tree, PR)*, which is exactly right for two
 sessions driving the *same* PR — but leaves the *same* tree unguarded when two
 interactive sessions drive two *different* PRs: each resolves its own
-per-(tree, PR) lease file, neither sees the other's, and both are admitted
+per-(tree, PR) lease, neither sees the other's, and both are admitted
 into the *same* checkout, which they can then edit, commit, and push over one
 another. This is not a milder variant of the same-PR hazard — it is the
 identical damage (measured: two `drive.ts` processes in
@@ -464,7 +503,7 @@ topology is supported, and is the whole reason the actor is the tree. That is
 no reason to let both trees *triage*: two worktrees enumerating the same
 unresolved threads and each replying with its own outcome is the identical
 damage measured within one tree, reached across trees instead. The clone-wide
-state file gives them one round budget and one held batch; PR-wide admission
+state gives them one round budget and one held batch; PR-wide admission
 is the gate.
 
 So a claim answers two questions, and a refusal tells you which it is:
@@ -474,7 +513,7 @@ So a claim answers two questions, and a refusal tells you which it is:
 | `11` | Another live **session in your tree** holds it | Almost always stop. `clear-lease [PR]` if you know that session is gone |
 | `13` | Another live **working tree** is driving this PR | Stop. It names the tree's path, and its session pid when it has one |
 
-- It is **derived, not stored** — read off the lease files that already exist,
+- It is **derived, not stored** — read off the leases that already exist,
   by the same `leaseAlive` test — so it self-clears exactly as the per-session
   half does. A dead or idle worktree never wedges the PR for the others.
 - **A second worktree keeps every read** (`get`, `held`, `held-keys`,
@@ -498,7 +537,7 @@ So a claim answers two questions, and a refusal tells you which it is:
   out, because a driver told `SESSION_LEASE_HELD` goes looking in its own tree
   for a session that is not there.
 - **A runtime that identifies no session is covered too**. The refusal is
-  read off lease files, so it needs *one* side to have left one; a ladder
+  read off leases, so it needs *one* side to have left one; a ladder
   tier 3 that left none would admit two sessionless resolvers in two trees,
   and both would reply. So tier 3 writes a record whose
   **holder is the working tree** instead of a session. No pid is invented for
@@ -617,8 +656,8 @@ do not invoke it; it is wired in already. The following points apply:
   mutating `drive-state.ts` call. Only a lease held by *another live* session
   refuses; one whose owner is gone does not.
 - **But absence has to be established, not assumed.** Anything the fence cannot
-  read is a refusal, not an all-clear: a lease file it can enumerate but not
-  parse or open, a failed `git` probe in a tree that *is* a repository, or a
+  read is a refusal, not an all-clear: a database it cannot read, or one that is
+  not the database the driver opened, a failed `git` probe in a tree that *is* a repository, or a
   `drive-pr` installed with its fence script missing. "Is this a repository" is answered from the filesystem, never from
   git's exit status — `128` is git's generic fatal and also covers dubious
   ownership and corruption, where a live lease may well already exist.
@@ -648,6 +687,16 @@ do not invoke it; it is wired in already. The following points apply:
   `lib/state/lease.ts`'s header carries this with the module's other residuals.
 
 ## Draining a `kind: finding`
+
+`finish-round.ts` claims each held summary finding and submits the round's
+answers as one comment. Each answer carries its own outcome, reason and
+fingerprint marker. Before posting, the batch reconciles trusted markers
+and skips answers already delivered. A batch above the forge comment limit
+returns its claims with a diagnostic so the held reasons can be shortened.
+It releases completed claims
+individually and returns claims after failed dispatches. The procedure below
+covers manual recovery of a single hold.
+
 
 **`kind: finding`** — because concurrent drivers in sibling worktrees can be reading
 this same `held` snapshot right now, **claim a key before dispatching its
@@ -684,7 +733,7 @@ stop and inspect (`bun "<skill-dir>/scripts/drive-state.ts" get [PR]`) rather th
 an entire batch one silently-failing key at a time. `4` means the snapshot
 you're iterating is stale, so re-read `held` before trusting anything else in
 it — do not assume the key is "already finished" without checking; `3` means
-the state file itself could not be read — the same "malformed, refuse"
+the stored state itself could not be read — the same "malformed, refuse"
 condition every other `drive-state.ts` command already fails closed on —
 which is not a per-key problem, so stop the round entirely rather than keep
 operating on unreadable state.
@@ -700,12 +749,8 @@ retries (and back off between them) rather than relying on the outer pass
 counter to catch an inner loop it cannot see.
 
 This is the actual double-dispatch guard: `answer-summary-finding.ts` posts a
-new top-level comment on the none-answered path — the branch that dispatches
-when no live marker exists yet for the fingerprint, as opposed to refusing a
-*mixed* batch where some fingerprints already carry one — and that path is
-**not** idempotent — so two drivers both reading the same held
-snapshot and both dispatching for the same key is what corrupts the PR with a
-duplicate comment. The claim closes that
+new top-level comment on the posting path. Two drivers can read the same pre-post snapshot, so the
+claim prevents both from dispatching the same held key. The claim closes that
 for the ordinary case — only the one that wins `claim-held` may call
 `answer-summary-finding.ts` for that key this round — but it is a lease with
 a finite window, not a guarantee against every interleaving: a dispatch that
@@ -732,16 +777,15 @@ passing the token back**:
 bun "<skill-dir>/scripts/drive-state.ts" release-held [PR] --key K --token <printed-token>
 ```
 
-A `finding` is answered with `bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/held-reason.md -- bun "<skill-dir>/scripts/portable.ts" answer-summary-finding [PR] --outcome <outcome> --fingerprint <key>`, after writing the item's own `.reason` field **verbatim** to `.context/held-reason.md` with the file editor —
+A `finding` is answered with `bun "<skill-dir>/../../shared/command.ts" --stdin-file .context/scratch/held-reason.md -- bun "<skill-dir>/scripts/portable.ts" answer-summary-finding [PR] --outcome <outcome> --fingerprint <key>`, after writing the item's own `.reason` field **verbatim** to `.context/scratch/held-reason.md` with the file editor —
 never re-composed or re-derived from memory, which is exactly the recollection
-this batch exists not to depend on. `--pushed-sha` must be the PR's live head
-and this worktree's clean HEAD, so the marker cannot precede the push; it does
+this batch exists not to depend on. For `accepted` and `moot`, `--pushed-sha`
+must be the PR's live head and this worktree's clean HEAD, so the marker
+cannot precede the push; it does
 not attempt to prove a commit landed for this particular finding, and § 3's
 "one limit to plan around" says why nothing here can.
 
-That call reconciles the exact fingerprint/SHA markers already on the PR first,
-and then follows the paths below — read them separately, because only the
-posting path mutates the PR:
+The manual CLI reconciles exact fingerprint/SHA markers before it posts:
 
 - **Every fingerprint already answered** → idempotent no-op, exit 0. Nothing is
   posted, so a crash-recovery retry of a batch that already dispatched is safe.

@@ -1,0 +1,873 @@
+{
+  "$comment": "Derived from the changelog's released sections by the changelog skill (consumer-actions-record.ts); the release step rewrites it, so never edit it by hand.",
+  "schema": 1,
+  "latestRelease": {
+    "version": "0.442.6",
+    "date": "2026-12-21"
+  },
+  "releases": [
+    {
+      "version": "0.224.0",
+      "actions": [
+        {
+          "id": "0.224.0#20ef8d86",
+          "strength": "required",
+          "levels": ["configuration"],
+          "description": "**Breaking:** the copy holds tracked files only. A `ci.log_command` that relied on something installed or generated in the working tree (`node_modules`, build output) no longer finds it, and the copy is not a git checkout, so `git` and `gh` do not find the repository from its working directory.",
+          "instruction": "Make the command self-contained, or have it install what it needs and give `gh` `-R <owner>/<repo>`; a script that imports only Bun's built-ins and files in the repository needs nothing.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "ci.log_command",
+              "absent": false
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.232.0",
+      "actions": [
+        {
+          "id": "0.232.0#6456c423",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "`tracker.ts` exits with one code per class: `5` for a spent rate limit, as before, with its `RATE-LIMITED until <time>` line, then `6` unreachable, `7` too costly, `8` server fault, `9` unauthorized, `10` not found and `11` invalid, the class named at the start of the error line. A failure no call to the tracker caused still exits `1`. [do-item's tracker operations](plugin/skills/do-item/SKILL.md#tracker-operations) list them.",
+          "instruction": "A runbook or script that reads `tracker.ts`'s exit `1` as every failure reads `6` to `11` as failures too.",
+          "hints": []
+        },
+        {
+          "id": "0.232.0#0e71f9bf",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Codex: the turn-budget hook is registered by `jig upgrade`, not shipped by the plugin.** Codex re-reviews a plugin's hooks whenever any file of the plugin changes, and skips them until it is approved again. The Codex plugin now ships none. `jig upgrade` adds one `PreToolUse` entry to `$CODEX_HOME/hooks.json` (`~/.codex` by default) whose command never changes and runs the installed plugin copy's guard, so approving it once with `/hooks` stands across releases. After this release, approve the guard once in each Codex home; until then it does not run there. Run `jig upgrade --codex` with `CODEX_HOME` set to give another home the entry. `jig uninstall --machine --yes` removes it. Claude Code is unchanged.",
+          "instruction": "Run `jig upgrade --codex` and approve the guard with `/hooks` in every Codex home that runs unattended passes.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.244.0",
+      "actions": [
+        {
+          "id": "0.244.0#b4855f8e",
+          "strength": "advised",
+          "levels": ["configuration", "instructions"],
+          "description": "**Breaking:** the dispatcher starts an assigned epic's ready children in parallel when the epic has no execution plan, up to a per-epic width, instead of one child at a time. The width is the new `dispatch.epic_width` key of the repository's `dispatch` section, read from the default branch, and defaults to 4. A started child counts toward it while it still needs an agent, and so does a child that cannot be read; a child in `ops_pending` or waiting on a person does not. A child that waits on the width names the epic and the width. A repository that wants the old behaviour sets `dispatch.epic_width: 1`. An epic with an execution plan is unchanged, and an interactive `do-item` session still takes one child. The audit's configuration schema gains the key. Why: [ADR-0024](docs/adr/ADR-0024-epic-children-are-admitted-in-parallel.md).",
+          "instruction": "A repository whose epics must run one child at a time sets `dispatch.epic_width: 1`; runbooks that say the dispatcher works an epic one child at a time say what is true now.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "one child at a time"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.247.2",
+      "actions": [
+        {
+          "id": "0.247.2#7e7caef6",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "Finished worktrees are no longer kept just for the `.fallow` tool cache. Repositories can declare other rebuildable ignored paths with `gc.regenerable_paths`; undeclared content remains protected. Existing installations refresh the collector after upgrading, even without configuration changes, to confirm new default bounds.",
+          "instruction": "After upgrading, review the preview and run `jig install gc --repo <repository> --yes` for every existing installation.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.249.0",
+      "actions": [
+        {
+          "id": "0.249.0#9e6e3ffa",
+          "strength": "required",
+          "levels": ["configuration"],
+          "description": "**Breaking:** The shared configuration reader refuses a rule that names an unknown fact or gives a value of the wrong kind in any of these fields, naming the field and the file that set it, before any skill acts on it, and the audit reports it. A malformed rule a skill never read (such as a `do_item.gates` entry) used to be ignored; now every skill, `jig gc` and `jig dispatch` stop on it. A `do_item.gates` entry do-item refuses (no labels or paths, no skill, an unknown field, a glob that does not compile) now also stops `determine_agent.ts`, `determine_route.ts`, work-batch and the dispatcher's batch planning, where before nothing read the field. An empty key in `do_item.agents.labels`, `codearea_areas` or `title_keywords` is refused too (an empty title keyword used to match every title).",
+          "instruction": "Run the audit's configuration fit and fix each rule it refuses: `rejected:every skill (rule matcher)` and `rejected:do-item (review gates)`.",
+          "hints": []
+        },
+        {
+          "id": "0.249.0#159cbfe9",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "**Breaking:** `work_batch.solo_flags`, and the solo-only flags work-batch derives, match an item's labels ignoring case, as every other label rule does: an issue labelled `Privacy-Review` is now held out of a batch by `solo_flags: [privacy-review]`, where before it was batched. The dispatcher's batch grouping reads the same rule.",
+          "instruction": "Check that no label you batch differs from a solo-only flag only in case; rename it if it should stay batchable.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "work_batch.solo_flags",
+              "absent": false
+            }
+          ]
+        },
+        {
+          "id": "0.249.0#15be5060",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "A route's reasons name the configuration rule that matched in the matcher's wording: `tier: complex (routing.complex_flags, for the item's label has-migration)` and `effort: high (raised from medium: routing.raise.flags, for the item's label has-migration)`, where they read `flag has-migration` before.",
+          "instruction": "Update a runbook or script that reads the old reason text.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "raised medium"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.252.0",
+      "actions": [
+        {
+          "id": "0.252.0#e6541866",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "Deferred review findings enter the backlog in one open issue per pull request and issue type on every supported tracker. Later findings append to the same issue, with the highest priority and union of categories; native related links preserve the originating issue and epic without adding children to their scope.",
+          "instruction": "Replace runbook rules that parent deferred findings to an epic with backlog batches and related links. Existing follow-ups are not backfilled.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "Findings deferred while the epic is live still go to the epic"
+            },
+            {
+              "kind": "text",
+              "value": "Parent the follow-up"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.263.0",
+      "actions": [
+        {
+          "id": "0.263.0#3e047f97",
+          "strength": "advised",
+          "levels": ["configuration", "instructions"],
+          "description": "**Breaking:** `do-item` and `drive-pr` no longer rename the Orca or Herdr workspace they run in as the work moves from implementing to driving to ready. A workspace keeps the name it was created with, or the one a person gives it; where the work stands shows on the Orca board card, the workspace's comment, the pull request and the dispatch dashboard. The `workspace_name` section (`template`, `statuses`) has no effect: a file that still sets it loads as before, and the audit's configuration check notes it once. The `workspace-name.ts` script is gone.",
+          "instruction": "Remove `workspace_name` from `.config/jig.yaml`, and any runbook step that expects a renamed workspace.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "workspace_name",
+              "absent": false
+            },
+            {
+              "kind": "text",
+              "value": "workspace-name.ts"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.286.0",
+      "actions": [
+        {
+          "id": "0.286.0#28754233",
+          "strength": "required",
+          "levels": ["instructions"],
+          "description": "**Breaking:** A rearm label without a stop-bound request expires.",
+          "instruction": "Replace steps that apply the rearm label directly with the rearm command in Jig Send. Re-send older pending requests that still need to run.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "jig:rearm"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.289.0",
+      "actions": [
+        {
+          "id": "0.289.0#6b6b4ddd",
+          "strength": "advised",
+          "levels": ["configuration", "instructions"],
+          "description": "**Breaking:** The dispatcher orders ready pickups by overlap with work in flight and how long each pickup has waited. A free slot can take overlapping work. The retired `dispatch.epic_width` key is ignored and the dispatch receipt points to `dispatch.overlap`.",
+          "instruction": "Remove `dispatch.epic_width` and update runbooks that use it. To require one child at a time, use execution plan dependency edges or a serialized area. Configure `dispatch.overlap` to tune shared-file admission.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "dispatch.epic_width",
+              "absent": false
+            }
+          ]
+        }
+      ],
+      "retracts": ["0.244.0#b4855f8e"]
+    },
+    {
+      "version": "0.290.0",
+      "actions": [
+        {
+          "id": "0.290.0#bcbf3321",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "The [epic closure sweep](plugin/skills/do-item/README.md#the-epic-closure-sweep) proposes closure for delivered scope, identifies unfinished work for the backlog, and records a person's reply as the waiver. It checks the plan and moves outstanding checks before closing an accepted epic.",
+          "instruction": "To transfer person-only checks at epic closure, set `issue_tracker.person_checks` to the key of a standing open issue.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.296.0",
+      "actions": [
+        {
+          "id": "0.296.0#28d34c01",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "On Linear, an issue assigned within three minutes of its creation was never started: Linear leaves changes made in an issue's first three minutes out of its history, so the dispatcher found no assignment and refused the item on every tick. `jig send … assign` now waits until that window has passed before writing, and for an item already assigned to the factory identity whose history shows no assignment it refuses with the remedy (unassign it, then send again) instead of the bare \"already assigned\". The served-queue documentation and the operator skill say the same.",
+          "instruction": "A runbook that assigns a Linear item to the factory identity or a served person right after filing it should wait three minutes, or unassign and assign it again after them.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.299.0",
+      "actions": [
+        {
+          "id": "0.299.0#a163679e",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "**Breaking:** The dispatcher no longer starts an item that has no priority, assigned or from the ready pool, which it used to place after every low-priority item. The line lists the item in its queue with the priority it lacks; once a person sets one, or the steward's `facet` record fills it for an assigned item, the next tick ranks and starts it. A repository that wants such items started anyway sets `dispatch.missing_priority: start` ([configuration](plugin/CONFIGURATION.md#dispatch)).",
+          "instruction": "Give the items the dispatcher starts a priority, or set `dispatch.missing_priority: start` where the repository does not rank its items.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "dispatch.missing_priority",
+              "absent": true
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.306.0",
+      "actions": [
+        {
+          "id": "0.306.0#65aa9df6",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "**Breaking:** [`drive-exits.md`](plugin/protocol/drive-exits.md), now version 2, lists `UNSUPPORTED_CLI` as a `driver-only` exit: `drive.ts` exits `2` when it refuses to start, and `drive-status.ts` no longer reports it as a state, since every `gh` serves the evaluation's REST read. Its `driveStatusExit` in [data/drive-exits.json](plugin/protocol/data/drive-exits.json) is now `null`; `drive-status.ts` still exits `2`, with no report, on argument errors and when startup cannot resolve the repository or the pull request selector (which may be a network or authentication failure).",
+          "instruction": "A program that runs `drive-status.ts` itself reads its exit `2` as a startup refusal with no report, never as a state.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "UNSUPPORTED_CLI"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.308.0",
+      "actions": [
+        {
+          "id": "0.308.0#8fca8712",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "`pull_requests.trusted_automation` names the bots, such as Renovate and Dependabot, whose converged pull requests count as the repository's own for the Ready predicate, so they reach merge now instead of approve first. A listed bot's pull request qualifies only when its head is in the repository, every commit is the bot's own or a listed committer's, each signed for the account it names unless the entry says `signed: false`, every changed file, and the original path of a reported rename or copy, is within the entry's paths (by default `package.json` and the JavaScript lockfiles). Where the entry sets `update_types`, every dependency edit must be covered by the allowed types, and only a `package.json` is classified, by its dependency diff. A rename or copy the forge reports for a `package.json` must pass the path allowlist. Every changed `package.json`, those included, must show at least one classifiable change to an existing dependency's version or range, with no edit outside the recognized dependency-line shape, no unclassifiable version change and no dependency added or removed; a formatting-only edit to one manifest withholds the exception for the whole pull request. Only the textual patch is read, so the operator reviews what it cannot see: file modes are not compared, top-level dependency section names and keys must be unique because a duplicate's effective value cannot be determined, and a moved or copied manifest needs review of the effective install configuration at both locations and of the destination's whole contents, since unchanged fields such as `packageManager` can change their effect. The classifier does not see what the install consumes, and the drive host installs during a base merge or conflict resolution, before the Ready decision; the [configuration guide](plugin/CONFIGURATION.md#trusted-automation) says what that leaves to the operator. An entry without `update_types` skips manifest classification, so such an edit can still qualify; with `update_types` set, a direct top-level `packageManager` edit withholds the exception. Two-space and one-tab layouts are supported; a layout whose root dependency section opener reads as nested (such as four-space indentation), or unchanged context outside the patch grammar (such as an inline array), withholds the exception, which does not by itself decide the pull request's placement. A rename or copy the forge reports to a recognized lockfile needs a recognized lockfile name at its original path; a copy the forge reports as a plain addition has no original name and is judged on its destination alone. Any other destination is refused. A lockfile may accompany a classified `package.json` update without `lockfile` being listed; `lockfile` is needed only when lockfiles alone change. The Ready predicate does not validate lockfile contents, whether a lockfile accompanies a manifest update or is the only change, and does not check it against the manifest. The refusals are in [Trusted automation](plugin/CONFIGURATION.md#trusted-automation) in the configuration guide. Any fact that does not read withholds the exception, and the card's fact names the rule. The list is read from the default branch by the board, `jig ask` and the drive's merge-ready announcement, never from the pull request's own configuration, and the announcement takes the reviewer app, its check pattern and both hold labels from there too for a listed bot. Where no reviewer app is named, a person's approval is the witness and the exception grants nothing. A person still merges.",
+          "instruction": "Read the install warning in the configuration guide before listing a bot.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "pull_requests.trusted_automation",
+              "absent": false
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.311.0",
+      "actions": [
+        {
+          "id": "0.311.0#d1f7b422",
+          "strength": "required",
+          "levels": ["machine", "configuration"],
+          "description": "`routing.family_tiers` is kept as the older spelling of `routing.model_tiers`: a configuration that sets only it keeps its tier classification and precedence, applied under the new selection rules, which accept model identifiers that were refused before (a cataloged release identifier such as `claude-opus-5-5` can now be selected). One model declared under both with different tiers is refused. A `routing.family_tiers` key keeps its older grammar, a lone surrogate or NUL included, and `routing.efforts` names keep theirs; `routing.model_tiers` keys and selected models refuse it. **Breaking:** A selected model identifier that was accepted before can now fail: one that starts with a dash (such as `-preview`), or holds a control or bidirectional character, is refused as a selected model, even where `routing.family_tiers` still accepts the same string as a declaration key.",
+          "instruction": "Replace each affected `routing.models` or `routing.stages` selection, in the repository file, host user file or `JIG__ROUTING__…` override, with a valid identifier at the intended tier. Declare it in `routing.model_tiers` only if the catalog does not know it; then follow the [routing rules](plugin/CONFIGURATION.md#the-open-model-vocabulary).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.313.2",
+      "actions": [
+        {
+          "id": "0.313.2#f0227f38",
+          "strength": "advised",
+          "levels": ["machine", "instructions"],
+          "description": "`drives.ts --doctor` still sent a `GET /user` and an issue-comment read for every drive whose state carried an unreleased CI hold, on every run, all failing when its forge client had no login. The diagnosis of every CI hold and the recovery of every leftover record now share one question per run, whatever the run was asked to do. A client that names no login makes that one failing call, prints one line on standard error and nothing on standard output, and exits `4`, leaving the records for a later run; a run that needs no forge read asks nothing. `drives-read-only.ts` and `jig ask`, which read the doctor, report the same reason.",
+          "instruction": "A job that reads `--doctor`'s exit code treats `4` as the client naming no login, not as a finding. To confirm after upgrading, `jig budget --hours 3 --json` shows the failing `GET /user` and issue-comment reads of `skill:drives.ts` falling to about one per run on a host whose client has no login; before the change they were about 58 of each per run.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.320.0",
+      "actions": [
+        {
+          "id": "0.320.0#842a0166",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md) protocol is now version 2. Its drive-ledger schema constrains a parked question's person to a GitHub login, including an Enterprise Managed User login. Upgrade every host that reads a shared ledger before a managed user is routed a parked question; earlier hosts refuse the version 3 ledger.",
+          "instruction": "Upgrade every host that reads shared drive ledgers.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.323.0",
+      "actions": [
+        {
+          "id": "0.323.0#e336c93e",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "A claim made in an interactive session (`JIG_LAUNCH` unset), without `--for`, `--factory-ancestor` or `--work-batch`, refuses an item with an open `blocked_by` relation, or one whose blocker cannot be read (exit 3, `\"why\": \"blockers\"`, nothing written, the blockers and the consequence statement in its JSON), as a served claim already did; one the claim would refuse anyway reports that refusal instead. Such a claim reads the item's relations and each blocker once more. Dispatched and work-batch claims are unchanged.",
+          "instruction": "Where a runbook starts a blocked item by hand, have the person claim it with `--override-blockers \"<reason>\"` instead of removing the blocker link.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.324.0",
+      "actions": [
+        {
+          "id": "0.324.0#cf1afc07",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "**Breaking:** `tracker.ts create` and `update` now exit `3`, with only the reason on stderr, when the tracker or the repository's configuration refuses a well-formed request, such as filing an issue without a facet or a required label, a type or size the repository does not list, a sub-task as a parent, removing a Jira issue type, setting no priority on a Jira issue, or giving a label that stands for a facet, a field's value or a workflow state. These used to exit `2` and print the usage text after the reason. A malformed command line still exits `2` with the usage text, so a caller can now tell \"the command was wrong\" from \"the change was refused\".",
+          "instruction": "A runbook or script that reads exit `2` from `tracker.ts create` or `update` as an incomplete filing or any of these refusals (label, field value, workflow state, facet value, parent) should read exit `3` instead.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "gives a sub-task no children"
+            },
+            {
+              "kind": "text",
+              "value": "is not a type of this repository"
+            },
+            {
+              "kind": "text",
+              "value": "refused to file"
+            },
+            {
+              "kind": "text",
+              "value": "tracker.ts create"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.325.0",
+      "actions": [
+        {
+          "id": "0.325.0#56bfaad1",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md) protocol is now version 3. Its drive-ledger schema has one alternative per group of ledger versions and takes a managed login as a parked question's person only at ledger version 3. The chapter now also lists the re-arm request's schema. The version 2 data file and schema addresses on the site are withdrawn.",
+          "instruction": "A program that loads the comment-markers schemas or data file from the site moves to the version 3 addresses, or loads its own copy of version 2 as [Earlier versions are withdrawn](plugin/protocol/README.md#earlier-versions-are-withdrawn) says.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "protocol/comment-markers/v2"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.328.0",
+      "actions": [
+        {
+          "id": "0.328.0#5b755fe8",
+          "strength": "required",
+          "levels": ["configuration"],
+          "description": "**Breaking:** The [hidden comment markers](plugin/protocol/comment-markers.md) protocol is now version 5. Its drive-ledger schema narrows a parked question's person to the bounded login form above, so a ledger whose parked person is longer than 39 characters or has a leading, trailing or doubled hyphen now reads as malformed. Payload versions 1 through 3 retain their legacy recipient grammar; a writer uses version 2 when it carries a legacy recipient only, version 3 when it carries both a legacy and a managed recipient, and version 4 for strict managed-recipient records.",
+          "instruction": "Replace or remove a `dispatch.person` value. A tool that loads protocol URLs must move from the withdrawn v2 URLs to v5; a tool that bundles a v2 schema can keep using its local copy. A tool that validates drive ledgers against the schema loads version 5, which takes only GitHub's own login form. Existing v1 through v3 ledger readers remain compatible with their previously accepted recipients.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.332.0",
+      "actions": [
+        {
+          "id": "0.332.0#7217efdc",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** Every launch, a subscription account's included, starts with nothing of the routing namespace of the host's environment: variables named `ANTHROPIC_…`, `OPENAI_…`, `AZURE_OPENAI_…`, `CLAUDE_CODE_USE_…`, `CLAUDE_CODE_SKIP_…` and `CODEX_…`, `CLAUDE_CODE_OAUTH_TOKEN` and `AWS_BEARER_TOKEN_BEDROCK` are removed whatever their letter case and whatever `process.env_keep` keeps, so a host's `ANTHROPIC_BASE_URL` or auth token can no longer send a repository's code to a provider its allow list does not name.",
+          "instruction": "A host that routes its subscription passes through such a variable sets it in the account's `config_dir` (Claude Code's `settings.json` `env`), or lists a provider account for that endpoint instead.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "ANTHROPIC_BASE_URL"
+            },
+            {
+              "kind": "text",
+              "value": "CLAUDE_CODE_USE_BEDROCK"
+            }
+          ]
+        },
+        {
+          "id": "0.332.0#975b2e2e",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** `credential_env` refuses a name the process runtime never passes on (`PATH`, `NODE_OPTIONS`, `BUN_OPTIONS`, `ENV`, `BASH_ENV`, `LD_` and `DYLD_` variables, a vendor credential or directory, `CODEX_` variables) and a routing variable, since a launch's wrapper runs with those variables.",
+          "instruction": "Remove such a name from `credential_env` in `~/.jig/dispatch.yaml`; the file does not load until then.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.336.0",
+      "actions": [
+        {
+          "id": "0.336.0#d93420cb",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "The `pickup`, `rearm` and `followup` rows of `routing.stages` now take effect; until now only the steward read its row. do-item's route selects the model for the item's tier from the `pickup` row before `routing.models`, and its reasons name the field that chose the model. A drive the dispatcher starts runs as the `rearm` stage: its passes resolve their tiers through that row first, and with no `drive.pass_model` a Claude Code pass runs on the row's `claude-code.standard` model where it names one. A follow-up's pass runs on the `followup` row's `standard` model for the account's runtime where the row names one, and on the agent's own model otherwise. [Where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary) has the details.",
+          "instruction": "A host or repository that already sets one of these rows should check that the model it names is the one it wants for that stage, since the row now applies.",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "routing.stages.followup",
+              "absent": false
+            },
+            {
+              "kind": "config",
+              "value": "routing.stages.pickup",
+              "absent": false
+            },
+            {
+              "kind": "config",
+              "value": "routing.stages.rearm",
+              "absent": false
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.342.0",
+      "actions": [
+        {
+          "id": "0.342.0#0d4e4e51",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Jig's dispatcher checks served Jira projects for updates on a separate timer and wakes each repository in a project scope when an issue changes. The probe defaults to five minutes and uses Jira's hourly quota headers when available to calculate its minimum interval.",
+          "instruction": "Run `jig dispatch install --yes` on hosts that serve Jira to install the probe's timer.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.346.0",
+      "actions": [
+        {
+          "id": "0.346.0#e69cdd19",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "`jig:ready` is the merge signal: where the pull request state labels are on (`dispatch.labels.enabled`), the dispatcher's tick grants it from facts read on a pull request's head, whatever route finished it (a converged drive, or work finished by hand): no conflict, every required check green, no unresolved review thread, no park or need waiting on a person, not a draft, the named reviewer app's check on the head neither missing nor failed, and no drive running. It is exactly the dispatch board's Ready to merge, which `jig ask` and the merge-ready announcement read too, and the board's cards name the route. It is withdrawn when a fact stops holding (a push, a conflict, a failed required check, a new thread or park, a return to draft), never because the pull request only fell behind its base. `jig:converged` is unchanged and still means only that the drive converged; a pull request a drive finished carries both ([labels chapter](plugin/protocol/pr-labels.md#readiness-label), [ADR-0029](docs/adr/ADR-0029-merge-readiness-is-read-from-facts.md)).",
+          "instruction": "Merge from `jig:ready` rather than `jig:converged`; a repository that copied drive-pr's optional `state-labels.yml` workflow copies it again, so a push removes `jig:ready` before the next tick.",
+          "hints": [
+            {
+              "kind": "file",
+              "value": ".github/workflows/state-labels.yml"
+            },
+            {
+              "kind": "text",
+              "value": "jig:converged"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.351.0",
+      "actions": [
+        {
+          "id": "0.351.0#e143f5d5",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** Dispatch defaults to the process runtime on Linux and macOS.",
+          "instruction": "Set `runtime: orca` to keep Orca workspaces, or finish pending launches first, list tracker and forge credential variables in `process.env_keep` and configure `notify.channels`; see the `runtime` field in [CONFIGURATION.md](plugin/CONFIGURATION.md).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.357.0",
+      "actions": [
+        {
+          "id": "0.357.0#8497c5b7",
+          "strength": "advised",
+          "levels": ["machine", "configuration"],
+          "description": "A dispatched follow-up pass runs on the standard tier for its account's runtime: the `followup` row of `routing.stages`, else `routing.models`, else the runtime's default (`sonnet` on Claude Code, `gpt-5.6-terra` on Codex), where it used to keep the agent's own model unless the stage row named one. A runtime with no cell anywhere still keeps the agent's own model.",
+          "instruction": "A host user file or repository that sets `routing.models` now chooses follow-up models too; to keep follow-ups on another model, set `routing.stages.followup.models.<runtime>.standard` ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "routing.models",
+              "absent": false
+            }
+          ]
+        },
+        {
+          "id": "0.357.0#4b6fd605",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "**Breaking:** The steward runs on the standard tier, chosen as a follow-up's is, instead of the complex tier, and keeps the agent's own model where no cell names one; a routing section that does not read holds its launch with the reason. A `complex` cell in the `steward` row of `routing.stages` no longer chooses its model.",
+          "instruction": "To keep a stronger model for the steward, move the cell to `routing.stages.steward.models.<runtime>.standard` ([where each stage reads its row](plugin/CONFIGURATION.md#the-open-model-vocabulary)).",
+          "hints": [
+            {
+              "kind": "config",
+              "value": "routing.stages.steward",
+              "absent": false
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.359.0",
+      "actions": [
+        {
+          "id": "0.359.0#0acf666f",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "`check-fields.ts check --issue <key>` checks one issue as it is opened: its type, priority and size, and a label of every group and category the label taxonomy requires. With `--settle` it reads an incomplete issue again before judging it, and with `--yes` moves it to triage with a comment naming what it lacks ([file-issue](plugin/skills/file-issue/README.md)).",
+          "instruction": "Run it on each new issue, on GitHub from a workflow on `issues: { types: [opened] }`.",
+          "hints": []
+        },
+        {
+          "id": "0.359.0#5df3ebbe",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "A label category can be `required: true`, with `not_required_on`, as a group can: label validation, the filing check and deferred review findings then ask for at least one of its labels.",
+          "instruction": "Mark a category required only once every machine that files has this version, since an older one refuses the key; map it in the change-area catalog's tracker labels so deferrals can derive it, and set `followup.release_item_labels` where releases are tracked.",
+          "hints": []
+        },
+        {
+          "id": "0.359.0#182e03d0",
+          "strength": "advised",
+          "levels": ["configuration"],
+          "description": "`followup.release_item_labels` names the labels the dispatcher files a release tracker item with ([configuration](plugin/CONFIGURATION.md)).",
+          "instruction": "Set it only once every machine that runs the dispatcher or follow-ups has this version, since an older one refuses the key.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.361.0",
+      "actions": [
+        {
+          "id": "0.361.0#9731eeeb",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "The hub applies GitHub and Linear deliveries to its retained copy, checks active pull requests every ten minutes, and runs an hourly reconciliation sweep. Enrolled hosts can request the copy and its last confirmation time. Concurrent stale reads of the same target share one refresh.",
+          "instruction": "To enable Linear reconciliation on a hub that receives Linear webhooks, configure its application's read-only OAuth access token in `webhooks.linear.token_file`. [Hub setup](plugin/hub/README.md#the-linear-application).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.366.0",
+      "actions": [
+        {
+          "id": "0.366.0#dabdd808",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A provider account's `credential_command` runs in the home directory. It accepts only absolute search directories and command targets outside the launch checkout, after resolving symlinks.",
+          "instruction": "Use a bare command found on an absolute search directory outside the checkout, or an absolute command path; replace relative paths, symlinks into the checkout, and relative arguments such as `./vault.yaml`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.0",
+      "actions": [
+        {
+          "id": "0.367.0#10a00037",
+          "strength": "required",
+          "levels": ["configuration"],
+          "description": "**Breaking:** GitHub Issues ready pools in labels mode must use a labeled state or explicitly set `dispatch.pool.allow_implicit_todo: true` to keep admitting newly filed issues without a state label.",
+          "instruction": "If you use GitHub Issues in labels mode, check `dispatch.pool.states`: when it includes the implicit `todo` state, choose a labeled state or set `dispatch.pool.allow_implicit_todo: true`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.1",
+      "actions": [
+        {
+          "id": "0.367.1#67c40300",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "When an initial drive attempt leaves an open pull request without a drive ledger, `jig ask` shows why automatic arming is held at the current head. After fixing the launch problem, an operator can use `jig send … rearm` to request one new attempt at that head. The retry refuses an unreadable or uncertain local drive lock, and a reservation cancelled before launch does not consume it.",
+          "instruction": "Before using recovery on a repository dispatched by several hosts, update Jig on each of them. An older dispatcher can remove the retry request before an updated host acts on it.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.367.2",
+      "actions": [
+        {
+          "id": "0.367.2#25f8291b",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "Check the Claude Code and Codex account settings before admitting a provider account that relies on its harness's default endpoint. Hold the account when its configured route cannot be verified against the provider's approved hosts.",
+          "instruction": "When a provider account no longer starts, correct or remove the unapproved endpoint in its settings, or add the intended host to `provider_hosts`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.384.0",
+      "actions": [
+        {
+          "id": "0.384.0#a850e5a2",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Before a scheduled job (`jig gc`, the dispatcher, a woken tick) runs anything from the installed plugin copy, its launcher checks that the copy is a release: the copy's git tree id (the hash git gives its file paths, git modes and bytes) must equal what the clone of the `jig` marketplace that Claude Code or Codex keeps holds in its current commit, or in a commit that records the copy's version, unless a rollback withdrew that version. A marketplace pinned at a tag or following `main` keeps working. A copy that was edited after it was installed, one whose version the clone no longer records, one whose marketplace is registered from a local folder and one that cannot be checked are refused with a named reason (`modified-copy`, `no-release-record`, `unverifiable`) on the job's error output and in a `refusal.json` file beside the launcher. The scheduled upgrade checks the installed copy before it runs it, and the job's copy is checked again after the upgrade. `jig doctor` fails the job's launcher check while that record stands, naming the reason beside the launcher check's own result; the next run that passes the check clears the record. The check starts with a launcher copy that has it: a scheduled upgrade refreshes the copies. The `jig` command you run yourself is not checked.",
+          "instruction": "After the release reaches a host, run `jig upgrade --jobs-only` if the host has upgrades off or is pinned, then `jig doctor`. When it names a refused copy, do what the reason says: for `modified-copy`, delete the folder it names and reinstall the plugin through the agent tool; otherwise run `jig upgrade`.",
+          "hints": []
+        },
+        {
+          "id": "0.384.0#da171dc6",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A plugin that Claude Code loads in place from a local folder, or that either tool installs from a marketplace registered from a local folder, no longer runs the scheduled jobs: the launcher refuses it (`loaded-in-place`, `no-release-record`).",
+          "instruction": "On a host whose jobs run from such a plugin, remove the local `jig` marketplace and install the plugin from a release channel, following \"Switching channels\" under \"Release channels\" in `plugin/README.md`; `jig upgrade` alone keeps the local registration.",
+          "hints": [
+            {
+              "kind": "plugin-source",
+              "value": "path"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.392.0",
+      "actions": [
+        {
+          "id": "0.392.0#a8cea40e",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Shared-account quota reserves in `dispatch.yaml` and `dispatch.local.yaml`: accounts can declare `outside_consumers` and a per-window `reserve` (free percentage kept for outside consumers, such as `reserve: { weekly: 20 }`). Admission reads Codex rollout `rate_limits` dynamically from each account's configured `config_dir`, stops admitting new launches at or above `100% - reserve`, resumes once the window resets, and holds shared Codex accounts closed as unread when their usage telemetry cannot be read, may be incomplete, or lacks a reserved window.",
+          "instruction": "On dispatcher hosts where a subscription login is shared with an outside consumer, declare `outside_consumers` and `reserve` on that account in `dispatch.local.yaml` and verify with `jig dispatch line --json`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.394.0",
+      "actions": [
+        {
+          "id": "0.394.0#d9fd0fb2",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "The `plan-epic` skill. It reads an epic and its children through the tracker interface, finds what is wrong (cycles, stale or reversed blockers, missing sizes, a plan out of date), records each real dependency as the tracker's own `blocks` relation (a conflict between two children stays in the plan and its block, never a relation), derives priorities from one rule, and writes the epic's plan section with the `execution-plan-v1` block that `/jig:do-item` and the dispatcher read. Plans are parallel by default: an edge is written only for a real dependency or a severe overlap. Run again when the epic's shape moves, it applies the mechanical changes on its own and asks one approval, as a digest of the rows shown, for closures, priority changes and dropped blockers. `sweep` ranks every open epic of the tracker's scope by plan health without writing. See the [plan-epic README](plugin/skills/plan-epic/README.md).",
+          "instruction": "A repository that kept its own copy of the planner deletes it and points its instructions, and anything that reads the planner's exit codes, at `/jig:plan-epic`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.0",
+      "actions": [
+        {
+          "id": "0.399.0#e937c031",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "On a host enrolled in a [hub](plugin/hub/README.md), a drive pass that waits for its reviewer or for GitHub to show a push reads its pull request from the hub's copy. Each waiting status evaluation makes one hub `read` under the host's watch credential, where it made about four GitHub requests, and takes the pull request's header, its head's check runs and statuses, its reviews and its comments from the copy wherever the hub holds them whole and confirmed within 10 minutes. Everything else, every verdict that ends the wait, and every read before the drive acts (marking ready, pushing, resolving threads, reading its ledger) still come from GitHub. A copy that is stale, held at the hub's limits or absent, and a hub that does not answer, send the evaluation to GitHub as without a hub. `jig budget` counts each evaluation as `drive-status hub evaluation served`, `drive-status hub evaluation direct (<why>)` or `drive-status hub evaluation ends-wait` (a served one whose verdict was gathered again from the forge), and the families a served one read.",
+          "instruction": "Upgrade the hub before its hosts: an older hub refuses the watch credential's reads, and its hosts' drives then read GitHub as before.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.399.1",
+      "actions": [
+        {
+          "id": "0.399.1#9bdf9b07",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "When a tracker rewrites a freshly written `## Execution Plan` section into a form the canonical hash still cannot reconcile, `apply` now stops with a distinct explained failure (exit `15`, listing the section as written and unverified in one audit comment) instead of leaving a `renderPlan` residue that subsequent runs rewrite in a loop.",
+          "instruction": "Where your runbooks describe `/jig:plan-epic apply` as safe to repeat after exit `4`, add that exit `15` means the tracker rewrote the section and the saved text should be inspected first.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "plan-epic"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.404.0",
+      "actions": [
+        {
+          "id": "0.404.0#2b1337cc",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Serve `/feed` on the hub's feed listener (its private Unix socket or secret-guarded loopback port, never the webhook tunnel) with per-host-partition cached projections (`hub_feed_projections`), `hello`, `snapshot`, `changes`, `log.rows`, `receipt.get` and `thread.get`, and per-viewer repository grants (`feed.grants`) applied and audited in `hub_enrollment_audit` when the hub starts.",
+          "instruction": "No viewer is granted by default, so to use the feed name each viewer in the hub settings' `feed.grants` and restart the hub.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.415.0",
+      "actions": [
+        {
+          "id": "0.415.0#9f61f7e3",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Provider accounts in `dispatch.yaml` (and host-local overrides in `dispatch.local.yaml`) now accept `accounts[].context_window` on harnesses that declare a context-window override (`claude-code`) to pass a gateway or custom model's real token window to dispatched passes via `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (plus `CLAUDE_CODE_DISABLE_1M_CONTEXT=1` when `accounts[].model` carries a `[1m]` suffix with a declared window under 1,000,000), while stripping ambient host values from launches ([configuration reference](plugin/CONFIGURATION.md#provider-accounts)).",
+          "instruction": "Set `context_window` on Claude Code provider accounts whose gateway model ID is unrecognized by Claude Code so auto-compaction matches the model's real window.",
+          "hints": []
+        },
+        {
+          "id": "0.415.0#6f4a2469",
+          "strength": "advised",
+          "levels": ["machine"],
+          "description": "Dispatched `claude-code` provider launches now provision workspace trust (`projects[\"<path>\"].hasTrustDialogAccepted: true`) in a fresh claimed profile's `.claude.json` for both the primary repository checkout and the launch workspace before starting a stage, so headless passes honour tracked `.claude/settings.json` permissions without an interactive trust prompt. Existing profiles are never replaced, because Claude Code can update them without participating in Jig's lock.",
+          "instruction": "Provision every required path before first use of a provider profile.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.417.0",
+      "actions": [
+        {
+          "id": "0.417.0#ff3577f6",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "Marked the explicit-only `audit`, `capacity`, `design-brief-builder`, `orchestrate`, `plan-epic`, and `review-reflections` skills with `disable-model-invocation: true` (removing redundant `user-invocable: true` on `design-brief-builder`) so they stay invocable by `/jig:<name>` and routable via `/jig:jig` without consuming the always-loaded session discovery listing. This is Claude Code frontmatter only; Codex keeps its own control.",
+          "instruction": "Claude Code no longer selects these skills on its own, so invoke them explicitly with `/jig:<name>`.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.418.0",
+      "actions": [
+        {
+          "id": "0.418.0#325da18d",
+          "strength": "required",
+          "levels": ["instructions"],
+          "description": "**Breaking:** Deduplicated sibling JSON structures in `summary-findings.ts` (`unaddressed` lists fingerprints, `ignoredBacklog` omits comment prose), `get_issue.ts` (`sub_issue_analysis` references child issue keys instead of repeating child objects), and `change-areas` `emit.ts` (`flags` omits unset entries).",
+          "instruction": "Read an absent `flags` area as not set rather than unknown, and resolve a child key through `get_issue.ts` before reading the child's title or state; the shipped do-item and change-areas instructions say so.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "every area: affected or not"
+            },
+            {
+              "kind": "text",
+              "value": "key, title and state"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.426.0",
+      "actions": [
+        {
+          "id": "0.426.0#ad2de22f",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "The hub assigns a renewable owner lease to one dispatcher per repository. Owner duties pause when the hub cannot confirm permission. Drives and pickups continue. `jig hub release-owner --to HOST-ID` drains the lease and gives one enrolled host a signed proof for offline ownership until its fixed cutoff. An interrupted release can be retried for the same host. Undo revokes the proof and waits for every enrolled host.",
+          "instruction": "Upgrade enrolled dispatchers and let earlier ticks and owner-only passes finish before upgrading the hub. Keep one explicit owner until the other candidates verify lease support. [Repository owners](plugin/hub/README.md#repository-owners).",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.434.0",
+      "actions": [
+        {
+          "id": "0.434.0#05f3e08c",
+          "strength": "advised",
+          "levels": ["instructions"],
+          "description": "The parent-status decision (`reconcile_parent_status.ts`) reads an epic's acceptance before it proposes `done`. A clean `ACCEPT`, or a recorded waiver where no review judged the epic, allows the move, still capped by `manual-ops` and `do_item.post_merge_state`. A newest `REJECT` or invalid verdict, and an epic with no verdict and no waiver, return the new `acceptance_required` verdict, which names `/jig:accept-epic` and leaves the epic open; a waiver never overrides a `REJECT` or an invalid verdict. Comments that could not be read keep the epic open too, and the reason says to read them again. An `ACCEPT-WITH-FOLLOWUPS` returns the new `followups_required` verdict, which names `epic-sweep.ts --settle-followups` and a fresh `/jig:accept-epic`. Ordinary parents keep their rules; where the supplied answers do not say whether the parent is an epic (the native transport), the script reads it from the parent's labels and native type, and holds the parent open when epics are told by type and no type was read. The tails' reason now names `/jig:accept-epic` instead of a skill that does not exist.",
+          "instruction": "Close an epic through `epic-sweep.ts --close-accepted`, not `tracker.ts transition <EPIC> done`, and read its comments into the reconciler's input as `/jig:do-item` Step 5a describes.",
+          "hints": [
+            {
+              "kind": "text",
+              "value": "reconcile_parent_status"
+            }
+          ]
+        }
+      ],
+      "retracts": []
+    },
+    {
+      "version": "0.437.0",
+      "actions": [
+        {
+          "id": "0.437.0#c59cc018",
+          "strength": "required",
+          "levels": ["machine"],
+          "description": "**Breaking:** A hub viewer whose `feed.grants` entry lists repositories reads only the public facts of those repositories. Accounts, slots, workspaces, paths, receipts, releases, the scoreboard, needs about the host itself, the reasons a run wrote and the hub's own health go to a viewer granted `all`.",
+          "instruction": "In the hub's settings file, grant `all` to each viewer who runs the hosts, then restart the hub.",
+          "hints": []
+        }
+      ],
+      "retracts": []
+    }
+  ]
+}

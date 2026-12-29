@@ -7,22 +7,20 @@
  *
  *   bun decision-sheet.ts render <source.json> [--template compact|document] [--out <dir>] [--require-fresh]
  *   bun decision-sheet.ts validate <source.json>
+ *   bun decision-sheet.ts park <source.json> --call <id> [--class <class>]
  *   bun decision-sheet.ts trigger --facets <a,b> --options <n,m> [--human-asked]
  *   bun decision-sheet.ts extract <sheet.html>
  *   bun decision-sheet.ts template <sheet.html>
- *   bun decision-sheet.ts stale-attachments --keep <attachment-id> < issue.json
  *
  * Exit codes: 0 ok · 1 usage or invalid input · 3 `--require-fresh` and the
  * freshness check failed, a cited file changed since `verifiedAt.commit`, or a
  * cited path does not exist at that commit (nothing written).
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import {
-  type AttachmentRow,
-  sheetAttachmentTitle,
-  staleSheetAttachments,
-} from "./attachments.ts";
+import { sheetAttachmentTitle } from "./attachments.ts";
+import { SHEET_ATTACHMENT_TITLE_PREFIX } from "./labels.ts";
 import {
   adrDirectory,
   assertRepositoriesConfigured,
@@ -41,6 +39,7 @@ import {
   type SheetTemplate,
 } from "./html-shared.ts";
 import { renderComment, renderElaboration, sheetFilename } from "./markdown.ts";
+import { parkFromSheet } from "./park.ts";
 import {
   decisionStatus,
   parseSource,
@@ -67,16 +66,18 @@ const VALUE_FLAGS = new Set([
   "--facets",
   "--options",
   "--template",
+  "--call",
+  "--class",
 ]);
 
 /** Every flag each command accepts. A flag outside it is a typo, never ignored. */
 const COMMAND_FLAGS: Record<string, readonly string[]> = {
   validate: [],
+  park: ["--call", "--class"],
   render: ["--require-fresh", "--out", "--template"],
   trigger: ["--facets", "--options", "--human-asked"],
   extract: [],
   template: [],
-  "stale-attachments": ["--keep"],
 };
 
 function rejectUnknownFlags(command: string, args: string[]): void {
@@ -138,11 +139,44 @@ function numbers(value: string | undefined, name: string): number[] {
   });
 }
 
-function main(argv: string[]): number {
-  const [command, ...args] = argv;
+function checkFlags(command: string | undefined, args: string[]): void {
   if (command !== undefined && command in COMMAND_FLAGS)
     rejectUnknownFlags(command, args);
+}
+
+function parkCommand(args: string[]): number {
+  const source = readSource(positional(args, "<source.json>"));
+  const callId = flag(args, "--call");
+  if (callId === undefined) throw new UsageError("--call <id> is required");
+  const parkClass = flag(args, "--class");
+  const result = parkFromSheet(
+    source,
+    callId,
+    parkClass === undefined ? {} : { class: parkClass },
+  );
+  if (!result.ok) {
+    console.error(result.failure.reason);
+    return 1;
+  }
+  console.log(formatJson(result.value));
+  return 0;
+}
+
+function unknownCommand(command: string | undefined): never {
+  throw new UsageError(
+    `unknown command ${command ?? "(none)"}; use ${Object.keys(COMMAND_FLAGS).join(", ")}`,
+  );
+}
+
+function main(argv: string[]): number {
+  // `formatJson` reads `--pretty` from argv; this only accepts it beside
+  // the command's own flags.
+  const [command, ...rest] = argv;
+  const args = rest.filter((arg) => arg !== "--pretty");
+  checkFlags(command, args);
   switch (command) {
+    case "park":
+      return parkCommand(args);
     case "validate": {
       const source = readSource(positional(args, "<source.json>"));
       assertRepositoriesConfigured(
@@ -206,25 +240,26 @@ function main(argv: string[]): number {
       writeFileSync(files.comment, renderComment(source));
       const size = Buffer.byteLength(html);
       console.log(
-        JSON.stringify(
-          {
-            id: source.id,
-            status: decisionStatus(source),
-            template,
-            trigger: triggerForSource(source),
-            freshness,
-            files,
-            attachment: {
-              filename: sheetFilename(source),
-              contentType: "text/html",
-              size,
-              title: sheetAttachmentTitle(source.id),
-              subtitle: `${decisionStatus(source)} · facts verified ${source.verifiedAt.date} @ ${source.verifiedAt.commit}`,
-            },
+        formatJson({
+          id: source.id,
+          status: decisionStatus(source),
+          template,
+          trigger: triggerForSource(source),
+          freshness,
+          files,
+          // What `tracker.ts attach` reads: this sheet replaces the
+          // issue's older one once the issue lists it.
+          attachment: {
+            path: files.sheet,
+            filename: sheetFilename(source),
+            contentType: "text/html",
+            size,
+            title: sheetAttachmentTitle(source.id),
+            subtitle: `${decisionStatus(source)} · facts verified ${source.verifiedAt.date} @ ${source.verifiedAt.commit}`,
+            replace: true,
+            replaceTitlePrefix: SHEET_ATTACHMENT_TITLE_PREFIX,
           },
-          null,
-          2,
-        ),
+        }),
       );
       return 0;
     }
@@ -244,7 +279,7 @@ function main(argv: string[]): number {
           `--facets takes stakeholder names (${STAKEHOLDER_FACETS.join(", ")}); not: ${unknown.join(", ")}`,
         );
       console.log(
-        JSON.stringify(
+        formatJson(
           sheetTrigger({
             stakeholderFacets: facets,
             optionCounts: numbers(flag(args, "--options"), "--options"),
@@ -258,7 +293,7 @@ function main(argv: string[]): number {
       const source = parseSource(
         extractSource(readFileSync(positional(args, "<sheet.html>"), "utf8")),
       );
-      console.log(JSON.stringify(source, null, 2));
+      console.log(formatJson(source));
       return 0;
     }
     case "template": {
@@ -268,39 +303,23 @@ function main(argv: string[]): number {
       );
       return 0;
     }
-    case "stale-attachments": {
-      const keep = flag(args, "--keep");
-      if (!keep) throw new UsageError("--keep <attachment-id> is required");
-      const input: unknown = JSON.parse(readFileSync(0, "utf8"));
-      const rows = Array.isArray(input)
-        ? input
-        : (input as { attachments?: unknown }).attachments;
-      if (!Array.isArray(rows))
-        throw new UsageError(
-          'stdin must be an attachment array or an issue object with "attachments"',
-        );
-      console.log(
-        JSON.stringify(staleSheetAttachments(rows as AttachmentRow[], keep)),
-      );
-      return 0;
-    }
     default:
-      throw new UsageError(
-        `unknown command ${command ?? "(none)"}; use render, validate, trigger, extract, template or stale-attachments`,
-      );
+      return unknownCommand(command);
   }
 }
 
-if (import.meta.main) {
+function runCommand(argv: string[]): number {
   try {
-    process.exit(main(process.argv.slice(2)));
+    return main(argv);
   } catch (err) {
     if (err instanceof SourceError || err instanceof UsageError) {
       console.error(err.message);
-      process.exit(1);
+      return 1;
     }
     throw err;
   }
 }
+
+if (import.meta.main) process.exit(runCommand(process.argv.slice(2)));
 
 export { main };

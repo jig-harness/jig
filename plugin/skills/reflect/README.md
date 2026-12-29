@@ -29,12 +29,14 @@ Contents: [the loop](#the-loop) · [turning it on](#turning-it-on) ·
 
 1. **Capture.** While a session works, a finding goes into the session's
    [journal](#the-journal), a file in its own worktree. A skill can write one
-   itself (the review loop records a review that took many rounds); the agent
-   writes one when something goes wrong.
+   itself (the review loop records a review that took many rounds, and
+   the `hotspots` operation of `reflect.ts` notes the conflict hotspots a merge-conflict report
+   measured); the agent writes one when something goes wrong.
 2. **Reflect.** At a natural end (a converged drive, an addressed review, the
    end of a session, before a worktree is removed), `reflect` reads the
    journal, adds what the session itself observed, merges duplicates, names
-   each finding's class, and decides what to contribute.
+   each finding's [reflection class](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#reflection-class),
+   and decides what to contribute.
 3. **Store.** The contributed findings go to the shared
    [store](#the-store-contract): a folder, or any other store behind the same
    contract. Every repository on the machine (or in the team) contributes to
@@ -113,7 +115,7 @@ the [JSONL](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) format:
 | `change` | Where the finding came from: the repository (its `origin` remote without protocol or `.git`, or, without one, `local/<folder>-<hash>`, the hash taken from the folder's path), the branch, and the pull request and issue when known. The issue is read from the branch name, under the configured tracker's key shape and `pull_requests.branch_name` (`eng-12-retry` names `ENG-12` on Linear, `12-retry` names `#12` on GitHub Issues) |
 | `kind` | `error` (something went wrong or cost time), `opportunity` (something could work better) or `unhelpful-content` ([instruction text that cost context without helping](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)) |
 | `severity` | `high`, `medium` or `low`; for an opportunity or unhelpful content, its priority on the same scale |
-| `class` | A short kebab-case name for the failure shape, not the incident: `narrow-fix-per-round`, `instruction-missing-precondition`. Findings of one class are counted together, so a class already in the store is reused when it fits |
+| `class` | A short kebab-case name for the failure shape, not the incident: `narrow-fix-per-round`, `instruction-missing-precondition`. Findings of one class are counted together. Reuse a class from the store or the [class vocabulary](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#class-vocabulary) when it fits. A [conflict hotspot](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)'s finding takes the cause the merge-conflict history report gave it (`derived`, `structural`, `echo`, `version`, `sequence`, `tally`, `append`, `packed-list`, `adjacent` or `overlap`, as [resolve-conflicts](../resolve-conflicts/SKILL.md#where-past-merges-conflicted-the-history-report) defines them) |
 | `target` | What the finding is about: `{"scope":"repository","name":"AGENTS.md"}` for the repository's own scaffolding, `{"scope":"tool","tool":"jig","name":"drive-pr"}` for a shared tool |
 | `title`, `description`, `suggested_fix` | What happened and the concrete change that would have prevented it |
 | `time_cost_minutes` | Optional: the time the problem cost |
@@ -145,10 +147,10 @@ Every event, finding and decision alike, carries the session that wrote it:
 - **`jig_version`** is read from the plugin's own manifest.
 - **`harness`** is read from the environment the harness sets: Claude Code
   sets `CLAUDECODE` and `CLAUDE_CODE_ENTRYPOINT`, Codex sets variables named
-  `CODEX_…`. A wrapper that runs the harness adds its own variables; the two
-  recognised so far are Herdr (`HERDR_ENV=1`) and Conductor (`CONDUCTOR_…`),
-  and under any other `wrapper` is `null`. A harness that sets none is
-  stated by the agent.
+  `CODEX_…`. A wrapper that runs the harness adds its own variables; the
+  recognised ones are Herdr (`HERDR_ENV=1`), Conductor (`CONDUCTOR_…`) and
+  Orca (`ORCA_…`), and under any other `wrapper` is `null`. A harness that
+  sets none is stated by the agent.
 - **`model`** is stated by the agent: no harness exposes it to a script.
 - **`skills`** are the skills the session used, as the agent knows them; a
   skill that writes to the journal itself adds its own name.
@@ -291,18 +293,14 @@ any other.
 | `list` | `{"since":…}` (optional) | JSONL events | Every event, or every event at or after `since`, each id once: copies of one event are returned as one, and of different events under one id, the one whose stored text sorts first. A store may ignore `since` and return all. It never returns a ranked, capped or partial set: when it cannot read everything, it exits non-zero. Naming a finding's class works from this listing, and a capped one cannot show that a class does not exist, so the class would be coined again under a new name |
 | `diagnose` | none | JSONL notices | What the store holds that disagrees with the events as `list` returns them, one notice per line: `{"kind":"id-conflict","id":…,"copies":[{"ref":…,"text":…}]}` for different events under one id, `{"kind":"status-edited","ref":…,"shown":…,"computed":…}` for a status a person changed by hand where a store shows one, and `{"kind":"untrusted-record","ref":…}` for records a store ignored because of who wrote them. A store with none of these returns nothing |
 
-Exit codes: 0 done; 1 failed (the reason on standard error); 2 usage; 3
-unavailable (unreachable, or not signed in), which `reflect` treats as "keep
-the findings in the journal" rather than an error.
-
-**Deadlines.** The caller runs every operation under
-`reflection.timeout_sec` (default 120 seconds), and `list` and `diagnose`
-under five times that, since they read the whole store; when the deadline
-passes, the caller stops the store command and everything it started, then
-treats the operation as unavailable. A store bounds its own retries to fit
-inside that deadline. An `append` cut off part-way is safe to repeat: ids are
-fixed before the first attempt, and the journal still holds every finding not
-yet marked contributed.
+The [repository commands chapter](../../protocol/repo-commands.md) gives
+`reflection.command`'s success and unavailable exits, invocation and
+deadline rules. A failed operation exits 1 with the reason on standard
+error; a usage error exits 2. Read the chapter when implementing a store
+so its unavailable answer leaves findings in the journal and its retries
+fit inside the caller's deadline. An append interrupted part-way is safe
+to repeat: ids are fixed before the first attempt, and the journal still
+holds every finding not yet marked contributed.
 
 A store must not change an event it returns: `list` gives back each event as
 `append` received it. What a store shows people beside the events is its own
@@ -526,9 +524,10 @@ the command above).
 - **The record is in the comments.** Below each finding and each decision,
   in a collapsed section named *Record*, is its event as one line in a
   `json jig-reflection-event` code block. `list` reads events from these
-  blocks and nothing else; a store comment opens with the line
-  `<!-- jig-reflection-events -->`, and other comments are left alone, so
-  people discuss a finding in comments of their own. A record that does not
+  blocks and nothing else. A store comment opens with the event marker
+  for `reflection-github-store` in the
+  [hidden comment markers chapter](../../protocol/comment-markers.md#the-kinds-that-carry-markers);
+  use it to distinguish records from comments where people discuss a finding. A record that does not
   hold a valid event is an error naming its comment. In the readable text,
   `@` and `#` are kept from mentioning people or linking issues.
 - **Only writers' records count.** A comment is read as a record only when
@@ -580,10 +579,10 @@ the command above).
 
 ## Command store
 
-`reflection.store: command` runs `reflection.command` (a list of words, or a
-line split on spaces with quotes keeping words together; no shell runs it) as
-the store, with the operation appended. That is how a repository or a person
-plugs in a store of their own; run the conformance suite against it first.
+`reflection.store: command` chooses a repository's own store. The
+[repository commands chapter](../../protocol/repo-commands.md) gives
+`reflection.command`'s invocation; run the conformance suite against a new
+store before using it.
 
 ## Where reflection is asked for
 
@@ -593,6 +592,7 @@ Only when reflection is on; when it is off nothing below happens.
 |-------|--------------|
 | [`drive-pr`](../drive-pr/README.md) | `drive-status.ts` reports `reflectDue`, and `drive.ts` arms `$DRIVE_PR_REFLECT_DUE`, when the review rounds since the last reflection pass the threshold; the pass runs `/jig:reflect` and records it with the `set-reflected` operation of `drive-state.ts` |
 | [`resolve-review-comments`](../resolve-review-comments/README.md) | `await-round.ts`, at wind-down after a pull request took more than `REFLECT_THRESHOLD` rounds, notes the round count in the journal (a `review-took-many-rounds` finding with an id derived from the pull request) and asks for `/jig:reflect`; the drive's rounds pass through it too |
+| [`resolve-conflicts`](../resolve-conflicts/README.md) | The `hotspots` operation of `reflect.ts`, given the file the history report wrote as JSON (`merge-conflicts/v1`), reads it and notes one finding per conflict hotspot: the path as its target, its most frequent cause as its class, the report's remedy as its fix. A hotspot the journal still holds is revised to the new count; one the store already records gets no second finding, unless its fix is `implemented` and the report's range starts after that decision. `plan` and `contribute` then escalate and store them like any finding |
 | [`do-item`](../do-item/SKILL.md) | Asks for `/jig:reflect` when a recurring pattern scout finds a class of problem |
 | [M12 worktree removal](https://github.com/jig-harness/jig/blob/main/modules/M12-parallel-agent-ergonomics/templates/worktree-hooks.md) | The removal hook asks for `/jig:reflect` and runs `journal.ts`’s `park` operation, refusing the removal when parking fails |
 
@@ -601,7 +601,7 @@ Only when reflection is on; when it is off nothing below happens.
 | Script | What it does |
 |--------|--------------|
 | `scripts/journal.ts` | `note`, `revise`, `drop`, `unsent`, `park`, `path`: capture in the worktree's journal |
-| `scripts/reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure |
+| `scripts/reflect.ts` | `status`, `gather`, `plan`, `contribute`: the script half of the procedure. `gather` includes seeded classes alongside stored classes. `hotspots` records conflict hotspots in the journal |
 | `scripts/store.ts` | One store operation against the configured store, under its deadline |
 | `scripts/filesystem-store.ts` | The filesystem store, behind the contract |
 | `scripts/notion-store.ts` | The Notion store, behind the contract, with `init` and `repair` |

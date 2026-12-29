@@ -1,4 +1,13 @@
 #!/usr/bin/env bun
+import { formatJson } from "../../../shared/json-out.ts";
+import { settleIdleStop } from "./lib/idle-stop.ts";
+import { gatherDoctorInput } from "./lib/doctor-input.ts";
+import {
+  prepareOperatorStop,
+  takeExpectStarted,
+  takeReason,
+  requireStopOptions,
+} from "./lib/stop-options.ts";
 /**
  * drives.ts — the operator's answer to "who is driving what, from where?"
  *
@@ -7,18 +16,17 @@
  * running fleet is invisible by default: the locks name a pid, the pid has no
  * pane, and the refusal a second start meets ("another driver already holds
  * the … lock") names a process the operator has no window into. This command
- * is that window. Scope is ONE clone's state universe — the same
- * `resolveStateDir` every driver shares (keyed per clone), so
- * every Conductor worktree of a clone sees the same fleet; a different clone
- * has a fleet of its own.
+ * is that window. Scope is ONE clone's rows of the drive's database — the
+ * same clone key every driver shares, so every linked worktree of a clone
+ * sees the same fleet; a different clone has a fleet of its own.
  *
  * READ-ONLY over lock state, by design: a stale lock is the next `acquire`'s
- * to recover, a contested one is a human's, and a listing that also swept
- * would be a second writer to a protocol built around exactly one
- * (`drive.ts` § Single-instance locking). Claims are interpreted by exactly
- * the rule recovery uses — `lib/claim.ts`, shared with the writer — so this
- * listing can never call a claim live that recovery would retire, or vice
- * versa. `--stop` writes a stop request beside the claim; it never removes the claim.
+ * to recover, and a listing that also swept would be a second writer to a
+ * protocol built around exactly one (`drive.ts` § Single-instance locking).
+ * Locks are interpreted by exactly the rule recovery uses — `lib/claim.ts`,
+ * shared with the writer — so this listing can never call a lock live that
+ * recovery would take over, or vice versa. `--stop` sends the driver a
+ * mailbox `stop` addressed to its generation; it never removes the lock.
  *
  * Modes:
  *   drives.ts                list every drive lock (human-readable); a LIVE
@@ -30,26 +38,25 @@
  *                            also carries `doctor: {verdict, reason,
  *                            recovery}`, the same classification `--doctor`
  *                            prints in human form. Same POPULATION as the plain
- *                            listing: lock directories only, which is what a
+ *                            listing: locks only, which is what a
  *                            status board polling this mode consumes.
- *   drives.ts --doctor       one classified verdict per drive in the state
+ *   drives.ts --doctor [--pr N]  one classified verdict per drive in the state
  *                            universe — HEALTHY, WEDGED,
- *                            DEAD_WITH_LEFTOVERS, QUOTA_PARKED, NEEDS_HUMAN
+ *                            DEAD, DEAD_WITH_LEFTOVERS, QUOTA_PARKED, NEEDS_HUMAN
  *                            or UNKNOWN, plus a recovery command where one
  *                            exists. See `lib/doctor.ts` for the classifier
- *                            and its precedence order.
+ *                            and its precedence order; first reconciles confirmed-dead local acquisitions (terminal-states.md).
  *
  *                            A WIDER POPULATION than the two modes above,
  *                            and that difference is the point: `drive.ts`
- *                            `rmdir`s its lock slot on every normal exit,
+ *                            releases its locks on every normal exit,
  *                            INCLUDING both quota-park exits and the HITL
- *                            park, so a parked drive has no lock directory
- *                            left while its `drive-pr-<N>.json` — carrying
- *                            the `quotaPark` and `parked` this sweep exists
- *                            to report — survives. This mode's population is
- *                            therefore lock dirs UNION state files; a
- *                            state-file-only drive appears as a `state:
- *                            'empty'` row with no `diag`. Combines with
+ *                            park, so a parked drive has no lock left while
+ *                            its state — carrying the `quotaPark` and
+ *                            `parked` this sweep exists to report —
+ *                            survives. This mode's population is therefore
+ *                            locks UNION states; a state-only drive appears
+ *                            as a `state: 'empty'` row with no `diag`. Combines with
  *                            --json, which then carries that same wider
  *                            population; mutually exclusive with
  *                            --here/--stop like they are with each other.
@@ -60,14 +67,21 @@
  *                            its silence must only ever mean "checked, and
  *                            clear", never "could not check".
  *   drives.ts --stop <PR>    Verify the live driver's creation identity,
- *                            then write a generation-addressed stop request.
- *                            The driver stops its pass tree and releases its
- *                            locks. After a 30s grace, force only captured
- *                            process identities and witness the tree's exit.
- *                            Older POSIX drivers receive SIGTERM instead.
- *                            Foreign PID namespaces, unreadable tables and
- *                            unbindable claims are refused.
-
+ *                            then send it a mailbox `stop` addressed to the
+ *                            driver generation its claim names, marked `now`
+ *                            (`lib/state/mailbox-stop.ts`). The driver stops
+ *                            its pass tree at once, acknowledges the stop in
+ *                            the outbox and releases its locks; a later
+ *                            driver ignores the stop. A claim that names no
+ *                            generation gets no stop, only the force below.
+ *                            After a 30s grace, force only captured process
+ *                            identities and witness the tree's exit.
+ *                            Foreign PID namespaces,
+ *                            unreadable tables and unbindable locks are refused. With
+ *                            --expect-started ISO, only the claim acquired
+ *                            then is stopped; another holder exits 3.
+ *   drives.ts --report [--since <time>] [--json]
+ *                            the morning report (`lib/morning-report.ts`).
  *
  * Exit codes:
  *   0  listed / banner printed / positively nothing to report / --doctor's
@@ -77,13 +91,14 @@
  *      comment in `main`)
  *   1  --stop found nothing live to stop, refused (foreign host, unreadable
  *      claim, unverifiable or non-driver pid), or the driver outlived the
- *      wait; OR --doctor's sweep could not even ENUMERATE the state universe
- *      (the state dir itself could not be read — the same failure `listRows`
- *      already treats as fatal for the plain listing)
+ *      wait; OR the drive's database could not be read
  *   2  usage
+ *   3  --stop --expect-started: the lock is held by another acquisition
+ *   4  --doctor: the forge client names no login (`refuseNoLogin`)
  */
 
 import {
+  processStartMs,
   processTable,
   type ProcessRow,
 } from "../../../shared/process-table.ts";
@@ -93,61 +108,51 @@ import {
   type WindowsTreeState,
   type ProcessTreeControl,
   forceIdentityTargetsAndWitness,
-  signalIdentityTargets,
   identityTargetsGone,
 } from "../../../shared/process-tree.ts";
+import { appendDirective } from "./lib/state/mailbox.ts";
 import {
-  requestDriverStop,
-  driverStopCompleted,
-  consumeDriverStopCompletion,
-} from "./lib/stop-request.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { hostname } from "node:os";
+  directiveAcked,
+  driverMailboxDir,
+  generationAcked,
+} from "./lib/state/mailbox-stop.ts";
+import * as ledgerStop from "./lib/ledger-stop.ts";
+import { type LoginAsk, askedOnce, refuseNoLogin } from "./lib/ledger-stop.ts";
+import { existsSync } from "node:fs";
 import { driveRepository } from "./lib/drive-repository.ts";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import {
-  CLAIM_PREFIX,
-  type ClaimDiag,
-  claimLive,
-  samePidNamespace,
-  parseClaimText,
-} from "./lib/claim.ts";
+import { diagLines, samePidNamespace } from "./lib/claim.ts";
 import { fail, isDigits, runMain, sleep, testPacing } from "./lib/cli.ts";
 import {
   classifyDrive,
-  type DoctorInput,
-  type DoctorLeftovers,
   type DoctorRow,
   formatStopCommand,
-  noLiveDriver,
-  stallThresholdMs,
 } from "./lib/doctor.ts";
-import { formatAccountIdentity } from "./lib/identity.ts";
+import { attachCiHold, unreleasedHold } from "./lib/ci-hold-doctor.ts";
+import { snapshotProcesses } from "./lib/pass-child.ts";
+import { git, gitCallTimeoutSeconds, pidAlive } from "./lib/proc.ts";
+import { liveDrives, reportMain } from "./lib/morning-report.ts";
+import { readStateSnapshot } from "./lib/state/snapshot.ts";
 import {
-  findPassChild,
-  type PassChildAnswer,
-  type ProcRow,
-  snapshotProcesses,
-} from "./lib/pass-child.ts";
-import {
-  git,
-  gitCallTimeoutSeconds,
-  gitIdentityEnv,
-  pidAlive,
-  unconcludedGitOpMarker,
-} from "./lib/proc.ts";
-import { legacyFootprint } from "./lib/state/legacy-state.ts";
-import { type DriveState, isUsableState } from "./lib/state/schema.ts";
+  type LockRow,
+  lockName,
+  readLock,
+  recheckPendingPass,
+  rowName,
+} from "./lib/lock-listing.ts";
+
+import { READ_ONLY_ENV, dbPathFor, driveDb } from "./lib/state/db.ts";
+import { lockRows } from "./lib/state/lock.ts";
 import {
   peekResolvedStateDir,
-  resolveLegacyStateDir,
   resolveStateDir,
+  stateNumbers,
   worktreeLockName,
 } from "./lib/state/store.ts";
 
-const PR_LOCK = /^pr-drive-(\d+)\.lock$/;
-const WORKTREE_LOCK = /^pr-drive-worktree-([0-9a-f]+)\.lock$/;
+const PR_LOCK = /^pr-drive-(\d+)$/;
+const WORKTREE_LOCK = /^pr-drive-worktree-([0-9a-f]+)$/;
 /**
  * What a real driver's command line looks like in the process table —
  * `drive.ts` as its own path token. Deliberately does NOT match `drives.ts`,
@@ -170,207 +175,17 @@ const DRIVER_CMD = /(^|[\s/\\])drive\.ts(?:["']?)(\s|$)/;
  */
 const START_SLACK_MS = 5_000;
 
-interface LockRow {
-  /** Human name: `PR #123` or `worktree ab12…`. */
-  lock: string;
-  kind: "pr" | "worktree";
-  /** The PR number, or the worktree hash. */
-  key: string;
-  dir: string;
-  /**
-   * `live`/`stale` are the two verdicts a readable single claim gets, by
-   * `claimLive`. The rest are the fail-closed shapes: a lock this listing could
-   * not positively interpret is REPORTED, never silently dropped — a dropped
-   * row reads as "not held", which is the one thing an unreadable lock never
-   * established.
-   */
-  state: "live" | "stale" | "empty" | "contested" | "unreadable";
-  pid: number | null;
-  host: string | null;
-  platform: string | null;
-  nonce: string | null;
-  refreshAgeSec: number | null;
-  diag: ClaimDiag | null;
-  /**
-   * This claim's owner is the reader's OWN parent driver — see
-   * `ownParentDriver`. Carried on the row rather than derived at each print
-   * site so every surface answers the question identically: the text listing's
-   * `self:` line, `--json`, and the `--here` banner. It was derived inline at
-   * the text site alone, and a pass that censused with `--json` — the natural
-   * machine-readable choice — got no self signal at all, stood down against its
-   * own parent and burned two no-op rounds (measured; the same shape was
-   * already fixed for the label).
-   */
-  self: boolean;
-  /**
-   * `lib/doctor.ts`'s classification of this drive — `null` until
-   * `attachDoctorVerdicts` populates it, and permanently `null` for a
-   * `worktree`-kind row: doctoring is a per-PR question (progress, quota
-   * parks and human-parked items are all recorded per PR, never per
-   * worktree-lock), so a worktree row has nothing for the classifier to
-   * decide. `readLock` never sets this field — only `attachDoctorVerdicts`
-   * does, kept as a separate pass so the read-only lock enumeration
-   * `listRows` provides to `stop`/`here` never pays for a `ps` call and a
-   * per-worktree `git` probe it does not need.
-   */
-  doctor: DoctorRow | null;
-}
-
-/**
- * Is this claim's owner the driver that spawned ME? `drive.ts` exports
- * $DRIVE_PR_SESSION as its own pid before spawning each round's agent, so a
- * pass finding a live holder with that exact pid is looking at its own parent,
- * never a competing driver — and the second-driver rule (SKILL.md § 6) does not
- * apply to it.
- *
- * Pid equality is only meaningful on the host that wrote the claim, so a
- * differing or absent host answers false — failing toward the safe reading
- * (a foreign driver), never toward "proceed". An unset $DRIVE_PR_SESSION means
- * the reader is not a pass at all, which answers false for the same reason.
- *
- * A pid is REUSED, though, and that is the gap this function closes second: a
- * dead driver's still-fresh claim whose pid the OS handed to this pass's own
- * parent reads live to `claimLive` and matches $DRIVE_PR_SESSION, so pid+host
- * alone would grant `self` over a lock the parent never took. `drive.ts`
- * therefore exports its claim's own acquisition token as
- * $DRIVE_PR_SESSION_STARTED, and when the claim carries a `started` of its own
- * the two must be EQUAL — the same instance-token correlation this file already
- * uses to tie a worktree lock to a PR lock.
- *
- * The token is required whenever THIS process's environment supplies one — not
- * only when the on-disk claim also happens to carry one. `drive.ts` always
- * exports both together, so a pass holding $DRIVE_PR_SESSION_STARTED is
- * necessarily a pass whose own parent writes diagnostics into every claim it
- * takes; a live claim matching pid+host but carrying no `started` at all is
- * therefore proven to be a DIFFERENT process's claim — the exact pid-recycling
- * case this token exists to catch — and must answer false, not fall back to the
- * legacy heuristic (the prior `token !== '' && diag !== null` guard let a
- * diagnostics-free claim ride pid+host to `self` even with a token present).
- * Only a harness opting in by hand (`DRIVE_PR_SESSION=<agent pid>`, SKILL.md §
- * 6), which exports no token at all, still falls back to pid+host — demanding a
- * token there would answer false for every pass under that configuration, which
- * is the stand-down bug this whole mechanism exists to prevent, in the one
- * direction that is silent.
- *
- * That fallback is narrower than "no token on our side", though: it is
- * sanctioned ONLY for the genuine older legacy case, which by construction
- * writes a diagnostics-free claim of its own — so the fallback must
- * additionally require `diag === null`. A claim that DOES carry diagnostics can
- * never be that harness's own write (only `drive.ts`'s `acquire` stamps
- * diagnostics, and it always exports the token alongside them), so a
- * diagnostics-bearing claim matching pid+host while OUR OWN env carries no
- * token is proof of an unrelated process — most plausibly a modern,
- * still-diagnosed claim from a dead driver whose pid got recycled — and must
- * answer false rather than silently trusting pid+host over evidence that
- * contradicts it.
- */
-function ownParentDriver(
-  pid: number | null,
-  host: string | null,
-  diag: ClaimDiag | null,
-): boolean {
-  const session = process.env.DRIVE_PR_SESSION ?? "";
-  if (
-    pid === null ||
-    session === "" ||
-    String(pid) !== session ||
-    host === null ||
-    host !== hostname()
-  ) {
-    return false;
-  }
-  const token = process.env.DRIVE_PR_SESSION_STARTED ?? "";
-  if (token !== "") return diag !== null && diag.started === token;
-  return diag === null;
-}
-
-function rowName(kind: "pr" | "worktree", key: string): string {
-  return kind === "pr" ? `PR #${key}` : `worktree ${key.slice(0, 8)}…`;
-}
-
-/** Interpret one lock directory. Never throws; failures become row states. */
-function readLock(dir: string, kind: "pr" | "worktree", key: string): LockRow {
-  const row: LockRow = {
-    lock: rowName(kind, key),
-    kind,
-    key,
-    dir,
-    state: "empty",
-    pid: null,
-    host: null,
-    platform: null,
-    nonce: null,
-    refreshAgeSec: null,
-    diag: null,
-    self: false,
-    doctor: null,
-  };
-  let names: string[];
-  try {
-    names = readdirSync(dir);
-  } catch (e) {
-    // Vanished between the state-dir listing and here = released mid-listing:
-    // positively free. Anything else is a lock that exists but cannot be
-    // read, which must not read as free.
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return row;
-    row.state = "unreadable";
-    return row;
-  }
-  const claims = names.filter(
-    (n) => n.startsWith(CLAIM_PREFIX) && n.length > CLAIM_PREFIX.length,
-  );
-  if (claims.length === 0) return row; // empty: retired/released, not yet reused
-  if (claims.length > 1) {
-    row.state = "contested";
-    return row;
-  }
-  const claimPath = join(dir, claims[0] as string);
-  let record: ReturnType<typeof parseClaimText>;
-  let ageMs: number | null;
-  try {
-    record = parseClaimText(readFileSync(claimPath, "utf8"));
-    ageMs = Date.now() - statSync(claimPath).mtimeMs;
-  } catch {
-    row.state = "unreadable";
-    return row;
-  }
-  if (record === null) {
-    row.state = "unreadable";
-    return row;
-  }
-  row.pid = record.pid;
-  row.host = record.host;
-  row.platform = record.platform;
-  row.nonce = (claims[0] as string).slice(CLAIM_PREFIX.length);
-  row.diag = record.diag;
-  row.self =
-    samePidNamespace(record) &&
-    ownParentDriver(record.pid, record.host, record.diag);
-  row.refreshAgeSec = Math.max(0, Math.round(ageMs / 1000));
-  row.state = claimLive({ ...record, ageMs }) ? "live" : "stale";
-  return row;
-}
-
+/** Every driver lock of the clone whose state directory is `stateDir`. */
 function listRows(stateDir: string): LockRow[] {
-  let entries: string[];
-  try {
-    entries = readdirSync(stateDir);
-  } catch {
-    // A state dir that cannot be read has verified nothing — say so rather than
-    // return an empty fleet.
-    fail(1, `drives.ts: cannot read the state dir ${stateDir}`);
-  }
   const rows: LockRow[] = [];
-  for (const entry of entries) {
-    const pr = PR_LOCK.exec(entry);
+  for (const { name } of lockRows(driveDb(stateDir))) {
+    const pr = PR_LOCK.exec(name);
     if (pr !== null) {
-      rows.push(readLock(join(stateDir, entry), "pr", pr[1] as string));
+      rows.push(readLock(stateDir, "pr", pr[1] as string));
       continue;
     }
-    const wt = WORKTREE_LOCK.exec(entry);
-    if (wt !== null) {
-      rows.push(readLock(join(stateDir, entry), "worktree", wt[1] as string));
-    }
+    const wt = WORKTREE_LOCK.exec(name);
+    if (wt !== null) rows.push(readLock(stateDir, "worktree", wt[1] as string));
   }
   rows.sort((a, b) =>
     a.kind === b.kind
@@ -382,46 +197,8 @@ function listRows(stateDir: string): LockRow[] {
   return rows;
 }
 
-const STATE_FILE = /^drive-pr-(\d+)\.json$/;
-
-/**
- * `--doctor`-ONLY extension of the sweep population beyond `listRows`'s lock
- * census.
- *
- * `drive.ts` `rmdir`s its lock slot on EVERY normal process exit
- * (`release`, run from `releaseAll` on `process.on('exit')`) — including
- * both the quota-park exit (`QUOTA_PARKED_EXIT`) and the HITL-park exit,
- * neither of which is a crash. A drive that parked (for a quota wall or for
- * a human) and then exited normally therefore has NO lock directory left at
- * all, while its `drive-pr-<PR>.json` — carrying the exact
- * `quotaPark`/`parked` record `--doctor` exists to surface — survives
- * untouched. A sweep that reads only lock directories reports "no drive
- * locks" for precisely the two verdicts (`QUOTA_PARKED` after the exiting
- * park, `NEEDS_HUMAN` once every remaining item is parked) this feature was
- * built to answer.
- *
- * Deliberately scoped to `--doctor` (and `--doctor --json`) only, NOT the plain
- * listing or plain `--json` — a considered choice, not an oversight: the plain
- * listing's own stated purpose is "list every drive LOCK" (see the module
- * header), and a state-file-only row has no lock to report — showing one there
- * would be new information arriving through a surface that never promised to
- * carry it, and a status board polling plain `--json` has no use for a row it
- * would immediately filter out (it only reads `state === 'live'`). `--doctor`
- * is a state-derived health judgment, so it is the one surface whose whole job
- * is exactly this kind of row.
- *
- * Returns ONLY the rows `listRows` did not already report — a PR with a live
- * (or stale, or contested…) lock is represented by `listRows`'s own row, not
- * a duplicate here, however this function's population is computed — and,
- * among those, only the ones with something to say: a state file that reads
- * cleanly and carries neither a park nor a parked item is skipped, while an
- * UNREADABLE one is always reported. See the inline comment on that guard for
- * the measurement that forced it and why it is not a fail-open.
- *
- * Exported for `drives.test.ts` — its own fail-closed-on-read-failure
- * behavior is unit-tested directly, the same way `gatherWorktreeLeftovers`
- * is.
- */
+/** Include lock-less states with a quota park, human decisions, a recorded CI hold,
+ * or unreadable state. Other historical states carry no active blocker. */
 export function listStateOnlyRows(
   stateDir: string,
   lockRows: readonly LockRow[],
@@ -429,61 +206,16 @@ export function listStateOnlyRows(
   const alreadyLocked = new Set(
     lockRows.filter((r) => r.kind === "pr").map((r) => r.key),
   );
-  let entries: string[];
-  try {
-    entries = readdirSync(stateDir);
-  } catch (e) {
-    // `listRows` above already read (or fatally failed on) this exact directory
-    // moments ago, so ENOENT here means it vanished in the narrow TOCTOU window
-    // between that read and this one — positively benign, matching `readLock`'s
-    // own ENOENT-is-not-an-error stance, and "no extra rows" is the correct
-    // answer for a directory that is genuinely gone. Anything else (a transient
-    // permission, descriptor, or I/O error) is NOT that case, and treating it
-    // identically would silently convert a read failure into an empty
-    // population — hiding exactly the quota-parked and human-parked drives
-    // whose normal exit already removed their lock directories, which is the
-    // entire reason this second census exists (fail closed on input the gate
-    // cannot read).
-    if ((e as NodeJS.ErrnoException).code === "ENOENT") return [];
-    fail(
-      1,
-      `drives.ts: cannot read the state dir ${stateDir} for --doctor's state-only census`,
-    );
-  }
   const rows: LockRow[] = [];
-  for (const entry of entries) {
-    const m = STATE_FILE.exec(entry);
-    if (m === null) continue;
-    const pr = m[1] as string;
+  for (const pr of stateNumbers(stateDir)) {
     if (alreadyLocked.has(pr)) continue;
-    // A lock-less state file earns a row only when it has something to SAY.
-    //
-    // Measured before this guard existed: one ordinary clone's state dir held
-    // 237 `drive-pr-*.json` files, so `--doctor` printed 238 rows — every one
-    // of them `UNKNOWN`. A sweep whose first run buries its findings under
-    // two hundred lines of "insufficient evidence" is a sweep nobody reads,
-    // which defeats the whole feature. The files accumulate per PR ever
-    // driven in the clone and are bounded only by `reap-state.ts`'s weekly
-    // lifecycle pass, so this is a STEADY-STATE property, not a one-off from
-    // the older files that happen to dominate the count today.
-    //
-    // The filter is not a fail-open. Failing closed is about input the gate
-    // CANNOT READ, and an UNREADABLE state file is still reported — that is the
-    // `!snapshot.ok` arm below, and it is exactly the "your state dir is full
-    // of files this version refuses" signal an operator needs. What is dropped
-    // is the opposite case: a file read SUCCESSFULLY, which positively says
-    // there is no park and nothing parked. Those are the only two verdicts a
-    // lock-less row can ever carry — `DEAD_WITH_LEFTOVERS` needs a worktree
-    // path, and a row with no claim has no `diag` to supply one — so a
-    // readable, park-free, nothing-parked state file has no reachable finding
-    // to hide. Reporting it as `UNKNOWN` would not be caution; it would be
-    // noise asserted with the same word this classifier uses for genuine
-    // uncertainty.
     const snapshot = readStateSnapshot(stateDir, pr);
     if (
       snapshot.ok &&
       snapshot.state.quotaPark === null &&
-      snapshot.state.parked.length === 0
+      snapshot.state.parked.length === 0 &&
+      (snapshot.state.ciHold === null ||
+        snapshot.state.ciHold.phase === "released")
     ) {
       continue;
     }
@@ -496,7 +228,9 @@ export function listStateOnlyRows(
       lock: rowName("pr", pr),
       kind: "pr",
       key: pr,
-      dir: join(stateDir, entry),
+      stateDir,
+      name: lockName("pr", pr),
+      dir: `the drive state of PR #${pr} in ${dbPathFor(stateDir)}`,
       state: "empty",
       pid: null,
       host: null,
@@ -521,189 +255,9 @@ export function listStateOnlyRows(
 const SELF = fileURLToPath(import.meta.url);
 const stopHint = (pr: string): string => formatStopCommand(SELF, pr);
 
-// ── Gathering DoctorInput ────────────────────────────────────────────────────
-//
-// This is the I/O half of `--doctor` — `lib/doctor.ts`'s `classifyDrive` is
-// pure and does none of it. Every read below degrades to the `null`/`false`
-// that drives `classifyDrive` toward `UNKNOWN` rather than throwing or silently
-// treating a failed read as "nothing to report".
-
-/**
- * Read `drive-pr-<pr>.json` DIRECTLY — no `openStore`, no lock. This command
- * is read-only over lock state by design (see the module header); the same
- * reasoning extends to state: taking the state lock here would make a
- * diagnostic sweep a second writer contending with an actual driver for the
- * one thing single-instance locking exists to serialize, over a file this
- * function only ever reads. `isUsableState` is the SAME shape predicate
- * `store.read()` uses, so a file this rejects is one `store.read()` would
- * refuse too — never a false positive relative to the real reader.
- */
-function readStateSnapshot(
-  stateDir: string,
-  pr: string,
-): { ok: true; state: DriveState } | { ok: false } {
-  try {
-    const raw = readFileSync(join(stateDir, `drive-pr-${pr}.json`), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (!isUsableState(parsed, Number.parseInt(pr, 10))) return { ok: false };
-    return { ok: true, state: parsed };
-  } catch {
-    return { ok: false };
-  }
-}
-
-/**
- * What a driven worktree still holds, for `classifyDrive`'s
- * `DEAD_WITH_LEFTOVERS` check. `null` on ANY probe failure — including a
- * resolvable-but-empty upstream — rather than reporting a partial answer:
- * `DoctorLeftovers` has no per-field "unknown", so a probe this function cannot
- * complete must fail the WHOLE record rather than guess a boolean for the field
- * it could not determine.
- *
- * Three SEPARATE probes, deliberately not folded into `drive.ts`'s own
- * `leftoverReport`: that function has no notion of "unpushed" at all (a
- * stalled pass's own worktree is presumed pushed already, since a converged
- * drive certifies that before it ever returns), and it targets the CURRENT
- * process's cwd — this one targets an ARBITRARY other worktree by path.
- *
- * Exported for `drives.test.ts` — the fail-closed
- * nulls (no upstream, a missing worktree, a torn/absent git dir) are cheap to
- * exercise directly against a real scratch repo, without paying for a whole
- * `drives.ts --doctor` subprocess round trip per case.
- */
-export async function gatherWorktreeLeftovers(
-  worktree: string,
-): Promise<DoctorLeftovers | null> {
-  const timeoutSec = gitCallTimeoutSeconds();
-  // `env: gitIdentityEnv()` on EVERY probe below, not just `cwd` — `cwd`
-  // alone was never sufficient (`GIT_LOCATION_VARS`' own header in
-  // `lib/proc.ts`). This command is routinely run from an operator's shell
-  // and from a SessionStart hook, and a lefthook hook exports `GIT_DIR`/
-  // `GIT_WORK_TREE` into exactly that environment; `GIT_DIR` alone is the
-  // sharpest case, since git then treats `cwd` as the work tree while
-  // resolving refs from the leaked dir — so `status` would answer for THIS
-  // worktree while `@{u}..HEAD` answered for another repository entirely, and
-  // `--doctor` would report a stranger's unpushed commits as this drive's
-  // leftovers.
-  const env = gitIdentityEnv();
-  const dirty = await git(
-    [
-      "status",
-      "--porcelain",
-      "--untracked-files=normal",
-      "--ignore-submodules=none",
-    ],
-    { stderr: "ignore", timeoutSec, cwd: worktree, env },
-  );
-  if (dirty.code !== 0) return null;
-  const op = await unconcludedGitOpMarker(timeoutSec, { cwd: worktree, env });
-  if (!op.ok) return null;
-  // A missing upstream is not "0 unpushed commits" and not "some unpushed
-  // commits" — it is a DIFFERENT question this probe cannot answer, checked
-  // STRUCTURALLY (does `@{u}` resolve at all) before ever asking `rev-list` to
-  // count against it, rather than inferring the cause from `rev-list`'s own
-  // exit code or stderr text (parse or pin, never pattern-match a failure's
-  // cause).
-  const upstream = await git(
-    ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-    { stderr: "ignore", timeoutSec, cwd: worktree, env },
-  );
-  if (upstream.code !== 0) return null;
-  const unpushedCount = await git(["rev-list", "--count", "@{u}..HEAD"], {
-    stderr: "ignore",
-    timeoutSec,
-    cwd: worktree,
-    env,
-  });
-  if (unpushedCount.code !== 0) return null;
-  const n = Number.parseInt(unpushedCount.stdout.trim(), 10);
-  if (!Number.isFinite(n)) return null;
-  return {
-    uncommitted: dirty.stdout !== "",
-    unpushed: n > 0,
-    unconcludedOp: op.marker,
-  };
-}
-
-/**
- * Assemble one row's `DoctorInput` — the I/O `classifyDrive` never does.
- *
- * `procs` is the ONE process-table snapshot the whole sweep shares
- * (`snapshotProcesses`), or `null` when that probe could not run — which is
- * `passChild`'s own fail-closed answer, so no separate signalling is needed.
- */
-async function gatherDoctorInput(
-  stateDir: string,
-  row: LockRow,
-  selfPath: string,
-  procs: readonly ProcRow[] | null,
-): Promise<DoctorInput> {
-  const snapshot = readStateSnapshot(stateDir, row.key);
-  const rawProgressAgeMs =
-    snapshot.ok && snapshot.state.lastProgressAt !== ""
-      ? Date.now() - Date.parse(snapshot.state.lastProgressAt)
-      : null;
-  // A FUTURE `lastProgressAt` (clock skew between the machine that stamped it
-  // and this one, or a corrupted/hand-edited state file) makes the subtraction
-  // go negative, which reads as "definitely not stale" and — combined with a
-  // `passChild` this machine has no way to confirm — reaches `HEALTHY`. `null`
-  // is the honest answer: this classifier has no basis for believing progress
-  // is fresher than "now" permits, so it is treated exactly like "never
-  // recorded" rather than like the freshest possible stamp.
-  const progressAgeMs =
-    rawProgressAgeMs !== null && rawProgressAgeMs < 0 ? null : rawProgressAgeMs;
-  // `''` is a LEGAL `ClaimDiag.worktree` (`claim.ts` only checks `typeof ===
-  // 'string'`) — `drive.ts` writes it when `git rev-parse --show-toplevel`
-  // itself failed at acquisition time. Read as `null`, not as a worktree path:
-  // `''` handed to `git -C '' …` resolves to THIS process's own cwd, not "no
-  // worktree", which turned an unrelated dirty operator cwd into a stranger's
-  // reported leftovers.
-  const worktreePath =
-    row.diag?.worktree === undefined || row.diag.worktree === ""
-      ? null
-      : row.diag.worktree;
-  const isLocal = samePidNamespace({
-    host: row.host ?? "",
-    platform: row.platform,
-  });
-  // `passChild` is a pure walk over the shared snapshot — no subprocess of its
-  // own, so it costs nothing to compute for every row. Gated on `isLocal`: a
-  // foreign-host claim's `pid` is a number in a DIFFERENT machine's process
-  // table, and walking it against THIS machine's `procs` snapshot would either
-  // find nothing (a false `false`, manufacturing a WEDGED alarm `--stop` cannot
-  // act on) or — worse — find a LOCAL process that happens to share the same
-  // pid number and has children of its own (a false `true`, reporting a drive
-  // that isn't even on this machine as `HEALTHY`).
-  const passChild: PassChildAnswer =
-    isLocal && procs !== null && row.pid !== null
-      ? findPassChild(row.pid, procs)
-      : null;
-  // The leftovers probe is FOUR `git` subprocesses, and `classifyDrive` reads
-  // it on exactly one branch — the one `noLiveDriver` guards. Skipping it
-  // elsewhere keeps the cost of the plain listing (which a status board polls)
-  // proportional to the drives whose verdict can actually turn on it, rather
-  // than to the whole fleet. The predicate is IMPORTED from the classifier
-  // rather than restated here, so there is no second copy to drift out of step
-  // with its precedence order.
-  const leftovers =
-    worktreePath !== null && noLiveDriver(row.state)
-      ? await gatherWorktreeLeftovers(worktreePath)
-      : null;
-  return {
-    lockState: row.state,
-    progressAgeMs,
-    stateReadable: snapshot.ok,
-    passChild,
-    quotaPark: snapshot.ok ? snapshot.state.quotaPark : null,
-    parkedCount: snapshot.ok ? snapshot.state.parked.length : 0,
-    leftovers,
-    stallThresholdMs: stallThresholdMs(),
-    pr: row.key,
-    worktreePath,
-    selfPath,
-    hostIsLocal: isLocal,
-  };
-}
+export { gatherWorktreeLeftovers } from "./lib/worktree-leftovers.ts";
+import { holdStderr } from "./lib/held-stderr.ts";
+import { currentMs, parseMs } from "../../../shared/time.ts";
 
 /**
  * Populate `.doctor` on every PR-kind row, in place on a COPY of the array
@@ -716,6 +270,8 @@ async function attachDoctorVerdicts(
   stateDir: string,
   rows: readonly LockRow[],
   selfPath: string,
+  doctorMode: boolean,
+  ask: LoginAsk,
 ): Promise<LockRow[]> {
   // ONE process-table read for the whole sweep, taken before the fan-out
   // rather than once per row — see `snapshotProcesses`' own header for why
@@ -725,13 +281,47 @@ async function attachDoctorVerdicts(
   // listing spawns no `ps` at all.
   const needsProcs = rows.some((r) => r.kind === "pr" && r.pid !== null);
   const procs = needsProcs ? await snapshotProcesses() : null;
-  return Promise.all(
-    rows.map(async (row) => {
-      if (row.kind !== "pr") return row;
-      const input = await gatherDoctorInput(stateDir, row, selfPath, procs);
-      return { ...row, doctor: classifyDrive(input, new Date()) };
-    }),
-  );
+  const diagnosed: LockRow[] = [];
+  for (const row of rows) {
+    diagnosed.push(
+      await (async () => {
+        if (row.kind !== "pr") return row;
+        const pendingPass = await recheckPendingPass(row);
+        const input = await gatherDoctorInput(stateDir, row, selfPath, procs);
+        const classified = classifyDrive(input, Temporal.Now.instant());
+        const doctor =
+          pendingPass === undefined
+            ? classified
+            : pendingPassDoctor(row.key, pendingPass, classified);
+        if (doctorMode)
+          await attachCiHold(stateDir, row.key, row.state, doctor, ask);
+        return {
+          ...row,
+          doctor,
+          ...(pendingPass === undefined ? {} : { pendingPass }),
+        };
+      })(),
+    );
+  }
+  return diagnosed;
+}
+
+function pendingPassDoctor(
+  pr: string,
+  pending: NonNullable<LockRow["pendingPass"]>,
+  classified: DoctorRow,
+): DoctorRow {
+  const reason = `stopped on an unanswered liveness read: ${pending.reason}`;
+  if (pending.fault === null)
+    return {
+      ...classified,
+      reason: `${reason}. The retained pass now reads clear. ${classified.reason}`,
+    };
+  return {
+    verdict: "UNKNOWN",
+    reason: `${reason}. Recheck: ${pending.fault ?? "unreadable"}`,
+    recovery: `Recheck the processes on the original host. Once clear, re-arm PR #${pr}.`,
+  };
 }
 
 function printHuman(
@@ -794,14 +384,8 @@ function printHuman(
       `● ${label} — LIVE, driver pid ${pid} (${group[0]?.host || "this host"}), claim refreshed ${age ?? "?"}s ago`,
     );
     console.log(`    repository: ${repository}`);
-    if (diag !== null) {
-      console.log(`    worktree: ${diag.worktree}`);
-      console.log(`    since:    ${diag.started}`);
-      console.log(`    log:      ${diag.log}`);
-      console.log(`    account:  ${formatAccountIdentity(diag.account)}`);
-    } else {
-      console.log("    (claim predates diagnostics — pid/host only)");
-    }
+    if (diag !== null) console.log(diagLines(diag).join("\n"));
+    else console.log("    (claim predates diagnostics — pid/host only)");
     console.log(
       `    locks:    ${group.map((r) => (r.kind === "pr" ? `PR #${r.key}` : "worktree")).join(" + ")}`,
     );
@@ -943,11 +527,7 @@ async function here(stateDir: string): Promise<number> {
     );
     return 0;
   }
-  const row = readLock(
-    join(stateDir, await worktreeLockName()),
-    "worktree",
-    "this",
-  );
+  const row = readLock(stateDir, "worktree", "this", await worktreeLockName());
   if (row.state === "empty" || row.state === "stale") return 0;
   if (row.state !== "live") {
     console.log(
@@ -1037,17 +617,34 @@ async function here(stateDir: string): Promise<number> {
   return 0;
 }
 
-async function stop(stateDir: string, pr: string): Promise<number> {
-  const row = readLock(join(stateDir, `pr-drive-${pr}.lock`), "pr", pr);
-  if (row.state === "empty") {
-    console.log(`no drive holds PR #${pr}'s lock — nothing to stop.`);
+/** A stopped scan is rechecked by the next drive, rather than signalled. */
+async function retainedStopMessage(row: LockRow): Promise<string | null> {
+  if (row.state !== "stale" || row.pendingPass === undefined) return null;
+  const pending = await recheckPendingPass(row);
+  return pending?.fault === null
+    ? `PR #${row.key}'s driver already stopped and the retained pass now reads clear. Re-arm it to recover the locks.`
+    : `PR #${row.key}'s driver already stopped on a liveness read: ${pending?.fault ?? row.pendingPass.reason}. Recheck the processes on the original host and re-arm once the scan is clear.`;
+}
+
+async function stop(
+  stateDir: string,
+  pr: string,
+  expectStarted: string,
+  reason: string,
+): Promise<number> {
+  const row = readLock(stateDir, "pr", pr);
+  const retained = await retainedStopMessage(row);
+  if (retained !== null) {
+    console.log(retained);
     return 1;
   }
-  if (row.state === "stale") {
+  if (row.state === "empty" || row.state === "stale") {
     console.log(
-      `PR #${pr}'s lock is stale (owner pid ${row.pid} no longer counts as live) — nothing to stop; the next drive recovers it.`,
+      row.state === "empty"
+        ? `no drive holds PR #${pr}'s lock — nothing to stop.`
+        : `PR #${pr}'s lock is stale (owner pid ${row.pid} no longer counts as live) — nothing to stop; the next drive recovers it.`,
     );
-    return 1;
+    return settleIdleStop(stateDir, pr, row, expectStarted, reason);
   }
   if (row.state !== "live") {
     console.log(
@@ -1055,21 +652,27 @@ async function stop(stateDir: string, pr: string): Promise<number> {
     );
     return 1;
   }
+  // The row read here is the one every check below verifies and the stop
+  // request addresses (by its nonce), so the expected acquisition binds them.
+  if (expectStarted !== "" && row.diag?.started !== expectStarted) {
+    console.log(
+      `PR #${pr}'s lock is held by another acquisition (started ${row.diag?.started ?? "unrecorded"}, expected ${expectStarted}) — not stopping it.`,
+    );
+    return 3;
+  }
   const pid = row.pid as number;
-  if (!samePidNamespace({ host: row.host ?? "", platform: row.platform })) {
+  if (!samePidNamespace(row)) {
     console.log(
       `PR #${pr}'s driver runs on ${row.host} (${row.platform ?? "unknown platform"}) — stop it from that PID namespace (pid ${pid}).`,
     );
     return 1;
   }
-  const verified = await verifyDriverClaim(row, pid);
-  if ("code" in verified) return verified.code;
-  return consumeStopResult(row, await stopVerifiedDriver(row, verified.owner));
-}
-
-function consumeStopResult(row: LockRow, code: number): number {
-  if (code === 0 && row.nonce !== null)
-    consumeDriverStopCompletion(row.dir, row.nonce);
+  const v = await verifyDriverClaim(row, pid);
+  const code =
+    "code" in v ? v.code : await stopVerifiedDriver(row, v.owner, reason);
+  // Witnessed gone, or already gone with nothing witnessing its pass.
+  if (code === 0)
+    await ledgerStop.settleStop(stateDir, pr, row, !("code" in v));
   return code;
 }
 
@@ -1110,8 +713,8 @@ async function verifyDriverClaim(
     console.log(`Inspect the claim by hand before acting: ${row.dir}`);
     return { code: 1 };
   }
-  const claimStartedMs = Date.parse(row.diag.started);
-  const processStartedMs = Date.parse(owner?.start ?? "");
+  const claimStartedMs = parseMs(row.diag.started);
+  const processStartedMs = processStartMs(owner?.start ?? "");
   if (Number.isNaN(claimStartedMs) || Number.isNaN(processStartedMs)) {
     console.log(
       `refusing to signal pid ${pid}: could not compare its start time (${JSON.stringify(owner?.start)}) to the claim's acquisition time (${JSON.stringify(row.diag.started)}).`,
@@ -1123,7 +726,7 @@ async function verifyDriverClaim(
   // slack` is false for every process, so a recycled pid wearing a clock-skewed
   // or corrupt claim would pass. A claim can never be legitimately acquired
   // after "now", so materially-future is refused, not compared.
-  if (claimStartedMs > Date.now() + START_SLACK_MS) {
+  if (claimStartedMs > currentMs() + START_SLACK_MS) {
     console.log(
       `refusing to signal pid ${pid}: the claim's acquisition time (${row.diag.started}) is in the future — clock skew or a corrupt claim, and a future bound accepts every process.`,
     );
@@ -1142,37 +745,59 @@ async function verifyDriverClaim(
   return { owner };
 }
 
+/** Where a stop sent to a driver lands, and its directive's id once sent. */
+interface SentStop {
+  dir: string;
+  pr: string;
+  id: string | null;
+}
+
+/**
+ * Send the driver a mailbox `stop` addressed to its generation, marked `now`.
+ * `false` when it could not be written; a claim naming no generation (an
+ * earlier release's driver) or no working tree is sent nothing and left to
+ * the grace and force.
+ */
 async function requestVerifiedDriverStop(
   row: LockRow,
   owner: ProcessRow,
+  sent: SentStop,
 ): Promise<boolean> {
   const pid = owner.pid;
-  if (row.platform !== null && row.nonce !== null) {
-    try {
-      requestDriverStop(row.dir, row.nonce);
-    } catch (error) {
-      console.log(`cannot request stop of driver pid ${pid}: ${String(error)}`);
-      return false;
-    }
+  const generation = row.diag?.generation;
+  if (generation === undefined || sent.dir === "") {
     console.log(
-      `requested stop of driver pid ${pid} — it stops its pass tree, then releases its locks…`,
+      `driver pid ${pid}'s claim names no ${generation === undefined ? "driver generation" : "working tree"}, so no stop can be addressed to it; forcing its captured process identities after the grace.`,
     );
-  } else {
-    // Existing POSIX drivers predate the file channel. Their signal handler
-    // provides the same cleanup; untagged claims on Windows were refused above.
-    if (!(await signalIdentityTargets([owner], "SIGTERM"))) return false;
-    console.log(
-      `sent SIGTERM to driver pid ${pid} — it stops its pass tree, then releases its locks…`,
-    );
+    return true;
   }
+  try {
+    const directive = await appendDirective(
+      sent.dir,
+      sent.pr,
+      "drives.ts --stop",
+      "stop",
+      { generation, now: true },
+    );
+    sent.id = directive.id;
+  } catch (error) {
+    console.log(`cannot request stop of driver pid ${pid}: ${String(error)}`);
+    return false;
+  }
+  console.log(
+    `requested stop of driver pid ${pid} (generation ${generation}, directive ${sent.id}) — it stops its pass tree, then releases its locks…`,
+  );
   return true;
 }
 
 async function stopVerifiedDriver(
   row: LockRow,
   owner: ProcessRow,
+  reason: string,
 ): Promise<number> {
   const pid = owner.pid;
+  const refusal = await prepareOperatorStop(row, pid, reason);
+  if (refusal !== null) return refusal;
   // Capture descendants before requesting shutdown: the root may leave before
   // its descendants, and the fallback must never rediscover a recycled PID.
   const targets = await captureProcessTree(pid);
@@ -1186,12 +811,21 @@ async function stopVerifiedDriver(
     return 1;
   }
   const registry =
-    process.platform === "win32" && row.platform !== null && row.nonce !== null
-      ? join(row.dir, `processes.${row.nonce}`)
+    process.platform === "win32" && row.nonce !== null
+      ? join(row.stateDir, `${row.name}.processes.${row.nonce}`)
       : null;
   const registryState: WindowsTreeState = { root: owner, targets };
+  const sent: SentStop = {
+    dir: driverMailboxDir(row.diag?.worktree ?? "", row.diag?.mailbox ?? ""),
+    pr: row.diag?.pr ?? "",
+    id: null,
+  };
+  const generation = row.diag?.generation;
   const completed = () =>
-    row.nonce !== null && driverStopCompleted(row.dir, row.nonce, owner.pid);
+    sent.id !== null &&
+    (directiveAcked(sent.dir, sent.pr, sent.id) ||
+      (generation !== undefined &&
+        generationAcked(sent.dir, sent.pr, generation)));
   const refreshRegistered = registryCompletionTracker(
     registry,
     registryState,
@@ -1202,10 +836,10 @@ async function stopVerifiedDriver(
       `driver pid ${pid}'s registry is incomplete; requesting cleanup while retaining its known process identities.`,
     );
   }
-  if (!(await requestVerifiedDriverStop(row, owner))) return 1;
+  if (!(await requestVerifiedDriverStop(row, owner, sent))) return 1;
   const graceSec = testPacing("DRIVE_PR_STOP_GRACE_SEC", 30, 1);
-  const deadline = Date.now() + graceSec * 1000;
-  while (Date.now() < deadline) {
+  const deadline = currentMs() + graceSec * 1000;
+  while (currentMs() < deadline) {
     if (!(await refreshRegistered())) {
       await sleep(0.25);
       continue;
@@ -1252,7 +886,7 @@ async function forceKnownStopTargets(
   state: WindowsTreeState,
   completed: () => boolean,
 ): Promise<boolean> {
-  const deadline = Date.now() + 30_000;
+  const deadline = currentMs() + 30_000;
   const control: ProcessTreeControl = {
     deadline,
     state,
@@ -1266,7 +900,7 @@ async function forceKnownStopTargets(
       ...control,
       registrySnapshot: () => ({ roots: [owner], complete: true }),
     });
-  while (Date.now() < deadline) {
+  while (currentMs() < deadline) {
     await refreshOwner();
     await refreshRegistered(control);
     const count = targets.length;
@@ -1310,28 +944,43 @@ export async function forceStopDriver(
   return 0;
 }
 
-async function main(): Promise<number> {
+/** `--report` is a mode of its own; every other mode is the fleet's. */
+async function entry(): Promise<number> {
+  const argv = process.argv.slice(2);
+  return argv.includes("--report")
+    ? reportMain(argv, async (stateDir) => liveDrives(listRows(stateDir)))
+    : main(argv);
+}
+
+async function main(argv: string[]): Promise<number> {
   let json = false;
   let hereMode = false;
   let stopPr = "";
   let doctorMode = false;
-  const argv = process.argv.slice(2);
+  let onlyPr = "";
+  const expectStarted = takeExpectStarted(argv);
+  const reason = takeReason(argv);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] as string;
     if (a === "--json") json = true;
     else if (a === "--here") hereMode = true;
     else if (a === "--doctor") doctorMode = true;
-    else if (a === "--stop") {
+    else if (a === "--pr") {
+      onlyPr = argv[++i] ?? "";
+      if (!isDigits(onlyPr)) fail(2, "--pr takes a PR number");
+    } else if (a === "--stop") {
       stopPr = argv[i + 1] ?? "";
       i++;
       if (!isDigits(stopPr)) fail(2, "--stop takes a PR number");
     } else {
       fail(
         2,
-        `usage: drives.ts [--json] | [--here] | [--stop <PR>] | [--doctor [--json]]`,
+        `usage: drives.ts [--json] | [--here] | [--stop <PR> [--expect-started <ISO>]] | [--doctor [--json]] | [--report [--since <time>] [--json]]\n--doctor writes stopped ledgers for confirmed-dead local acquisitions with a released witness or complete pass observations, then releases its recovery leases.`,
       );
     }
   }
+  if (onlyPr !== "" && !doctorMode) fail(2, "--pr requires --doctor");
+  requireStopOptions(expectStarted, reason, stopPr);
   // `--doctor` combines with `--json` but is otherwise mutually
   // exclusive with every other mode, on the same terms `--here`/`--json`/
   // `--stop` already are with each other.
@@ -1353,12 +1002,11 @@ async function main(): Promise<number> {
   // look like. Every other mode keeps the loud failure.
   //
   // `peekResolvedStateDir()`, never the mutating `resolveStateDir()`: this
-  // runs on every session's own SessionStart hook, so merely opening an
-  // otherwise-unused repository was minting a clone identity, creating the
-  // state directory, and writing the migration marker purely to answer a
-  // read-only banner check.
+  // runs on every session's own SessionStart hook, and merely opening an
+  // otherwise-unused repository must not mint a clone identity to answer a
+  // read-only banner check. A clone with no identity has no drive.
   if (hereMode) {
-    let stateDir: string;
+    let stateDir: string | null;
     try {
       stateDir = await peekResolvedStateDir();
     } catch {
@@ -1367,82 +1015,71 @@ async function main(): Promise<number> {
       );
       return 0;
     }
-    return here(stateDir);
+    return stateDir === null ? 0 : here(stateDir);
   }
-  if (stopPr !== "") {
-    // `resolveStateDir()` can refuse here specifically because an unmigrated
-    // legacy footprint exists (`ensureMigratedFromLegacy`) — and the single
-    // most likely cause of that footprint is exactly the live older
-    // driver `--stop` exists to reach: its own lock is what the migration
-    // guard is refusing on. Falling back to the raw legacy directory is what
-    // actually lets that scenario be recovered from — without it, `--stop`
-    // is unusable for the one case it is most needed, the same live-driver
-    // scenario `migrate-legacy-state.ts`'s own refusal message points users at
-    // this command to resolve.
-    let stateDir: string;
-    try {
-      stateDir = await resolveStateDir();
-    } catch (e) {
-      // Narrowed to the migration-guard shape specifically, not every
-      // `resolveStateDir()` failure — a relative-override or no-git-repo
-      // refusal is a different, genuine problem that silently falling back to
-      // the legacy directory would mask rather than surface.
-      // `ensureMigratedFromLegacy` only ever refuses when `legacyFootprint`
-      // found something, so an empty footprint here means this was NOT that
-      // refusal — re-throw.
-      const legacyDir = await resolveLegacyStateDir().catch(() => null);
-      if (legacyDir === null || legacyFootprint(legacyDir).length === 0) {
-        throw e;
-      }
-      stateDir = legacyDir;
-    }
-    return stop(stateDir, stopPr);
-  }
+  if (stopPr !== "")
+    return stop(await resolveStateDir(), stopPr, expectStarted, reason);
 
   // Read-only listing, same reasoning as --here above: this must not mint a
-  // clone identity or create/mark the state directory merely to enumerate it.
+  // clone identity merely to enumerate it.
   const stateDir = await peekResolvedStateDir();
+  if (stateDir === null) {
+    if (json) console.log(formatJson({ stateDir: null, rows: [] }));
+    else console.log("no drive locks: this clone has never been driven");
+    return 0;
+  }
+  return listDrives(stateDir, { json, doctorMode, onlyPr });
+}
+
+/** The listing, plain or doctored: `--doctor`'s run asks the forge client once, for every record and hold it reads. */
+async function listDrives(
+  stateDir: string,
+  mode: { json: boolean; doctorMode: boolean; onlyPr: string },
+): Promise<number> {
+  const { json, doctorMode, onlyPr } = mode;
   const lockRows = listRows(stateDir);
-  // `--doctor`'s population is `lock dirs ∪ drive-pr-*.json state files`
-  // — the plain listing's and plain `--json`'s
-  // stays LOCK ROWS ONLY, unchanged in kind (see `listStateOnlyRows`'s own
-  // header for why that split is deliberate, not an oversight). This is also
-  // what makes `--doctor --json` a genuinely DIFFERENT payload from plain
-  // `--json`, not the no-op it used to be when this branch returned before
-  // `doctorMode` was ever read.
-  const rows = doctorMode
-    ? [...lockRows, ...listStateOnlyRows(stateDir, lockRows)]
-    : lockRows;
-  // Classified UNCONDITIONALLY, not only under `--doctor`: the
-  // acceptance bar for this feature is that `drives.ts --json` ALWAYS carries
-  // the verdict, and the plain human listing's own "stalled" annotation reads
-  // off the same `.doctor` field `printHuman` expects to already be
-  // populated — one classification pass feeds every rendering, rather than
-  // three call sites each deciding independently whether to run it.
+  // `--doctor` reads locks ∪ states, the plain listing lock rows only
+  // (`listStateOnlyRows` says why); the whole run asks the forge client once.
+  const ask = askedOnce();
+  // A missing login prints its refusal alone: diagnostics wait for the answer.
+  const stderr = holdStderr(doctorMode);
+  const doctored = await stderr.during(async () => {
+    const all = doctorMode
+      ? await doctorRows(stateDir, lockRows, onlyPr, ask)
+      : lockRows;
+    const rows = all.filter(
+      (r) => onlyPr === "" || (r.kind === "pr" && r.key === onlyPr),
+    );
+    return attachDoctorVerdicts(stateDir, rows, SELF, doctorMode, ask);
+  });
+  if (doctorMode && ask.refused()) return refuseNoLogin();
+  stderr.flush();
   const repository = await driveRepository();
-  const doctored = (await attachDoctorVerdicts(stateDir, rows, SELF)).map(
-    (row) => ({ ...row, repository }),
-  );
-  if (doctorMode) {
-    if (json) {
-      console.log(JSON.stringify({ stateDir, rows: doctored }, null, 2));
-      return 0;
-    }
-    printDoctor(stateDir, doctored, repository);
-    return 0;
-  }
-  if (json) {
-    console.log(JSON.stringify({ stateDir, rows: doctored }, null, 2));
-    return 0;
-  }
-  printHuman(stateDir, doctored, repository);
+  const withRepository = doctored.map((row) => ({ ...row, repository }));
+  if (json) console.log(formatJson({ stateDir, rows: withRepository }));
+  else if (doctorMode) printDoctor(stateDir, withRepository, repository);
+  else printHuman(stateDir, withRepository, repository);
   return 0;
 }
 
-// Gated behind `import.meta.main`, not run at module scope unconditionally — the
-// established pattern several siblings in this skill already use
-// (`round-plan.ts`, `self-inflicted.ts`, `migrate-state-dir.ts`, …) so a pure
-// helper like `gatherWorktreeLeftovers` can be imported directly by a test
-// without ALSO running this file's own CLI against whatever `process.argv`
-// the importing process happens to carry.
-if (import.meta.main) runMain("drives.ts", main);
+/** `--doctor`'s population, recovered first (a takeover reads `--json`). */
+async function doctorRows(
+  stateDir: string,
+  lockRows: LockRow[],
+  onlyPr: string,
+  ask: LoginAsk,
+) {
+  if (process.env[READ_ONLY_ENV] !== "1") {
+    await ledgerStop.recoverStoppedLedgers(stateDir, ask, (pr) => {
+      return (
+        (onlyPr !== "" && pr !== onlyPr) ||
+        unreleasedHold(stateDir, pr) !== null
+      );
+    });
+  }
+  return [...lockRows, ...listStateOnlyRows(stateDir, lockRows)];
+}
+
+// Gated, so a helper such as `gatherWorktreeLeftovers` can be imported
+// without running this CLI against the importer's `process.argv`.
+if (import.meta.main) runMain("drives.ts", entry);

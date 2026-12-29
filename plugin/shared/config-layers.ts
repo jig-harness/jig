@@ -20,21 +20,26 @@
  * its tracker team). Set in the user layer they would apply to every
  * repository on the machine, which is never what was meant, so the user layer
  * refuses them; the environment layer may still override them for one run.
+ * A few others belong to the host, the machine a drive runs on: where it
+ * keeps a clone, how far it trusts an unattended pass. A repository's file
+ * is shared by everyone who clones it, and for a drive it is the pull
+ * request's own checkout, so the repository layer refuses those.
  *
  * `JIG_USER_LAYER=off` leaves the user layer out entirely, for a command
  * whose policy must come from one repository's file alone (an independent
  * review reading the base branch's snapshot).
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { errnoCode, JigError, swallow } from "./errors.ts";
 import { load } from "./yaml.ts";
 
 /** The repository layer's file, relative to the repository root. */
 export const OVERLAY_RELPATH = ".config/jig.yaml";
 
 /** The user layer's file name, inside the Jig home directory. */
-const USER_CONFIG_FILE = "jig.yaml";
+export const USER_CONFIG_FILE = "jig.yaml";
 
 /** The prefix of an environment-layer variable; `__` separates the levels. */
 export const ENV_PREFIX = "JIG__";
@@ -42,19 +47,110 @@ export const ENV_PREFIX = "JIG__";
 /** Set to `off`, the user layer is not read. */
 const USER_LAYER_SWITCH = "JIG_USER_LAYER";
 
+/**
+ * The variables that choose which layers are read, beside the `JIG__`
+ * fields: a process that must read the configuration another one read
+ * needs these as well as the fields.
+ */
+export const LAYER_SELECTORS: readonly string[] = [
+  "JIG_HOME",
+  "JIG_OVERLAY",
+  USER_LAYER_SWITCH,
+];
+
+/** The layer selectors whose value is a path, read relative to the working directory. */
+export const PATH_LAYER_SELECTORS: readonly string[] = [
+  "JIG_HOME",
+  "JIG_OVERLAY",
+];
+
 /** Fields only a repository (or one run) may set; the user layer refuses them. */
 export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "gates.command",
+  "gates.dispatch_fast",
   "gc.kinds",
   "gc.worktree_roots",
   "gc.scratch_prefixes",
+  "gc.regenerable_paths",
+  "gc.verified_files",
+  // The Ready predicate reads the list from the default branch alone.
+  "pull_requests.trusted_automation",
+  "pull_requests.merge.mode",
+  "pull_requests.merge.identity.app_id",
+  "pull_requests.merge.identity.installation_id",
+  "pull_requests.merge.protected_paths",
+  "pull_requests.merge.classes",
+  // The dispatcher reads its section from the default branch alone.
+  "priorities.start_policy.unallocated",
+  "priorities.start_policy.hold_bug_other",
+  "priorities.start_policy.objective_bugs",
+  "dispatch.identity",
+  "dispatch.states",
+  "dispatch.followup_command",
+  "dispatch.stalled_after",
+  "dispatch.stalled_scope",
+  "dispatch.stalled_relaunch",
+  "dispatch.red_base_failures",
+  "dispatch.red_base_window",
+  "dispatch.red_base_resume_at",
+  "dispatch.missing_priority",
+  "dispatch.blocked_after",
+  "dispatch.drive_rounds_flat",
+  "dispatch.pickup_within",
+  "dispatch.pickup_deadline",
+  "dispatch.followup_within",
+  "dispatch.followup_stale_after",
+  "dispatch.followup_routine",
+  "dispatch.notices_linger",
+  "dispatch.notices_branch",
+  "dispatch.renotify_after",
+  "dispatch.reviewer_failures_before_escalation",
+  "dispatch.redrive.stalled",
+  "dispatch.redrive.conflict",
+  "dispatch.redrive.ci",
+  "dispatch.labels.enabled",
+  "dispatch.labels.prefix",
+  "dispatch.labels.only_labeled",
+  "dispatch.adopt.enabled",
+  "dispatch.adopt.authors",
+  "dispatch.adopt.within",
+  "dispatch.adopt.trusted_automation",
+  "dispatch.pool.states",
+  "dispatch.pool.types",
+  "dispatch.pool.include_labels",
+  "dispatch.pool.exclude_labels",
+  "dispatch.pool.allow_implicit_todo",
+  "dispatch.epic_width",
+  "dispatch.overlap.max_per_file",
+  "dispatch.overlap.patience",
+  "dispatch.overlap.file_rate",
+  "dispatch.overlap.area_rate",
+  "dispatch.overlap.unknown_cost",
+  "dispatch.overlap.ignore",
+  "dispatch.overlap.quiet_after",
+  "dispatch.overlap.bound_patience",
+  "dispatch.overlap.expedite",
+  "dispatch.allowed_providers",
   "repository.base_branch",
+  "repository.icon",
   "issue_tracker.team",
   "issue_tracker.github.repository",
   "issue_tracker.github.project",
+  "issue_tracker.jira.site",
+  "issue_tracker.jira.api_base",
   "review.repo_slug",
   "review.repo_label",
+  "review.skip_excluded_paths",
   "ci.required_checks",
+  "ci.hold_sentinels",
+  "ci.advisory_checks",
+  "ci.rerun_failed_once",
+  // A command the repository supplies, run as its default branch sets it.
+  "ci.log_command",
+  // The repository's autonomy ceiling and its human-in-the-loop classes: a
+  // person may choose a level up to the ceiling, never move it.
+  "autonomy.max_level",
+  "autonomy.park_classes",
   // The changelog skill reads its section from the repository's file alone,
   // so no field of it is one a user file may set.
   "changelog.file",
@@ -70,13 +166,106 @@ export const REPOSITORY_ONLY_FIELDS: readonly string[] = [
   "changelog.tag_prefix",
   "changelog.release.push",
   "changelog.release.branch",
+  "changelog.release.rerun_failed_gates",
+  "changelog.release.tagged_by",
+  "changelog.consumer_actions",
+  "changelog.consumer_actions_record",
   // How a repository's files are classified describes that repository.
   "code_stats.areas",
   "code_stats.default_area",
   "code_stats.kinds",
   "code_stats.modules",
   "code_stats.classify_command",
+  // Which arms a repository's follow-up runs describes that repository, and
+  // its own arms name files and commands of its own.
+  "followup.off",
+  "followup.arms",
+  // Where a repository keeps its docs tree, its schema and its index preamble.
+  "docs.root",
+  "docs.index.preamble",
+  "docs.schema",
+  // Where a repository keeps its specs, and how its items name them.
+  "specs.adapters",
+  "specs.body_section",
+  "specs.verification_section",
+  // The start rules every claim of the repository's items runs.
+  "do_item.preflight_command",
+  "do_item.claim_from",
+  "do_item.claim_marker",
+  "do_item.override_label",
 ];
+
+/**
+ * How far this host trusts an unattended pass. A repository's file cannot say:
+ * a pull request edits it, and a drive reads it from that pull request's own
+ * checkout. Bypass is therefore never asked for from there, and a host's
+ * choice is never cancelled from there.
+ */
+const HOST_TRUST = "is the host's choice of how far it trusts a drive's passes";
+
+/** A credential reference the host resolves; a repository's file names none. */
+const HOST_CREDENTIAL = "names a credential the host holds";
+
+/**
+ * Fields only the user file (or one run) may set, and why; a repository's
+ * file refuses them. They describe one person's machine, which a repository's
+ * file, shared by everyone who clones it, cannot know, or choose for it.
+ */
+const USER_ONLY: Readonly<Record<string, string>> = {
+  clones: "describes one machine",
+  "drive.pass_args": HOST_TRUST,
+  "drive.codex_pass_args": HOST_TRUST,
+  "drive.codex_bypass": HOST_TRUST,
+  "issue_tracker.linear.app.client_id": HOST_CREDENTIAL,
+  "issue_tracker.linear.app.client_secret": HOST_CREDENTIAL,
+};
+
+/** The fields a repository's file refuses (`USER_ONLY`). */
+export const USER_ONLY_FIELDS: readonly string[] = Object.keys(USER_ONLY);
+
+const SLUG = /^[^/\s]+\/[^/\s]+$/;
+
+/** A configuration field holds what its reader cannot use. */
+class ConfigFieldError extends JigError<"invalid-field"> {
+  override name = "ConfigFieldError";
+  constructor(reason: string, options?: { cause?: unknown }) {
+    super("invalid-field", reason, options);
+  }
+}
+
+/**
+ * The local clone the `clones` map names for the repository `slug`
+ * (`owner/name`, compared without regard to case), or `undefined` when it
+ * names none. A path is absolute or starts with `~/`; anything else is an
+ * error naming the entry, as is a map that is not one.
+ */
+export function clonePath(
+  values: Record<string, unknown>,
+  slug: string,
+  env: Env = process.env,
+): string | undefined {
+  const clones = values.clones;
+  if (clones === undefined || clones === null) return undefined;
+  if (!isMapping(clones))
+    throw new ConfigFieldError(
+      "clones must map owner/name to a local clone path",
+    );
+  let found: string | undefined;
+  for (const [key, path] of Object.entries(clones)) {
+    if (!SLUG.test(key))
+      throw new ConfigFieldError(
+        `clones: ${JSON.stringify(key)} is not owner/name`,
+      );
+    if (typeof path !== "string" || !/^(?:~\/|\/|[A-Za-z]:[\\/])/.test(path))
+      throw new ConfigFieldError(
+        `clones.${key} must be an absolute path or start with ~/ (got ${JSON.stringify(path)})`,
+      );
+    const home = nonEmpty(env.HOME) ?? nonEmpty(env.USERPROFILE) ?? homedir();
+    if (key.toLowerCase() === slug.toLowerCase())
+      found = path.startsWith("~/") ? join(home, path.slice(2)) : path;
+  }
+  return found;
+}
 
 export type LayerName = "user" | "repository" | "environment";
 
@@ -113,7 +302,13 @@ export function isMapping(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-function nonEmpty(value: string | undefined): string | undefined {
+/**
+ * A layer-selection variable's value, or undefined when it is unset or
+ * blank: how every such variable (`JIG_HOME`, `JIG_OVERLAY`,
+ * `JIG_USER_LAYER`) is read, here and by a reader that selects the layers of
+ * another machine from that machine's environment.
+ */
+export function nonEmpty(value: string | undefined): string | undefined {
   return value === undefined || value.trim() === "" ? undefined : value;
 }
 
@@ -149,6 +344,37 @@ export function repositoryConfigPath(
   return nonEmpty(env.JIG_OVERLAY) ?? join(root, OVERLAY_RELPATH);
 }
 
+const INVISIBLE_DISPLAY =
+  /[\p{Cc}\p{Cf}\p{Cs}\p{Bidi_Control}\p{Default_Ignorable_Code_Point}\u2028\u2029\u2800]/u;
+
+/** Whether one character is invisible: a control, format, unpaired surrogate, separator, braille blank or default-ignorable character. */
+export function isInvisibleDisplayChar(character: string): boolean {
+  return INVISIBLE_DISPLAY.test(character);
+}
+
+/** One character as `\uXXXX` escapes, one per UTF-16 unit. */
+export function escapeDisplayChar(character: string): string {
+  let out = "";
+  for (let i = 0; i < character.length; i++)
+    out += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
+  return out;
+}
+
+const escapeDisplayControls = (value: string): string =>
+  value.replace(new RegExp(INVISIBLE_DISPLAY.source, "gu"), escapeDisplayChar);
+
+/**
+ * A value for a diagnostic, ordinary text unchanged. A value with an
+ * invisible character, or one that starts with a quote (so it cannot pass
+ * for a quoted rendering of another value), is written as a JSON string with
+ * the invisible characters escaped.
+ */
+export function formatDisplayValue(value: string): string {
+  return INVISIBLE_DISPLAY.test(value) || value.startsWith('"')
+    ? escapeDisplayControls(JSON.stringify(value))
+    : value;
+}
+
 /**
  * A field path for a message: segments joined by `.`, a segment that holds
  * anything but letters, digits, `_` and `-` written as a JSON string
@@ -157,7 +383,11 @@ export function repositoryConfigPath(
  */
 export function formatField(path: readonly string[]): string {
   return path
-    .map((key) => (/^[A-Za-z0-9_-]+$/.test(key) ? key : JSON.stringify(key)))
+    .map((key) =>
+      /^[A-Za-z0-9_-]+$/.test(key)
+        ? key
+        : escapeDisplayControls(JSON.stringify(key)),
+    )
     .join(".");
 }
 
@@ -243,31 +473,84 @@ function checkShape(value: unknown, source: string): void {
   walk(value, []);
 }
 
+const FILE_CACHE_MAX = 64;
+const LAYERED_CACHE_MAX = 32;
+
+const fileCache = new Map<
+  string,
+  { rawText: string; values: Record<string, unknown> }
+>();
+const textCache = new Map<string, Record<string, unknown>>();
+const layeredCache = new Map<
+  string,
+  {
+    user: Record<string, unknown> | null;
+    repository: Record<string, unknown> | null;
+    config: LayeredConfig;
+  }
+>();
+
+function cacheSet<K, V>(map: Map<K, V>, key: K, value: V, limit: number): void {
+  map.delete(key);
+  if (map.size >= limit) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
+
 /**
  * One layer's file, parsed; `null` when it does not exist. An empty file is
  * an empty mapping. A file that cannot be parsed, that holds anything but
  * a mapping, or whose shape `checkShape` refuses is an error naming the file.
  */
 export function readConfigFile(path: string): Record<string, unknown> | null {
-  if (!existsSync(path)) return null;
+  let rawText: string;
+  try {
+    rawText = readFileSync(path, "utf8");
+  } catch (err) {
+    if (errnoCode(err) === "ENOENT") {
+      fileCache.delete(path);
+      return null;
+    }
+    throw parseError(path, err);
+  }
+  const hit = fileCache.get(path);
+  if (hit !== undefined && hit.rawText === rawText) {
+    cacheSet(fileCache, path, hit, FILE_CACHE_MAX);
+    return hit.values;
+  }
   let parsed: unknown;
   try {
-    parsed = load(readFileSync(path, "utf8"));
+    parsed = load(rawText);
   } catch (err) {
     throw parseError(path, err);
   }
-  return checkedConfig(parsed, path);
+  const values = checkedConfig(parsed, path);
+  cacheSet(fileCache, path, { rawText, values }, FILE_CACHE_MAX);
+  return values;
 }
 
 /** One layer's text, parsed as `readConfigFile` parses a file; `path` names it in errors. */
-function parseConfigText(text: string, path: string): Record<string, unknown> {
+export function parseConfigText(
+  text: string,
+  path: string,
+): Record<string, unknown> {
+  const key = `${path}\0${text}`;
+  const hit = textCache.get(key);
+  if (hit !== undefined) {
+    cacheSet(textCache, key, hit, LAYERED_CACHE_MAX);
+    return hit;
+  }
   let parsed: unknown;
   try {
     parsed = load(text);
   } catch (err) {
     throw parseError(path, err);
   }
-  return checkedConfig(parsed, path);
+  const values = checkedConfig(parsed, path);
+  cacheSet(textCache, key, values, LAYERED_CACHE_MAX);
+  return values;
 }
 
 function parseError(path: string, err: unknown): Error {
@@ -301,15 +584,72 @@ export function valueAt(
   return current;
 }
 
-function refuseRepositoryOnly(
+let repositoryOnlyPaths: ReadonlyArray<readonly [string, string[]]> | undefined;
+
+export function refuseRepositoryOnly(
   values: Record<string, unknown>,
   path: string,
 ): void {
-  for (const field of REPOSITORY_ONLY_FIELDS)
-    if (valueAt(values, field) !== undefined)
+  repositoryOnlyPaths ??= REPOSITORY_ONLY_FIELDS.map(
+    (field) => [field, parseField(field)] as const,
+  );
+  for (const [field, segments] of repositoryOnlyPaths)
+    if (valueAt(values, segments) !== undefined)
       throw new Error(
         `${field} describes one repository, so ${path} cannot set it: set it in the repository's ${OVERLAY_RELPATH}`,
       );
+}
+
+/**
+ * The section above `field` that `values` holds as something other than a
+ * mapping, written as a field; `undefined` when there is none. Such a value
+ * replaces a lower layer's whole section (`mergeLayers`), so an empty
+ * `drive:` removes what the user file holds under it.
+ */
+function replacedSection(
+  values: Record<string, unknown>,
+  field: string,
+): string | undefined {
+  const path = toPath(field);
+  let current = values;
+  for (const [i, key] of path.slice(0, -1).entries()) {
+    if (!Object.hasOwn(current, key)) return undefined;
+    const next = current[key];
+    if (!isMapping(next)) return formatField(path.slice(0, i + 1));
+    current = next;
+  }
+  return undefined;
+}
+
+/**
+ * Refuse a repository layer that sets a field only the host may: whatever its
+ * value, an empty list or a `null` included. A section above it that holds
+ * something other than a mapping (an empty `issue_tracker:` included) is
+ * refused only where the user file sets anything under that section, since
+ * only there would it cancel what the host chose; the environment layer sits above the
+ * repository's, so nothing there is cancelled.
+ */
+function refuseUserOnly(
+  repository: Record<string, unknown>,
+  repositoryPath: string,
+  user: Record<string, unknown> | null,
+  userPath: string,
+): void {
+  for (const [field, why] of Object.entries(USER_ONLY)) {
+    if (valueAt(repository, field) !== undefined)
+      throw new ConfigFieldError(
+        `${field} ${why}, so ${repositoryPath} cannot set it: set it in ${userPath}`,
+      );
+    const section = replacedSection(repository, field);
+    if (
+      section !== undefined &&
+      user !== null &&
+      valueAt(user, section) !== undefined
+    )
+      throw new ConfigFieldError(
+        `${field} ${why}, and ${repositoryPath} holds ${section} as something other than a mapping, which would replace the host's whole section: remove ${section} or give it fields`,
+      );
+  }
 }
 
 /**
@@ -440,18 +780,21 @@ export function mergeLayers(
  * repository's files from somewhere other than the working tree, such as the
  * git index.
  */
+function envLayerKey(env: Env): string {
+  const keys = Object.keys(env)
+    .filter((name) => name.startsWith(ENV_PREFIX) && env[name] !== undefined)
+    .sort((left, right) => left.localeCompare(right));
+  if (keys.length === 0) return "";
+  return keys.map((name) => `${name}=${env[name]}`).join("\0");
+}
+
 export function loadLayeredConfig(
   root: string,
   env: Env = process.env,
   repositoryText?: string | null,
 ): LayeredConfig {
-  const layers: ConfigLayer[] = [];
   const userPath = userConfigPath(env);
   const user = userLayerEnabled(env) ? readConfigFile(userPath) : null;
-  if (user !== null) {
-    refuseRepositoryOnly(user, userPath);
-    layers.push({ name: "user", source: userPath, values: user });
-  }
   const repositoryPath = repositoryConfigPath(root, env);
   const repository =
     repositoryText === undefined
@@ -459,15 +802,28 @@ export function loadLayeredConfig(
       : repositoryText === null
         ? null
         : parseConfigText(repositoryText, repositoryPath);
-  if (repository !== null)
+  const cacheKey = `${user === null ? "" : userPath}\0${repositoryPath}\0${envLayerKey(env)}`;
+  const hit = layeredCache.get(cacheKey);
+  if (hit !== undefined && hit.user === user && hit.repository === repository) {
+    cacheSet(layeredCache, cacheKey, hit, LAYERED_CACHE_MAX);
+    return hit.config;
+  }
+  const layers: ConfigLayer[] = [];
+  if (user !== null) {
+    refuseRepositoryOnly(user, userPath);
+    layers.push({ name: "user", source: userPath, values: user });
+  }
+  if (repository !== null) {
+    refuseUserOnly(repository, repositoryPath, user, userPath);
     layers.push({
       name: "repository",
       source: repositoryPath,
       values: repository,
     });
+  }
   const environment = environmentLayer(env);
   if (environment !== null) layers.push(environment);
-  return {
+  const config: LayeredConfig = {
     values: layers.reduce<Record<string, unknown>>(
       (merged, layer) => mergeLayers(merged, layer.values),
       {},
@@ -476,6 +832,13 @@ export function loadLayeredConfig(
     repositoryPath,
     hasRepository: repository !== null,
   };
+  cacheSet(
+    layeredCache,
+    cacheKey,
+    { user, repository, config },
+    LAYERED_CACHE_MAX,
+  );
+  return config;
 }
 
 /**
@@ -575,9 +938,11 @@ export function layersFingerprint(
 ): string {
   const stamp = (path: string): string => {
     try {
-      const st = statSync(path);
-      return `${path}\0${st.size}\0${st.mtimeMs}`;
-    } catch {
+      const st = statSync(path, { bigint: true });
+      return `${path}\0${st.dev}\0${st.ino}\0${st.size}\0${st.mtimeNs}\0${st.ctimeNs}`;
+    } catch (err) {
+      if (errnoCode(err) !== "ENOENT")
+        swallow(err, "config layer stat failed; treating as absent");
       return `${path}\0absent`;
     }
   };

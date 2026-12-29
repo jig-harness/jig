@@ -8,15 +8,24 @@ recurring defect. When touching this skill, check:
 
 - **State, lock and lease constants stay in sync with their consumers.** These
   values are not duplicated across every file: state shape lives in
-  `scripts/lib/state/schema.ts`, lock timing in `scripts/lib/state/lock.ts`,
-  lease timing in `scripts/lib/state/lease-model.ts`, and the terminal-state set in
-  `scripts/lib/status/terminal-states.ts`, restated by hand in `SKILL.md`,
-  `README.md`, `references/terminal-states.md` and `scripts/drive-status.ts`'s
-  header. If a change
-  touches a state or timeout, verify every actual consumer and the
-  documentation of that constant, not every file in this list.
-  The `__tests__/terminal-states*.test.ts` suites check the terminal states
-  against their exit codes mechanically.
+  `scripts/lib/state/schema.ts`, the database's tables and their version in
+  `scripts/lib/state/db.ts` (a change adds a migration, says whether it is
+  additive, and adds the table's entry to the records registry,
+  `../../shared/records/registry-machine.ts`), lock timing in
+  `scripts/lib/state/lock.ts`, lease timing in
+  `scripts/lib/state/lease-model.ts`, the mailbox's directives, outbox
+  statuses and line fields in `scripts/lib/state/mailbox-values.ts` (the
+  Jig Protocol's mailbox chapter is generated from it, and
+  `__tests__/mailbox-values.test.ts` holds it to the parsers), and the
+  terminal-state set in `scripts/lib/status/terminal-states.ts`.
+  The [drive end states and exit codes](../../../protocol/drive-exits.md)
+  chapter is generated from that table. Its gate checks the held operational
+  restatement in `SKILL.md` and in the references a held phrase moved to
+  with its section (each chapter's held list names the file), the code's
+  emitters and the dispatcher's reads;
+  the `__tests__/terminal-states*.test.ts` mutation suites exercise that gate.
+  If a change touches a state or timeout, verify its actual consumers and
+  documentation.
 - **New subprocess calls register for group cancellation.** A new `run()`
   call under `scripts/**` (`scripts/lib/proc.ts`) either passes `timeoutSec`
   for a bounded deadline, or `detached` + `onSpawn` for a process the caller
@@ -29,5 +38,27 @@ recurring defect. When touching this skill, check:
   or script behavior the change touches. If the same file is being edited
   again in the same review cycle, consider whether the state machine should be
   consolidated rather than patched further.
+- **Run the suite from the repository root and check the protocol chapter.**
+  Run `bun test plugin/skills/drive-pr` from the repository root (the root
+  `bunfig.toml` supplies the preloads), never from the plugin cache, and run
+  `bun tools/protocol/generate.ts --check` so the
+  [drive exit chapter](../../../protocol/drive-exits.md), its held operational
+  restatement, the emitters and the dispatcher's reads stay in sync. When a
+  script's behaviour changes, search `SKILL.md` and `references/` for sentences
+  that state the old behaviour in the same edit.
+- **A drive's outbound calls get their deadline from `scripts/lib/proc.ts`**
+  (`ghCall`, or `run` with a `timeoutSec`): an unbounded call is a silent
+  stall, not an error, and nothing upstream can end it.
+- **A once-per-pass step is skipped only under a predicate that makes the
+  skip safe.** "The next pass will run it" holds only when there is a next
+  pass, and every terminal verdict, `CONVERGED` included, ends the drive. A
+  skip gated only on the pass's own flags is therefore a permanent drop: an
+  unreadable liveness probe that skips the replied-thread sweep, followed by
+  a verdict that does not re-arm, lets one failed `gh` call leave threads
+  unresolved. Where no narrower proof of safety exists, end the pass as
+  `INDETERMINATE` (exit `1`) so the caller runs it again. `CONVERGED`'s
+  `--no-count` re-read is a skip this permits: `sweepRanAndFailed` tells a
+  sweep that was never attempted (certifies) from one that was attempted and
+  failed (withholds `CONVERGED`).
 
 All paths are relative to the skill directory.

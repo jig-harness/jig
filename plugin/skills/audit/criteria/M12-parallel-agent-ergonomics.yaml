@@ -26,6 +26,7 @@ criteria:
       - "the repository declares the resource kinds its tools mint, their roots or prefixes where needed, and the owner records each predicate requires"
       - "the repository's instructions or configuration name the collector that sweeps those kinds, one that reports before removing, records receipts and keeps an unknown lifecycle or an unregistered resource"
       - "with Jig: .config/jig.yaml sets gc.kinds to the shipped kinds it mints, with gc.worktree_roots and gc.scratch_prefixes where those kinds need them (the machine's installation and its confirmed bounds live outside the repository and are not scored)"
+      - "with Jig: process-opener worktrees have a derived runs root and Git-directory owner records; collection requires ended launch records and dead captured processes under shared admission, without a repository-declared root"
       - "expected-absent only where the repository's tooling leaves no machine-local resources between runs"
 
   - id: branch-reuse-and-footgun-bans-written
@@ -75,10 +76,11 @@ criteria:
     level: standard
     requires: mechanical
     statement: >-
-      Heavy build/test runs pass through a scripted cross-worktree mutex that
-      serializes them on one machine and bypasses under CI.
+      Heavy build/test runs pass through a scripted cross-worktree lock that
+      bounds them on one machine (one at a time, or as many as the machine's
+      load admits) and bypasses under CI.
     observe:
-      - "a lock wrapper (atomic mkdir-style) guards heavy commands across worktrees"
+      - "a lock wrapper (atomic mkdir-style) guards heavy commands across worktrees, as a single mutex or as slots admitted by load"
       - "it runs the command immediately when a CI signal is set (CI / an explicit bypass)"
 
   - id: worktree-hooks-wired
@@ -91,6 +93,7 @@ criteria:
       - "a create hook allocates/prints the worktree's port slot"
       - "a remove hook prints a reflection nudge (non-blocking)"
       - "in Herdr: executable `.config/worktree-hooks/create` and `remove` count as wired only when the repository also tracks how both are reached: creation through a setup script or documented install step that installs Jig's Herdr plugin (tools/herdr/plugin), or through commands or launcher configuration that open worktrees with tools/herdr's `open`, which runs the create hook itself where no plugin is installed; and removal through commands or launcher configuration that remove worktrees with tools/herdr's `remove`; the hook files alone are configured, not wired, since an installed plugin and a habit of opening or removing through the tool are not facts the repository shows"
+      - "in T3 Code: creation counts as wired when a tracked `t3.json` has a script with `runOnWorktreeCreate: true` whose command runs `.config/worktree-hooks/create`, and the repository documents importing that script into the project's actions (Settings → Projects → Actions), since T3 Code runs a `t3.json` script only once it is imported; removal counts as wired only when the repository also tracks how the remove hook is reached, through commands or launcher configuration that run `.config/worktree-hooks/remove` inside the worktree before removing it, with the project's automatic worktree cleanup documented as off, because T3 Code has no pre-remove point and its cleanup policies remove worktrees without the hook; a `t3.json` without the documented import step or without that removal path scores the criterion configured, not wired"
 
   - id: worktree-namespaces-keyed-and-reaped
     level: standard
@@ -277,6 +280,45 @@ criteria:
     observe:
       - "dated reports rank conflicted paths with causes and state the time window, recurrence threshold and coverage limits"
       - "each reported hotspot links to a change that removes its cause, work to make that change, or a recorded keep decision with its reason and revisit condition"
+      - "a hotspot entered into the reflection store as a finding (reflect's hotspots operation) counts as that work once escalated to a tracker issue or approved, and as a keep decision only when its dismissal's reason says the cause is kept on purpose and names a condition for revisiting it; a dismissal as not actionable or already fixed, or an open finding, records neither"
       - "reports after a remedy compare like windows to check whether its cause stopped recurring"
       - "the audit's own replay supplies current conflict evidence but does not establish that the repository already measures or acts on hotspots"
       - "expected-absent only where neither people nor agents work in parallel; an empty history or a clone with no live events does not establish this"
+
+  - id: repository-icon-present
+    level: lite
+    requires: convention
+    since: 0.413.0
+    statement: >-
+      The repository carries a square visual icon at a conventional path (or
+      declares `repository.icon` in `.config/jig.yaml`) so multi-repository
+      workspaces, dashboards and exposed pages tell it apart at a glance.
+    observe:
+      - "a small (<= 64 KiB) square SVG or PNG icon exists at a conventional path (`favicon.svg`, `public/favicon.svg`, `apple-touch-icon.png`, `public/apple-touch-icon.png`, `favicon.png`, `public/favicon.png`, `icon.svg`, `public/icon.svg`, `icon.png`, `public/icon.png`, `logo.svg`, `public/logo.svg`, `logo.png`, or `public/logo.png`), or `.config/jig.yaml` declares `repository.icon` pointing to a valid SVG or PNG inside the repository"
+      - "recommended: pair a light/dark adaptive `favicon.svg` with a square PNG twin (`apple-touch-icon.png`) so both vector-first tools (browsers, Jig's dispatch dashboard and hub) and raster-scanning workspaces auto-detect it"
+      - "where copies also live in framework-specific directories, one file is the source of truth and the other copies are derived or drift-checked under M2"
+    probe:
+      any:
+        - files:
+            - "favicon.svg"
+            - "public/favicon.svg"
+            - "apple-touch-icon.png"
+            - "public/apple-touch-icon.png"
+            - "favicon.png"
+            - "public/favicon.png"
+            - "icon.svg"
+            - "public/icon.svg"
+            - "icon.png"
+            - "public/icon.png"
+            - "logo.svg"
+            - "public/logo.svg"
+            - "logo.png"
+            - "public/logo.png"
+        - grep:
+            files: [".config/jig.yaml"]
+            # The `repository.icon` override, in block style (quoted or bare
+            # key, indented under a top-level `repository:` section, blank
+            # lines allowed) or in one-line flow style. A loose `icon:`
+            # anywhere would both miss these forms and match unrelated
+            # nested `icon` keys.
+            pattern: "^repository:[ \\t]*(\\{[^\\n]*[\"']?icon[\"']?[ \\t]*:|\\r?\\n(?:(?:[ \\t]*\\n)|(?:[ \\t]+[^\\n]*\\n))*?[ \\t]+[\"']?icon[\"']?[ \\t]*:)"

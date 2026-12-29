@@ -3,6 +3,7 @@ import type { ProcessRow } from "../../../../shared/process-table.ts";
 import {
   liveOrUnknownTargets,
   partitionProcessTree,
+  identityPrecisionUnavailable,
   trackPartitionUncertainty,
   trackUnknownDescendants,
 } from "../../../../shared/process-uncertainty.ts";
@@ -44,6 +45,10 @@ export function trackForegroundProcessTree(
     state.unresolved = true;
     return;
   }
+  const precisionUnavailable =
+    current !== undefined &&
+    state.root !== null &&
+    identityPrecisionUnavailable(state.root.start, current.start);
   const captured = recaptureOwned(pid, state.root, reaped, rows);
   if (captured.kind === "unverifiable") state.unverifiable = true;
   if (captured.kind === "tree") {
@@ -61,7 +66,7 @@ export function trackForegroundProcessTree(
     }
   }
   state.targets = retained;
-  state.unresolved = state.unknown.size > 0;
+  state.unresolved = state.unknown.size > 0 || precisionUnavailable;
 }
 
 /** A persistent, prebound supervisor is an anchor, never a termination target. */

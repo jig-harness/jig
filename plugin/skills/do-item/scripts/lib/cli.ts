@@ -4,6 +4,9 @@
  * argv walk every entry script shares.
  */
 
+/** Input the caller got wrong: reported as usage (exit 2), not a failure. */
+export class UsageError extends Error {}
+
 /**
  * Run an entry script's `main` and set the exit code it returns. A rejection
  * is printed with its stack and exits 1, the same status an unhandled
@@ -19,6 +22,23 @@ export function runEntry(main: () => Promise<number>): void {
       process.exitCode = 1;
     },
   );
+}
+
+/**
+ * Run a script's work and return its exit code; an error it throws is one
+ * `ERROR:` line on stderr, with its stack when `verbose`, and exits 1.
+ */
+export async function failingAsError(
+  verbose: boolean,
+  work: () => Promise<number>,
+): Promise<number> {
+  try {
+    return await work();
+  } catch (e) {
+    console.error(`ERROR: ${e instanceof Error ? e.message : String(e)}`);
+    if (verbose && e instanceof Error) console.error(e.stack);
+    return 1;
+  }
 }
 
 export interface ParsedArgs {

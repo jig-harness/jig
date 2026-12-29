@@ -3,8 +3,9 @@
  * Print the repository values the CI fix loop uses: the package manager and
  * its install commands (detected from the lockfile), the local checks
  * (`gates.command`), the validation plan command
- * (`drive.validation_plan_command`) and the regeneration commands
- * (`fix_ci.regenerate_commands`).
+ * (`drive.validation_plan_command`), the regeneration commands
+ * (`fix_ci.regenerate_commands`) and the command that reads a failing commit
+ * status's log (`ci.log_command`).
  *
  * Usage: bun consumer-config.ts
  *   Run from inside the repository (any directory of it). The repository
@@ -18,8 +19,7 @@
  * Exit codes: 0 values printed; 2 configuration present but invalid.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { ciRepairSettings } from "../../../shared/ci-status.ts";
 import { fail, runMain } from "../../../shared/cli.ts";
 import {
   configSource,
@@ -28,106 +28,7 @@ import {
   overlayPath,
   readConfig,
 } from "../../../shared/consumer.ts";
-
-export interface PackageManager {
-  name: string;
-  lockfile: string;
-  /** Install exactly what the lockfile records; fails when it is stale. */
-  install: string;
-  /** Install and rewrite the lockfile to match the manifests. */
-  relock: string;
-}
-
-/** Lockfiles in the order they are checked; the first present one wins. */
-const LOCKFILES: [
-  string,
-  (root: string) => Omit<PackageManager, "lockfile">,
-][] = [
-  [
-    "bun.lock",
-    () => ({
-      name: "bun",
-      install: "bun install --frozen-lockfile",
-      relock: "bun install",
-    }),
-  ],
-  [
-    "bun.lockb",
-    () => ({
-      name: "bun",
-      install: "bun install --frozen-lockfile",
-      relock: "bun install",
-    }),
-  ],
-  [
-    "pnpm-lock.yaml",
-    () => ({
-      name: "pnpm",
-      install: "pnpm install --frozen-lockfile",
-      relock: "pnpm install",
-    }),
-  ],
-  [
-    "yarn.lock",
-    // Yarn 2 and later keep their settings in .yarnrc.yml and renamed the
-    // frozen-install flag.
-    (root) => ({
-      name: "yarn",
-      install: existsSync(join(root, ".yarnrc.yml"))
-        ? "yarn install --immutable"
-        : "yarn install --frozen-lockfile",
-      relock: "yarn install",
-    }),
-  ],
-  [
-    "package-lock.json",
-    () => ({ name: "npm", install: "npm ci", relock: "npm install" }),
-  ],
-  [
-    "npm-shrinkwrap.json",
-    () => ({ name: "npm", install: "npm ci", relock: "npm install" }),
-  ],
-];
-
-/**
- * The package manager `package.json` declares in its `packageManager` field
- * (`pnpm@10.1.0` → `pnpm`), or null when it declares none or cannot be read.
- */
-function declaredManager(root: string): string | null {
-  try {
-    const manifest = JSON.parse(
-      readFileSync(join(root, "package.json"), "utf8"),
-    ) as { packageManager?: unknown };
-    if (typeof manifest.packageManager !== "string") return null;
-    return manifest.packageManager.split("@")[0]?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The package manager named by the repository's lockfile, or null. When
- * several lockfiles are present (a repository that uses one manager and keeps
- * another's lockfile for a tool), the one `package.json` declares in
- * `packageManager` wins; otherwise the first in `LOCKFILES` order.
- */
-export function detectPackageManager(root: string): {
-  found: PackageManager | null;
-  others: string[];
-} {
-  const present = LOCKFILES.filter(([file]) => existsSync(join(root, file)));
-  const declared = declaredManager(root);
-  const preferred = present.findIndex(
-    ([, manager]) => manager(root).name === declared,
-  );
-  if (preferred > 0) present.unshift(...present.splice(preferred, 1));
-  const first = present[0];
-  if (first === undefined) return { found: null, others: [] };
-  return {
-    found: { lockfile: first[0], ...first[1](root) },
-    others: present.slice(1).map(([file]) => file),
-  };
-}
+import { detectPackageManager } from "../../../shared/detect.ts";
 
 function section(
   overlay: Record<string, unknown>,
@@ -158,6 +59,7 @@ export interface FixCiConfig {
   gatesCommand: string | undefined;
   validationPlanCommand: string | undefined;
   regenerateCommands: string[];
+  logCommand: string | undefined;
 }
 
 /** Read the values from every configuration layer; an unset value has its default. */
@@ -179,6 +81,8 @@ export function fixCiConfig(): FixCiConfig {
       2,
       `consumer-config: fix_ci.regenerate_commands must be a list of nonempty commands (${configSource("fix_ci.regenerate_commands")})`,
     );
+  const ci = ciRepairSettings(overlay);
+  if (!ci.ok) fail(2, `consumer-config: ${ci.failure.reason}`);
   return {
     configuration: hasRepositoryConfig() ? overlayPath() : null,
     gatesCommand: optionalText(
@@ -190,6 +94,7 @@ export function fixCiConfig(): FixCiConfig {
       "drive.validation_plan_command",
     ),
     regenerateCommands: (regenerate as string[] | undefined | null) ?? [],
+    logCommand: ci.value.logCommand,
   };
 }
 
@@ -221,6 +126,11 @@ async function main(): Promise<number> {
       "drive.validation_plan_command",
       config.validationPlanCommand ??
         "(not set: the validation plan is gates.command)",
+    ],
+    [
+      "ci.log_command",
+      config.logCommand ??
+        "(not set: a failing commit status's log is read from its target_url by hand)",
     ],
   ];
   for (const [key, value] of lines) console.log(`${key}: ${value}`);

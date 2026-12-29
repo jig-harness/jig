@@ -5,7 +5,9 @@
  *
  * Usage:
  *     bun tracker.ts children <issue-key>
- *     bun tracker.ts transition <issue-key> <canonical-state>
+ *     bun tracker.ts transition <issue-key> <canonical-state> [--post-merge]
+ *     bun tracker.ts post-merge                   # where the post-merge rule stops
+ *     bun tracker.ts claim <issue-key> [--override-blockers <reason>] [--work-batch]
  *     bun tracker.ts comment <issue-key> --body-file body.md
  *     bun tracker.ts states                       # canonical → tracker names
  *     bun tracker.ts issue-states                 # item keys on stdin → open/closed
@@ -15,7 +17,15 @@
  *     bun tracker.ts search [--include-closed] [--] <text>
  *     bun tracker.ts relations <issue-key>
  *     bun tracker.ts relate <issue-key> <blocks|related|duplicate> <target-key>
+ *     bun tracker.ts unrelate <issue-key> blocks <target-key>
+ *     bun tracker.ts migrate-relations [--dry-run]
+ *     bun tracker.ts sync-plan-blocks <epic-key> [--dry-run]
  *     bun tracker.ts available-labels             # every label issues can carry
+ *     bun tracker.ts facet-stores                 # where type, priority and size are kept
+ *     bun tracker.ts footprint <issue-key> [--input prediction.json]
+ *     bun tracker.ts attachments <issue-key>      # the files attached to an issue
+ *     bun tracker.ts attach <issue-key> --input attachment.json
+ *     bun tracker.ts fetch-attachment <issue-key> <attachment-id> --out <file>
  *
  * `issue-states` reads item keys, one per line, and prints each key's
  * current state as `open`, `closed` (completed, canceled or duplicate) or
@@ -23,29 +33,172 @@
  * tracker answers without a state category, or with one that is neither open
  * (triage, backlog, unstarted, started) nor closed, is an error, never `open`.
  *
- * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
- * and where the consumer uses them triage, ops_pending, duplicate.
+ * `claim` starts an issue for the identity the tracker's credential acts
+ * as: it refuses an issue already in `in_progress`, in `pr_open` or
+ * `blocked`, or assigned to anyone else (exit 3, nothing written), assigns it to that identity and moves it
+ * to `in_progress`, then reads it again and stands down (exit 4) when
+ * another claim landed first. The reason is printed on stderr and in the
+ * JSON on stdout. In a pickup the dispatcher started (`JIG_LAUNCH` names
+ * its launch record), a claim that landed is noted on that record, so the
+ * dispatcher counts the item as its pickup's however soon the pass ends.
+ * Claim lock contention exits 12 with `"why": "lock"` and no write.
  *
- * `create` reads `{ title, description?, labels?, priority?, parent?,
- * project? }`; `update` reads `{ title?, description?, priority?, parent?,
- * project?, addLabels?, removeLabels? }`, where `parent: null` removes the
- * parent. Labels and the project are named; priority runs from 0 (none) to
- * 4 (low). A key either does not know is a usage error.
+ * Where the repository's default branch sets `do_item.preflight_command`,
+ * `claim` first runs it, before the claim lock and any write, with the
+ * issue's `get_issue.ts` JSON on standard input: exit 0 goes on; exit 3
+ * refuses (exit 3 here, the command's first line of output the reason,
+ * an `updatedAt` in the JSON); any other
+ * exit, or a run past its deadline, refuses too. Where the repository sets
+ * `do_item.claim_from`, an item in a state outside it, or in a status that
+ * maps to no canonical state, is refused (exit 3, `"why": "state"`). With
+ * `do_item.claim_marker`, the claim posts the claim marker
+ * (`lib/claim-marker.ts`) before it writes, and of the markers on the item
+ * the earliest wins (`lib/claim-token.ts`): a claim that finds an earlier
+ * one, or cannot post and read back its own, refuses (exit 3,
+ * `"why": "marker"`, nothing written to the item). One that finds an
+ * earlier one after it wrote, or no longer finds its own, settles who holds
+ * the item from the attempts' outcome records without undoing its writes:
+ * `"recovery": "reclaimed"` keeps the claim (exit 0), `"held"` and
+ * `"unresolved"` stand it down (exit 4), the last leaving the item for a
+ * person. `"marker"` in the JSON says whether the read after the write
+ * confirmed it.
+ *
+ * In an interactive session (`JIG_LAUNCH` unset or blank), a claim without
+ * `--for`, `--factory-ancestor` or `--work-batch` refuses an item with open
+ * or unreadable blockers (exit 3, `"why": "blockers"`); a person's
+ * `--override-blockers <reason>` (`=<reason>` for one that begins with
+ * `--`) clears that refusal and a preflight refusal tagged `kind: blockers`,
+ * and the claim records it (`lib/blocker-override.ts`, `lib/claim-options.ts`).
+ *
+ * Canonical states: backlog, todo, in_progress, in_review, done, canceled,
+ * and where the consumer uses them triage, pr_open, blocked, ops_pending,
+ * duplicate. A transition to an optional state the consumer leaves unset
+ * (`pr_open`, `blocked`) writes nothing and prints `skipped` with the reason.
+ *
+ * `transition … --post-merge` marks the post-merge rule's move: a move to
+ * `done` is refused (exit 3, nothing written) when `do_item.post_merge_state`
+ * is not `done`. Without the flag, a person's direct move still works.
+ * `post-merge` prints that policy: `{ state, closer, closing }`, `closing`
+ * being the closing comment's sentence on who closes the item, or `null`.
+ *
+ * `create` reads `{ title, description?, labels?, type?, priority?, size?,
+ * parent?, project? }`; `update` reads `{ title?, description?, type?,
+ * priority?, size?, parent?, project?, addLabels?, removeLabels? }`, where
+ * `parent: null` removes the parent and `type: null` or `size: null` the
+ * value. Labels and the project are named; priority runs from 0 (none) to
+ * 4 (low); a type or a size is a value of its facet, written to the store
+ * `issue_tracker.facets` keeps it in. A key either does not know is a usage
+ * error.
+ *
+ * `facet-stores` prints where each facet is kept and why, each named
+ * store's health, and what detection and the organization's discovery saw;
+ * it reads and changes nothing else.
  *
  * `relate <a> duplicate <b>` records `a` as a duplicate of `b` (the tracker
  * may close `a`). `relations` reports each relation from the issue's side:
  * `blocks`, `blocked_by`, `related`, `duplicate` (it is a duplicate of the
  * other) and `duplicated_by` (the other is a duplicate of it).
+ * `unrelate <a> blocks <b>` removes the record that `a` blocks `b` and
+ * prints `removed`: `false`, with nothing written, when the tracker holds
+ * none, the same on every adapter.
  *
- * Output: JSON on stdout. Exit codes: 0 done, 2 usage (input the operation
- * cannot take), 1 the operation failed (the reason on stderr), a label,
- * project or issue that does not resolve to exactly one included.
+ * `migrate-relations` converts the relations an adapter once kept as text
+ * into the tracker's own (GitHub: the `related` comments become related
+ * links and are marked superseded), and reports what it converted; with
+ * `--dry-run` it writes nothing. Run it again after a failure: it only does
+ * what is left.
+ *
+ * `attach` attaches a file in the form the tracker offers (`form`: Linear
+ * and Jira `upload`; GitHub Issues a `comment` carrying a text file that
+ * fits one, or a `link` to the `url` the input names), reading
+ * `lib/attachment-ops.ts`'s input; with `replace`, it then removes the
+ * older attachments with the same file name or title, once the issue lists
+ * the new one, and reports any it kept with the reason. A file the tracker
+ * can hold in no form is refused (exit 3, nothing written, the reason in
+ * `refused`). `fetch-attachment` writes an attachment's bytes to `--out`;
+ * one the tracker only links is refused (exit 3).
+ *
+ * `sync-plan-blocks` writes the dependency edges of an epic's execution plan
+ * as `blocks` relations the tracker lacks, so a dependency is stated in both
+ * places; run it after a plan the planner did not write. A plan that carries
+ * the stamp of `/jig:plan-epic` is skipped, with the reason in the report
+ * (`"stamped": true`) and nothing written: run `/jig:plan-epic` on that epic.
+ *
+ * Output: JSON on stdout. Exit codes: 0 done, 2 usage (usage text), 1 the
+ * operation failed (reason on stderr), 3 refused (a well-formed request the
+ * tracker or the repository's configuration does not allow; the reason alone
+ * on stderr), 4 a `claim` stood down. A failed call to the tracker exits with
+ * its failure class (`shared/outbound/failure.ts`, `EXIT_OF_CLASS`), the
+ * reason on stderr after the class: 5 `rate-limited` (`RATE-LIMITED until
+ * <time>`), 6 `unreachable` (stderr adds "the request may have been applied"
+ * when it left), 7 `too-costly`, 8 `server-fault`, 9 `unauthorized`,
+ * 10 `not-found`, 11 `invalid`. 5 to 8 clear by waiting. A claim refused
+ * part way may have written its first step; the dispatcher's stall check
+ * then reports the item as claimed with no session.
  */
 
+import { jiraStateMaps } from "./lib/tracker/jira/state-maps.ts";
 import { readFile } from "node:fs/promises";
-import { runEntry } from "./lib/cli.ts";
+import { isRateLimited } from "../../../shared/outbound/budget.ts";
+import {
+  EXIT_OF_CLASS,
+  failureOf,
+  OutboundError,
+} from "../../../shared/outbound/failure.ts";
+
+export { EXIT_OF_CLASS };
+import {
+  type ServedClaim,
+  claimServedIssue,
+  claimFactoryIssue,
+} from "./lib/served-claim.ts";
+import {
+  CLAIM_EXIT,
+  type ClaimCommandResult,
+  claimLockKey,
+  claimUnderLock,
+  withClaimLock,
+} from "./lib/claim-lock.ts";
+import { claimIssue, refusalBeforeWrite } from "./lib/claim.ts";
+import { launchOf } from "../../../shared/launched-session.ts";
+import { blockedClaimRefusal } from "./lib/blocked-claim.ts";
+import {
+  type BlockerGate,
+  blockerGate,
+  postCommentChecked,
+  preflightRefusal,
+  withOverrideRecorded,
+} from "./lib/blocker-override.ts";
+import {
+  CLAIM_VALUED_OPTION,
+  type ClaimOptions,
+  WORK_BATCH_FLAG,
+  normalizeClaimOptions,
+  resolveClaimOptions,
+} from "./lib/claim-options.ts";
+import { getIssue } from "./get_issue.ts";
+import {
+  claimPreflightCommand,
+  preflightClaim,
+  unreadablePreflight,
+} from "./lib/preflight.ts";
+import {
+  claimAuthorityFromDefaultBranch,
+  claimSettingsFromDefaultBranch,
+} from "./lib/claim-settings.ts";
+import { claimWithMarkerFor } from "./lib/claim-token.ts";
+import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
+import { formatJson, isPrettyJson } from "../../../shared/json-out.ts";
+import { syncPlanBlocks } from "./lib/plan-blocks.ts";
+import { executionPlanBlock } from "./select_execution_issue.ts";
+import { runEntry, UsageError } from "./lib/cli.ts";
+import { startCommand } from "./lib/start-command.ts";
+import { ATTACHMENT_OPERATIONS } from "./lib/attachment-ops.ts";
+import { RELATION_OPERATIONS } from "./lib/relation-ops.ts";
+import { footprintOperations } from "./lib/footprint-ops.ts";
 import { ownTrackerConfig } from "./lib/tracker/config.ts";
-import { ANY_KEY_SOURCE } from "./lib/tracker/keys.ts";
+import { closerSentence, parsePostMerge } from "./lib/post-merge.ts";
+import { issueKeysOf, ANY_KEY_SOURCE } from "./lib/tracker/keys.ts";
 import {
   CANONICAL_STATES,
   type CanonicalState,
@@ -57,15 +210,19 @@ import {
   type NewIssue,
   OPEN_STATE_TYPES,
   RELATION_TYPES,
-  type RelationType,
   type Tracker,
+  UNRELATE_TYPES,
   TrackerRequestError,
 } from "./lib/tracker/port.ts";
 import { labelsAsConfig } from "../../../shared/tracker-labels.ts";
+import { currentMs, isoFromMs } from "../../../shared/time.ts";
 
 const USAGE = `usage:
   tracker.ts children <issue-key>
   tracker.ts transition <issue-key> <canonical-state>
+  tracker.ts start <issue-key> ... | --stdin  --to <identity|factory> [--no-wait]
+  tracker.ts claim <issue-key> [--override-blockers <reason>] [--work-batch]
+                   (--override-blockers=<reason> for a reason that begins with --)
   tracker.ts comment <issue-key>   (body on stdin)
   tracker.ts states
   tracker.ts issue-states          (item keys on stdin, one per line)
@@ -75,7 +232,15 @@ const USAGE = `usage:
   tracker.ts search [--include-closed] [--] <text>   (-- ends the options)
   tracker.ts relations <issue-key>
   tracker.ts relate <issue-key> <${RELATION_TYPES.join("|")}> <target-key>
-  tracker.ts available-labels`;
+  tracker.ts unrelate <issue-key> <${UNRELATE_TYPES.join("|")}> <target-key>
+  tracker.ts migrate-relations [--dry-run]
+  tracker.ts sync-plan-blocks <epic-key> [--dry-run]
+  tracker.ts available-labels
+  tracker.ts facet-stores
+  tracker.ts footprint <issue-key> [--input prediction.json]
+  tracker.ts attachments <issue-key>
+  tracker.ts attach <issue-key>    (attachment as JSON on stdin)
+  tracker.ts fetch-attachment <issue-key> <attachment-id> --out <file>`;
 
 async function readStdin(): Promise<string> {
   process.stdin.setEncoding("utf8");
@@ -89,8 +254,7 @@ function usage(message: string): number {
   return 2;
 }
 
-/** Input the caller got wrong: reported as usage (exit 2), not a failure. */
-export class UsageError extends Error {}
+export { UsageError };
 
 /** What a JSON field must hold, and how a usage error names it. */
 interface Kind {
@@ -112,12 +276,22 @@ const PARENT: Kind = {
   ok: (v) => v === null || typeof v === "string",
   want: "an issue key or null",
 };
+const FACET_VALUE: Kind = {
+  ok: (v) => typeof v === "string" && v.trim() !== "",
+  want: "a nonempty value of the facet",
+};
+const FACET_CHANGE: Kind = {
+  ok: (v) => v === null || FACET_VALUE.ok(v),
+  want: "a nonempty value of the facet, or null to remove it",
+};
 
 const NEW_ISSUE_FIELDS: Record<string, Kind> = {
   title: TEXT,
   description: TEXT,
   labels: LABEL_NAMES,
+  type: FACET_VALUE,
   priority: PRIORITY,
+  size: FACET_VALUE,
   parent: TEXT,
   project: TEXT,
 };
@@ -125,7 +299,9 @@ const NEW_ISSUE_FIELDS: Record<string, Kind> = {
 const PATCH_FIELDS: Record<string, Kind> = {
   title: TEXT,
   description: TEXT,
+  type: FACET_CHANGE,
   priority: PRIORITY,
+  size: FACET_CHANGE,
   parent: PARENT,
   project: TEXT,
   addLabels: LABEL_NAMES,
@@ -246,10 +422,245 @@ interface Operation {
   arity: number;
   takes: string;
   flags?: string[];
-  input?: "input" | "body-file";
+  input?: "input" | "body-file" | "out";
   /** Print the result indented, for a person reading a listing. */
   indent?: boolean;
   run: (args: string[], flags: Set<string>, input?: string) => Promise<unknown>;
+  /** The exit code for what `run` returned, when it is not always 0. */
+  exitOf?: (out: unknown) => number;
+}
+
+/**
+ * `claim`: run the repository's start rules before taking the lock. Under
+ * the lock, reconcile an existing claim or apply those rules to a new one.
+ */
+async function claim(
+  key: string,
+  {
+    person,
+    ancestor,
+    blocking,
+    factoryAncestor,
+    overrideBlockers,
+    workBatch,
+  }: ClaimOptions,
+): Promise<unknown> {
+  const config = ownTrackerConfig();
+  const shape = issueKeysOf(config);
+  const normalized = shape?.normalize(key) ?? key;
+  const tracker = openTracker();
+  const overlay = readOverlay();
+  // A post-merge policy the issue link cannot honour is refused before the claim writes.
+  parsePostMerge(overlay);
+  const root = consumerRoot();
+  const read = await claimSettingsFromDefaultBranch(root, overlay);
+  if (!read.ok) return unreadablePreflight(normalized, read.failure.reason);
+  const settings = read.value;
+  const authority = await claimAuthorityFromDefaultBranch(root, {
+    person,
+    blocking,
+    factoryAncestor,
+  });
+  if (!authority.ok)
+    return unreadablePreflight(normalized, authority.failure.reason);
+  const { planBlock, factoryIdentity } = authority.value;
+  const launch = launchOf();
+  const rules = await startRules(tracker, root, overlay, normalized, shape, {
+    applies: !person && !factoryAncestor && !workBatch && launch === null,
+    overrideBlockers,
+    claimFrom: settings.claimFrom,
+  });
+  if ("refusal" in rules && launch === null) return rules.refusal;
+  const override = "override" in rules ? rules.override : null;
+  const policy = {
+    hitlLabel: config.labels.hitl,
+    manualOpsLabel: config.labels.manualOps,
+    claimFrom: settings.claimFrom,
+  };
+  const assignment =
+    "refusal" in rules
+      ? null
+      : (servedClaimOptions(
+          person,
+          ancestor,
+          blocking,
+          shape,
+          planBlock,
+          policy,
+        ) ??
+        (await factoryClaimOptions(
+          tracker,
+          factoryAncestor,
+          factoryIdentity,
+          shape,
+          planBlock,
+          policy,
+        )));
+  const result = await withClaimLock(
+    claimLockKey(tracker, normalized),
+    normalized,
+    () =>
+      claimUnderLock(
+        tracker,
+        root,
+        normalized,
+        person,
+        settings.claimMarker,
+        () =>
+          writeNewClaim(tracker, root, normalized, {
+            rules,
+            assignment,
+            person,
+            settings,
+          }),
+      ),
+  );
+  if (result.outcome === "retry") return result;
+  return withOverrideRecorded(
+    tracker,
+    result,
+    override,
+    settings.overrideLabel,
+  );
+}
+
+/** Recheck the tracker under the lock before writing a new claim and any required marker. */
+async function writeNewClaim(
+  tracker: Tracker,
+  root: string,
+  key: string,
+  {
+    rules,
+    assignment,
+    person,
+    settings,
+  }: {
+    rules: BlockerGate;
+    assignment: ServedClaim | null;
+    person: string | undefined;
+    settings: { claimFrom: ServedClaim["claimFrom"]; claimMarker: boolean };
+  },
+) {
+  if ("refusal" in rules) return rules.refusal;
+  const blocked = await blockedClaimRefusal(tracker, key);
+  if (blocked !== null) return blocked;
+  const body = () =>
+    claimAssignment(tracker, key, assignment, settings.claimFrom);
+  return settings.claimMarker
+    ? claimWithMarkerFor(
+        tracker,
+        root,
+        key,
+        person,
+        rules.override,
+        assignment,
+        body,
+      )
+    : body();
+}
+
+/**
+ * The repository's start rules a claim checks before its lock: the
+ * preflight command, the `blocked` state, then a plain claim's open
+ * blockers, which the person's `--override-blockers` may clear.
+ */
+async function startRules(
+  tracker: ReturnType<typeof openTracker>,
+  root: string,
+  overlay: Record<string, unknown> | null,
+  key: string,
+  shape: ReturnType<typeof issueKeysOf>,
+  options: {
+    applies: boolean;
+    overrideBlockers: string | undefined;
+    claimFrom: ServedClaim["claimFrom"];
+  },
+): Promise<BlockerGate> {
+  const gate = {
+    applies: options.applies,
+    admission: () =>
+      refusalBeforeWrite(tracker, key, {
+        claimFrom: options.claimFrom ?? null,
+      }),
+  };
+  const command = await claimPreflightCommand(root, overlay);
+  if (!command.ok)
+    return { refusal: unreadablePreflight(key, command.failure.reason) };
+  const preflight =
+    command.value === null
+      ? null
+      : await preflightClaim(
+          root,
+          command.value,
+          key,
+          () => getIssue(key, tracker, shape),
+          options.overrideBlockers !== undefined,
+        );
+  if (preflight !== null && preflight.outcome !== "overridden")
+    return { refusal: await preflightRefusal(preflight, gate) };
+  const blocked = await blockedClaimRefusal(tracker, key);
+  if (blocked !== null) return { refusal: blocked };
+  return blockerGate(tracker, key, {
+    ...gate,
+    reason: options.overrideBlockers,
+    preflight: preflight?.reason ?? null,
+    person: async () => (await tracker.viewer()).name,
+  });
+}
+
+/** Assemble served authority with canonical keys for the ancestor and the blocked item. */
+function servedClaimOptions(
+  person: string | undefined,
+  ancestor: string | undefined,
+  blocking: string | undefined,
+  shape: ReturnType<typeof issueKeysOf>,
+  planBlock: string | undefined,
+  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
+): ServedClaim | null {
+  if (!person) return null;
+  return {
+    ...policy,
+    person,
+    ...(ancestor ? { ancestor: shape?.normalize(ancestor) ?? ancestor } : {}),
+    ...(blocking ? { blocking: shape?.normalize(blocking) ?? blocking } : {}),
+    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
+  };
+}
+
+/** Assemble inherited factory authority separately from the write held under the claim lock. */
+async function factoryClaimOptions(
+  tracker: ReturnType<typeof openTracker>,
+  ancestor: string | undefined,
+  identity: string | undefined,
+  shape: ReturnType<typeof issueKeysOf>,
+  planBlock: string | undefined,
+  policy: Pick<ServedClaim, "hitlLabel" | "manualOpsLabel" | "claimFrom">,
+): Promise<(ServedClaim & { ancestor: string }) | null> {
+  if (!ancestor || identity === undefined) return null;
+  return {
+    ...policy,
+    person: identity,
+    ancestor: shape?.normalize(ancestor) ?? ancestor,
+    ...(planBlock === undefined ? {} : { executionPlanBlock: planBlock }),
+    factoryClaimant: await tracker.viewer(),
+  };
+}
+
+/** Choose the assignment mechanism after authorization options have been assembled. */
+function claimAssignment(
+  tracker: ReturnType<typeof openTracker>,
+  key: string,
+  options: ServedClaim | null,
+  claimFrom: ServedClaim["claimFrom"],
+) {
+  if (options === null)
+    return claimIssue(tracker, key, { claimFrom: claimFrom ?? null });
+  if (options.factoryClaimant && options.ancestor)
+    return claimFactoryIssue(tracker, key, {
+      ...options,
+      ancestor: options.ancestor,
+    });
+  return claimServedIssue(tracker, key, options);
 }
 
 const OPERATIONS: Record<string, Operation> = {
@@ -257,7 +668,16 @@ const OPERATIONS: Record<string, Operation> = {
     arity: 0,
     takes: "no argument",
     indent: true,
-    run: async () => ownTrackerConfig().states,
+    run: async () => {
+      const config = ownTrackerConfig();
+      const byType =
+        config.adapter === "jira"
+          ? jiraStateMaps(config.states, config.jira)
+          : {};
+      return Object.keys(byType).length === 0
+        ? config.states
+        : { ...config.states, states_by_type: byType };
+    },
   },
   "issue-states": {
     arity: 0,
@@ -283,18 +703,65 @@ const OPERATIONS: Record<string, Operation> = {
   transition: {
     arity: 2,
     takes: "an issue key and a canonical state",
-    run: async ([key, state]) => {
+    flags: ["--post-merge"],
+    run: async ([key, state], flags) => {
       if (!(CANONICAL_STATES as readonly string[]).includes(state as string))
         throw new UsageError(
           `'${state}' is not a canonical state (${CANONICAL_STATES.join(", ")})`,
         );
+      if (flags.has("--post-merge")) {
+        const policy = parsePostMerge(readOverlay());
+        if (state === "done" && policy.state !== "done") {
+          const refused = `do_item.post_merge_state is ${policy.state}: the post-merge rule stops at ${policy.state} and a person closes ${key}`;
+          console.error(refused);
+          return { issue: key, state, refused };
+        }
+      }
       const tracker = openTracker();
+      const issue =
+        tracker.adapter === "jira"
+          ? await tracker.getIssue(key as string)
+          : null;
+      if (tracker.adapter === "jira" && issue === null)
+        throw new TrackerRequestError(
+          "unresolved",
+          `issue ${key} does not exist`,
+        );
+      const name =
+        issue === null
+          ? tracker.stateName(state as CanonicalState)
+          : tracker.stateName(state as CanonicalState, issue);
+      if (name === null)
+        return {
+          issue: key,
+          state,
+          name,
+          skipped: `${issue?.nativeType == null ? "issue_tracker.states" : `issue_tracker.jira.states_by_type.${issue.nativeType}`}.${state} is not set`,
+        };
       await tracker.transition(key as string, state as CanonicalState);
-      return {
-        issue: key,
-        state,
-        name: tracker.stateName(state as CanonicalState),
-      };
+      return { issue: key, state, name };
+    },
+    exitOf: (out) =>
+      typeof out === "object" && out !== null && "refused" in out ? 3 : 0,
+  },
+  "post-merge": {
+    arity: 0,
+    takes: "no argument",
+    run: async () => {
+      const policy = parsePostMerge(readOverlay());
+      return { ...policy, closing: closerSentence(policy) };
+    },
+  },
+  claim: {
+    arity: 1,
+    takes: "one issue key",
+    flags: [WORK_BATCH_FLAG],
+    run: async ([key], flags) =>
+      claim(key as string, await resolveClaimOptions(flags)),
+    exitOf: (out) => {
+      const result = out as ClaimCommandResult;
+      if (result.outcome !== "claimed") console.error(result.reason);
+      return CLAIM_EXIT[result.outcome];
     },
   },
   comment: {
@@ -305,8 +772,12 @@ const OPERATIONS: Record<string, Operation> = {
       const body =
         input === undefined ? await readStdin() : await readFile(input, "utf8");
       if (body.trim() === "") throw new UsageError("the comment body is empty");
-      await openTracker().postComment(key as string, body);
-      return { issue: key, commented: true };
+      return postCommentChecked(openTracker(), key as string, body);
+    },
+    exitOf: (out) => {
+      const result = out as { commented: boolean; reason?: string };
+      if (!result.commented && result.reason) console.error(result.reason);
+      return result.commented ? 0 : 1;
     },
   },
   create: {
@@ -346,27 +817,16 @@ const OPERATIONS: Record<string, Operation> = {
       });
     },
   },
-  relations: {
+  "sync-plan-blocks": {
     arity: 1,
-    takes: "one issue key",
+    takes: "one epic key",
+    flags: ["--dry-run"],
     indent: true,
-    run: ([key]) => openTracker().listRelations(key as string),
-  },
-  relate: {
-    arity: 3,
-    takes: "an issue key, a relation type and a target key",
-    run: async ([key, type, target]) => {
-      if (!(RELATION_TYPES as readonly string[]).includes(type as string))
-        throw new UsageError(
-          `'${type}' is not a relation type (${RELATION_TYPES.join(", ")})`,
-        );
-      await openTracker().relate(
-        key as string,
-        type as RelationType,
-        target as string,
-      );
-      return { issue: key, type, target };
-    },
+    run: ([epic], flags) =>
+      syncPlanBlocks(openTracker(), epic as string, {
+        block: executionPlanBlock(),
+        dryRun: flags.has("--dry-run"),
+      }),
   },
   "available-labels": {
     arity: 0,
@@ -374,6 +834,15 @@ const OPERATIONS: Record<string, Operation> = {
     indent: true,
     run: () => openTracker().listLabels(),
   },
+  "facet-stores": {
+    arity: 0,
+    takes: "no argument",
+    indent: true,
+    run: () => openTracker().facetStores(),
+  },
+  ...RELATION_OPERATIONS,
+  ...ATTACHMENT_OPERATIONS,
+  ...footprintOperations(),
 };
 
 /** Whether an error is the caller's input rather than a failed operation. */
@@ -422,7 +891,11 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
     ...rest.slice(boundary + 1),
   ];
   const allowed = new Set(op.flags);
-  const unknown = flags.filter((flag) => !allowed.has(flag));
+  const unknown = flags.filter(
+    (flag) =>
+      !allowed.has(flag) &&
+      !(name === "claim" && CLAIM_VALUED_OPTION.test(flag)),
+  );
   if (unknown.length)
     throw new UsageError(`unknown option: ${unknown.join(", ")}`);
   if (args.length !== op.arity)
@@ -430,23 +903,53 @@ function operationArguments(op: Operation, name: string, rest: string[]) {
   return { args, flags: new Set(flags) };
 }
 
+/** The exit code and the error line of a failure: by its class when a call to the tracker failed, else 1. */
+export function failureExit(error: unknown): { code: number; line: string } {
+  const failure =
+    isRateLimited(error) || error instanceof OutboundError
+      ? failureOf(error)
+      : null;
+  if (failure?.code === "rate-limited")
+    return {
+      code: EXIT_OF_CLASS["rate-limited"],
+      line: `RATE-LIMITED until ${isoFromMs(failure.until ?? currentMs())}: ${failure.reason}`,
+    };
+  if (failure !== null) {
+    const lost =
+      failure.sent === true ? " (the request may have been applied)" : "";
+    return {
+      code: EXIT_OF_CLASS[failure.code],
+      line: `${failure.code.toUpperCase()}: ${failure.reason}${lost}`,
+    };
+  }
+  return {
+    code: 1,
+    line: `ERROR: ${error instanceof Error ? error.message : String(error)}`,
+  };
+}
+
 function reportFailure(error: unknown): number {
   if (isUsage(error)) return usage(error.message);
-  console.error(
-    `ERROR: ${error instanceof Error ? error.message : String(error)}`,
-  );
-  return 1;
+  if (error instanceof TrackerRequestError && error.code === "refused") {
+    console.error(error.message);
+    return 3;
+  }
+  const { code, line } = failureExit(error);
+  console.error(line);
+  return code;
 }
 
 export async function main(argv: string[]): Promise<number> {
   try {
     const [name, ...rest] = argv;
+    if (name === "start") return await startCommand(rest, readStdin);
     const op = operationNamed(name);
+    if (name === "claim") normalizeClaimOptions(rest);
     const input = inputFile(op, rest);
     const { args, flags } = operationArguments(op, name as string, rest);
     const out = await op.run(args, flags, input);
-    console.log(JSON.stringify(out, null, op.indent === true ? 2 : undefined));
-    return 0;
+    console.log(formatJson(out, op.indent === true && isPrettyJson()));
+    return op.exitOf?.(out) ?? 0;
   } catch (error) {
     return reportFailure(error);
   }

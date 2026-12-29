@@ -16,17 +16,30 @@
  *               which at least one label each must be present beside it)
  *   groups      closed single-select families beyond `types` (a size, a
  *               repository): at most one label of a group per issue, and one
- *               when the group is `required`
+ *               when the group is `required`, except on an issue carrying a
+ *               flag or type its `not_required_on` lists (no size on an
+ *               epic)
  *   categories  prefixed multi-select families (`area:billing`): a label's
  *               name is the category's `prefix` and its id. A category lists
  *               its `labels`, accepts any slug `open` matches (a regular
  *               expression matched against the whole slug), or both; it
  *               may set `max` and `recommended` (warnings) and `requires`
- *               (labels that must all be present whenever one of its labels is)
+ *               (labels that must all be present whenever one of its labels is).
+ *               A category that is `required` needs at least one of its labels
+ *               on every issue, except one carrying a flag or type its
+ *               `not_required_on` lists, as a group does
+ *               A category with `field_only: true` holds values the tracker
+ *               keeps in a field it reads as labels (a Jira field behind
+ *               `issue_tracker.jira.field_labels`), which are set on that
+ *               field after filing and never written as labels: it may not
+ *               be `recommended` or `required`, and no `requires` or `requires_category`
+ *               may name it or its labels, since a filing never carries them
  *
- * Every entry may also carry `notes`; any other key, at the top level or in
- * an entry, is reported, so a misspelt rule (`requred:`) is never read as an
- * absent one. A type, flag or group label may not begin with a category's
+ * Every entry may also carry `notes`, and `color`: the colour its label shows
+ * in the tracker, six hex digits written as text (`cfd3d7`, no `#`), so a
+ * colour meant to set one label apart is recorded where it cannot drift. Any
+ * other key, at the top level or in an entry, is reported, so a misspelt rule
+ * (`requred:`) is never read as an absent one. A type, flag or group label may not begin with a category's
  * prefix, so every label belongs to exactly one family.
  *
  * The file is read with a full YAML parser that rejects a repeated key, so
@@ -49,37 +62,48 @@ const TAXONOMY_KEYS = [
 const SCHEMA = TAXONOMY_KEYS.join("/");
 /** The keys an entry of each kind may carry. */
 const ENTRY_KEYS: Record<string, string[]> = {
-  types: ["id", "notes"],
-  statuses: ["id", "notes"],
+  types: ["id", "notes", "color"],
+  statuses: ["id", "notes", "color"],
   flags: [
     "id",
     "notes",
+    "color",
     "fires",
     "scope",
     "apply_when",
     "do_not_apply_when",
     "requires",
+    "requires_one_of",
     "requires_category",
   ],
-  groups: ["id", "notes", "required", "labels"],
+  groups: ["id", "notes", "color", "required", "not_required_on", "labels"],
   categories: [
     "id",
     "notes",
+    "color",
     "prefix",
     "labels",
     "open",
     "max",
     "recommended",
+    "required",
+    "not_required_on",
     "requires",
+    "requires_one_of",
+    "field_only",
   ],
-  label: ["id", "notes"],
+  label: ["id", "notes", "color"],
 };
+/** A label colour as the tracker takes it: six hex digits, no `#`. */
+const COLOR = /^[0-9a-fA-F]{6}$/;
 const FLAG_SCOPES = ["shipping-item", "container"];
 
 /** A single-select family: at most one of its labels per issue. */
 export interface LabelGroup {
   id: string;
   required: boolean;
+  /** Flags whose issues need no label of a required group. */
+  notRequiredOn: string[];
   labels: string[];
 }
 
@@ -93,12 +117,23 @@ export interface LabelCategory {
   open: RegExp | null;
   max: number | null;
   recommended: boolean;
+  /** Every issue carries at least one of its labels. */
+  required: boolean;
+  /** Flags and types whose issues need no label of a required category. */
+  notRequiredOn: string[];
   requires: string[];
+  requiresOneOf: string[];
+  /**
+   * Its values live in a tracker field the adapter reads as labels and
+   * never writes: set on the field after filing, never filed as labels.
+   */
+  fieldOnly: boolean;
 }
 
 export interface LabelFlag {
   id: string;
   requires: string[];
+  requiresOneOf: string[];
   requiresCategory: string[];
 }
 
@@ -164,8 +199,23 @@ function unknownKeys(where: string, { id, entry }: Entry, kind: string) {
 }
 
 /**
- * A list's entries with their ids, and the problems of those without one or
- * with a key their kind does not allow.
+ * An entry's `color:`, when it has one, that is not six hex digits as a
+ * text. A number is refused rather than read back: YAML reads `012345` as
+ * octal, so its digits are already lost.
+ */
+function colorProblems(where: string, { id, entry }: Entry): string[] {
+  if (!Object.hasOwn(entry, "color")) return [];
+  const color = entry.color;
+  return typeof color === "string" && COLOR.test(color)
+    ? []
+    : [
+        `'${where}' entry '${id}' has a 'color:' that is not six hex digits (a text such as cfd3d7, without '#'; quote one YAML would read as a number)`,
+      ];
+}
+
+/**
+ * A list's entries with their ids, and the problems of those without one,
+ * with a key their kind does not allow, or with a malformed colour.
  */
 function entriesOf(where: string, list: unknown[], kind: string) {
   const found = list.map((entry) => taxonomyEntry(where, entry));
@@ -174,7 +224,10 @@ function entriesOf(where: string, list: unknown[], kind: string) {
     entries,
     problems: [
       ...found.filter((f): f is string => typeof f === "string"),
-      ...entries.flatMap((e) => unknownKeys(where, e, kind)),
+      ...entries.flatMap((e) => [
+        ...unknownKeys(where, e, kind),
+        ...colorProblems(where, e),
+      ]),
     ],
   };
 }
@@ -267,14 +320,53 @@ function readFlag({ id, entry }: Entry, problems: string[]): LabelFlag {
   return {
     id,
     requires: values("requires") ?? [],
+    requiresOneOf: oneOfField(what, entry, values, problems),
     requiresCategory: values("requires_category") ?? [],
   };
+}
+
+/**
+ * A flag's `requires_one_of`: a present key that names nothing is as wrong
+ * as one that names a value the file does not define — `null`, `[]` and an
+ * empty text all read as no alternatives.
+ */
+function oneOfField(
+  what: string,
+  entry: Record<string, unknown>,
+  values: (name: string) => string[] | undefined,
+  problems: string[],
+): string[] {
+  const oneOf = values("requires_one_of");
+  if (Object.hasOwn(entry, "requires_one_of") && oneOf?.length === 0)
+    problems.push(
+      `${what} has an empty 'requires_one_of:' (a one-of rule names at least one alternative; drop the key to have none)`,
+    );
+  return oneOf ?? [];
+}
+
+/** `required:` and `not_required_on:`, as a group or a category declares them. */
+function requirementFields(
+  what: string,
+  entry: Record<string, unknown>,
+  problems: string[],
+): { required: boolean; notRequiredOn: string[] } {
+  const required = flagField(problems, what, entry, "required");
+  const notRequiredOn = textValues(entry.not_required_on);
+  if (notRequiredOn === undefined)
+    problems.push(
+      `${what} has a 'not_required_on:' that is not a list of flag or type ids`,
+    );
+  else if (notRequiredOn.length > 0 && !required)
+    problems.push(
+      `${what} has 'not_required_on:' but is not 'required: true', so there is no requirement to lift`,
+    );
+  return { required, notRequiredOn: notRequiredOn ?? [] };
 }
 
 /** A group: its own fields and its labels' ids. */
 function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
   const what = `group '${id}'`;
-  const required = flagField(problems, what, entry, "required");
+  const { required, notRequiredOn } = requirementFields(what, entry, problems);
   let labels: string[] = [];
   if (!Array.isArray(entry.labels) || entry.labels.length === 0)
     problems.push(`${what} declares no 'labels:' (must be a non-empty list)`);
@@ -283,7 +375,7 @@ function readGroup({ id, entry }: Entry, problems: string[]): LabelGroup {
     problems.push(...read.problems);
     labels = read.entries.map((e) => e.id);
   }
-  return { id, required, labels };
+  return { id, required, notRequiredOn, labels };
 }
 
 /** A category's closed labels, by full name. */
@@ -342,6 +434,19 @@ function maxField(what: string, value: unknown, problems: string[]) {
   return null;
 }
 
+/** What a field-only category may not also be: a filing never carries its labels. */
+function fieldOnlyConflicts(
+  what: string,
+  rules: Record<"recommended" | "required", boolean>,
+): string[] {
+  return (["recommended", "required"] as const)
+    .filter((rule) => rules[rule])
+    .map(
+      (rule) =>
+        `${what} is 'field_only: true' and '${rule}: true' (its values are set on the tracker field after filing, so a filing never carries one)`,
+    );
+}
+
 /** A category: its prefix, its closed labels by full name, and its rules. */
 function readCategory(read: Entry, problems: string[]): LabelCategory {
   const { id, entry } = read;
@@ -357,14 +462,38 @@ function readCategory(read: Entry, problems: string[]): LabelCategory {
     problems.push(
       `${what} declares neither 'labels:' nor 'open:' (a category needs one or both)`,
     );
+  const recommended = flagField(problems, what, entry, "recommended");
+  const fieldOnly = flagField(problems, what, entry, "field_only");
+  const requirement = requirementFields(what, entry, problems);
+  if (fieldOnly)
+    problems.push(
+      ...fieldOnlyConflicts(what, {
+        recommended,
+        required: requirement.required,
+      }),
+    );
+  // A present one-of rule that names nothing is as wrong as one that names a
+  // value the file does not define: `null` and `[]` read as no alternatives.
+  const oneOfValues = textValues(entry.requires_one_of);
+  if (oneOfValues === undefined)
+    problems.push(
+      `${what} has a 'requires_one_of:' that is not a text or a list of non-empty texts`,
+    );
+  else if (oneOfValues.length === 0 && Object.hasOwn(entry, "requires_one_of"))
+    problems.push(
+      `${what} has an empty 'requires_one_of:' (a one-of rule names at least one alternative; drop the key to have none)`,
+    );
   return {
     id,
     prefix,
     labels,
     open,
     max: maxField(what, entry.max, problems),
-    recommended: flagField(problems, what, entry, "recommended"),
+    recommended,
+    ...requirement,
     requires: texts(problems, what, entry, "requires"),
+    requiresOneOf: oneOfValues ?? [],
+    fieldOnly,
   };
 }
 
@@ -416,13 +545,15 @@ function prefixedNameProblems(
 const NOT_DEFINED =
   "which is not a type, group label, flag or category label in this file";
 
-/** A flag's `requires` and `requires_category` must name what the file defines. */
+/** A flag's prerequisites must name what the file defines. */
 function flagReferenceProblems(
   flag: LabelFlag,
   categoryIds: Set<string>,
   labels: Set<string>,
 ): string[] {
-  const problems = flag.requires.flatMap((required) => {
+  const problems = [
+    ...new Set([...flag.requires, ...flag.requiresOneOf]),
+  ].flatMap((required) => {
     if (required === flag.id) return [`flag '${flag.id}' requires itself`];
     return labels.has(required)
       ? []
@@ -436,12 +567,14 @@ function flagReferenceProblems(
   return problems;
 }
 
-/** A category's `requires` must name labels the file defines, not its own. */
+/** A category's prerequisites must name labels outside its own family. */
 function categoryReferenceProblems(
   category: LabelCategory,
   labels: Set<string>,
 ): string[] {
-  return category.requires.flatMap((required) => {
+  return [
+    ...new Set([...category.requires, ...category.requiresOneOf]),
+  ].flatMap((required) => {
     if (category.labels.includes(required))
       return [
         `category '${category.id}' requires '${required}', one of its own labels`,
@@ -452,7 +585,55 @@ function categoryReferenceProblems(
   });
 }
 
-/** Every `requires` and `requires_category` must name what the file defines. */
+const FIELD_ONLY_REQUIRED =
+  "whose values are set on the tracker field after filing, so a filing never carries one";
+
+/**
+ * Neither `requires` nor `requires_one_of` may name a field-only category's label, and no
+ * `requires_category` a field-only category: the label set a filing writes
+ * never holds one, so the rule could never be met.
+ */
+function fieldOnlyReferenceProblems(
+  flags: LabelFlag[],
+  categories: LabelCategory[],
+): string[] {
+  const fieldOnly = categories.filter((c) => c.fieldOnly);
+  const owner = (label: string) =>
+    fieldOnly.find((c) => c.labels.includes(label));
+  const problems: string[] = [];
+  const required = [
+    ...flags.map((f) => ({
+      what: `flag '${f.id}'`,
+      requires: new Set([...f.requires, ...f.requiresOneOf]),
+    })),
+    // A category requiring its own label is reported as that already.
+    ...categories.map((c) => ({
+      what: `category '${c.id}'`,
+      requires: new Set(
+        [...c.requires, ...c.requiresOneOf].filter(
+          (l) => !c.labels.includes(l),
+        ),
+      ),
+    })),
+  ];
+  for (const { what, requires } of required)
+    for (const label of requires) {
+      const category = owner(label);
+      if (category)
+        problems.push(
+          `${what} requires '${label}', a label of field-only category '${category.id}' ${FIELD_ONLY_REQUIRED}`,
+        );
+    }
+  for (const flag of flags)
+    for (const id of flag.requiresCategory)
+      if (fieldOnly.some((c) => c.id === id))
+        problems.push(
+          `flag '${flag.id}' has requires_category '${id}', a field-only category ${FIELD_ONLY_REQUIRED}`,
+        );
+  return problems;
+}
+
+/** Every prerequisite must name what the file defines. */
 function referenceProblems(
   flags: LabelFlag[],
   categories: LabelCategory[],
@@ -462,7 +643,24 @@ function referenceProblems(
   return [
     ...flags.flatMap((f) => flagReferenceProblems(f, categoryIds, labels)),
     ...categories.flatMap((c) => categoryReferenceProblems(c, labels)),
+    ...fieldOnlyReferenceProblems(flags, categories),
   ];
+}
+
+/** Each `not_required_on` id that names neither a flag nor a type. */
+function liftProblems(
+  kind: "group" | "category",
+  families: Array<{ id: string; notRequiredOn: string[] }>,
+  liftIds: ReadonlySet<string>,
+): string[] {
+  return families.flatMap((family) =>
+    family.notRequiredOn
+      .filter((id) => !liftIds.has(id))
+      .map(
+        (id) =>
+          `${kind} '${family.id}' is not required on '${id}', which is neither a flag nor a type of this taxonomy`,
+      ),
+  );
 }
 
 /** Every problem in a parsed taxonomy, and the taxonomy when there are none. */
@@ -521,6 +719,13 @@ export function lintTaxonomy(doc: unknown): TaxonomyLint {
     ...categories.flatMap((c) => c.labels),
   ]);
   problems.push(...referenceProblems(flags, categories, labels));
+  // A group's requirement is lifted on a flag or on a type: an epic kept as
+  // an issue type has no flag to lift it on.
+  const liftIds = new Set([...ids("flags"), ...ids("types")]);
+  problems.push(
+    ...liftProblems("group", groups, liftIds),
+    ...liftProblems("category", categories, liftIds),
+  );
   return {
     count,
     problems,

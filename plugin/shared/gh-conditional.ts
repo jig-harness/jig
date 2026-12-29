@@ -1,4 +1,7 @@
 import { definedFields } from "./defined-fields.ts";
+import { swallow } from "./errors.ts";
+import { gitConfigEnvOverride } from "./git-env.ts";
+import { revalidated, validatorCache } from "./outbound/cache.ts";
 /**
  * Cheap reads for polling loops.
  *
@@ -26,17 +29,25 @@ import { definedFields } from "./defined-fields.ts";
  *                        skip re-asking while nothing has moved.
  *   `cachedRepoView`     Memoises the raw output of a successful `gh repo view`
  *                        across processes; owner/name never changes for a clone.
+ *   `ghObservedSlurp`    What `gh api --paginate --slurp` prints, read as an
+ *                        observation: every page revalidated with its ETag,
+ *                        and one reading per resource within an evaluation
+ *                        (`withObservedEvaluation`). See
+ *                        `outbound/observed-pages.ts`.
  *
- * Not a replacement for the field-rich reads (`mergeStateStatus`,
- * `baseRefOid`, review threads). REST and GraphQL disagree on mergeability and
- * on `baseRefOid`, and drive-pr's guards compare reads against each other, so
- * those stay GraphQL.
+ * A field-rich read can ride `ghConditionalGet` too, provided every value a
+ * guard compares comes from the same source: drive-pr's status snapshot reads
+ * state, draft, head, base and mergeability from one REST pull document, and
+ * its terminal recheck reads that same document again, so no comparison spans
+ * REST and GraphQL. Review threads have no REST form and stay GraphQL.
  *
  * `{owner}/{repo}` in a path is expanded by `gh` itself from the local remotes,
  * `$GH_REPO` and `gh repo set-default` — the same resolution `gh repo view`
  * performs, with no API call. The cache key therefore has to carry that
  * identity (`repoScope`), or two clones of different repositories would share
- * the literal string `{owner}/{repo}`.
+ * the literal string `{owner}/{repo}`. It carries the credential the call
+ * sends too (its hashed key, `outbound/github-credential.ts`), so an answer
+ * one credential may read is never handed to another, even of the same user.
  *
  * FAIL CLOSED. Every failure — an unreadable cache entry, an unparseable
  * response, a 304 with nothing cached — degrades to "no answer", which every
@@ -49,21 +60,42 @@ import { definedFields } from "./defined-fields.ts";
  * Cache: `$JIG_GH_CACHE_DIR`, else `~/.cache/jig/gh-cache`. One small file
  * per (repo scope, request), overwritten in place, pruned to a bound — the
  * drive-pr state-dir lesson: an unbounded directory of tiny files is a
- * cost of its own. `JIG_GH_CACHE=off` disables it. Under `NODE_ENV=test`
+ * cost of its own; an entry a `304` revalidates counts as used, so pruning
+ * removes the entries least recently written or reused first.
+ * `JIG_GH_CACHE=off` disables it. Under `NODE_ENV=test`
  * (which `bun test` sets) it is off unless a directory is given explicitly, so
  * a suite that forgets to isolate itself runs uncached rather than reading a
  * neighbour's answer.
  */
 
 import { createHash } from "node:crypto";
-import { entryFile, readJsonFile, writeJsonFile } from "./gh-cache-storage.ts";
+import { lstatSync, readFileSync, statSync } from "node:fs";
+import {
+  DEFAULT_ENTRIES,
+  type EntryLimit,
+  entryFile,
+  readJsonFile,
+  touchFile,
+  writeJsonFile,
+} from "./gh-cache-storage.ts";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   ghCall as defaultGhCall,
+  ghCallTimeoutSeconds,
   git as defaultGit,
   type RunResult,
 } from "./proc.ts";
+import { githubCredential } from "./outbound/github-credential.ts";
+import type { OutboundFailure } from "./outbound/failure.ts";
+import { ghRunFailure } from "./outbound/github.ts";
+import {
+  createObservedPages,
+  namedRepository,
+} from "./outbound/observed-pages.ts";
+import { currentMs } from "./time.ts";
+
+export { withObservedEvaluation } from "./outbound/observed-pages.ts";
 
 export interface CallContext {
   cwd?: string;
@@ -77,6 +109,8 @@ export interface CallContext {
    * rounded up to whole seconds. Omitted: only the per-call defaults apply.
    */
   timeoutSec?: number;
+  /** Stops local scope probes and the resulting forge read when cancelled. */
+  signal?: AbortSignal;
   /**
    * Which read this is, sent as an `X-Drive-Pr-Caller` request header. GitHub
    * ignores it; it exists so a test double for `gh` can tell two callers of the
@@ -85,24 +119,371 @@ export interface CallContext {
    * leaves no trace of which read came next). Not part of the cache identity.
    */
   caller?: string;
+  /**
+   * The repository a path names itself (`repos/<owner>/<name>/…`, no
+   * `{owner}/{repo}`): the cache is then scoped to the host, that repository
+   * and the credential alone, with no local `git` read, so a caller outside
+   * any checkout still revalidates what it read.
+   */
+  repository?: string;
+  /**
+   * A full read: no validator is sent, so the answer is a whole document
+   * (`changed: true`), never a `304`, and it replaces the kept reading. For a
+   * caller whose conditional read failed or came back unusable, which must
+   * not take a kept reading for the resource's current state.
+   */
+  unconditional?: boolean;
 }
 
 export type ConditionalGet =
   | { ok: true; changed: boolean; body: string }
-  | { ok: false; reason: string };
+  | {
+      ok: false;
+      reason: string;
+      budgetSpent?: true;
+      /** The failure's class, where the request was sent and answered as one (`outbound/github.ts`). */
+      failure?: OutboundFailure;
+    };
 
 export type PrLiveness =
   | { ok: true; state: "OPEN" | "CLOSED" | "MERGED"; head: string }
-  | { ok: false; reason: string };
+  | Extract<ConditionalGet, { ok: false }>;
+
+const MAX_GIT_CONFIG_BYTES = 256 * 1024;
+const MAX_GIT_POINTER_BYTES = 4096;
+const REPO_SCOPE_CACHE_MAX = 64;
+
+function readBoundedFile(path: string, maxBytes: number): string | null {
+  try {
+    const st = statSync(path);
+    if (!st.isFile() || st.size > maxBytes) return null;
+    return readFileSync(path, "utf8");
+  } catch (err) {
+    swallow(err, "repoScope fingerprint falls back on unreadable git file");
+    return null;
+  }
+}
+
+function statSignature(path: string): string {
+  try {
+    const st = statSync(path, { bigint: true });
+    return `${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    return code === "ENOENT" ? "missing" : "unreadable";
+  }
+}
+
+function resolveGitFileDirs(
+  dir: string,
+  dotGit: string,
+): { gitDir: string; commonDir: string; pointer: string } | null {
+  const pointer = readBoundedFile(dotGit, MAX_GIT_POINTER_BYTES);
+  const match = pointer === null ? null : /^gitdir:\s*(.+?)\r?$/m.exec(pointer);
+  if (match === null || !match[1]) return null;
+  const gitDir = resolve(dir, match[1].trim());
+  const commonRaw = readBoundedFile(
+    join(gitDir, "commondir"),
+    MAX_GIT_POINTER_BYTES,
+  );
+  const commonDir =
+    commonRaw !== null && commonRaw.trim() !== ""
+      ? resolve(gitDir, commonRaw.trim())
+      : gitDir;
+  return { gitDir, commonDir, pointer: pointer ?? "" };
+}
+
+function inspectDotGit(dir: string):
+  | {
+      found: true;
+      dirs: { gitDir: string; commonDir: string; pointer: string } | null;
+    }
+  | { found: false } {
+  const dotGit = join(dir, ".git");
+  try {
+    const st = lstatSync(dotGit);
+    if (st.isDirectory()) {
+      return {
+        found: true,
+        dirs: { gitDir: dotGit, commonDir: dotGit, pointer: "" },
+      };
+    }
+    if (st.isFile()) {
+      return { found: true, dirs: resolveGitFileDirs(dir, dotGit) };
+    }
+    return { found: true, dirs: null };
+  } catch (err) {
+    swallow(err, "repoScope walk continues to parent when .git is absent");
+    return { found: false };
+  }
+}
+
+function locateGitDirs(
+  startDir: string,
+): { gitDir: string; commonDir: string; pointer: string } | null {
+  let dir = resolve(startDir);
+  while (true) {
+    const step = inspectDotGit(dir);
+    if (step.found) return step.dirs;
+    const parent = dirname(dir);
+    if (parent === dir) return null;
+    dir = parent;
+  }
+}
+
+function readOptionalWorktreeConfig(gitDir: string): string | null {
+  const worktreePath = join(gitDir, "config.worktree");
+  if (statSignature(worktreePath) === "missing") return "";
+  return readBoundedFile(worktreePath, MAX_GIT_CONFIG_BYTES);
+}
+
+/** A user-level config file's contents: "" when absent, null when present but unreadable. */
+function readUserGitConfig(path: string): string | null {
+  if (statSignature(path) === "missing") return "";
+  return readBoundedFile(path, MAX_GIT_CONFIG_BYTES);
+}
+
+/** A user's global and XDG Git config paths: "" where the environment names no home. */
+function userGitConfigPaths(env: Record<string, string | undefined>): {
+  global: string;
+  xdg: string;
+} {
+  const home = env.HOME || homedir();
+  const xdg =
+    env.XDG_CONFIG_HOME !== undefined && env.XDG_CONFIG_HOME !== ""
+      ? join(env.XDG_CONFIG_HOME, "git", "config")
+      : home
+        ? join(home, ".config", "git", "config")
+        : "";
+  return { global: home ? join(home, ".gitconfig") : "", xdg };
+}
+
+function userGitConfigs(env: Record<string, string | undefined>): {
+  global: { path: string; text: string };
+  xdg: { path: string; text: string };
+} | null {
+  const { global: globalPath, xdg: xdgPath } = userGitConfigPaths(env);
+  const global = globalPath === "" ? "" : readUserGitConfig(globalPath);
+  const xdg = xdgPath === "" ? "" : readUserGitConfig(xdgPath);
+  if (global === null || xdg === null) return null;
+  return {
+    global: { path: globalPath, text: global },
+    xdg: { path: xdgPath, text: xdg },
+  };
+}
+
+const MAX_INCLUDE_FILES = 64;
+const MAX_INCLUDE_DEPTH = 8;
+
+function resolveIncludePath(
+  raw: string,
+  dir: string,
+  home: string,
+): string | null {
+  let value = raw.trim();
+  if (value.startsWith('"') && value.endsWith('"')) value = value.slice(1, -1);
+  if (value === "") return null;
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return join(home, value.slice(2));
+  // Another user's home, `~user/…`, is not resolved here; bypass instead.
+  if (value.startsWith("~")) return null;
+  return resolve(dir, value);
+}
+
+interface ConfigSection {
+  header: string | null;
+  lines: string[];
+}
+
+/** Split config text into its top-level lines and its `[section]` blocks. */
+function configSections(text: string): ConfigSection[] {
+  const sections: ConfigSection[] = [{ header: null, lines: [] }];
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    const header = /^\[\s*([^\s\]]+)(?:\s+"[^"]*")?\s*\]$/.exec(line);
+    if (header !== null) {
+      sections.push({ header: header[1] ?? "", lines: [] });
+      continue;
+    }
+    sections[sections.length - 1]?.lines.push(line);
+  }
+  return sections;
+}
+
+/**
+ * The `path` values of a config section whose line `valueAt` reads, or null
+ * when one names a path that cannot be resolved; an empty list means the
+ * section holds no such line.
+ */
+function sectionPaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+  valueAt: (line: string) => string | null,
+): string[] | null {
+  const paths: string[] = [];
+  for (const line of section.lines) {
+    if (line === "" || line.startsWith("#") || line.startsWith(";")) continue;
+    const value = valueAt(line);
+    if (value === null) continue;
+    const resolved = resolveIncludePath(value, dir, home);
+    if (resolved === null) return null;
+    paths.push(resolved);
+  }
+  return paths;
+}
+
+/** The `path` values of an `[include]`/`[includeIf …]` section, or null when it names none. */
+function includeSectionPaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+): string[] | null {
+  const paths = sectionPaths(section, dir, home, (line) => {
+    const pair = /^path\s*=\s*(.+)$/i.exec(line);
+    return pair === null ? null : (pair[1] ?? "");
+  });
+  return paths === null || paths.length === 0 ? null : paths;
+}
+
+/** The top-level `include.path`/`includeIf.<cond>.path` values of a config text. */
+function inlineIncludePaths(
+  section: ConfigSection,
+  dir: string,
+  home: string,
+): string[] | null {
+  return sectionPaths(section, dir, home, (line) => {
+    const match = /^include(?:if\.[^.=\s]+)?\.path\s*=\s*(.+)$/i.exec(line);
+    return match === null ? null : (match[1] ?? "");
+  });
+}
+
+/**
+ * The paths config text loads through `include`/`includeIf`, resolved as git
+ * resolves them (a relative value against the including file's directory).
+ * `null` when a directive cannot be read exactly, so the caller bypasses
+ * memoisation rather than fingerprint a partial set.
+ */
+function includePathsIn(
+  text: string,
+  dir: string,
+  home: string,
+): string[] | null {
+  const paths: string[] = [];
+  for (const section of configSections(text)) {
+    if (section.header === null) {
+      const inline = inlineIncludePaths(section, dir, home);
+      if (inline === null) return null;
+      paths.push(...inline);
+      continue;
+    }
+    if (!/^include(?:if)?$/i.test(section.header)) continue;
+    const included = includeSectionPaths(section, dir, home);
+    if (included === null) return null;
+    paths.push(...included);
+  }
+  return paths;
+}
+
+/**
+ * The bytes of every file the given config texts include, recursively. An
+ * edit to an included remote or `gh-resolved` value changes none of the
+ * including files, so their contents must join the fingerprint. `null` when
+ * a dependency is unreadable or the set grows past its bounds.
+ */
+function includeDependencyBytes(
+  roots: readonly { text: string; dir: string }[],
+  home: string,
+): string | null {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  const visit = (text: string, dir: string, depth: number): boolean => {
+    const paths = includePathsIn(text, dir, home);
+    if (paths === null) return false;
+    for (const path of paths) {
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (seen.size > MAX_INCLUDE_FILES || depth > MAX_INCLUDE_DEPTH) {
+        return false;
+      }
+      if (statSignature(path) === "missing") {
+        parts.push(`${path}\0missing`);
+        continue;
+      }
+      const content = readBoundedFile(path, MAX_GIT_CONFIG_BYTES);
+      if (content === null) return false;
+      parts.push(`${path}\0${content}`);
+      if (!visit(content, dirname(path), depth + 1)) return false;
+    }
+    return true;
+  };
+  for (const root of roots) {
+    if (!visit(root.text, root.dir, 0)) return null;
+  }
+  return parts.join("\0");
+}
+
+function gitConfigFingerprint(
+  cwd: string,
+  env: Record<string, string | undefined>,
+): string | null {
+  if (gitConfigEnvOverride(env)) return null;
+  const dirs = locateGitDirs(cwd);
+  if (dirs === null) return null;
+  const configBytes = readBoundedFile(
+    join(dirs.commonDir, "config"),
+    MAX_GIT_CONFIG_BYTES,
+  );
+  if (configBytes === null) return null;
+  const worktreeBytes = readOptionalWorktreeConfig(dirs.gitDir);
+  if (worktreeBytes === null) return null;
+  const user = userGitConfigs(env);
+  if (user === null) return null;
+  const home = env.HOME || homedir();
+  const includeBytes = includeDependencyBytes(
+    [
+      { text: configBytes, dir: dirs.commonDir },
+      { text: worktreeBytes, dir: dirs.gitDir },
+      { text: user.global.text, dir: dirname(user.global.path) },
+      {
+        text: user.xdg.text,
+        dir: user.xdg.path === "" ? home : dirname(user.xdg.path),
+      },
+    ],
+    home,
+  );
+  if (includeBytes === null) return null;
+  return createHash("sha256")
+    .update(
+      [
+        dirs.gitDir,
+        dirs.commonDir,
+        dirs.pointer,
+        configBytes,
+        worktreeBytes,
+        user.global.text,
+        user.xdg.text,
+        includeBytes,
+      ].join("\0"),
+    )
+    .digest("hex");
+}
 
 /** Bind cache calls to the caller's deadline-aware process transport. */
 export function createConditionalCache({
   ghCall,
   git,
+  cacheDir,
+  entries,
 }: {
   ghCall: typeof defaultGhCall;
   git: typeof defaultGit;
+  /** Where entries live instead of the environment's choice (`ghCacheDir`); `null` turns the cache off. */
+  cacheDir?: () => string | null;
+  /** How many entries the directory holds before pruning; `DEFAULT_ENTRIES` otherwise. */
+  entries?: EntryLimit;
 }) {
+  const limit = entries ?? DEFAULT_ENTRIES;
   /** How long a cached `gh repo view` answer is trusted. The scope key already
    * invalidates on a remote / `set-default` / `$GH_REPO` change; this only bounds
    * an upstream rename that none of those can see. */
@@ -114,6 +495,7 @@ export function createConditionalCache({
 
   /** The cache directory, or null when caching is off. */
   function ghCacheDir(): string | null {
+    if (cacheDir !== undefined) return cacheDir();
     if ((process.env.JIG_GH_CACHE ?? "") === "off") return null;
     const explicit = process.env.JIG_GH_CACHE_DIR ?? "";
     if (explicit !== "") return explicit;
@@ -136,70 +518,151 @@ export function createConditionalCache({
     if (ctx.timeoutSec === undefined) return undefined;
     return Math.max(
       0,
-      Math.ceil(ctx.timeoutSec - (Date.now() - startMs) / 1000),
+      Math.ceil(ctx.timeoutSec - (currentMs() - startMs) / 1000),
     );
   }
 
-  /**
-   * What `{owner}/{repo}` means for a call run in `ctx`, as a digest — or null
-   * when it cannot be established (not a git checkout), in which case nothing is
-   * cached. The inputs are exactly what `gh` resolves the placeholder from, read
-   * from the SAME `cwd`/`env` the `gh` call will receive: a caller that anchors
-   * `gh` at another checkout, or strips `GH_REPO` (drive-pr's `ghRepoEnv()`, so
-   * the answer is about the repository AT `cwd`), must get that repository's
-   * identity, never the ambient one.
-   */
-  function repoScope(ctx: CallContext = {}): Promise<string | null> {
-    const env = ctx.env ?? process.env;
-    // Deliberately NOT memoised: the remotes and `gh-resolved` config are what
-    // `gh` resolves `{owner}/{repo}` from on every call, and they can change (or
-    // the process can `chdir`) under a long-lived driver. Two local `git` reads
-    // per poll are free next to the API read they guard.
-    return (async () => {
-      const startMs = Date.now();
-      // Each probe is bounded by its own default AND by what is left of the
-      // caller's budget, so two stalled reads cannot spend it twice over.
-      const opts = () => ({
-        stderr: "ignore" as const,
-        ...definedFields({ cwd: ctx.cwd, env: ctx.env }),
-        timeoutSec: Math.min(
-          GIT_PROBE_TIMEOUT_SEC,
-          budgetLeftSec(ctx, startMs) ?? GIT_PROBE_TIMEOUT_SEC,
-        ),
+  interface GitScopeSnapshot {
+    remotes: string;
+    resolved: string;
+  }
+  const gitScopeCache = new Map<
+    string,
+    { fingerprint: string; snapshot: GitScopeSnapshot }
+  >();
+  const gitScopeInFlight = new Map<string, Promise<GitScopeSnapshot | null>>();
+
+  function hashRepoScope(
+    env: Record<string, string | undefined>,
+    snapshot: GitScopeSnapshot,
+  ): string | null {
+    // A remote-less checkout is still identified when GH_REPO names the
+    // repository `gh` will resolve `{owner}/{repo}` to.
+    if (snapshot.remotes.trim() === "" && !env.GH_REPO) return null;
+    // The credential, never its quota owner: two tokens of one user may
+    // read different repositories, so neither reads the other's answers.
+    return createHash("sha256")
+      .update(
+        [
+          env.GH_HOST ?? "",
+          env.GH_REPO ?? "",
+          snapshot.remotes,
+          snapshot.resolved,
+          githubCredential(env),
+        ].join("\n--\n"),
+      )
+      .digest("hex");
+  }
+
+  function rememberGitScope(
+    cwdKey: string,
+    fingerprint: string,
+    snapshot: GitScopeSnapshot,
+  ): void {
+    gitScopeCache.delete(cwdKey);
+    gitScopeCache.set(cwdKey, { fingerprint, snapshot });
+    if (gitScopeCache.size > REPO_SCOPE_CACHE_MAX) {
+      const oldest = gitScopeCache.keys().next().value;
+      if (oldest !== undefined) gitScopeCache.delete(oldest);
+    }
+  }
+
+  function canProbeGit(ctx: CallContext, startMs: number): boolean {
+    return budgetLeftSec(ctx, startMs) !== 0 && !ctx.signal?.aborted;
+  }
+
+  function gitProbeOptions(ctx: CallContext, startMs: number) {
+    return {
+      stderr: "ignore" as const,
+      ...definedFields({ cwd: ctx.cwd, env: ctx.env, signal: ctx.signal }),
+      timeoutSec: Math.min(
+        GIT_PROBE_TIMEOUT_SEC,
+        budgetLeftSec(ctx, startMs) ?? GIT_PROBE_TIMEOUT_SEC,
+      ),
+    };
+  }
+
+  function isValidResolvedOutput(res: RunResult): boolean {
+    return res.code === 0 || (res.code === 1 && res.stdout === "");
+  }
+
+  async function probeGitScope(
+    ctx: CallContext,
+    startMs: number,
+  ): Promise<GitScopeSnapshot | null> {
+    if (!canProbeGit(ctx, startMs)) return null;
+    const remotes = await git(["remote", "-v"], gitProbeOptions(ctx, startMs));
+    if (ctx.signal?.aborted || remotes.code !== 0) return null;
+    if (!canProbeGit(ctx, startMs)) return null;
+    const resolved = await git(
+      ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
+      gitProbeOptions(ctx, startMs),
+    );
+    if (ctx.signal?.aborted || !isValidResolvedOutput(resolved)) return null;
+    return { remotes: remotes.stdout, resolved: resolved.stdout };
+  }
+
+  async function coalescedGitProbe(
+    cwdKey: string,
+    fingerprint: string,
+    ctx: CallContext,
+    startMs: number,
+  ): Promise<GitScopeSnapshot | null> {
+    const flightKey = `${cwdKey}\0${fingerprint}\0${ctx.timeoutSec ?? ""}`;
+    let pending = gitScopeInFlight.get(flightKey);
+    if (pending === undefined) {
+      pending = probeGitScope(ctx, startMs).finally(() => {
+        gitScopeInFlight.delete(flightKey);
       });
-      // A spent budget means the scope is unknown, not that another probe may run.
-      if (budgetLeftSec(ctx, startMs) === 0) return null;
-      const remotes = await git(["remote", "-v"], opts());
-      if (remotes.code !== 0) return null;
-      // A remote-less checkout is still identified when GH_REPO names the
-      // repository `gh` will resolve `{owner}/{repo}` to.
-      if (remotes.stdout.trim() === "" && !env.GH_REPO) return null;
-      // `gh repo set-default` persists here; exit 1 with no output = none set.
-      if (budgetLeftSec(ctx, startMs) === 0) return null;
-      const resolved = await git(
-        ["config", "--get-regexp", "^remote\\..*\\.gh-resolved$"],
-        opts(),
-      );
-      // Exit 1 with no output is git's "no such key" (no default set). Any other
-      // failure (timeout, unreadable config) is unknown, not "none": hashing its
-      // empty stdout would alias a real default's scope to the no-default one.
-      if (
-        resolved.code !== 0 &&
-        !(resolved.code === 1 && resolved.stdout === "")
-      ) {
-        return null;
-      }
-      return createHash("sha256")
-        .update(
-          [
-            env.GH_HOST ?? "",
-            env.GH_REPO ?? "",
-            remotes.stdout,
-            resolved.stdout,
-          ].join("\n--\n"),
-        )
-        .digest("hex");
-    })();
+      gitScopeInFlight.set(flightKey, pending);
+    }
+    return pending;
+  }
+
+  async function resolveFingerprintedScope(
+    cwdKey: string,
+    fingerprint: string,
+    ctx: CallContext,
+    startMs: number,
+  ): Promise<GitScopeSnapshot | null> {
+    const hit = gitScopeCache.get(cwdKey);
+    if (hit !== undefined && hit.fingerprint === fingerprint) {
+      rememberGitScope(cwdKey, fingerprint, hit.snapshot);
+      return hit.snapshot;
+    }
+    const snapshot =
+      ctx.signal === undefined
+        ? await coalescedGitProbe(cwdKey, fingerprint, ctx, startMs)
+        : await probeGitScope(ctx, startMs);
+    if (snapshot !== null) rememberGitScope(cwdKey, fingerprint, snapshot);
+    return snapshot;
+  }
+
+  async function repoScope(ctx: CallContext = {}): Promise<string | null> {
+    const env = ctx.env ?? process.env;
+    const startMs = currentMs();
+    if (!canProbeGit(ctx, startMs)) return null;
+    const cwdKey = resolve(ctx.cwd ?? process.cwd());
+    const fingerprint = gitConfigFingerprint(cwdKey, env);
+    const snapshot =
+      fingerprint !== null
+        ? await resolveFingerprintedScope(cwdKey, fingerprint, ctx, startMs)
+        : await probeGitScope(ctx, startMs);
+    return snapshot === null ? null : hashRepoScope(env, snapshot);
+  }
+
+  /** The scope of a path that names its repository: the host, the repository and the credential. */
+  function namedScope(ctx: CallContext, repository: string): string {
+    const env = ctx.env ?? process.env;
+    return createHash("sha256")
+      .update(
+        [
+          env.GH_HOST ?? "",
+          `named ${repository.toLowerCase()}`,
+          githubCredential(env),
+        ].join("\n--\n"),
+      )
+      .digest("hex");
   }
 
   interface ParsedResponse {
@@ -265,40 +728,55 @@ export function createConditionalCache({
     probeBaselines.clear();
   }
 
+  async function resolveCacheEntryFile(
+    dir: string | null,
+    path: string,
+    request: string,
+    ctx: CallContext,
+  ): Promise<string | null> {
+    if (dir === null) return null;
+    const explicitRepo = ctx.repository ?? namedRepository(path) ?? undefined;
+    const scope =
+      explicitRepo !== undefined
+        ? namedScope(ctx, explicitRepo)
+        : await repoScope(ctx);
+    return scope !== null ? entryFile(dir, scope, request) : null;
+  }
+
   async function conditional(
     path: string,
     ctx: CallContext,
     keepBody: boolean,
   ): Promise<ConditionalGet> {
-    const startMs = Date.now();
+    const startMs = currentMs();
     // Distinct request identity per mode: the entry key AND the in-entry guard.
     const request = keepBody ? path : `etag-only ${path}`;
     const dir = ghCacheDir();
-    const scope = dir === null ? null : await repoScope(ctx);
-    const file =
-      dir !== null && scope !== null ? entryFile(dir, scope, request) : null;
+    const file = await resolveCacheEntryFile(dir, path, request, ctx);
 
     let cached: { etag: string; body: string } | null = null;
-    if (file !== null && !keepBody) {
+    if (ctx.unconditional === true) {
+      // No validator: a 304 cannot be asked for, and one that comes back
+      // anyway finds nothing cached and fails closed below.
+    } else if (file !== null && !keepBody) {
       const etag = probeBaselines.get(file);
       if (etag !== undefined) cached = { etag, body: "" };
     } else if (file !== null) {
-      const e = readJsonFile(file);
-      if (
-        e !== null &&
-        e.v === ENTRY_VERSION &&
-        e.path === request &&
-        typeof e.etag === "string" &&
-        e.etag !== "" &&
-        typeof e.body === "string"
-      ) {
-        cached = { etag: e.etag, body: e.body };
-      }
+      cached = validatorCache({
+        get: readJsonFile,
+        set: (key, value) => {
+          if (dir !== null) writeJsonFile(dir, key, value, limit);
+        },
+      }).get(file, request);
     }
 
     const left = budgetLeftSec(ctx, startMs);
     if (left === 0) {
-      return { ok: false, reason: `gh api ${path}: caller budget exhausted` };
+      return {
+        ok: false,
+        reason: `gh api ${path}: caller budget exhausted`,
+        budgetSpent: true,
+      };
     }
     const r = await ghCall(
       [
@@ -312,42 +790,62 @@ export function createConditionalCache({
         ...definedFields({ cwd: ctx.cwd, env: ctx.env, timeoutSec: left }),
       },
     );
-    if (r.timedOut) return { ok: false, reason: `gh api ${path} timed out` };
+    // A request the shared budget held was never sent: say so, not that
+    // its (absent) answer did not parse.
+    if (r.held !== undefined)
+      return {
+        ok: false,
+        reason: `gh api ${path} was not sent: ${r.held.reason}`,
+        failure: r.held,
+      };
+    const failure = ghRunFailure(r, currentMs() - startMs);
+    const classed = failure === null ? {} : { failure };
+    if (r.timedOut)
+      return { ok: false, reason: `gh api ${path} timed out`, ...classed };
     if (r.bufferExceeded) {
-      return { ok: false, reason: `gh api ${path} output exceeded the buffer` };
+      return {
+        ok: false,
+        reason: `gh api ${path} output exceeded the buffer`,
+        ...classed,
+      };
     }
     const parsed = parseResponse(r.stdout);
     if (parsed === null) {
       return {
         ok: false,
         reason: `gh api ${path}: unparseable response (exit ${r.code})`,
+        ...classed,
       };
     }
     // `gh api` exits 1 on a 304 ("gh: HTTP 304"), so the status line — not the
-    // exit code — is what decides. Order matters: this must precede the 2xx
-    // check's `code === 0` requirement.
-    if (parsed.status === 304) {
-      return cached
-        ? { ok: true, changed: false, body: cached.body }
-        : { ok: false, reason: `gh api ${path}: 304 with nothing cached` };
+    // exit code — is what decides; any other answer reads only on exit 0.
+    const read =
+      parsed.status === 304 || r.code === 0
+        ? revalidated(parsed.status, parsed.etag, parsed.body, cached)
+        : null;
+    if (read !== null && !read.ok)
+      return { ok: false, reason: `gh api ${path}: 304 with nothing cached` };
+    if (read?.ok === true && !read.value.changed) {
+      // A reused entry is a used one: pruning removes the oldest first.
+      if (file !== null && keepBody) touchFile(file);
+      return { ok: true, changed: false, body: read.value.body };
     }
-    if (parsed.status >= 200 && parsed.status < 300 && r.code === 0) {
+    if (read?.ok === true) {
       if (file !== null && !keepBody) {
         if (parsed.etag !== "") probeBaselines.set(file, parsed.etag);
         else probeBaselines.delete(file);
-      } else if (file !== null && dir !== null && parsed.etag !== "") {
-        writeJsonFile(dir, file, {
-          v: ENTRY_VERSION,
-          path: request,
-          etag: parsed.etag,
-          body: parsed.body,
-        });
+      } else if (file !== null && dir !== null && read.value.keep !== null) {
+        validatorCache({
+          get: readJsonFile,
+          set: (key, value) => writeJsonFile(dir, key, value, limit),
+        }).set(file, request, read.value.keep.etag, read.value.keep.body);
       }
-      return { ok: true, changed: true, body: parsed.body };
+      return { ok: true, changed: true, body: read.value.body };
     }
     return {
       ok: false,
       reason: `gh api ${path}: HTTP ${parsed.status} (exit ${r.code})`,
+      ...classed,
     };
   }
 
@@ -411,13 +909,18 @@ export function createConditionalCache({
    * runs are not watched, which is why the caller must still bound how long it
    * trusts an unchanged answer.
    */
-  async function checkSignalsUnchanged(sha: string): Promise<boolean> {
+  async function checkSignalsUnchanged(
+    sha: string,
+    ctx: CallContext = {},
+  ): Promise<boolean> {
     if (!/^[0-9a-f]{40,64}$/.test(sha)) return false;
+    const repo = ctx.repository ?? "{owner}/{repo}";
     const [runs, statuses] = await Promise.all([
       ghConditionalProbe(
-        `repos/{owner}/{repo}/commits/${sha}/check-runs?per_page=100`,
+        `repos/${repo}/commits/${sha}/check-runs?per_page=100`,
+        ctx,
       ),
-      ghConditionalProbe(`repos/{owner}/{repo}/commits/${sha}/status`),
+      ghConditionalProbe(`repos/${repo}/commits/${sha}/status`, ctx),
     ]);
     return runs.ok && !runs.changed && statuses.ok && !statuses.changed;
   }
@@ -432,7 +935,7 @@ export function createConditionalCache({
     args: string[],
     opts: CallContext & { stderr?: "pipe" | "inherit" | "ignore" } = {},
   ): Promise<RunResult> {
-    const startMs = Date.now();
+    const startMs = currentMs();
     const dir = ghCacheDir();
     const scope = dir === null ? null : await repoScope(opts);
     const request = `repo view ${JSON.stringify(args)}`;
@@ -448,7 +951,7 @@ export function createConditionalCache({
         typeof e.stdout === "string" &&
         e.stdout.trim() !== "" &&
         typeof e.at === "number" &&
-        Date.now() - e.at < REPO_VIEW_TTL_MS
+        currentMs() - e.at < REPO_VIEW_TTL_MS
       ) {
         const hit: RunResult = {
           code: 0,
@@ -459,6 +962,7 @@ export function createConditionalCache({
           spawnFailed: false,
           stderrTail: "",
         };
+        touchFile(file);
         return hit;
       }
     }
@@ -489,20 +993,37 @@ export function createConditionalCache({
       !r.timedOut &&
       r.stdout.trim() !== ""
     ) {
-      writeJsonFile(dir, file, {
-        v: ENTRY_VERSION,
-        request,
-        stdout: r.stdout,
-        at: Date.now(),
-      });
+      writeJsonFile(
+        dir,
+        file,
+        {
+          v: ENTRY_VERSION,
+          request,
+          stdout: r.stdout,
+          at: currentMs(),
+        },
+        limit,
+      );
     }
     return r;
   }
+
+  const { ghObservedSlurp } = createObservedPages({
+    ghCall,
+    defaultTimeoutSec: ghCallTimeoutSeconds,
+    cacheDir: ghCacheDir,
+    // A path that names its repository is kept under it, with no `git` read.
+    repoScope: (ctx) =>
+      ctx.repository === undefined
+        ? repoScope(ctx)
+        : Promise.resolve(namedScope(ctx, ctx.repository)),
+  });
 
   return {
     ghCacheDir,
     ghConditionalGet,
     ghConditionalProbe,
+    ghObservedSlurp,
     resetProbeBaselines,
     readPrLiveness,
     checkSignalsUnchanged,
@@ -514,6 +1035,7 @@ export const {
   ghCacheDir,
   ghConditionalGet,
   ghConditionalProbe,
+  ghObservedSlurp,
   resetProbeBaselines,
   readPrLiveness,
   checkSignalsUnchanged,

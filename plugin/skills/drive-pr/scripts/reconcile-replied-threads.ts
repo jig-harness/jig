@@ -59,15 +59,17 @@
  * thread.ts`'s own inline check shares — the two can never disagree about
  * what counts as a qualifying reply):
  *
- *   rejected / wont-fix / deferred  -> resolved now. These are claims about the
+ *   rejected / wont-fix / deferred  -> resolved now, except a code-scanning
+ *                                      alert must first be confirmed dismissed.
+ *                                      These are claims about the
  *                                      finding's MERIT, not fix-dependent — per
  *                                      SKILL.md § 3, "nothing else ever will
  *                                      resolve it" once replied. EXCEPT when the
  *                                      qualifying reply carries
  *                                      `lib/outcome.ts`'s `LEAVE_OPEN_MARKER`
  *                                      (`triage-thread.ts --leave-open`,
- *                                      usually a human thread deliberately left
- *                                      open, see resolve-review-comments
+ *                                      on a confirmed human-started thread
+ *                                      deliberately left open, see resolve-review-comments
  *                                      § Human threads): skipped instead, action
  *                                      `left-open` — this sweep is the OTHER
  *                                      reader of that same durable choice, and
@@ -108,6 +110,12 @@
  *                                      `--comment-url`, compared exactly, which
  *                                      closes it.
  *
+ * A thread whose qualifying reply is PROVISIONAL (`lib/outcome.ts`'s
+ * `isProvisionalReply`, posted by `provisional-reply.ts` under the `wide`
+ * autonomy level) is skipped, action `provisional`: a person reverses it by
+ * commenting, which the next round reads, and an unresolve alone is left as
+ * the person left it.
+ *
  * A truncated thread (over the 100-comment cap) is reported, never acted on —
  * per SKILL.md § 3, a reply past the cap could supersede what's visible, so a
  * qualifying comment found in the visible prefix is not trustworthy evidence
@@ -117,21 +125,25 @@
  * is truncated) to stdout; a one-line human summary per PR to stderr.
  */
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { fail, isDigits, runMain } from "./lib/cli.ts";
+import {
+  fail,
+  isDigits,
+  printCliErr,
+  runMain,
+  writeCliStdout,
+} from "./lib/cli.ts";
 import {
   hasLeaveOpenMarker,
+  isProvisionalReply,
   qualifyingOutcome as sharedQualifyingOutcome,
 } from "./lib/outcome.ts";
-import { ghCall, readTimeoutEnv, resolvePr, run, tsArgv } from "./lib/proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
-const rrcScripts = join(here, "..", "..", "resolve-review-comments", "scripts");
-const listUnresolvedThreads = join(rrcScripts, "list-unresolved-threads.ts");
-const resolveThread = join(rrcScripts, "resolve-thread.ts");
+import { ghCall, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
+import {
+  runListUnresolvedThreads,
+  runResolveThread,
+} from "./lib/rrc-scripts.ts";
+import { sweepVerdict } from "./lib/scanner-sweep-guard.ts";
 
 /** The merit outcomes: replied AND resolved in the same step, never held. */
 const MERIT_OUTCOMES = new Set(["rejected", "wont-fix", "deferred"]);
@@ -139,6 +151,7 @@ const MERIT_OUTCOMES = new Set(["rejected", "wont-fix", "deferred"]);
 interface ThreadComment {
   author: string | null;
   authorAssociation: string | null;
+  authorRepositoryWriter?: boolean;
   body: string | null;
   url: string | null;
 }
@@ -146,7 +159,10 @@ interface ThreadComment {
 interface Thread {
   threadId: string;
   path: string | null;
+  codeScanning: unknown;
   commentsTruncated: boolean;
+  confirmedHumanStarted: boolean;
+  startedByBot: boolean;
   comments: ThreadComment[];
 }
 
@@ -173,6 +189,17 @@ function qualifyingOutcome(body: string): string {
   return sharedQualifyingOutcome(body)?.outcome ?? "";
 }
 
+/**
+ * A reply carrying `LEAVE_OPEN_MARKER` with an outcome the marker can mean
+ * something for: a merit outcome, or `moot` (see the call site).
+ */
+function markedLeftOpen(body: string, outcome: string): boolean {
+  return (
+    hasLeaveOpenMarker(body) &&
+    (MERIT_OUTCOMES.has(outcome) || outcome === "moot")
+  );
+}
+
 /** Shape-check one NDJSON line from list-unresolved-threads.ts. */
 function parseThread(line: string): Thread | null {
   let v: unknown;
@@ -194,6 +221,9 @@ function parseThread(line: string): Thread | null {
   return {
     threadId: t.threadId,
     path: typeof t.path === "string" ? t.path : null,
+    codeScanning: t.codeScanning,
+    confirmedHumanStarted: t.confirmedHumanStarted === true,
+    startedByBot: t.startedByBot === true,
     // Fail CLOSED, not open: a missing field, `null`, or a malformed string
     // must not read as "not truncated" — that would let the caller trust the
     // visible comments and resolve/hold a merit outcome from a record that
@@ -210,6 +240,7 @@ function parseThread(line: string): Thread | null {
         author: typeof e.author === "string" ? e.author : null,
         authorAssociation:
           typeof e.authorAssociation === "string" ? e.authorAssociation : null,
+        authorRepositoryWriter: e.authorRepositoryWriter === true,
         body: typeof e.body === "string" ? e.body : null,
         url: typeof e.url === "string" ? e.url : null,
       };
@@ -218,7 +249,7 @@ function parseThread(line: string): Thread | null {
 }
 
 function emit(record: Record<string, unknown>): void {
-  process.stdout.write(`${JSON.stringify(record)}\n`);
+  writeCliStdout(`${JSON.stringify(record)}\n`);
 }
 
 /**
@@ -252,12 +283,12 @@ async function releaseStaleHoldIfSeen(
   const seenUrls = new Set(
     thread.comments.map((c) => c.url).filter((u): u is string => u !== null),
   );
-  const heldNow = await run(tsArgv(driveState, ["held", pr]), {
+  const heldNow = await runDriveState(["held", pr], {
     stderr: "ignore",
   });
   let staleCommentUrl: string | null = null;
   if (heldNow.code !== 0) {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: could not read held state for #${pr} thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
@@ -276,14 +307,14 @@ async function releaseStaleHoldIfSeen(
       staleCommentUrl = entry.commentUrl;
     }
   } catch {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: held state for #${pr} is not readable JSON while cleaning up thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
   }
   if (staleCommentUrl === null) return true;
-  const cleanup = await run(
-    tsArgv(driveState, [
+  const cleanup = await runDriveState(
+    [
       "release-held",
       pr,
       "--key",
@@ -291,11 +322,11 @@ async function releaseStaleHoldIfSeen(
       "--if-present",
       "--if-comment-url",
       staleCommentUrl,
-    ]),
-    { stdout: "ignore", stderr: "pipe" },
+    ],
+    { stderr: "pipe" },
   );
   if (cleanup.code !== 0) {
-    console.error(
+    printCliErr(
       `reconcile-replied-threads.ts: release-held --if-present failed for #${pr} thread ${thread.threadId} — stale hold (if any) may remain, continuing`,
     );
     return false;
@@ -303,7 +334,15 @@ async function releaseStaleHoldIfSeen(
   return true;
 }
 
-async function main(): Promise<number> {
+export function executeReconcileRepliedThreads(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
+  return main(argv);
+}
+
+async function main(
+  argv: readonly string[] = process.argv.slice(2),
+): Promise<number> {
   // Bound every network call — mode 13 in references/terminal-states.md.
   // list-unresolved-threads.ts and resolve-thread.ts reach the network through
   // their OWN gh chokepoint, so each gets the same deadline wrapped around the
@@ -327,7 +366,7 @@ async function main(): Promise<number> {
   let allOpen = false;
   let botsOnly = false;
   let prs: string[] = [];
-  for (const a of process.argv.slice(2)) {
+  for (const a of argv) {
     if (a === "--dry-run") dryRun = true;
     else if (a === "--all-open") allOpen = true;
     else if (a === "--bots-only") botsOnly = true;
@@ -383,7 +422,7 @@ async function main(): Promise<number> {
       if (typeof num === "number" && Number.isInteger(num)) {
         prs.push(String(num));
       } else {
-        console.error(
+        printCliErr(
           "reconcile-replied-threads.ts: --all-open listing contained a malformed PR number entry — skipping it and exiting nonzero to flag the partial population",
         );
         hadErrors = 1;
@@ -398,7 +437,7 @@ async function main(): Promise<number> {
     // unattended caller's own alerting sees a partial sweep instead of a silent
     // success — and still process every PR this call returned.
     if (prs.length === 1000) {
-      console.error(
+      printCliErr(
         "reconcile-replied-threads.ts: --all-open received exactly 1000 open PRs from the --limit-1000 listing, which may be truncated — sweeping those 1000 anyway and exiting nonzero to flag the partial population",
       );
       hadErrors = 1;
@@ -416,22 +455,24 @@ async function main(): Promise<number> {
 
   for (const pr of prs) {
     if (!isDigits(pr)) {
-      console.error(
+      printCliErr(
         `reconcile-replied-threads.ts: '${pr}' is not a PR number — skipping`,
       );
       hadErrors = 1;
       continue;
     }
 
-    const listing = await run(
-      tsArgv(listUnresolvedThreads, botsOnly ? [pr, "--bots-only"] : [pr]),
+    const listing = await runListUnresolvedThreads(
+      botsOnly
+        ? [pr, "--bots-only", "--verify-authors"]
+        : [pr, "--verify-authors"],
       {
         timeoutSec: helperTimeoutSec,
         stderr: "ignore",
       },
     );
     if (listing.code !== 0) {
-      console.error(
+      printCliErr(
         `reconcile-replied-threads.ts: could not enumerate unresolved threads for #${pr} (failed or timed out) — skipping`,
       );
       hadErrors = 1;
@@ -453,14 +494,14 @@ async function main(): Promise<number> {
 
     const lines = listing.stdout.split("\n").filter((l) => l !== "");
     if (lines.length === 0) {
-      console.error(`#${pr}: 0 unresolved threads`);
+      printCliErr(`#${pr}: 0 unresolved threads`);
       continue;
     }
 
     for (const line of lines) {
       const thread = parseThread(line);
       if (thread === null) {
-        console.error(
+        printCliErr(
           `reconcile-replied-threads.ts: unreadable thread record for #${pr} — skipping it, continuing`,
         );
         hadErrors = 1;
@@ -483,68 +524,51 @@ async function main(): Promise<number> {
       // Trusted comments only, most recent first — the last one that ALSO
       // matches the grammar is the answer (SKILL.md § 3: a qualifying reply is
       // never superseded by a LATER comment that doesn't itself qualify).
-      let outcome = "";
-      let author: string | null = null;
-      let assoc: string | null = null;
-      let commentUrl: string | null = null;
-      let qualifyingBody = "";
-      for (let i = thread.comments.length - 1; i >= 0; i--) {
-        const c = thread.comments[i];
-        if (
-          c === undefined ||
-          c.authorAssociation === null ||
-          !TRUSTED_ASSOCIATIONS.has(c.authorAssociation)
-        )
-          continue;
-        const candidate = qualifyingOutcome(c.body ?? "");
-        if (candidate === "") continue;
-        outcome = candidate;
-        author = c.author;
-        assoc = c.authorAssociation;
-        commentUrl = c.url;
-        qualifyingBody = c.body ?? "";
-        break;
-      }
-      if (outcome === "") continue;
+      const reply = thread.comments.findLast(
+        (c) =>
+          c.authorRepositoryWriter === true &&
+          qualifyingOutcome(c.body ?? "") !== "",
+      );
+      if (reply === undefined) continue;
+      const qualifyingBody = reply.body ?? "";
+      const outcome = qualifyingOutcome(qualifyingBody);
+      const author = reply.author;
+      const assoc = reply.authorAssociation;
+      const commentUrl = reply.url;
+      const verdict = sweepVerdict(
+        outcome,
+        thread.comments[0],
+        thread.codeScanning,
+        qualifyingBody,
+      );
 
       let action: string;
-      // `triage-thread.ts --leave-open` embeds LEAVE_OPEN_MARKER on a
-      // deliberate choice not to resolve — usually a human thread, per
-      // `/jig:resolve-review-comments` § Human threads. This sweep is the OTHER reader of
-      // that same durable text (this file's own header: "the standalone-sweep
-      // COUNTERPART... free to process the identical unresolved thread
-      // later"), so without this check it would resolve a thread the other
-      // reader had just deliberately left open, on its very next run —
-      // reversing that choice regardless of `--bots-only` scope, since the
-      // marker can appear on a bot thread too.
-      //
-      // Checked on the marker PLUS an outcome the marker can actually mean
-      // something for — `MERIT_OUTCOMES.has(outcome) || outcome === 'moot'`
-      // — never the marker alone. `moot` needs its own explicit clause,
-      // outside `MERIT_OUTCOMES`, because this file has no
-      // `--moot-pending-push` equivalent: a `moot` reply's own outcome word
-      // never tells this sweep whether it was a held moot or a left-open
-      // plain one, and the producer side closes THAT gap instead —
-      // `triage-thread.ts` only ever appends the marker to a reply whose
-      // outcome is genuinely non-hold at post time (its own comment on
-      // `postBody`), so the marker's presence on a `moot` reply already
-      // proves "this was a merit reply left open" (a gate restricted to merit
-      // outcomes alone re-held a plain-moot-left-open reply instead of
-      // leaving it, since it never reached this branch for `moot` at all).
-      //
-      // But `accepted` gets NO such benefit of the doubt, and dropping the
-      // restriction entirely overshoots: the producer's "non-hold at post time"
-      // guarantee says nothing about a reply this script never produced. The
-      // documented supersession path lets a trusted author post ANY reply
-      // directly via `reply-to-thread.ts`, bypassing `triage-thread.ts`
-      // entirely — an `**accepted**` reply that happens to contain this exact
-      // marker text (typo, confusion, a quoted example) would otherwise be
-      // treated as `left-open` and its stale-hold cleanup could then DELETE the
-      // accepted hold for an unverified fix, the exact false-convergence class
-      // the `confirmedMeritSupersession` gate exists to prevent.
+      // A durable leave-open choice applies only to confirmed human starters.
+      // Legacy bot markers use normal settlement; unknown provenance cannot
+      // authorize either preserving the exemption or resolving the thread.
       if (
-        hasLeaveOpenMarker(qualifyingBody) &&
-        (MERIT_OUTCOMES.has(outcome) || outcome === "moot")
+        markedLeftOpen(qualifyingBody, outcome) &&
+        !thread.confirmedHumanStarted &&
+        !thread.startedByBot
+      ) {
+        hadErrors = 1;
+        emit({
+          pr: Number.parseInt(pr, 10),
+          threadId: thread.threadId,
+          action: "needs-human",
+          reason: "leave-open marker has unknown starter provenance",
+        });
+        continue;
+      }
+      if (isProvisionalReply(qualifyingBody)) {
+        // A provisional reply (`provisional-reply.ts`) stands until a person
+        // comments, and the round, not this sweep, reads that comment: a
+        // thread a person unresolved without a word is left as they left it,
+        // so the sweep never undoes a reversal.
+        action = "provisional";
+      } else if (
+        thread.confirmedHumanStarted &&
+        markedLeftOpen(qualifyingBody, outcome)
       ) {
         action = "left-open";
         leftOpen += 1;
@@ -552,14 +576,24 @@ async function main(): Promise<number> {
           const cleanedUp = await releaseStaleHoldIfSeen(pr, thread);
           if (!cleanedUp) hadErrors = 1;
         }
-      } else if (MERIT_OUTCOMES.has(outcome)) {
-        if (dryRun) {
+      } else if (verdict !== null) {
+        // A merit outcome includes a legacy marked moot: the marker proves
+        // it needed no push, independently of permission to leave it open.
+        // Code-scanning outcomes additionally require a settled alert.
+        if (verdict.leftOpen !== undefined) {
+          action = "left-open";
+          leftOpen += 1;
+          printCliErr(
+            `reconcile-replied-threads.ts: #${pr} thread ${thread.threadId} has an alert that is not confirmed ${verdict.leftOpen} — left open`,
+          );
+          if (!dryRun && !(await releaseStaleHoldIfSeen(pr, thread)))
+            hadErrors = 1;
+        } else if (dryRun) {
           action = "would-resolve";
           wouldResolve += 1;
         } else {
-          const mutation = await run(tsArgv(resolveThread, [thread.threadId]), {
+          const mutation = await runResolveThread([thread.threadId], {
             timeoutSec: helperTimeoutSec,
-            stdout: "ignore",
             stderr: "inherit",
           });
           if (mutation.code === 0) {
@@ -598,7 +632,7 @@ async function main(): Promise<number> {
             const cleanedUp = await releaseStaleHoldIfSeen(pr, thread);
             if (!cleanedUp) hadErrors = 1;
           } else {
-            console.error(
+            printCliErr(
               `reconcile-replied-threads.ts: resolve-thread.ts failed for #${pr} thread ${thread.threadId} — left unresolved, continuing`,
             );
             hadErrors = 1;
@@ -614,7 +648,7 @@ async function main(): Promise<number> {
         // proposed hold that cannot execute must report the same `failed-hold`
         // either way, not a false `would-hold` success that the real run then
         // contradicts.
-        console.error(
+        printCliErr(
           `reconcile-replied-threads.ts: #${pr} thread ${thread.threadId} has a qualifying '${outcome}' reply with no comment url — cannot re-hold it without one, continuing`,
         );
         hadErrors = 1;
@@ -623,8 +657,8 @@ async function main(): Promise<number> {
         action = "would-hold";
         wouldHold += 1;
       } else {
-        const holdRes = await run(
-          tsArgv(driveState, [
+        const holdRes = await runDriveState(
+          [
             "hold",
             pr,
             "--key",
@@ -636,14 +670,14 @@ async function main(): Promise<number> {
             "--unconfirmed",
             "--comment-url",
             commentUrl,
-          ]),
-          { stdout: "ignore", stderr: "inherit" },
+          ],
+          { stderr: "inherit" },
         );
         if (holdRes.code === 0) {
           action = "held";
           held += 1;
         } else {
-          console.error(
+          printCliErr(
             `reconcile-replied-threads.ts: drive-state.ts hold failed for #${pr} thread ${thread.threadId} — not held, continuing`,
           );
           hadErrors = 1;
@@ -663,11 +697,11 @@ async function main(): Promise<number> {
     }
 
     if (dryRun) {
-      console.error(
+      printCliErr(
         `#${pr}: would-resolve ${wouldResolve}, would-hold ${wouldHold}, left-open ${leftOpen}, needs-human (truncated) ${truncated}`,
       );
     } else {
-      console.error(
+      printCliErr(
         `#${pr}: resolved ${resolved}, held ${held}, left-open ${leftOpen}, needs-human (truncated) ${truncated}`,
       );
     }
@@ -676,4 +710,8 @@ async function main(): Promise<number> {
   return hadErrors;
 }
 
-runMain("reconcile-replied-threads.ts", main);
+if (import.meta.main) {
+  runMain("reconcile-replied-threads.ts", () =>
+    executeReconcileRepliedThreads(),
+  );
+}

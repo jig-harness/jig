@@ -1,4 +1,6 @@
+import { shellQuote } from "../../../../shared/cli.ts";
 import { definedFields } from "../../../../shared/defined-fields.ts";
+import { MODEL_TOKEN_PATTERN } from "../../../do-item/scripts/lib/routing-fields.ts";
 /**
  * The consumer repository's drive-loop values, read from its Jig
  * configuration (every layer, `.config/jig.yaml` among them) through the
@@ -12,14 +14,28 @@ import { definedFields } from "../../../../shared/defined-fields.ts";
  */
 import { isAbsolute, join } from "node:path";
 import { layersFingerprint } from "../../../../shared/config-layers.ts";
-import { isDistinctNameList } from "../../../../shared/guards.ts";
+import { DecodeError, isDistinctNameList } from "../../../../shared/guards.ts";
 import {
+  botEntries,
   configSource,
   consumerRoot,
   readConfig,
+  readRemoteName,
+  remoteName,
+  type ReviewBot,
 } from "../../../../shared/consumer.ts";
-import { verifyOriginIsPrRepo } from "./base-drift.ts";
+import { verifyRemoteIsPrRepo } from "./base-drift.ts";
+import {
+  evidenceProblem,
+  REVIEWER_EVIDENCE,
+  type ReviewerEvidence,
+  reviewerBotLogin,
+  reviewerProfile,
+} from "../../../../shared/reviewer-profiles.ts";
+import { attachedTree } from "./driven-branch.ts";
+import { codexPassArgsProblem } from "./codex-pass-args.ts";
 import { ghCall, git, gitCallTimeoutSeconds } from "./proc.ts";
+import { DEFAULT_REVIEWER_POLL_MAX_SECONDS } from "./status/reviewer-poll.ts";
 
 let cache: { key: string; value: Record<string, unknown> } | undefined;
 
@@ -106,16 +122,77 @@ export function reviewerLabel(): string {
 
 /**
  * The anchored pattern naming the posting reviewer's check run:
- * `DRIVE_PR_REVIEWER_CHECK`, else `review.reviewer_check_pattern`, else
- * `AI review` with an optional parenthesised arm suffix.
+ * `DRIVE_PR_REVIEWER_CHECK`, else `review.reviewer_check_pattern`, else the
+ * reviewer app's built-in profile, else `AI review` with an optional
+ * parenthesised arm suffix.
  */
 export function reviewerCheckPattern(): string {
   return (
     nonEmptyEnv("DRIVE_PR_REVIEWER_CHECK") ??
     optionalString("review", "reviewer_check_pattern") ??
-    "^ai[ _-]?review(\\s*\\(.+\\))?$"
+    defaultReviewerCheckFor(reviewerApp())
   );
 }
+
+/** The posting reviewer's check-run name where the repository names no pattern and no known app. */
+export const DEFAULT_REVIEWER_CHECK = "^ai[ _-]?review(\\s*\\(.+\\))?$";
+
+/** The ceiling for a drive's reviewer polling back-off, in whole seconds. */
+export function reviewerPollMaxSeconds(): number {
+  const value = section("review").reviewer_poll_max_seconds;
+  if (value === undefined || value === null)
+    return DEFAULT_REVIEWER_POLL_MAX_SECONDS;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new DecodeError(
+      configSource("review.reviewer_poll_max_seconds"),
+      "$.review.reviewer_poll_max_seconds",
+      "must be a whole number of at least 1",
+    );
+  return value;
+}
+
+/** The check-run pattern for the app `app` where the repository names none: its profile's, else the default. */
+export function defaultReviewerCheckFor(app: string | null): string {
+  return reviewerProfile(app ?? "")?.checkPattern ?? DEFAULT_REVIEWER_CHECK;
+}
+
+/**
+ * How the reviewer records the commit it reviewed:
+ * `DRIVE_PR_REVIEWER_EVIDENCE`, else `review.reviewer_evidence`, else the
+ * reviewer app's built-in profile, else `sticky` (`reviewer-profiles.ts`).
+ */
+export function reviewerEvidence(): ReviewerEvidence {
+  const value =
+    nonEmptyEnv("DRIVE_PR_REVIEWER_EVIDENCE") ??
+    optionalString("review", "reviewer_evidence");
+  if (value === undefined)
+    return reviewerProfile(reviewerApp())?.evidence ?? "sticky";
+  if (!(REVIEWER_EVIDENCE as readonly string[]).includes(value))
+    throw new DecodeError(
+      configSource("review.reviewer_evidence"),
+      "$.review.reviewer_evidence",
+      `must be one of ${REVIEWER_EVIDENCE.join(", ")} (got '${value}')`,
+    );
+  return value as ReviewerEvidence;
+}
+
+/**
+ * Why the drive could not read the evidence of the reviewer the repository
+ * names, so that a drive would wait for it until `--timeout`; `null` when it
+ * can, or when no reviewer is expected. A malformed field throws, as every
+ * field here does.
+ */
+export function reviewerEvidenceProblem(): string | null {
+  return reviewerExpected()
+    ? evidenceProblem(reviewerApp(), reviewerEvidence())
+    : null;
+}
+
+export {
+  draftSkippingReviewers,
+  draftSkippingReviewersFor,
+  lastReadDraftSkippingReviewers,
+} from "./draft-skippers-config.ts";
 
 /**
  * The marker that identifies the reviewer's sticky summary comment:
@@ -126,7 +203,7 @@ export function stickyMarker(): string {
   return (
     nonEmptyEnv("DRIVE_PR_STICKY_MARKER") ??
     optionalString("review", "sticky_marker") ??
-    "<!-- ai-code-review -->"
+    DEFAULT_STICKY_MARKER
   );
 }
 
@@ -139,15 +216,45 @@ export function reviewedShaMarker(): string {
   return (
     nonEmptyEnv("DRIVE_PR_SHA_MARKER") ??
     optionalString("review", "reviewed_sha_marker") ??
-    "ai-reviewed-sha"
+    DEFAULT_REVIEWED_SHA_MARKER
+  );
+}
+
+export const DEFAULT_STICKY_MARKER = "<!-- ai-code-review -->";
+export const DEFAULT_REVIEWED_SHA_MARKER = "ai-reviewed-sha";
+
+/**
+ * The marker around the reviewer's notice, in that comment, that it did not
+ * review a pushed head: `DRIVE_PR_SKIP_NOTICE_MARKER`, else
+ * `review.skip_notice_marker`, else `ai-review-skip-notice`.
+ */
+export function skipNoticeMarker(): string {
+  return (
+    nonEmptyEnv("DRIVE_PR_SKIP_NOTICE_MARKER") ??
+    optionalString("review", "skip_notice_marker") ??
+    "ai-review-skip-notice"
+  );
+}
+
+/** `review.bots` entries, else a known reviewer app's bot; else `undefined`. */
+export function reviewBotEntries(): (string | ReviewBot)[] | undefined {
+  const bots = section("review").bots;
+  if (bots === undefined && reviewerProfile(reviewerApp()))
+    return [reviewerBotLogin(reviewerApp())];
+  if (!Array.isArray(bots)) return undefined;
+  return bots.filter(
+    (b): b is string | ReviewBot =>
+      (typeof b === "string" && b !== "") ||
+      (typeof b === "object" &&
+        b !== null &&
+        typeof (b as { login?: unknown }).login === "string" &&
+        (b as { login: string }).login !== ""),
   );
 }
 
 /** `review.bots`: the logins the review skill treats as reviewers. */
 export function reviewBots(): string[] {
-  const bots = section("review").bots;
-  if (!Array.isArray(bots)) return [];
-  return bots.filter((b): b is string => typeof b === "string" && b !== "");
+  return botEntries(reviewBotEntries() ?? []).map((b) => b.login);
 }
 
 /**
@@ -224,6 +331,229 @@ export function maxRoundsSetting(): number | undefined {
   return value as number;
 }
 
+/** How many passes killed at their deadline a drive restarts from before it stops. */
+export const DEFAULT_PASS_DEADLINE_RETRIES = 2;
+
+/** How many passes restarted after a transient provider transport reset a drive allows. */
+export const DEFAULT_PASS_TRANSPORT_RETRIES = 2;
+
+/** `drive.pass_deadline_retries`: whole number ≥ 0; `undefined` when not configured. */
+export function passDeadlineRetriesSetting(): number | undefined {
+  const value = section("drive").pass_deadline_retries;
+  if (value === undefined || value === null) return undefined;
+  if (!Number.isSafeInteger(value) || (value as number) < 0)
+    throw new DecodeError(
+      configSource("drive.pass_deadline_retries"),
+      "$.drive.pass_deadline_retries",
+      "must be a whole number of at least 0",
+    );
+  return value as number;
+}
+
+/** `drive.pass_transport_retries`: whole number ≥ 0; `undefined` when not configured. */
+export function passTransportRetriesSetting(): number | undefined {
+  const value = section("drive").pass_transport_retries;
+  if (value === undefined || value === null) return undefined;
+  if (!Number.isSafeInteger(value) || (value as number) < 0)
+    throw new DecodeError(
+      configSource("drive.pass_transport_retries"),
+      "$.drive.pass_transport_retries",
+      "must be a whole number of at least 0",
+    );
+  return value as number;
+}
+
+/** `drive.ci_repair_rounds`: whole number ≥ 0; `undefined` when not configured. */
+export function ciRepairRoundsSetting(): number | undefined {
+  const value = section("drive").ci_repair_rounds;
+  if (value === undefined || value === null) return undefined;
+  if (!Number.isSafeInteger(value) || (value as number) < 0)
+    throw new DecodeError(
+      configSource("drive.ci_repair_rounds"),
+      "$.drive.ci_repair_rounds",
+      "must be a whole number of at least 0",
+    );
+  return value as number;
+}
+
+/** The model each pass runs on when neither `--pass-model` nor `drive.pass_model` names one: Claude Code's alias for the latest Sonnet. */
+export const DEFAULT_PASS_MODEL = "sonnet";
+
+/** A model as a pass command takes it: one word without a leading dash (id, alias or routing tier), the routing model-token grammar. */
+export const PASS_MODEL_PATTERN = MODEL_TOKEN_PATTERN;
+
+/** `drive.pass_model`: the model, alias or routing tier each pass runs on; `undefined` when not configured. */
+export function passModelSetting(): string | undefined {
+  const value = section("drive").pass_model;
+  if (value === undefined || value === null) return undefined;
+  if (typeof value !== "string" || !PASS_MODEL_PATTERN.test(value))
+    throw new DecodeError(
+      configSource("drive.pass_model"),
+      "$.drive.pass_model",
+      "must be one word naming a model, a Claude Code alias or a routing tier",
+    );
+  return value;
+}
+
+/** The extra arguments a pass command gets when neither `--pass-args` nor `drive.pass_args` names any. */
+export const DEFAULT_PASS_ARGS: readonly string[] = [];
+
+/**
+ * One word of a pass command's extra arguments: no whitespace, and none of
+ * the words `refusedPassArgs` refuses. The audit's schema lists the same
+ * pattern for the field, and its check of the host's user file reads
+ * `passArgsProblem`.
+ */
+export const PASS_ARG_PATTERN =
+  /^(?!(?:--|-p|--print|--model)$)(?!--model=)\S+$/;
+
+/**
+ * Claude Code's options that require a value, as `claude --help` lists them
+ * in 2.1.311 (with the ones it accepts and does not list, such as
+ * `--max-turns`). Left last, one takes the drive's `-p` as its value. `--model`
+ * is not here: `refusedPassArgs` refuses it wherever it stands. An option whose
+ * value is optional (`--debug`, `--resume`) leaves a following dash word alone.
+ */
+const VALUE_OPTIONS: ReadonlySet<string> = new Set([
+  "--add-dir",
+  "--agent",
+  "--agents",
+  "--allowed-tools",
+  "--allowedTools",
+  "--append-system-prompt",
+  "--append-system-prompt-file",
+  "--autocompact",
+  "--betas",
+  "--debug-file",
+  "--disallowed-tools",
+  "--disallowedTools",
+  "--effort",
+  "--environment",
+  "--fallback-model",
+  "--file",
+  "--input-format",
+  "--json-schema",
+  "--max-budget-usd",
+  "--max-turns",
+  "--mcp-config",
+  "-n",
+  "--name",
+  "--output-format",
+  "--permission-mode",
+  "--permission-prompt-tool",
+  "--permission-prompts",
+  "--plugin-dir",
+  "--plugin-url",
+  "--remote-control-session-name-prefix",
+  "--session-id",
+  "--setting-sources",
+  "--settings",
+  "--system-prompt",
+  "--system-prompt-file",
+  "--system-prompt-snapshot",
+  "--tools",
+]);
+
+/**
+ * Why `words` cannot be extra arguments of a pass command, `undefined` when
+ * they can: the model has its own setting, the drive writes the prompt, and
+ * an option needs its value before the drive's `-p`.
+ */
+export function refusedPassArgs(words: readonly string[]): string | undefined {
+  if (words.includes("--"))
+    return "cannot hold --: it would end the pass command's options and turn -p into its prompt";
+  const last = words[words.length - 1];
+  if (last !== undefined && VALUE_OPTIONS.has(last))
+    return `cannot end with ${last}: it needs a value after it, and the drive's -p would be read as that value`;
+  const word = words.find(
+    (w) =>
+      w === "-p" ||
+      w === "--print" ||
+      w === "--model" ||
+      w.startsWith("--model="),
+  );
+  return word === undefined
+    ? undefined
+    : `cannot hold ${word}: drive.pass_model or --pass-model sets the model, and the drive writes -p and its prompt`;
+}
+
+/** Why `value` cannot be `drive.pass_args`, `undefined` when it can. */
+export function passArgsProblem(value: unknown): string | undefined {
+  return Array.isArray(value) &&
+    value.every((w) => typeof w === "string" && PASS_ARG_PATTERN.test(w))
+    ? refusedPassArgs(value)
+    : "must be a list of words, each a string without spaces, such as [--permission-mode, bypassPermissions]";
+}
+
+/** `drive.pass_args`: extra arguments for a Claude Code pass command; `undefined` when not configured. */
+export function passArgsSetting(): string[] | undefined {
+  const value = section("drive").pass_args;
+  if (value === undefined || value === null) return undefined;
+  const problem = passArgsProblem(value);
+  if (problem !== undefined)
+    throw new DecodeError(
+      configSource("drive.pass_args"),
+      "$.drive.pass_args",
+      problem,
+    );
+  return value as string[];
+}
+
+/** `drive.codex_pass_args`: extra arguments for a Codex pass command (`codex-pass-args.ts`); `undefined` when not configured. */
+export function codexPassArgsSetting(): string[] | undefined {
+  const value = section("drive").codex_pass_args;
+  if (value === undefined || value === null) return undefined;
+  const problem = codexPassArgsProblem(value);
+  if (problem !== undefined)
+    throw new DecodeError(
+      configSource("drive.codex_pass_args"),
+      "$.drive.codex_pass_args",
+      problem,
+    );
+  return value as string[];
+}
+
+/** Whether a Codex pass gets the bypass when the host does not set `drive.codex_bypass`. */
+export const DEFAULT_CODEX_BYPASS = false;
+
+/** `drive.codex_bypass`: whether this host gives a Codex pass the bypass. */
+export function codexBypassSetting(): boolean {
+  const value = section("drive").codex_bypass;
+  if (value === undefined || value === null) return DEFAULT_CODEX_BYPASS;
+  if (typeof value !== "boolean")
+    throw new DecodeError(
+      configSource("drive.codex_bypass"),
+      "$.drive.codex_bypass",
+      "must be true or false",
+    );
+  return value;
+}
+
+/** How a skill arms a drive: `do_item.arm_drive`'s values. */
+export const ARM_DRIVE_MODES = ["auto", "tab", "background", "print"] as const;
+export type ArmDriveMode = (typeof ARM_DRIVE_MODES)[number];
+
+/** How a drive is armed when `do_item.arm_drive` is not set. */
+export const DEFAULT_ARM_DRIVE: ArmDriveMode = "auto";
+
+/** Whether `value` is one of `do_item.arm_drive`'s values. */
+export function isArmDriveMode(value: unknown): value is ArmDriveMode {
+  return ARM_DRIVE_MODES.some((mode) => mode === value);
+}
+
+/** `do_item.arm_drive`: how do-item and drive-pr arm a drive; `undefined` when not configured. */
+export function armDriveSetting(): ArmDriveMode | undefined {
+  const value = section("do_item").arm_drive;
+  if (value === undefined || value === null) return undefined;
+  if (!isArmDriveMode(value))
+    throw new DecodeError(
+      configSource("do_item.arm_drive"),
+      "$.do_item.arm_drive",
+      `must be one of ${ARM_DRIVE_MODES.join(", ")}`,
+    );
+  return value;
+}
+
 /**
  * `ci.required_checks`: the exact check-run names that certify a head, or
  * `undefined` when not configured (the drive then derives them from the base
@@ -264,22 +594,27 @@ const baseBranchCache = new Map<string, string | null>();
 /**
  * The branch pull requests target and rounds diff against, without the
  * remote prefix: `DRIVE_PR_BASE_BRANCH`, else `repository.base_branch`, else
- * derived — the clone's `origin/HEAD` when it has one (no network), else
+ * derived — the clone's `<remote>/HEAD` when it has one (no network; the
+ * remote is `repository.remote`, else `origin`), else
  * `gh repo view --json defaultBranchRef`. A derived answer is cached per
  * process and repository.
+ * `trustedOnly` skips `repository.base_branch`, which a pull request's own
+ * checkout can set: the answer is then the environment's, else derived.
  * `null` when none of them answers; callers fail closed on it.
  */
 export async function baseBranch(
   root: string,
   timeoutSec?: number,
+  trustedOnly = false,
 ): Promise<string | null> {
   const explicit =
     nonEmptyEnv("DRIVE_PR_BASE_BRANCH") ??
-    optionalString("repository", "base_branch");
+    (trustedOnly ? undefined : optionalString("repository", "base_branch"));
   if (explicit !== undefined) return explicit;
   const cached = baseBranchCache.get(root);
   if (cached !== undefined) return cached;
   let derived: string | null = null;
+  const remote = remoteName(consumerRoot(root));
   const head = await git(
     [
       "-C",
@@ -287,13 +622,13 @@ export async function baseBranch(
       "symbolic-ref",
       "--quiet",
       "--short",
-      "refs/remotes/origin/HEAD",
+      `refs/remotes/${remote}/HEAD`,
     ],
     { stderr: "ignore", timeoutSec: gitTimeout(timeoutSec) },
   );
   const fromHead = head.stdout.trim();
-  if (head.code === 0 && fromHead.startsWith("origin/"))
-    derived = fromHead.slice("origin/".length);
+  if (head.code === 0 && fromHead.startsWith(`${remote}/`))
+    derived = fromHead.slice(`${remote}/`.length);
   if (derived === null) {
     const view = await ghCall(
       [
@@ -320,13 +655,15 @@ export async function baseBranch(
 }
 
 /** The sentence a caller prints when `baseBranch` returns `null`. */
-export const BASE_BRANCH_UNKNOWN =
-  "the base branch is unknown: set repository.base_branch in .config/jig.yaml (or DRIVE_PR_BASE_BRANCH), or give this clone an origin/HEAD (git remote set-head origin --auto)";
+export function baseBranchUnknown(remote: string): string {
+  return `the base branch is unknown: set repository.base_branch in .config/jig.yaml (or DRIVE_PR_BASE_BRANCH), or give this clone a ${remote}/HEAD (git remote set-head ${remote} --auto)`;
+}
 
 /**
  * The branch pull request `pr` targets, without the remote prefix, or `null`
  * when it cannot be read. `pr === ""` reads the pull request of the current
- * branch. For a stacked layer this is the layer below, not the integration
+ * branch, or the one a detached tree's attach recorded. For a stacked layer
+ * this is the layer below, not the integration
  * branch.
  */
 export async function pullRequestBaseBranch(
@@ -334,6 +671,7 @@ export async function pullRequestBaseBranch(
   pr: string,
   timeoutSec?: number,
 ): Promise<string | null> {
+  pr = await attachedPr(root, pr, timeoutSec);
   const selector = pr === "" ? [] : [pr];
   const view = await ghCall(
     ["pr", "view", ...selector, "--json", "baseRefName", "-q", ".baseRefName"],
@@ -345,6 +683,23 @@ export async function pullRequestBaseBranch(
   );
   const name = view.stdout.trim();
   return view.code === 0 && /^[^\s~^:?*[\\]+$/.test(name) ? name : null;
+}
+
+/**
+ * `pr`, or for `""` on a detached head the pull request the tree's attach
+ * recorded (`lib/driven-branch.ts`), since a detached head has no branch for
+ * `gh pr view` to read; `""` otherwise.
+ */
+async function attachedPr(
+  root: string,
+  pr: string,
+  timeoutSec?: number,
+): Promise<string> {
+  if (pr !== "") return pr;
+  const record = await attachedTree(boundedGit(timeoutSec), root, {
+    timeoutSec: gitTimeout(timeoutSec),
+  });
+  return record === null ? "" : String(record.pr);
 }
 
 /**
@@ -397,7 +752,7 @@ async function pullRequestBase(
   root: string,
   pr: string,
   timeoutSec?: number,
-): Promise<{ branch: string; repo: string } | null> {
+): Promise<{ branch: string; repo: string; url: string } | null> {
   const selector = pr === "" ? [] : [pr];
   const view = await ghCall(
     ["pr", "view", ...selector, "--json", "baseRefName,url"],
@@ -418,13 +773,14 @@ async function pullRequestBase(
   const url = typeof meta.url === "string" ? meta.url : "";
   const repo = /^https?:\/\/[^/]+\/([^/\s]+\/[^/\s]+)\/pull\/\d+\/?$/.exec(url);
   if (repo === null || !/^[^\s~^:?*[\\]+$/.test(branch)) return null;
-  return { branch, repo: repo[1] as string };
+  return { branch, repo: repo[1] as string, url };
 }
 
 const prBaseRefCache = new Map<string, { ref: string } | { error: string }>();
 
 /**
- * `refs/remotes/origin/<branch>` for the branch pull request `pr` targets: the
+ * `refs/remotes/<remote>/<branch>` (the remote is `repository.remote`, else
+ * `origin`) for the branch pull request `pr` targets: the
  * base a round diffs against. A stacked layer's base is the layer below, so
  * its round sees only its own layer and never counts what a base sync brought
  * in from the layers beneath it. `pr === ""` reads the current branch's pull
@@ -433,9 +789,8 @@ const prBaseRefCache = new Map<string, { ref: string } | { error: string }>();
  *
  * Fails closed, with the reason, when the pull request's base cannot be
  * established: the pull request cannot be read (including on a detached
- * HEAD, where `pr` must be given), `origin` is not the repository the pull
- * request lives in (compared by owner and name; `repo-url.ts` says why hosts
- * are not), or the base has no remote-tracking ref in this clone. No
+ * HEAD no attach recorded, where `pr` must be given), the remote is not the repository the pull
+ * request lives in (compared by owner, name and resolved forge host), or the base has no remote-tracking ref in this clone. No
  * other branch stands in for it: the integration branch can cover fewer files
  * than the real base (a file a lower layer changed and this layer changed
  * back, or a backport whose commit the integration branch already holds).
@@ -447,16 +802,46 @@ export async function prBaseRef(
   pr: string,
   timeoutSec?: number,
 ): Promise<{ ref: string } | { error: string }> {
+  pr = await attachedPr(root, pr, timeoutSec);
   const key = `${root}\0${pr}`;
   const cached = prBaseRefCache.get(key);
   if (cached !== undefined) return cached;
-  const result = await resolvePrBaseRef(root, pr, timeoutSec);
+  const result = await uncachedPrBaseRef(root, pr, timeoutSec);
   prBaseRefCache.set(key, result);
   return result;
 }
 
+/**
+ * `prBaseRef` read afresh, for a long-running caller that must see a pull
+ * request retargeted at another base while it runs: the driver, which
+ * resolves the base its policy is read from once per round.
+ */
+export async function freshPrBaseRef(
+  root: string,
+  pr: string,
+  timeoutSec?: number,
+): Promise<{ ref: string } | { error: string }> {
+  return uncachedPrBaseRef(
+    root,
+    await attachedPr(root, pr, timeoutSec),
+    timeoutSec,
+  );
+}
+
+async function uncachedPrBaseRef(
+  root: string,
+  pr: string,
+  timeoutSec?: number,
+): Promise<{ ref: string } | { error: string }> {
+  const remote = readRemoteName(consumerRoot(root));
+  return "error" in remote
+    ? remote
+    : resolvePrBaseRef(root, remote.remote, pr, timeoutSec);
+}
+
 async function resolvePrBaseRef(
   root: string,
+  remote: string,
   pr: string,
   timeoutSec?: number,
 ): Promise<{ ref: string } | { error: string }> {
@@ -469,9 +854,10 @@ async function resolvePrBaseRef(
       (await currentBranchHasPullRequest(root, timeoutSec)) === false
     ) {
       const branch = await baseBranch(root, timeoutSec);
-      if (branch === null) return { error: BASE_BRANCH_UNKNOWN };
+      if (branch === null) return { error: baseBranchUnknown(remote) };
       const tracked = await trackingRef(
         root,
+        remote,
         branch,
         "the integration branch",
         timeoutSec,
@@ -486,37 +872,47 @@ async function resolvePrBaseRef(
       error: `cannot read the base branch of ${which}, which the round diffs against${pr === "" ? "; name the pull request explicitly" : ""}`,
     };
   }
-  const check = await verifyOriginIsPrRepo(
+  const check = await verifyRemoteIsPrRepo(
     boundedGit(timeoutSec),
     root,
     base.repo,
+    undefined,
+    remote,
+    base.url,
   );
   if (!check.ok)
     return {
-      error: `cannot trust origin/${base.branch}, the base of ${which}: ${check.why}`,
+      error: `cannot trust ${remote}/${base.branch}, the base of ${which}: ${check.why}`,
     };
-  return trackingRef(root, base.branch, `the base of ${which}`, timeoutSec);
+  return trackingRef(
+    root,
+    remote,
+    base.branch,
+    `the base of ${which}`,
+    timeoutSec,
+  );
 }
 
 /**
- * `refs/remotes/origin/<branch>` once it is verified to name a commit in this
- * clone. Fully qualified: a local branch named `origin/<branch>` would make
- * the shorthand resolve to something other than the ref verified here.
+ * `refs/remotes/<remote>/<branch>` once it is verified to name a commit in
+ * this clone. Fully qualified: a local branch named `<remote>/<branch>` would
+ * make the shorthand resolve to something other than the ref verified here.
  */
 async function trackingRef(
   root: string,
+  remote: string,
   branch: string,
   role: string,
   timeoutSec?: number,
 ): Promise<{ ref: string } | { error: string }> {
-  const ref = `refs/remotes/origin/${branch}`;
+  const ref = `refs/remotes/${remote}/${branch}`;
   const tracking = await git(
     ["-C", root, "rev-parse", "--verify", "--quiet", `${ref}^{commit}`],
     { stderr: "ignore", timeoutSec: gitTimeout(timeoutSec) },
   );
   if (tracking.code !== 0)
     return {
-      error: `origin/${branch}, ${role}, is not in this clone; run git fetch origin +refs/heads/${branch}:${ref}`,
+      error: `${remote}/${branch}, ${role}, is not in this clone; run git fetch ${shellQuote(remote)} ${shellQuote(`+refs/heads/${branch}:${ref}`)}`,
     };
   return { ref };
 }

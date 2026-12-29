@@ -19,7 +19,7 @@ import {
   LEAKY_GIT_ENV,
   spawnSync,
 } from "../../../../shared/guarded-git-spawn.ts";
-import { matchesGlob } from "../../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { matchesGlob } from "../../../../shared/glob.ts";
 import type { Catalog } from "./catalog.ts";
 
 export { matchesGlob };
@@ -57,7 +57,7 @@ export function matchSeedAreas(files: string[], catalog: Catalog): Set<string> {
  */
 export function applyImpliedClosure(
   seed: Iterable<string>,
-  catalog: Catalog,
+  catalog: { areas: Readonly<Record<string, { impliedBy: string[] }>> },
 ): Set<string> {
   const included = new Set(seed);
   let grew = true;
@@ -333,14 +333,31 @@ export function changedFilesFromWorktree(
   const ancestor = git(["merge-base", base, "HEAD"]).trim();
   if (!ancestor || ancestor.startsWith("-") || /\s/.test(ancestor))
     throw new GitError("git merge-base returned no usable revision");
-  const tracked = git([
+  const committed = git([
     "diff",
     "-z",
     "--no-renames",
     "--name-only",
     ancestor,
+    "HEAD",
     "--",
   ]);
+  const staged = git([
+    "diff",
+    "-z",
+    "--no-renames",
+    "--name-only",
+    "--cached",
+    "--",
+  ]);
+  const unstaged = git(["diff", "-z", "--no-renames", "--name-only", "--"]);
   const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]);
-  return [...new Set([...splitPaths(tracked), ...splitPaths(untracked)])];
+  return [
+    ...new Set([
+      ...splitPaths(committed),
+      ...splitPaths(staged),
+      ...splitPaths(unstaged),
+      ...splitPaths(untracked),
+    ]),
+  ];
 }

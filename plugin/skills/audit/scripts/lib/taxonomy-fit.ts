@@ -11,21 +11,32 @@
  * configured file that does not exist.
  */
 import { existsSync, readFileSync } from "node:fs";
-import { basename, isAbsolute, join, normalize } from "node:path";
+import { basename, posix } from "node:path";
 import { isMapping } from "../../../../shared/config-layers.ts";
 import { load } from "../../../../shared/yaml.ts";
-import { compileOpenPattern } from "../../../file-issue/scripts/lib/taxonomy.ts";
+import {
+  taxonomyAt,
+  taxonomySetting,
+} from "../../../file-issue/scripts/lib/config.ts";
+import {
+  compileOpenPattern,
+  lintTaxonomyFile,
+} from "../../../file-issue/scripts/lib/taxonomy.ts";
+import { declaresLabel } from "../../../file-issue/scripts/lib/validate.ts";
 import { probedFiles } from "./criteria.ts";
 import { at, type Finding } from "./schema.ts";
 
 const TAXONOMY_NAMES = new Set(["label-taxonomy.yaml", "label-taxonomy.yml"]);
 
 /**
- * Label roles naming one label, and roles naming a list of them. A role's
- * older field under `review.taxonomy` declares it too. Size labels
- * (`batch_sizes`) are checked only against a taxonomy that declares groups,
- * where a size group can hold them, and `pattern_prefix` never, because it is
- * a prefix, not a label.
+ * Label roles naming one label, and roles naming a list of them; the labels
+ * `issue_tracker.types` lists for each work type are checked as a list role's
+ * are. A role's older field under `review.taxonomy` declares it too. The
+ * routing raise lists are checked apart, as do-item's pickup checks them
+ * (`raiseFindings`).
+ * Size labels (`batch_sizes`) are checked only against a taxonomy that
+ * declares groups, where a size group can hold them, and `pattern_prefix`
+ * never, because it is a prefix, not a label.
  */
 const SINGLE_ROLES = ["epic", "hitl", "manual_ops", "followup"];
 const LIST_ROLES = ["bug", "extractable_tails"];
@@ -103,11 +114,8 @@ function openPattern(value: unknown, prefix: string): RegExp | null {
   }
 }
 
-const resolveIn = (root: string, path: string) =>
-  isAbsolute(path) ? path : join(root, path);
-
 function parseTaxonomy(root: string, path: string): Taxonomy {
-  const parsed: unknown = load(readFileSync(resolveIn(root, path), "utf8"));
+  const parsed: unknown = load(readFileSync(taxonomyAt(root, path), "utf8"));
   if (!isMapping(parsed)) unreadable("it is not a mapping");
   const groups = families(parsed, "groups");
   const categories = families(parsed, "categories");
@@ -179,6 +187,99 @@ const roleFields = (role: string) =>
     (f): f is string => f !== undefined,
   );
 
+/**
+ * The routing raise lists the repository's file declares; `flags: catalog`
+ * names the catalog's flags, not a label, so it has nothing to check here.
+ */
+function raiseFields(config: Record<string, unknown>): string[] {
+  return ["routing.raise.flags", "routing.raise.sizes"].filter((field) =>
+    Array.isArray(at(config, field)),
+  );
+}
+
+/** The label lint's reading of `file`, or why the file could not be read. */
+function lintedTaxonomy(
+  file: string,
+): ReturnType<typeof lintTaxonomyFile> | string {
+  try {
+    return lintTaxonomyFile(file);
+  } catch (e) {
+    return e instanceof Error ? e.message : String(e);
+  }
+}
+
+/**
+ * The raise labels do-item's pickup refuses. The pickup reads the taxonomy
+ * at `issue_tracker.taxonomy`, or `label-taxonomy.yaml` at the root, never a
+ * discovered one, so the check reads that file too: a taxonomy found
+ * elsewhere does not bind the pickup, and a second one found beside it does
+ * not stop the pickup checking. It checks the labels against the taxonomy
+ * the label lint accepts, with the label validator's own rule
+ * (`declaresLabel`), which is narrower than `defined` above. A taxonomy its
+ * lint refuses leaves the pickup nothing to check against, and so the audit
+ * reports the lists unchecked rather than judging them by another rule. A
+ * malformed `issue_tracker.taxonomy` is the schema check's to report, and
+ * one that cannot be read at all, which the pickup refuses, is reported
+ * here rather than ending the report.
+ */
+function raiseFindings(
+  config: Record<string, unknown>,
+  root: string,
+): Finding[] {
+  const fields = raiseFields(config);
+  if (!fields.length) return [];
+  const setting = at(config, "issue_tracker.taxonomy");
+  if (
+    setting !== undefined &&
+    setting !== null &&
+    (typeof setting !== "string" || setting.trim() === "")
+  )
+    return [];
+  const path = taxonomySetting(config);
+  const file = taxonomyAt(root, path);
+  if (!existsSync(file)) return [];
+  const linted = lintedTaxonomy(file);
+  if (typeof linted === "string")
+    return [
+      {
+        id: "unchecked:routing.raise",
+        severity: "warning",
+        message: `${path} could not be read (${linted}), so ${fields.join(" and ")} are unchecked and do-item refuses to pick up work`,
+      },
+    ];
+  const taxonomy = linted.taxonomy;
+  if (taxonomy === null)
+    return [
+      {
+        id: "unchecked:routing.raise",
+        severity: "info",
+        message: `${path} does not pass the label lint, so ${fields.join(" and ")} are unchecked, as do-item leaves them`,
+      },
+    ];
+  return fields.flatMap((field) => {
+    const unknown = configuredLabels(config, field).filter(
+      (label) => !declaresLabel(taxonomy, label),
+    );
+    return unknown.length
+      ? [
+          {
+            id: `taxonomy:${field}`,
+            severity: "warning" as const,
+            message: `${field} names ${unknown.join(", ")}, which ${path} does not declare, so do-item refuses to pick up work`,
+          },
+        ]
+      : [];
+  });
+}
+
+/** Every `issue_tracker.types.<type>` field the repository's file sets. */
+function typeFields(config: Record<string, unknown>): string[] {
+  const types = at(config, "issue_tracker.types");
+  return isMapping(types)
+    ? Object.keys(types).map((type) => `issue_tracker.types.${type}`)
+    : [];
+}
+
 function labelFindings(
   config: Record<string, unknown>,
   taxonomy: Taxonomy,
@@ -194,17 +295,18 @@ function labelFindings(
           },
         ]
       : [];
-  const roleChecks = [...SINGLE_ROLES, ...LIST_ROLES]
-    .flatMap(roleFields)
-    .flatMap((field) =>
-      finding(
-        field,
-        configuredLabels(config, field).filter(
-          (label) => !defined(label, taxonomy),
-        ),
-        "a label",
+  const roleChecks = [
+    ...[...SINGLE_ROLES, ...LIST_ROLES].flatMap(roleFields),
+    ...typeFields(config),
+  ].flatMap((field) =>
+    finding(
+      field,
+      configuredLabels(config, field).filter(
+        (label) => !defined(label, taxonomy),
       ),
-    );
+      "a label",
+    ),
+  );
   if (!taxonomy.hasGroups) return roleChecks;
   const sizes = roleFields("batch_sizes").flatMap((field) =>
     finding(
@@ -255,10 +357,30 @@ export function taxonomyFindings(
   root: string,
   tracked: readonly string[],
 ): Finding[] {
+  return [
+    ...labelTaxonomyFindings(config, root, tracked),
+    ...raiseFindings(config, root),
+  ];
+}
+
+/** The findings against the taxonomy `file-issue` validates labels against. */
+function labelTaxonomyFindings(
+  config: Record<string, unknown>,
+  root: string,
+  tracked: readonly string[],
+): Finding[] {
   const configured = at(config, "issue_tracker.taxonomy");
   if (typeof configured === "string" && configured.trim() !== "") {
-    if (!existsSync(resolveIn(root, configured))) return [];
-    return checkAgainst(config, root, normalize(configured));
+    if (!existsSync(taxonomyAt(root, configured))) return [];
+    // Read the file the file-issue skill reads; only its name in a finding is
+    // spelled with forward slashes. A backslash separates only on Windows,
+    // elsewhere it is part of a name, and normalizing the path that is read
+    // would turn a Windows network or extended-length path into another one.
+    const named =
+      process.platform === "win32"
+        ? configured.replaceAll("\\", "/")
+        : configured;
+    return checkAgainst(config, root, configured, posix.normalize(named));
   }
   const found = probedFiles(tracked).filter((f) =>
     TAXONOMY_NAMES.has(basename(f)),
@@ -276,15 +398,19 @@ export function taxonomyFindings(
   return checkAgainst(config, root, path);
 }
 
-/** The findings against the taxonomy at `path`, relative to `root`. */
+/**
+ * The findings against the taxonomy read from `file`, relative to `root`,
+ * named `path` in each finding.
+ */
 function checkAgainst(
   config: Record<string, unknown>,
   root: string,
-  path: string,
+  file: string,
+  path = file,
 ): Finding[] {
   let taxonomy: Taxonomy;
   try {
-    taxonomy = parseTaxonomy(root, path);
+    taxonomy = parseTaxonomy(root, file);
   } catch (e) {
     return [
       {

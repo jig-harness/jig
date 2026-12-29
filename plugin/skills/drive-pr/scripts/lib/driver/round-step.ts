@@ -1,19 +1,31 @@
 /** Order one round boundary, status gate, pass and Ready transition without bypassing admission checks. */
 import type { DriveRoundContext } from "./round-context.ts";
+import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
+import {
+  type LiveRecovery,
+  recoveryExit,
+  isRecoveryReadFailure,
+  recoveryWaits,
+} from "../cancelled-recovery-reads.ts";
 
-import { run, tsArgv } from "./../proc.ts";
+import { driveTs } from "./paths.ts";
+import { runDriveState } from "../state/client.ts";
 
-import { driveState } from "./paths.ts";
+import { armCommand, passBotsOnly, readDriveState } from "./rearm.ts";
 
 import { runConvergencePhase } from "./convergence.ts";
+
+import { readyReviewWaitSpent } from "./ready-reviewers.ts";
 
 import { loopEconomy } from "./reports.ts";
 
 import { runConflictPhase } from "./conflict.ts";
 
 import { driverRuntime } from "./runtime.ts";
+import { nextWaitPoll } from "./wait-line.ts";
 
 import {
+  CHECK_RUNS_UNREADABLE_EXIT,
   SINGLE_INSTANCE_LOCK_EXIT,
   FINAL_CI_POLL_SECONDS,
 } from "./settings.ts";
@@ -23,6 +35,13 @@ import { sleep } from "./../cli.ts";
 import { type MarkReady, markReadyDueAfterRound } from "./../pr-policy.ts";
 
 import { readRoundStatus } from "./round-status.ts";
+import { verifyCarriedBacklog } from "./backlog-verification.ts";
+
+import { answerForgeLimit } from "./forge-limit-stop.ts";
+
+import { terminalProbeStop } from "../status/probe-stop.ts";
+import { DRIVE_EXIT } from "./../status/terminal-states.ts";
+import { recordCancelledCiRecoveryStop } from "./not-settled-stop.ts";
 
 import {
   checkRoundStall,
@@ -34,53 +53,108 @@ import { preparePassBoundary, markReadyAfterRound } from "./round-ready.ts";
 
 import { runReviewPassPhase } from "./review-pass.ts";
 
+import { publishRunning } from "./ledger.ts";
+
+import { checkDivergence } from "./circuit-breaker.ts";
+
+import { sweepProvisional } from "./provisional-sweep.ts";
+
+import { parkedFromStateJson } from "./../state/framed-park.ts";
+
+import { framedDecisionLines } from "./../state/park-frame.ts";
+
+async function stopHitlParked(
+  context: DriveRoundContext,
+  code: number,
+  status: Record<string, unknown>,
+): Promise<number> {
+  // Deliberately terminal. Re-arming here is a measured failure: the loop
+  // wakes, re-reads the same undeferrable threads, learns nothing it may
+  // act on, and burns turns until something external stops it.
+  // Only these remain: the drive worked everything they do not block.
+  console.error(
+    "HITL-parked — the decisions below wait for a person (on their thread, or as a pull-request comment `answer <key>: …`); not re-arming.",
+  );
+  const get = await runDriveState(["get", context.pr], {
+    stderr: "ignore",
+  });
+  try {
+    for (const p of parkedFromStateJson(get.stdout))
+      console.error(`\n${framedDecisionLines(p).join("\n")}`);
+  } catch {
+    // Best-effort listing: the handoff file and the ledger carry them too.
+  }
+  console.error("");
+  // What picks it up again: answers, not a wake-up (`rearm.ts`).
+  console.error(
+    "  Answer each one on its thread, or in a pull-request comment with a line `answer <key>: …`, as an",
+  );
+  console.error(
+    "  verified repository writer. Once every one is answered, re-arm: the re-arm unparks",
+  );
+  console.error("  them and hands the answers to the first round:");
+  console.error(
+    `    ${armCommand(driveTs, context.pr, passBotsOnly(context.agent), "", context.agent)}`,
+  );
+  // A park is a finished drive too, and the one whose cost a human is
+  // about to weigh by hand — so it gets the same economy block the
+  // converged and exhausted exits do.
+  process.stderr.write(await loopEconomy(context.pr));
+  // Keep the structured marker in the retained diagnostic tail, after the
+  // potentially long parked-decision listing and economy report.
+  driverRuntime.stopProbe = terminalProbeStop(code, status, code);
+  return 8;
+}
+
+function noteUnreadableListing(
+  status: Record<string, unknown>,
+  reasonLine: string,
+): void {
+  const pages = status.listingPagesRead;
+  driverRuntime.stopListingPages = typeof pages === "number" ? pages : null;
+  console.error(reasonLine);
+}
+
 async function gateRoundStatus(
   context: DriveRoundContext,
   code: number,
   status: Record<string, unknown>,
   reasonLine: string,
 ): Promise<number | "continue" | null> {
-  // Keep the resumable trail current even if the pass below dies mid-round.
-  await run(tsArgv(driveState, ["handoff", context.pr]), {
-    stdout: "ignore",
-    stderr: "ignore",
-  });
+  // Keep the resumable trail current even if the pass below dies mid-round:
+  // the handoff file, and under a driver the pull request's drive ledger.
+  await publishRunning(context.pr);
+
+  // A spent forge rate limit is waited out or stopped on, never reported as
+  // a failure to read (`forge-limit-stop.ts`).
+  if (code === DRIVE_EXIT.FORGE_RATE_LIMITED) {
+    const outcome = await answerForgeLimit(context, status);
+    driverRuntime.stopProbe = terminalProbeStop(code, status, outcome);
+    return outcome;
+  }
+  driverRuntime.forgeLimitWaits = 0;
+  // Every gated round is a poll: one that does not reach the converged CI
+  // wait ends it, so the wait's line prints again when it resumes.
+  nextWaitPoll(context);
 
   switch (code) {
     case 3: {
+      // A settlement still runs behind the ordinary mailbox, claim, budget
+      // and pass gates. Its next iteration must certify the resulting tree.
+      if (context.settleWorktree) return null;
       const phase = await runConvergencePhase(context, status);
       if (phase === "continue") return "continue";
       return phase;
     }
-    case 8: {
-      // Deliberately terminal. Re-arming here is a measured failure: the loop
-      // wakes, re-reads the same undeferrable threads, learns nothing it may
-      // act on, and burns turns until something external stops it.
-      console.error(
-        "HITL-parked — the decisions below need a human; not re-arming.",
-      );
-      const get = await run(tsArgv(driveState, ["get", context.pr]), {
-        stderr: "ignore",
-      });
-      try {
-        const state = JSON.parse(get.stdout) as {
-          parked?: Array<{ kind: string; key: string; reason: string }>;
-        };
-        for (const p of state.parked ?? []) {
-          console.error(`  [${p.kind}] ${p.key}\n    ${p.reason}`);
-        }
-      } catch {
-        // best-effort listing, like the bash `|| true`
-      }
-      // A park is a finished drive too, and the one whose cost a human is
-      // about to weigh by hand — so it gets the same economy block the
-      // converged and exhausted exits do.
-      process.stderr.write(await loopEconomy(context.pr));
-      return 8;
-    }
+    case 8:
+      return stopHitlParked(context, code, status);
     case 9: {
       const phase = await runConflictPhase(context, status, reasonLine);
       if (phase === "continue") return "continue";
+      // A repair pass can record its own stop. Use the conflict probe only
+      // when the conflict itself ends the drive.
+      if (driverRuntime.stopProbe?.code !== phase)
+        driverRuntime.stopProbe = terminalProbeStop(code, status, phase);
       return phase;
     }
     // There is no `case 10`. It was `PR_IS_DRAFT`, terminal and un-re-armed
@@ -94,7 +168,7 @@ async function gateRoundStatus(
     case 0:
       break;
     default:
-      // 1 / 4 / 5 / 7 / 13 all propagate verbatim. Note that 5 (PR merged
+      // 1 / 4 / 5 / 7 / 13 / 22 all propagate verbatim. Note that 5 (PR merged
       // or closed) lands HERE, before the pass runs — the loop never hands
       // work to an agent that would push it onto an orphaned branch. 13
       // (another working tree is driving this PR) lands here for
@@ -109,6 +183,9 @@ async function gateRoundStatus(
       // re-checks immediately before pushing — see SKILL.md § 6. This check
       // keeps the loop from *starting* work it cannot land; guarded-push.ts
       // keeps it from *finishing* one.
+      if (code === CHECK_RUNS_UNREADABLE_EXIT)
+        noteUnreadableListing(status, reasonLine);
+      driverRuntime.stopProbe = terminalProbeStop(code, status, code);
       return code;
   }
 
@@ -129,13 +206,26 @@ async function waitForRoundBoundary(
     );
     return SINGLE_INSTANCE_LOCK_EXIT;
   }
+  // Local stop/hold/resume is checked before remote work, at the fixed
+  // ten-second waiting cadence regardless of bulk CI observation backoff.
   const mailboxAtRoundStart = await context.mailboxCheckpoint();
   if (typeof mailboxAtRoundStart === "number") return mailboxAtRoundStart;
   if (mailboxAtRoundStart === "resumed") context.finalCiWait.clear();
+  // Another clone's takeover claim, newer than this driver's own, ends the
+  // drive here, before another pass could reply beside its successor.
+  const takenOver = await context.roundBoundaryTakeoverCheck();
+  if (takenOver !== null) return takenOver;
+  // A person's comment on a provisional decision is parked for them before
+  // the gate counts the round's work (`provisional-sweep.ts`). A dry run
+  // previews and never sweeps: the sweep unresolves threads and parks.
+  const reversed = context.dryRun ? null : await sweepProvisional(context.pr);
+  if (reversed !== null) return reversed;
   // Reuse only a keep-waiting decision. Terminal claims still pass through
   // live status, release, final-ready and final status below.
+  // A deferred re-read must not carry the ready-reviewer wait past its bound.
+  if (readyReviewWaitSpent(context)) context.finalCiWait.clear();
   const skippedFinalCi = await context.finalCiWait.skip(
-    context.witnessWaits,
+    0,
     context.witnessWaitLimit,
   );
   if (skippedFinalCi !== null) {
@@ -165,12 +255,24 @@ export async function runRoundIteration(
   );
   if (typeof readRoundStatusResult !== "object") return readRoundStatusResult;
   const { code, status, reasonLine } = readRoundStatusResult;
+  const cancellation = await recoverBeforePass(context, code, status);
+  if (cancellation !== null) return cancellation;
   {
     const stage = await gateRoundStatus(context, code, status, reasonLine);
     if (stage !== null) return stage;
   }
   {
+    const stage = await verifyCarriedBacklog(context, status);
+    if (stage !== null) return stage;
+  }
+  {
     const stage = await checkRoundStall(status, context, stallRounds);
+    if (stage !== null) return stage;
+  }
+  {
+    // Rounds whose fixes raise more findings than they resolve park for a
+    // person (`circuit-breaker.ts`); no progress at all is the stall stop's.
+    const stage = await checkDivergence(context.pr, status, context.dryRun);
     if (stage !== null) return stage;
   }
   {
@@ -180,7 +282,7 @@ export async function runRoundIteration(
   // drive-status.ts bumped the durable round count for this head on its way
   // to exit 0, so read it back rather than deriving it; the durable
   // per-head attempt count is bumped here, because a pass is this loop's
-  // event, not the status check's. Both reads are hard — a state file this
+  // event, not the status check's. Both reads are hard — a stored state this
   // loop cannot read is a loop with no bound, and continuing on a default
   // is the fail-open.
   const readRoundBudgetResult = await readRoundBudget(
@@ -208,6 +310,10 @@ export async function runRoundIteration(
     );
     if (stage !== null) return stage;
   }
+  // The boundary's claim check can be minutes old by the spawn (a mailbox
+  // pause, a status wait): every pass, review or repair, is spawned behind a
+  // `beforePass` checkpoint that reads the claims again.
+  //
   // A pass that discovers the PR merged mid-round exits 5 —
   // `guarded-push.ts` refuses on a merged or closed PR and the pass
   // propagates it. That is the documented terminal `PR_NOT_OPEN`, not a
@@ -245,8 +351,8 @@ export async function runRoundIteration(
   // refuses to look at a draft and reviews a Ready PR exactly once per push:
   // marking it Ready before the first round spends that pass on the untouched
   // first draft of the branch, which is the spend this ordering exists to
-  // avoid. Not at convergence either — by then the drive is over, and the
-  // external findings it summons would land on a PR nobody is driving.
+  // avoid. Not at convergence either — every finding summoned there would cost
+  // a head the drive had already settled another round.
   //
   // Gated on a COMPLETED pass rather than on a push landing. A round that
   // adjudicated every finding as rejected/wont-fix pushes nothing and is
@@ -254,8 +360,9 @@ export async function runRoundIteration(
   // being handed; keying on the head moving would leave that round's PR a
   // draft forever.
   //
-  // `mark-ready.ts` is idempotent and durably once-only, so calling it after
-  // EVERY round is correct and costs one state read on all but the first.
+  // `mark-ready.ts` consults the durable record before attempting a
+  // transition. If the pass already marked the PR Ready, the helper only
+  // confirms that it is still open.
   //
   // ITS EXIT CODE IS HANDLED, not ignored, and the non-zero codes get
   // opposite treatment because they mean opposite things:
@@ -282,4 +389,84 @@ export async function runRoundIteration(
   }
 
   return null;
+}
+
+const CANCELLED_CI_KEY = "cancelled-ci";
+
+/** Whether the gate's parked set holds the cancelled-CI recovery's park. */
+function parkedCancelled(status: Record<string, unknown>): boolean {
+  const work = status.work as { parkedKeys?: unknown } | undefined;
+  const keys = work?.parkedKeys;
+  return Array.isArray(keys) && keys.includes(CANCELLED_CI_KEY);
+}
+
+/**
+ * Whether the parked set holds a structural-churn park and no cancelled-CI
+ * one. The gate reports the churn parks by their recorded decision class, so
+ * an ordinary park whose key merely looks alike is not the brake's.
+ */
+function parkedChurnOnly(status: Record<string, unknown>): boolean {
+  const work = status.work as
+    | { parkedKeys?: unknown; churnParkKeys?: unknown }
+    | undefined;
+  const keys = work?.parkedKeys;
+  const churn = work?.churnParkKeys;
+  return (
+    Array.isArray(keys) &&
+    Array.isArray(churn) &&
+    !keys.includes(CANCELLED_CI_KEY) &&
+    churn.some((k) => typeof k === "string" && keys.includes(k))
+  );
+}
+
+/**
+ * Recover initial cancellation before spending a pass that cannot push; clear
+ * resolved parks before convergence. A timed-out job is left to the final
+ * CI's repair, but a re-run of another cancellation that is still going is
+ * waited for all the same.
+ */
+export async function recoverBeforePass(
+  context: Pick<DriveRoundContext, "dryRun" | "pr">,
+  code: number,
+  status: Record<string, unknown>,
+  recover: (pr: string, head: string) => Promise<LiveRecovery> = (pr, head) =>
+    recoverCancelledOnHead(pr, head),
+  parkCleared: (pr: string) => Promise<boolean> = async (pr) => {
+    const state = await readDriveState(pr, true);
+    return (
+      state !== null && !state.parked.some((p) => p.key === CANCELLED_CI_KEY)
+    );
+  },
+): Promise<number | "continue" | null> {
+  if (
+    context.dryRun ||
+    ![0, 3, 8].includes(code) ||
+    (code === 3 && String(status.ci ?? "").startsWith("failing:"))
+  )
+    return null;
+  // A structural-churn park goes to the terminal handler first; the recovery
+  // runs only for a gate that holds the cancelled-CI park itself.
+  if (code === 8 && parkedChurnOnly(status)) return null;
+  const head = String((status.head as { api?: string } | undefined)?.api ?? "");
+  if (head === "") return null;
+  const recovery = await recover(context.pr, head);
+  const stop = recoveryExit(recovery);
+  if (stop !== null) {
+    if (stop === DRIVE_EXIT.NOT_SETTLED && isRecoveryReadFailure(recovery))
+      recordCancelledCiRecoveryStop(recovery);
+    return stop;
+  }
+  // A gate that stopped with the cancelled-CI park among its parks is read
+  // again once the recovery has cleared that park: the next gate says whether
+  // an actionable park remains, rather than handing back a stale set.
+  if (
+    recovery === "none" &&
+    code === 8 &&
+    parkedCancelled(status) &&
+    (await parkCleared(context.pr))
+  )
+    return "continue";
+  if (!recoveryWaits(recovery)) return null;
+  await sleep(FINAL_CI_POLL_SECONDS);
+  return "continue";
 }

@@ -1,99 +1,87 @@
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { statfsSync } from "node:fs";
 import { consumerRoot } from "../shared/consumer.ts";
-import { GcError } from "../shared/gc-error.ts";
-import { ExitError } from "../shared/cli.ts";
+import { ExitError, failureExit, USAGE_EXIT } from "../shared/cli.ts";
+import { log } from "../shared/log.ts";
+import { type Failure, failed } from "../shared/outcome.ts";
 import { main as withResourceLock } from "../shared/resource-lock.ts";
+import {
+  argumentsFor,
+  type GcArguments,
+  gcCommand,
+  RECEIPT_QUERY,
+} from "./command.ts";
 import { gcConfiguration } from "./config.ts";
 import { install } from "./install.ts";
+import { verifyFixtureRegistry } from "./kinds/fixture-retirement.ts";
 import { collectionPlan } from "./plan.ts";
 import { readReceipt, receiptPaths } from "./receipts.ts";
-import { formatReceipt, runCollection } from "./runner.ts";
+import {
+  formatReceipt,
+  recordFailedRun,
+  runCollection,
+  stopped,
+} from "./runner.ts";
 import type { KindName } from "./types.ts";
 
-const USAGE =
-  "jig gc [--collect | --scheduled] [--repo <path>] [--kind worktrees|tool-state|scratch|receipts] [--json]\njig gc receipts [<date>|<run-id>]\njig gc install [--repo <path>] [--yes] [--uninstall [--machine]]";
+export { argumentsFor, type GcArguments, gcCommand };
+
+type Collection = Extract<GcArguments, { action: "collect" }>;
+
 interface Options {
   collect: boolean;
   scheduled: boolean;
   json: boolean;
-  confirm: boolean;
-  uninstall: boolean;
-  machine: boolean;
   repository?: string;
   kind?: KindName;
 }
-function applyArgument(
-  options: Options,
-  flag: string,
-  value: string | undefined,
-): void {
-  if (flag === "--repo" || flag === "--kind") {
-    if (!value || value.startsWith("--"))
-      throw new ExitError(2, `Missing value for ${flag}`);
-    if (flag === "--repo") {
-      options.repository = resolve(value);
-      return;
-    }
-    if (!["worktrees", "tool-state", "scratch", "receipts"].includes(value))
-      throw new ExitError(2, `Unknown collection kind: ${value}`);
-    options.kind = value as KindName;
-    return;
-  }
-  const flags: Record<
-    string,
-    "collect" | "scheduled" | "json" | "confirm" | "uninstall" | "machine"
-  > = {
-    "--collect": "collect",
-    "--scheduled": "scheduled",
-    "--json": "json",
-    "--yes": "confirm",
-    "--uninstall": "uninstall",
-    "--machine": "machine",
+function runOptions(args: Collection): Options {
+  return {
+    collect: args.mode === "collect",
+    scheduled: args.mode === "scheduled",
+    json: args.json,
+    ...(args.repository === undefined ? {} : { repository: args.repository }),
+    ...(args.kind === undefined ? {} : { kind: args.kind }),
   };
-  const field = flags[flag];
-  if (!field) throw new ExitError(2, `Unknown argument: ${flag}`);
-  options[field] = true;
-}
-export function argumentsFor(argv: string[]): Options {
-  const options: Options = {
-    collect: false,
-    scheduled: false,
-    json: false,
-    confirm: false,
-    uninstall: false,
-    machine: false,
-  };
-  const seen = new Set<string>();
-  for (let i = 0; i < argv.length; i++) {
-    const flag = argv[i] as string;
-    if (seen.has(flag)) throw new ExitError(2, `Duplicate argument: ${flag}`);
-    seen.add(flag);
-    const needsValue = flag === "--repo" || flag === "--kind";
-    const value = needsValue ? argv[++i] : undefined;
-    applyArgument(options, flag, value);
-  }
-  if (options.collect && options.scheduled)
-    throw new ExitError(2, "--scheduled and --collect are mutually exclusive");
-  if (options.machine && !options.uninstall)
-    throw new ExitError(2, "--machine requires --uninstall");
-  return options;
 }
 export function scheduledCollection(
   machine: { collect_day: number; min_free_bytes: number },
-  now = new Date(),
+  today = Temporal.Now.plainDateISO(),
   freeBytes?: number,
 ): boolean {
   return (
-    now.getDay() === machine.collect_day ||
+    today.dayOfWeek % 7 === machine.collect_day ||
     (machine.min_free_bytes > 0 &&
       freeBytes !== undefined &&
       freeBytes < machine.min_free_bytes)
   );
 }
+/**
+ * A run that planned nothing because of `failure`: it collects nothing,
+ * writes a receipt naming the failure, and exits as `stopped` says.
+ */
+function failedRun(options: Options, failure: Failure): number {
+  const exit = stopped(failure);
+  try {
+    recordFailedRun(failure, exit, options);
+  } catch (error) {
+    // The run's exit is its failure's; a receipt that cannot be written is
+    // said beside it.
+    log.error(
+      `receipt not written: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  return exit;
+}
 async function executeRun(options: Options): Promise<number> {
   const kinds = await collectionPlan(options);
-  const { receipt, path } = await runCollection(kinds, options);
+  if (!kinds.ok) return failedRun(options, kinds.failure);
+  const { receipt, path } = await runCollection(kinds.value, {
+    ...options,
+    ...(options.scheduled && (options.kind ?? "scratch") === "scratch"
+      ? { verify: verifyFixtureRegistry(options.collect) }
+      : {}),
+  });
   console.log(
     options.json
       ? JSON.stringify(receipt, null, 2)
@@ -101,17 +89,14 @@ async function executeRun(options: Options): Promise<number> {
   );
   return receipt.exitStatus;
 }
-function validQuery(argv: string[]): string | undefined {
-  if (argv.length > 2)
-    throw new ExitError(2, "receipts accepts a date or run id");
-  const query = argv[1];
-  if (query && !/^(?:\d{4}-\d{2}-\d{2}|[\dTZ.-]+-\d+-[a-f\d-]+)$/.test(query))
-    throw new ExitError(2, "Invalid receipt date or run id");
-  return query;
-}
-function showReceipts(argv: string[]): number {
-  const query = validQuery(argv),
-    paths = receiptPaths();
+/** Prints every receipt's path, that day's, or the run with that id. */
+export function showReceipts(query: string | undefined): number {
+  if (query !== undefined && !RECEIPT_QUERY.test(query))
+    throw new ExitError(
+      USAGE_EXIT,
+      `Expected a date (YYYY-MM-DD) or a run id, but got ${query}.`,
+    );
+  const paths = receiptPaths();
   if (!query || /^\d{4}-\d{2}-\d{2}$/.test(query)) {
     console.log(
       paths
@@ -121,51 +106,49 @@ function showReceipts(argv: string[]): number {
     return 0;
   }
   const path = paths.find((path) => basename(path, ".json") === query);
-  if (!path) throw new ExitError(2, `No receipt ${query}`);
-  console.log(JSON.stringify(readReceipt(path), null, 2));
+  if (!path) throw new ExitError(USAGE_EXIT, `No receipt ${query}`);
+  const receipt = readReceipt(path);
+  if (!receipt.ok) return failureExit(receipt.failure);
+  console.log(JSON.stringify(receipt.value, null, 2));
   return 0;
 }
-function validateMode(installing: boolean, options: Options): void {
-  if (
-    installing &&
-    [options.collect, options.scheduled, options.kind, options.json].some(
-      Boolean,
-    )
-  )
-    throw new ExitError(
-      2,
-      "install accepts --repo, --yes, --uninstall and --machine",
-    );
-  if (
-    !installing &&
-    [options.confirm, options.uninstall, options.machine].some(Boolean)
-  )
-    throw new ExitError(2, "--yes, --uninstall and --machine require install");
-}
-function applySchedule(options: Options): void {
-  if (!options.scheduled) return;
-  const { machine } = gcConfiguration(process.cwd(), null);
+/** Whether a scheduled run collects today, or why its configuration cannot say; a registry over its limit never stops it, which fails only its scratch kind. */
+function applySchedule(options: Options): Failure | null {
+  if (!options.scheduled) return null;
+  const configuration = gcConfiguration(process.cwd(), null);
+  if (!configuration.ok) return configuration.failure;
   const stat = statfsSync(process.env.HOME ?? process.cwd());
   options.collect = scheduledCollection(
-    machine,
-    new Date(),
+    configuration.value.machine,
+    Temporal.Now.plainDateISO(),
     stat.bavail * stat.bsize,
   );
+  return null;
+}
+/** The collecting run the heavy-run lock wraps: this one's selection, collecting. */
+function collectingArguments(options: Options): string[] {
+  return [
+    "gc",
+    options.scheduled ? "--scheduled" : "--collect",
+    ...(options.repository === undefined ? [] : ["--repo", options.repository]),
+    ...(options.kind === undefined ? [] : ["--kind", options.kind]),
+    ...(options.json ? ["--json"] : []),
+  ];
 }
 async function runUnderHeavyLock(
   options: Options,
-  argv: string[],
   script: string,
 ): Promise<number> {
+  // Exclusive: every slot of the lock, so no heavy run holds any while it collects.
   const status = await withResourceLock(
     [
+      "--exclusive",
+      "--",
       process.execPath,
       "--no-env-file",
       `--config=${join(dirname(script), "gc", "bunfig.toml")}`,
       script,
-      "gc",
-      ...argv.filter((arg) => arg !== "--scheduled"),
-      ...(argv.includes("--collect") ? [] : ["--collect"]),
+      ...collectingArguments(options),
     ],
     {
       ...process.env,
@@ -179,11 +162,11 @@ async function runUnderHeavyLock(
       {
         name: options.kind ?? "receipts",
         declaration: "machine heavy-run lock",
-        inventory: async () => {
-          throw new GcError(
+        inventory: async () =>
+          failed(
+            "lock-not-held",
             "collection did not acquire the machine heavy-run lock",
-          );
-        },
+          ),
         prove: async () => ({ state: "unverified", reason: "lock not held" }),
         collect: async () => ({ outcome: "refused", reason: "lock not held" }),
         describe: (resource) => resource.id,
@@ -199,25 +182,23 @@ async function runUnderHeavyLock(
   );
   return 1;
 }
-export async function gcMain(argv: string[], script: string): Promise<number> {
-  if (argv[0] === "--help" && argv.length === 1) {
-    console.log(USAGE);
-    return 0;
-  }
-  if (argv[0] === "receipts") return showReceipts(argv);
-  const installing = argv[0] === "install";
-  const options = argumentsFor(installing ? argv.slice(1) : argv);
-  validateMode(installing, options);
-  if (installing)
+export async function gcMain(
+  args: GcArguments,
+  script: string,
+): Promise<number> {
+  if (args.action === "receipts") return showReceipts(args.query);
+  if (args.action === "install")
     return install({
-      repository: options.repository ?? consumerRoot(),
+      repository: args.repository ?? consumerRoot(),
       script,
-      confirm: options.confirm,
-      uninstall: options.uninstall,
-      machine: options.machine,
+      confirm: args.confirm,
+      uninstall: args.uninstall !== undefined,
+      machine: args.uninstall?.machine ?? false,
     });
-  applySchedule(options);
+  const options = runOptions(args);
+  const unscheduled = applySchedule(options);
+  if (unscheduled !== null) return failedRun(options, unscheduled);
   if (options.collect && process.env.JIG_GC_HEAVY_LOCK !== "held")
-    return runUnderHeavyLock(options, argv, script);
+    return runUnderHeavyLock(options, script);
   return executeRun(options);
 }

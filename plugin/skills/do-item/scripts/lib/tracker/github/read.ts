@@ -9,7 +9,8 @@ import { isRecord } from "../../../../../../shared/guards.ts";
 import type { GitHubModel, StateInput } from "./model.ts";
 import { type IssueRef, keyOf, type Repo, repoOf } from "./refs.ts";
 import { GitHubApiError } from "./transport.ts";
-import type { IssueSummary } from "../port.ts";
+import { shapeReaders } from "../shape-readers.ts";
+import type { CanonicalState, IssueSummary } from "../port.ts";
 
 // ── Shape helpers ──────────────────────────────────────────────────────────
 
@@ -17,30 +18,9 @@ export function shapeError(message: string): GitHubApiError {
   return new GitHubApiError(message);
 }
 
-export function record(v: unknown, where: string): Record<string, unknown> {
-  if (!isRecord(v)) throw shapeError(`${where}: expected an object`);
-  return v;
-}
-
-export function str(v: unknown, where: string): string {
-  if (typeof v !== "string") throw shapeError(`${where}: expected a string`);
-  return v;
-}
-
-export function optStr(v: unknown, where: string): string | null {
-  return v === null || v === undefined ? null : str(v, where);
-}
-
-export function timestamp(v: unknown, where: string): string {
-  const s = str(v, where);
-  if (!Number.isFinite(Date.parse(s)))
-    throw shapeError(`${where}: not a timestamp`);
-  return s;
-}
-
-function optTimestamp(v: unknown, where: string): string | null {
-  return v === null ? null : timestamp(v, where);
-}
+const readers = shapeReaders(shapeError);
+export const { record, str, optStr, timestamp } = readers;
+const { optTimestamp } = readers;
 
 /** The nodes of a nested connection read in one page; more pages throw. */
 export function onePage(v: unknown, where: string): unknown[] {
@@ -84,16 +64,35 @@ export function issueFields(board: Board | null): string {
     id number title body url createdAt updatedAt closedAt state stateReason
     repository { nameWithOwner }
     ${LABELS}
-    assignees(first: 1) { nodes { id login } }
+    assignees(first: 1) { totalCount nodes { id login } }
     milestone { title }
     parent { number title repository { nameWithOwner } }
     ${boardFields(board)}`;
 }
 
-/** The parent chain of an issue, `depth` deep, with each ancestor's labels. */
-export function ancestorFields(depth: number): string {
+/**
+ * The issue's type, read where an issue is fetched alone, and by every read
+ * where the type facet is the issue type or `issue_tracker.labels.epic_types`
+ * marks an epic by it: GraphQL's
+ * `Issue.issueType`, an `IssueType` whose `name` is the type the repository's
+ * organization defines (`Bug`, `Feature`, `Task` by default), or `null` when
+ * the issue has none or its owner has no issue types.
+ */
+export const ISSUE_TYPE = "issueType { name }";
+
+/** The issue type's name from a node read with `ISSUE_TYPE`, or `null`. */
+export function nativeTypeOf(v: unknown, where: string): string | null {
+  if (v === null || v === undefined) return null;
+  return str(record(v, `${where}.issueType`).name, `${where}.issueType.name`);
+}
+
+/**
+ * The parent chain of an issue, `depth` deep, with each ancestor's labels,
+ * and its issue type with `withType`.
+ */
+export function ancestorFields(depth: number, withType = false): string {
   if (depth === 0) return "";
-  return `parent { number repository { nameWithOwner } ${LABELS} ${ancestorFields(depth - 1)} }`;
+  return `parent { number repository { nameWithOwner } ${LABELS} ${withType ? ISSUE_TYPE : ""} ${ancestorFields(depth - 1, withType)} }`;
 }
 
 // ── Records ────────────────────────────────────────────────────────────────
@@ -228,6 +227,38 @@ function boardOf(
   return { status: null, boardItem: null };
 }
 
+/** The fields needed to count open, unassigned issues by canonical state. */
+export function poolCountFields(board: Board | null): string {
+  return `id assignees(first: 1) { nodes { id } }
+    ${board === null ? LABELS : boardFields(board)}`;
+}
+
+export function unassignedOpenState(
+  raw: unknown,
+  board: Board | null,
+  model: GitHubModel,
+): CanonicalState | null {
+  const where = "ready pool count issue";
+  const issue = record(raw, where);
+  const assignees = record(issue.assignees, `${where}.assignees`).nodes;
+  if (!Array.isArray(assignees))
+    throw shapeError(`${where}.assignees: nodes missing`);
+  if (assignees.length !== 0) return null;
+  const labels = board === null ? labelsOf(issue.labels, where) : null;
+  if (labels?.truncated === true)
+    throw shapeError(
+      `${where}: more than ${PAGE} labels, so its state cannot be counted exactly`,
+    );
+  const status =
+    board === null ? null : boardOf(issue.projectItems, board, where).status;
+  return model.stateOf({
+    open: true,
+    stateReason: null,
+    labels: labels?.labels ?? [],
+    status,
+  });
+}
+
 /** Parse one node read with `issueFields`. */
 export function parseIssue(raw: unknown, ctx: ReadContext): GhIssue {
   const n = record(raw, "issue");
@@ -295,8 +326,12 @@ export function parseAncestors(
   ctx: ReadContext,
   model: GitHubModel,
   where: string,
-): Array<{ id: string; labels: string[] }> {
-  const out: Array<{ id: string; labels: string[] }> = [];
+): Array<{ id: string; labels: string[]; nativeType: string | null }> {
+  const out: Array<{
+    id: string;
+    labels: string[];
+    nativeType: string | null;
+  }> = [];
   let p: unknown = raw.parent;
   while (p !== null && p !== undefined) {
     const node = record(p, `${where} ancestor`);
@@ -308,7 +343,11 @@ export function parseAncestors(
           `${where} ancestor label`,
         ),
     );
-    out.push({ id: key, labels: model.visibleLabels(labels) });
+    out.push({
+      id: key,
+      labels: model.visibleLabels(labels),
+      nativeType: nativeTypeOf(node.issueType, `${where} ancestor ${key}`),
+    });
     p = node.parent;
   }
   return out;

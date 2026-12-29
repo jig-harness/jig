@@ -1,11 +1,15 @@
 /** Settle the draft-to-Ready obligation before convergence can be reported. */
 import type { DriveRoundContext } from "./round-context.ts";
+import { recordNotSettledStop } from "./not-settled-stop.ts";
 
 import { run, tsArgv, markReadyTimeoutSeconds } from "./../proc.ts";
 
 import { markReady } from "./paths.ts";
 
 import { MARK_READY_OUTCOMES } from "./settings.ts";
+
+import { cardOnReady } from "./orca-card.ts";
+import { logChildStderr } from "./failure-stop.ts";
 
 async function markConvergedReady(
   status: Record<string, unknown>,
@@ -28,8 +32,9 @@ async function markConvergedReady(
       "--reason",
       "converged with no round to run",
     ]),
-    { stderr: "inherit", timeoutSec: markReadyTimeoutSeconds() },
+    { timeoutSec: markReadyTimeoutSeconds() },
   );
+  logChildStderr(rc);
   // LIVENESS FIRST, and it wins over the convergence this branch was
   // about to report. Exit 5 means `mark-ready.ts` re-read the PR —
   // AFTER the gate did — and found it merged or closed. That is a
@@ -83,6 +88,7 @@ async function markConvergedReady(
   // the other two dispatched nothing this run.
   if (outcome === "marked") {
     context.markedReadyThisRun = true;
+    await cardOnReady(context.pr);
     return "continue";
   }
   // `already-ready` / `already-marked` are STABLE answers — an
@@ -141,8 +147,8 @@ export async function settleConvergedReady(
   //
   // So: mark it Ready, then re-gate rather than returning. Bounded to ONE
   // extra iteration — `readyMarkedRound` is non-zero afterwards, so the
-  // next CONVERGED falls straight through — and it is not a wait for
-  // CodeRabbit, which this skill does not gate on either way.
+  // next CONVERGED falls straight through. Waiting for the reviewers that
+  // skip drafts is `ready-reviewers.ts`'s, later in the converged gate.
   //
   // DELIBERATELY BEHIND the whole clean-worktree gate above, and the order
   // is the decision rather than an accident of the merge that put these
@@ -214,6 +220,10 @@ export async function settleConvergedReady(
     // the other driver finishes the transition or its lease expires and
     // a later drive takes it over — nothing here needs a fresh look, an
     // unattended wrapper's plain retry is exactly the right response.
+    recordNotSettledStop(
+      "READY_MARK_LEASE_HELD",
+      "another driver holds the Ready-mark lease while the pull request remains a draft",
+    );
     return 4;
   }
   if (context.readyFlippedToDraftBeforeRecord) {
@@ -238,6 +248,27 @@ export async function settleConvergedReady(
     // response to an observation that was never persisted anywhere —
     // this needs a fresh top-level look, not mechanical repetition.
     return 1;
+  }
+  // Converged on a draft the expected reviewer skips (`review-object.ts`),
+  // which this drive left a draft (`--keep-draft`, `mark_ready: never`, or a
+  // person's earlier return to draft): that reviewer has reviewed nothing,
+  // so this is not convergence. A marked draft re-gated above instead.
+  const reviewer = status.reviewer as { reviewedShaSource?: unknown } | null;
+  if (reviewer?.reviewedShaSource === "draft-skip") {
+    console.error(
+      `converged on draft PR #${context.pr}, but its AI reviewer skips drafts and has reviewed nothing,`,
+    );
+    console.error(
+      "  and this drive leaves the PR a draft — not reporting convergence. Mark it Ready",
+    );
+    console.error(
+      `  for review (gh pr ready ${context.pr}) and re-run the drive, which then waits for that review.`,
+    );
+    recordNotSettledStop(
+      "DRAFT_REVIEW_REQUIRED",
+      "the expected reviewer skips draft pull requests and this drive leaves the pull request a draft",
+    );
+    return 4;
   }
 
   return null;

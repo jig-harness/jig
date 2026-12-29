@@ -7,35 +7,72 @@ import { driverRuntime } from "./runtime.ts";
 
 import { sleep } from "./../cli.ts";
 
-import {
-  MAILBOX_POLL_SECONDS,
-  MAX_ROUNDS_EXIT,
-  QUOTA_PARKED_EXIT,
-} from "./settings.ts";
+import { reportPassLeftovers } from "./restart.ts";
 
-import { recordQuotaPark } from "./repair.ts";
+import { MAILBOX_POLL_SECONDS, MAX_ROUNDS_EXIT } from "./settings.ts";
+
+import { parkOnWall, recordQuotaPark, wallHeadline } from "./wall-park.ts";
+import { repairRound } from "./pass-round.ts";
+import { onProviderAccount } from "../quota/provider.ts";
+
+import { ledgerRenewal } from "./ledger.ts";
 
 import { driveState } from "./paths.ts";
+
+import {
+  type AccountIdentity,
+  accountHash,
+  resolveAccountIdentity,
+} from "./../identity.ts";
 
 import { loopEconomy } from "./reports.ts";
 
 import { planFor, describe as describeQuota } from "./../quota/index.ts";
+import { isoOf } from "../../../../../shared/time.ts";
 
-async function waitThroughQuotaWindow(
-  plan: Extract<QuotaPlan, { action: "sleep" }>,
+/**
+ * The account the pass that met the wall billed: the identity resolved as it
+ * was spawned, not the credentials as they read now, which a login during the
+ * pass can have changed.
+ */
+function wallIdentity(context: DriveRoundContext): AccountIdentity {
+  return context.passIdentity ?? resolveAccountIdentity(context.agent);
+}
+
+/** The hashed account the wall belongs to (`accountHash`). */
+function wallAccount(context: DriveRoundContext): string | null {
+  return accountHash(wallIdentity(context));
+}
+
+/**
+ * Wait `ms` between passes, as a usage-limit window or a forge rate limit
+ * asks: the exit to stop with when a mailbox stop or another clone's
+ * takeover ends the wait, else `null` once it is over or a lost lock
+ * (`compromised`) cut it short.
+ */
+export async function waitBetweenPasses(
+  ms: number,
   context: DriveRoundContext,
-): Promise<number | "continue"> {
+): Promise<number | null> {
   driverRuntime.quotaSleepAbort = new AbortController();
   try {
-    const quotaWaitStartedAt = performance.now();
-    while (performance.now() - quotaWaitStartedAt < plan.ms) {
-      // Quota waiting is between passes, so a mailbox stop must not
-      // sit behind this potentially multi-hour sleep. Keep the
-      // takeover abort on each short sleep as before.
-      const mailboxDuringQuota = await context.mailboxCheckpoint();
-      if (typeof mailboxDuringQuota === "number") return mailboxDuringQuota;
+    const waitStartedAt = performance.now();
+    // A sleep can outlast the ledger's lease window: the heartbeat is
+    // rewritten as the sleep starts and well inside the window after, so
+    // another clone never takes over a sleeping driver; a newer claim from
+    // another clone ends the sleep. A mailbox pause inside the checkpoint
+    // below renews it the same way.
+    const renewLedger = ledgerRenewal(context.pr);
+    while (performance.now() - waitStartedAt < ms) {
+      const takenOver = await renewLedger();
+      if (takenOver !== null) return takenOver;
+      // The wait is between passes, so a mailbox stop must not sit behind
+      // this potentially multi-hour sleep. Keep the takeover abort on each
+      // short sleep as before.
+      const mailbox = await context.mailboxCheckpoint();
+      if (typeof mailbox === "number") return mailbox;
       if (driverRuntime.compromised !== "") break;
-      const remainingMs = plan.ms - (performance.now() - quotaWaitStartedAt);
+      const remainingMs = ms - (performance.now() - waitStartedAt);
       if (remainingMs > 0) {
         await sleep(
           Math.min(MAILBOX_POLL_SECONDS, remainingMs / 1000),
@@ -46,6 +83,15 @@ async function waitThroughQuotaWindow(
   } finally {
     driverRuntime.quotaSleepAbort = null;
   }
+  return null;
+}
+
+async function waitThroughQuotaWindow(
+  plan: Extract<QuotaPlan, { action: "sleep" }>,
+  context: DriveRoundContext,
+): Promise<number | "continue"> {
+  const stopped = await waitBetweenPasses(plan.ms, context);
+  if (stopped !== null) return stopped;
   if (driverRuntime.compromised !== "") {
     // The loop's own top-of-iteration check reports and returns 11 —
     // nothing to add here beyond not claiming a resumption that
@@ -76,7 +122,7 @@ async function handleSleepableQuota(
   // driver exits 6 having run no further pass. Sleeping first would
   // hold its locks for hours to reach that same exit
   // — check now instead.
-  if (round >= context.maxRoundsN) {
+  if (context.budgetAtLimit) {
     console.error(
       `  round ${round} was already the last of --max-rounds (${context.maxRoundsN}) — not sleeping ${Math.ceil(plan.ms / 60000)} minute(s) for an attempt that cannot happen.`,
     );
@@ -87,10 +133,7 @@ async function handleSleepableQuota(
     console.error(
       `  pass on round ${round} hit a quota wall and no further attempt remains`,
     );
-    console.error(
-      "  Check for work the killed pass left behind first — `git status --short` and",
-    );
-    console.error("  `git rev-list --count @{u}..HEAD`.");
+    await reportPassLeftovers("What the killed pass left in the tree:");
     // Recorded even though nothing will sleep or resume: this exit is
     // NORMAL (not a crash), so `process.on('exit')` releases and
     // `rmdir`s the lock slot on the way out, same as the standalone
@@ -100,7 +143,7 @@ async function handleSleepableQuota(
     // genuine wall — the exact distinction this record exists to draw
     // (see `recordQuotaPark`'s own callers for why every other
     // quota-wall exit already does this).
-    await recordQuotaPark(driveState, context.pr, block);
+    await recordQuotaPark(driveState, context.pr, block, wallAccount(context));
     process.stderr.write(await loopEconomy(context.pr));
     // A directive sent WHILE the killed pass ran must still be
     // honored, same as the non-quota failure branch below:
@@ -116,7 +159,7 @@ async function handleSleepableQuota(
   }
   const minutes = Math.ceil(plan.ms / 60000);
   console.error(
-    `  SLEEPING ${minutes} minute(s) until ${plan.until.toISOString()}, then resuming.`,
+    `  SLEEPING ${minutes} minute(s) until ${isoOf(plan.until)}, then resuming.`,
   );
   console.error(
     "  The locks stay held and keep refreshing: this drive is still the one driving",
@@ -142,7 +185,7 @@ async function handleSleepableQuota(
   // otherwise misread this drive (see `recordQuotaPark`). Cleared by
   // the next genuine progress event — the `progress` stamp the
   // resumed round takes before it spawns its pass.
-  await recordQuotaPark(driveState, context.pr, block);
+  await recordQuotaPark(driveState, context.pr, block, wallAccount(context));
   // Re-check BEFORE creating the controller: a takeover detected by
   // `touchLock` WHILE the await above was in flight called
   // `quotaSleepAbort?.abort()` against a controller that did not
@@ -159,54 +202,61 @@ async function handleSleepableQuota(
   return await waitThroughQuotaWindow(plan, context);
 }
 
+/** The repair has settled and its mailbox exit has already been honored. */
+export async function handleRepairProviderWall(
+  block: QuotaBlock,
+  context: DriveRoundContext,
+  identity?: AccountIdentity,
+  sleepUnusableReason?: string,
+): Promise<number | "continue"> {
+  context.passIdentity = identity ?? resolveAccountIdentity(context.agent);
+  const round = await repairRound(context.pr);
+  return await handleQuotaBlock(
+    block,
+    Temporal.Now.instant(),
+    round,
+    context,
+    sleepUnusableReason,
+  );
+}
+
 export async function handleQuotaBlock(
   block: QuotaBlock,
-  now: Date,
+  now: Temporal.Instant,
   round: number,
   context: DriveRoundContext,
+  /**
+   * Why sleeping through a short window cannot pay off here — a repair whose
+   * own budget has no attempt left to spend after the reset. The window is
+   * then parked on like any un-sleepable wall, so a re-arm starts a fresh
+   * budget instead of this drive holding its locks for hours to reach the stop
+   * it would have reached anyway.
+   */
+  sleepUnusableReason?: string,
 ): Promise<number | "continue"> {
   const plan = planFor(block, now);
-  console.error(`pass on round ${round} hit a quota wall.`);
+  console.error(
+    onProviderAccount() &&
+      ["too-costly", "unauthorized", "rate-limited"].includes(block.window)
+      ? `pass on round ${round} stopped on its provider account (${block.window}).`
+      : wallHeadline(block, `pass on round ${round}`),
+  );
   console.error(`  ${describeQuota(block)}`);
   console.error(`  evidence read from ${block.source}`);
   if (plan.action === "sleep") {
+    if (sleepUnusableReason !== undefined)
+      return await parkOnWall(block, sleepUnusableReason, {
+        pr: context.pr,
+        agent: context.agent,
+        identity: wallIdentity(context),
+        mailboxCheckpoint: context.mailboxCheckpoint,
+      });
     return await handleSleepableQuota(round, context, plan, block);
   }
-  console.error(`  NOT sleeping: ${plan.why}.`);
-  console.error(
-    "  Stopping rather than holding this PR's locks through a wall nothing here can",
-  );
-  console.error(
-    "  wait out. Re-arm the drive once the window reopens; nothing about the PR, the",
-  );
-  console.error("  tree or the pass needs fixing first.");
-  console.error(
-    "  Check for work the killed pass left behind first — `git status --short` and",
-  );
-  console.error("  `git rev-list --count @{u}..HEAD`.");
-  // Record the park BEFORE this process exits: once this
-  // returns, nothing refreshes this drive's claim any further, and
-  // `release()` (`process.on('exit')`) `rmdir`s the lock slot on the
-  // way out — a NORMAL exit, not a crash, so a later `--doctor` sweep
-  // finds NO lock directory here at all. Without this record it would
-  // therefore see NOTHING for this PR — not even a stale claim to
-  // report — and could not tell a drive that parked ON PURPOSE from one
-  // that never existed. `listStateOnlyRows` (`drives.ts`) is what makes
-  // the record findable despite the missing lock: it sweeps
-  // `drive-pr-<PR>.json` directly, so this write is what `--doctor`
-  // actually reads to draw the `QUOTA_PARKED` distinction
-  // (`lib/doctor.ts`). Best-effort, same reasoning as the pre-spawn
-  // stamp above: the wall itself is the fact worth acting on, and
-  // refusing to park cleanly over a bookkeeping failure would strand
-  // the drive here instead.
-  await recordQuotaPark(driveState, context.pr, block);
-  // Same as the sleep-branch max-rounds report above, and the
-  // non-quota failure branch below: a directive sent WHILE the killed
-  // pass ran must still be honored.
-  // `clear`/`resumed` both fall through to parking — this wall cannot
-  // be slept through either way — while `stopped`/`pause-timeout`/
-  // `unreadable` return their own exit code in its place.
-  const mailboxAtQuotaPark = await context.mailboxCheckpoint();
-  if (typeof mailboxAtQuotaPark === "number") return mailboxAtQuotaPark;
-  return QUOTA_PARKED_EXIT;
+  return await parkOnWall(block, plan.why, {
+    pr: context.pr,
+    agent: context.agent,
+    identity: wallIdentity(context),
+    mailboxCheckpoint: context.mailboxCheckpoint,
+  });
 }

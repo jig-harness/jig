@@ -26,6 +26,7 @@
  * several rules files match and none is configured, or `git ls-files` fails
  * (the search for a rules file would be inconclusive).
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, posix } from "node:path";
@@ -207,7 +208,7 @@ export function locate(
 if (import.meta.main) {
   try {
     const root = consumerRoot();
-    console.log(JSON.stringify(locate(root, adrConfig()), null, 2));
+    console.log(formatJson(locate(root, adrConfig())));
   } catch (error) {
     console.error(`locate: ${error instanceof Error ? error.message : error}`);
     process.exitCode = 2;

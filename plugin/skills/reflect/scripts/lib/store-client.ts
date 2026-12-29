@@ -9,9 +9,17 @@
  * everything it started are stopped and the operation counts as unavailable.
  */
 import { join } from "node:path";
-import { isMapping } from "../../../../shared/config-layers.ts";
+import {
+  REFLECTION_CHECK_SHAPE,
+  REFLECTION_CHECK_FIELDS,
+  REFLECTION_STORED_SHAPE,
+  REFLECTION_APPEND_SHAPE,
+  REFLECTION_DIAGNOSE_SHAPE,
+} from "../../../../shared/repo-command-shapes.ts";
+import { matches } from "../../../../shared/shapes.ts";
 import { run, tsArgv } from "../../../../shared/proc.ts";
 import { fail } from "../../../../shared/cli.ts";
+import { REFLECTION_STORE_UNAVAILABLE_EXIT } from "../../../../shared/repo-commands.ts";
 import {
   type ComputedState,
   computeState,
@@ -28,7 +36,12 @@ export const OPERATIONS = ["check", "append", "list", "diagnose"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 
 /** Exit codes of the contract. */
-export const EXIT = { done: 0, failed: 1, usage: 2, unavailable: 3 } as const;
+export const EXIT = {
+  done: 0,
+  failed: 1,
+  usage: 2,
+  unavailable: REFLECTION_STORE_UNAVAILABLE_EXIT,
+} as const;
 
 /** Operations that read the whole store get five times the deadline. */
 export function deadlineFor(op: Operation, timeoutSec: number): number {
@@ -83,11 +96,13 @@ export async function runStore(
   input: string,
   timeoutSec: number,
   env?: Record<string, string | undefined>,
+  cwd?: string,
 ): Promise<StoreResult> {
   const r = await run([...command, op], {
     stdin: input,
     timeoutSec: deadlineFor(op, timeoutSec),
     ...(env === undefined ? {} : { env }),
+    ...(cwd === undefined ? {} : { cwd }),
   });
   if (r.timedOut)
     return {
@@ -116,10 +131,18 @@ function failed(op: Operation, r: StoreResult): StoreError {
 export class Store {
   readonly command: string[];
   readonly timeoutSec: number;
+  /** Where the store command runs; this process's directory when unset. */
+  readonly cwd: string | undefined;
 
-  constructor(command: string[], timeoutSec: number) {
+  constructor(command: string[], timeoutSec: number, cwd?: string) {
     this.command = command;
     this.timeoutSec = timeoutSec;
+    this.cwd = cwd;
+  }
+
+  /** The same store under another deadline. */
+  within(timeoutSec: number): Store {
+    return new Store(this.command, timeoutSec, this.cwd);
   }
 
   static configured(settings: ReflectionSettings): Store {
@@ -131,13 +154,27 @@ export class Store {
     reason: string | undefined;
     fix: string | undefined;
   }> {
-    const r = await runStore(this.command, "check", "", this.timeoutSec);
+    const r = await runStore(
+      this.command,
+      "check",
+      "",
+      this.timeoutSec,
+      undefined,
+      this.cwd,
+    );
     if (r.code !== EXIT.done) throw failed("check", r);
     const out = parseObject(r.stdout, "the store's check output");
+    if (!matches(REFLECTION_CHECK_SHAPE, out))
+      throw new StoreError(
+        EXIT.failed,
+        "the store's check output does not match its response shape",
+      );
     return {
-      ok: out.ok === true,
-      reason: typeof out.reason === "string" ? out.reason : undefined,
-      fix: typeof out.fix === "string" ? out.fix : undefined,
+      ok: matches(REFLECTION_CHECK_FIELDS.ok, out.ok),
+      reason: matches(REFLECTION_CHECK_FIELDS.reason, out.reason)
+        ? out.reason
+        : undefined,
+      fix: matches(REFLECTION_CHECK_FIELDS.fix, out.fix) ? out.fix : undefined,
     };
   }
 
@@ -146,15 +183,28 @@ export class Store {
   ): Promise<Array<{ id: string; ref: string | null }>> {
     if (events.length === 0) return [];
     const input = `${events.map((event) => JSON.stringify(event)).join("\n")}\n`;
-    const r = await runStore(this.command, "append", input, this.timeoutSec);
+    const r = await runStore(
+      this.command,
+      "append",
+      input,
+      this.timeoutSec,
+      undefined,
+      this.cwd,
+    );
     if (r.code !== EXIT.done) throw failed("append", r);
     const out = parseObject(r.stdout, "the store's append output");
+    if (!matches(REFLECTION_APPEND_SHAPE, out))
+      throw new StoreError(
+        EXIT.failed,
+        "the store's append output does not match its response shape",
+      );
     const stored: Array<{ id: string; ref: string | null }> = [];
     for (const entry of Array.isArray(out.stored) ? out.stored : [])
-      if (isMapping(entry) && typeof entry.id === "string")
+      if (matches(REFLECTION_STORED_SHAPE, entry))
         stored.push({
           id: entry.id,
-          ref: typeof entry.ref === "string" ? entry.ref : null,
+          ref:
+            "ref" in entry && typeof entry.ref === "string" ? entry.ref : null,
         });
     const missing = events.filter(
       (event) => !stored.some((entry) => entry.id === event.id),
@@ -170,7 +220,14 @@ export class Store {
   /** Every event, each id once, whatever the store returned. */
   async list(since?: string): Promise<StoredEvent[]> {
     const input = since === undefined ? "" : JSON.stringify({ since });
-    const r = await runStore(this.command, "list", input, this.timeoutSec);
+    const r = await runStore(
+      this.command,
+      "list",
+      input,
+      this.timeoutSec,
+      undefined,
+      this.cwd,
+    );
     if (r.code !== EXIT.done) throw failed("list", r);
     const stored: StoredEvent[] = [];
     for (const [index, text] of jsonlLines(r.stdout).entries()) {
@@ -187,11 +244,24 @@ export class Store {
   }
 
   async diagnose(): Promise<Array<Record<string, unknown>>> {
-    const r = await runStore(this.command, "diagnose", "", this.timeoutSec);
-    if (r.code !== EXIT.done) throw failed("diagnose", r);
-    return jsonlLines(r.stdout).map((line) =>
-      parseObject(line, "a diagnose notice"),
+    const r = await runStore(
+      this.command,
+      "diagnose",
+      "",
+      this.timeoutSec,
+      undefined,
+      this.cwd,
     );
+    if (r.code !== EXIT.done) throw failed("diagnose", r);
+    return jsonlLines(r.stdout).map((line) => {
+      const notice = parseObject(line, "a diagnose notice");
+      if (!matches(REFLECTION_DIAGNOSE_SHAPE, notice))
+        throw new StoreError(
+          EXIT.failed,
+          "a diagnose notice does not match its response shape",
+        );
+      return notice;
+    });
   }
 }
 

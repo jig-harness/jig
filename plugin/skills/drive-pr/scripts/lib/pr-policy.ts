@@ -2,20 +2,21 @@
  * The consumer repository's pull-request policy: how agents open and stack
  * pull requests. Declared values come from the `pull_requests`
  * section of `.config/jig.yaml`; the facts a repository already
- * states elsewhere (its default branch, pull-request template, title
- * convention, delete-branch-on-merge setting, code owners) are derived
- * here instead of being asked for twice.
+ * states elsewhere (its default branch, pull-request template,
+ * delete-branch-on-merge setting, code owners) are derived here instead of
+ * being asked for twice; the title convention, a base per item and the commit
+ * prefix are in `pr-conventions.ts`.
  *
  * Every declared field is optional and has a default, so a repository without
- * the section still gets one explicit, conservative policy: no stacking, draft
- * pull requests, a human merges (merging is not configurable). Unlike the
- * other overlay sections, an unknown key inside `pull_requests` is an error: a
+ * the section defaults to draft pull requests with stacking disabled and a
+ * person merging. The dispatcher reads delegated merge policy separately
+ * from the default branch. An unknown key inside `pull_requests` is an error: a
  * misspelt `stacking` would otherwise silently fall back to the default it was
  * written to change.
  *
  * `do-item`'s `pr-plan.ts` applies the policy when a pull request is opened.
  */
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { withSource } from "../../../../shared/consumer.ts";
 import {
@@ -23,8 +24,14 @@ import {
   tidyBranchName,
 } from "../../../do-item/scripts/lib/tracker/keys.ts";
 import { readOptionalOverlay } from "./overlay.ts";
-import { ghCall, git } from "./proc.ts";
+import { type BaseRule, parseConventions } from "./pr-conventions.ts";
+import { ghCall } from "./proc.ts";
 import { isRecord } from "../../../../shared/guards.ts";
+import { JigError } from "../../../../shared/errors.ts";
+import { REVIEWER, reviewerArg } from "../../../../shared/forge-logins.ts";
+import { parseTitlePattern } from "../../../../shared/title-pattern.ts";
+import { failed, ok, type Outcome } from "../../../../shared/outcome.ts";
+import { type MapEntry, ruleMap } from "../../../../shared/rule-matcher.ts";
 
 export const STACKING_MODES = ["none", "native", "branch"] as const;
 export type Stacking = (typeof STACKING_MODES)[number];
@@ -32,7 +39,7 @@ export const OPEN_AS = ["draft", "ready"] as const;
 export type OpenAs = (typeof OPEN_AS)[number];
 export const ISSUE_LINKS = ["closes", "refs", "none"] as const;
 export type IssueLink = (typeof ISSUE_LINKS)[number];
-export const TITLE_FORMATS = ["conventional", "free"] as const;
+export const TITLE_FORMATS = ["conventional", "free", "pattern"] as const;
 /** When the drive marks a draft Ready: after round N, at convergence, or never. */
 export type MarkReady = number | "converged" | "never";
 export type TitleFormat = (typeof TITLE_FORMATS)[number];
@@ -59,12 +66,23 @@ export interface PrPolicy {
   /** Changed-line budget per pull request; `null` = no budget. */
   sizeBudget: number | null;
   labels: string[];
+  /** Issue label → the label the pull request carries for it, as the rule matcher reads the map. */
+  labelsFromIssue: readonly MapEntry<string>[];
+  /** Issue label → the reviewers requested for it, without `@`. */
+  reviewersFromIssue: readonly MapEntry<string[]>[];
   /** `null` = not declared; `detectTitleFormat` derives it. */
   titleFormat: TitleFormat | null;
+  /** `pull_requests.title_pattern`; set exactly when `titleFormat` is `pattern`. */
+  titlePattern: string | null;
+  /** In order; the first one of whose labels the item carries names its base. */
+  baseRules: BaseRule[];
+  /** Every commit message's prefix, with `{key}`; `null` = none. */
+  commitPrefix: string | null;
 }
 
 /** The fields `pull_requests` may hold; any other key is refused. */
 export const KNOWN_KEYS = [
+  "merge",
   "stacking",
   "max_stack_depth",
   "open_as",
@@ -73,7 +91,14 @@ export const KNOWN_KEYS = [
   "issue_link",
   "size_budget",
   "labels",
+  "labels_from_issue",
+  "reviewers_from_issue",
   "title_format",
+  "title_pattern",
+  "base_rules",
+  "commit_prefix",
+  // Read by the Ready predicate's callers (`trusted-automation.ts`), not here.
+  "trusted_automation",
 ] as const;
 
 function oneOf<T extends string>(
@@ -129,8 +154,57 @@ export function validateBranchPattern(pattern: string): void {
     );
 }
 
-/** Validate the `pull_requests` section of a parsed overlay. */
-export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
+/**
+ * `pull_requests.labels_from_issue` and `reviewers_from_issue`: maps from an
+ * issue label to a result, which the rule matcher reads (labels in any case).
+ */
+function parseIssueMaps(section: Record<string, unknown>): {
+  labelsFromIssue: MapEntry<string>[];
+  reviewersFromIssue: MapEntry<string[]>[];
+} {
+  return {
+    labelsFromIssue: issueMap(
+      "pull_requests.labels_from_issue",
+      section.labels_from_issue,
+      (to) =>
+        typeof to === "string" && to.trim() !== ""
+          ? ok(to)
+          : failed("label", "must be a nonempty label name"),
+      "an issue label to a pull-request label",
+    ),
+    reviewersFromIssue: issueMap(
+      "pull_requests.reviewers_from_issue",
+      section.reviewers_from_issue,
+      (list) =>
+        isReviewerList(list)
+          ? ok(list.map(reviewerArg))
+          : failed(
+              "reviewers",
+              `must be a nonempty list of logins or org/team names, with or without @ (got ${JSON.stringify(list)})`,
+            ),
+      "an issue label to a list of reviewers",
+    ),
+  };
+}
+
+function issueMap<T>(
+  field: string,
+  raw: unknown,
+  result: (value: unknown) => Outcome<T, string>,
+  describe: string,
+): MapEntry<T>[] {
+  const entries = ruleMap(field, raw, result, describe);
+  if (!entries.ok)
+    throw new JigError("pr-policy-invalid", entries.failure.reason);
+  return entries.value;
+}
+
+const isReviewerList = (list: unknown): list is string[] =>
+  Array.isArray(list) &&
+  list.length > 0 &&
+  list.every((r) => typeof r === "string" && REVIEWER.test(r));
+
+function prSection(overlay: Record<string, unknown>): Record<string, unknown> {
   const raw = overlay.pull_requests;
   if (raw !== undefined && raw !== null && !isRecord(raw))
     throw new Error("pull_requests must be a mapping");
@@ -140,12 +214,18 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
       throw new Error(
         `pull_requests.${key} is not a known field (${KNOWN_KEYS.join(", ")})`,
       );
+  return section;
+}
 
+function parseBranchName(section: Record<string, unknown>): string {
   const branchName = section.branch_name ?? DEFAULT_BRANCH_PATTERN;
   if (typeof branchName !== "string" || branchName.trim() === "")
     throw new Error("pull_requests.branch_name must be a nonempty string");
   validateBranchPattern(branchName);
+  return branchName;
+}
 
+function parseLabels(section: Record<string, unknown>): string[] {
   const labels = section.labels ?? [];
   if (
     !Array.isArray(labels) ||
@@ -155,14 +235,22 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     throw new Error(
       "pull_requests.labels must be a list of distinct nonempty label names",
     );
+  return labels;
+}
 
+function parseStacking(
+  section: Record<string, unknown>,
+): Pick<PrPolicy, "stacking" | "maxStackDepth"> {
   const stacking = oneOf(section, "stacking", STACKING_MODES) ?? "none";
   const maxStackDepth = positiveInt(section, "max_stack_depth");
   if (maxStackDepth !== null && stacking === "none")
     throw new Error(
       "pull_requests.max_stack_depth needs pull_requests.stacking set to native or branch",
     );
+  return { stacking, maxStackDepth };
+}
 
+function parseMarkReady(section: Record<string, unknown>): MarkReady {
   const rawMarkReady = section.mark_ready ?? 1;
   if (
     !(
@@ -176,17 +264,33 @@ export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
     throw new Error(
       `pull_requests.mark_ready must be a round number of at least 1, converged or never (got ${JSON.stringify(rawMarkReady)})`,
     );
+  return rawMarkReady;
+}
+
+/** Validate the `pull_requests` section of a parsed overlay. */
+export function parsePrPolicy(overlay: Record<string, unknown>): PrPolicy {
+  const section = prSection(overlay);
+  const branchName = parseBranchName(section);
+  const labels = parseLabels(section);
+  const { labelsFromIssue, reviewersFromIssue } = parseIssueMaps(section);
+  const titleFormat = oneOf(section, "title_format", TITLE_FORMATS);
+  const { stacking, maxStackDepth } = parseStacking(section);
+  const markReady = parseMarkReady(section);
 
   return {
     stacking,
     maxStackDepth,
     openAs: oneOf(section, "open_as", OPEN_AS),
-    markReady: rawMarkReady as MarkReady,
+    markReady,
     branchName,
     issueLink: oneOf(section, "issue_link", ISSUE_LINKS) ?? "closes",
     sizeBudget: positiveInt(section, "size_budget"),
-    labels: labels as string[],
-    titleFormat: oneOf(section, "title_format", TITLE_FORMATS),
+    labels,
+    labelsFromIssue,
+    reviewersFromIssue,
+    titleFormat,
+    titlePattern: parseTitlePattern(section, titleFormat),
+    ...parseConventions(section),
   };
 }
 
@@ -328,112 +432,6 @@ const CODEOWNERS_PATHS = [
 /** The `CODEOWNERS` file GitHub reads (first match wins), or `null`. */
 export function findCodeowners(root: string): string | null {
   return CODEOWNERS_PATHS.find((p) => existsSync(join(root, p))) ?? null;
-}
-
-const COMMITLINT_FILES = [
-  ".commitlintrc",
-  ".commitlintrc.json",
-  ".commitlintrc.yaml",
-  ".commitlintrc.yml",
-  ".commitlintrc.js",
-  ".commitlintrc.cjs",
-  ".commitlintrc.mjs",
-  ".commitlintrc.ts",
-  ".commitlintrc.cts",
-  "commitlint.config.js",
-  "commitlint.config.cjs",
-  "commitlint.config.mjs",
-  "commitlint.config.ts",
-  "commitlint.config.cts",
-];
-
-/** A commitlint configuration at the repository root, or `null`. */
-export function findCommitlintConfig(root: string): string | null {
-  const file = COMMITLINT_FILES.find((f) => existsSync(join(root, f)));
-  if (file !== undefined) return file;
-  try {
-    const pkg = JSON.parse(
-      readFileSync(join(root, "package.json"), "utf8"),
-    ) as Record<string, unknown>;
-    if (isRecord(pkg) && pkg.commitlint !== undefined)
-      return "package.json (commitlint)";
-  } catch {
-    // no package.json, or not JSON: no commitlint configuration there
-  }
-  return null;
-}
-
-/**
- * The commitlint configuration when it names the Conventional Commits rules
- * (`@commitlint/config-conventional` or a preset built on it), else `null`.
- * A commitlint configuration alone proves commits are linted, not which
- * convention they follow.
- */
-export function conventionalCommitlintConfig(root: string): string | null {
-  const found = findCommitlintConfig(root);
-  if (found === null) return null;
-  let text: string;
-  try {
-    if (found === "package.json (commitlint)") {
-      const pkg = JSON.parse(
-        readFileSync(join(root, "package.json"), "utf8"),
-      ) as Record<string, unknown>;
-      text = JSON.stringify(pkg.commitlint);
-    } else {
-      text = readFileSync(join(root, found), "utf8");
-    }
-  } catch {
-    return null;
-  }
-  return /conventional/i.test(text) ? found : null;
-}
-
-/** A Conventional Commits subject: `type(scope)!: description`. */
-export const CONVENTIONAL_SUBJECT = /^[a-z]+(\([^()\s][^()]*\))?!?: \S/;
-
-/** Share of recent trunk subjects that must be conventional to infer the convention. */
-export const CONVENTIONAL_SHARE = 0.8;
-
-/**
- * Which title convention recent trunk history follows. Merge commits are
- * skipped (their subjects are generated); fewer than five remaining subjects
- * is too little history to infer anything, so the answer is `free`.
- */
-export function inferTitleFormat(subjects: string[]): TitleFormat {
-  const own = subjects.filter(
-    (s) =>
-      s.trim() !== "" &&
-      !/^Merge (pull request|branch|remote-tracking)/.test(s),
-  );
-  if (own.length < 5) return "free";
-  const conventional = own.filter((s) => CONVENTIONAL_SUBJECT.test(s)).length;
-  return conventional / own.length >= CONVENTIONAL_SHARE
-    ? "conventional"
-    : "free";
-}
-
-/** The title convention and where it came from. */
-export async function detectTitleFormat(
-  root: string,
-  policy: PrPolicy,
-  trunkRef: string | null,
-): Promise<{ value: TitleFormat; source: string }> {
-  if (policy.titleFormat !== null)
-    return { value: policy.titleFormat, source: "pull_requests.title_format" };
-  const commitlint = conventionalCommitlintConfig(root);
-  if (commitlint !== null)
-    return { value: "conventional", source: `derived: ${commitlint}` };
-  if (trunkRef === null) return { value: "free", source: "default" };
-  const log = await git(
-    ["-C", root, "log", "--no-merges", "--format=%s", "-n", "30", trunkRef],
-    { stderr: "ignore" },
-  );
-  if (log.code !== 0) return { value: "free", source: "default" };
-  const value = inferTitleFormat(log.stdout.split("\n"));
-  return {
-    value,
-    source: `derived: recent subjects on ${trunkRef}`,
-  };
 }
 
 export interface RepoSettings {
@@ -721,7 +719,8 @@ export function parseNativeStacks(json: unknown): NativeStack[] {
  * Every native stack of the repository, or `null` when GitHub's Stacks API
  * cannot be read (it answers 404 where stacked pull requests are not
  * enabled). Unreadable is never "no stacks": treating it so would plan a new
- * stack over a predecessor that already belongs to one.
+ * stack over a predecessor that already belongs to one. Read fresh: it plans
+ * the stack link a pull request is about to get.
  */
 export async function listNativeStacks(
   root: string,

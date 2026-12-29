@@ -1,6 +1,6 @@
 ---
 name: promote-memory
-description: "Promote a durable lesson from an agent's private memory into the team's git-tracked docs, after checking it still holds; use when a memory has become knowledge the whole team should share."
+description: "Promote a verified private agent memory into git-tracked team docs. Not for architectural decisions (use adr) or bugs/features (use file-issue)."
 allowed-tools:
   - Read
   - Write
@@ -76,6 +76,11 @@ repository's issue tracker (the command in `issue_tracker.file_command`,
 read as the repository values below are, when set).
 
 ## Repository values
+
+`${CLAUDE_SKILL_DIR}` in the commands below stands for the absolute path of the
+directory containing this `SKILL.md`. Claude Code fills it in. In any other
+harness, replace it with that path yourself before running a command: a shell
+would expand the unset variable to an empty string.
 
 Read these from the repository's Jig configuration (every layer,
 `.config/jig.yaml` among them) with

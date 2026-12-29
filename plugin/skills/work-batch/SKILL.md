@@ -1,6 +1,6 @@
 ---
 name: work-batch
-description: "Batch several small, independent tracker issues from one area into one pull request with one commit each, driven once; holds back sensitivity-flagged issues. After the merge, closes out every issue in the batch."
+description: "Batch small, independent same-area issues into one PR (one commit each) and close them after merge. Not for urgent, large, or sensitivity-flagged issues (use do-item)."
 argument-hint: "<area | path | issue-key> [--budget N] [--limit N] | after-merge <PR>"
 allowed-tools: "Read Grep Glob Edit Write Task Bash(bun *) Bash(git *) Bash(gh *) AskUserQuestion"
 ---
@@ -48,14 +48,26 @@ plugin's [configuration reference](../../CONFIGURATION.md#work_batch). To
 read one value yourself, run
 `bun "${CLAUDE_SKILL_DIR}/../resolve-review-comments/scripts/jig-config.ts" <field>`.
 
+The dispatcher applies the configured `routing.stages.work_batch` standard
+model at launch. To select the same model before starting an interactive
+batch session, resolve it for the intended runtime from the repository root:
+
+```bash
+bun --no-env-file --config="${CLAUDE_SKILL_DIR}/../../dispatch/bunfig.toml" "${CLAUDE_SKILL_DIR}/../do-item/scripts/resolve-role.ts" work_batch "<runtime>"
+```
+
+Pass the returned model to the harness at launch when one is returned.
+An already running session continues on its current model.
+
 ### Asking the user
 
 Where a step needs a person's answer (a verdict in step 2, an issue left
 for a person to settle), use `AskUserQuestion` under Claude Code where the
 session can use it; in any interactive harness where it cannot (another
 harness, or a permission mode that denies the tool), ask a plain-text
-numbered question and end the turn. With nobody to answer, stop and state the question. Never pick on the
-user's behalf.
+numbered question and end the turn (one numbered line per option, the recommended one first and marked as the default where there is one, which the reply `default` takes). With nobody to answer, stop and state the question. Never pick on the
+user's behalf. A member's size in a dispatched served batch is no question:
+step 1 says what happens to it.
 
 ## When not to batch
 
@@ -80,22 +92,91 @@ Work the issue alone with [`/jig:do-item`](../do-item/SKILL.md) when:
 
 ### 1. Propose
 
+**Dispatched served batch.** A dispatcher launch may name a fixed set of
+items, their served tracker identity and each inherited item's ancestor
+epic. Such a launch's prompt names the skill without an argument: the launch
+details at its end carry the target item and the fixed key list, and that is
+the argument this pass works. That set is the maximum scope; do not add
+siblings. Use the first named key as the anchor. Run the proposal
+and its revalidation with every fixed key, in the launch's order, in
+`--fixed`, and with the launch's `--missing-priority` value (`hold` or `start`): the script
+reads only those items, and their existing served assignment does not
+exclude them. That value is the `dispatch.missing_priority` the dispatcher
+read from the default branch; never read the setting from this workspace's
+configuration, which nobody reviewed. Keep only named items the other
+eligibility checks permit. This flag does not claim an item: the live claim
+below still checks its state, assignment, holds and assignment provenance.
+Read the full issues and assess their independence as for any batch.
+
+The dispatcher keeps the most expensive batchable size, and every item with
+no priority, out of the batches it forms, but a size or a priority can change
+after the tick. **A member's size or missing priority is never a question
+here.** The proposal lists each member of that size, each whose size no
+longer fits a batch (too large, cleared, or two at once), and each whose
+priority was cleared, under **Left for their own pickups** (`leftOut` in the
+JSON form), and no verdict prompt appears:
+
+- Claim no member left out, except as the third bullet says when fewer than
+  two members are kept. Name each one and the reason in the pull
+  request's body (the `## Batch` section, for a batch) and in the closing
+  report. When the pass ends with a claim made and no question open, its launch
+  record holds only the members it claimed, and the dispatcher picks up the
+  others on their own.
+- With two or more members kept, go on with them as the batch.
+- With fewer than two kept, the pass still has to claim one, or its launch
+  record keeps holding every member. The proposal names it (`alone.claim` in
+  the JSON form, "work <key> alone" in the table): the member kept, or, when
+  none is, the first member left out whose priority is set, or, under
+  `--missing-priority start`, the first member left out. Run `/jig:do-item`
+  for it, passing that item's `--for` and `--ancestor` to its claim. Every
+  other member stays unclaimed for its own pickup. When the proposal names
+  none (`alone.claim` is `null`, "none may start" in the table) and lists
+  the members held for their missing priority (`alone.heldForPriority`),
+  claim none and start no item: end
+  the pass with the launch's result command as `failed`, naming each member
+  and that its priority is missing, and pass `--refused <that member's
+  updatedAt> --key <that member>` once for each, with one `--reason "priority
+  is missing"` (or one `--reason` per member) in the same invocation, since
+  the result is refused without it, so the dispatcher holds each only until
+  the member changes: setting a priority moves its
+  `updatedAt` and makes the next tick pick it up again.
+- The workspace opened under the first named key, on that key's branch. When
+  that member is left out, work on the branch named for the member you claim
+  (step 4, or `/jig:do-item`'s), so the member's own pickup can use its branch.
+
+Any other question that needs a person ends the pass with `Question:`. Frame
+it as a decision record and record the failed result with it through the
+launch's result command (`failed --decision <file>`, as the prompt says).
+Include the exact tracker key of each member the person is being asked to
+decide about in the question itself. For a batch-wide question, leave the
+member keys out so the dispatcher shows one question for the batch.
+Never choose for them.
+
 ```bash
-bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--format json]
+bun "${CLAUDE_SKILL_DIR}/scripts/candidates.ts" "<anchor>" [--budget N] [--limit N] [--claimed "KEY,KEY"] [--fixed "KEY,KEY" [--missing-priority POLICY]] [--format json]
 ```
 
 `<anchor>` is one of:
 
 | Anchor | Pool |
 |--------|------|
-| A change-area name | Open issues carrying a label that names the area (`do_item.agents.codearea_areas`) and a batchable size label |
+| A change-area name | Open issues carrying a label that names the area (`do_item.agents.codearea_areas`) and a batchable size |
 | A path in the repository | The same, for each area whose own `paths` match the path |
 | An epic's key | The epic's open children |
 | One issue's key | Open issues sharing its area-naming label; the issue is kept first. An issue that may not join a batch itself ends the run with a recommendation to work it alone |
 
-An issue key is `ENG-123` on Linear and `#123` on GitHub Issues, an issue of
+An issue key is `ENG-123` on Linear and Jira and `#123` on GitHub Issues, an issue of
 the configured repository; this document writes it as `<KEY>`. Quote a key,
 and an anchor, on a command line: an unquoted `#` starts a shell comment.
+
+An issue's size and type are its
+[facets](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) where the
+repository's label taxonomy has a size group: the tracker reads them
+wherever it keeps them (labels, or the tracker's own fields), and each size
+the settings name (`issue_tracker.labels.batch_sizes`, `work_batch.sizes`,
+`size_points`, `ranking.sizes`) is read as a size, or as the label of one.
+Without a size group they are read from the labels, as the settings name
+them.
 
 The batch is filled in rank order to a point budget (each size costs points)
 and an item limit, whichever binds first, skipping an issue that does not fit
@@ -106,21 +187,27 @@ rather than stopping at it. `--budget` and `--limit` override
 `--claimed "<its key>"`. Without it the script reads the issue's own state and
 assignee as someone else's work and refuses it as the anchor.
 
-Read all three lists the script prints:
+Read each list the script prints:
 
+- **Left for their own pickups**: each member of the most expensive
+  batchable size, or whose size no longer fits, which the dispatcher picks up
+  on its own (`leftOut` in the JSON form).
 - **Proposed batch**: each issue's size, points and score, its revalidation
   line (below) and, under each issue of the most expensive batchable size
-  (`medium` by default), a verdict prompt for step 2.
+  (`medium` by default), a verdict prompt for step 2. With `--fixed` no such
+  issue is proposed, so no prompt appears.
 - **Held back**: each issue that may not join, with its reason. A reason
   that names a label to add (no size, no type, no repository or context label,
   a context or area label the configuration does not know) is a labelling gap: fix the label and re-run.
   The solo-only rows must stay held back.
-- **Labelling gaps**: issues matching the anchor that carry no size label at
-  all, so the pool read never returned them. Size them and re-run: the
+- **Labelling gaps**: issues matching the anchor that have no size, so the
+  pool read never returned them, or no priority, so they are unranked and
+  left out; each row says which it lacks (an epic needs no size). Set what
+  each lacks (`/jig:file-issue` plans an existing issue) and re-run: the
   re-run decides whether they are batchable. `[also: …]` names a blocker
   their labels already show; a bare row means no known blocker, not
-  batchable. An epic anchor has no such list: a child with no size is held
-  back instead.
+  batchable. An epic anchor reads no gaps with no size: a child with no size
+  is held back instead. A size the Jira edit screen omits is no gap.
 
 A `WARNING` line means part of the picture is missing (a gap read that
 failed, labels that came back truncated, a seed over budget); say so in your
@@ -137,12 +224,21 @@ confirm what the script cannot:
   are one issue: merge them in the tracker or drop one.
 - **None is larger than its size label says.** A size label is an estimate;
   drop one you doubt.
+- **The issues share one base.** With `pull_requests.base_rules` declared,
+  run `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" branch --issue "<KEY>" --title "<title>" --issue-json <that issue's JSON file>`
+  for each issue, add `--json`, and compare only the `base` value it prints,
+  never the rule or label that chose it. Issues whose bases differ cannot
+  share a pull request: keep the group with the explicit anchor issue (the
+  highest-priority issue when the anchor is an area, path or epic) and leave
+  the rest for their own pull requests. Repeat the comparison whenever you
+  trim the batch or re-anchor it.
 - **One area is preferred.** An epic anchor may span two; a mixed batch takes
   the union of both areas' validation and mandatory reviews. Split unless
   the anchor is why the areas mix.
-- **Each issue under a verdict prompt gets an explicit verdict:** re-size it
-  (fix the label, then re-run so the budget prices it), keep it in the batch,
-  or leave it for its own pull request.
+- **Each issue under a verdict prompt gets an explicit verdict from the
+  person running the batch:** re-size it (fix the label, then re-run so the
+  budget prices it), keep it in the batch, or leave it for its own pull
+  request.
 
 The constraints and why: [`references/batch-policy.md`](references/batch-policy.md).
 
@@ -160,20 +256,64 @@ holds the issue back, and a changed assignee means someone else took it.
 Record, for each issue you keep, its state and assignee ids from that line:
 the release in step 4 restores them. Then, for each:
 
-1. Move it to `in_progress` and assign it to yourself, as `/jig:do-item`
-   Step 4a item 1 does:
+1. Claim it (assign it to yourself and move it to `in_progress`), as
+   `/jig:do-item` Step 4a item 2 does:
 
    ```bash
-   bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" in_progress
+   bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" claim "<KEY>" --work-batch
    ```
 
-   (**judgment** — the assignee through the harness's tracker tool, the one
-   that saves an issue's state and assignee: the mapped state name, assignee
-   "me".)
+   `--work-batch` marks the claim as a batch member's: the claim does not
+   read the member's `blocked_by` relations, and it refuses
+   `--override-blockers` (exit `2`), so a batch never starts an item on a
+   person's override. Never drop it, and never pass `--override-blockers`
+   here; an item a person wants started early goes through `/jig:do-item`
+   on its own.
+   For a dispatched served batch, append `--for "<identity>"` and that item's
+   `--ancestor "<epic-key>"` when supplied. Keep each identity and ancestor
+   as one quoted argument. Preserve the served assignee.
+   Use the script transport for this claim; a native tracker update does
+   not perform its guards. Never retry a refusal without those options.
 
-2. Comment on it, naming the anchor and every other issue in the batch, so a
-   second agent sees it is spoken for and by which batch
-   (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment "<KEY>" --body-file body.md`).
+   On exit `3` (someone already holds it) or `4` (another claim landed
+   first), stop the batch, release the issues already claimed in this loop
+   (step 4's release, which preserves concurrent changes) and report the
+   refused claim. A fixed served batch cannot safely continue after one of
+   its members changes.
+
+   The exception is a refusal by the repository's start rules, exit `3` with
+   `"why": "preflight"` (its `do_item.preflight_command`) or `"why": "state"`
+   (a state outside its `do_item.claim_from`) in the JSON on standard output
+   (the reason is on stderr): nothing was written for that issue, so in an ordinary batch drop
+   it, name it and its reason in the report, and go on with the rest; when
+   fewer than two issues remain, release the ones claimed (step 4's release)
+   and stop. A fixed served batch stops too, after releasing the members
+   already claimed by the same release; for a `preflight` refusal that
+   carries an `"updatedAt"`, it records the result command its prompt names
+   with `--refused <that updatedAt> --key <that issue>`, so the dispatcher
+   holds only that member and launches the rest again without it. A person's word to proceed
+   does not clear it: the item or the repository's rules change first.
+
+   Any other way the loop ends without every claim made (a nonzero exit
+   other than `3` or `4`, a thrown error, a transport or configuration
+   failure) also stops the batch: release the issues already claimed in this
+   loop (step 4's release) and report the failure.
+
+   (**judgment** — native, only where none of `do_item.preflight_command`,
+   `do_item.claim_from` and `do_item.claim_marker` is set; with one set, a
+   native write skips the repository's start rules, so claim through the
+   script above. Read the issue and stop on the same
+   refusals, save its state and assignee through the harness's tracker tool (the
+   mapped state name, assignee "me"), then read it again and stop the batch
+   when it shows another assignee, or is gone or no longer in the mapped
+   state.)
+
+2. Once every claim above is settled, choose the anchor: the original
+   anchor, or when a start-rules refusal dropped it, the highest-ranked issue
+   still claimed. Then comment on each issue you kept claimed, naming that
+   anchor and every other claimed issue in the batch
+   (never one dropped or refused), so a second agent sees it is spoken for
+   and by which batch (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" comment "<KEY>" --body-file body.md`).
    Once the last issue is commented on, remove the file
    (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- body.md`):
    a file left in the worktree keeps the drive from converging.
@@ -182,7 +322,8 @@ Then write the batch form of the
 [intent chain](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md), as `/jig:do-item`
 [Step 3.5](../do-item/SKILL.md#step-35-write-the-intent-chain-snapshot-refocus)
 describes, with `"mode":"batch"`, the anchor as `issue` (for an area or path
-anchor, the highest-ranked issue), the anchor's parent as `epic` when it has
+anchor, the highest-ranked issue; when a start-rules refusal dropped the
+anchor, the highest-ranked issue still claimed), the anchor's parent as `epic` when it has
 one, and every claimed issue in `items`. Write that JSON to `batch-intent.json`
 with the file-writing tool:
 
@@ -197,13 +338,17 @@ file so the worktree stays clean. Keep the `pickupId` the first prints: the pull
 ### 4. Implement, one commit per issue
 
 Name the branch with the pull-request policy, after the highest-priority
-issue in the batch. The `branch` operation of `pr-plan.ts` only prints the
-name; create the
-branch from the planned base and switch to it before the first commit:
+issue in the batch. The `branch` operation of `pr-plan.ts` only prints: the
+name on its first line and the base on its second (`base: <base> …`; with
+`pull_requests.base_rules` declared, pass `--issue-json` with that issue's
+JSON so its labels choose the base). Create the
+branch from that base and switch to it before the first commit
+(`<remote>` is the repository's git remote: `repository.remote`, else
+`origin`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" branch --issue "<highest-priority KEY>" --title "<that issue's title>"
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git switch -c <printed-branch-name> origin/<base>
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" branch --issue "<highest-priority KEY>" --title "<that issue's title>" --issue-json <that issue's JSON file>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git switch -c <printed-branch-name> <remote>/<base>
 ```
 
 When a branch of that name already exists for this batch, switch to it
@@ -273,7 +418,7 @@ pre-PR code review gate (Step 4a) once over the union, with every mandatory
 review gate any issue's labels or paths name. Then plan the pull request:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" open --issue "<highest-priority KEY>" [--json]
+bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/pr-plan.ts" open --issue "<highest-priority KEY>" --issue-json <that issue's JSON file> [--json]
 ```
 
 Follow the plan as `/jig:do-item`'s
@@ -297,42 +442,67 @@ Anchor: `billing` (change area). 4 issues, 9 of 16 points.
 ```
 
 A row per issue is what closes each issue on merge: an issue named only in
-prose stays open. Add the `## Out-of-tree follow-ups` section `/jig:do-item`
-requires, for every issue.
+prose stays open, which is how a member left out of a dispatched batch is
+named, below the table, with the reason. Add the `## Out-of-tree follow-ups`
+section `/jig:do-item` requires, for every issue.
+
+Once the pull request is open, and before the drive arms, move each issue
+to `pr_open` as `/jig:do-item`'s "Move the item to `pr_open`" (Step 4a)
+says: where `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" states`
+names `pr_open`, post the comment linking the pull request on the issue,
+then `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" pr_open`.
+Where it maps `pr_open` to `null`, skip this.
 
 ### 6. Drive it once
 
 Capture the intent chain with the `pickupId` from step 3 (or step 4's
 rewrite), then arm the drive exactly as `/jig:do-item`'s "Arm the drive"
-(Step 4a) says: emit the command, spawn it under Claude Code, never a second
-driver, and post the tracker comment with the arm outcome on every issue in
-the batch. One drive covers every issue.
+(Step 4a) says: run drive-pr's arm script, emit its `command`, act on its
+`status` as do-item's step 2 lists (a terminal tab, a background spawn
+under Claude Code, or the command only), never a second driver, and post
+the tracker comment with the arm outcome on every issue in the batch. One
+drive covers every issue.
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/capture-intent-chain.ts" <PR> --pickup <pickupId>
-bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/drive.ts" <PR> --bots-only -- claude -p "/jig:drive-pr --bots-only <PR>"
+bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/arm-drive.ts" <PR>
 ```
 
 ## After the merge
 
-When the batch pull request merges, run `/jig:work-batch after-merge <PR>`.
-The batch's own table is the checklist: every `Closes` row gets the steps a
-single issue gets after its pull request merges, not only the first.
+When the batch pull request merges, run `/jig:work-batch after-merge <PR>`,
+then run `/jig:followup <PR>` before treating any unchecked out-of-tree step
+as covered. The follow-up is the arm that records whether each step was done,
+filed in its own item, or remains on a manual-operations item.
+The batch's own table is the issue inventory: every issue-link row gets the
+steps a single issue gets after its pull request merges, not only the first.
 
 1. **List the rows**: `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- gh pr view <PR> --json "body,mergeCommit,mergedAt"`
-   and take every issue key in the table's issue-link cells.
-2. **For each row**:
+   and take every issue key in the table's issue-link cells. A row closes its
+   issue automatically only when the configured issue-link policy uses
+   `Closes`; with `refs`, post-merge policy transitions the issue instead.
+2. **For each row** (record the transition's observed result, including a
+   skipped or refused move, rather than reporting the planned state):
    - **Status**: `/jig:do-item`'s post-merge status rule decides: `done`,
-     or `ops_pending` when a manual, operational or legal step remains
-     (always so for an issue carrying the manual-operations label).
+     or `ops_pending` when the issue itself holds the step that remains
+     (it carries the manual-operations label), capped at
+     `do_item.post_merge_state`. An unchecked out-of-tree step alone does
+     not park the issue: the post-merge follow-up files it as an item of
+     its own, so it is tracked once and an issue the merge closed stays
+     closed (`bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" post-merge`).
+     Move it with `--post-merge`:
+     `bun "${CLAUDE_SKILL_DIR}/../do-item/scripts/tracker.ts" transition "<KEY>" <state> --post-merge`;
+     a refusal (exit 3) leaves the issue where it is, for a person.
    - **Closing comment**: the merge commit, and the pull request's
-     `## Out-of-tree follow-ups` items for that issue as unchecked boxes.
+     `## Out-of-tree follow-ups` items for that issue as unchecked boxes;
+     for an issue left short of `done`, the policy's `closing` sentence on
+     who closes it.
    - **Labels**: compare the issue's labels with the catalog's
      `tracker.labels` and `tracker.flags` for the areas the issue's commits
      touch. A flag the catalog derives that the issue lacks is a gap to
      report (and to settle, if it obliged a step the batch did not take);
      add a missing area label.
-3. **Each parent once**: for every distinct parent of the closed issues,
+3. **Each parent once**: for every distinct parent of the processed rows,
    after its children's statuses moved, run `/jig:do-item`
    [Step 5a](../do-item/SKILL.md#step-5a-all-sub-issues-complete)'s
    reconciliation (`reconcile_parent_status.ts`) and act on its decision.
@@ -342,17 +512,20 @@ single issue gets after its pull request merges, not only the first.
    findings, since a deferred thread resolves the moment its reply posts and
    a summary finding has no thread; check the tracker item behind each
    deferral exists.
-5. **Record the close/open ratio**: the issues the batch closed against the
-   new follow-up issues its review rounds filed. Comment it on the anchor
-   issue (an issue or epic anchor); for an area or path anchor, on the
-   highest-priority issue the batch closed:
+5. **Record the processed/follow-up ratio**: the rows the batch processed
+   against the new follow-up issues its review rounds filed. State separately
+   how many processed rows reached `done` and how many remain open under the
+   post-merge policy. Comment it on the anchor issue (an issue or epic
+   anchor); for an area or path anchor, on the highest-priority processed
+   row:
 
    ```
-   Batch close/open: <PR> closed <n> issues and filed <m> follow-ups (<n>:<m>).
+   Batch processed/follow-up: <PR> processed <n> issues (<d> done, <o> open)
+   and filed <m> follow-ups (<n>:<m>).
    ```
 
-   That ratio is the evidence that batching closes small issues faster than
-   review creates them, not only that it feels faster.
+   That ratio is the evidence that batching completes small units faster than
+   review creates follow-up work, not only that it feels faster.
 
 ## The eligibility mode
 
@@ -370,9 +543,14 @@ interface's pool form (`PoolIssue` in
 required: `identifier`, `title`, `url` (or `null`), `priority` (0 none, 1
 urgent to 4 low), `createdAt`, `state` `{ id, name, type }`, `assignee`
 `{ id, name }` or `null`, `labels`, `hasOpenChildren`, and `truncated` (the
-lists the read could not take in full; `[]` when complete). An omitted field
-is refused, never defaulted: a missing `truncated` would read a partial label
-list as complete.
+lists the read could not take in full; `[]` when complete); and the facets
+`type` and `size`, each a value or `null`. An omitted field is refused, never
+defaulted: a missing `truncated` would read a partial label list as complete.
+An omitted facet reads as none, as a reader of an earlier release wrote
+none. `isEpic` (true or false) and `nativeType` (the tracker's own issue
+type, or `null`) are optional: with `isEpic` omitted, an issue is an epic
+when it carries the epic label or its `nativeType` is one of
+`issue_tracker.labels.epic_types`.
 
 **Output**: one JSON document.
 
@@ -380,6 +558,7 @@ list as complete.
 {
   "version": 1,
   "policy": {
+    "facets": true,
     "batchSizes": ["xs", "small", "medium"],
     "sizes": ["xs", "small", "medium", "large", "xl"],
     "sizePoints": { "xs": 1, "small": 2, "medium": 6 },
@@ -416,14 +595,23 @@ list as complete.
 `no-type-label`, `no-context-label`, `unknown-context-label`,
 `unknown-area-label`,
 `has-open-children`, `unknown-state`, `already-closed`, `already-assigned`,
-`already-started`; `message` is the reason as a person reads it.
+`already-started`, `no-priority`; `message` is the reason as a person reads
+it. `no-priority` is checked last, so an issue it holds back is otherwise
+eligible; the proposal lists it as a labelling gap. Where `policy.facets` is
+`true` (the repository's taxonomy has a size group), `size` and `type` are
+read from each issue's `size` and `type` fields, and `batchSizes`, `sizes`,
+`knownSizes` and `typeLabels` are values of those facets; otherwise they
+are read from `labels`.
 `areaFlags` maps each catalog area that carries a flag to its flags: an
 issue whose area-naming label names one is `solo-area`. `stateNames` maps
 each `issue_tracker.states` name, lower case, to its canonical state; it
 decides a state whose `type` is empty or not one the tracker interface
-names, and a state it does not name either is `unknown-state`. A `null` `repoLabel`,
-`typeLabels` or `contextPrefixes` means the repository configures none, and
-that check is off. `knownContextLabels` are the labels the configuration
+names, and a state it does not name either is `unknown-state`. A `null` `typeLabels` or
+`contextPrefixes` means the repository configures none, and that check is
+off. A `null` `repoLabel` means the same, or that the label is configured
+but not required: on a GitHub tracker whose `review.taxonomy.repos` names no
+other repository, every issue belongs to the repository by being in the
+tracker. `knownContextLabels` are the labels the configuration
 already names (the area-naming labels, `do_item.agents.labels`, the
 catalog's labels); an issue whose every context label is outside it is held
 back. `knownSizes` is `work_batch.sizes`, else the batchable sizes and

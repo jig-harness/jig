@@ -62,6 +62,7 @@ export interface UntaggedVersion {
   commit: string;
   /** The required checks that failed on it, for state `failed`. */
   failing: string[];
+  failureLinks?: { name: string; detail: string; url: string }[];
 }
 
 export type TagPicture =
@@ -83,16 +84,21 @@ function tagPicture(root: string, sources: PlanSources, env: Env): TagPicture {
       };
     return {
       known: true,
-      untagged: plan.versions.map((v) => ({
-        version: v.version,
-        tag: v.tag,
-        state: v.state,
-        detail: v.detail,
-        commit: v.commit,
-        failing: v.checks
-          .filter((c) => c.verdict === "failed")
-          .map((c) => c.name),
-      })),
+      untagged: plan.versions.map((v) => {
+        const failed = v.checks.filter((c) => c.verdict === "failed");
+        const failureLinks = failed.flatMap(({ name, detail, url }) =>
+          url ? [{ name, detail, url }] : [],
+        );
+        return {
+          version: v.version,
+          tag: v.tag,
+          state: v.state,
+          detail: v.detail,
+          commit: v.commit,
+          failing: failed.map((c) => c.name),
+          ...(failureLinks.length ? { failureLinks } : {}),
+        };
+      }),
     };
   } catch (error) {
     if (error instanceof ConfigurationError) throw error;
@@ -188,10 +194,12 @@ function describeTags(tags: Status["tags"]): string[] {
     return ["tags: no released version waits for its tag"];
   return [
     "released, waiting for its tag:",
-    ...tags.untagged.map(
-      (v) =>
-        `  ${v.tag}: ${v.state} (${v.detail})${v.state === "failed" ? `; releasing commit ${v.commit}, failing: ${v.failing.join(", ") || "none named"}` : ""}`,
-    ),
+    ...tags.untagged.flatMap((v) => [
+      `  ${v.tag}: ${v.state} (${v.detail})${v.state === "failed" ? `; releasing commit ${v.commit}, failing: ${v.failing.join(", ") || "none named"}` : ""}`,
+      ...(v.failureLinks ?? []).map(
+        ({ name, detail, url }) => `    ${name}: ${detail} ${url}`,
+      ),
+    ]),
   ];
 }
 

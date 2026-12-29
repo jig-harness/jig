@@ -1,9 +1,11 @@
+import { inspectGitOperation } from "./git-operation.ts";
+export { pidAlive } from "./pid-alive.ts";
 import { armProcessDeadline } from "../../../../shared/process-deadline.ts";
-import { spawnCommand } from "../../../../shared/windows-command.ts";
 import { shutdownRequested } from "../../../../shared/cleanup.ts";
 import {
-  captureProcessOutput,
-  type ProcessTimers,
+  captureRun,
+  clearProcessTimers,
+  observedStdio,
 } from "../../../../shared/process-output.ts";
 import { windowsProcessLifecycle } from "../../../../shared/windows-process.ts";
 import { processTable } from "../../../../shared/process-table.ts";
@@ -44,23 +46,34 @@ import {
 } from "../../../../shared/trace.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
+import { resolve } from "node:path";
 import {
   ghCallTimeoutSeconds,
+  gitIdentityEnv,
+  heldRun,
   lastBytes,
+  spawnOrFailure,
   readTimeoutEnv,
   registerRunCancellation,
   writeChildInput,
 } from "../../../../shared/proc.ts";
+import { detachedTreeRecord } from "../../../../shared/driven-tree.ts";
+import type { OutboundFailure } from "../../../../shared/outbound/failure.ts";
 import { fail, testPacing } from "./cli.ts";
+import { currentMs } from "../../../../shared/time.ts";
 
 // Shared timeout readers and the process-wide cancellation registry serve
 // every helper loaded in this process. The drive transport adds stop handles,
 // group termination witnesses and deadlines for its orchestration steps.
 export {
   ghCallTimeoutSeconds,
+  GIT_LOCATION_VARS,
+  gitIdentityEnv,
   readTimeoutEnv,
   tsArgv,
 } from "../../../../shared/proc.ts";
+import { ghRepoEnv } from "../../../../shared/gh-repo-env.ts";
+export { ghRepoEnv };
 
 /**
  * GIT_CALL_TIMEOUT, the same convention as `ghCallTimeoutSeconds()` above but
@@ -124,10 +137,10 @@ export function helperTimeoutSeconds(): number {
  * `helperTimeoutSeconds()`, deliberately. That accessor bounds "one spawned
  * helper subprocess" as a single unit, which is the right model for most of
  * `drive.ts`'s spawns — but `mark-ready.ts` is not one network call, it is up
- * to SEVEN sequential ones on the dispatch path that actually fires `gh pr
+ * to EIGHT sequential ones on the dispatch path that actually fires `gh pr
  * ready`, each individually entitled to its own full budget:
  *
- *   1. `ready-marked` (helper) — the durable-claim read at the very top
+ *   1. `ready-marked` (helper) — the durable-claim read, with one retry
  *   2. the initial `readSnapshot` (gh)
  *   3. `claim-ready-mark` (helper)
  *   4. `renew-ready-mark` (helper)
@@ -143,7 +156,7 @@ export function helperTimeoutSeconds(): number {
  *
  * The COMPLETE derived bound, not a flat multiplier that happens to clear
  * today's defaults (a `4 * helperTimeoutSeconds()` version of this undercounted
- * the real chain: four helper-bound calls AND three `gh`-bound ones, not four
+ * the real chain: five helper-bound calls AND three `gh`-bound ones, not four
  * of either alone). Summed in each call's own unit rather than approximated in
  * helper-only units, so a caller that configures `GH_CALL_TIMEOUT` far from
  * `DRIVE_PR_HELPER_TIMEOUT`'s default ratio still gets a bound that actually
@@ -153,7 +166,7 @@ export function helperTimeoutSeconds(): number {
  *
  * `helperTimeoutSeconds()` and `ghCallTimeoutSeconds()` each individually
  * refuse a value whose OWN `* 1000` would overflow `setTimeout`'s 32-bit signed
- * millisecond delay — but this function sums up to seven of them, so two
+ * millisecond delay — but this function sums up to eight of them, so two
  * individually-valid inputs (e.g. `DRIVE_PR_HELPER_TIMEOUT` near its own
  * ~2147483s ceiling) can still produce a total that overflows here even though
  * neither accessor it called from ever saw an invalid value itself. The
@@ -166,7 +179,7 @@ export function helperTimeoutSeconds(): number {
  * near-zero deadline.
  */
 export function markReadyTimeoutSeconds(): number {
-  const HELPER_BOUND_CALLS = 4; // ready-marked, claim, renew, commit
+  const HELPER_BOUND_CALLS = 5; // ready-marked (+ retry), claim, renew, commit
   const GH_BOUND_CALLS = 3; // initial + follow-up readSnapshot, gh pr ready
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS;
   const totalSeconds =
@@ -177,9 +190,29 @@ export function markReadyTimeoutSeconds(): number {
   return Math.min(totalSeconds, MAX_SAFE_TIMEOUT_SECONDS);
 }
 
+/** How many `GH_CALL_TIMEOUT`s a head's whole check-runs listing may take. */
+const CHECK_RUN_LISTING_CALLS = 4;
+
+/**
+ * The seconds a head's whole check-runs listing may take. Each page keeps
+ * `GH_CALL_TIMEOUT`: a head with a large matrix lists more pages than one
+ * call's deadline holds, and the listing still has to be read whole.
+ */
+export function checkRunListingSeconds(): number {
+  return Math.min(
+    CHECK_RUN_LISTING_CALLS * ghCallTimeoutSeconds(),
+    Math.floor(2_147_483_647 / 1000),
+  );
+}
+
+/** What `reads` check-runs listings add to a bound that counts each as one `gh` call. */
+function checkRunListingExtraCalls(reads: number): number {
+  return reads * (CHECK_RUN_LISTING_CALLS - 1);
+}
+
 /**
  * The deadline for one `ci-hold.ts` transition. Its longest path consumes a
- * remote/state-lock budget, one local git read, and up to twenty GitHub calls
+ * remote/state-lock budget, one local git read, and up to 24 GitHub calls
  * (rollback's probes plus both bounded restoration-observation loops). The
  * parent must outlive that whole sequence: killing it after GitHub applied a
  * label but before ownership was persisted would leave an unowned hold that
@@ -191,13 +224,16 @@ export function ciHoldTimeoutSeconds(): number {
   // One PR-wide remote lock plus as many as three sequential state commits
   // (intent, recovery, settled ownership) on the crash-recovery paths.
   const STATE_LOCK_BUDGET_SECONDS = 1200;
-  const GH_BOUND_CALLS = 20; // rollback probes + release mutation/retries/restore
+  const GH_BOUND_CALLS = 24; // rollback probes + release mutation/retries/restore; final-ready's proofs
+  // The check-runs listings among them: the entry read, the watermark and
+  // final-ready's three reads per proof, for its two proofs.
+  const LISTING_CALLS = checkRunListingExtraCalls(8);
   const GIT_BOUND_CALLS = 1; // exact local push-head check on ensure
   const TOTAL_CALLS = 1 + GH_BOUND_CALLS + GIT_BOUND_CALLS;
   const TIMELINE_RETRY_WAIT_SECONDS = 6;
   const totalSeconds =
     STATE_LOCK_BUDGET_SECONDS +
-    GH_BOUND_CALLS * ghCallTimeoutSeconds() +
+    (GH_BOUND_CALLS + LISTING_CALLS) * ghCallTimeoutSeconds() +
     GIT_BOUND_CALLS * gitCallTimeoutSeconds() +
     TOTAL_CALLS * (KILL_ESCALATE_MS / 1000) +
     TIMELINE_RETRY_WAIT_SECONDS;
@@ -219,14 +255,17 @@ export function finalVerifyTimeoutSeconds(): number {
   //
   // On top of that chain: the CI policy's own reads (2: the PR's base
   // branch, then its protection and rulesets in parallel), and per proof,
-  // when a pinned requirement falls back to commit statuses, the status
-  // list (1) plus one app lookup per publisher, capped at
-  // MAX_STATUS_PUBLISHERS (lib/status/evidence.ts, mirrored here to keep
-  // the shared timeout layer free of that import). A failed lookup is not
-  // cached, so each of the three proofs may repeat them.
+  // the workflow runs when a check did not pass (1), and when a pinned
+  // requirement falls back to commit statuses, the status list (1) plus one
+  // app lookup per publisher, capped at MAX_STATUS_PUBLISHERS
+  // (lib/status/evidence.ts, mirrored here to keep the shared timeout layer
+  // free of that import). A failed lookup is not cached, so each of the three
+  // proofs may repeat them.
   const PROOFS = 3;
   const MAX_STATUS_PUBLISHERS = 4;
-  const GH_BOUND_CALLS = 15 + 2 + PROOFS * (1 + MAX_STATUS_PUBLISHERS);
+  const GH_BOUND_CALLS = 15 + 2 + PROOFS * (2 + MAX_STATUS_PUBLISHERS);
+  // Each proof lists the head's check runs twice.
+  const LISTING_CALLS = checkRunListingExtraCalls(PROOFS * 2);
   // set-verified can take THREE separate lock acquisitions in its worst case,
   // not two: the PR-wide remote-mutation lock, the state mutex for the
   // certificate write, and — when the post-write `stillFullyCurrent()` check
@@ -243,7 +282,7 @@ export function finalVerifyTimeoutSeconds(): number {
   const LOCK_BUDGET_SECONDS = 900;
   const totalSeconds =
     LOCK_BUDGET_SECONDS +
-    GH_BOUND_CALLS * ghCallTimeoutSeconds() +
+    (GH_BOUND_CALLS + LISTING_CALLS) * ghCallTimeoutSeconds() +
     GH_BOUND_CALLS * (KILL_ESCALATE_MS / 1000);
   return Math.min(totalSeconds, Math.floor(2_147_483_647 / 1000));
 }
@@ -255,15 +294,42 @@ export function driveStatusOnceTimeoutSeconds(): number {
   // bounded child even when operators skew the three timeout knobs away from
   // their default ratio; the per-call escalation grace is part of the bound.
   const HELPER_BOUND_CALLS = 8;
-  const GH_BOUND_CALLS = 12;
+  const GH_BOUND_CALLS = 13;
   const GIT_BOUND_CALLS = 6;
   const TOTAL_CALLS = HELPER_BOUND_CALLS + GH_BOUND_CALLS + GIT_BOUND_CALLS;
   const totalSeconds =
     HELPER_BOUND_CALLS * helperTimeoutSeconds() +
-    GH_BOUND_CALLS * ghCallTimeoutSeconds() +
+    (GH_BOUND_CALLS + checkRunListingExtraCalls(1)) * ghCallTimeoutSeconds() +
     GIT_BOUND_CALLS * gitCallTimeoutSeconds() +
     TOTAL_CALLS * (KILL_ESCALATE_MS / 1000);
   return Math.min(totalSeconds, Math.floor(2_147_483_647 / 1000));
+}
+
+/** Whole reconciliation helper, including the fresh repo and comment-list reads. */
+export function summaryAnswerReconcileTimeoutSeconds(): number {
+  const callGrace = KILL_ESCALATE_MS / 1000;
+  const seconds =
+    helperTimeoutSeconds() + 2 * (ghCallTimeoutSeconds() + callGrace);
+  return Math.min(seconds, Math.floor(2_147_483_647 / 1000));
+}
+
+/** Whole held-answer invocation, through both mutation fences and the POST. */
+export function summaryAnswerTimeoutSeconds(): number {
+  // PR head plus POST, HEAD plus status, and up to three local Git reads to
+  // resolve the common directory, state path, and owning worktree.
+  const GH_CALLS = 2;
+  const GIT_CALLS = 5;
+  // The PR and tree mutation locks each cap at LOCK_ACQUIRE_MAX_SEC; keep
+  // this timeout layer independent of state/lock.ts.
+  const MUTATION_LOCK_SECONDS = 600;
+  const callGrace = KILL_ESCALATE_MS / 1000;
+  const seconds =
+    summaryAnswerReconcileTimeoutSeconds() +
+    callGrace +
+    GH_CALLS * (ghCallTimeoutSeconds() + callGrace) +
+    GIT_CALLS * (gitCallTimeoutSeconds() + callGrace) +
+    MUTATION_LOCK_SECONDS;
+  return Math.min(seconds, Math.floor(2_147_483_647 / 1000));
 }
 
 export interface RunResult {
@@ -272,6 +338,10 @@ export interface RunResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** A read the forge client paged: how many pages it read before it ended. */
+  pagesRead?: number;
+  /** The failure a held or refused run answers, as it was met. */
+  held?: OutboundFailure;
   /** `true` when captured stdout+stderr hit `maxBufferBytes` and the child was killed for it. */
   bufferExceeded: boolean;
   /**
@@ -349,6 +419,11 @@ export interface RunHandle {
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /**
+   * On a paged `gh api` read, seconds the whole read may take when that is
+   * longer than one call's deadline, which each page then keeps.
+   */
+  pagedWholeSec?: number;
   /** Text written to the child's stdin (the pipe closes after it). */
   stdin?: string;
   cwd?: string;
@@ -364,6 +439,8 @@ export interface RunOptions {
   stderr?: "pipe" | "inherit" | "ignore";
   /** 'inherit' streams output through (drive.ts's pass command). */
   stdout?: "pipe" | "inherit" | "ignore";
+  /** Observe inherited output as it is forwarded, without capturing it. */
+  onInheritedOutput?: (stream: "stdout" | "stderr", bytes: Buffer) => void;
   /**
    * Put the child in its OWN process group even without a deadline, so a
    * `stop()` reaches everything it spawned rather than the one process.
@@ -659,31 +736,14 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       env: traceEnv(windows.env) as NodeJS.ProcessEnv,
       detached,
       windowsHide: true,
-      stdio: [
-        opts.stdin === undefined ? "ignore" : "pipe",
-        opts.stdout ?? "pipe",
-        opts.stderr ?? "pipe",
-      ],
+      stdio: observedStdio(opts),
     };
-    let child: ReturnType<typeof spawnCommand>;
-    try {
-      child = spawnCommand(argv, spawnOpts);
-    } catch (e) {
-      windows.dispose();
-      const message = e instanceof Error ? e.message : String(e);
-      resolve({
-        code: 127,
-        stdout: "",
-        stderr: message,
-        timedOut: false,
-        bufferExceeded: false,
-        // `spawn` threw before any child existed — the synchronous half of
-        // the same fact `child.on('error')` reports asynchronously below.
-        spawnFailed: true,
-        stderrTail: lastBytes(message),
-      });
+    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    if ("failure" in spawned) {
+      resolve(spawned.failure);
       return;
     }
+    const child = spawned.child;
 
     windows.bind(child);
 
@@ -706,6 +766,12 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     // handler below has to read it — a stop's escalation cannot be allowed to
     // die with the leader any more than the deadline's can.
     let stopped = false;
+    const { timers, output } = captureRun(child, opts, {
+      timedOut: () => timedOut,
+      signalTree: (sig) => signalTree(sig),
+      settle: (code) => settle(code),
+    });
+
     // Definite-assignment rather than a placeholder: the executor below runs
     // SYNCHRONOUSLY, so the resolver exists before anything can reach this.
     let exitedResolve!: () => void;
@@ -713,19 +779,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
       exitedResolve = r;
     });
 
-    const timers: ProcessTimers = {};
-    const output = captureProcessOutput(child, opts, {
-      timedOut: () => timedOut,
-      timers,
-      signalTree: (signal) => signalTree(signal),
-      settle: (code) => settle(code),
-    });
-
     const settle = (code: number, extraErr?: string) =>
       windows.finish(() => {
-        if (timers.kill) clearTimeout(timers.kill);
-        if (timers.escalate) clearTimeout(timers.escalate);
-        if (timers.stop) clearTimeout(timers.stop);
+        clearProcessTimers(timers);
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -837,7 +893,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
         // Wait out the grace by watching for the group to go on its own — a
         // pass that exits promptly on SIGTERM should not be made to wait for
         // an escalation it never needed.
-        const deadline = Date.now() + graceMs + STOP_WITNESS_MS;
+        const deadline = currentMs() + graceMs + STOP_WITNESS_MS;
         // Throttled to roughly once a second, independent of the 100ms
         // `groupGone()` poll: the zombie case does not change from one tick
         // to the next, and running `hasLiveGroupMember`'s heavier check
@@ -855,7 +911,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
             clearStopEscalateTimer();
             return true;
           }
-          const now = Date.now();
+          const now = currentMs();
           if (now - lastLiveCheckAt >= LIVE_CHECK_THROTTLE_MS) {
             lastLiveCheckAt = now;
             // A process-table slot still exists for the group, but that
@@ -870,7 +926,7 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
               return true;
             }
           }
-          if (Date.now() >= deadline) return false;
+          if (currentMs() >= deadline) return false;
           await sleep(STOP_WITNESS_POLL_MS);
         }
       };
@@ -950,21 +1006,20 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
 /**
  * `gh` with the GH_CALL_TIMEOUT deadline — the `gh_call` of the bash lib.
  *
- * `timeoutSec` is an optional TIGHTENING, never a loosening: a caller that
- * holds a budget smaller than `GH_CALL_TIMEOUT` (drive-status.ts's poll loop
- * owns `--timeout`, which is independent of the env default) can pass it, and
- * the effective deadline is whichever is smaller. Omitting it keeps the env
- * default exactly as before.
+ * `timeoutSec` is an optional TIGHTENING, never a loosening: a caller with a
+ * budget smaller than `GH_CALL_TIMEOUT` (drive-status.ts's `--timeout`) passes
+ * it, and the effective deadline is the smaller. A forge the run holds
+ * (`shared/outbound/hold.ts`) is not asked: the call answers `heldRun`.
  *
- * It lives here rather than at the call site because `run(['gh', …])` is a raw
- * spawn, and this skill has a guardrail test asserting that every outbound `gh`
- * call routes through this chokepoint — so clamping by dropping to `run` would
- * trade one fix for a regression of that guard (which the test catches).
+ * It lives here because `run(['gh', …])` is a raw spawn, and a guardrail test
+ * asserts that every outbound `gh` call routes through this chokepoint.
  */
 export const ghCall = traceGhRunner<RunResult, RunOptions>(
   (args, opts) => run(["gh", ...args], opts),
   ghCallTimeoutSeconds,
   {},
+  heldRun,
+  true,
 );
 
 /**
@@ -984,140 +1039,63 @@ export function git(args: string[], opts: RunOptions = {}): Promise<RunResult> {
   return run(["git", ...args], opts);
 }
 
-/**
- * Is there an UNCONCLUDED merge, cherry-pick, revert, rebase, or `git am`
- * sitting in this worktree's git directory? `git status --porcelain` — even
- * with an explicit untracked-files mode and `--ignore-submodules=none` —
- * answers "is anything uncommitted", not "is a git operation still open":
- * resolving a conflict back to a tree that matches what was already committed
- * (`git checkout --ours f && git add f`, say) leaves `MERGE_HEAD` behind while
- * porcelain status reports empty. An interactive rebase paused at an `edit`
- * instruction, or a `git am` mid-apply, can likewise leave a clean
- * index/worktree while `rebase-merge`/`rebase-apply` remain — both checked here
- * too.
- *
- * The git-dir resolution runs through `git()` itself (already bounded, already
- * cross-platform — the same `git rev-parse` every other call in this file
- * uses). The marker CHECK is where a synchronous `existsSync()` in THIS process
- * would have no deadline or cancellation of its own — on a stalled filesystem
- * it would hang indefinitely regardless of `GIT_CALL_TIMEOUT`, and the caller's
- * documented fail-closed refusal would never be reached. An earlier version
- * folded the whole probe (git-dir resolution AND marker check) into one `sh -c`
- * script to get both under `run()`'s timeout-and-kill machinery in a single
- * subprocess — but that reintroduces exactly the POSIX-shell dependency this
- * file's own header explains this port exists to avoid: on Windows with no `sh`
- * on PATH, every converged `drive.ts` run would exit 12 and every announcement
- * would refuse, even over a clean repository. The marker check instead runs as
- * a SEPARATE bounded subprocess — `process.execPath` (bun under bun, node under
- * node, same convention `tsArgv()` uses) with an inline `-e` script that does
- * nothing but `existsSync()` in a CHILD process, so `run()`'s existing
- * timeout-and-kill can bound it exactly like every other call here, without a
- * shell of any kind.
- *
- * `ok: false` means either probe could not complete (an unresolvable
- * git-dir, a timeout, an unreadable filesystem) — fail-closed, the same
- * posture the caller's own unreadable-tree branch already takes, rather than
- * silently treating "cannot confirm" as "confirmed none". `marker` names the
- * offending file/directory's basename, or is `null` when none is present.
- *
- * `opts.cwd`/`opts.env` are for a caller that has already anchored a
- * `root`/sanitized environment of its own (base-sync.ts's — a leaked
- * `GIT_DIR` overrides repository discovery regardless of cwd, so the
- * `--git-dir` read needs the same sanitized env every other call in that
- * caller gets) and needs THIS probe to answer for that same checkout rather
- * than the ambient one. `opts.cwd` is forwarded to the marker-probe
- * subprocess too, not just the `rev-parse` call: `--git-dir` can answer with
- * a path RELATIVE to the directory it was run in, and the probe subprocess
- * would otherwise resolve that relative path against ITS OWN default cwd —
- * this process's, not the caller's — silently checking the wrong directory
- * whenever the two differ. Every existing caller omits both and keeps
- * reading the ambient cwd/env exactly as before.
- */
-const UNCONCLUDED_GIT_OP_MARKERS = [
-  "MERGE_HEAD",
-  "CHERRY_PICK_HEAD",
-  "REVERT_HEAD",
-  "rebase-merge",
-  "rebase-apply",
+const PROBE_FLAGS = [
+  "--no-env-file",
+  `--config=${resolve(import.meta.dir, "probe-bunfig.toml")}`,
 ];
 
 /**
- * `process.argv.slice(1)` under a bare `bun -e <script>` is exactly the
- * trailing argv this is invoked with (no `eval`/script-path placeholder
- * occupies a slot) — verified empirically.
+ * Run `script` as an inline `-e` probe of this runtime under the plugin's own
+ * empty configuration, without `.env` files: Bun otherwise reads `bunfig.toml`
+ * (a `preload` included) from its working directory, and no directory outside
+ * the plugin is known to hold none. Paths in `args` and `stdin` are absolute.
  */
-const MARKER_PROBE_SCRIPT = `
-const { existsSync } = require('node:fs');
-const { join } = require('node:path');
-const [gitDir, ...markers] = process.argv.slice(1);
-for (const m of markers) {
-  if (existsSync(join(gitDir, m))) {
-    process.stdout.write(m);
-    process.exit(0);
-  }
+export function runInlineProbe(
+  script: string,
+  args: string[],
+  opts: Omit<RunOptions, "cwd">,
+): Promise<RunResult> {
+  return run([process.execPath, ...PROBE_FLAGS, "-e", script, ...args], {
+    ...opts,
+    cwd: import.meta.dir,
+  });
 }
-process.exit(0);
-`;
 
 export async function unconcludedGitOpMarker(
   timeoutSec: number,
   opts?: { cwd?: string; env?: Record<string, string | undefined> },
-): Promise<{ ok: true; marker: string | null } | { ok: false }> {
-  const dirRes = await git(["rev-parse", "--git-dir"], {
-    stderr: "ignore",
-    timeoutSec,
-    ...opts,
-  });
-  if (dirRes.code !== 0) return { ok: false };
-  const gitDir = dirRes.stdout.trim();
-  if (gitDir === "") return { ok: false };
-
-  const probe = await run(
-    [
-      process.execPath,
-      "-e",
-      MARKER_PROBE_SCRIPT,
-      gitDir,
-      ...UNCONCLUDED_GIT_OP_MARKERS,
-    ],
-    {
-      stderr: "ignore",
-      timeoutSec,
-      ...(opts?.cwd === undefined ? {} : { cwd: opts.cwd }),
-    },
-  );
-  if (probe.code !== 0) return { ok: false };
-  const marker = probe.stdout.trim();
-  return { ok: true, marker: marker === "" ? null : marker };
+): ReturnType<typeof inspectGitOperation> {
+  return inspectGitOperation(timeoutSec, opts, git, runInlineProbe);
 }
 
 /**
- * Resolve the PR number: an explicit argument wins; otherwise ask `gh` for
- * the current branch's PR. Returns '' when neither yields one — each caller
- * owns its own refusal message, as the bash scripts did.
+ * Resolve the PR number: an explicit argument wins; then, on a detached head,
+ * the pull request a drive attached the tree to (`driven-tree.ts`);
+ * otherwise ask `gh` for the current branch's PR. Returns '' when none yields
+ * one — each caller owns its own refusal message, as the bash scripts did.
  *
- * `cwd` is optional and defaults to unset (the process's own ambient cwd) —
- * correct for every caller here but one. `self-inflicted.ts` is the
- * exception: it accepts a `--repo`/`$DRIVE_PR_WORKTREE` naming a DIFFERENT
- * checkout than the process cwd, and `gh pr view` with no cwd override reads
- * the branch and remote of whichever repository the process happens to be
- * running in, not `repo` — leaving an omitted PR unresolvable, or worse,
- * resolving one that also exists in the ambient repository against the
- * WRONG base.
- *
- * `cwd` alone is not sufficient to anchor `gh` there: `gh` gives `GH_REPO`
- * precedence over local repository discovery even when `cwd` names a
- * perfectly good checkout, so an inherited `GH_REPO` from the ambient
- * environment can resolve this call against a THIRD repository — neither the
- * process's ambient one nor the one at `cwd`. A
- * `cwd`-bound call therefore also runs with `ghRepoEnv()`, mirroring
- * `gitIdentityEnv()`'s reasoning for `git`.
+ * `cwd` defaults to the process's own. `self-inflicted.ts` passes a
+ * `--repo`/`$DRIVE_PR_WORKTREE` naming another checkout: `gh pr view` with no
+ * cwd reads the branch and remote of the process's repository, not `repo`.
+ * `cwd` alone does not anchor `gh` there (`GH_REPO` outranks local
+ * discovery), so a `cwd`-bound call also runs with `ghRepoEnv()`. The record
+ * lookup's `git` runs with `gitIdentityEnv()` whether or not `cwd` is given:
+ * an inherited GIT_DIR would read another checkout's record.
  */
 export async function resolvePr(
   explicit: string,
   cwd?: string,
 ): Promise<string> {
   if (explicit !== "") return explicit;
+  const attached = await detachedTreeRecord((args) =>
+    git(args, {
+      stderr: "pipe",
+      timeoutSec: gitCallTimeoutSeconds(),
+      env: gitIdentityEnv(),
+      ...(cwd === undefined ? {} : { cwd }),
+    }),
+  );
+  if (attached !== null) return String(attached.pr);
   const r = await ghCall(["pr", "view", "--json", "number", "-q", ".number"], {
     stderr: "ignore",
     ...(cwd === undefined ? {} : { cwd, env: ghRepoEnv() }),
@@ -1149,16 +1127,6 @@ export async function resolvePr(
  * pair this with a renewal window of their own — `drive.ts`'s heartbeat, the
  * lease's `lastSeen` — and neither may use it alone.
  */
-export function pidAlive(pid: number, host: string): boolean {
-  if (host !== "" && host !== hostname()) return true;
-  try {
-    process.kill(pid, 0);
-  } catch (e) {
-    // EPERM means the pid exists but belongs to another user — alive.
-    if ((e as NodeJS.ErrnoException).code !== "EPERM") return false;
-  }
-  return true;
-}
 
 /**
  * The command a human should run to check whether `pid` is still alive, for the
@@ -1195,89 +1163,4 @@ export function pidCheckCommand(
       ? `powershell.exe -NoProfile -Command "Get-Process -Id ${pid}"`
       : `ps -p ${pid}`;
   return remote ? `ssh ${host} ${check}` : check;
-}
-
-/**
- * Every environment variable that overrides git's own `cwd`-based repository
- * discovery. Any of these exported into this process — a lefthook hook exports
- * `GIT_DIR` and `GIT_WORK_TREE` together, but nothing guarantees only that
- * shape reaches here — silently redirects a `cwd`-anchored `git` call at a
- * DIFFERENT repository than the caller is reasoning about.
- *
- * `GIT_DIR` alone, with no `GIT_WORK_TREE`, is the sharpest case: git then
- * treats the CURRENT DIRECTORY as the work tree while resolving refs from the
- * leaked dir, so `rev-parse --show-toplevel` reports `cwd` — matching whatever
- * anchor a caller checks it against — while `rev-parse HEAD` answers for
- * another repository entirely. `cwd` alone was never sufficient against any of
- * these. `GIT_NAMESPACE` is the same hazard through ref resolution
- * (`refs/namespaces/<ns>/…`) without touching which worktree is reported.
- *
- * ONE list and ONE scrubber, here, rather than a copy per entrypoint. Three
- * copies existed and had already drifted: only drive-status.ts's carried
- * `GIT_NAMESPACE` and the Windows case-folding below, so the other two were
- * strictly weaker against hazards that had been found and fixed once. A
- * measured-and-fixed leak that survives in a sibling copy is the defect, not
- * the duplication.
- */
-export const GIT_LOCATION_VARS = [
-  "GIT_DIR",
-  "GIT_WORK_TREE",
-  "GIT_INDEX_FILE",
-  "GIT_OBJECT_DIRECTORY",
-  "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-  "GIT_COMMON_DIR",
-  "GIT_PREFIX",
-  "GIT_NAMESPACE",
-];
-
-/**
- * `process.env` with every entry in `GIT_LOCATION_VARS` removed — pass as
- * `env:` to any `cwd`-anchored `git` call whose answer must be about the
- * repository at that `cwd`.
- *
- * Windows environment-variable names are case-INSENSITIVE, but a JS object's
- * property deletion is not: an inherited spelling like `Git_Dir` survives an
- * exact-match delete and is still read by git as `GIT_DIR`, reopening the leak
- * this exists to close. POSIX
- * names ARE case-sensitive, so the exact-match form stays correct and cheaper
- * there.
- */
-export function gitIdentityEnv(): Record<string, string | undefined> {
-  const env = { ...process.env };
-  if (process.platform === "win32") {
-    const targets = new Set(GIT_LOCATION_VARS.map((k) => k.toLowerCase()));
-    for (const key of Object.keys(env)) {
-      if (targets.has(key.toLowerCase())) delete env[key];
-    }
-  } else {
-    for (const key of GIT_LOCATION_VARS) delete env[key];
-  }
-  return env;
-}
-
-/**
- * `process.env` with `GH_REPO` removed — the `gh` CLI's equivalent of `GIT_DIR`
- * above: `gh` gives `GH_REPO` precedence over the repository it would otherwise
- * detect from the current directory, ahead even of an explicit `cwd`. Pass as
- * `env:` to any `cwd`-anchored `gh` call whose answer must be about the
- * repository AT that `cwd` — an inherited `GH_REPO` from the ambient
- * environment would otherwise silently redirect it to a different repository
- * regardless of `cwd`. `GH_HOST` is left alone: it selects which host's
- * credentials to use, never which repository, so it carries none of this
- * hazard.
- *
- * Windows environment-variable names are case-insensitive (`gitIdentityEnv()`
- * above documents the same trap), so an exact-match delete leaves an inherited
- * `Gh_Repo` in place there, still honored by `gh`.
- */
-export function ghRepoEnv(): Record<string, string | undefined> {
-  const env = { ...process.env };
-  if (process.platform === "win32") {
-    for (const key of Object.keys(env)) {
-      if (key.toLowerCase() === "gh_repo") delete env[key];
-    }
-  } else {
-    delete env.GH_REPO;
-  }
-  return env;
 }

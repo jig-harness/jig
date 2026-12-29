@@ -1,6 +1,6 @@
 ---
 name: resolve-conflicts
-description: "Resolve the conflicts of a stopped merge, rebase or cherry-pick so both sides' intent survives: map the sides and why each changed, resolve per kind of file, record every decision, check for dropped changes, validate, then conclude; use when a merge, rebase or cherry-pick stops on conflicts, including drive-pr's conflict-resolve round; or to report where past merges conflicted and why."
+description: "Resolve a stopped merge, rebase, or cherry-pick preserving both sides' intent, or report past conflicts. Use whenever git stops on conflicts, including drive-pr conflict rounds."
 argument-hint: "[base-branch]"
 allowed-tools: "Read Edit Write Grep Glob Bash(git *) Bash(gh pr view *) Bash(bun *)"
 ---
@@ -62,11 +62,27 @@ Run every command from the root of the repository with the conflicts. Never
 `cd` into the skill directory: the scripts find the repository, its
 configuration and the operation in progress from the working directory.
 
+### Commands that run the repository's hooks
+
+A commit, a merge that completes without a conflict and a continued rebase
+run the repository's git hooks, whose length Jig does not know. The command
+wrapper (`shared/command.ts`) kills a command and its hooks at 120 seconds
+unless told otherwise, so every such command below passes
+`--timeout-seconds 3600`: an hour lets a slow hook finish and still ends one
+that hangs. Give your shell tool's call a timeout to match. Where the tool's
+own ceiling is shorter, run the command where the wait can outlast it: in a
+pass that has no next turn (a drive pass), drive-pr's
+[foreground wait](../drive-pr/SKILL.md#driver-pass-you-are-headless-and-one-shot);
+in an interactive session, the tool's background mode, or Codex's own
+command session, waited on until the command ends. A command killed at its
+deadline exits `124`; what that leaves and
+how to finish from it is in [Step 7](#a-command-killed-at-its-deadline).
+
 ## Arguments
 
-`$ARGUMENTS` — optional: the base branch to bring the current branch up to
-date with (Step 1). Without it, the skill works on the merge, rebase,
-cherry-pick or revert that has already stopped.
+Optional base branch in the skill's arguments: the base branch to bring the
+current branch up to date with (Step 1). Without it, the skill works on the
+merge, rebase, cherry-pick or revert that has already stopped.
 
 ## Terms
 
@@ -91,7 +107,9 @@ from this side before they are regenerated.
 
 | Script | What it does | Exit codes |
 |--------|--------------|------------|
+| `bun "${CLAUDE_SKILL_DIR}/scripts/start-merge.ts" --base <base> [--remote <remote>] [--pr <number>] [--json]` | Merges `<remote>/<base>` into the checked-out branch, with the earlier base's merge base when the pull request's earlier base was squash- or rebase-merged into `<base>` (Step 1) | 0 merged and committed; 1 a step failed; 2 usage or not in a git work tree; 3 refused, nothing touched; 9 stopped on conflicts, the merge open |
 | `bun "${CLAUDE_SKILL_DIR}/scripts/conflict-map.ts" [--json] [--integration <side>]` | Maps the stopped operation and writes the snapshot. The integration side is `ours` or `theirs`; read-only otherwise | 0 mapped; 2 usage, not in a git work tree, or invalid configuration; 3 nothing in progress, or the stored snapshot is unreadable (it is never replaced) |
+| `bun "${CLAUDE_SKILL_DIR}/scripts/migration-plan.ts"` | Prints the migration sequence, renames and regeneration inputs as JSON from the current map and committed trees | 0 planned; 1 a sequence needs attention; 2 usage or invalid configuration; 3 nothing in progress or no current map |
 | `bun "${CLAUDE_SKILL_DIR}/scripts/record.ts" "<path>" <decision> [--reason "<reason>"] [--command "<command>"] [--dropped "<reason>"]` | Records one path's decision in the snapshot | 0 recorded; 2 usage (unknown path or decision, missing reason, no known regeneration command, or `regenerated` for a path that is not a lockfile or generated file); 3 nothing in progress, or no snapshot for this operation |
 | `bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts" [<output-option>]` | Verifies the resolution; prints the commit-message section. Output options are `--json`, `--message` and `--commit-message` | 0 passes; 1 problems; 2 usage or invalid configuration; 3 nothing in progress, or no snapshot for this operation; 4 needs a human (wins over 1) |
 | `bun "${CLAUDE_SKILL_DIR}/scripts/events.ts" [--json]` | Records the conflicts of the operation just concluded in the [live record](#the-live-record) | 0 recorded, already recorded, or nothing to record; 1 the record could not be written (the conclusion stands); 2 usage or not in a git work tree; 3 the operation is still in progress |
@@ -104,11 +122,12 @@ If an operation has already stopped on conflicts, go to Step 2.
 and let the changelog skill say whether the branch edited the changelog's
 Unreleased or release sections or a version file. It reads the repository's
 configuration as the base holds it, so a branch forked before the repository
-adopted the skill is covered too:
+adopted the skill is covered too (`<remote>` here and below is the
+repository's git remote: `repository.remote`, else `origin`):
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git fetch origin <base>
-bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base origin/<base> --dry-run
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git fetch <remote> <base>
+bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base <remote>/<base> --dry-run
 ```
 
 When it prints `not configured` (the base did not turn the skill on) or
@@ -118,9 +137,9 @@ before merging, so those files cannot conflict and no resolution made to
 another file is thrown away:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base origin/<base>
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git add -A
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git commit -m "chore(changelog): move the branch's changelog edits into a change note"
+bun "${CLAUDE_SKILL_DIR}/../changelog/scripts/convert.ts" --base <remote>/<base>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git add -A
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -m "chore(changelog): move the branch's changelog edits into a change note"
 ```
 
 `convert.ts` refuses on uncommitted changes, so commit or set aside anything
@@ -128,13 +147,33 @@ else first, and prints `attention:` lines for entries it could not move
 cleanly: fix those before committing.
 
 To bring a branch up to date with its base (the `conflict-resolve` round of
-[`/jig:drive-pr`](../drive-pr/SKILL.md) is this case), merge the base
-in, with a base section in the markers:
+[`/jig:drive-pr`](../drive-pr/SKILL.md) is this case), fetch the base and
+merge it in with `start-merge.ts`, which writes conflicts with a base
+section in the markers:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git fetch origin <base>
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git -c merge.conflictStyle=zdiff3 merge origin/<base>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git fetch <remote> <base>
+bun "${CLAUDE_SKILL_DIR}/scripts/start-merge.ts" --base <base> --remote <remote>
 ```
+
+It reads the pull request from `$DRIVE_PR_TARGET`, else the checked-out
+branch's; `--pr <number>` names another. When that pull request was stacked on another branch that has since
+landed on `<base>` by squash or rebase, the forge records the move onto
+`<base>`, and the script takes the point where this branch left the earlier
+branch as the merge base: the earlier branch's changes, on both sides under
+different commits, then cannot conflict, and only this branch's own changes
+can. The prepared merge message names the earlier branch and the pull
+request that landed it, and records the base as a `Merge-base:` line, which
+Step 2's map reads and the merge commit keeps. In every other case it runs
+git's own merge, and says why the earlier base did not apply.
+
+It exits `0` merged and committed (nothing to resolve: go on to validate and
+push), `9` stopped on conflicts with the merge open (go on to Step 2), `3`
+refused before touching anything (an operation already open, staged
+changes, or local changes the merge would overwrite: finish or set those
+aside first), `1` a step failed (its message names which; a merge left open
+after a refused commit is concluded with a commit, or ended with an abort
+of the merge). `--json` prints the report on stdout.
 
 Never rebase or force-push a branch that has an open pull request under a
 drive: the drive syncs by merging, and rewriting the branch's history
@@ -154,8 +193,9 @@ integration side and the merge base, and for every conflicted path:
 - its **kind**: `both-modified`, `both-added`, `deleted-by-ours`,
   `deleted-by-theirs`, `added-by-ours`, `added-by-theirs` or `both-deleted`;
 - its **class**: `lockfile` (by file name), `generated` (by the
-  repository's configuration or its change-area catalog), `binary` or `text`,
-  with the regeneration command for the derived classes;
+  repository's configuration or its change-area catalog), `migration` (a
+  sequenced SQL file), `binary` or `text`, with the regeneration command for
+  the derived classes;
 - its conflict regions (line ranges);
 - the **intent** of each side: the commits that changed the path since the
   merge base (at most 20 per side), and, for a path one side deleted, where
@@ -180,7 +220,7 @@ Markers without a base section hide what each side changed. While a path is
 still unmerged and before you edit it, re-create its markers with one:
 
 ```bash
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git checkout --conflict=zdiff3 -- <path>
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git checkout --conflict=zdiff3 -- <path>
 ```
 
 `--json` prints the full map, including each region's ours, base and theirs
@@ -190,8 +230,20 @@ text.
 
 Decide from the intents, never from which side "looks newer".
 
+Before resolving individual paths, capture the migration plan. It finds
+sequenced SQL and metadata that Git merged cleanly as well as conflicted
+paths. Use an absolute scratch file outside the worktree for `<plan-file>`:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file "<plan-file>" --stdout-exit-code 1 -- bun "${CLAUDE_SKILL_DIR}/scripts/migration-plan.ts"
+```
+
+- **Sequenced database migration.** Apply each [migration plan](#apply-a-migration-plan)
+  before resolving that sequence's SQL, journal or snapshots individually.
+  The `moves` and `regenerate` lists name the work, including cleanly
+  merged paths that need to move or be rebuilt.
 - **Lockfile or generated file.** Take the integration side
-  with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git checkout <side-option> -- "<path>"`,
+  with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git checkout <side-option> -- "<path>"`,
   substituting `--ours` or `--theirs` for `<side-option>` as the map requires. Resolve the
   sources it is built from first, then run the regeneration command the map
   printed (in the directory it names) and stage the result. Never edit a
@@ -199,7 +251,7 @@ Decide from the intents, never from which side "looks newer".
 - **Deleted on one side, changed on the other.** Find where the code went:
   `renamedTo`, or a search for the changed symbol. Carry the change there, or
   record why it no longer applies, then remove the old path with
-  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rm -- "<path>"` (decision
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git rm -- "<path>"` (decision
   `deleted`) or keep it (decision `ours`, `theirs` or `combined`).
 - **Text.** Combine both changes where both intents still hold (`combined`).
   Keep one side only when the other change is superseded by it or already
@@ -214,8 +266,70 @@ Then look beyond the markers. A clean textual merge can still break a caller
 on the other side: search for uses of anything either side renamed, removed
 or changed the signature of, and fix them as part of the resolution.
 
-Stage every resolved path with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git add -- "<path>"`,
-or record its removal with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rm -- "<path>"`.
+Stage every resolved path with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git add -- "<path>"`,
+or record its removal with `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git rm -- "<path>"`.
+
+### Apply a migration plan
+
+A migration runs in the order its filename's leading number names. A
+different migration on the same number must run after the integration
+side's migrations. When a branch addition would run within the
+integration history, the plan keeps that history and assigns the pending
+branch migrations the next numbers in their original order.
+
+For a plan with `moves`, read each move's committed `from` from its recorded
+`commit`, so a shared filename or a chain of renames cannot overwrite a
+source. Restore the files in `integration.paths` from `integration.commit`,
+remove the obsolete paths listed in `remove`, and write the committed
+migration bytes and executable bit at each move's `to`. Stage those paths.
+If the plan reports a problem, resolve its cause before proceeding. A
+detected migration directory without a suitable regeneration command needs a
+repository command configured in `resolve_conflicts.sequenced_migrations`
+before renumbering.
+
+Once the sources are ready, if `regenerate` lists paths and the sequence
+supplies a `command`, run it from the repository root. Its input is the
+saved JSON plan. Each entry is keyed by
+`directory`, and `regenerate` names the files to rebuild. Use the command
+for the host and pass the configured shell command unchanged as one
+argument to that shell.
+
+On Unix:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file "<plan-file>" -- sh -c "<command>"
+```
+
+On Windows:
+
+```powershell
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdin-file "<plan-file>" -- cmd.exe /d /s /c "<command>"
+```
+
+For a sequence with no moves, start a conflicted metadata path from the
+integration version listed in `integration.paths`. If there is no
+sequence command, the plan's `fallback` lists the existing per-path
+generators from the configuration or change-area catalog. Run those
+commands in their listed directories under the generated-file rule.
+For a path with no declared command, find the repository generator
+that rebuilds it and record `regenerated` with `--command`. If no
+generator can rebuild a required path, report the missing
+capability and go to Step 8. Record `escalate` on an affected mapped
+path when one exists.
+
+Preserve the integration side's existing snapshots when renumbering.
+Preserve the committed integration journal as the prefix, its entries in
+their committed order even where that is not sequence order. Append the
+migrations the integration side does not commit, in sequence order; with a legacy Drizzle journal, give
+them strictly increasing timestamps greater than every integration entry's.
+Stage the rebuilt files and record `regenerated` for each one that
+conflicted. Never combine a journal or snapshot by hand.
+
+Record any old migration path kept at the integration content with the
+corresponding side and say where the branch's migration moved. Record
+an old path removed by renumbering as `deleted`, with the new path as
+the reason. The check verifies the exact committed migration at each planned
+destination and accepts verified new paths as part of the operation.
 
 ## Step 4: Record each decision
 
@@ -356,6 +470,15 @@ It fails (exit 1), listing each problem with its file and line, when:
    hand counts only with a nonempty `why`. A side's own lines under
    its own decision always fail.
 
+The check also verifies every sequenced migration added on either side.
+The staged SQL and file mode must match the committed input at the required
+path, even when a decision acknowledges deletion or rewriting. It checks
+that the journal keeps the integration journal's entries as committed and
+then lists every staged migration the integration side does not commit
+once in order, that the required
+snapshots are present, and that renumbering preserves the integration side's
+snapshots.
+
 Fix what it reports and run it again. Exit 4 means a path is recorded as
 `escalate`: go to Step 8. Exit 3 means the snapshot is missing or belongs to
 another operation: run `bun "${CLAUDE_SKILL_DIR}/scripts/conflict-map.ts"`,
@@ -371,12 +494,28 @@ in the resolution report. An optional command supplements this review; a
 passing command does not establish that its prose obligation is satisfied.
 Fix violations, stage and record any manual changes, and repeat Step 5.
 
+For a base merge inside a drive, refresh the worktree's dependencies before
+running the validation plan. The command compares the staged resolution with
+the pre-merge branch, so it also sees dependency inputs Git merged cleanly.
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/dependency-install.ts"
+```
+
+Keep the JSON outcome for the resolution and round reports. Record each
+attempted install's directory, command and outcome. If it fails, stop before
+validation or committing and name the dependency install failure and its
+diagnostic in the round report. Report a detection or configuration error
+as such if the install never started. If a repair changes staged dependency
+inputs, run the install check again before validation.
+
 Never conclude a merge that does not build. Run the repository's checks over
 the resolved tree:
 
 - inside a drive, the round's validation plan from drive-pr
   (`bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/round-plan.ts"`), which
-  covers the uncommitted tree;
+  covers the uncommitted tree: an open merge whose conflicts are all
+  resolved is planned against the merge base its commit will have;
 - otherwise the repository's gate command, `gates.command`
   (`bun "${CLAUDE_SKILL_DIR}/../fix-ci/scripts/consumer-config.ts"` prints
   it), or the checks its instruction file names.
@@ -392,13 +531,19 @@ nothing unless it passes:
 
 ```bash
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file conflict-message.txt -- bun "${CLAUDE_SKILL_DIR}/scripts/check-resolution.ts" --commit-message
-bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git commit -F conflict-message.txt
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git commit -F conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git clean -f -- conflict-message.txt
 bun "${CLAUDE_SKILL_DIR}/scripts/events.ts"
 ```
 
+When Step 6 ran a dependency install, append its directory and command to
+the prepared commit message after `--commit-message` succeeds and before
+committing, so the resolution record carries the same evidence as the round.
+
 Run these commands in order, starting the next only after the preceding
-command exits `0`. Before the first, confirm that no `conflict-message.txt`
+command exits `0`; a commit that exits `124` is finished as
+[A command killed at its deadline](#a-command-killed-at-its-deadline) says.
+Before the first, confirm that no `conflict-message.txt`
 exists in the worktree: if one does, it is not this run's, so stop and report
 it rather than overwrite it and then clean it away. The message file is written only on success and removed
 once the commit has used it, so the worktree is left clean; record the
@@ -424,7 +569,7 @@ for the first stop, `conflict-section-2.txt` for the second, and so on.
 Before writing each one, confirm that no file of that name exists yet: if one
 does, it is not this run's, so stop and report it rather than overwrite it and
 later clean it away.
-After that command succeeds, run `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --env GIT_EDITOR true -- git rebase --continue`,
+After that command succeeds, run `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 --env GIT_EDITOR true -- git rebase --continue`,
 which keeps the replayed commit's own message without opening an editor the
 wrapper gives no terminal. Every
 further stop is a new operation: map, resolve, record and check it again.
@@ -448,8 +593,126 @@ standing: say so in your report. Mapping the next stop of a rebase records the
 earlier stop first, so a rebase that stops several times leaves its events
 even when only the last one is recorded by hand.
 
+Before any push of the concluded operation, put the issue key in its
+commits where the repository sets `pull_requests.commit_prefix`; it does
+nothing where it does not:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/commit-prefix.ts" [--branch <head branch>]
+```
+
+It rewords each unpushed commit that lacks the prefix, the merge commit and
+replayed commits included, keeping trees, parents and authors; pass
+`--branch` with the pull request's head branch on a detached tree. Exit `4`
+names a commit already pushed without it: report it, since rewriting it needs
+a force-push a person decides on. Run it after the events are recorded: a
+recorded conflict stays identified by its operation when its commit is
+reworded.
+
 Inside a drive, carry on with the drive's own steps (validation and push)
 after concluding.
+
+### A command killed at its deadline
+
+A [hook-running command](#commands-that-run-the-repositorys-hooks) that
+exits `124` was killed at its deadline, its hooks with it. Read
+`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status` first: a
+hook killed midway can leave a change of its own (a formatter's edit, a stash
+it never restored), and that change is settled before anything is run again.
+Then finish from where the command stopped, by the state git shows, running
+a command again with a longer deadline, `--timeout-seconds 7200`, in place of
+the hour. Never commit outside this procedure or skip the hooks
+(`--no-verify`) to get past it. Inside a drive pass, whose own deadline the
+longer one would outrun, still take every step below that runs no hook (the
+clean-up after a commit that landed), but run no
+hook-running command again: stop there as for a hung hook, below. A reset
+runs the hook for an index change, so it carries the hour's deadline and,
+killed there, is a hung hook too.
+
+- **The concluding commit of a merge, a cherry-pick or a revert.** Look at
+  the commit first, never at the operation's marker: git moves the branch
+  before its last hook and removes `MERGE_HEAD`, `CHERRY_PICK_HEAD` or
+  `REVERT_HEAD` after it, so a marker can outlive a commit that landed. When
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git log -1` shows
+  the concluding commit with the recorded section, it landed and only a
+  later hook was killed. First look for a pending autostash
+  (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rev-parse --git-path MERGE_AUTOSTASH`
+  names the file): when it exists, stop and report it as for a hung hook,
+  because a quit would save it to the stash list instead of restoring the
+  changes. Otherwise clear a leftover marker with the operation's quit
+  (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git merge --quit`,
+  or the same with `cherry-pick` or `revert`; a quit deletes refs, which runs
+  the reference-transaction hook, so it is a hook-running command), then run
+  `git clean` and `events.ts` as above. Otherwise the commit was not made. The staged
+  resolution, the snapshot and `conflict-message.txt` are intact, and the
+  message file is this run's, so start again at the commit, not at the
+  command that wrote the file: commit with the longer deadline, then run
+  `git clean` and `events.ts`.
+- **The changelog conversion commit (Step 1).** When
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git log -1` shows the
+  conversion commit, it landed and only a later hook was killed: go on to
+  the merge. Otherwise the converted files are still staged: commit them
+  with the longer deadline, then merge.
+- **The merge (Step 1).** A merge can run a hook even when it stops on
+  conflicts (a cached resolution written to the index runs the hook for an
+  index change), so where it was killed decides the state.
+  Read the ancestry first, because git moves the branch before its last hook
+  and removes `MERGE_HEAD` after it:
+  - The base already in the branch
+    (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git merge-base --is-ancestor <remote>/<base> HEAD`
+    exits `0`): the merge landed and only a later hook was killed, with
+    `MERGE_HEAD` possibly still in place. Commit nothing, which would add a
+    second, empty commit. Look for a pending autostash first (`merge.autoStash`;
+    the `MERGE_AUTOSTASH` check above): when it exists, stop and report it, since a quit would
+    save it to the stash list and the working changes would stay absent.
+    Otherwise clear the leftover state with
+    `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git merge --quit`
+    (a quit deletes refs and can run the reference-transaction hook, so in a
+    drive pass it is a hook-running command: stop there as for a hung hook
+    instead of running it). Nothing else is left to do.
+  - Otherwise, with `MERGE_HEAD` in place and no unmerged path (killed while
+    the commit message was prepared or checked): conclude it with
+    `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 7200 -- git commit --no-edit`,
+    which keeps git's prepared merge message.
+  - Otherwise, with `MERGE_HEAD` in place and unmerged paths still listed
+    (the merge stopped on conflicts, and a hook was killed after a cached
+    resolution covered some of them): the merge is under way. Reset nothing;
+    map and resolve the remaining conflicts from Step 2.
+  - Otherwise the index holds the base's changes, staged, with no
+    `MERGE_HEAD` (killed in the hook that runs before a merge commit, or
+    after the index write of a merge, before git recorded it). Committing would make a
+    single-parent commit that hides the merge, so return the index and the
+    working tree to the branch's commit with
+    `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git reset --merge`
+    and run the merge again with the longer deadline; the conflicts, if
+    there are any, show again and are resolved from Step 2.
+- **The continued rebase.** When the rebase still stands at the same stop
+  with its resolution staged, continue it with the longer deadline. When it
+  has moved on, take what it shows as you would after a continue that
+  exited `0`: a further stop, or the rebase done. When it is still in
+  progress with commands remaining and no conflicted path (killed in a hook
+  while it made a pick's commit or after), continue it with the longer deadline.
+  When the last pick committed and no commands remain but the head is still
+  detached (killed before the branch was attached again), continue it with
+  the longer deadline: that finishes the rebase. When
+  `git status` still reports a rebase in progress but with no commands
+  remaining and the branch checked out again, the rebase finished and only
+  its last hook was killed; a further continue fails on the moved branch.
+  The rebase's own closing steps (restoring an autostash, moving the
+  branches an `--update-refs` rebase carries) run after that hook, and
+  clearing the state discards the queue of them: when
+  the rebase's state directory still holds an `autostash` or `update-refs`
+  file (`bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rev-parse --git-path rebase-merge`
+  names it), stop and report it, as for a hung hook. Otherwise clear the leftover state with
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rebase --quit`
+  and go on as after a rebase done.
+
+A command killed at the longer deadline too is treated as a hung hook: stop
+with the operation open (or the merge reset, or the conversion still
+staged), the message and section files
+and the snapshot in place, and report the command, its deadline and what
+`git status` shows.
+Inside a drive, the round ends there and its report says so.
 
 ## Step 8: Escalation
 
@@ -460,12 +723,21 @@ each question.
   you see (keep ours, keep theirs, a combination you describe), then record
   their answer as the decision and continue from Step 5.
 - **Unattended (a drive's repair round):** abort with
-  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git <operation> --abort`, substituting the stopped operation
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --timeout-seconds 3600 -- git <operation> --abort`, substituting the stopped operation
   (`merge`, `rebase`, `cherry-pick` or `revert`). Then verify the tree is clean:
-  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status --porcelain --untracked-files=no` must print nothing,
-  and `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rev-parse -q --verify MERGE_HEAD` must exit non-zero.
-  Print the questions on stderr and exit non-zero. That is
-  how drive-pr's `conflict-resolve` round hands a conflict to a human.
+  `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git status --porcelain --untracked-files=normal --ignore-submodules=none` must exit 0 and print nothing.
+  For a merge, `bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" -- git rev-parse -q --verify MERGE_HEAD` must exit nonzero.
+  Report the questions, any abort failure and any paths still present on
+  stderr. Under a drive, write the [round report](../drive-pr/SKILL.md#8-report-and-hand-off)
+  to `.context/scratch/round-report.json`, with the reason the operation
+  could not conclude, then record it before returning a nonzero exit:
+
+  ```bash
+  bun "${CLAUDE_SKILL_DIR}/../drive-pr/scripts/round-report.ts" .context/scratch/round-report.json
+  ```
+
+  The driver checks for files the round created even if the pass already
+  aborted its merge.
 
 ## The live record
 
@@ -546,7 +818,19 @@ resolve_conflicts:
   generated:
     - paths: ["docs/index.md", "src/generated/**"]
       command: bun run generate
+  sequenced_migrations:
+    - directory: db/migrations
+      journal: db/migrations/journal.json
+      snapshots: ["db/migrations/meta/{sequence}.json"]
+      command: bun run rebuild:migrations
 ```
+
+`sequenced_migrations` declares directory-specific migration sequences and
+the commands that rebuild their metadata. A tracked legacy Drizzle
+`meta/_journal.json` supplies the directory, journal and snapshot template
+when no entry declares that directory. The
+[configuration reference](../../CONFIGURATION.md#procedure-skills) defines
+the supported paths and journal formats.
 
 `obligations` defaults to an empty list. Each entry has nonempty `check`
 text and an optional nonempty `command`, run from the repository root with
@@ -577,9 +861,10 @@ class `generated` and the source `catalog` in the map. The catalog states what
 a generator writes once; `resolve_conflicts.generated` is for the files it does
 not declare. A path is classified by the first of these that matches:
 
-1. `resolve_conflicts.generated`, in the order written;
-2. the catalog's `generated[].outputs`, in the catalog's order;
-3. the built-in lockfile table below.
+1. a declared or detected migration sequence;
+2. `resolve_conflicts.generated`, in the order written;
+3. the catalog's `generated[].outputs`, in the catalog's order;
+4. the built-in lockfile table below.
 
 An entry in the list above therefore overrides the catalog and the table, and
 the catalog overrides the table. The following problems are reported, never
@@ -640,14 +925,38 @@ bun "${CLAUDE_SKILL_DIR}/scripts/history.ts"               # the last 30 days
 bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --days 90
 bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --since 2026-01-01 --until 2026-03-31
 bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --all --json
+bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --propose-serialize  # areas to serialize
+bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --rates --out <file>  # conflict rates per path
 ```
+
+`--propose-serialize` prints, instead of the report, each area of the
+change-area catalog (`drive.change_areas_catalog`) that a hotspot lies in
+alone and that is not yet serialized, as the `serialize: true` line to add,
+with the hotspots behind it; hotspots no single area holds are listed
+apart. It writes nothing: show the lines to the person, who decides.
+
+`--rates` prints, instead of the report, the range's [conflict rates](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) as
+`merge-conflict-rates/v1` JSON: for each path, `merged`, the merged pull
+requests that changed it and whose conflicts were observed, `conflicted`, how
+many of those met a conflict before they merged, and `unknown`, those that
+were not observed. The merged pull requests come from the forge, one listing
+of the range through its governed transport; `--cohort-cache <file>` keeps
+that listing, so the next run lists only what changed since. A pull request
+counts as conflicted when a replayed merge or the live record names it or
+lies in its own history, and as clean only when the replay reached its head,
+replayed every merge of that history and the forge records no force-push of
+its branch. `--out <file>` writes the rates there whole instead of printing
+them. When the listing fails or reaches its bound of 1,000 pull requests, it
+writes nothing, keeps a file already at `--out`, says why, and exits 3. The
+dispatcher refreshes these rates itself once a day; run it by hand to see
+which files conflict most often per pull request.
 
 A bare date (`YYYY-MM-DD`) is a day in UTC: `--since` starts at its
 midnight, and `--until` ends after it. A time carries its offset from UTC
 (`2026-01-01T09:00:00+02:00`, or `Z` for UTC itself), so no range depends on
 the machine's time zone.
 
-It [replays](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) every merge commit the repository's refs reach in the range
+It [replays](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#merge-replay) every merge commit the repository's refs reach in the range
 (fetched pull-request heads such as `refs/pull/*/head` included; the stash
 and a forge's synthetic `refs/pull/*/merge` commits, under `refs/remotes/`
 too, left out): it merges the
@@ -727,6 +1036,43 @@ its `Conflicts resolved:` section recorded).
 | 0 | the report was printed |
 | 1 | a git call failed |
 | 2 | usage error, not inside a git repository, invalid configuration, git older than 2.43, or a partial clone with git older than 2.45 |
+
+### Hotspots into the learning loop
+
+When the person asks for the hotspots to be acted on, and
+[reflection](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) is on,
+turn each hotspot into a finding of the [`reflect`](../reflect/SKILL.md)
+skill, its cause as the finding's class. Write the report to a file outside
+the repository's tracked files (`<scratch>`), then pass it on:
+
+```bash
+bun "${CLAUDE_SKILL_DIR}/../../shared/command.ts" --stdout-file <scratch>/merge-conflicts.json -- bun "${CLAUDE_SKILL_DIR}/scripts/history.ts" --json
+bun "${CLAUDE_SKILL_DIR}/../reflect/scripts/reflect.ts" hotspots <scratch>/merge-conflicts.json
+```
+
+Each hotspot becomes one finding in the worktree's reflection journal: the
+path as its `target`, its most frequent cause as its `class`, its count,
+range and causes in its title and description with what the measurement
+could not see (skipped merges, the cause's hand-checked accuracy, and the
+report's own `limits`, a shallow clone included, so the finding still says
+them once the report file is gone), and the report's remedy as its `suggested_fix`. The output lists each hotspot with what happened to it:
+`noted`, `updated` (the journal held it, and it now has the new count),
+`unchanged`, `sending` (a cut-off send may have stored it), or `stored` (the
+store already records it, with its status). A stored hotspot gets a new
+finding only once its fix is `implemented` and the report's range starts
+after that decision, so every merge measured came after the fix. With
+reflection off it prints `{"on": false}` and writes nothing. Exit 2 means
+the file is not a `merge-conflicts/v1` report, or one this version of
+`history.ts` could not have written: a time without its offset, a merge
+outside the range, or totals, paths, hotspots or limits other than the ones
+its merges give; exit 3, that the store is
+unavailable; exit 1, that the store answered with something that is not its
+events. On exit 2, 3 or 1 nothing was noted.
+
+Then run [`/jig:reflect`](../reflect/SKILL.md): its plan escalates a cause
+that recurs across hotspots to one tracker issue like any other class, and
+[`/jig:review-reflections`](../review-reflections/SKILL.md) proposes the
+change. Keep each hotspot finding's class: it is the measured cause.
 
 ## Related skills
 

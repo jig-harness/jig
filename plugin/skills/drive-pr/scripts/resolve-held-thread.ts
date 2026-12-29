@@ -46,7 +46,7 @@
  * fails.
  *
  * And the stamp is PER HOLD rather than PR-global, which is what makes it
- * survive a second driver. This state file is shared by every
+ * survive a second driver. This stored state is shared by every
  * driver working the PR, so a single `state.verifiedSha` was moved by
  * whichever of them pushed last and then vouched for all of them: driver A
  * holds a thread and stalls before pushing its fix, driver B pushes unrelated
@@ -106,53 +106,34 @@ interface LiveComment {
 
 /**
  * A comment landing AFTER the held reply is compatible with that reply only
- * when it is a reviewer bot's own automated confirmation. The strict "the held
- * reply is the latest comment" check exists to catch a human changing the
- * outcome; reviewer bots post a confirming follow-up within seconds of an
- * outcome reply, and `finish-round.ts` reaches this script only after a push
- * and a reviewer wait, so every hold used to lose that race (4–5 cycles, ~20
- * minutes, on one measured PR).
- *
- * The identity+shape predicate itself now lives in `./lib/bot-confirmation.ts`
- * — shared with `finish-round.ts`'s own pre-push untriaged-thread guard: that
- * guard used to judge strictly against the literal latest comment, so it
- * refused the round on the very confirmation this function exists to tolerate,
- * whenever CodeRabbit's confirmation landed before the push rather than during
- * this script's own post-push wait. One predicate for both callers is what
- * keeps them from drifting apart on the identical question again.
+ * when it is transparent: a listed review bot's confirmation, or its chat
+ * acknowledgement carrying no finding (`./lib/bot-confirmation.ts`, the one
+ * predicate `finish-round.ts`'s pre-push guard and the status gate share).
+ * Bots post such a follow-up within seconds of an outcome reply, and this
+ * script runs only after a push and a reviewer wait, so without it every
+ * hold would lose that race; a person's comment still refuses.
  */
-function isTrustedBotConfirmation(c: LiveComment): boolean {
-  return isTrustedBotConfirmationShared(
+function isTransparentFollowUp(c: LiveComment): boolean {
+  return isTransparentFollowUpShared(
     { authorLogin: c.author?.login ?? null, body: c.body },
     qualifyingOutcome,
   );
 }
 
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { isTrustedBotConfirmation as isTrustedBotConfirmationShared } from "./lib/bot-confirmation.ts";
+import { isTransparentFollowUp as isTransparentFollowUpShared } from "./lib/bot-confirmation.ts";
 import { fail, isDigits, runMain, short } from "./lib/cli.ts";
 import { qualifyingOutcome } from "./lib/outcome.ts";
 import {
-  ghCall,
-  git,
-  readTimeoutEnv,
-  resolvePr,
-  run,
-  tsArgv,
-} from "./lib/proc.ts";
-import { TRUSTED_ASSOCIATIONS } from "./summary-findings.ts";
-
-const here = dirname(fileURLToPath(import.meta.url));
-const driveState = join(here, "drive-state.ts");
-const resolveThread = join(
-  here,
-  "..",
-  "..",
-  "resolve-review-comments",
-  "scripts",
-  "resolve-thread.ts",
-);
+  heldThreadMayResolve,
+  resolveHeldUnlessAlertOpen,
+} from "./lib/scanner-sweep-guard.ts";
+import { ghCall, git, readTimeoutEnv, resolvePr } from "./lib/proc.ts";
+import { runDriveState } from "./lib/state/client.ts";
+import {
+  repositoryAuthorTrust,
+  verifyGitHubComment,
+} from "../../../shared/trusted-authors.ts";
+import { valueAt } from "../../../shared/guards.ts";
 
 function prefixLines(prefix: string, text: string): string {
   return text
@@ -167,7 +148,7 @@ async function main(): Promise<number> {
   // Validated, not trusted verbatim: an override of `0` — or any non-positive
   // value — would silently reintroduce the exact unbounded hang this deadline
   // exists to prevent, and a non-numeric override is refused for the same
-  // reason a malformed drive-state file is refused rather than coerced:
+  // reason a malformed drive state is refused rather than coerced:
   // guessing a fallback here would hide a misconfiguration behind a script that
   // otherwise looks like it is bounding calls it is not.
   for (const name of ["GH_CALL_TIMEOUT", "DRIVE_PR_HELPER_TIMEOUT"]) {
@@ -239,7 +220,7 @@ async function main(): Promise<number> {
   // that race is real but harmless: `claim-held`'s own atomic check is what
   // actually decides whether this resolve proceeds, and it re-derives the
   // same answer from a fresh, locked read.
-  const heldRes = await run(tsArgv(driveState, ["held", pr]), {
+  const heldRes = await runDriveState(["held", pr], {
     stderr: "inherit",
   });
   if (heldRes.code !== 0) return heldRes.code;
@@ -376,8 +357,8 @@ async function main(): Promise<number> {
   // are what "this push carries the promised fix" reduces to, and why folding
   // the check and the removal into one lock hold is what makes two concurrent
   // resolves on this key mutually exclusive.
-  const claimRes = await run(
-    tsArgv(driveState, [
+  const claimRes = await runDriveState(
+    [
       "claim-held",
       pr,
       "--key",
@@ -386,7 +367,7 @@ async function main(): Promise<number> {
       "thread",
       "--pushed-sha",
       pushedSha,
-    ]),
+    ],
     { stderr: "inherit" },
   );
   if (claimRes.code !== 0) return claimRes.code;
@@ -464,8 +445,8 @@ async function main(): Promise<number> {
   // has no swallowed-failure escape hatch: a failure to persist the restore is
   // fatal here too — see the fallback message below.
   async function restoreOrDie(why: string): Promise<void> {
-    const r = await run(
-      tsArgv(driveState, [
+    const r = await runDriveState(
+      [
         "restore-held",
         pr,
         "--key",
@@ -493,8 +474,8 @@ async function main(): Promise<number> {
         claimed.actor,
         "--verified-sha",
         claimed.verifiedSha,
-      ]),
-      { stdout: "ignore", stderr: "pipe" },
+      ],
+      { stderr: "pipe" },
     );
     if (r.code === 0) {
       console.error(
@@ -611,7 +592,7 @@ async function main(): Promise<number> {
   // leaves at worst a harmless stale entry for a later round's own triage to
   // notice, exactly the residual the ORIGINAL comment already accepted.
   async function dropReheldKey(): Promise<void> {
-    const heldKeys = await run(tsArgv(driveState, ["held-keys", pr]), {
+    const heldKeys = await runDriveState(["held-keys", pr], {
       stderr: "ignore",
     });
     if (
@@ -642,11 +623,21 @@ async function main(): Promise<number> {
       recheckParsed as { data?: { node?: { isResolved?: unknown } } }
     )?.data?.node?.isResolved;
     if (stillResolved !== true) return;
-    await run(tsArgv(driveState, ["release-held", pr, "--key", key]), {
-      stdout: "ignore",
+    await runDriveState(["release-held", pr, "--key", key], {
       stderr: "ignore",
     });
   }
+
+  // A `moot` on a thread GitHub's code scanning account opened is never held
+  // now (`mootHeld`), but a hold recorded before that rule still drains here:
+  // its alert, not the push, is what proves it. The alert reads run first, so
+  // only the checks below stand between the last read and the mutation; an
+  // unreadable opening comment (`null`) restores the hold there.
+  const mayResolve = await heldThreadMayResolve(
+    key,
+    claimed.outcome,
+    helperTimeoutSec,
+  );
 
   const staleCheck = await ghCall(
     [
@@ -658,7 +649,8 @@ query($id:ID!){
   node(id:$id){
     ... on PullRequestReviewThread{
       isResolved
-      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation body author{ login } } }
+      repository{ nameWithOwner }
+      comments(first:100){ pageInfo{ hasNextPage } nodes{ url authorAssociation viewerDidAuthor body author{ login } } }
     }
   }
 }`,
@@ -770,13 +762,19 @@ query($id:ID!){
   // comment, or any body this script does not recognize, still refuses.
   const heldIdx = nodes.findIndex((n) => n.url === claimed.commentUrl);
   const later = heldIdx === -1 ? [] : nodes.slice(heldIdx + 1);
-  if (heldIdx === -1 || !later.every(isTrustedBotConfirmation)) {
+  if (heldIdx === -1 || !later.every(isTransparentFollowUp)) {
     await restoreOrDie(
       `thread '${key}''s latest comment moved past the hold's own reply — a newer comment landed since it was held`,
     );
     return 2;
   }
-  const heldReply = nodes[heldIdx];
+  const repo = valueAt(threadNode, "repository", "nameWithOwner");
+  const heldReply = await verifyGitHubComment(
+    nodes[heldIdx],
+    repositoryAuthorTrust(typeof repo === "string" ? repo : "", {
+      timeoutSec: typeof repo === "string" ? helperTimeoutSec : 0,
+    }),
+  );
   // The URL alone is not enough: a
   // GitHub comment keeps its permalink when EDITED, so a trusted
   // `**accepted**`/`**moot**` reply whose outcome token was later removed or
@@ -784,9 +782,7 @@ query($id:ID!){
   // recorded. Re-derive the outcome from the SAME live body this URL check
   // just confirmed is current, and require it to still equal what was held.
   const heldOutcome =
-    heldReply !== undefined &&
-    heldReply.authorAssociation !== null &&
-    TRUSTED_ASSOCIATIONS.has(heldReply.authorAssociation)
+    heldReply !== undefined && heldReply.authorRepositoryWriter === true
       ? qualifyingOutcome(heldReply.body ?? "")
       : null;
   if (heldOutcome === null || heldOutcome.outcome !== claimed.outcome) {
@@ -826,10 +822,16 @@ query($id:ID!){
     return 2;
   }
 
-  const mutation = await run(tsArgv(resolveThread, [key]), {
-    timeoutSec: helperTimeoutSec,
-    stderr: "inherit",
-  });
+  // Over an unsettled alert the thread stays open with the hold drained
+  // (stdout `false`), the state `triage-thread.ts` leaves a fresh code-scanning
+  // moot in — `finish-round.ts` reports it `left-open`, counts it triaged
+  // (`awaitsAlert`), and the replied-thread sweep closes it once the alert is
+  // fixed, closed or dismissed.
+  const mutation = await resolveHeldUnlessAlertOpen(
+    key,
+    mayResolve,
+    helperTimeoutSec,
+  );
   if (mutation.code !== 0) {
     await restoreOrDie("resolveReviewThread failed or timed out");
     return mutation.code;

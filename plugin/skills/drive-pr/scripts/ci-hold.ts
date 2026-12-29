@@ -1,39 +1,42 @@
 #!/usr/bin/env bun
-import { retryAttempts } from "../../../shared/retry.ts";
+import { failFinalCiRead } from "./lib/driver/failure-kind.ts";
+import { parseCiHoldArgs } from "./lib/ci-hold-args.ts";
+import {
+  requiredFailurePush,
+  resolveUnobservedHold,
+} from "./lib/ci-hold-unobserved.ts";
+import { refuseRace, releaseHeldLabel } from "./lib/ci-hold-release.ts";
 
 /**
- * Own the repository's temporary CI-hold label (`ci.hold_label`) without ever
- * deleting another actor's transition. The GitHub timeline event id is the
- * compare-and-set token. A repository without a hold label has nothing to
+ * Own the repository's temporary CI-hold label (`ci.hold_label`). The GitHub
+ * timeline event id is the compare-and-set token: the drive removes only the
+ * transition it recorded. The label is a CI cost setting, not a signal to the
+ * drive, so a live label the drive holds no record of (one an earlier run
+ * lost track of, a dead drive left, or anyone else added) is adopted
+ * (`adopted`), never a reason to stop. A repository without a hold label has nothing to
  * own: `ensure`, `release` and `rollback` print `disabled` and succeed, and
  * `final-ready` proves the required checks on the exact head directly.
  *
  * Usage:
  *   ci-hold.ts ensure [PR] --expect-head SHA
- *   ci-hold.ts release [PR] --expect-head SHA
+ *   ci-hold.ts release [PR] --expect-head SHA [--expect-transition ID]
  *   ci-hold.ts rollback [PR] --expect-head SHA
  *   ci-hold.ts final-ready [PR] --expect-head SHA [--require-success]
  *
- * `--require-success` (final-ready only) additionally requires every
- * required check (`lib/ci-policy.ts`) to have concluded `success`, not
- * merely `completed` — see `finalReady`'s own doc comment for why this is
- * opt-in rather than the default.
+ * `--require-success` requires completed checks to succeed, for final-ready only.
+ *
+ * `ensure`'s stdout outcomes are listed in `lib/ci-hold-unobserved.ts`.
  */
 
 import {
   checkRunWatermark,
-  ciHoldTransitions,
   completedHoldPrecondition,
-  completedRequiredCi,
   type LabelTransition,
+  mayMutateHold,
   mutationProven,
   ownsHeldTransition,
-  type PrSnapshot,
-  parseCheckRuns,
-  parsePrSnapshot,
-  requiredCiStartedAt,
-  requirementsWithoutRun,
 } from "./lib/ci-hold.ts";
+import { finalReady } from "./lib/ci-hold-final-ready.ts";
 import { type CiPolicy, ciPolicy, holdLabelPolicy } from "./lib/ci-policy.ts";
 import { fail, isDigits, isGitSha, runMain } from "./lib/cli.ts";
 import { ghCall, git, gitCallTimeoutSeconds, resolvePr } from "./lib/proc.ts";
@@ -42,15 +45,27 @@ import {
   resolveFenceContext,
 } from "./lib/state/lease.ts";
 import { lockHeartbeatMs } from "./lib/state/lock.ts";
-import { type CiHoldState, LEGACY_CI_HOLD_LABEL } from "./lib/state/schema.ts";
-import { openStore } from "./lib/state/store.ts";
 import {
-  attributeStatuses,
-  checkRunsFor,
-  ciVerdictOf,
-  commitStatusesFor,
-  hasNonReviewerCi,
-} from "./lib/status/evidence.ts";
+  adopt,
+  confirmLiveHold,
+  exactReleaseOf,
+  headWatermark,
+  readCiState,
+  type HoldReadFailure,
+  readBeforeMutation,
+  readHoldTransitions,
+  readPrSnapshot,
+  releasedBy,
+  settleInterruptedRelease,
+  transitionAfter,
+  valueOrNull,
+  writeCiState,
+  checkRunsRead,
+} from "./lib/ci-hold-state.ts";
+import { listingStopExit } from "./lib/ci-proof.ts";
+import type { ListingCutShort } from "./lib/paged-read.ts";
+import { type CiHoldState, LEGACY_CI_HOLD_LABEL } from "./lib/state/schema.ts";
+import { currentIso } from "../../../shared/time.ts";
 
 let policy: CiPolicy = {
   requiredChecks: [],
@@ -59,7 +74,6 @@ let policy: CiPolicy = {
   holdLabel: null,
 };
 
-/** The hold label; only the hold's own transitions call this. */
 function holdLabel(): string {
   if (policy.holdLabel === null)
     fail(1, "ci-hold: no hold label is configured (ci.hold_label)");
@@ -73,134 +87,60 @@ function usage(): never {
   );
 }
 
-async function snapshot(pr: string): Promise<PrSnapshot | null> {
-  const result = await ghCall([
-    "pr",
-    "view",
-    pr,
-    "--json",
-    "state,headRefOid,labels",
-  ]);
-  if (result.code !== 0) return null;
-  try {
-    return parsePrSnapshot(
-      JSON.parse(result.stdout) as unknown,
-      policy.holdLabel,
-    );
-  } catch {
-    return null;
-  }
+const snapshot = async (pr: string) =>
+  valueOrNull(await readPrSnapshot(pr, policy.holdLabel));
+
+const transitions = async (pr: string) =>
+  valueOrNull(await readHoldTransitions(pr, holdLabel()));
+
+/**
+ * A check-runs listing cut short: its reason on stderr, its pages on stdout
+ * for the driver's stop record, and the drive's own exit for it.
+ */
+function listingStop(cut: ListingCutShort): number {
+  console.error(`ci-hold: ${cut.reason}`);
+  return listingStopExit(cut.pagesRead);
 }
 
-async function viewer(): Promise<string | null> {
-  const result = await ghCall(["api", "user", "-q", ".login"]);
-  const login = result.code === 0 ? result.stdout.trim() : "";
-  return login === "" ? null : login;
-}
-
-/** Every event on the PR's timeline, or `null` when it cannot be read. */
-async function timelineEvents(pr: string): Promise<unknown[] | null> {
-  const result = await ghCall([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/{owner}/{repo}/issues/${pr}/timeline?per_page=100`,
-  ]);
-  if (result.code !== 0) return null;
-  try {
-    const pages = JSON.parse(result.stdout) as unknown;
-    return Array.isArray(pages) ? pages.flat() : null;
-  } catch {
-    return null;
-  }
-}
-
-async function transitions(pr: string): Promise<LabelTransition[] | null> {
-  const events = await timelineEvents(pr);
-  return events === null ? null : ciHoldTransitions(events, holdLabel());
+/** A forge that was not reached is retried later; an answer that does not read stops. */
+function unread(failure: HoldReadFailure): number {
+  if (failure.code === "malformed")
+    failFinalCiRead(`ci-hold: ${failure.reason}`);
+  console.error(`ci-hold: ${failure.reason}; retrying later`);
+  return 4;
 }
 
 const latestOf = (values: readonly LabelTransition[]): LabelTransition | null =>
   values.at(-1) ?? null;
 
+type ReleasingState = Extract<CiHoldState, { phase: "releasing" }>;
+
+/** Where the transitions after `previousId` begin, or null when it is not in the timeline. */
+function firstIndexAfter(
+  values: readonly LabelTransition[],
+  previousId: string | null,
+): number | null {
+  if (previousId === null) return 0;
+  const index = values.findIndex((transition) => transition.id === previousId);
+  return index < 0 ? null : index + 1;
+}
+
 function exactSuccessor(
   values: readonly LabelTransition[],
   previousId: string | null,
 ): LabelTransition | null {
-  const index =
-    previousId === null
-      ? -1
-      : values.findIndex((transition) => transition.id === previousId);
-  if (previousId !== null && index < 0) return null;
-  return values.length === index + 2 ? (values.at(-1) ?? null) : null;
+  const start = firstIndexAfter(values, previousId);
+  return start !== null && values.length === start + 1
+    ? (values.at(-1) ?? null)
+    : null;
 }
 
 function transitionsFollowing(
   values: readonly LabelTransition[],
   previousId: string | null,
 ): LabelTransition[] | null {
-  const index =
-    previousId === null
-      ? -1
-      : values.findIndex((transition) => transition.id === previousId);
-  if (previousId !== null && index < 0) return null;
-  return values.slice(index + 1);
-}
-
-async function checkRuns(head: string) {
-  const result = await ghCall([
-    "api",
-    "--paginate",
-    "--slurp",
-    `repos/{owner}/{repo}/commits/${head}/check-runs?per_page=100`,
-  ]);
-  if (result.code !== 0) return null;
-  try {
-    return parseCheckRuns(JSON.parse(result.stdout) as unknown);
-  } catch {
-    return null;
-  }
-}
-
-async function transitionAfter(
-  pr: string,
-  beforeId: string,
-  event: "labeled" | "unlabeled",
-  actor: string,
-): Promise<{ event: LabelTransition; intervening: boolean } | null> {
-  // GitHub's timeline can trail the label mutation briefly. Bound the retry;
-  // an unobserved event is not ownership and must never be persisted as one.
-  for await (const attempt of retryAttempts({
-    attempts: 4,
-    baseMs: 2_000,
-    maxMs: 2_000,
-    random: () => 1,
-  })) {
-    void attempt;
-    const all = await transitions(pr);
-    if (all === null) return null;
-    const beforeIndex =
-      beforeId === "" ? -1 : all.findIndex((item) => item.id === beforeId);
-    if (beforeId !== "" && beforeIndex < 0) return null;
-    const after = all.slice(beforeIndex + 1);
-    const observed = after.at(-1);
-    if (observed?.event === event && observed.actor === actor) {
-      return { event: observed, intervening: after.length !== 1 };
-    }
-  }
-  return null;
-}
-
-async function writeCiState(
-  pr: string,
-  state: CiHoldState | null,
-): Promise<void> {
-  const store = await openStore(pr);
-  await store.update((current) => ({ ...current, ciHold: state }));
-}
-
-async function readCiState(pr: string): Promise<CiHoldState | null> {
-  return (await openStore(pr)).read().state.ciHold;
+  const start = firstIndexAfter(values, previousId);
+  return start === null ? null : values.slice(start);
 }
 
 /** The label transition a recorded hold names, if its phase names one. */
@@ -219,10 +159,12 @@ function recordedTransitionId(recorded: CiHoldState | null): string | null {
  * is matched on the label it recorded; one recorded before the label was
  * configurable added `LEGACY_CI_HOLD_LABEL`.
  */
-async function assertRecordedHoldMatchesLabel(pr: string): Promise<void> {
+async function assertRecordedHoldMatchesLabel(
+  pr: string,
+): Promise<number | null> {
   const recorded = await readCiState(pr);
   const recordedId = recordedTransitionId(recorded);
-  if (recorded === null) return;
+  if (recorded === null) return null;
   const renamed = `if ci.hold_label was renamed, configure the label it was recorded under until this drive converges and releases it`;
   if (recorded.phase === "acquiring") {
     const label = recorded.label ?? LEGACY_CI_HOLD_LABEL;
@@ -232,17 +174,19 @@ async function assertRecordedHoldMatchesLabel(pr: string): Promise<void> {
         `ci-hold: the CI hold acquisition recorded for this PR adds '${label}', not '${holdLabel()}'; ${renamed}`,
       );
   }
-  if (recordedId === null) return;
-  const timeline = await transitions(pr);
-  if (timeline === null) fail(1, "ci-hold: cannot read the label timeline");
+  if (recordedId === null) return null;
+  const read = await readHoldTransitions(pr, holdLabel());
+  if (!read.ok) return unread(read.failure);
+  const timeline = read.value;
   if (!timeline.some((transition) => transition.id === recordedId))
     fail(
       1,
       `ci-hold: the CI hold recorded for this PR is not a '${holdLabel()}' transition; ${renamed}`,
     );
+  return null;
 }
 
-async function ensure(pr: string, expectedPushHead: string): Promise<number> {
+async function localHeadMatches(expectedPushHead: string): Promise<boolean> {
   const local = await git(["rev-parse", "HEAD"], {
     stderr: "ignore",
     timeoutSec: gitCallTimeoutSeconds(),
@@ -251,8 +195,13 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     console.error(
       `ci-hold: local HEAD is ${local.stdout.trim() || "<unreadable>"}, not expected push head ${expectedPushHead}`,
     );
-    return 4;
+    return false;
   }
+  return true;
+}
+
+async function ensure(pr: string, expectedPushHead: string): Promise<number> {
+  if (!(await localHeadMatches(expectedPushHead))) return 4;
   const live = await snapshot(pr);
   if (live === null) fail(1, "ci-hold: cannot read the PR state");
   if (live.state !== "OPEN") return 5;
@@ -264,58 +213,42 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
   const latest = latestOf(timeline);
 
   if (persisted?.phase === "releasing") {
+    const raceRecovery = await reconcileRacedRelease(
+      pr,
+      persisted,
+      holdLabel(),
+      (failure) => unreadDuringReleasingState(failure, persisted),
+    );
+    if (raceRecovery !== null) return raceRecovery;
     const successor = exactSuccessor(timeline, persisted.heldEventId);
     if (!live.held && successor?.event === "unlabeled") {
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: successor.id,
-        head,
-        actor: successor.actor,
-        createdAt: successor.createdAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-        source: successor.actor === persisted.actor ? "drive" : "external",
-      });
+      await writeCiState(pr, exactReleaseOf(successor, head, persisted));
       console.error(
         "ci-hold: recovered an interrupted completed release; waiting for its full CI before another hold can be acquired",
       );
       return 4;
     }
-    if (live.held && latest?.id === persisted.heldEventId) {
-      persisted = {
-        phase: "held",
-        eventId: persisted.heldEventId,
-        addedAtHead: persisted.addedAtHead,
-        actor: persisted.heldActor,
-        createdAt: persisted.heldCreatedAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-      };
-      await writeCiState(pr, persisted);
-    } else if (!live.held && latest?.event === "unlabeled") {
-      // More than one transition followed the intent (for example our
-      // removal, a human re-add, then another human removal). We can no
-      // longer attribute the final removal to this drive, but the live state
-      // and newest event do prove an external release. Persist that evidence
-      // so fresh full CI can eventually authorize another hold.
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: latest.id,
-        head,
-        actor: latest.actor,
-        createdAt: latest.createdAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-        source: "external",
-      });
+    const settled = await settleInterruptedRelease(
+      pr,
+      persisted,
+      live,
+      latest,
+      head,
+      true,
+    );
+    if (settled.outcome === "released") {
       console.error(
         "ci-hold: recovered an interrupted release with intervening transitions; waiting for fresh full CI",
       );
       return 4;
-    } else {
-      if (live.held) await writeCiState(pr, null);
+    }
+    if (settled.outcome === "invisible") {
       console.error(
-        "ci-hold: interrupted release ownership changed; preserving the live label state",
+        "ci-hold: interrupted release is not visible in the timeline yet; retrying later",
       );
       return 4;
     }
+    persisted = settled.outcome === "held" ? settled.persisted : null;
   }
 
   if (persisted?.phase === "acquiring") {
@@ -355,15 +288,10 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
       // is no longer attributable, but treating the newest removal as an
       // external release avoids a permanent refusal: all required checks
       // must start after this event before ensure may acquire again.
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: latest.id,
-        head,
-        actor: latest.actor,
-        createdAt: latest.createdAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-        source: "external",
-      });
+      await writeCiState(
+        pr,
+        releasedBy(latest, head, persisted.checkRunWatermark, "external"),
+      );
       console.error(
         "ci-hold: recovered an interrupted acquisition followed by an external removal; waiting for fresh full CI",
       );
@@ -373,11 +301,10 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
       afterIntent.length > 0 ||
       (!live.held && successor === null)
     ) {
+      // Ownership of the interrupted acquisition cannot be proven: drop the
+      // record, so a live label is adopted below and an absent one acquired.
       await writeCiState(pr, null);
-      console.error(
-        `ci-hold: could not reconcile an interrupted label acquisition; preserving the live label state`,
-      );
-      return 4;
+      persisted = null;
     } else {
       console.error(
         `ci-hold: interrupted label acquisition is not visible in the timeline yet; retrying later`,
@@ -386,17 +313,8 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     }
   }
 
-  if (live.held) {
-    if (ownsHeldTransition(persisted, latest)) {
-      process.stdout.write("owned\n");
-      return 0;
-    }
-    await writeCiState(pr, null);
-    console.error(
-      `ci-hold: '${holdLabel()}' is present but its latest transition is not owned by this drive; leaving it untouched`,
-    );
-    return 4;
-  }
+  if (live.held)
+    return await confirmLiveHold(pr, head, persisted, latest, holdLabel());
 
   if (
     latest?.event === "unlabeled" &&
@@ -424,7 +342,9 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     await writeCiState(pr, persisted);
   }
 
-  const runs = await checkRuns(head);
+  const listed = await checkRunsRead(head);
+  if (listed.cutShort !== null) return listingStop(listed.cutShort);
+  const runs = valueOrNull(listed.runs);
   if (runs === null) fail(1, "ci-hold: cannot read check-runs");
   const watermark =
     persisted?.phase === "released" &&
@@ -432,50 +352,43 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     persisted.eventId === latest?.id
       ? persisted.checkRunWatermark
       : 0;
-  if (
-    latest?.event === "unlabeled" &&
-    !(
-      persisted?.phase === "released" &&
-      persisted.head === head &&
-      persisted.eventId === latest.id
-    )
-  ) {
-    await writeCiState(pr, null);
-    console.error(
-      `ci-hold: the latest '${holdLabel()}' removal is not a release owned by this drive; refusing to re-add it`,
-    );
-    return 4;
-  }
+  const strictAfter =
+    persisted?.phase === "released" && persisted.source === "external";
   const observed = completedHoldPrecondition(
     runs,
     policy.requiredChecks,
     head,
     latest,
     watermark,
-    persisted?.phase === "released" && persisted.source === "external",
+    strictAfter,
+    policy.requiredApps,
   );
-  if (!observed) {
-    console.error(
-      latest?.event === "unlabeled"
-        ? "ci-hold: the required checks triggered by the latest unlabel have not completed on this head; refusing to re-add the hold yet"
-        : "ci-hold: the initial required checks have not completed on this head; waiting before suppressing intermediate CI",
-    );
-    return 4;
-  }
-  const login = await viewer();
-  if (login === null)
-    fail(1, "ci-hold: cannot identify the authenticated GitHub actor");
+  if (!observed)
+    return resolveUnobservedHold(pr, head, {
+      required: policy.requiredChecks,
+      apps: policy.requiredApps,
+      runs,
+      latest,
+    });
+  // A completed failure meets the hold precondition (a failure is a completed
+  // run), so the hold must not be acquired over it: the push replaces a head
+  // that can no longer pass, where a hold would wait on a final CI that never
+  // goes green.
+  const unheld = await requiredFailurePush(
+    runs,
+    policy.requiredChecks,
+    head,
+    policy.requiredApps,
+  );
+  if (unheld !== null) return unheld;
   // Refresh immediately before the mutation while the PR-wide mutation fence
   // is held. A same-login human action through another client remains an API
   // limitation; any observable intervening transition is refused below.
-  const beforeLive = await snapshot(pr);
-  const beforeTimeline = await transitions(pr);
+  const before = await readBeforeMutation(pr, policy.holdLabel);
+  if (!before.ok) return unread(before.failure);
+  const { login, live: beforeLive, timeline: beforeTimeline } = before.value;
   if (
-    beforeLive === null ||
-    beforeTimeline === null ||
-    beforeLive.state !== "OPEN" ||
-    beforeLive.head !== head ||
-    beforeLive.held ||
+    !mayMutateHold(beforeLive, head, false) ||
     latestOf(beforeTimeline)?.id !== latest?.id
   )
     return 4;
@@ -489,11 +402,13 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
     label: holdLabel(),
     head,
     actor: login,
-    createdAt: new Date().toISOString(),
+    createdAt: currentIso(),
     checkRunWatermark: preHoldWatermark,
   });
   const add = await ghCall(["pr", "edit", pr, "--add-label", holdLabel()]);
-  const mutation = await transitionAfter(pr, beforeId, "labeled", login);
+  const mutation = valueOrNull(
+    await transitionAfter(pr, holdLabel(), beforeId, "labeled", login),
+  );
   const confirmed = await snapshot(pr);
   if (mutation?.intervening === true) {
     await writeCiState(pr, null);
@@ -531,74 +446,87 @@ async function ensure(pr: string, expectedPushHead: string): Promise<number> {
   return 0;
 }
 
-async function release(pr: string, head: string): Promise<number> {
+function unreadDuringReleasingState(
+  failure: HoldReadFailure,
+  persisted: CiHoldState | null,
+): number {
+  const code = unread(failure);
+  if (persisted?.phase === "releasing")
+    process.stdout.write("release-proof-pending\n");
+  return code;
+}
+
+async function release(
+  pr: string,
+  head: string,
+  expectedTransition?: string,
+): Promise<number> {
   let persisted = await readCiState(pr);
-  const live = await snapshot(pr);
-  if (live === null) fail(1, "ci-hold: cannot read the PR state");
+  const unreadDuringReleaseRecovery = (failure: HoldReadFailure): number =>
+    unreadDuringReleasingState(failure, persisted);
+  // Nothing has changed yet, so a forge timing out here is retried later.
+  const read = await readPrSnapshot(pr, policy.holdLabel);
+  if (!read.ok) return unreadDuringReleaseRecovery(read.failure);
+  const live = read.value;
   if (live.state !== "OPEN") return 5;
   if (live.head !== head) return 4;
-  const initialTimeline = await transitions(pr);
-  if (initialTimeline === null)
-    fail(1, "ci-hold: cannot read the label timeline");
+  const timeline = await readHoldTransitions(pr, holdLabel());
+  if (!timeline.ok) return unreadDuringReleaseRecovery(timeline.failure);
+  const initialTimeline = timeline.value;
   const latest = latestOf(initialTimeline);
+  if (
+    expectedTransition !== undefined &&
+    (!live.held ||
+      latest?.event !== "labeled" ||
+      latest.id !== expectedTransition)
+  ) {
+    console.error(
+      "ci-hold: diagnosed CI hold transition changed; diagnose again before releasing",
+    );
+    return 4;
+  }
 
   if (persisted?.phase === "releasing") {
+    if (persisted.raceDetected === true)
+      return refuseRace(
+        pr,
+        head,
+        persisted.actor,
+        holdLabel(),
+        () => transitions(pr),
+        ghCall,
+        unreadDuringReleaseRecovery,
+        persisted,
+      );
     const successor = exactSuccessor(initialTimeline, persisted.heldEventId);
     if (
       !live.held &&
       persisted.head === head &&
       successor?.event === "unlabeled"
     ) {
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: successor.id,
-        head,
-        actor: successor.actor,
-        createdAt: successor.createdAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-        source: successor.actor === persisted.actor ? "drive" : "external",
-      });
+      await writeCiState(pr, exactReleaseOf(successor, head, persisted));
       process.stdout.write("removed\n");
       return 0;
     }
-    if (
-      live.held &&
-      persisted.head === head &&
-      latest?.id === persisted.heldEventId
-    ) {
-      persisted = {
-        phase: "held",
-        eventId: persisted.heldEventId,
-        addedAtHead: persisted.addedAtHead,
-        actor: persisted.heldActor,
-        createdAt: persisted.heldCreatedAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-      };
-      await writeCiState(pr, persisted);
-    } else if (!live.held && latest?.event === "unlabeled") {
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: latest.id,
-        head,
-        actor: latest.actor,
-        createdAt: latest.createdAt,
-        checkRunWatermark: persisted.checkRunWatermark,
-        source: "external",
-      });
+    const settled = await settleInterruptedRelease(
+      pr,
+      persisted,
+      live,
+      latest,
+      head,
+      persisted.head === head,
+    );
+    if (settled.outcome === "released") {
       process.stdout.write("absent\n");
       return 0;
-    } else if (live.held) {
-      await writeCiState(pr, null);
-      console.error(
-        `ci-hold: could not reconcile an interrupted label release; preserving the live label state`,
-      );
-      return 4;
-    } else {
+    }
+    if (settled.outcome === "invisible") {
       console.error(
         `ci-hold: interrupted label release is not visible in the timeline yet; retrying later`,
       );
       return 4;
     }
+    persisted = settled.outcome === "held" ? settled.persisted : null;
   }
 
   if (!live.held) {
@@ -614,15 +542,7 @@ async function release(pr: string, head: string): Promise<number> {
       // The absent label and newest removal establish an external release
       // even if local ownership was lost or never existed. No pre-event
       // watermark is available, so every required check must start after it.
-      await writeCiState(pr, {
-        phase: "released",
-        eventId: latest.id,
-        head,
-        actor: latest.actor,
-        createdAt: latest.createdAt,
-        checkRunWatermark: 0,
-        source: "external",
-      });
+      await writeCiState(pr, releasedBy(latest, head, 0, "external"));
       process.stdout.write("absent\n");
       return 0;
     }
@@ -632,396 +552,63 @@ async function release(pr: string, head: string): Promise<number> {
   }
 
   if (!ownsHeldTransition(persisted, latest)) {
-    await writeCiState(pr, null);
-    console.error(
-      `ci-hold: '${holdLabel()}' no longer matches this drive's labelled event; leaving it untouched`,
-    );
-    return 4;
+    persisted = await adopt(pr, head, latest, holdLabel());
+    if (persisted === null) {
+      await writeCiState(pr, null);
+      console.error(
+        `ci-hold: '${holdLabel()}' is present but the timeline does not show it being added yet; retrying later`,
+      );
+      return 4;
+    }
   }
   if (persisted === null || persisted.phase !== "held") return 4;
 
-  const login = await viewer();
-  if (login === null)
-    fail(1, "ci-hold: cannot identify the authenticated GitHub actor");
-  const beforeLive = await snapshot(pr);
-  const beforeTimeline = await transitions(pr);
+  const before = await readBeforeMutation(pr, policy.holdLabel);
+  if (!before.ok) return unread(before.failure);
+  const { login, live: heldLive, timeline: heldTimeline } = before.value;
   if (
-    beforeLive === null ||
-    beforeTimeline === null ||
-    beforeLive.state !== "OPEN" ||
-    beforeLive.head !== head ||
-    !beforeLive.held ||
-    !ownsHeldTransition(persisted, latestOf(beforeTimeline))
+    !mayMutateHold(heldLive, head, true) ||
+    (expectedTransition !== undefined &&
+      latestOf(heldTimeline)?.id !== expectedTransition) ||
+    !ownsHeldTransition(persisted, latestOf(heldTimeline))
   )
     return 4;
-  const beforeRuns = await checkRuns(head);
-  const watermark =
-    beforeRuns === null ? null : checkRunWatermark(beforeRuns, head);
-  if (watermark === null)
-    fail(1, "ci-hold: cannot establish the pre-unlabel check-run watermark");
-  await writeCiState(pr, {
+  const watermarkRead = await headWatermark(head, "before the unlabel");
+  if (!watermarkRead.ok)
+    return "cutShort" in watermarkRead
+      ? listingStop(watermarkRead.cutShort)
+      : unread(watermarkRead.failure);
+  const watermark = watermarkRead.value;
+  if (watermark === null) {
+    console.error(
+      "ci-hold: no check run is registered on this head yet; retrying later",
+    );
+    return 4;
+  }
+  const releasing: ReleasingState = {
     phase: "releasing",
+    adopted: persisted.adopted === true,
     heldEventId: persisted.eventId,
     addedAtHead: persisted.addedAtHead,
     heldActor: persisted.actor,
     heldCreatedAt: persisted.createdAt,
     head,
     actor: login,
-    createdAt: new Date().toISOString(),
+    createdAt: currentIso(),
     checkRunWatermark: watermark,
-  });
-  const remove = await ghCall([
-    "pr",
-    "edit",
-    pr,
-    "--remove-label",
-    holdLabel(),
-  ]);
-  const mutation = await transitionAfter(
-    pr,
-    persisted.eventId,
-    "unlabeled",
-    login,
-  );
-  const confirmed = await snapshot(pr);
-  if (mutation?.intervening === true) {
-    if (
-      confirmed?.state === "OPEN" &&
-      confirmed.head === head &&
-      confirmed.held === false
-    ) {
-      const restoreBefore = await transitions(pr);
-      const restoreBeforeId = latestOf(restoreBefore ?? [])?.id ?? "";
-      const restore = await ghCall([
-        "pr",
-        "edit",
-        pr,
-        "--add-label",
-        holdLabel(),
-      ]);
-      const restoreMutation =
-        restoreBefore === null
-          ? null
-          : await transitionAfter(pr, restoreBeforeId, "labeled", login);
-      const restored = await snapshot(pr);
-      const restoreProven = mutationProven(
-        restore.code,
-        restoreMutation?.event ?? null,
-        restored !== null &&
-          restored.state === "OPEN" &&
-          restored.head === head &&
-          restored.held &&
-          restoreMutation?.intervening === false,
-      );
-      // The original event is no longer newest regardless of whether our
-      // best-effort restoration can be proven. Erase ownership before any
-      // refusal so a restart never removes the replacement label.
-      await writeCiState(pr, null);
-      if (!restoreProven) {
-        fail(
-          1,
-          `ci-hold: ownership changed during removal; add-label exited ${restore.code} and restoration could not be proven from the timeline and live label, so reconcile '${holdLabel()}' manually`,
-        );
-      }
-    } else {
-      await writeCiState(pr, null);
-    }
-    console.error(
-      `ci-hold: ownership changed during removal; preserved the live label state and refused the release`,
-    );
-    return 4;
-  }
-  if (
-    !mutationProven(
-      remove.code,
-      mutation?.event ?? null,
-      confirmed !== null &&
-        confirmed.state === "OPEN" &&
-        confirmed.head === head &&
-        !confirmed.held &&
-        mutation?.intervening === false,
-    )
-  ) {
-    fail(
-      1,
-      `ci-hold: remove-label exited ${remove.code}, and the unlabeled transition could not be proven on the unchanged open head`,
-    );
-  }
-  if (mutation === null) fail(1, "ci-hold: unlabeled transition disappeared");
-  await writeCiState(pr, {
-    phase: "released",
-    eventId: mutation.event.id,
-    head,
-    actor: mutation.event.actor,
-    createdAt: mutation.event.createdAt,
-    checkRunWatermark: watermark,
-    source: "drive",
-  });
-  process.stdout.write("removed\n");
-  return 0;
-}
-
-/**
- * `requireSuccess` is opt-in, not the default, because this proof has two
- * callers with different needs for the same "not yet ready" exit code:
- *
- * - `drive.ts` treats exit 4 as "still pending — sleep and retry", and
- *   separately re-derives the actual green/red verdict from
- *   `drive-status.ts`'s own `.ci` field once this returns 0. It never asks
- *   this function to distinguish "not fresh yet" from "fresh but failed" —
- *   doing so anyway made a genuinely failed required check indistinguishable
- *   from a still-catching-up one, so the driver retried forever instead of
- *   ever reaching its own red-CI detection (measured: `drive.ts loop
- *   control > stops for /fix-ci when the … witness completed red` timed out
- *   at 30s instead of exiting).
- * - `announce-merge-ready.ts` calls this repeatedly across one run as its
- *   ONLY re-confirmation that CI is still trustworthy — unlike `drive.ts`,
- *   it has no separate green/red re-check at each of those call sites (only
- *   a single aggregate-status snapshot taken once, up front). A required
- *   check rerun and failed after that snapshot but before a later
- *   confirmation was therefore invisible to it — passing
- *   `requireSuccess: true` is what closes that race for
- *   this caller specifically, without changing what exit 4 means for the
- *   other one.
- */
-/**
- * ONE predicate for "does CI genuinely prove this head is done and green" —
- * called for the INITIAL proof in `finalReady` AND, unchanged, for the
- * re-verification `stillCurrentForFinalReady` performs — the identical
- * reasoning `drive-state.ts`'s `proveCiGreen()` already applies for
- * `set-verified`. A SEPARATE, cheaper re-check fell out of sync with the
- * initial proof: an earlier version added the aggregate `ciVerdictOf` check but
- * only ever re-verified IT on refresh, never `completedRequiredCi` — so a
- * required check superseded by a fresher SKIPPED run (which `ciVerdictOf`'s own
- * `PASSING_CONCLUSIONS` treats as passing, unlike `completedRequiredCi`)
- * slipped past the re-check even though it would have failed the initial proof.
- * Sharing one implementation makes that class of drift impossible rather than
- * merely unlikely.
- *
- * Always re-fetches check-runs — never reuses a caller's earlier `runs` —
- * so every call is a genuinely fresh read, not a re-evaluation of data that
- * may already be stale by the time this runs a second time.
- */
-async function finalCiProofGreen(
-  head: string,
-  persisted: Extract<CiHoldState, { phase: "released" }> | null,
-  requireSuccess: boolean,
-): Promise<{ ok: true; startedAt: string | null } | { ok: false }> {
-  const runs = await checkRuns(head);
-  if (runs === null) return { ok: false };
-  const required = policy.requiredChecks;
-  const apps = policy.requiredApps;
-  const noHold = policy.holdLabel === null;
-  // A required context with no check run on the head may be a legacy commit
-  // status; read them only then, and never against an unlabel floor.
-  const withoutRun =
-    persisted === null
-      ? requirementsWithoutRun(runs, required, head, apps)
-      : [];
-  const read =
-    withoutRun.length > 0
-      ? await commitStatusesFor("{owner}", "{repo}", head)
-      : [];
-  if (read === null) return { ok: false };
-  const statuses = await attributeStatuses(
-    "{owner}",
-    "{repo}",
-    head,
-    read,
-    withoutRun.flatMap((r) => (r.appId === undefined ? [] : [r.context])),
-  );
-  if (statuses === null) return { ok: false };
-  const requiredFresh =
-    persisted === null
-      ? completedRequiredCi(
-          runs,
-          required,
-          head,
-          undefined,
-          requireSuccess,
-          0,
-          false,
-          noHold,
-          { apps, statuses },
-        )
-      : completedRequiredCi(
-          runs,
-          required,
-          head,
-          persisted.createdAt,
-          requireSuccess,
-          persisted.checkRunWatermark,
-          persisted.source === "external",
-          false,
-          { apps },
-        );
-  if (!requiredFresh) return { ok: false };
-  if (requireSuccess && !(await requiredCiAggregateIsGreen(head)))
-    return { ok: false };
-  // Branch protection names no check: the overall verdict decides, and it
-  // reads green before any workflow has registered on the head.
-  if (required.length === 0 && policy.derived && !(await anyCiOnHead(head)))
-    return { ok: false };
-  return {
-    ok: true,
-    startedAt: requiredCiStartedAt(runs, required, head, apps),
   };
-}
-
-/**
- * The same aggregate CI verdict `drive-state.ts`'s `proveCiGreen()` already
- * requires — check-runs AND legacy commit statuses, not check-runs alone.
- * `finalReady`'s own `completedRequiredCi` check only ever reads check-runs, so
- * a legacy status context turning pending or failing after
- * `announce-merge-ready.ts`'s initial snapshot was invisible to every later
- * `--require-success` confirmation, which could then post or preserve a "Safe
- * to merge" comment over a red aggregate verdict. Gated behind
- * `requireSuccess`, matching every other strictness check `finalReady` already
- * gates that way — `drive.ts`'s own polling loop never passes it and derives
- * green/red from `drive-status.ts`'s `.ci` field separately, so this must not
- * change what `finalReady`'s return means for that caller.
- */
-async function requiredCiAggregateIsGreen(head: string): Promise<boolean> {
-  const [allRuns, statuses] = await Promise.all([
-    checkRunsFor("{owner}", "{repo}", head),
-    commitStatusesFor("{owner}", "{repo}", head),
-  ]);
-  if (allRuns === null || statuses === null) return false;
-  return ciVerdictOf(allRuns, statuses, false, head) === "green";
-}
-
-/** Has any non-reviewer check run or commit status registered on `head`? */
-async function anyCiOnHead(head: string): Promise<boolean> {
-  const [allRuns, statuses] = await Promise.all([
-    checkRunsFor("{owner}", "{repo}", head),
-    commitStatusesFor("{owner}", "{repo}", head),
-  ]);
-  return (
-    allRuns !== null && statuses !== null && hasNonReviewerCi(allRuns, statuses)
+  await writeCiState(pr, releasing);
+  persisted = releasing;
+  return releaseHeldLabel(
+    pr,
+    head,
+    releasing,
+    login,
+    holdLabel(),
+    () => transitions(pr),
+    ghCall,
+    unreadDuringReleaseRecovery,
   );
-}
-
-/**
- * Re-proves CI green AND re-snapshots state, exact head, hold label, and the
- * label timeline right before `finalReady` commits to returning success —
- * closing (not just narrowing to the entry read) the window every earlier
- * read in this call spends on the network. A push or label re-add landing
- * in that window is otherwise invisible: this function only ever
- * snapshotted the PR once, at entry, unlike `set-verified` (drive-state.ts),
- * which already re-verifies before its own commit for the identical reason.
- *
- * The CI proof runs FIRST, the PR/timeline snapshot LAST — the opposite order
- * an earlier version used. `finalReady`'s caller cares most about exactly ONE
- * fact staying current at the instant this returns: whether `head` is genuinely
- * still the PR's head, unheld. Checking that LAST, after the CI proof's own
- * remote reads have already happened, shrinks the residual race to that one
- * final read's own round-trip — the same "nothing may follow the last read"
- * reasoning other fail-closed checks in this codebase already apply.
- *
- * `expectation` selects which timeline shape the caller's branch requires —
- * `emptyTimeline` for "no hold was ever applied", the persisted event id
- * otherwise, and `null` for a repository without a hold label, whose
- * timeline is never read.
- */
-async function stillCurrentForFinalReady(
-  pr: string,
-  head: string,
-  persisted: Extract<CiHoldState, { phase: "released" }> | null,
-  expectation: { emptyTimeline: true } | { latestTransitionId: string } | null,
-  requireSuccess: boolean,
-): Promise<boolean> {
-  if (requireSuccess) {
-    const proof = await finalCiProofGreen(head, persisted, true);
-    if (!proof.ok) return false;
-  }
-  // Timeline BEFORE head/state/held — putting the CI proof first and this
-  // snapshot last is not enough if `snapshot()` (the head check) still runs
-  // BEFORE `transitions()`: the head check is then not the temporally last
-  // remote read, and a push landing in the window `transitions()` spends on the
-  // network is invisible (head identity is exactly the one fact this function
-  // exists to keep fresh). No further reordering closes the gap completely:
-  // GitHub's REST API has no compare-and-swap, so SOME read is always last and
-  // a mutation landing in ITS OWN round-trip stays unobservable — the
-  // identical, explicitly accepted residual `drive-state.ts`'s own
-  // `stillFullyCurrent()`/post-write check documents for the same reason. This
-  // ordering puts that irreducible tail on the one fact worth protecting most.
-  if (expectation !== null) {
-    const finalTimeline = await transitions(pr);
-    if (finalTimeline === null) return false;
-    const timelineMatches =
-      "emptyTimeline" in expectation
-        ? finalTimeline.length === 0
-        : latestOf(finalTimeline)?.id === expectation.latestTransitionId;
-    if (!timelineMatches) return false;
-  }
-  const finalLive = await snapshot(pr);
-  return (
-    finalLive !== null &&
-    finalLive.state === "OPEN" &&
-    finalLive.head === head &&
-    !finalLive.held
-  );
-}
-
-async function finalReady(
-  pr: string,
-  head: string,
-  requireSuccess = false,
-): Promise<number> {
-  const live = await snapshot(pr);
-  if (live === null) fail(1, "ci-hold: cannot read the PR state");
-  if (live.state !== "OPEN") return 5;
-  if (live.head !== head || live.held) return 4;
-  if (policy.holdLabel === null) {
-    // No hold exists: every push ran full CI, so the required checks on this
-    // exact head are the witness.
-    const proof = await finalCiProofGreen(head, null, requireSuccess);
-    if (!proof.ok) return 4;
-    if (
-      !(await stillCurrentForFinalReady(pr, head, null, null, requireSuccess))
-    )
-      return 4;
-    process.stdout.write(`${proof.startedAt ?? ""}\n`);
-    return 0;
-  }
-  const persisted = await readCiState(pr);
-  const timeline = await transitions(pr);
-  if (timeline === null) fail(1, "ci-hold: cannot read the label timeline");
-  if (persisted === null) {
-    if (timeline.length !== 0) return 4;
-    // No intermediate hold was ever applied: the PR-open run of the required
-    // checks is the full-CI witness for this exact head.
-    const initialProof = await finalCiProofGreen(head, null, requireSuccess);
-    if (!initialProof.ok) return 4;
-    if (
-      !(await stillCurrentForFinalReady(
-        pr,
-        head,
-        null,
-        { emptyTimeline: true },
-        requireSuccess,
-      ))
-    )
-      return 4;
-    process.stdout.write(`${initialProof.startedAt ?? ""}\n`);
-    return 0;
-  }
-  if (persisted.phase !== "released" || persisted.head !== head) return 4;
-  if (latestOf(timeline)?.id !== persisted.eventId) return 4;
-  const initialProof = await finalCiProofGreen(head, persisted, requireSuccess);
-  if (!initialProof.ok) return 4;
-  if (
-    !(await stillCurrentForFinalReady(
-      pr,
-      head,
-      persisted,
-      { latestTransitionId: persisted.eventId },
-      requireSuccess,
-    ))
-  )
-    return 4;
-  process.stdout.write(`${persisted.createdAt}\n`);
-  return 0;
 }
 
 async function rollback(pr: string, expectedPushHead: string): Promise<number> {
@@ -1035,6 +622,7 @@ async function rollback(pr: string, expectedPushHead: string): Promise<number> {
   if (live.head === expectedPushHead) return 4;
   if (
     persisted?.phase !== "held" ||
+    persisted.adopted === true ||
     live.head !== persisted.addedAtHead ||
     !live.held
   )
@@ -1045,25 +633,101 @@ async function rollback(pr: string, expectedPushHead: string): Promise<number> {
   return release(pr, live.head);
 }
 
-async function main(): Promise<number> {
-  const argv = process.argv.slice(2);
-  const command = argv.shift() ?? "";
-  if (!["ensure", "release", "rollback", "final-ready"].includes(command))
-    usage();
-  let pr = "";
-  let head = "";
-  let requireSuccess = false;
-  for (let index = 0; index < argv.length; index++) {
-    const value = argv[index];
-    if (value === undefined) continue;
-    if (value === "--expect-head") head = argv[++index] ?? "";
-    else if (value === "--require-success" && command === "final-ready")
-      requireSuccess = true;
-    else if (value.startsWith("--")) usage();
-    else if (pr === "") pr = value;
-    else usage();
+function releaseProofPending(command: string, releasing: boolean): boolean {
+  return (command === "ensure" || command === "release") && releasing;
+}
+
+async function checkRecordedHold(
+  pr: string,
+  command: string,
+): Promise<number | null> {
+  if (policy.holdLabel === null) return null;
+  // A successful removal can leave the durable record in `releasing` while
+  // the timeline proof is temporarily unreadable. Keep that retry signal
+  // across the recovery check below: otherwise a second transient timeline
+  // failure loses the disposition that lets the convergence loop retry.
+  const releasing = isReleasing(await readCiState(pr));
+  const unreadable = await assertRecordedHoldMatchesLabel(pr);
+  if (unreadable === null) return null;
+  if (releaseProofPending(command, releasing))
+    process.stdout.write("release-proof-pending\n");
+  return unreadable;
+}
+
+function isReleasing(recorded: CiHoldState | null): boolean {
+  return recorded?.phase === "releasing";
+}
+
+async function reconcileRacedRelease(
+  pr: string,
+  recorded: CiHoldState | null,
+  label: string,
+  onUnread: (failure: HoldReadFailure) => number,
+): Promise<number | null> {
+  if (recorded?.phase !== "releasing" || recorded.raceDetected !== true)
+    return null;
+  return refuseRace(
+    pr,
+    // This record names the remote head the interrupted release observed.
+    // A command can name a local, not-yet-pushed head, which is not the head
+    // on which a replacement label must be restored.
+    recorded.head,
+    recorded.actor,
+    label,
+    () => transitions(pr),
+    ghCall,
+    onUnread,
+    recorded,
+  );
+}
+
+// The fence's lifetime brackets every mutation outcome.
+async function runMutationCommand(
+  command: "ensure" | "release" | "rollback",
+  pr: string,
+  head: string,
+  expectedTransition?: string,
+): Promise<number> {
+  const fence = await resolveFenceContext("ci-hold.ts");
+  const remoteLock =
+    fence === null
+      ? null
+      : await assertRemoteMutationAllowed(fence, pr, "ci-hold.ts");
+  const heartbeat =
+    remoteLock === null
+      ? null
+      : setInterval(() => remoteLock.touch(), lockHeartbeatMs());
+  try {
+    const recorded = await readCiState(pr);
+    const unreadable = await checkRecordedHold(pr, command);
+    if (unreadable !== null) return unreadable;
+    const raceRecovery = await reconcileRacedRelease(
+      pr,
+      recorded,
+      holdLabel() ?? LEGACY_CI_HOLD_LABEL,
+      (failure) => unreadDuringReleasingState(failure, recorded),
+    );
+    if (raceRecovery !== null) return raceRecovery;
+    if (command === "ensure") return await ensure(pr, head);
+    if (command === "rollback") return await rollback(pr, head);
+    return await release(pr, head, expectedTransition);
+  } finally {
+    if (heartbeat !== null) clearInterval(heartbeat);
+    remoteLock?.release();
+    remoteLock?.dispose();
   }
-  pr = await resolvePr(pr);
+}
+
+async function main(): Promise<number> {
+  const {
+    command,
+    pr: requested,
+    head,
+    requireSuccess,
+    mergedFrom,
+    expectedTransition,
+  } = parseCiHoldArgs(process.argv.slice(2), usage);
+  const pr = await resolvePr(requested);
   if (!isDigits(pr) || !isGitSha(head)) usage();
   const configError = (error: unknown): never =>
     fail(
@@ -1098,28 +762,11 @@ async function main(): Promise<number> {
   } catch (error) {
     configError(error);
   }
-  if (policy.holdLabel !== null) await assertRecordedHoldMatchesLabel(pr);
-  if (command === "ensure" || command === "release" || command === "rollback") {
-    const fence = await resolveFenceContext("ci-hold.ts");
-    const remoteLock =
-      fence === null
-        ? null
-        : await assertRemoteMutationAllowed(fence, pr, "ci-hold.ts");
-    const heartbeat =
-      remoteLock === null
-        ? null
-        : setInterval(() => remoteLock.touch(), lockHeartbeatMs());
-    try {
-      if (command === "ensure") return await ensure(pr, head);
-      if (command === "rollback") return await rollback(pr, head);
-      return await release(pr, head);
-    } finally {
-      if (heartbeat !== null) clearInterval(heartbeat);
-      remoteLock?.release();
-      remoteLock?.dispose();
-    }
-  }
-  return finalReady(pr, head, requireSuccess);
+  if (command === "ensure" || command === "release" || command === "rollback")
+    return runMutationCommand(command, pr, head, expectedTransition);
+  const unreadable = await checkRecordedHold(pr, command);
+  if (unreadable !== null) return unreadable;
+  return finalReady(policy, pr, head, requireSuccess, mergedFrom);
 }
 
 runMain("ci-hold.ts", main);

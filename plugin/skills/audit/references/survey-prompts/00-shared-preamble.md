@@ -1,5 +1,12 @@
 # Shared preamble (prepend to every survey prompt)
 
+## Contents
+
+- [Preamble text](#preamble-text)
+- [Calibration rules](#calibration-rules)
+
+## Preamble text
+
 > You are surveying a target repository's delivery practices. Your job is to
 > DESCRIBE the target's state with evidence — the gap analysis against the
 > Jig practices template happens later, in synthesis, not in your
@@ -14,8 +21,9 @@
 > You are given two files. `fit.json` holds the facts the audit already read
 > from the repository host and the checkout (integration branch, branch
 > protection, required checks, contributors, deploy signals): use them and do
-> not query the host again for them. The draft record lists every criterion
-> with its pass bar; a criterion it already scores (a probe decided it, or the
+> not query the host again for them. Your survey's draft slice (from
+> `record.ts`’s `slice` operation, or the full draft) lists each criterion of your
+> modules with its pass bar; a criterion it already scores (a probe decided it, or the
 > audit left it `not-examined` beyond the profile's target) needs no answer
 > from you. An unscored criterion commented `# probe capped: …; at most
 > advisory` lacks what a higher rung needs (usually CI): score what you
@@ -26,7 +34,8 @@
 > Return two things. First, your synthesis, as the survey prompt asks.
 > Second, answers for every criterion of **your survey's modules** that the
 > draft leaves unscored, one line each, in the format the audit's
-> `record.ts`’s `fill` operation reads:
+> `record.ts`’s `fill` operation reads (a criterion your survey prompt tells
+> you to leave unresolved gets no line: name it in your synthesis instead):
 >
 > ```text
 > M1/ci-runs-gates-on-pr: mechanical | .github/workflows/ci.yml:12 runs the gate set on pull_request; fit.json: required on main
@@ -35,12 +44,15 @@
 >
 > A score is one of `absent`, `convention`, `advisory`, `mechanical` or
 > `expected-absent` (the repository's shape rules the practice out for good;
-> a practice waiting on another one that is not there yet is `absent`, though
+> a practice not adopted yet, such as an automated reviewer, or one waiting
+> on another that is not there yet, is `absent`, though
 > the part that does exist still scores: a check run only by hand or by a
 > local hook while there is no CI is `advisory`). The
 > evidence is one line with file paths, and never begins with `probe: `.
 
-Calibration rules (learned from audit runs):
+## Calibration rules
+
+Rules learned from audit runs:
 
 - **A practice covering most of its scope scores its weakest part.** A
   criterion about every job (every package, every derived file) scores the
@@ -59,13 +71,16 @@ Calibration rules (learned from audit runs):
   and greps you ran and the closest files that *do* exist.
 - **Mentioned ≠ wired in.** A vendor name in a readme, sponsor logo, or
   badge is not a configured tool. Claim a bot/tool is in use only with its
-  config file or workflow step as evidence.
+  config file or workflow step as evidence (for a hosted app that leaves no
+  checked-in wiring, host-side evidence of its reviews).
 - **Configured to do Y needs the line; installed needs the app.** A claim
   that "tool X is configured to do Y" quotes the configuration line that
-  does Y, with its path and line number. "Installed" or "running" needs an
-  app installation the host reports, or a workflow that runs the tool, as
-  evidence: a configuration file alone shows intent, and one that already
-  does Y is not a gap to recommend.
+  does Y, with its path and line number. "Installed" needs an app
+  installation the host reports or a workflow that runs the tool; "running"
+  needs that workflow, or, for a hosted reviewer, reviews, comments or check
+  results its own app or bot account posted on recent pull requests. A
+  configuration file alone shows intent, and one that already does Y is not
+  a gap to recommend.
 - **Configured is not installed in every checkout.** A hook manager's
   configuration shows the hooks a checkout gets once the manager is
   installed, not that they run; say what installs it (a dependency install

@@ -1,5 +1,13 @@
+import { parkZeroWorkflowRuns } from "../missing-required-run-live.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { specialCiDisposition } from "./special-ci.ts";
 /** Release held CI, establish fresh evidence, repair actionable failures and bound witness polling. */
+
 import type { DriveRoundContext } from "./round-context.ts";
+import { recoverCancelledOnHead } from "../cancelled-recovery-live.ts";
+import { isTimedOut } from "../cancelled-recovery-reads.ts";
+import type { TimedOutJob } from "../job-timeout.ts";
+import { joinTimedOut, repairDetail } from "./timed-out-ci.ts";
 
 import {
   run,
@@ -9,18 +17,171 @@ import {
 } from "./../proc.ts";
 
 import { ciHold, driveStatus } from "./paths.ts";
+import { readCiState } from "./../ci-hold-state.ts";
+import {
+  finalReadAgrees,
+  finalReadArgs,
+  finalReadDisagrees,
+  stopFinalStatusRead,
+} from "./final-regate.ts";
 
 import { sleep } from "./../cli.ts";
+import { sayWaiting } from "./wait-line.ts";
 
-import { UNLABEL_SETTLE_SECONDS, FINAL_CI_POLL_SECONDS } from "./settings.ts";
+import {
+  CHECK_RUNS_UNREADABLE_EXIT,
+  CI_REPAIR_SPENT_EXIT,
+  UNLABEL_SETTLE_SECONDS,
+  FINAL_CI_POLL_SECONDS,
+} from "./settings.ts";
 
 import { span } from "./../../../../../shared/trace.ts";
 
 import { ciPolicy } from "./../ci-policy.ts";
 
-import { runRepairPass } from "./repair.ts";
+import { announcePolicyBase } from "./policy-base.ts";
 
+import type { FailingChecks } from "./infra-recovery.ts";
+
+import { attempt } from "../../../../../shared/outcome.ts";
 import { driverRuntime } from "./runtime.ts";
+import { attemptsFor, repairSelection } from "./ci-attempts.ts";
+import {
+  beforeRepairRecovery,
+  cancelledRecoveryStop,
+  cancelledRunRecovery,
+  pendingRetryDisposition,
+  freshTimedOutInputs,
+  withTimedOut,
+} from "./ci-recovery.ts";
+import { diagnoseCi, diagnosedHeadStop } from "./ci-diagnosis.ts";
+import { repairChannel, runChargedRepair } from "./ci-repair-pass.ts";
+import { recordNotSettledStop } from "./not-settled-stop.ts";
+import {
+  childFailureDetail,
+  logChildStderr,
+  silentReleaseCause,
+  stopFinalCi,
+} from "./failure-stop.ts";
+import { childFailureKind } from "./failure-kind.ts";
+
+/**
+ * The drive's stop when the final status re-read found the check-runs listing
+ * cut short: nothing was judged, so it is no disagreement with the review.
+ * `null` for any other answer.
+ */
+export function finalReadListingStop(
+  code: number,
+  status: Record<string, unknown>,
+): number | null {
+  if (code !== CHECK_RUNS_UNREADABLE_EXIT) return null;
+  const pages = status.listingPagesRead;
+  driverRuntime.stopListingPages = typeof pages === "number" ? pages : null;
+  console.error(`  ${String(status.reason ?? "")}`);
+  return CHECK_RUNS_UNREADABLE_EXIT;
+}
+
+/**
+ * The drive's stop for a `ci-hold.ts` step that found the check-runs listing
+ * cut short: the pages it read, as its last line of output says.
+ */
+export function heldListingStop(
+  result: Awaited<ReturnType<typeof run>>,
+): number {
+  const last = result.stdout.trim().split("\n").at(-1) ?? "";
+  const pages = attempt("unreadable", "the listing's page count", (): unknown =>
+    JSON.parse(last),
+  );
+  const count = pages.ok
+    ? (pages.value as { listingPagesRead?: unknown } | null)?.listingPagesRead
+    : null;
+  driverRuntime.stopListingPages = typeof count === "number" ? count : null;
+  return CHECK_RUNS_UNREADABLE_EXIT;
+}
+
+async function awaitReleaseProof(
+  context: DriveRoundContext,
+  reviewedHead: string,
+): Promise<number | "continue"> {
+  const releasing = await readCiState(context.pr);
+  if (releasing?.phase !== "releasing") {
+    return stopFinalCi(
+      "ci-hold.ts release",
+      "CI hold removal reported an unproven release without its durable releasing record; stopping rather than carrying a retry count across an unknown transition.",
+      "tool",
+    );
+  }
+  const key = `${reviewedHead}:${releasing.heldEventId}`;
+  if (context.releaseProofKey !== key) {
+    context.releaseProofKey = key;
+    context.releaseProofWaits = 0;
+  }
+  context.releaseProofWaits += 1;
+  if (context.releaseProofWaits > context.releaseProofWaitLimit) {
+    return stopFinalCi(
+      "ci-hold.ts release",
+      `CI hold removal is still unproven after ${context.releaseProofWaits} consecutive read(s); stopping with the releasing record retained for reconciliation. Run 'ci-hold.ts release ${context.pr} --expect-head ${reviewedHead}' to inspect the current forge response, then re-arm. (DRIVE_PR_RELEASE_PROOF_ATTEMPTS=${context.releaseProofWaitLimit})`,
+      "read",
+    );
+  }
+  console.error("Waiting to verify the CI hold label removal");
+  await sleep(UNLABEL_SETTLE_SECONDS);
+  return "continue";
+}
+
+/** Releases the CI hold, re-reads on `"continue"`, or returns when CI is ready. */
+async function releaseCiHold(
+  context: DriveRoundContext,
+  reviewedHead: string,
+): Promise<number | "continue" | null> {
+  // Captured, then written through the console, so the driver log keeps
+  // why a release failed: an inherited stream reaches the terminal only.
+  const release = await run(
+    tsArgv(ciHold, ["release", context.pr, "--expect-head", reviewedHead]),
+    { timeoutSec: ciHoldTimeoutSeconds() },
+  );
+  logChildStderr(release);
+  if (release.code === 5) return 5;
+  if (release.code === 4 && release.stdout.trim() === "release-proof-pending")
+    return awaitReleaseProof(context, reviewedHead);
+  context.releaseProofWaits = 0;
+  context.releaseProofKey = "";
+  if (release.code === CHECK_RUNS_UNREADABLE_EXIT)
+    return heldListingStop(release);
+  if (release.code === 4) {
+    const reason =
+      "review converged, but the CI hold's release could not settle (the head moved, the label changed, or the forge could not be read); not reporting merge-ready";
+    console.error(reason);
+    recordNotSettledStop("FINAL_CI_RELEASE_UNSETTLED", reason);
+    return 4;
+  }
+  if (release.code !== 0) {
+    console.error(
+      `review converged, but releasing the CI hold label failed (exit ${release.code})`,
+    );
+    if (release.stderr.trim() === "")
+      console.error(
+        `  ${silentReleaseCause(release, context.pr, reviewedHead)}`,
+      );
+    return stopFinalCi(
+      "ci-hold.ts release",
+      childFailureDetail(release),
+      childFailureKind(release),
+    );
+  }
+  if (release.stdout.trim() === "removed") {
+    // The current status snapshot predates the `unlabeled` event. It may
+    // still call old skipped runs green, so it cannot participate in the
+    // final decision. Let GitHub schedule the unlabel-triggered workflows
+    // and re-read all evidence from the top.
+    console.error(
+      "CI hold label removed; waiting for full CI on the converged head",
+    );
+    await sleep(UNLABEL_SETTLE_SECONDS);
+    return "continue";
+  }
+  return null;
+}
 
 export async function releaseAndReadFinalCi(
   context: DriveRoundContext,
@@ -38,42 +199,11 @@ export async function releaseAndReadFinalCi(
       >;
     }
 > {
-  // Intermediate synchronize pushes ran under the CI hold, when the
-  // repository has one (`ci.hold_label`; without it `release` prints
-  // `disabled` and nothing below waits on an unlabel). Release only
-  // after convergence, the clean-tree certification, and the Ready
-  // transition above have all settled. `ci-hold.ts` compares the
-  // persisted labelled timeline-event id before removing anything, so a
-  // human remove/re-add is never mistaken for a label this driver owns.
+  // Release only after convergence, clean-tree certification and the Ready
+  // transition have settled; ci-hold.ts proves the persisted transition.
   const finalCiSignals = await context.finalCiWait.prime();
-  const release = await run(
-    tsArgv(ciHold, ["release", context.pr, "--expect-head", reviewedHead]),
-    { stderr: "inherit", timeoutSec: ciHoldTimeoutSeconds() },
-  );
-  if (release.code === 5) return 5;
-  if (release.code === 4) {
-    console.error(
-      "review converged, but the CI hold label is externally owned or the head moved; not removing it or reporting merge-ready",
-    );
-    return 4;
-  }
-  if (release.code !== 0) {
-    console.error(
-      `review converged, but releasing the CI hold label failed (exit ${release.code})`,
-    );
-    return 1;
-  }
-  if (release.stdout.trim() === "removed") {
-    // The current status snapshot predates the `unlabeled` event. It may
-    // still call old skipped runs green, so it cannot participate in the
-    // final decision. Let GitHub schedule the unlabel-triggered workflows
-    // and re-read all evidence from the top.
-    console.error(
-      "CI hold label removed; waiting for full CI on the converged head",
-    );
-    await sleep(UNLABEL_SETTLE_SECONDS);
-    return "continue";
-  }
+  const released = await releaseCiHold(context, reviewedHead);
+  if (released !== null) return released;
 
   const finalCi = await span("ci.wait", {}, () =>
     run(
@@ -83,32 +213,44 @@ export async function releaseAndReadFinalCi(
         "--expect-head",
         reviewedHead,
       ]),
-      { stderr: "inherit", timeoutSec: ciHoldTimeoutSeconds() },
+      { timeoutSec: ciHoldTimeoutSeconds() },
     ),
   );
+  logChildStderr(finalCi);
   if (finalCi.code === 5) return 5;
-  // What used to stand here read `status.ci` — the PRE-UNLABEL
-  // snapshot, which the comment forty lines above this one already
-  // declares unusable for the final decision ("cannot participate") —
-  // and retried on it. `final-ready` returns 4 for BOTH "the fresh
-  // required check has not landed yet" and "it landed and is settled
-  // red", because it does not distinguish them: a post-unlabel
-  // `detect-changes` failure cascades `code-quality-and-build`/`tests`
-  // into `skipped`, which `completedRequiredCi()` correctly refuses to
-  // accept as fresh evidence. So a genuinely-red converged head slept
-  // ten seconds and looped, forever, never reaching the fresh
-  // `finalVerdict` branch below that would have decided it correctly.
-  //
-  // Exit 4 therefore no longer decides anything on its own. It FALLS
-  // THROUGH to the fresh evidence, and only re-takes the wait once that
-  // evidence has positively ruled out a failure — see the deferred
-  // `finalCi.code === 4` check below `finalVerdict`.
+  if (finalCi.code === CHECK_RUNS_UNREADABLE_EXIT)
+    return heldListingStop(finalCi);
+  // Exit 4 can mean either pending or settled-red CI, so fresh evidence below
+  // decides whether to retry.
   if (finalCi.code !== 0 && finalCi.code !== 4) {
     console.error(
       `could not establish final CI freshness (exit ${finalCi.code})`,
     );
-    return 1;
+    return stopFinalCi(
+      "ci-hold.ts final-ready",
+      childFailureDetail(finalCi),
+      // The final-ready child only reads; its tool classification is a
+      // crash, which left nothing mutated.
+      childFailureKind(finalCi),
+      true,
+    );
   }
+  const finalStatusRes = await run(
+    tsArgv(driveStatus, finalReadArgs(context)),
+    {
+      timeoutSec: driveStatusOnceTimeoutSeconds(),
+    },
+  );
+  logChildStderr(finalStatusRes);
+  let finalStatus: Record<string, unknown> = {};
+  try {
+    const parsed: unknown = JSON.parse(finalStatusRes.stdout);
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed))
+      finalStatus = parsed as Record<string, unknown>;
+  } catch {
+    finalStatus = {};
+  }
+  const finalVerdict = String(finalStatus.ci ?? "");
   // A fresh witness was just confirmed: `witnessWaits` is documented as
   // counting a CONSECUTIVE unwitnessed streak on one head, but used to
   // reset only on a head change. A same-head sequence — several `finalCi.code === 4`
@@ -119,21 +261,13 @@ export async function releaseAndReadFinalCi(
   // well short of its configured duration. `finalCi.code === 0` at
   // this point means final-ready positively established a fresh
   // required witness, so the streak is broken here regardless of
-  // which head it is on.
-  if (finalCi.code === 0) {
+  // which head it is on. Except on a `cancelled:` verdict: without a hold,
+  // final-ready counts a cancelled required check as completed, so its
+  // `code === 0` witnesses nothing and must not restart the bound on it.
+  if (finalCi.code === 0 && !finalVerdict.startsWith("cancelled:")) {
     context.witnessWaits = 0;
+    context.finalCiWait.resetWitness();
   }
-  const finalStatusRes = await run(
-    tsArgv(driveStatus, [context.pr, "--json", "--once", "--no-count"]),
-    { stderr: "inherit", timeoutSec: driveStatusOnceTimeoutSeconds() },
-  );
-  let finalStatus: Record<string, unknown> = {};
-  try {
-    finalStatus = JSON.parse(finalStatusRes.stdout) as Record<string, unknown>;
-  } catch {
-    finalStatus = {};
-  }
-  const finalVerdict = String(finalStatus.ci ?? "");
 
   return { finalStatus, finalStatusRes, finalVerdict, finalCi, finalCiSignals };
 }
@@ -205,26 +339,45 @@ export async function checkFinalCiStatus(
   const finalRemoteHead = String(
     (finalStatus.head as Record<string, unknown> | undefined)?.api ?? "",
   );
-  if (finalRemoteHead !== reviewedHead) {
+  // A head that moved is a new round's to judge: re-gate, uncounted. A head
+  // that did not read is no evidence of a move, so it counts below.
+  if (finalRemoteHead !== "" && finalRemoteHead !== reviewedHead) {
     console.error(
-      "review/head evidence changed while final CI freshness was established; re-gating",
+      `review/head evidence changed while final CI freshness was established: the re-read saw head ${finalRemoteHead}, not ${reviewedHead}; re-gating`,
     );
+    // The head changed, so the streak on the old one ended: a later return to
+    // it (a force-push back) must not inherit its count.
+    finalReadAgrees(context);
     return "continue";
   }
   // MUST be checked before interpreting or repairing the CI verdict
   // below: a live finding can land between the original convergence
   // decision and this re-read, which flips `finalStatus.state` off
   // `CONVERGED` while CI is still red from the held period. Checking
-  // this only at the bottom of the verdict-handling chain (as before)
+  // this only at the bottom of the verdict-handling chain
   // let a `failing:` verdict dispatch a `ci-repair` pass — whose
   // documented contract skips triage — over a head that actually has a
   // fresh, untriaged finding on it, leaving that finding unanswered.
-  if (finalStatusRes.code !== 3 || finalStatus.state !== "CONVERGED") {
-    console.error(
-      "review evidence changed while final CI freshness was established; re-gating",
+  // Bounded (`final-regate.ts`): a re-read that keeps disagreeing on one
+  // head would otherwise re-gate for as long as the drive lives.
+  const listingStop = finalReadListingStop(finalStatusRes.code, finalStatus);
+  if (listingStop !== null) return listingStop;
+  if (
+    finalRemoteHead === "" ||
+    finalStatusRes.code !== 3 ||
+    finalStatus.state !== "CONVERGED"
+  ) {
+    const outcome = finalReadDisagrees(
+      context,
+      reviewedHead,
+      finalStatus,
+      finalStatusRes.code,
     );
-    return "continue";
+    return outcome === 1
+      ? stopFinalStatusRead(finalStatus, finalStatusRes, finalRemoteHead)
+      : outcome;
   }
+  finalReadAgrees(context);
   // Only the CONFIRMED-fresh case takes this short, unbounded poll:
   // `finalCi.code === 4` means final-ready could not yet witness a
   // fresh, completed REQUIRED check, and a `pending:` verdict under
@@ -317,10 +470,11 @@ export async function requiredFailureMayBeStale(
   try {
     requiredChecks = (await ciPolicy(context.pr)).requiredChecks;
   } catch (error) {
-    console.error(
-      `could not read the required checks: ${error instanceof Error ? error.message : String(error)}`,
+    return stopFinalCi(
+      "read required CI checks",
+      error instanceof Error ? error.message : String(error),
+      "read",
     );
-    return 1;
   }
   const staleRequiredFailure =
     finalCi.code === 4 &&
@@ -338,120 +492,145 @@ export async function requiredFailureMayBeStale(
   return { staleRequiredFailure };
 }
 
+/**
+ * Repair a job the runner stopped at its time limit. It is a failing check
+ * like any other, so the advisory policy applies first: a timed-out check the
+ * repository lists as advisory parks for a person's choice instead of being
+ * repaired unasked, and a mixed set keeps only what a repair may act on.
+ */
+async function repairTimedOutCi(
+  finalVerdict: string,
+  context: DriveRoundContext,
+  failing: FailingChecks,
+  head: string,
+  timedOut: readonly TimedOutJob[],
+): Promise<number | "continue" | null> {
+  const verdict = `failing: ${[...(failing.checkRunNames ?? []), ...(failing.statusNames ?? [])].join(", ")}`;
+  const special = await specialCiDisposition(
+    verdict,
+    false,
+    context,
+    head,
+    failing,
+    (v, ctx, failures) => repairConvergedCi(v, ctx, failures, head, timedOut),
+  );
+  if (typeof special !== "object") return special;
+  // A policy that took every timed-out job out of the set leaves ordinary
+  // recovery of what remains, not a charged repair for them.
+  const kept = timedOut.filter((job) =>
+    special.failing.checkRunNames?.includes(job.name),
+  );
+  if (kept.length === 0) return null;
+  return await repairConvergedCi(
+    finalVerdict,
+    context,
+    special.failing,
+    head,
+    kept,
+  );
+}
+
 async function repairConvergedCi(
   finalVerdict: string,
   context: DriveRoundContext,
+  failing: FailingChecks,
+  head: string,
+  timedOut: readonly TimedOutJob[] = [],
 ): Promise<number | "continue"> {
-  const failing = finalVerdict.slice("failing:".length).trim();
-  if (context.dryRun || context.agent.length === 0) {
-    console.error(
-      `(dry-run) would run a CI-repair pass for: ${failing || "<unnamed checks>"}`,
-    );
-    return 1;
-  }
-  const mailboxBeforeCiRepair = await context.mailboxCheckpoint();
-  if (typeof mailboxBeforeCiRepair === "number") return mailboxBeforeCiRepair;
-  if (mailboxBeforeCiRepair === "resumed") return "continue";
-  console.error(
-    `review converged, but the fresh non-reviewer CI verdict is '${finalVerdict}'.`,
-  );
-  console.error(
-    // A peek, not a charge — `ciRepairs` is committed only once
-    // `runRepairPass` confirms it actually dispatched, below: an
-    // earlier revision charged before the call and refunded on an
-    // abort path, which is exactly the charge-then-compensate shape
-    // whose ABA gap this class of finding kept re-finding on the
-    // durable `attempts` counter.
-    // "Never charge until certain" needs no compensating action at
-    // all — this line only has to DISPLAY the attempt number the
-    // dispatch below, if it happens, will actually become.
-    `  Running CI-repair pass ${context.ciRepairs + 1}/${context.ciRepairBudget} (DRIVE_PR_CI_REPAIR_ROUNDS=${context.ciRepairBudget}; 0 stops here instead).`,
-  );
-  const repair = await runRepairPass(
-    context.agent,
-    context.held,
-    "ci-repair",
+  const attempts = attemptsFor(context);
+  const selection = repairSelection(
+    head,
     failing,
-    context.mailboxCheckpoint,
+    attempts,
+    context.ciRepairBudget,
   );
-  if (!repair.dispatched) {
-    // The repair pass's OWN pre-spawn checkpoint (inside
-    // runRepairPass, after its identity refresh) resumed a pause
-    // without ever dispatching — re-gate from the top rather than
-    // trusting this branch's now-stale snapshot.
-    // Nothing to refund: `ciRepairs` was never charged for this
-    // attempt in the first place.
-    if (repair.resumed) return "continue";
-    // Same checkpoint reporting stop/pause-timeout/unreadable/a lock
-    // takeover: those are driver-ending answers, not repair-pass
-    // failures, so return them as-is rather than falling into the
-    // generic "pass failed" branch below.
-    return repair.code;
-  }
-  // Confirmed dispatch — NOW commit the charge.
-  context.ciRepairs += 1;
-  const repairCode = repair.code;
-  if (driverRuntime.compromised !== "") {
-    // Checked before `postPassMailboxExit` — a lock takeover means
-    // this driver has already lost authority over the PR, which
-    // outranks any exit code the mailbox checkpoint might report.
-    // Re-join the SAME witness the ordinary-pass path joins on its
-    // own `compromised` branch: the takeover stopped this repair
-    // pass from a TIMER callback, which could not wait, so
-    // `passStopWitness` is the only place that wait is still live.
-    // Clearing `held` on an unwitnessed termination is what keeps
-    // the loop-top `compromised` check below from releasing a lock
-    // over a repair descendant that may still be running.
-    if (
-      driverRuntime.passStopWitness !== null &&
-      !(await driverRuntime.passStopWitness)
-    ) {
-      context.held.length = 0;
-    }
-    return "continue";
-  }
-  // A directive observed immediately after this pass completed —
-  // outranks reporting the pass's own result, same as the
-  // ordinary-pass path's own post-pass checkpoint. The charge above
-  // already stands: the pass DID run.
-  if (repair.postPassMailboxExit !== null) return repair.postPassMailboxExit;
-  // Preserve PR_NOT_OPEN: `guarded-push.ts` exits 5 inside the pass
-  // exactly like the ordinary-pass path's own push does, and
-  // reporting a CI stop over a PR that already merged or closed sends
-  // an operator to fix code nobody can push to anymore —
-  // `passExitDisposition` exists to prevent exactly this for the
-  // ordinary path, so the repair path must not silently drop the same
-  // signal.
-  if (repairCode === 5) {
+  // A spent budget on this head escalates to one diagnosing pass over every
+  // failing check, instead of an ordinary repair of the checks still owed one.
+  const diagnosis = selection.names.length === 0;
+  const failingNames = repairDetail(
+    diagnosis ? allFailingNames(failing) : selection.names,
+    timedOut,
+  );
+  const held = await beforeCiRepair(
+    context,
+    head,
+    finalVerdict,
+    failingNames,
+    diagnosis,
+  );
+  if (held !== null) return held;
+  console.error(
+    `review converged, but the fresh non-reviewer CI verdict is 'failing: ${failingNames}'.`,
+  );
+  if (!diagnosis)
+    // A peek, not a charge: `runChargedRepair` charges only once the pass
+    // dispatched, so this line shows the number that dispatch will become.
     console.error(
-      `PR #${context.pr} stopped being open during the CI-repair pass; stopping.`,
+      `  Running CI-repair pass ${selection.used + 1}/${context.ciRepairBudget} for ${selection.names.join(", ")} on head ${head} (drive.ci_repair_rounds, or DRIVE_PR_CI_REPAIR_ROUNDS for one run; 0 stops here instead).`,
     );
-    return 5;
-  }
-  if (repairCode !== 0) {
-    console.error("the CI-repair pass failed; stopping for /fix-ci by hand.");
-    return 1;
-  }
-  // Re-gate rather than re-check CI here. A repair that pushed moved
-  // the head, which makes `reviewedHead` — and every piece of
-  // evidence gathered under it, including the reviewer's own stamp —
-  // stale. The top of the loop is the only place entitled to rebuild
-  // all of it. A repair that pushed NOTHING lands back on this same
-  // branch with the same verdict and spends the next unit of budget,
-  // which is what the budget is for.
-  return "continue";
+  // The repair dispatches ahead of the round's own refresh: resolve the
+  // policy base again, for a pull request retargeted since.
+  await announcePolicyBase(context.pr);
+  const repaired = diagnosis ? failing : selection.failing;
+  const told = await repairChannel(context.pr, repaired);
+  if (!told.ok)
+    // The channel reads the repair skill setting and the failing runs;
+    // a re-drive re-reads both.
+    return stopFinalCi("prepare CI repair", told.failure.reason, "tool", true);
+  if (diagnosis)
+    return await diagnoseCi(context, head, failingNames, told.value);
+  return await runChargedRepair(
+    context,
+    head,
+    repaired,
+    attempts,
+    failingNames,
+    told.value,
+  );
 }
 
-async function waitForCiWitness(
+const allFailingNames = (failing: FailingChecks): string[] => [
+  ...(failing.checkRunNames ?? []),
+  ...(failing.statusNames ?? []),
+];
+
+/**
+ * Why no CI repair dispatches now, or `null` when one may: no budget or no
+ * named check, a dry run, a mailbox directive, or a diagnosis this head
+ * already recorded.
+ */
+async function beforeCiRepair(
+  context: DriveRoundContext,
+  head: string,
+  finalVerdict: string,
+  failingNames: string,
+  diagnosis: boolean,
+): Promise<number | "continue" | null> {
+  if (context.ciRepairBudget === 0 || failingNames === "") {
+    return stopFinalCi(
+      "check final CI",
+      `The fresh non-reviewer CI verdict is '${finalVerdict}', stopping for /fix-ci.`,
+    );
+  }
+  if (context.dryRun || context.agent.length === 0) {
+    console.error(
+      diagnosis
+        ? `(dry-run) would start a diagnosing CI repair for: ${failingNames}`
+        : `(dry-run) would run a CI-repair pass for: ${failingNames}`,
+    );
+    return stopFinalCi("prepare CI repair", `dry run for ${failingNames}`);
+  }
+  const mailbox = await context.mailboxCheckpoint();
+  if (typeof mailbox === "number") return mailbox;
+  if (mailbox === "resumed") return "continue";
+  return await diagnosedHeadStop(context, head);
+}
+
+/** Count one poll against the witness bound; `true` once it has run out. */
+function witnessBoundSpent(
   reviewedHead: string,
   context: DriveRoundContext,
-  staleRequiredFailure: boolean,
-  finalVerdict: string,
-  finalVerdictPending: boolean,
-  finalCiSignals: Awaited<
-    ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
-  >,
-): Promise<number | "continue"> {
+): boolean {
   // CONSECUTIVE ON ONE HEAD, not cumulative across the drive. A long
   // drive can legitimately reach this wait on several different heads
   // — once per convergence attempt — and a counter that never reset
@@ -468,17 +647,99 @@ async function waitForCiWitness(
   // bound is checked only when one was actually asked for. Without
   // this guard `0` would read as the TIGHTEST possible bound and stop
   // on the first poll, inverting the knob.
-  if (
-    context.witnessWaitLimit > 0 &&
-    context.witnessWaits > context.witnessWaitLimit
-  ) {
+  return context.finalCiWait.witnessSpent(
+    reviewedHead,
+    context.witnessWaitLimit,
+  );
+}
+
+/**
+ * Recover an orphaned cancellation through the shared durable budget. A dry
+ * run or a stale verdict without a current cancelled workflow uses the witness
+ * bound; cancellation itself is never a code repair or passing evidence.
+ */
+async function waitForReplacement(
+  reviewedHead: string,
+  context: DriveRoundContext,
+  finalVerdict: string,
+  finalCiSignals: Awaited<
+    ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
+  >,
+): Promise<number | "continue"> {
+  if (!context.dryRun) {
+    const recovery = await recoverCancelledOnHead(context.pr, reviewedHead);
+    const stop = cancelledRecoveryStop(recovery);
+    if (stop !== null) return stop;
+    // A job stopped at its time limit is a failure, repaired as one: waiting
+    // for a replacement would wait for a run nothing starts.
+    if (isTimedOut(recovery)) {
+      const repaired = await repairTimedOutCi(
+        finalVerdict,
+        context,
+        withTimedOut(null, recovery),
+        reviewedHead,
+        recovery.timedOut,
+      );
+      if (repaired !== null) return repaired;
+    } else if (recovery === "wait") {
+      await sleep(FINAL_CI_POLL_SECONDS);
+      return "continue";
+    }
+  }
+  if (witnessBoundSpent(reviewedHead, context)) {
+    const reason = `review converged, but the verdict has stayed '${finalVerdict}': no run replaced the cancelled check(s) in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`;
+    console.error(reason);
     console.error(
-      staleRequiredFailure
-        ? `review converged, but the only failing check(s) reported ('${finalVerdict}') are required checks final-ready could not confirm are fresh, and no fresh exact-head witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
-        : finalVerdictPending
-          ? `review converged, but the verdict has stayed '${finalVerdict}' with no fresh exact-head required-check witness for ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
-          : `review converged and nothing is failing, but no fresh exact-head required-check witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`,
+      "  A cancelled check is unknown: not a failure to repair, and not a pass. Run the workflow or build",
     );
+    console.error(
+      `  again on this head (the CI hold's release does; 'gh run rerun' of a run started under the hold replays its label),`,
+    );
+    console.error(
+      `  then re-arm. ($DRIVE_PR_FINAL_CI_WITNESS_POLLS=${context.witnessWaitLimit}; 0 waits forever.)`,
+    );
+    recordNotSettledStop("FINAL_CI_REPLACEMENT_MISSING", reason);
+    return 4;
+  }
+  sayWaiting(
+    context,
+    `review converged; waiting for a run to replace the cancelled check(s) (current verdict '${finalVerdict}')`,
+    `replacement ${reviewedHead} ${finalVerdict}`,
+  );
+  context.finalCiWait.remember(reviewedHead, finalCiSignals, true);
+  await sleep(FINAL_CI_POLL_SECONDS);
+  return "continue";
+}
+
+async function waitForCiWitness(
+  reviewedHead: string,
+  context: DriveRoundContext,
+  staleRequiredFailure: boolean,
+  finalVerdict: string,
+  finalVerdictPending: boolean,
+  finalCiSignals: Awaited<
+    ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
+  >,
+): Promise<number | "continue"> {
+  const witnessSpent = witnessBoundSpent(reviewedHead, context);
+  let zeroRunGrace = false;
+  if (!context.dryRun) {
+    const zeroRun = await parkZeroWorkflowRuns(
+      context.pr,
+      reviewedHead,
+      await ciPolicy(context.pr),
+      context.finalCiWait.witnessObservedAt(),
+    );
+    if (zeroRun === "parked") return DRIVE_EXIT.HITL_PARKED;
+    zeroRunGrace = zeroRun === "grace";
+  }
+  if (witnessSpent && !zeroRunGrace) {
+    const reason = staleRequiredFailure
+      ? `review converged, but the only failing check(s) reported ('${finalVerdict}') are required checks final-ready could not confirm are fresh, and no fresh exact-head witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
+      : finalVerdictPending
+        ? `review converged, but the verdict has stayed '${finalVerdict}' with no fresh exact-head required-check witness for ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`
+        : `review converged and nothing is failing, but no fresh exact-head required-check witness appeared in ${Math.round((context.witnessWaitLimit * FINAL_CI_POLL_SECONDS) / 60)} minute(s).`;
+    console.error(reason);
     console.error(
       "  A required check whose fresh run completed SKIPPED reads as passing to the aggregate",
     );
@@ -494,6 +755,7 @@ async function waitForCiWitness(
     console.error(
       `  then re-arm. ($DRIVE_PR_FINAL_CI_WITNESS_POLLS=${context.witnessWaitLimit}; 0 waits forever, as before.)`,
     );
+    recordNotSettledStop("FINAL_CI_WITNESS_MISSING", reason);
     return 4;
   }
   console.error(
@@ -508,7 +770,9 @@ async function waitForCiWitness(
   return "continue";
 }
 
-export async function evaluateFinalCi(
+// What is left once the recoveries declined: the repair, the stop or the
+// witness wait the fresh verdict calls for.
+async function settleFinalCiVerdict(
   finalVerdict: string,
   staleRequiredFailure: boolean,
   context: DriveRoundContext,
@@ -517,18 +781,25 @@ export async function evaluateFinalCi(
   finalCiSignals: Awaited<
     ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
   >,
+  failing: FailingChecks,
 ): Promise<number | "continue" | null> {
-  // POSITIVELY-NAMED failing checks, not merely "not green".
-  // `unknown:` (commit statuses unreadable) and `''` (the status report
-  // did not parse) are absences of evidence, not evidence of failure,
-  // and a `/fix-ci` pass handed neither a run nor a check name has
-  // nothing to work from. Those keep today's stop verbatim, below.
+  const selection = repairSelection(
+    reviewedHead,
+    failing,
+    attemptsFor(context),
+    context.ciRepairBudget,
+  );
   if (
     finalVerdict.startsWith("failing:") &&
     !staleRequiredFailure &&
-    context.ciRepairs < context.ciRepairBudget
+    (selection.names.length > 0 || context.ciRepairBudget > 0)
   ) {
-    return await repairConvergedCi(finalVerdict, context);
+    return await repairConvergedCi(
+      finalVerdict,
+      context,
+      failing,
+      reviewedHead,
+    );
   }
   // A `pending:` verdict is never a stop condition: it reaches here
   // only when `finalCi.code === 4` (the branch above let it through
@@ -544,12 +815,20 @@ export async function evaluateFinalCi(
     console.error(
       `review converged and the required checks ran, but the fresh non-reviewer CI verdict is '${finalVerdict || "unknown"}'; stopping for /fix-ci`,
     );
+    // A spent budget is its own stop: the fix is a CI repair, which a
+    // re-armed drive starts with a fresh budget, not a decision for a
+    // person, and a caller reading the exit alone must tell it from a crash.
     if (finalVerdict.startsWith("failing:") && context.ciRepairBudget > 0) {
       console.error(
-        `  (${context.ciRepairs} CI-repair pass(es) already run — the budget is spent.)`,
+        `  (${selection.used} of ${context.ciRepairBudget} CI-repair pass(es) already run per failing check on head ${reviewedHead} — the budget is spent: exit ${CI_REPAIR_SPENT_EXIT}, CI_REPAIR_SPENT.)`,
       );
+      return CI_REPAIR_SPENT_EXIT;
     }
-    return 1;
+    return stopFinalCi(
+      "check final CI",
+      `fresh non-reviewer CI verdict: ${finalVerdict || "unknown"}`,
+      finalVerdict === "unknown" ? "read" : undefined,
+    );
   }
   // DEFERRED from above (widened by the required-check handling
   // above): either the aggregate verdict is green with nothing
@@ -594,4 +873,133 @@ export async function evaluateFinalCi(
   }
 
   return null;
+}
+
+type FinalCiInputs = {
+  finalVerdict: string;
+  failing: FailingChecks;
+  staleRequiredFailure: boolean;
+};
+
+/**
+ * Run the repair policy over the set with the timed-out jobs joined. The
+ * policy judges the whole set; every repair input, its own callback included,
+ * is cut to the fresh timed-out jobs while the reported failures' freshness is
+ * unconfirmed, and with no timed-out job left after the policy the original
+ * unconfirmed verdict stands.
+ */
+async function applyRepairPolicy(
+  unconfirmed: FinalCiInputs,
+  joined: FinalCiInputs & { timedOut: TimedOutJob[] },
+  context: DriveRoundContext,
+  reviewedHead: string,
+): Promise<number | "continue" | FinalCiInputs> {
+  const { timedOut } = joined;
+  let { finalVerdict, failing, staleRequiredFailure } = joined;
+  const freshOnly = unconfirmed.staleRequiredFailure && timedOut.length > 0;
+  const special = await specialCiDisposition(
+    finalVerdict,
+    staleRequiredFailure,
+    context,
+    reviewedHead,
+    failing,
+    (verdict, ctx, failures) => {
+      const cut = freshOnly ? freshTimedOutInputs(failures, timedOut) : null;
+      return repairConvergedCi(
+        cut?.finalVerdict ?? verdict,
+        ctx,
+        cut?.failing ?? failures,
+        reviewedHead,
+        timedOut,
+      );
+    },
+  );
+  if (typeof special !== "object") return special;
+  ({ finalVerdict, failing } = special);
+  if (freshOnly) {
+    const cut = freshTimedOutInputs(failing, timedOut);
+    if (cut === null) return unconfirmed;
+    ({ finalVerdict, failing } = cut);
+  }
+  return { finalVerdict, failing, staleRequiredFailure };
+}
+
+export async function evaluateFinalCi(
+  finalVerdict: string,
+  staleRequiredFailure: boolean,
+  context: DriveRoundContext,
+  finalCi: Awaited<ReturnType<typeof run>>,
+  reviewedHead: string,
+  finalCiSignals: Awaited<
+    ReturnType<DriveRoundContext["finalCiWait"]["prime"]>
+  >,
+  failing: FailingChecks,
+): Promise<number | "continue" | null> {
+  const pending = await pendingRetryDisposition(context, reviewedHead);
+  if (pending !== null) return pending;
+  const joined = await joinTimedOut(
+    context,
+    reviewedHead,
+    finalVerdict,
+    staleRequiredFailure,
+    failing,
+  );
+  const { timedOut } = joined;
+  const policy = await applyRepairPolicy(
+    {
+      finalVerdict,
+      failing,
+      staleRequiredFailure,
+    },
+    joined,
+    context,
+    reviewedHead,
+  );
+  if (typeof policy !== "object") return policy;
+  ({ finalVerdict, failing, staleRequiredFailure } = policy);
+  if (finalVerdict.startsWith("cancelled:"))
+    return await waitForReplacement(
+      reviewedHead,
+      context,
+      finalVerdict,
+      finalCiSignals,
+    );
+  // POSITIVELY-NAMED failing checks, not merely "not green".
+  // `unknown:` (commit statuses unreadable) and `''` (the status report
+  // did not parse) are absences of evidence, not evidence of failure,
+  // and a `/fix-ci` pass handed neither a run nor a check name has
+  // nothing to work from. Those keep today's stop verbatim, below.
+  //
+  // A failure only cancelled runs carry is recovered as a cancellation, and
+  // one every one of whose checks failed on the infrastructure is re-run,
+  // first and whatever the repair budget: no code change fixes either, so
+  // neither spends a repair pass (`ci-recovery.ts`, `infra-recovery.ts`).
+  const cancelled = await cancelledRunRecovery(
+    finalVerdict,
+    staleRequiredFailure,
+    context,
+    reviewedHead,
+    failing,
+    (failures, jobs) =>
+      repairTimedOutCi(finalVerdict, context, failures, reviewedHead, jobs),
+    timedOut,
+  );
+  if (cancelled !== null) return cancelled;
+  const recovered = await beforeRepairRecovery(
+    finalVerdict,
+    staleRequiredFailure,
+    context,
+    reviewedHead,
+    failing,
+  );
+  if (recovered !== null) return recovered;
+  return await settleFinalCiVerdict(
+    finalVerdict,
+    staleRequiredFailure,
+    context,
+    finalCi,
+    reviewedHead,
+    finalCiSignals,
+    failing,
+  );
 }

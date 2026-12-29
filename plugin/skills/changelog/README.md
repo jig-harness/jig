@@ -13,7 +13,8 @@ file of its own that says, for a reader of the changelog, what the pull request
 changed and what release it needs. Pull requests then touch different files, so
 they never conflict. After a merge, a release step writes the waiting notes into
 the changelog, moves the version and deletes the notes. The skill's scripts
-check that a branch follows the rules, show what the next release will be, run
+check that a branch follows the rules and that the whole changelog follows its
+format's, show what the next release will be, run
 that release step and plan its tags, and a GitHub Action runs them in CI; its `SKILL.md` teaches an agent when a change needs a note
 and how to write one worth reading. The practices are
 [M12's change records](https://github.com/jig-harness/jig/blob/main/modules/M12-parallel-agent-ergonomics/README.md)
@@ -72,6 +73,70 @@ release: minor
 The full rules are in the [scripts reference](scripts/README.md) and
 [`SKILL.md`](SKILL.md).
 
+## Consumer actions
+
+Some changes ask something of the people who use what the repository releases:
+a renamed setting, a step their own instructions or runbooks describe, a newer
+install on their machines. Such an entry says so after its description, in a
+fixed form a tool can read, so each user can be told what they still owe
+instead of reading every release by hand. This is a
+[consumer action](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md):
+
+```markdown
+- **Breaking:** A stopped drive is re-armed by the dispatcher, not by hand.
+  **Consumer action:** required at instructions, machine. Remove the manual
+  restart step from runbooks and point the plugin source at the current
+  release. **Detect:** `text:restart the drive`, `plugin-source:old`.
+```
+
+- After `**Consumer action:**` comes the strength, `required` (the user is
+  wrong or broken until they act) or `advised` (it works, and acting is
+  better or avoids a coming removal); `at` and one or more levels, separated
+  by commas: `machine` (what runs on the host), `configuration` (the
+  repository's configuration) or `instructions` (its own agent
+  instructions, runbooks and documents); a full stop; and the instruction in
+  plain language, at most 400 characters.
+- `**Consumer action:** none.` says the entry asks nothing, so a reader can
+  tell that from an entry nobody thought about. `**Consumer action:**
+  retracts <id>.` withdraws a wrong or obsolete action of an earlier
+  release.
+- `**Detect:**` is optional: hints that a repository is affected, each a code
+  span and separated by commas. `config:<dotted.key>`: the key is set
+  (`config:!<dotted.key>`: it is absent). `text:<phrase>`: the phrase appears
+  in the repository's instructions or runbooks. `file:<glob>`: a tracked file
+  matches the glob, relative to the repository root. `plugin-source:<kind>`:
+  the host installs the plugin from that kind of source (`old`, `path`,
+  `project-scope`). A hint is evidence for a person, never a command.
+
+The marker is written exactly `**Consumer action:**`, in the entry itself
+rather than a nested list item; one in a code span or escaped
+(`\**Consumer action:**`) is text.
+
+An action's **id** is the release's version, `#` and eight hexadecimal digits
+computed from the entry's text, its levels and hints in one order
+(`0.157.0#3fa9c2b1`), so reordering a release or a list of hints does not
+change it. Two identical entries in one release are one action.
+
+The branch check refuses a malformed declaration in any note: an unknown
+strength, level or hint kind, a `file:` hint that leaves the repository (an
+absolute path, a drive, a backslash or a `..`, in any alternative of its
+braces), an instruction over the cap, a `retracts` without an id, and two
+entries of one release that declare the same action written differently (in
+whitespace, or in the order of their levels or hints). Where the repository
+sets `changelog.consumer_actions: true`, it also requires every breaking
+entry (marked `**Breaking:**`, `**Breaking**` or `**Breaking.**`, in any case
+and anywhere in the entry) of a note the branch adds to carry a declaration,
+`none` included, and refuses a marker nearly written (`**Consumer Action:**`,
+`**Consumer action**:`, `__Consumer action:__`) and a `**Detect:**` with no
+declaration before it; a repository with the setting off reads both as
+ordinary text. Where it sets
+`changelog.consumer_actions_record` to a path, the release step derives the
+**consumer-actions record** there: every action the changelog's released
+sections declare, as JSON a tool reads without the changelog, rewritten in each
+release commit. `bun "<skill-dir>/scripts/consumer-actions-record.ts" --check` fails when the committed
+file is not what the changelog derives, so it is never edited by hand. The
+record needs Keep a Changelog, which leaves each entry as its note wrote it.
+
 ## Two formats
 
 - **[Keep a Changelog](https://keepachangelog.com/en/1.1.0/)**: an `Unreleased`
@@ -91,7 +156,101 @@ The full rules are in the [scripts reference](scripts/README.md) and
   branch check refuses it.
 
 When `changelog.format` is not set, the format is read from the file; a file that
-does not say, an empty one included, is refused with a request to set it.
+does not say, an empty one included, is refused with a request to set it. A
+Common Changelog file holds only its title and its releases, so it cannot say
+which format it is in: a repository on that format sets `changelog.format`.
+
+## Checking the whole changelog
+
+The branch check reads the notes and what a branch changes; `lint.ts`
+(`/jig:changelog lint`) reads the whole changelog against the rules of the
+repository's format, and only those: `changelog.format`, else the format the
+file names. A Common Changelog file is never held to Keep a Changelog's rules,
+nor the other way round. Run it when the skill is set up on a repository with
+an existing changelog, after a correction to an earlier release, and whenever
+a person wants to know the file is well formed:
+
+```sh
+bun "<skill-dir>/scripts/lint.ts"
+```
+
+`--json` prints the findings as JSON instead. Each finding names the file, the line, the rule and what to change, ending
+with the section of the format's specification that states the rule:
+
+```text
+CHANGELOG.md:28: [keep-a-changelog/date] the date "2023-02-29" of 1.0.1 is not a real day written year-month-day
+  fix: write the release date as YYYY-MM-DD (Keep a Changelog 1.1.0, Confusing Dates: https://keepachangelog.com/en/1.1.0/#confusing-dates)
+```
+
+It exits 0 when the file follows its format's rules (or the skill is off), 1
+with findings, and 2 on a usage error, an invalid configuration or an
+unreadable changelog, one a link leads outside the repository or one that is
+not a regular file, or when coverage could not be checked (the version files
+disagree, the checkout is a shallow clone, or git cannot list its tags) and
+nothing else was found. In a GitHub Actions job each
+finding is also an annotation on its line. The action runs it as
+`command: lint`; the workflow template leaves it out of the pull-request
+check, because some findings cannot be fixed by a pull request that the
+branch check passes (a release section missing from the history: adding one
+is the release step's). A repository that wants it in CI adds a job or a step
+with `command: lint`, after `actions/checkout` with `fetch-depth: 0` so the
+tags are there for the coverage rule.
+
+Each rule is the specification's own, cited in the code at the rule; what the
+specification leaves open, or only recommends, is not checked.
+
+**[Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/).** Its rules
+are its guiding principles and its answers, so a rule here is one of those.
+
+| Rule | What it requires | Specification |
+|------|------------------|---------------|
+| `keep-a-changelog/title` | The file opens with a first-level heading | [the example changelog](https://keepachangelog.com/en/1.1.0/) |
+| `keep-a-changelog/semver-statement` | The text above the first section says whether the project follows Semantic Versioning | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) |
+| `keep-a-changelog/unreleased-first` | An `## [Unreleased]` section, where the file has one, comes first, and only once | [How can I reduce the effort…?](https://keepachangelog.com/en/1.1.0/#effort) |
+| `keep-a-changelog/release-heading` | Every other `##` heading is `version - YYYY-MM-DD` (the version maybe a link), with ` [YANKED]` after the date for a pulled release | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles), [What about yanked releases?](https://keepachangelog.com/en/1.1.0/#yanked) |
+| `keep-a-changelog/date` | A release's date is written year-month-day and is a real day | [Confusing Dates](https://keepachangelog.com/en/1.1.0/#confusing-dates) |
+| `keep-a-changelog/release-order` | The latest release comes first: no release is dated later than the one above it | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) |
+| `keep-a-changelog/duplicate-release` | One section per version | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) (versions linkable) |
+| `keep-a-changelog/change-type` | Every `###` heading is `Added`, `Changed`, `Deprecated`, `Removed`, `Fixed` or `Security` | [Types of changes](https://keepachangelog.com/en/1.1.0/#types) |
+| `keep-a-changelog/grouped` | A type of change appears once per section | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) |
+| `keep-a-changelog/version-link` | Each version links, as the example's do, to the changes it released: an inline link, or a reference link with its definition | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) |
+| `keep-a-changelog/unreleased-link` | From the first release on, `[Unreleased]` links to the comparison of the newest release with `HEAD` | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) and the example changelog |
+| `keep-a-changelog/coverage` | The version the version files hold, and every version a `<tag_prefix><version>` tag in the checkout's history names, has a section | [Guiding Principles](https://keepachangelog.com/en/1.1.0/#principles) |
+
+Allowed, as the specification allows them: no Unreleased section, an
+Unreleased section with no date, a `[YANKED]` release, the change types in
+any order, text above a release's first group, and an `[Unreleased]` with no
+link before the first release.
+
+**[Common Changelog](https://common-changelog.org/).** Its rules are the ones
+it states with "must".
+
+| Rule | What it requires | Specification |
+|------|------------------|---------------|
+| `common-changelog/file-name` | The file is named `CHANGELOG.md` | [2.1. File format](https://common-changelog.org/#21-file-format) |
+| `common-changelog/title` | The file starts with a first-level heading | [2.1. File format](https://common-changelog.org/#21-file-format) |
+| `common-changelog/content` | After the title, nothing but releases (link reference definitions, which render as nothing, aside) | [2.1. File format](https://common-changelog.org/#21-file-format) |
+| `common-changelog/no-unreleased` | No Unreleased section | [6.2. How is this different from Keep a Changelog?](https://common-changelog.org/#62-how-is-this-different-from-keep-a-changelog) |
+| `common-changelog/release-heading` | Every `##` heading is `VERSION - DATE` (the version maybe a link), the version Semantic Versioning without a `v`, and no `[YANKED]` | [2.2. Release](https://common-changelog.org/#22-release) |
+| `common-changelog/date` | A release's date is `YYYY-MM-DD` and a real day | [2.2. Release](https://common-changelog.org/#22-release) |
+| `common-changelog/release-order` | Releases sorted latest first by Semantic Versioning precedence, one per version, whatever their dates (versions that differ only in build metadata rank equal, in either order) | [2.1. File format](https://common-changelog.org/#21-file-format) |
+| `common-changelog/version-link` | A version written as a reference link has its link reference definition | [2.2. Release](https://common-changelog.org/#22-release) |
+| `common-changelog/release-content` | A release holds change groups, or a notice and then any number of them, and nothing else | [2.2. Release](https://common-changelog.org/#22-release) |
+| `common-changelog/notice` | At most one notice, a single paragraph, per release | [2.3. Notice](https://common-changelog.org/#23-notice) |
+| `common-changelog/category` | Every `###` heading is `Changed`, `Added`, `Removed` or `Fixed`, as plain text (no link, code or emphasis) | [2.4. Change group](https://common-changelog.org/#24-change-group) |
+| `common-changelog/category-order` | The groups in that order, each once | [2.4. Change group](https://common-changelog.org/#24-change-group) |
+| `common-changelog/change-list` | A group holds an unnumbered list and nothing else | [2.4. Change group](https://common-changelog.org/#24-change-group) |
+| `common-changelog/reference` | Each change, after its text, has a reference in parentheses whose links all render as links (inline, or a reference with its definition; none inside a code span), separated by commas and maybe followed by `; ` and the authors | [2.4.2. References](https://common-changelog.org/#242-references) |
+| `common-changelog/coverage` | The version the version files hold, and every version a tag in the checkout's history names, has a section, where it is a stable version | [2.1. File format](https://common-changelog.org/#21-file-format) |
+
+Allowed, or not checked: a version without a link (it "should" link), a
+change wrapped over several lines (it "should" be one), the place of breaking
+changes in a group (they "should" come first), whether a change that breaks
+something carries `**Breaking:**` (a file cannot show it), authors (a project
+with one contributor may leave them out), a notice's count of sentences (a
+sentence's end cannot be told from its punctuation), a pre-release without a
+section, and a release heading whose tag does not exist yet (the release
+step writes the heading before the tag, as the format asks).
 
 ## Where the version lives
 
@@ -158,11 +317,25 @@ nothing more, and setup runs it.
 Either way, a version is tagged only once its **releasing commit**, the commit
 on the integration branch that first carries its changelog heading, has passed
 every required check: a publishing job started by the tag therefore ships
-only a commit that passed. A check that was cancelled is run again once; a
-releasing commit whose checks failed is left untagged, and `status.ts`
-reports it. Only versions newer than the newest release tag on `origin` are
-tagged, and with none yet only the newest, so adopting the workflow never
-tags and publishes an untagged history.
+only a commit that passed. A check that was cancelled is run again once. Failed required checks are
+re-run up to `changelog.release.rerun_failed_gates` times (default `1`, `0`
+disables it), once the workflow has finished. Exhausted or refused retries
+leave the releasing commit untagged for a person.
+
+If a completed GitHub Actions run never reported a required check, the tag
+plan and `status.ts` report the failure and link to the run when the
+workflow on the releasing commit declares a job with the exact check name.
+The failed release stays untagged, and later releases can be tagged as soon
+as their own checks pass. The plan keeps waiting while a run could still
+report the check or if it cannot identify the workflow or confirm the app
+required by the branch rules.
+
+Every released version without its tag on `origin` remains in the tag plan
+and `status.ts`, including versions older than the newest tag. Automatic tagging applies only to versions
+newer than the newest tag, or to the newest release when no release tag exists.
+Older releases have state `manual` and stay listed for a person to tag by hand;
+they trigger no retries and hold no newer version back. Imported release
+headings also remain listed for manual tagging.
 
 ## In CI: the action and the workflow
 
@@ -181,11 +354,11 @@ call that reads `origin`'s tags.
 
 | Input | For | What it is |
 |-------|-----|------------|
-| `command` | all | `check`, `release` or `tag` (required) |
+| `command` | all | `check`, `lint`, `release` or `tag` (required) |
 | `root` | all | the checkout, relative to the workspace (`.`) |
 | `base` | `check` | the revision the branch is compared with; by default the pull request's base |
 | `head-ref` | `check` | the branch the change comes from; by default the pull request's head |
-| `rerun` | `tag` | `true` to run cancelled required checks again, once (needs Actions write); `false` by default |
+| `rerun` | `tag` | `true` to re-run eligible failed or cancelled required checks within their retry budget (needs Actions write); `false` by default |
 | `token` | `check`, `tag` | the token GitHub is read with; the job's own token by default |
 | `git-user-name`, `git-user-email` | `release` | who the release commit is by; `github-actions[bot]` by default |
 
@@ -211,7 +384,8 @@ in jobs that run nothing from the repository:
   can read the App's key besides `tag-push`, pushes the commit (`direct`) or
   the release branch and its pull request (`pull-request`).
 - `tag-plan`, after each run of the workflows that report the required checks
-  and every six hours, makes the tag plan and re-runs cancelled checks once;
+  and every six hours, makes the tag plan and re-runs eligible failed or
+  cancelled checks within their retry budget;
   `tag-push` makes the tags it found ready.
 
 Runs on the integration branch are never cancelled, so a release that waited
@@ -246,7 +420,7 @@ workflow does, in jobs that run nothing from the repository. Setup changes no
 setting for you. CI providers other than GitHub can run the check and the
 release step, but have no template yet.
 
-The commands are `check.ts`, `status.ts`, `release.ts`, `convert.ts`, `tag.ts`
+The commands are `check.ts`, `lint.ts`, `status.ts`, `release.ts`, `convert.ts`, `tag.ts`
 and `release-access.ts` in [`scripts/`](scripts/README.md), run with Bun from
 the repository's root; each prints the plugin version it ran as. Their tests are in
 [`__tests__/`](https://github.com/jig-harness/jig/tree/main/plugin/skills/changelog/__tests__).

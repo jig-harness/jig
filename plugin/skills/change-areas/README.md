@@ -82,7 +82,9 @@ commit since the last verified one; there is no default for it.
 
 - **`json`**: `changedFiles`, `seedAreas` (the [seed areas](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md): the areas a file
   matches directly), `areas` (the seeds and every area their `impliedBy` closure
-  reaches), `flags` (every area: affected or not), `postDeploy`, `review`,
+  reaches), `flags` (only the areas whose flag is set: an area it omits is
+  not set, never unknown; the full per-area records stay in `areas` and in
+  `--area-paths <area>`), `postDeploy`, `review`,
   `reviewSkills`, `linear` (tracker labels and flags), `validation` and
   `generated`.
 - **`gha`**: appended to `$GITHUB_OUTPUT` (or `--output`):
@@ -138,10 +140,13 @@ direction only) and `deployTier`. Optional blocks:
 | `validation` | `{ profile?, ownTests?, notes? }` | the validation plan |
 | `generated` | list of `{ outputs, source, command, check, notes? }`, M2's [inventory format](https://github.com/jig-harness/jig/blob/main/modules/M2-generated-artifact-freshness/README.md) | the validation plan, `generated` |
 | `review` | `{ skills, notes? }` | `review`, `reviewSkills`, the review table |
+| `implementation` | `{ skills?, notes? }`, at least one | the implementation guidance of [do-item](../do-item/SKILL.md), for an item that reaches the area |
+| `pr` | `{ labels?, reviewers? }`, at least one; a reviewer is a login or `org/team`, with or without `@` | do-item's pull-request planner, for a pull request whose diff touches the area's own globs |
 | `postDeploy` | list of `{ action, when, envs, notes? }` | `postDeploy`, the checklist |
 | `tracker` | `{ labels?, flags? }`; `linear` is its older spelling, not both | `linear` |
 | `agent` | text | the agent routing of [do-item](../do-item/SKILL.md) |
 | `labels` | list of text | drive-pr's reader |
+| `serialize` | `true` or `false` | the [dispatcher](../../README.md#the-dispatcher): `true` drives the pull requests that touch the area one at a time, and holds a pickup whose footprint reaches the area while other work touches it; a pull request touches it when one of its files matches the area's own globs (the seeds, not the `impliedBy` closure) |
 | `ci`, `deploy`, `scaffolding`, `owner` | any | the repository's own tooling |
 
 An unknown field is an error, so a misspelt one cannot mean nothing in
@@ -204,11 +209,22 @@ runMain("change-areas", () =>
   (`seedGlobs`, `matchSeedAreas`, `applyImpliedClosure`, `resolveAreas`,
   `transitiveImpliedBy`, `changedFilesFromGit`), so a composer rebuilds its
   own policy in its own order.
-- `runCheck(argv, { catalogPath, fields, checks })` in `lib/cli.ts` runs the
-  check with the composer's fields and its own invariants;
-  `lib/check.ts` exports `checkCatalog(catalog, { root, trackedFiles })` and
+- `runCheck(argv, { catalogPath, fields, checks, invariants })` in
+  `lib/cli.ts` runs the check with the composer's fields and its own
+  invariants; `lib/check.ts` exports
+  `checkCatalog(catalog, { root, trackedFiles }, invariants?)` and
   `uncoveredFiles(files, catalog)` for a policy that every file belongs to an
   area.
+- `invariants` exempts or replaces a generic invariant by its name: `false`
+  turns it off, a function `(catalog, { root, trackedFiles }) => string[]`
+  stands in for it. The names, in the order they are reported, are `graph`
+  (the `impliedBy` graph), `output-names` (colliding GitHub output names),
+  `workspace` (a workspace is a directory one area's paths cover) and
+  `generated` (generated outputs and sources); `INVARIANTS` in `lib/check.ts`
+  lists them. A repository that deliberately splits one workspace into two
+  areas replaces `workspace` with a check against the union of both areas'
+  paths. A name that is none of these is refused (`runCheck` exits 2), so a
+  typo cannot exempt nothing.
 
 Jig's own
 [`scripts/change-areas.ts`](https://github.com/jig-harness/jig/blob/main/scripts/change-areas.ts)

@@ -22,7 +22,7 @@ import {
   type FormatId,
   formatOf,
 } from "./formats.ts";
-import { type NotesConfig, tryGit, workingTree } from "./notes-dir.ts";
+import { fileAt, type NotesConfig, workingTree } from "./notes-dir.ts";
 import {
   type FileReader,
   isVersionFile,
@@ -57,7 +57,17 @@ export interface ChangelogConfig {
   unreleased: "write" | "wait" | null;
   authors: boolean;
   tagPrefix: string;
-  release: { push: "direct" | "pull-request"; branch: string };
+  release: {
+    push: "direct" | "pull-request";
+    branch: string;
+    rerunFailedGates: number;
+    /** Who creates a release's tag: the workflow's tag job, or a person. */
+    taggedBy: "workflow" | "person";
+  };
+  /** Whether a breaking entry must declare a consumer action (consumer-actions.ts). */
+  consumerActions: boolean;
+  /** Where the release step derives the consumer-actions record; null: no record. */
+  consumerActionsRecord: string | null;
 }
 
 /** Every field of the section, as the schema and CONFIGURATION.md list them. */
@@ -75,6 +85,10 @@ export const FIELDS = [
   "tag_prefix",
   "release.push",
   "release.branch",
+  "release.rerun_failed_gates",
+  "release.tagged_by",
+  "consumer_actions",
+  "consumer_actions_record",
 ] as const;
 
 export const DEFAULTS = {
@@ -83,6 +97,9 @@ export const DEFAULTS = {
   tagPrefix: "v",
   push: "direct",
   branch: "changelog-release",
+  rerunFailedGates: 1,
+  taggedBy: "workflow",
+  consumerActions: false,
 } as const;
 
 const WORKFLOWS = ".github/workflows/";
@@ -257,14 +274,29 @@ function oneOf<T extends string>(
 /** The `release` mapping: how the release reaches the integration branch. */
 function releaseSetting(value: unknown): ChangelogConfig["release"] {
   if (value === undefined)
-    return { push: DEFAULTS.push, branch: DEFAULTS.branch };
+    return {
+      push: DEFAULTS.push,
+      branch: DEFAULTS.branch,
+      rerunFailedGates: DEFAULTS.rerunFailedGates,
+      taggedBy: DEFAULTS.taggedBy,
+    };
   if (!isMapping(value))
     throw new ChangelogError("changelog.release must be a mapping");
   for (const key of Object.keys(value))
-    if (key !== "push" && key !== "branch")
+    if (!["push", "branch", "rerun_failed_gates", "tagged_by"].includes(key))
       throw new ChangelogError(
-        `changelog.release.${key} is not a field (push, branch)`,
+        `changelog.release.${key} is not a field (push, branch, rerun_failed_gates, tagged_by)`,
       );
+  const rerunFailedGates =
+    value.rerun_failed_gates ?? DEFAULTS.rerunFailedGates;
+  if (
+    typeof rerunFailedGates !== "number" ||
+    !Number.isSafeInteger(rerunFailedGates) ||
+    rerunFailedGates < 0
+  )
+    throw new ChangelogError(
+      "changelog.release.rerun_failed_gates must be a nonnegative safe integer",
+    );
   const branch = value.branch ?? DEFAULTS.branch;
   if (
     typeof branch !== "string" ||
@@ -277,6 +309,12 @@ function releaseSetting(value: unknown): ChangelogConfig["release"] {
       "pull-request",
     ]),
     branch,
+    rerunFailedGates,
+    taggedBy: oneOf(
+      "changelog.release.tagged_by",
+      value.tagged_by ?? DEFAULTS.taggedBy,
+      ["workflow", "person"],
+    ),
   };
 }
 
@@ -323,6 +361,18 @@ function refuseUnknownKeys(section: Record<string, unknown>): void {
       throw new ChangelogError(
         `changelog.${key} is not a changelog field (${FIELDS.join(", ")})`,
       );
+}
+
+/** The consumer-actions record's path; null when unset. Never a workflow, which the release may not write. */
+function recordSetting(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  const field = "changelog.consumer_actions_record";
+  const path = place(field, value, "file");
+  if (reachesWorkflows(path))
+    throw new ChangelogError(
+      `${field}: ${path} is a workflow under ${WORKFLOWS}, which the release may not change`,
+    );
+  return path;
 }
 
 /** The `after_version` command; null when unset. */
@@ -376,6 +426,12 @@ export function parseChangelogSection(
       "text a tag name may start with",
     ),
     release,
+    consumerActions: flag(
+      "changelog.consumer_actions",
+      section.consumer_actions,
+      DEFAULTS.consumerActions,
+    ),
+    consumerActionsRecord: recordSetting(section.consumer_actions_record),
   };
   if (section.file === undefined) return null;
   config.file = place("changelog.file", section.file, "file");
@@ -454,7 +510,7 @@ export function overlayAt<T>(
   rev: string,
   read: (parsed: Record<string, unknown> | null) => T,
 ): T {
-  const text = tryGit(root, ["show", `${rev}:${OVERLAY_RELPATH}`]);
+  const text = fileAt(root, rev, OVERLAY_RELPATH);
   try {
     const parsed = text === null ? null : load(text);
     return read(isMapping(parsed) ? parsed : null);
@@ -489,6 +545,18 @@ export function changes(
   compare("tag_prefix", before.tagPrefix, after.tagPrefix);
   compare("release.push", before.release.push, after.release.push);
   compare("release.branch", before.release.branch, after.release.branch);
+  compare(
+    "release.rerun_failed_gates",
+    before.release.rerunFailedGates,
+    after.release.rerunFailedGates,
+  );
+  compare("release.tagged_by", before.release.taggedBy, after.release.taggedBy);
+  compare("consumer_actions", before.consumerActions, after.consumerActions);
+  compare(
+    "consumer_actions_record",
+    before.consumerActionsRecord,
+    after.consumerActionsRecord,
+  );
   return out;
 }
 
@@ -501,15 +569,34 @@ export interface Resolved extends NotesConfig {
 
 /**
  * A placeholder's globs may not reach a file the release writes itself (the
- * changelog or a version file): its text would be computed twice.
+ * changelog, a version file or the consumer-actions record): its text would be
+ * computed twice. Nor may the record be the changelog or a version file.
  */
 function refuseWrittenPlaceholders(
   config: ChangelogConfig,
   version: VersionSource,
 ): void {
+  const versionFiles =
+    version.kind === "files" ? version.files.map((f) => f.path) : [];
+  const record = config.consumerActionsRecord;
+  if (record !== null && [config.file, ...versionFiles].includes(record))
+    throw new ChangelogError(
+      `changelog.consumer_actions_record: ${record} is a file the release writes as the changelog or a version file; name a file of its own`,
+    );
+  if (
+    record !== null &&
+    (record === OVERLAY_RELPATH ||
+      record === ".git" ||
+      record.startsWith(".git/") ||
+      posix.dirname(record) === config.notesDir)
+  )
+    throw new ChangelogError(
+      `changelog.consumer_actions_record: ${record} is the configuration, repository metadata or a place the release reads change notes from; name a file of its own`,
+    );
   const written = [
     config.file,
-    ...(version.kind === "files" ? version.files.map((f) => f.path) : []),
+    ...versionFiles,
+    ...(record === null ? [] : [record]),
   ];
   for (const { files } of config.placeholders)
     for (const pattern of files) {
@@ -544,6 +631,10 @@ export function resolve(
   if (format === null)
     throw new ChangelogError(
       `${config.file} does not say which format it is in (an ## [Unreleased] heading or a link to keepachangelog.com is Keep a Changelog; a link to common-changelog.org is Common Changelog): set changelog.format to ${FORMAT_IDS.join(" or ")}`,
+    );
+  if (config.consumerActionsRecord !== null && format.credits)
+    throw new ChangelogError(
+      `changelog.consumer_actions_record: the record is derived from the changelog's entries as the notes wrote them, and ${format.id} appends a reference and authors to each: leave the field out, or keep the changelog in keep-a-changelog`,
     );
   const pullRequest = config.release.push === "pull-request";
   const version = resolveVersionSource(config.version, read);

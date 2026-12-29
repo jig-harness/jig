@@ -4,7 +4,10 @@
  * (`lib/ci-policy.ts`); every predicate takes them as arguments.
  */
 
+import type { CommitStatus } from "../../../../shared/ci-status.ts";
+import { swallow } from "../../../../shared/errors.ts";
 import { isGitSha } from "./cli.ts";
+import { parseMs } from "../../../../shared/time.ts";
 
 export interface LabelTransition {
   id: string;
@@ -19,6 +22,13 @@ export interface PrSnapshot {
   held: boolean;
 }
 
+/** A label mutation may proceed only while the open pull request still has this head and the live hold is as expected. */
+export const mayMutateHold = (
+  live: PrSnapshot,
+  head: string,
+  held: boolean,
+): boolean => live.state === "OPEN" && live.head === head && live.held === held;
+
 export interface CheckRunLite {
   id: number;
   name: string;
@@ -26,8 +36,14 @@ export interface CheckRunLite {
   status: string;
   conclusion: string | null;
   startedAt: string | null;
+  /** When the run completed; `null` while it runs or when the payload omits it. */
+  completedAt?: string | null;
+  /** How many annotations the run carries; `null` when the payload omits the count. */
+  annotationsCount?: number | null;
   /** The GitHub App that published the run; `null` when the payload omits it. */
   appId: number | null;
+  /** The check suite of the workflow run behind it, when it names one. */
+  suiteId?: number | null;
 }
 
 /** A legacy commit status on the head: the latest state per context. */
@@ -137,7 +153,7 @@ export function ciHoldTransitions(
       typeof actor.login !== "string" ||
       actor.login === "" ||
       typeof event.created_at !== "string" ||
-      !Number.isFinite(Date.parse(event.created_at))
+      !Number.isFinite(parseMs(event.created_at))
     )
       return null;
     const id = event.node_id;
@@ -183,6 +199,34 @@ export function mutationProven(
   return transition !== null && liveMatches;
 }
 
+/** A check run's `check_suite` field reduced to its id, when it names one. */
+export function suiteIdOf(checkSuite: unknown): number | null {
+  const id = (checkSuite as { id?: unknown } | null | undefined)?.id;
+  return typeof id === "number" ? id : null;
+}
+
+/** When a check run completed and its annotation count; either is `null` when it does not read. */
+function detailsOf(
+  run: Record<string, unknown>,
+): Pick<CheckRunLite, "completedAt" | "annotationsCount"> {
+  const completed = run.completed_at;
+  const output = run.output;
+  const count =
+    typeof output === "object" && output !== null && !Array.isArray(output)
+      ? (output as Record<string, unknown>).annotations_count
+      : undefined;
+  return {
+    completedAt:
+      typeof completed === "string" && Number.isFinite(parseMs(completed))
+        ? completed
+        : null,
+    annotationsCount:
+      typeof count === "number" && Number.isSafeInteger(count) && count >= 0
+        ? count
+        : null,
+  };
+}
+
 export function parseCheckRuns(raw: unknown): CheckRunLite[] | null {
   const pages = Array.isArray(raw) ? raw : [raw];
   const result: CheckRunLite[] = [];
@@ -225,7 +269,7 @@ export function parseCheckRuns(raw: unknown): CheckRunLite[] | null {
         !isGitSha(headSha) ||
         status === "" ||
         (conclusion !== null && conclusion === "") ||
-        (startedAt !== null && !Number.isFinite(Date.parse(startedAt)))
+        (startedAt !== null && !Number.isFinite(parseMs(startedAt)))
       )
         return null;
       result.push({
@@ -235,11 +279,26 @@ export function parseCheckRuns(raw: unknown): CheckRunLite[] | null {
         status,
         conclusion,
         startedAt,
+        ...detailsOf(run),
         appId,
+        suiteId: suiteIdOf(run.check_suite),
       });
     }
   }
   return result;
+}
+
+function matchesCheck(
+  run: CheckRunLite,
+  name: string,
+  head: string,
+  appId: number | undefined,
+): boolean {
+  return (
+    run.name === name &&
+    run.headSha === head &&
+    (appId === undefined || run.appId === appId)
+  );
 }
 
 /**
@@ -265,12 +324,7 @@ function newestRunFor(
   appId?: number,
 ): CheckRunLite | undefined {
   return runs
-    .filter(
-      (run) =>
-        run.name === name &&
-        run.headSha === head &&
-        (appId === undefined || run.appId === appId),
-    )
+    .filter((run) => matchesCheck(run, name, head, appId))
     .sort((a, b) => a.id - b.id)
     .at(-1);
 }
@@ -303,7 +357,7 @@ export function completedRequiredCi(
   evidence: RequiredEvidence = {},
 ): boolean {
   if (!isGitSha(head)) return false;
-  const floor = after === undefined ? null : Date.parse(after);
+  const floor = after === undefined ? null : parseMs(after);
   if (floor !== null && !Number.isFinite(floor)) return false;
   const met = (name: string, appId: number | undefined): boolean => {
     const newest = newestRunFor(runs, name, head, appId);
@@ -332,7 +386,7 @@ export function completedRequiredCi(
     )
       return false;
     if (floor !== null) {
-      const started = Date.parse(newest.startedAt);
+      const started = parseMs(newest.startedAt);
       if (strictAfter ? started <= floor : started < floor) return false;
     }
     return (
@@ -387,17 +441,112 @@ export function requiredCiStartedAt(
         newestRunFor(runs, name, head, appId)?.startedAt ?? null;
       if (
         startedAt !== null &&
-        (latest === null || Date.parse(startedAt) > Date.parse(latest))
+        (latest === null || parseMs(startedAt) > parseMs(latest))
       )
         latest = startedAt;
     }
   return latest;
 }
 
+const isCompletedSkip = (run: CheckRunLite): boolean =>
+  run.status === "completed" && run.conclusion === "skipped";
+
+/**
+ * Set aside, for each required check and publisher, the completed skips newer
+ * than the newest run that is not one, when `judgeable` accepts that run.
+ */
+function setAsideSkips(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+  judgeable: (run: CheckRunLite) => boolean,
+): readonly CheckRunLite[] {
+  const setAside = new Set<number>();
+  for (const name of required) {
+    for (const appId of pinsOf(name, apps)) {
+      const ofCheck = runs
+        .filter((run) => matchesCheck(run, name, head, appId))
+        .sort((a, b) => a.id - b.id);
+      const judged = ofCheck.findLast((run) => !isCompletedSkip(run));
+      if (judged === undefined || !judgeable(judged)) continue;
+      for (const run of ofCheck)
+        if (run.id > judged.id && isCompletedSkip(run)) setAside.add(run.id);
+    }
+  }
+  return runs.filter((run) => !setAside.has(run.id));
+}
+
+/**
+ * Evidence for a pull request that has never had the hold label. Ignore
+ * trailing completed skips for each required check and publisher when an
+ * earlier run can be judged. Keep skips after cancellation so recovery can
+ * run, and keep all skips when there is no other run.
+ */
+export function pastCompletedSkips(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): readonly CheckRunLite[] {
+  return setAsideSkips(
+    runs,
+    required,
+    head,
+    apps,
+    (judged) => judged.conclusion !== "cancelled",
+  );
+}
+
+/**
+ * Evidence after a hold release. A repository whose CI mirrors results on
+ * label events adds, for each label change, a newer completed skip of every
+ * required check on the unchanged head. For each required check and
+ * publisher, set aside the completed skips newer than a successful run that
+ * started after the release (`after`, the unlabel's time; strictly after it
+ * when `strictAfter`) and above the check-run `watermark`, so that run is
+ * judged. Nothing is set aside behind a held run (started before the release
+ * or at or below the watermark), a failed, cancelled or unconcluded run, or
+ * when a queued or running run is the newest that is not a skip; a skip is
+ * never itself read as success.
+ *
+ * The rule reads the runs' order and times, not the event that started them:
+ * a check run names its suite but not the event and action behind it, a
+ * workflow run of a label change reads `pull_request` as a push's does, and
+ * an app other than Actions reports no event at all, so leaving out label
+ * events' runs would rest on metadata the forge does not give.
+ */
+export function pastReleasedSkips(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  after: string,
+  watermark = 0,
+  strictAfter = false,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): readonly CheckRunLite[] {
+  const floor = parseMs(after);
+  if (!Number.isFinite(floor)) return runs;
+  return setAsideSkips(runs, required, head, apps, (judged) => {
+    if (
+      judged.status !== "completed" ||
+      judged.conclusion !== "success" ||
+      judged.id <= watermark ||
+      judged.startedAt === null
+    )
+      return false;
+    const started = parseMs(judged.startedAt);
+    return strictAfter ? started > floor : started >= floor;
+  });
+}
+
 /**
  * Evidence required before adding or re-adding the hold: the PR-open run of
  * every required check has completed, or, after a release, the run the
- * unlabel triggered has.
+ * unlabel triggered has. Before the hold is first added it looks past a
+ * newer completed skip (`pastCompletedSkips`); after a release, only past a
+ * skip that follows a successful run started after the release
+ * (`pastReleasedSkips`).
  */
 export function completedHoldPrecondition(
   runs: readonly CheckRunLite[],
@@ -406,19 +555,169 @@ export function completedHoldPrecondition(
   latest: LabelTransition | null,
   watermark = 0,
   strictAfter = false,
+  apps?: ReadonlyMap<string, readonly number[]>,
 ): boolean {
   if (required.length === 0) return false;
-  if (latest === null) return completedRequiredCi(runs, required, head);
+  if (latest === null)
+    return completedRequiredCi(
+      pastCompletedSkips(runs, required, head, apps),
+      required,
+      head,
+      undefined,
+      false,
+      0,
+      false,
+      false,
+      apps === undefined ? {} : { apps },
+    );
   if (latest.event !== "unlabeled") return false;
   return completedRequiredCi(
-    runs,
+    pastReleasedSkips(
+      runs,
+      required,
+      head,
+      latest.createdAt,
+      watermark,
+      strictAfter,
+      apps,
+    ),
     required,
     head,
     latest.createdAt,
     false,
     watermark,
     strictAfter,
+    false,
+    apps === undefined ? {} : { apps },
   );
+}
+
+/** Check-run conclusions that end a run in failure: only a new run can pass the check. */
+const FAILED_CONCLUSIONS = new Set([
+  "failure",
+  "timed_out",
+  "action_required",
+  "startup_failure",
+]);
+
+/** The newest run of each pin of required check `name` that is not a completed skip. */
+function newestJudgedRuns(
+  nonSkips: readonly CheckRunLite[],
+  name: string,
+  head: string,
+  apps: ReadonlyMap<string, readonly number[]> | undefined,
+): (CheckRunLite | undefined)[] {
+  return pinsOf(name, apps).map((appId) =>
+    newestRunFor(nonSkips, name, head, appId),
+  );
+}
+
+const stillRunning = (runs: readonly (CheckRunLite | undefined)[]): boolean =>
+  runs.some((run) => run !== undefined && run.status !== "completed");
+
+/**
+ * Could a commit status show a required check failed? Only for a required
+ * check none of whose newest runs is still queued or running: a status read
+ * for any other check cannot change `requiredFailedOnHead`'s answer.
+ */
+export function statusCouldDecide(
+  runs: readonly CheckRunLite[],
+  required: readonly string[],
+  head: string,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): boolean {
+  const nonSkips = runs.filter((run) => !isCompletedSkip(run));
+  return required.some(
+    (name) => !stillRunning(newestJudgedRuns(nonSkips, name, head, apps)),
+  );
+}
+
+/**
+ * Has a required check already failed on `head`? It has when, for a required
+ * check (per pinned app), the newest run that is not a completed skip
+ * completed with a failing conclusion, or when the newest commit status of a
+ * required context reads `failure` or `error`, an aborted build's included:
+ * nothing re-runs a status. A newer queued or running run of the same check
+ * supersedes either. One failed check is enough, whatever the other required
+ * checks show: the head can no longer pass, so a push replacing it may go
+ * unheld and the new head runs full CI. A failure from before a release
+ * counts too. A status's publisher is not read: a misread costs one unheld
+ * push, where a missed failure deadlocks the hold. This evidence is only for
+ * pushing unheld; it never meets the hold precondition.
+ */
+export function requiredFailedOnHead(
+  runs: readonly CheckRunLite[],
+  statuses: readonly CommitStatus[],
+  required: readonly string[],
+  head: string,
+  apps?: ReadonlyMap<string, readonly number[]>,
+): boolean {
+  const nonSkips = runs.filter((run) => !isCompletedSkip(run));
+  return required.some((name) => {
+    const newest = newestJudgedRuns(nonSkips, name, head, apps);
+    if (
+      newest.some(
+        (run) =>
+          run?.status === "completed" &&
+          FAILED_CONCLUSIONS.has(run.conclusion ?? ""),
+      )
+    )
+      return true;
+    return (
+      !stillRunning(newest) &&
+      statuses.some(
+        (status) =>
+          // Status contexts are case-insensitive on GitHub, as the status
+          // fallback in `completedRequiredCi` folds them.
+          status.context.toLowerCase() === name.toLowerCase() &&
+          (status.state === "failure" || status.state === "error"),
+      )
+    );
+  });
+}
+
+/**
+ * Whether a `gh pr view --json mergeable` call says the pull request
+ * conflicts with its base. `UNKNOWN`, which GitHub reports while it is still
+ * computing, a failed call and an unreadable answer are not a conflict.
+ */
+export function reportsConflict(call: {
+  code: number;
+  stdout: string;
+}): boolean {
+  if (call.code !== 0) return false;
+  try {
+    const value = JSON.parse(call.stdout) as unknown;
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      (value as Record<string, unknown>).mergeable === "CONFLICTING"
+    );
+  } catch (err) {
+    swallow(err, "the mergeability answer is not JSON");
+    return false;
+  }
+}
+
+/**
+ * Was the hold label on the pull request when a run was created? A re-run
+ * replays that run's event, label and all, so it would meet the held-head check
+ * again. A run created in the second of the label's removal is the release's
+ * own. In the second of its application it counts as held, and so does a run
+ * whose time cannot be read: leaving a run out only costs a pass a re-run.
+ */
+export function createdUnderHold(
+  createdAt: string,
+  transitions: readonly LabelTransition[],
+): boolean {
+  const created = parseMs(createdAt);
+  if (!Number.isFinite(created)) return true;
+  let held = false;
+  for (const transition of transitions) {
+    if (parseMs(transition.createdAt) > created) break;
+    held = transition.event === "labeled";
+  }
+  return held;
 }
 
 export function checkRunWatermark(

@@ -5,16 +5,59 @@
  * `evaluate.ts` owns the decision; this module owns the witnesses.
  */
 
-import { parseReviewRound } from "../../summary-findings.ts";
+import { failed, ok, type Outcome } from "../../../../../shared/outcome.ts";
+import { forgeReadClass, type ForgeReadCode } from "../forge-read.ts";
+import { liveHeldChecks } from "../held-checks.ts";
 import {
   isReviewerLogin,
   reviewedShaMarker,
   reviewerApp,
   reviewerCheckPattern,
   reviewerExpected,
+  skipNoticeMarker,
   stickyMarker,
 } from "../overlay.ts";
-import { ghCall, run, tsArgv } from "../proc.ts";
+import { checkPattern } from "../merge-ready.ts";
+import {
+  listingCutShort,
+  type ListingCutShort,
+  type PagedRead,
+  slurpCheckRuns,
+  slurpPages,
+} from "../paged-read.ts";
+import {
+  type CheckRun,
+  checkRunOf,
+  parsePages,
+} from "./commit-observations.ts";
+export type { CheckRun } from "./commit-observations.ts";
+import { hubCopy } from "./hub-copy.ts";
+import { parseSummaryReportLite } from "../../../../../shared/summary-compact.ts";
+import { ghCall } from "../proc.ts";
+import {
+  runListUnresolvedThreads,
+  runSummaryFindings,
+} from "../rrc-scripts.ts";
+import {
+  type FailedRun,
+  failedRunsOf,
+  PASSING_CONCLUSIONS,
+  rerunningSuites,
+  unreplacedRerunJobs,
+  type WorkflowRun,
+  withoutSuperseded,
+  workflowRunsBehind,
+} from "./workflow-runs.ts";
+import { type ReviewerSticky, reviewerStickyIn } from "./reviewer-sticky.ts";
+export type { ReviewerSticky } from "./reviewer-sticky.ts";
+import {
+  type CommitStatus,
+  combinedStatuses,
+  type FailingStatus,
+  failingStatus,
+  isAbortedStatus,
+  isFailingStatus,
+} from "../../../../../shared/ci-status.ts";
 
 // ── Reviewer identity ────────────────────────────────────────────────────────
 // Identify the posting reviewer by its GitHub APP SLUG, not by check-run name.
@@ -43,16 +86,7 @@ import { ghCall, run, tsArgv } from "../proc.ts";
 // matches the siblings it exists to exclude.
 const REVIEWER_CHECK_RAW = reviewerCheckPattern();
 
-/** POSIX character classes → JS, so an override written for the bash/jq
- * dialect (`[[:space:]]`) keeps matching under `RegExp`. */
-function posixToJs(pattern: string): string {
-  return pattern
-    .replaceAll("[[:space:]]", "\\s")
-    .replaceAll("[[:digit:]]", "\\d")
-    .replaceAll("[[:alpha:]]", "[A-Za-z]")
-    .replaceAll("[[:alnum:]]", "[A-Za-z0-9]");
-}
-export const REVIEWER_CHECK = new RegExp(posixToJs(REVIEWER_CHECK_RAW), "i");
+export const REVIEWER_CHECK = checkPattern(REVIEWER_CHECK_RAW);
 
 // The reviewer stamps the SHA it reviewed into its own sticky comment. That is
 // a second, independent witness to the check-run: measured live, the marker
@@ -63,84 +97,66 @@ export const SHA_MARKER = reviewedShaMarker();
 // a SHA marker would otherwise override the real witness.
 export const STICKY_MARKER = stickyMarker();
 
-export interface CheckRun {
-  name: string;
-  status: string;
-  conclusion: string | null;
-  app: string;
-  title: string;
-  id: number;
-  /** ISO timestamp, or `null` for a queued attempt that has not started —
-   * the same nullability `latestPerName`'s ordering comment already documents.
-   * Read by the stranded-check-run bypass to floor how long an
-   * `in_progress` run must have been running before its sticky is trusted,
-   * distinguishing a genuine in-flight publish (seconds) from a stranded one
-   * (measured: 3.5+ hours). */
-  started: string | null;
-}
+export type { CommitStatus, FailingStatus };
 
-export interface CommitStatus {
-  context: string;
-  state: string;
-  description: string | null;
-}
-
-function parsePages(raw: string): unknown[] | null {
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [parsed];
-  } catch {
-    return null;
-  }
+/** A head's check runs, or `null` with how the listing was cut short. */
+export interface CheckRunListing {
+  runs: CheckRun[] | null;
+  cutShort: ListingCutShort | null;
 }
 
 /**
- * Every check-run on `sha`, across every page (`--paginate --slurp`), reduced
- * to the fields the decision reads. `null` when the API could not be read —
- * the caller decides whether that is INDETERMINATE (a MERGEABLE head) or a
- * degraded-to-unknown verdict (a CONFLICTING one, where no consumer of the
- * runs is reachable).
+ * Every check-run on `sha`, preserving a deadline or page-bound failure for
+ * the status decision instead of reducing it to an unreadable listing.
  */
+export async function checkRunListing(
+  owner: string,
+  repo: string,
+  sha: string,
+  read: PagedRead = "fresh",
+): Promise<CheckRunListing> {
+  // Only an observation is taken from the hub's copy (`hub-copy.ts`).
+  const served = read === "observed" && hubCopy()?.checkRuns(owner, repo, sha);
+  if (served) return { runs: served, cutShort: null };
+  const result = await slurpCheckRuns(owner, repo, sha, read);
+  if (result.code !== 0)
+    return { runs: null, cutShort: listingCutShort(sha, result) };
+  const pages = parsePages(result.stdout);
+  if (pages === null) return { runs: null, cutShort: null };
+  return {
+    runs: pages.flatMap((page) =>
+      (
+        ((page as { check_runs?: unknown[] } | null)?.check_runs ??
+          []) as Array<Record<string, unknown>>
+      ).map(checkRunOf),
+    ),
+    cutShort: null,
+  };
+}
+
+/** `checkRunListing`'s runs alone, for callers that do not need the cause. */
 export async function checkRunsFor(
   owner: string,
   repo: string,
   sha: string,
+  read: PagedRead = "fresh",
 ): Promise<CheckRun[] | null> {
-  const r = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${owner}/${repo}/commits/${sha}/check-runs?per_page=100`,
-    ],
-    { stderr: "ignore" },
-  );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
-  if (pages === null) return null;
-  const runs: CheckRun[] = [];
-  for (const page of pages) {
-    const list = (page as { check_runs?: unknown[] } | null)?.check_runs ?? [];
-    for (const c of list as Array<Record<string, unknown>>) {
-      runs.push({
-        name: String(c.name ?? ""),
-        status: String(c.status ?? ""),
-        conclusion: c.conclusion === null ? null : String(c.conclusion ?? ""),
-        app: String(
-          ((c.app as Record<string, unknown> | null)?.slug ?? "") || "",
-        ),
-        title: String(
-          ((c.output as Record<string, unknown> | null)?.title ?? "") || "",
-        ),
-        id: Number(c.id ?? 0),
-        started:
-          c.started_at === null ? null : String(c.started_at ?? "") || null,
-      });
-    }
-  }
-  return runs;
+  return (await checkRunListing(owner, repo, sha, read)).runs;
 }
 
+/** Every page of a commit's `statuses` listing; `null` when unreadable. */
+async function statusPages(
+  owner: string,
+  repo: string,
+  sha: string,
+): Promise<unknown[] | null> {
+  const r = await slurpPages(
+    `repos/${owner}/${repo}/commits/${sha}/statuses?per_page=100`,
+    "fresh",
+    { stderr: "ignore" },
+  );
+  return r.code === 0 ? parsePages(r.stdout) : null;
+}
 /**
  * Paginated for the same reason the check-runs query is: a commit can carry
  * more than one page of legacy status contexts, and reading only the first
@@ -156,32 +172,35 @@ export async function commitStatusesFor(
   owner: string,
   repo: string,
   sha: string,
+  read: PagedRead = "fresh",
 ): Promise<CommitStatus[] | null> {
-  const r = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${owner}/${repo}/commits/${sha}/status?per_page=100`,
-    ],
-    { stderr: "ignore" },
+  const statuses = await readCommitStatuses(owner, repo, sha, read);
+  return statuses.ok ? statuses.value : null;
+}
+
+/** `commitStatusesFor`'s statuses, or how the read failed, for a caller that reports why. */
+export async function readCommitStatuses(
+  owner: string,
+  repo: string,
+  sha: string,
+  read: PagedRead = "fresh",
+): Promise<Outcome<CommitStatus[], ForgeReadCode>> {
+  const served = read === "observed" && hubCopy()?.statuses(owner, repo, sha);
+  if (served) return ok(served);
+  const r = await slurpPages(
+    `repos/${owner}/${repo}/commits/${sha}/status?per_page=100`,
+    read,
+    { stderr: "pipe" },
   );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
-  if (pages === null) return null;
-  const statuses: CommitStatus[] = [];
-  for (const page of pages) {
-    const list = (page as { statuses?: unknown[] } | null)?.statuses ?? [];
-    for (const s of list as Array<Record<string, unknown>>) {
-      statuses.push({
-        context: String(s.context ?? ""),
-        state: String(s.state ?? ""),
-        description:
-          s.description === null ? null : String(s.description ?? ""),
-      });
-    }
-  }
-  return statuses;
+  if (r.code !== 0)
+    return failed(
+      forgeReadClass(r),
+      `gh api commit status exited ${r.code}: ${(r.stderrTail || r.stderr).trim().slice(-500)}`,
+    );
+  const statuses = combinedStatuses(r.stdout);
+  return statuses === null
+    ? failed("malformed", "the commit statuses have an invalid shape")
+    : ok(statuses);
 }
 
 /**
@@ -254,17 +273,7 @@ export async function statusesByPublisher(
   contexts: readonly string[],
 ): Promise<(CommitStatus & { appId: number | null })[] | null> {
   const wanted = new Set(contexts.map((context) => context.toLowerCase()));
-  const r = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${owner}/${repo}/commits/${sha}/statuses?per_page=100`,
-    ],
-    { stderr: "ignore" },
-  );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
+  const pages = await statusPages(owner, repo, sha);
   if (pages === null) return null;
   const newest = new Map<
     string,
@@ -299,6 +308,8 @@ export async function statusesByPublisher(
             state,
             description:
               typeof raw?.description === "string" ? raw.description : null,
+            targetUrl:
+              typeof raw?.target_url === "string" ? raw.target_url : null,
           },
         });
     }
@@ -377,7 +388,87 @@ export function reviewerRun(runs: CheckRun[]): CheckRun | null {
   return candidates.at(-1) ?? null;
 }
 
-const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
+interface CheckReading {
+  selected: CheckRun[];
+  failing: CheckRun[];
+  pending: CheckRun[];
+  /** Nothing is known about these: see `lib/status/workflow-runs.ts`. */
+  cancelled: CheckRun[];
+}
+
+/**
+ * Every non-reviewer check reduced to what it says, from the check runs and the
+ * workflow runs behind them. A cancelled run another run replaced is gone. Of
+ * the rest, the newest per (app, name) speaks, except where that newest is an
+ * absence of evidence. A failure or a live job under the same name then speaks
+ * through it. An older pass never does: a cancelled run beside an older green
+ * is what a CI hold's held run looks like, and it must stay unknown. Nor does a
+ * newer skip answer it, since a job that skipped looked at nothing.
+ */
+function readChecks(
+  runs: CheckRun[],
+  workflowRuns: readonly WorkflowRun[] | null,
+  suppressedIds: ReadonlySet<number> = new Set(),
+): CheckReading {
+  const own = runs.filter((r) => !isReviewerCheck(r));
+  const counted = withoutSuperseded(own, workflowRuns);
+  const absent = (r: CheckRun) => r.conclusion === "cancelled";
+  const rerunning = rerunningSuites(workflowRuns);
+  const cancelledSuites = new Set(
+    (workflowRuns ?? [])
+      .filter((w) => w.conclusion === "cancelled")
+      .map((w) => w.checkSuiteId),
+  );
+  const pending = (r: CheckRun) =>
+    r.status !== "completed" ||
+    r.conclusion === null ||
+    (rerunning.has(r.suiteId ?? -1) && !PASSING_CONCLUSIONS.has(r.conclusion));
+  const failing = (r: CheckRun) =>
+    !pending(r) && !absent(r) && !PASSING_CONCLUSIONS.has(r.conclusion ?? "");
+  const reading = latestPerName(counted).map((newest) => {
+    const ran = counted
+      .filter(
+        (r) =>
+          r.app === newest.app &&
+          r.name === newest.name &&
+          r.conclusion !== "skipped",
+      )
+      .sort((a, b) => a.id - b.id);
+    const lastRan = ran.at(-1);
+    if (lastRan === undefined) return newest;
+    // A newer skip looked at nothing, so it never answers a live job, and it
+    // answers a failure only outside a cancelled suite; elsewhere the newest
+    // check speaks.
+    if (!absent(lastRan))
+      return newest.conclusion === "skipped" &&
+        (pending(lastRan) ||
+          (cancelledSuites.has(lastRan.suiteId ?? -1) && failing(lastRan)))
+        ? lastRan
+        : newest;
+    const evidence = ran.filter((r) => !absent(r)).at(-1);
+    return evidence !== undefined && (failing(evidence) || pending(evidence))
+      ? evidence
+      : lastRan;
+  });
+  // Suppression happens only after this reading has established replacement
+  // and rerun evidence. Removing a held failure from `runs` first can make a
+  // second reduction resurrect its predecessors, or hide an independent
+  // outstanding rerun that the original reduction retained.
+  const visible = reading.filter((run) => !suppressedIds.has(run.id));
+  return {
+    selected: visible,
+    failing: visible.filter(failing),
+    pending: [
+      ...new Set([
+        ...visible.filter(pending),
+        ...unreplacedRerunJobs(counted, workflowRuns).filter(
+          (run) => !suppressedIds.has(run.id),
+        ),
+      ]),
+    ],
+    cancelled: visible.filter(absent),
+  };
+}
 
 /**
  * Every non-reviewer verdict, reduced to one string — used for
@@ -392,12 +483,20 @@ const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
  * A run that is `completed` with a NULL conclusion is an indeterminate result,
  * not a pass — grouped with pending, which is the conservative bucket
  * (announce-merge-ready requires exactly `green`).
+ *
+ * `cancelled:` is an absence of evidence, waited for and never green: a
+ * cancelled check run, or a commit status in state `error` whose description
+ * says the build was aborted (`isAbortedStatus`). It ranks
+ * below `failing:` so a real failure is not hidden behind one, and below
+ * `pending:` because a job still running may yet replace it.
  */
 export function ciVerdictOf(
   runs: CheckRun[],
   statuses: CommitStatus[] | null,
   runsUnreadable: boolean,
   head: string,
+  workflowRuns: readonly WorkflowRun[] | null = null,
+  suppressedIds: ReadonlySet<number> = new Set(),
 ): string {
   if (runsUnreadable) {
     // An empty stand-in for an unread set is not evidence of a clean one — the
@@ -405,25 +504,15 @@ export function ciVerdictOf(
     // PR_CONFLICTING, never to manufacture a green verdict from a failed query.
     return `unknown: could not read check-runs for ${head}`;
   }
-  const latest = latestPerName(runs.filter((r) => !isReviewerCheck(r)));
-  const failingChecks = latest
-    .filter(
-      (r) =>
-        r.status === "completed" &&
-        r.conclusion !== null &&
-        !PASSING_CONCLUSIONS.has(r.conclusion),
-    )
-    .map((r) => r.name)
-    .join(", ");
-  const pendingChecks = latest
-    .filter((r) => r.status !== "completed" || r.conclusion === null)
-    .map((r) => r.name)
-    .join(", ");
+  const reading = readChecks(runs, workflowRuns, suppressedIds);
+  const namesOf = (list: CheckRun[]) => list.map((r) => r.name).join(", ");
+  const failingChecks = namesOf(reading.failing);
+  const pendingChecks = namesOf(reading.pending);
   if (statuses === null) {
     return `unknown: could not read commit statuses for ${head}`;
   }
   const failingStatuses = statuses
-    .filter((s) => s.state !== "success" && s.state !== "pending")
+    .filter(isFailingStatus)
     .map((s) => s.context)
     .join(", ");
   // `pending` is excluded from the FAILING set, so it has to be picked up here
@@ -440,6 +529,14 @@ export function ciVerdictOf(
   }
   if (pendingChecks !== "" || pendingStatuses !== "") {
     return `pending: ${joined(pendingChecks, pendingStatuses)}`;
+  }
+  // A status whose build was aborted is cancelled as a check run is.
+  const cancelledStatuses = statuses
+    .filter(isAbortedStatus)
+    .map((s) => s.context)
+    .join(", ");
+  if (reading.cancelled.length > 0 || cancelledStatuses !== "") {
+    return `cancelled: ${joined(namesOf(reading.cancelled), cancelledStatuses)}`;
   }
   return "green";
 }
@@ -463,17 +560,29 @@ export function ciVerdictOf(
 export function failingCheckRunNames(
   runs: CheckRun[],
   runsUnreadable: boolean,
+  workflowRuns: readonly WorkflowRun[] | null = null,
+  suppressedIds: ReadonlySet<number> = new Set(),
 ): string[] | null {
   if (runsUnreadable) return null;
-  const latest = latestPerName(runs.filter((r) => !isReviewerCheck(r)));
-  return latest
-    .filter(
-      (r) =>
-        r.status === "completed" &&
-        r.conclusion !== null &&
-        !PASSING_CONCLUSIONS.has(r.conclusion),
-    )
-    .map((r) => r.name);
+  return readChecks(runs, workflowRuns, suppressedIds).failing.map(
+    (r) => r.name,
+  );
+}
+
+/**
+ * The workflow runs behind the failing check-runs: the runs a repair pass is
+ * told to re-run, rather than any other run on the head. `null` when the
+ * workflow runs could not be read.
+ */
+export function failingRunsOf(
+  runs: CheckRun[],
+  workflowRuns: readonly WorkflowRun[] | null,
+  suppressedIds: ReadonlySet<number> = new Set(),
+): FailedRun[] | null {
+  return failedRunsOf(
+    readChecks(runs, workflowRuns, suppressedIds).failing,
+    workflowRuns,
+  );
 }
 
 /**
@@ -500,9 +609,20 @@ export function failingStatusNames(
   statuses: CommitStatus[] | null,
 ): string[] | null {
   if (statuses === null) return null;
-  return statuses
-    .filter((s) => s.state !== "success" && s.state !== "pending")
-    .map((s) => s.context);
+  return statuses.filter(isFailingStatus).map((s) => s.context);
+}
+
+/**
+ * The failing commit statuses with the page each links to, for a CI-repair
+ * pass: a CI service that posts statuses has no workflow run to name, so its
+ * status's URL is what leads to the failed build's log (`ci.log_command`).
+ * `null` when the statuses could not be read.
+ */
+export function failingStatusesOf(
+  statuses: CommitStatus[] | null,
+): FailingStatus[] | null {
+  if (statuses === null) return null;
+  return statuses.filter(isFailingStatus).map(failingStatus);
 }
 
 /**
@@ -521,168 +641,212 @@ export function failingStatusNames(
  * `failingCheckRunNames` and `failingStatusNames` instead, never this
  * one.
  *
- * Mirrors `ciVerdictOf`'s own filtering predicates — keep the two in sync.
- * `null` mirrors its two `unknown:` cases: the query failed, so there is
- * nothing to enumerate.
+ * Reads the same `readChecks` as `ciVerdictOf`, so a cancelled check is in
+ * neither. `null` mirrors its two `unknown:` cases: the query failed, so there
+ * is nothing to enumerate.
  */
 export function failingNames(
   runs: CheckRun[],
   statuses: CommitStatus[] | null,
   runsUnreadable: boolean,
+  workflowRuns: readonly WorkflowRun[] | null = null,
+  suppressedIds: ReadonlySet<number> = new Set(),
 ): string[] | null {
   if (runsUnreadable || statuses === null) return null;
-  const failingChecks = failingCheckRunNames(runs, runsUnreadable) ?? [];
+  const failingChecks =
+    failingCheckRunNames(runs, runsUnreadable, workflowRuns, suppressedIds) ??
+    [];
   const failingStatuses = failingStatusNames(statuses) ?? [];
   return [...failingChecks, ...failingStatuses];
 }
 
+/** The CI fields of a status report. */
+export interface CiReport {
+  ci: string;
+  /**
+   * The structured counterpart to `ci` — the individual failing check-run and
+   * commit-status names, unparsed. A consumer that needs to test one of these
+   * names for exact membership in a known set must read this field rather than
+   * re-splitting `ci` on `,`/`;`, which cannot round-trip a name that itself
+   * contains either delimiter. `null` mirrors `ci`'s own `unknown:` cases.
+   */
+  failingCheckNames: string[] | null;
+  /**
+   * The check-run-only subset of `failingCheckNames` — never legacy commit
+   * statuses. A consumer deciding whether a required-named failure is merely
+   * "possibly stale" (unconfirmed check-run freshness, `finalCi.code === 4`)
+   * must intersect against THIS field, not `failingCheckNames`: the freshness
+   * ambiguity only ever applies to a check-run, never to a commit status.
+   * `null` mirrors `failingCheckNames`'s own `runsUnreadable` case.
+   */
+  failingCheckRunNames: string[] | null;
+  /**
+   * The legacy-commit-status-only complement of `failingCheckRunNames` — the
+   * two together partition `failingCheckNames`'s merged, provenance-free output
+   * back by source. A consumer exempting a required-named failure as "possibly
+   * stale" must also confirm the SAME name is absent from here:
+   * `failingCheckRunNames.includes(name)` alone cannot tell a purely
+   * check-run-sourced failure from one that ALSO has a fresh, unambiguous
+   * commit-status occurrence sharing that name. `null` mirrors
+   * `failingCheckNames`'s own `statuses === null` case.
+   */
+  failingStatusNames: string[] | null;
+  /** The workflow runs behind the failing check-runs: `failingRunsOf`. */
+  failingRuns: FailedRun[] | null;
+  /** The failing commit statuses and their URLs: `failingStatusesOf`. */
+  failingStatuses?: FailingStatus[] | null;
+}
+
 /**
- * The reviewer's own record of what it reviewed, read from the newest STICKY
- * comment it posted. Restricted to comments carrying the sticky marker: the
- * reviewer posts inline comments and can post auxiliary ones, and any of those
- * quoting or carrying a marker would otherwise override the real witness.
+ * Read the rest of the CI evidence for `runs` and reduce it to a report.
  *
- * Returns the marker SHA ('' when the reviewer has posted no sticky), or
- * `null` when the query itself failed. The distinction is the whole point of
- * the second witness. Collapsing a failed request into "no marker exists"
- * makes the caller fall back to the check-run — which is queried BY the head
- * and therefore always agrees — so a timeout or a 403 would let a stale sticky
- * marker slip past the one check that catches it.
+ * An unreadable status API is UNKNOWN, never an empty (therefore clean) set: a
+ * timeout or a 403 reading as "no legacy statuses exist" would let
+ * announce-merge-ready post that every non-reviewer check is green over a
+ * status context nobody could see.
  */
-export async function reviewedShaFromComments(
+export async function ciReportFor(
   owner: string,
   repo: string,
-  pr: string,
-): Promise<string | null> {
-  const r = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
-    ],
-    { stderr: "ignore" },
+  head: string,
+  runs: CheckRun[],
+  runsUnreadable: boolean,
+  pr?: string,
+): Promise<CiReport> {
+  const statuses = await commitStatusesFor(owner, repo, head, "observed");
+  const workflowRuns = await workflowRunsBehind(
+    owner,
+    repo,
+    head,
+    runs,
+    "observed",
   );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
-  if (pages === null) return null;
-  const markerRe = new RegExp(
-    `<!--\\s*${SHA_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*([0-9a-f]{7,40})\\s*-->`,
-    "g",
+  const held = pr === undefined ? [] : await liveHeldChecks(pr);
+  const reduced = readChecks(runs, workflowRuns);
+  const heldRuns = reduced.failing.filter((r) => held.includes(r.name));
+  // The held check is suppressed from the already-reduced reading only, so its
+  // predecessors stay superseded and unrelated pending reruns stay visible.
+  const heldIds = new Set(heldRuns.map((run) => run.id));
+  const preservedVerdict = ciVerdictOf(
+    runs,
+    statuses,
+    runsUnreadable,
+    head,
+    workflowRuns,
+    heldIds,
   );
-  // The SHA is extracted per comment IN ORDER, and the last match anywhere
-  // wins — "the newest comment's marker", never "a marker in an older body
-  // that happened to sit on a later line".
-  let last = "";
-  for (const page of pages) {
-    const comments = Array.isArray(page) ? page : [];
-    for (const c of comments as Array<Record<string, unknown>>) {
-      const login = String(
-        ((c.user as Record<string, unknown> | null)?.login ?? "") || "",
-      );
-      const body = String(c.body ?? "");
-      if (!isReviewerLogin(login)) continue;
-      if (!body.includes(STICKY_MARKER)) continue;
-      for (const m of body.matchAll(markerRe)) last = m[1] ?? "";
-    }
-  }
-  return last;
-}
-
-export interface ReviewerSticky {
-  /** The `ai-reviewed-sha` marker from the newest STICKY comment, or `''`
-   * when the reviewer has posted no sticky. */
-  sha: string;
-  /** The `ai-review-round` marker from that SAME comment, or `null` when the
-   * sticky carries no round marker. */
-  round: number | null;
-  /**
-   * That SAME comment's own `updated_at`, or `''` when there is no sticky.
-   *
-   * The reviewer edits its one sticky in place each round rather than posting a
-   * new one, so this is when the marker content above was last written — the
-   * only readable proxy for "when did this evidence come into being". The
-   * stranded-check-run bypass needs precisely that: the check-run's own
-   * `started_at` says when the RUN began, which is a different quantity and
-   * cannot distinguish a sticky written moments ago mid-run from one written by
-   * an earlier, already-completed run on the same head.
-   */
-  updatedAt: string;
+  // A later attempt in the held run's own group still answers the hold. It is
+  // read separately and used only when the preserved reading found no
+  // independent evidence.
+  const heldThrough = new Map(
+    heldRuns.map((run) => [JSON.stringify([run.app, run.name]), run.id]),
+  );
+  const retainedIds = new Set(
+    withoutSuperseded(
+      runs.filter((run) => !isReviewerCheck(run)),
+      workflowRuns,
+    ).map((run) => run.id),
+  );
+  // Every unreplaced witness is retained: a newer skipped check cannot replace
+  // a passing one's workflow evidence, and re-reducing only selected runs would
+  // resurrect an older cancelled held failure. A held group keeps only what
+  // follows its held failure, so a later cancellation or rerun still answers
+  // the hold while a run another held failure replaced stays gone.
+  const laterRuns = runs.filter((run) => {
+    const through = heldThrough.get(JSON.stringify([run.app, run.name]));
+    return (
+      retainedIds.has(run.id) && (through === undefined || run.id > through)
+    );
+  });
+  const laterVerdict = ciVerdictOf(
+    laterRuns,
+    statuses,
+    runsUnreadable,
+    head,
+    workflowRuns,
+  );
+  const verdict =
+    preservedVerdict === "green" ? laterVerdict : preservedVerdict;
+  return {
+    ci:
+      heldRuns.length > 0 && verdict === "green"
+        ? `held: ${heldRuns.map((r) => r.name).join(", ")}`
+        : verdict,
+    failingCheckNames: failingNames(
+      runs,
+      statuses,
+      runsUnreadable,
+      workflowRuns,
+      heldIds,
+    ),
+    failingCheckRunNames: failingCheckRunNames(
+      runs,
+      runsUnreadable,
+      workflowRuns,
+      heldIds,
+    ),
+    failingStatusNames: failingStatusNames(statuses),
+    failingRuns: failingRunsOf(runs, workflowRuns, heldIds),
+    failingStatuses: failingStatusesOf(statuses),
+  };
 }
 
 /**
- * The reviewer's SHA, round and last-updated markers read TOGETHER off the same
- * newest STICKY comment `reviewedShaFromComments` reads — added for the
- * stranded-check-run bypass, which needs every field off the SAME comment:
- * pairing a fresh round from one comment with a stale SHA from another would
- * misreport what the reviewer actually witnessed. The fields are therefore
- * assigned TOGETHER, from the same matching comment, never independently — a
- * comment carrying no SHA marker updates none of them, so a later sticky-marked
- * reply with no `ai-reviewed-sha` (an auxiliary comment, say) cannot pair its
- * own round against an EARLIER comment's SHA. `updatedAt` joins that same
- * assignment for the same reason: a timestamp taken off a different comment
- * than the SHA would date evidence that comment never carried.
+ * The reviewer's own record of what it reviewed, read from the newest STICKY
+ * comment it posted: its SHA, round, last-updated and skip-notice markers,
+ * TOGETHER. Restricted to comments carrying the sticky marker: the reviewer
+ * posts inline comments and can post auxiliary ones, and any of those quoting
+ * or carrying a marker would otherwise override the real witness.
  *
- * The SHA extraction mirrors `reviewedShaFromComments`'s own regex and
- * last-match-wins semantics exactly (matchAll, not `.match`), rather than
- * importing `summary-findings.ts`'s `reviewedShaFrom` (first-match-wins) — two
- * functions in this file must not disagree with each other about which marker
- * occurrence wins within one body, even though a body carries at most one in
- * practice today. `parseReviewRound` IS imported: unlike the SHA regex, this
- * file has no round-parsing precedent of its own to stay consistent with, so
- * reusing `summary-findings.ts`'s parser avoids re-deriving that grammar a
- * second time (parse with one parser, or pin the shape — never a second
- * hand-rolled recognizer).
+ * Every field comes off the SAME comment, never independently: pairing a
+ * fresh round, a timestamp or a skip notice from one comment with a stale SHA
+ * from another would misreport what the reviewer actually witnessed. A
+ * comment carrying no SHA marker may be the no-stamp skip witness only where
+ * no stamped sticky exists; it can never pair its fields with an earlier
+ * SHA. Within one body the last SHA marker wins (matchAll, not `.match`).
+ * `parseReviewRound` is `summary-findings.ts`'s parser, so the round grammar
+ * has one recognizer.
  *
- * `null` when the query itself failed — fail closed, same distinction
- * `reviewedShaFromComments` makes. `{ sha: '', round: null, updatedAt: '' }`
- * is the "no sticky posted yet" case, not a failed read.
+ * `null` when the query itself failed, and `{ sha: '', … }` when the reviewer
+ * has posted no sticky. The distinction is the whole point of the second
+ * witness: collapsing a failed request into "no marker exists" makes the
+ * caller fall back to the check-run — which is queried BY the head and
+ * therefore always agrees — so a timeout or a 403 would let a stale sticky
+ * marker slip past the one check that catches it.
  */
 export async function reviewerStickyMarkers(
   owner: string,
   repo: string,
   pr: string,
 ): Promise<ReviewerSticky | null> {
-  const r = await ghCall(
-    [
-      "api",
-      "--paginate",
-      "--slurp",
-      `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
-    ],
-    { stderr: "ignore" },
+  // From the hub's copy where it holds the conversation (`hub-copy.ts`).
+  const comments =
+    hubCopy()?.comments(owner, repo, pr) ??
+    (await listedComments(owner, repo, pr));
+  if (comments === null) return null;
+
+  return reviewerStickyIn(
+    comments,
+    isReviewerLogin,
+    STICKY_MARKER,
+    SHA_MARKER,
+    skipNoticeMarker(),
   );
-  if (r.code !== 0) return null;
-  const pages = parsePages(r.stdout);
-  if (pages === null) return null;
-  const markerRe = new RegExp(
-    `<!--\\s*${SHA_MARKER.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:\\s*([0-9a-f]{7,40})\\s*-->`,
-    "g",
+}
+
+/** The pull request's conversation comments, every page, as an observation for the evaluation's verdict (`paged-read.ts`); `null` when unreadable. */
+async function listedComments(
+  owner: string,
+  repo: string,
+  pr: string,
+): Promise<unknown[] | null> {
+  const r = await slurpPages(
+    `repos/${owner}/${repo}/issues/${pr}/comments?per_page=100`,
+    "observed",
+    { stderr: "pipe" },
   );
-  let sha = "";
-  let round: number | null = null;
-  let updatedAt = "";
-  for (const page of pages) {
-    const comments = Array.isArray(page) ? page : [];
-    for (const c of comments as Array<Record<string, unknown>>) {
-      const login = String(
-        ((c.user as Record<string, unknown> | null)?.login ?? "") || "",
-      );
-      const body = String(c.body ?? "");
-      if (!isReviewerLogin(login)) continue;
-      if (!body.includes(STICKY_MARKER)) continue;
-      let bodySha = "";
-      for (const m of body.matchAll(markerRe)) bodySha = m[1] ?? "";
-      if (bodySha === "") continue;
-      sha = bodySha;
-      round = parseReviewRound(body);
-      // Absent/malformed reads as `''`, never as "now" — a caller flooring on
-      // this must fail closed on an undatable sticky rather than treat it as
-      // freshly written.
-      updatedAt = String(c.updated_at ?? "");
-    }
-  }
-  return { sha, round, updatedAt };
+  const pages = r.code === 0 ? parsePages(r.stdout) : null;
+  return pages?.flatMap((page) => (Array.isArray(page) ? page : [])) ?? null;
 }
 
 export interface UnresolvedThread {
@@ -703,8 +867,14 @@ export async function unresolvedThreads(
 ): Promise<UnresolvedThread[] | null> {
   // `--no-alerts`: the status reads threads, never their code scanning
   // alerts, so it spends no alert read per poll.
-  const args = [pr, "--no-alerts", ...(botsOnly ? ["--bots-only"] : [])];
-  const r = await run(tsArgv(listScript, args), {
+  const args = [
+    pr,
+    "--no-alerts",
+    "--verify-authors",
+    ...(botsOnly ? ["--bots-only"] : []),
+  ];
+  const r = await runListUnresolvedThreads(args, {
+    scriptPath: listScript,
     timeoutSec,
     stderr: "ignore",
   });
@@ -754,30 +924,16 @@ export async function summaryFindings(
   pr: string,
   timeoutSec: number,
 ): Promise<SummaryReportLite | null> {
-  const r = await run(
-    tsArgv(summaryScript, [pr, "--json", "--configured-reviewer-only"]),
+  const r = await runSummaryFindings(
+    [pr, "--json", "--configured-reviewer-only"],
     {
+      scriptPath: summaryScript,
       timeoutSec,
       stderr: "ignore",
     },
   );
   if (r.code !== 0) return null;
-  try {
-    const parsed = JSON.parse(r.stdout) as SummaryReportLite;
-    if (typeof parsed.total !== "number" || !Array.isArray(parsed.unaddressed))
-      return null;
-    if (
-      parsed.unaddressed.some(
-        (f) =>
-          typeof (f as { fingerprint?: unknown }).fingerprint !== "string" ||
-          typeof (f as { path?: unknown }).path !== "string",
-      )
-    )
-      return null;
-    return parsed;
-  } catch {
-    return null;
-  }
+  return parseSummaryReportLite(r.stdout);
 }
 
 /**

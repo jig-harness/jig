@@ -22,8 +22,14 @@
  *
  * Usage:
  *     bun candidates.ts <anchor> [--limit N] [--budget N] [--claimed K1,K2]
- *                       [--catalog <path>] [--format table|json]
+ *                       [--fixed K1,K2] [--catalog <path>] [--format table|json]
  *     bun candidates.ts --eligibility [--claimed K1,K2] [--catalog <path>] < issues.json
+ *
+ * `--fixed` proposes a batch a dispatcher launch named: only those issues,
+ * each read by its key and counted as claimed, with the ones their size keeps
+ * out listed as left for their own pickups, and, with fewer than two kept,
+ * the one to work alone under the launch's `--missing-priority`
+ * (`lib/fixed-batch.ts`).
  *
  * The eligibility mode reads issues on stdin, reads no tracker, and prints
  * one versioned JSON document: the effective policy and a verdict for each
@@ -35,12 +41,12 @@
  * 1 configuration, catalog or tracker error.
  */
 
+import { formatJson } from "../../../shared/json-out.ts";
 import { statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { runMain } from "../../../shared/cli.ts";
 import { Defect } from "../../../shared/errors.ts";
 import { consumerRoot, readOverlay } from "../../../shared/consumer.ts";
-import { isRecord } from "../../../shared/guards.ts";
 import { parseArgs } from "../../do-item/scripts/lib/cli.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
 import { issueKeysOrNull } from "../../do-item/scripts/lib/tracker/keys.ts";
@@ -51,29 +57,58 @@ import type {
 import {
   areasOf,
   type ChangeAreaCatalog,
-  matchesGlob,
 } from "../../drive-pr/scripts/lib/change-areas-catalog.ts";
+import { matchesGlob } from "../../../shared/glob.ts";
 import {
-  areaShapedLabels,
   batchableSizeOf,
   describeReason,
   type Excluded,
   type ExclusionReason,
   excludeReason,
   isKnownAreaLabel,
-  partition,
   sanitizeForDisplay,
   soloFlagOf,
   stateStanding,
 } from "./lib/eligibility.ts";
+import {
+  batchScreens,
+  batchScreenAllowance,
+  batchIssue,
+  gapLines,
+  type LabellingGap,
+  readPool,
+  toLabellingGaps,
+  unrankedOf,
+} from "./lib/gaps.ts";
 import { anchorIssueKey } from "./lib/anchor-key.ts";
+import { capCandidates } from "./lib/budget.ts";
+import {
+  type AloneChoice,
+  aloneChoice,
+  type LeftOut,
+  leftOutLines,
+  missingPriorityFlag,
+  readSeedPool,
+  leavesFixedBatch,
+  splitFixed,
+} from "./lib/fixed-batch.ts";
 import { Refusal } from "./lib/errors.ts";
 import {
+  claimedSet,
+  positiveInteger,
+  readStdin,
+  unique,
+} from "./lib/cli-input.ts";
+import { parsePoolIssues } from "./lib/pool-input.ts";
+import {
+  areaNamedBy,
   type BatchPolicy,
   catalogPath,
   policyFrom,
   readCatalog,
+  verdictSizes,
 } from "./lib/policy.ts";
+import { parseMs } from "../../../shared/time.ts";
 
 /**
  * The version of both JSON documents (the proposal and the eligibility
@@ -95,6 +130,8 @@ export interface Candidate {
   points: number;
   /** 0 = none, then 1 (urgent) to 4 (low). */
   priority: number;
+  /** The type facet; `null` = none. */
+  type: string | null;
   createdAt: string;
   /** At proposal time, the baseline the claim re-check compares ids against. */
   assignee: { id: string; name: string } | null;
@@ -119,19 +156,9 @@ export interface Anchor {
   sharedLabels: string[];
 }
 
-/**
- * An issue matching the anchor that carries no size label at all, so the
- * pool read (which requires a batchable size) never returned it. Kept apart
- * from `excluded`: it was never in the pool to be held back out of, and an
- * identifier that moved between the two lists as its size label is added
- * would read as a change in the batch.
- */
-export interface LabellingGap {
-  identifier: string;
-  title: string;
-  url: string | null;
-  labels: string[];
-}
+export type { LabellingGap } from "./lib/gaps.ts";
+export { capCandidates, fillBudget } from "./lib/budget.ts";
+export { verdictSizes } from "./lib/policy.ts";
 
 export interface Proposal {
   version: number;
@@ -144,6 +171,10 @@ export interface Proposal {
   points: number;
   candidates: Candidate[];
   excluded: Excluded[];
+  /** Under `--fixed`: the members their size leaves for their own pickups. */
+  leftOut: LeftOut[];
+  /** Under `--fixed`, with fewer than two kept: the member to work alone, or none. */
+  alone?: AloneChoice;
   labellingGaps: LabellingGap[];
   /** Eligible issues left out by the item limit or the point budget. */
   overflow: number;
@@ -154,6 +185,10 @@ export interface BuildOptions {
   limit: number;
   budget: number;
   claimed: ReadonlySet<string>;
+  /** The members a dispatcher launch named, in its order: the proposal's whole scope. */
+  fixed?: ReadonlySet<string>;
+  /** Under `fixed`: the launch's `dispatch.missing_priority`, read from the default branch; `hold` when absent. */
+  missingPriority?: AloneChoice["missingPriority"];
 }
 
 function refuse(message: string): never {
@@ -179,7 +214,7 @@ export function score(
 ): { score: number; reasons: string[] } {
   const reasons: string[] = [];
   let total = 0;
-  const size = batchableSizeOf(issue.labels, policy);
+  const size = batchableSizeOf(issue, policy);
   if (size === null)
     throw new Defect(
       `${issue.identifier} has no batchable size; only issues excludeReason admitted may be ranked`,
@@ -215,7 +250,7 @@ export function compareCandidates(a: Candidate, b: Candidate): number {
   return (
     b.score - a.score ||
     priorityOrder(a.priority) - priorityOrder(b.priority) ||
-    Date.parse(a.createdAt) - Date.parse(b.createdAt) ||
+    parseMs(a.createdAt) - parseMs(b.createdAt) ||
     (a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0)
   );
 }
@@ -228,7 +263,7 @@ export function rank(
   return issues
     .map((issue) => {
       const { score: s, reasons } = score(issue, policy, sharedLabels);
-      const size = batchableSizeOf(issue.labels, policy) as string;
+      const size = batchableSizeOf(issue, policy) as string;
       return {
         identifier: issue.identifier,
         title: issue.title,
@@ -236,6 +271,7 @@ export function rank(
         size,
         points: policy.sizePoints[size] ?? 0,
         priority: issue.priority,
+        type: issue.type,
         createdAt: issue.createdAt,
         assignee: issue.assignee,
         state: issue.state,
@@ -245,70 +281,6 @@ export function rank(
       };
     })
     .sort(compareCandidates);
-}
-
-/**
- * Fill a ranked list up to both limits in one pass: take each item that
- * still fits the point budget and the item limit, and skip (not stop at) one
- * that does not, so an expensive issue that no longer fits leaves room for
- * cheaper ones below it. `pinned` items are taken first and unconditionally,
- * charged against both limits. The result keeps the rank order.
- */
-export function fillBudget<T>(
-  ranked: readonly T[],
-  pointsOf: (item: T) => number,
-  opts: { limit: number; budget: number; pinned?: (item: T) => boolean },
-): T[] {
-  const pinned = opts.pinned ?? (() => false);
-  // By position, not by value: two equal items are two slots.
-  const chosen = new Set<number>();
-  let used = 0;
-  ranked.forEach((item, i) => {
-    if (!pinned(item)) return;
-    chosen.add(i);
-    used += pointsOf(item);
-  });
-  ranked.forEach((item, i) => {
-    if (chosen.size >= opts.limit || chosen.has(i)) return;
-    const cost = pointsOf(item);
-    if (used + cost > opts.budget) return;
-    chosen.add(i);
-    used += cost;
-  });
-  return ranked.filter((_, i) => chosen.has(i));
-}
-
-/**
- * Fill the budget, never letting an issue anchor's own seed fall out: the
- * seed is the issue the run was invoked to complete. It is pinned, charged
- * against both limits and listed first.
- */
-export function capCandidates(
-  ranked: Candidate[],
-  opts: { limit: number; budget: number },
-  seed: string | null,
-): Candidate[] {
-  const kept = fillBudget(ranked, (c) => c.points, {
-    ...opts,
-    pinned: (c) => c.identifier === seed,
-  });
-  return [
-    ...kept.filter((c) => c.identifier === seed),
-    ...kept.filter((c) => c.identifier !== seed),
-  ];
-}
-
-/**
- * The sizes whose issues need an explicit verdict before they stay in a
- * batch: the most expensive batchable size (`medium` by default), the size
- * whose label is least reliable in both directions. None when every
- * batchable size costs the same.
- */
-export function verdictSizes(policy: BatchPolicy): string[] {
-  const points = policy.batchSizes.map((s) => policy.sizePoints[s] ?? 0);
-  const max = Math.max(...points);
-  if (points.every((p) => p === max)) return [];
-  return policy.batchSizes.filter((s) => policy.sizePoints[s] === max);
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -479,75 +451,6 @@ function seedRefusal(
 // Pool reads and assembly
 // ─────────────────────────────────────────────────────────────────────────────
 
-/**
- * Turn the gap read into reportable rows. "Carries no size label" is
- * re-checked here rather than trusted to the tracker's filter, and an issue
- * whose labels came back truncated cannot be said to carry none: it is
- * counted, for a warning, since no other list can report it. An issue
- * labelled for another repository is that repository's gap, not this one's.
- */
-export function toLabellingGaps(
-  issues: readonly PoolIssue[],
-  policy: BatchPolicy,
-): { gaps: LabellingGap[]; unreadable: number } {
-  const readable = issues.filter((i) => i.truncated.length === 0);
-  const sizes = policy.knownSizes;
-  const gaps = readable
-    .filter((i) => !i.labels.some((l) => sizes.includes(l)))
-    .filter((i) => {
-      if (policy.repoLabel === null) return true;
-      const repos = i.labels.filter((l) => policy.repoLabels.includes(l));
-      return (
-        repos.length === 0 ||
-        (repos.length === 1 && repos[0] === policy.repoLabel)
-      );
-    })
-    .map((i) => ({
-      identifier: i.identifier,
-      title: i.title,
-      url: i.url,
-      labels: [...i.labels],
-    }))
-    .sort((a, b) =>
-      a.identifier < b.identifier ? -1 : a.identifier > b.identifier ? 1 : 0,
-    );
-  return { gaps, unreadable: issues.length - readable.length };
-}
-
-/**
- * Read the pool and the issues it cannot hold. The gap read is diagnostic:
- * its failure degrades the run with a warning, never discards a pool that
- * was already read.
- */
-export async function readPool(
-  tracker: Tracker,
-  poolLabels: string[],
-  policy: BatchPolicy,
-  warnings: string[],
-): Promise<{ issues: PoolIssue[]; sizeGaps: PoolIssue[] }> {
-  const issues = await tracker.openIssues({
-    withSomeOf: [poolLabels, policy.batchSizes],
-  });
-  if (policy.sizes === null) {
-    warnings.push(
-      "labelling gaps are not reported: without work_batch.sizes an issue with no size label cannot be told from one too large to batch",
-    );
-    return { issues, sizeGaps: [] };
-  }
-  try {
-    const sizeGaps = await tracker.openIssues({
-      withSomeOf: [poolLabels],
-      withNoneOf: policy.sizes,
-    });
-    return { issues, sizeGaps };
-  } catch (err) {
-    warnings.push(
-      `the labelling-gap read failed (${err instanceof Error ? err.message : String(err)}); gaps are not reported, so an area that looks drained may still hold issues with no size`,
-    );
-    return { issues, sizeGaps: [] };
-  }
-}
-
 export function buildProposal(
   anchor: Anchor,
   issues: readonly PoolIssue[],
@@ -556,12 +459,17 @@ export function buildProposal(
   warnings: string[],
   sizeGaps: readonly PoolIssue[],
 ): Proposal {
-  const { eligible, excluded } = partition(issues, policy, opts);
-  const ranked = rank(eligible, policy, anchor.sharedLabels);
-  const { gaps, unreadable } = toLabellingGaps(sizeGaps, policy);
+  const parts = splitFixed(issues, policy, opts);
+  const ranked = rank(parts.eligible, policy, anchor.sharedLabels);
+  // An issue held back for no priority is a labelling gap, not a refusal.
+  const unranked = unrankedOf(issues, parts.excluded);
+  const excluded = parts.excluded.filter(
+    (e) => e.reason.kind !== "no-priority",
+  );
+  const { gaps, unreadable } = toLabellingGaps(sizeGaps, unranked, policy);
   if (unreadable > 0)
     warnings.push(
-      `${unreadable} issue(s) matching the anchor came back with truncated labels: whether they carry a size label is unknown, and they appear in no list below`,
+      `${unreadable} issue(s) matching the anchor came back with truncated labels: whether they carry a priority and a size is unknown, and they appear in no list below`,
     );
   const seed = anchor.kind === "issue" ? anchor.input : null;
   const candidates = capCandidates(ranked, opts, seed);
@@ -570,6 +478,7 @@ export function buildProposal(
     warnings.push(
       `the anchor issue ${anchor.input} alone costs more than the ${opts.budget}-point budget; it is proposed anyway, since it is the issue this run was invoked for`,
     );
+  const alone = aloneChoice(candidates, parts.leftOut, opts);
   return {
     version: OUTPUT_VERSION,
     anchor,
@@ -578,20 +487,12 @@ export function buildProposal(
     points,
     candidates,
     excluded,
+    leftOut: parts.leftOut,
+    ...(alone === null ? {} : { alone }),
     labellingGaps: gaps,
     overflow: ranked.length - candidates.length,
     warnings,
   };
-}
-
-/** Keep the first of each identifier: a pool read twice can return an issue twice. */
-function unique(issues: readonly PoolIssue[]): PoolIssue[] {
-  const seen = new Set<string>();
-  return issues.filter((i) => {
-    if (seen.has(i.identifier)) return false;
-    seen.add(i.identifier);
-    return true;
-  });
 }
 
 /**
@@ -634,7 +535,7 @@ function seedPoolLabels(
       `${key} has open children but no ${policy.epicLabel} label: a batch would resolve only its children and leave ${key} itself open. Label it ${policy.epicLabel} if it is a container, or close its children first.`,
     );
   const poolLabels = seed.labels
-    .filter((l) => policy.areaNaming[l.toLowerCase()] !== undefined)
+    .filter((l) => areaNamedBy(policy, l) !== undefined)
     .sort();
   if (poolLabels.length === 0)
     refuse(
@@ -644,7 +545,9 @@ function seedPoolLabels(
   // claimed set: the pool partition must agree on it, or a seed that passed
   // here could still be held back there and silently vanish.
   const reason = excludeReason(seed, policy, opts);
-  if (reason !== null) refuse(seedRefusal(key, reason, policy));
+  const leftOut =
+    opts.fixed !== undefined && reason !== null && leavesFixedBatch(reason);
+  if (reason !== null && !leftOut) refuse(seedRefusal(key, reason, policy));
   return poolLabels;
 }
 
@@ -656,14 +559,17 @@ async function runIssueAnchor(
   opts: BuildOptions,
 ): Promise<Proposal> {
   const warnings: string[] = [];
-  const seed = await tracker.poolIssue(requested);
+  const allowance = batchScreenAllowance();
+  const seed = await batchIssue(tracker, policy, requested, allowance);
   if (seed === null) refuse(`issue ${requested} not found`);
   // The tracker's own spelling of the key, so a key typed in lower case
   // still pins the seed and names it in the proposal.
   const key = seed.identifier;
+  if (opts.fixed?.has(key) === false)
+    refuse(`${key} is not among the --fixed keys`);
   refuseUnusableSeed(key, seed, policy);
 
-  if (seed.labels.includes(policy.epicLabel)) {
+  if (seed.isEpic && opts.fixed === undefined) {
     const anchor: Anchor = {
       kind: "epic",
       input: key,
@@ -674,15 +580,15 @@ async function runIssueAnchor(
         .sort(),
     };
     // No gap read: the children are read whatever their size, so one with
-    // no size label is held back in `excluded`, naming the label to add.
+    // no size is held back in `excluded`, naming the size to set.
     const children = await tracker.openChildren(key);
-    return buildProposal(anchor, children, policy, opts, warnings, []);
+    const checked = await batchScreens(tracker, policy, children, allowance);
+    return buildProposal(anchor, checked, policy, opts, warnings, []);
   }
 
   const poolLabels = seedPoolLabels(key, seed, policy, opts);
-  const areas = [
-    ...new Set(poolLabels.map((l) => policy.areaNaming[l.toLowerCase()])),
-  ].filter((a): a is string => a !== undefined);
+  const named = poolLabels.flatMap((l) => areaNamedBy(policy, l) ?? []);
+  const areas = [...new Set(named)];
   const anchor: Anchor = {
     kind: "issue",
     input: key,
@@ -691,12 +597,8 @@ async function runIssueAnchor(
     sharedLabels:
       catalog === null ? [] : sharedAreaLabels(areas, catalog, poolLabels),
   };
-  const { issues, sizeGaps } = await readPool(
-    tracker,
-    poolLabels,
-    policy,
-    warnings,
-  );
+  const read = { key, poolLabels, policy, warnings, allowance };
+  const { issues, sizeGaps } = await readSeedPool(tracker, opts.fixed, read);
   // The seed is kept whether or not the pool read returned it.
   const pool = unique([seed, ...issues.filter((i) => i.identifier !== key)]);
   return buildProposal(anchor, pool, policy, opts, warnings, sizeGaps);
@@ -714,6 +616,8 @@ export async function run(
 ): Promise<Proposal> {
   const key = anchorIssueKey(anchorInput, catalog, root, keys);
   if (key !== null) return runIssueAnchor(tracker, catalog, policy, key, opts);
+  if (opts.fixed !== undefined)
+    refuse("--fixed needs an issue's key as its anchor");
   if (catalog === null)
     refuse(
       "drive.change_areas_catalog is not set: an area or path anchor needs the change-area catalog. Anchor on an issue or an epic, or declare the catalog.",
@@ -755,6 +659,8 @@ export interface Verdict {
 export interface EligibilityReport {
   version: number;
   policy: {
+    facets: boolean;
+    typeFacet: boolean;
     batchSizes: string[];
     sizes: string[] | null;
     sizePoints: Record<string, number>;
@@ -792,6 +698,8 @@ export function eligibilityReport(
   return {
     version: OUTPUT_VERSION,
     policy: {
+      facets: policy.facets,
+      typeFacet: policy.typeFacet,
       batchSizes: policy.batchSizes,
       sizes: policy.sizes,
       sizePoints: { ...policy.sizePoints },
@@ -801,7 +709,7 @@ export function eligibilityReport(
       soloFlagPrefixes: policy.soloFlagPrefixes,
       epicLabel: policy.epicLabel,
       followupLabel: policy.followupLabel,
-      repoLabel: policy.repoLabel,
+      repoLabel: policy.repoLabelImplied ? null : policy.repoLabel,
       repoLabels: policy.repoLabels,
       typeLabels: policy.typeLabels,
       contextPrefixes: policy.contextPrefixes,
@@ -817,8 +725,7 @@ export function eligibilityReport(
     },
     verdicts: issues.map((issue) => {
       const reason = excludeReason(issue, policy, { claimed });
-      const size =
-        reason === null ? batchableSizeOf(issue.labels, policy) : null;
+      const size = reason === null ? batchableSizeOf(issue, policy) : null;
       return {
         identifier: issue.identifier,
         eligible: reason === null,
@@ -829,76 +736,6 @@ export function eligibilityReport(
       };
     }),
   };
-}
-
-const isText = (v: unknown): v is string => typeof v === "string";
-const isTextList = (v: unknown) => Array.isArray(v) && v.every(isText);
-const hasTexts = (v: unknown, keys: readonly string[]) =>
-  isRecord(v) && keys.every((k) => isText(v[k]));
-
-/** Each field of the pool form, with what it must be. Every one is required. */
-const POOL_FIELDS: ReadonlyArray<
-  readonly [field: string, ok: (v: unknown) => boolean, must: string]
-> = [
-  ["identifier", isText, "a string"],
-  ["title", isText, "a string"],
-  ["url", (v) => v === null || isText(v), "a string or null"],
-  [
-    "priority",
-    (v) => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 4,
-    "an integer from 0 to 4",
-  ],
-  [
-    "createdAt",
-    (v) => isText(v) && !Number.isNaN(Date.parse(v)),
-    "a timestamp",
-  ],
-  ["state", (v) => hasTexts(v, ["id", "name", "type"]), "{ id, name, type }"],
-  [
-    "assignee",
-    (v) => v === null || hasTexts(v, ["id", "name"]),
-    "{ id, name } or null",
-  ],
-  ["labels", isTextList, "a list of strings"],
-  ["hasOpenChildren", (v) => typeof v === "boolean", "true or false"],
-  // An omitted list would read as a complete one.
-  ["truncated", isTextList, "a list of strings"],
-];
-
-/** What the first malformed field of an issue must be, or `null`. */
-function fieldProblem(issue: Record<string, unknown>): string | null {
-  const bad = POOL_FIELDS.find(([field, ok]) => !ok(issue[field]));
-  return bad === undefined ? null : `${bad[0]} must be ${bad[2]}`;
-}
-
-/**
- * Issues in the tracker interface's pool form (`PoolIssue`), as a JSON array.
- * Every field is required: a reader that omitted `truncated` or
- * `hasOpenChildren` must not have its issues read as complete and childless.
- */
-export function parsePoolIssues(raw: unknown): PoolIssue[] {
-  if (!Array.isArray(raw))
-    throw new Refusal("input must be a JSON array of issues");
-  return raw.map((issue, i) => {
-    if (!isRecord(issue)) throw new Refusal(`issue ${i + 1} must be an object`);
-    const problem = fieldProblem(issue);
-    if (problem !== null)
-      throw new Refusal(
-        `issue ${i + 1}${typeof issue.identifier === "string" ? ` (${issue.identifier})` : ""}: ${problem}`,
-      );
-    return {
-      identifier: issue.identifier as string,
-      title: issue.title as string,
-      url: issue.url as string | null,
-      priority: issue.priority as number,
-      createdAt: issue.createdAt as string,
-      state: issue.state as PoolIssue["state"],
-      assignee: issue.assignee as PoolIssue["assignee"],
-      labels: issue.labels as string[],
-      hasOpenChildren: issue.hasOpenChildren as boolean,
-      truncated: issue.truncated as string[],
-    };
-  });
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -934,7 +771,7 @@ const REVALIDATION_FIELDS: ReadonlyArray<{
   {
     key: "type",
     render: (c, p) =>
-      `type: ${listed(c.labels.filter((l) => p.typeLabels?.includes(l)))}`,
+      `type: ${listed(p.typeFacet ? (c.type === null ? [] : [c.type]) : c.labels.filter((l) => p.typeLabels?.includes(l)))}`,
   },
   {
     key: "repo",
@@ -1040,42 +877,13 @@ function heldBackLines(p: Proposal, policy: BatchPolicy): string[] {
   ];
 }
 
-/**
- * What a gap's labels already say will hold it back once it has a size.
- * Only label-visible blockers: an unlabelled epic shows as a bare row, so a
- * bare row means "no known blocker", not "batchable".
- */
-function gapBlockers(labels: readonly string[], policy: BatchPolicy): string[] {
-  return [
-    ...new Set([
-      ...labels.filter((l) => soloFlagOf([l], policy) !== null),
-      ...labels.filter((l) => l === policy.epicLabel),
-      ...areaShapedLabels(labels, policy).filter(
-        (l) => !isKnownAreaLabel(l, policy),
-      ),
-    ]),
-  ];
-}
-
-function gapLines(p: Proposal, policy: BatchPolicy): string[] {
-  if (p.labellingGaps.length === 0) return [];
-  return [
-    "",
-    "Labelling gaps (no size label, so never in the pool; size them and re-run, which decides whether they are batchable):",
-    ...p.labellingGaps.map((g) => {
-      const blockers = gapBlockers(g.labels, policy);
-      const suffix = blockers.length > 0 ? `  [also: ${show(blockers)}]` : "";
-      return `  ${sanitizeForDisplay(g.identifier)}  ${sanitizeForDisplay(g.title)}${suffix}`;
-    }),
-  ];
-}
-
 export function renderTable(p: Proposal, policy: BatchPolicy): string {
   return [
     ...anchorLines(p),
     ...batchLines(p, policy),
+    ...leftOutLines(p.leftOut, p.alone),
     ...heldBackLines(p, policy),
-    ...gapLines(p, policy),
+    ...gapLines(p.labellingGaps, policy),
     ...p.warnings.flatMap((w) => ["", `WARNING: ${sanitizeForDisplay(w)}`]),
   ].join("\n");
 }
@@ -1084,40 +892,10 @@ export function renderTable(p: Proposal, policy: BatchPolicy): string {
 // CLI
 // ─────────────────────────────────────────────────────────────────────────────
 
-const USAGE = `usage: candidates.ts <anchor> [--limit N] [--budget N] [--claimed K1,K2] [--catalog <path>] [--format table|json]
+const USAGE = `usage: candidates.ts <anchor> [--limit N] [--budget N] [--claimed K1,K2] [--fixed K1,K2 [--missing-priority hold|start]] [--catalog <path>] [--format table|json]
        candidates.ts --eligibility [--claimed K1,K2] [--catalog <path>]   (issues as a JSON array on stdin)
 
   <anchor>  a change-area name, a repository path, an epic's key or one issue's key`;
-
-function positiveInteger(
-  raw: string | undefined,
-  flag: string,
-  fallback: number,
-): number {
-  if (raw === undefined) return fallback;
-  const n = Number(raw);
-  if (!Number.isSafeInteger(n) || n < 1)
-    throw new Refusal(
-      `--${flag} must be a positive whole number, got "${raw}"\n${USAGE}`,
-    );
-  return n;
-}
-
-function claimedSet(raw: string | undefined): Set<string> {
-  return new Set(
-    (raw ?? "")
-      .split(",")
-      .map((s) => s.trim())
-      .filter((s) => s !== ""),
-  );
-}
-
-async function readStdin(): Promise<string> {
-  process.stdin.setEncoding("utf8");
-  let text = "";
-  for await (const chunk of process.stdin) text += chunk;
-  return text;
-}
 
 /** Print the verdicts for the issues on stdin. */
 async function eligibilityCommand(
@@ -1126,15 +904,16 @@ async function eligibilityCommand(
 ): Promise<number> {
   let issues: PoolIssue[];
   try {
-    issues = parsePoolIssues(JSON.parse(await readStdin()));
+    issues = parsePoolIssues(JSON.parse(await readStdin()), {
+      epic: policy.epicLabel,
+      epicTypes: policy.epicTypes,
+    });
   } catch (err) {
     throw new Refusal(
       `unreadable eligibility input: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
-  console.log(
-    JSON.stringify(eligibilityReport(issues, policy, claimed), null, 2),
-  );
+  console.log(formatJson(eligibilityReport(issues, policy, claimed)));
   return 0;
 }
 
@@ -1145,31 +924,47 @@ async function proposalCommand(
   catalog: ChangeAreaCatalog | null,
   policy: BatchPolicy,
   claimed: ReadonlySet<string>,
+  tracker: () => Tracker,
 ): Promise<number> {
   const format = values.get("format") ?? "table";
   if (format !== "table" && format !== "json")
     throw new Refusal(`--format must be table or json, got "${format}"`);
+  const fixed = values.has("fixed")
+    ? claimedSet(values.get("fixed"))
+    : undefined;
+  if (fixed?.size === 0) throw new Refusal(`--fixed names no key\n${USAGE}`);
+  const missingPriority = missingPriorityFlag(
+    values.get("missing-priority"),
+    fixed,
+  );
+  const count = (flag: string, fallback: number) =>
+    positiveInteger(values.get(flag), flag, fallback, USAGE);
   const limits = {
-    limit: positiveInteger(values.get("limit"), "limit", policy.maxItems),
-    budget: positiveInteger(values.get("budget"), "budget", policy.pointBudget),
-    claimed,
+    limit: count("limit", policy.maxItems),
+    budget: count("budget", policy.pointBudget),
+    claimed: new Set([...claimed, ...(fixed ?? [])]),
+    ...(fixed === undefined ? {} : { fixed, missingPriority }),
   };
-  const proposal = await run(openTracker(), catalog, policy, anchor, limits);
+  const proposal = await run(tracker(), catalog, policy, anchor, limits);
   console.log(
-    format === "json"
-      ? JSON.stringify(proposal, null, 2)
-      : renderTable(proposal, policy),
+    format === "json" ? formatJson(proposal) : renderTable(proposal, policy),
   );
   return 0;
 }
 
-export async function main(argv: string[]): Promise<number> {
+/** The proposal's valued flags. */
+const PROPOSAL_VALUES =
+  "limit budget claimed fixed missing-priority catalog format".split(" ");
+
+/** Run the command line; `tracker` opens the configured tracker unless a caller supplies its own. */
+export async function main(
+  argv: string[],
+  tracker: () => Tracker = openTracker,
+): Promise<number> {
   const eligibility = argv.includes("--eligibility");
   const parsed = parseArgs(argv, {
     flags: ["eligibility"],
-    values: eligibility
-      ? ["claimed", "catalog"]
-      : ["limit", "budget", "claimed", "catalog", "format"],
+    values: eligibility ? ["claimed", "catalog"] : PROPOSAL_VALUES,
     usage: USAGE,
     noPositional: eligibility,
   });
@@ -1185,7 +980,14 @@ export async function main(argv: string[]): Promise<number> {
     const claimed = claimedSet(values.get("claimed"));
     return eligibility
       ? await eligibilityCommand(policy, claimed)
-      : await proposalCommand(values, positional, catalog, policy, claimed);
+      : await proposalCommand(
+          values,
+          positional,
+          catalog,
+          policy,
+          claimed,
+          tracker,
+        );
   } catch (err) {
     console.error(
       `work-batch: ${err instanceof Error ? err.message : String(err)}`,

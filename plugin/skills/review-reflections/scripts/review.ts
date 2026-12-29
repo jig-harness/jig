@@ -35,6 +35,7 @@
  * Output: JSON on stdout. Exit codes: 0 done (or reflection off); 1 failed;
  * 2 usage; 3 the store, or the remote reconcile needs, is unavailable.
  */
+import { formatJson } from "../../../shared/json-out.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fail, readStdinAll, runMain } from "../../../shared/cli.ts";
@@ -73,7 +74,7 @@ import {
 } from "../../reflect/scripts/lib/events.ts";
 import {
   type ReflectionSettings,
-  reflectionSettings,
+  whenReflectionOn,
 } from "../../reflect/scripts/lib/settings.ts";
 import {
   EXIT,
@@ -102,7 +103,7 @@ const DECISION_FIELDS = [
 ] as const;
 
 function print(value: unknown): void {
-  console.log(JSON.stringify(value, null, 2));
+  console.log(formatJson(value));
 }
 
 /** The tools this repository is: the name in each plugin manifest it holds. */
@@ -316,7 +317,7 @@ async function landing(
 ): Promise<{ landed: string | null; problems: string[] }> {
   const candidates: string[] = [];
   const problems: string[] = [];
-  if (approval.pull_request !== undefined) {
+  if (typeof approval.pull_request === "number") {
     const merged = await mergeCommitOf(approval.pull_request);
     if (merged.commit !== null) candidates.push(merged.commit);
     if (merged.error !== undefined) problems.push(merged.error);
@@ -550,12 +551,7 @@ const OPERATIONS: Record<string, OperationShape & { run: Run }> = {
 
 export async function main(argv: string[]): Promise<number> {
   const { operation, args } = chooseOperation(argv, OPERATIONS, USAGE);
-  const settings = reflectionSettings();
-  if (!settings.on) {
-    print({ on: false });
-    return 0;
-  }
-  return operation.run(settings, args);
+  return whenReflectionOn((settings) => operation.run(settings, args));
 }
 
 if (import.meta.main) runMain("review.ts", () => main(process.argv.slice(2)));

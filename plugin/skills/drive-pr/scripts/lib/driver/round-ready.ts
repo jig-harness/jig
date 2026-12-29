@@ -1,9 +1,9 @@
 /** Record existing Ready state before a pass and settle a completed pass’s Ready obligation. */
 import type { DriveRoundContext } from "./round-context.ts";
 
-import { run, tsArgv, markReadyTimeoutSeconds } from "./../proc.ts";
+import { markReadyTimeoutSeconds, type RunResult } from "./../proc.ts";
 
-import { markReady } from "./paths.ts";
+import { runMarkReady } from "../in-process-scripts.ts";
 
 import { MARK_READY_OUTCOMES, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 
@@ -11,16 +11,14 @@ import { driverRuntime } from "./runtime.ts";
 
 import { touchLock } from "./lifecycle.ts";
 
+import { cardOnReady } from "./orca-card.ts";
+import { logChildStderr } from "./failure-stop.ts";
+
 async function recordReadyBeforePass(
   context: DriveRoundContext,
 ): Promise<number | "continue" | null> {
-  const rc = await run(
-    tsArgv(markReady, [
-      context.pr,
-      "--record-only",
-      "--reason",
-      "already Ready at round start",
-    ]),
+  const rc = await runMarkReady(
+    [context.pr, "--record-only", "--reason", "already Ready at round start"],
     { stderr: "inherit", timeoutSec: markReadyTimeoutSeconds() },
   );
   if (rc.code === 5) {
@@ -82,10 +80,11 @@ export async function markReadyAfterRound(
   context: DriveRoundContext,
   round: number,
 ): Promise<number | "continue" | null> {
-  const rc = await run(
-    tsArgv(markReady, [context.pr, "--reason", `round ${round} completed`]),
-    { stderr: "inherit", timeoutSec: markReadyTimeoutSeconds() },
+  const rc = await runMarkReady(
+    [context.pr, "--reason", `round ${round} completed`],
+    { timeoutSec: markReadyTimeoutSeconds() },
   );
+  logChildStderr(rc);
   // Rechecked HERE, immediately after the await, same reasoning as every
   // other `compromised` guard in this file: `touchLock` runs on its own
   // timer and can set it at any point during the wait above, and this
@@ -187,14 +186,17 @@ async function processRecognizedReadyOutcome(
       return 1;
     }
   }
-  if (outcome === "marked") context.markedReadyThisRun = true;
+  if (outcome === "marked") {
+    context.markedReadyThisRun = true;
+    await cardOnReady(context.pr);
+  }
 
   return null;
 }
 
 async function processFailedReadyOutcome(
   context: DriveRoundContext,
-  rc: Awaited<ReturnType<typeof run>>,
+  rc: RunResult,
   round: number,
   outcome: string | null,
 ): Promise<number | "continue" | null> {

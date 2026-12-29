@@ -5,18 +5,24 @@ import {
   gitCallTimeoutSeconds,
   git,
   unconcludedGitOpMarker,
-  run,
-  tsArgv,
   finalVerifyTimeoutSeconds,
 } from "./../proc.ts";
 
-import { WORKTREE_UNCLEAN_EXIT } from "./settings.ts";
+import {
+  CHECK_RUNS_UNREADABLE_EXIT,
+  WORKTREE_UNCLEAN_EXIT,
+} from "./settings.ts";
+import { heldListingStop } from "./convergence-ci.ts";
+import {
+  childFailureDetail,
+  logChildStderr,
+  stopFinalCi,
+} from "./failure-stop.ts";
+import { childFailureKind } from "./failure-kind.ts";
 
 import { loopEconomy, certifyFinalWorktree } from "./reports.ts";
 
-import { driveState } from "./paths.ts";
-
-import { reviewerLabel } from "./../overlay.ts";
+import { runDriveState } from "../state/client.ts";
 
 export async function prepareConvergenceWorktree(
   status: Record<string, unknown>,
@@ -198,11 +204,14 @@ export async function finishConvergence(
   reviewedHead: string,
   economy: string,
 ): Promise<number | "continue"> {
-  const verified = await run(
-    tsArgv(driveState, ["set-verified", context.pr, "--sha", reviewedHead]),
-    { stderr: "inherit", timeoutSec: finalVerifyTimeoutSeconds() },
+  const verified = await runDriveState(
+    ["set-verified", context.pr, "--sha", reviewedHead],
+    { timeoutSec: finalVerifyTimeoutSeconds() },
   );
+  logChildStderr(verified);
   if (verified.code === 5) return 5;
+  if (verified.code === CHECK_RUNS_UNREADABLE_EXIT)
+    return heldListingStop(verified);
   if (verified.code === 4) {
     console.error(
       "final verification became stale while it was recorded; re-gating",
@@ -213,7 +222,13 @@ export async function finishConvergence(
     console.error(
       `recording the final green-verified SHA failed (exit ${verified.code})`,
     );
-    return 1;
+    // The verified-SHA write is local and idempotent.
+    return stopFinalCi(
+      "drive-state.ts set-verified",
+      childFailureDetail(verified),
+      childFailureKind(verified),
+      true,
+    );
   }
 
   if (!(await certifyFinalWorktree(reviewedHead, context.passes)))
@@ -225,17 +240,6 @@ export async function finishConvergence(
   if (mailboxBeforeConvergence === "resumed") return "continue";
 
   console.error(`converged after ${context.passes} round(s) in this run`);
-  if (context.markedReadyThisRun) {
-    console.error(
-      `  NOTE: this drive marked PR #${context.pr} Ready for review, which is what summons the`,
-    );
-    console.error(
-      "  reviewers that skip drafts (CodeRabbit). Convergence here is against",
-    );
-    console.error(
-      `  ${reviewerLabel()} only — anything they post lands after this drive ends, so re-run it.`,
-    );
-  }
   // Printing only — no I/O, so the re-read above is still the last thing
   // that could have changed this branch's answer.
   process.stderr.write(economy);

@@ -8,6 +8,7 @@
  */
 
 import { renameWithRetry } from "../../../../shared/rename-with-retry.ts";
+import { markDisposable } from "../../../../shared/disposable-mark.ts";
 import {
   linkSync,
   lstatSync,
@@ -30,6 +31,7 @@ import {
   identifierFromBranchName,
   prCaptureFileName,
 } from "./state/handoff.ts";
+import { currentMs } from "../../../../shared/time.ts";
 
 /** A snapshot is budgeted at 4000 characters by the writer; this bound only
  * refuses a file that is not one, rather than copy something unbounded. */
@@ -42,7 +44,10 @@ export interface CaptureInput {
   headRefName: string;
   title: string;
   body: string;
-  /** `git rev-parse --abbrev-ref HEAD` of the worktree being driven. */
+  /**
+   * The branch the worktree being driven drives (`lib/driven-branch.ts`): its
+   * checked-out branch, or the branch a detached tree's attach recorded.
+   */
   checkedOutBranch: string;
   /** The `.context/` directory holding `intent-chain/`. */
   contextDir: string;
@@ -193,7 +198,7 @@ export function captureIntentChain(input: CaptureInput): CaptureResult {
     try {
       renewed = withFileLock(pinLock(pin), () => {
         if (!pinIsValid(pin)) return false;
-        const now = new Date();
+        const now = currentMs() / 1000;
         utimesSync(pin, now, now);
         return true;
       });
@@ -235,6 +240,8 @@ export function captureIntentChain(input: CaptureInput): CaptureResult {
   const tmp = `${pin}.tmp-${process.pid}`;
   try {
     mkdirSync(chainDir, { recursive: true });
+    // The chain is working state, like the writer's: tag it for a collector.
+    markDisposable(chainDir);
     writeFileSync(tmp, pickup.text, { mode: 0o600 });
     if (input.refresh) {
       withFileLock(pinLock(pin), () => renameWithRetry(tmp, pin));

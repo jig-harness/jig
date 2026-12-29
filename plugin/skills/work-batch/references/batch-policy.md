@@ -1,5 +1,15 @@
 # Batch policy: the constraints, and what each protects
 
+## Contents
+
+- [Solo-only flags: the one constraint no setting loosens](#solo-only-flags-the-one-constraint-no-setting-loosens)
+- [Fail-closed reads](#fail-closed-reads)
+- [Batch size](#batch-size)
+- [The verdict on the largest size](#the-verdict-on-the-largest-size)
+- [Ranking](#ranking)
+- [Area coherence](#area-coherence)
+- [State and ownership](#state-and-ownership)
+
 Every constraint below has a default, a way to change it, and a reason. The
 reasons are the part worth reading: a constraint whose reason is lost gets
 tuned away the first time it is inconvenient. Every field named here is in
@@ -19,7 +29,9 @@ it:
 - `work_batch.solo_flags`, for flags the catalog does not project (a privacy
   label applied by hand, for example).
 
-No setting removes a label the first three sources supply: a safety rule a
+The flags are one rule over the issue's labels, matched as the
+[rule matchers' chapter](../../../protocol/rule-matchers.md) says (ignoring
+case). No setting removes a label the first three sources supply: a safety rule a
 setting can switch off is a suggestion. The skill's tests pin that.
 
 What batching each kind would do:
@@ -55,7 +67,8 @@ admitting it:
 - **No size, no type, no repository or context label, or only context or
   area labels the configuration does not know.** The issue carries no
   reliable classification, so it is held back with a reason naming the label
-  to add. A context label (one starting with a
+  to add. The repository label is not required where the tracker implies it
+  (see [One repository per batch](#state-and-ownership)). A context label (one starting with a
   `review.taxonomy.context_prefixes` prefix) is known when the configuration
   already names it: a key of `do_item.agents.codearea_areas` or
   `do_item.agents.labels`, or a catalog area's `labels` or `tracker.labels`.
@@ -138,6 +151,12 @@ bounds what one costs; the verdict keeps it from riding in on its label alone.
 The solo-only flags still apply, so the riskiest `medium` changes still go
 one per pull request.
 
+A person gives the verdict. A batch the dispatcher forms has no one to give
+it, and a question would stall the small issues beside the `medium` one, so
+the answer is fixed in advance: that size is left for its own pull request,
+and the rest go on as the batch. Fewer than two left means no batch, and each
+issue is its own pickup.
+
 ## Ranking
 
 The proposal fills the batch in rank order. An issue's score is the sum of:
@@ -186,4 +205,12 @@ cannot be read segment by segment (braces spanning a `/`) is counted in.
 - **Epics and issues with open children** are containers, not work a batch
   closes.
 - **One repository per batch** (`review.repo_label`), since a pull request
-  lands in one.
+  lands in one. Where the tracker is one GitHub repository's and the
+  taxonomy names no other repository, an issue need not carry the label: it
+  belongs to the repository by being in the tracker.
+- **One base per batch.** A pull request opens against one base, and with
+  `pull_requests.base_rules` declared an issue's labels choose it (a release
+  line, or the integration branch). The script does not read the rule, so
+  step 2 of the skill compares the issues' bases and splits a batch whose
+  issues choose different ones: otherwise every change lands on the base the
+  highest-priority issue selects.

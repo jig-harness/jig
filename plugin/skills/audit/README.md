@@ -21,11 +21,17 @@ added since, and it does not repeat a recommendation the team declined.
 1. **Configuration fit** (a script). Checks the repository's
    `.config/jig.yaml` against the plugin's
    [configuration schema](config-schema.yaml) and against the repository:
-   unknown, refused or deprecated fields, wrong types, commands and paths that
+   unknown, refused, retired or deprecated fields, wrong types, commands and paths that
    do not exist, required checks that never run, a tracker that cannot be
-   reached, declared values the repository contradicts (`stacking: none` with
+   reached, configured GitHub, Jira or Linear facet stores that cannot be used
+   (on Jira, a facet's field missing from the create screen of an issue type
+   Jig files),
+   Jira's estimate of the open issues before and after the configured
+   pool issue-type scope (one estimate request each, which the transport may resend after a transient failure, given a few seconds before the
+   counts are reported unchecked), declared values the repository contradicts (`stacking: none` with
    stacked pull requests open), tracker labels its label taxonomy does not
-   define, and settings its shape suggests. It also reports what a run
+   define, a comment-only scheduled sweep missing `--position <file>` (so
+   issues past the read cap are never reached), and settings its shape suggests. It also reports what a run
    would trip over: a checkout behind its integration branch, a leftover
    `groundwork` configuration, `.context/` not ignored, a tracker command
    that resolves nowhere, a gate command that runs less than CI, and an AI
@@ -96,6 +102,17 @@ reserve (`CODEOWNERS`, a protected-path inventory); new gates and host
 settings wait for a person. The sheet then shows each applied
 recommendation, and each drift entry fixed, as done.
 
+### Provider allow list
+
+The dispatcher enforces the repository's [provider allow list](../../CONFIGURATION.md#dispatch)
+before launching a session that sends repository text to a model provider.
+That gate belongs to [M1 — Gates & enforcement ladder](https://github.com/jig-harness/jig/blob/main/modules/M1-gates-enforcement-ladder/README.md).
+Configuration fit checks the list's format through the dispatch configuration parser.
+No maturity criterion scores the list because its presence depends on the accounts
+the repository chooses to use. Omitting it or setting it to `null` admits only
+Claude and OpenAI subscription accounts. Provider accounts require the list to
+name their provider, and an empty list refuses every account.
+
 ## Run it
 
 Install the [plugin](../../README.md#install-the-plugin), open an agent
@@ -141,11 +158,21 @@ compares their committed records instead of auditing each again
 | [references/report-sheet.md](references/report-sheet.md) | The report source an audit writes, and the sheet rendered from it |
 | [references/portfolio-methodology.md](references/portfolio-methodology.md), [portfolio-report-template.md](references/portfolio-report-template.md) | The comparison pass over several repositories |
 | [calibration/](calibration/) | Audit runs against real repositories, kept as worked examples |
-| `scripts/config-fit.ts` | Configuration fit (`--offline`, `--json`, `--draft` for a starter configuration) |
+| `scripts/config-fit.ts` | Configuration fit (`--offline`, `--json`, `--draft` for a starter configuration); the values it suggests, and the starter itself, come from the plugin's shared detector (`shared/detect.ts`) |
 | `scripts/report.ts` | `validate`, `render` and `extract` of the audit sheet |
 | `scripts/report/lucide/` | The icons the sheet draws, vendored from [Lucide](https://lucide.dev) under the ISC licence (its `LICENSE` beside them) |
 | `scripts/score.ts` | The scoring checklist, the draft record (`--profile` to leave criteria beyond the target unexamined, `--declare` to record that profile as the team's choice, `--at <rev>` to score a commit while the checkout has changes), and `--check` of the criteria |
 | `scripts/record.ts` | `check`, `compare`, `summary`, `fill`, `merge`, `portfolio` and `apply-feedback` over records |
+
+## Release tracker labels
+
+Configuration fit checks `followup.release_item_labels` against the schema
+and the follow-up settings parser. Both accept omission, null or a list of
+nonblank label names, including an empty list. The tracker checks its label
+requirements when the dispatcher files the item. The maturity criteria and
+their probes assess post-merge obligations (M7), tracker practices (M9), and
+release verification (M16). Label names for the item are repository
+configuration and do not affect those scores.
 
 ## Changing it
 
@@ -156,5 +183,9 @@ compares their committed records instead of auditing each again
   sets differ from the reading skills' own.
 - A new or changed criterion follows [criteria/README.md](criteria/README.md);
   a new one carries `since:`.
+- A value the configuration fit should derive from the repository goes into
+  the shared detector (`shared/detect.ts`, beside `skills/`) with its tests,
+  so every skill that reads the repository's values finds it; what the audit
+  says about it stays in `scripts/config-fit.ts`.
 - A run that exposes a gap in the method updates the survey prompts or the
   methodology, and the run is kept under [calibration/](calibration/).

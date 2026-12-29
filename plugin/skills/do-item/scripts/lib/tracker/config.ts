@@ -4,17 +4,30 @@
  *
  *   issue_tracker:
  *     adapter: github          # which adapter answers; default `github`
- *     team: ENG                # Linear only: the key issue identifiers carry
+ *     team: ENG                # Linear and Jira: the key issue identifiers carry
  *     states:                  # canonical state → the tracker's own name
  *       in_progress: In Progress
  *     labels:                  # label role → the tracker's own label
  *       epic: epic
  *     github:                  # GitHub Issues only (`github.ts`)
- *       repository: owner/name # default: the `origin` remote's repository
+ *       repository: owner/name # default: the git remote's repository
  *       states_from: labels    # or `project`, a Projects board's Status field
  *       project: https://github.com/orgs/owner/projects/1
  *       status_field: Status
  *       priority_labels: { urgent: …, high: …, medium: …, low: … }
+ *     facets:                  # where type, priority and size are kept (`facets/config.ts`)
+ *       size: { store: field, field: Effort }
+ *     jira:                    # Jira Cloud only (`jira/settings.ts`)
+ *       site: https://example.atlassian.net
+ *       issue_type: Task
+ *       subtask_type: Sub-task
+ *       priorities: { urgent: [Blocker, Highest], high: High, medium: Medium, low: Low }
+ *       resolutions: { done: Done, canceled: [Won't Do, Won't Fix], duplicate: Duplicate }
+ *       link_types: { blocks: [Blocks, { name: Depends, inverted: true }], related: Relates }
+ *       field_labels: { Size: "size:" }
+ *       pool_issue_types: [Task, Bug]
+ *     linear:                  # Linear only (`linear-settings.ts`)
+ *       app: { client_id: <reference>, client_secret: <reference> }  # user file only
  *
  * Every field is optional here; an operation that needs one it lacks fails
  * with a message naming the field.
@@ -26,22 +39,57 @@ import {
   type TrackerLabels,
 } from "../../../../../shared/tracker-labels.ts";
 import { refuseRenamedSection } from "../overlay.ts";
-import { CANONICAL_STATES, type CanonicalState } from "./port.ts";
+import {
+  CANONICAL_STATES,
+  type CanonicalState,
+  OPTIONAL_STATES,
+  type OptionalState,
+  type RequiredState,
+  type StateNames,
+  type StateMap,
+} from "./port.ts";
 import { TrackerConfigError } from "./config-error.ts";
 import { type GitHubSettings, parseGitHubSettings } from "./github/settings.ts";
 import { gitHubModel } from "./github/model.ts";
+import { type JiraSettings, parseJiraSettings } from "./jira/settings.ts";
+import { jiraStateMaps } from "./jira/state-maps.ts";
+import { type LinearSettings, parseLinearSettings } from "./linear-settings.ts";
 import { isRecord } from "../../../../../shared/guards.ts";
+import {
+  entryLabels,
+  type FacetEntries,
+  type FacetInputs,
+  type Facets,
+  parseFacetEntries,
+  readTaxonomyValues,
+  resolveFacets,
+} from "./facets/config.ts";
+import { fold, namesIn, PRIORITY_NAMES } from "./facets/values.ts";
+import { firstRepeat, refuseSharedNames } from "./settings-fields.ts";
+import { DEFAULT_TAXONOMY } from "../../../../file-issue/scripts/lib/config.ts";
 
 export interface TrackerConfig {
   adapter: string;
   /** `null` when the consumer declares no team. */
   team: string | null;
-  /** canonical state → tracker state name, defaults filled in. */
-  states: Record<CanonicalState, string>;
+  /** canonical state → tracker state name, defaults filled in; an optional state left unset is `null`. */
+  states: StateNames;
   /** The labels the skills act on, by role, defaults filled in. */
   labels: TrackerLabels;
+  /** Issue key of the standing person-checks list, when configured. */
+  personChecks?: string;
   /** The GitHub adapter's settings, defaults filled in. */
   github: GitHubSettings;
+  /** The Jira adapter's settings, defaults filled in. */
+  jira: JiraSettings;
+  /** The Linear adapter's settings; absent where a caller builds a configuration by hand. */
+  linear?: LinearSettings;
+  /** `issue_tracker.facets`, checked against the adapter; a facet left out keeps its default. */
+  facets: FacetEntries;
+  /** `issue_tracker.types`: work type → the labels that mark it; `null` when unset. */
+  types: Record<string, string[]> | null;
+  /** `issue_tracker.taxonomy` as written, or the default `label-taxonomy.yaml`. */
+  taxonomy: string;
 }
 
 export const DEFAULT_ADAPTER = "github";
@@ -54,21 +102,53 @@ export function defaultStateName(state: CanonicalState): string {
     .join(" ");
 }
 
+function isOptionalState(state: CanonicalState): state is OptionalState {
+  return (OPTIONAL_STATES as readonly string[]).includes(state);
+}
+
+/** Every state at its default: each required key title-cased, each optional one unset. */
+export function defaultStateNames(): StateNames {
+  return Object.fromEntries(
+    CANONICAL_STATES.map((s) => [
+      s,
+      isOptionalState(s) ? null : defaultStateName(s as RequiredState),
+    ]),
+  ) as StateNames;
+}
+
 /** A team key as issue identifiers carry it. */
 export const TEAM_KEY_PATTERN = /^[A-Z][A-Z0-9]*$/;
 
 /**
  * States that may share one tracker name: each group reads the same way
  * wherever a name is mapped back to a state (all not started; merged and
- * parked; all abandoned), so a tracker without a separate triage, operations
- * or duplicate state loses nothing by aliasing them. Naming `ops_pending`
- * like `in_review` is how a tracker with no operations state holds a merged
- * issue in review, the fallback do-item documents.
+ * parked; waiting for a person's review; all abandoned), so a tracker without
+ * a separate triage, operations or duplicate state loses nothing by aliasing
+ * them. Naming `ops_pending` like `in_review` is how a tracker with no
+ * operations state holds a merged issue in review, the fallback do-item
+ * documents. Naming `pr_open` like `in_review` (and `ops_pending` with it)
+ * is a tracker with one review status, used while the pull request is open
+ * and after the merge; that shared name reads back as `pr_open`, active
+ * work, since the tracker cannot say whether the pull request merged. The
+ * parent roll-up tells the two apart by the child's linked pull request.
+ * `pr_open` shares a name only together with `in_review`.
  */
 const ALIASABLE_STATES: ReadonlyArray<ReadonlyArray<CanonicalState>> = [
   ["triage", "backlog", "todo"],
   ["in_review", "ops_pending"],
+  ["pr_open", "in_review", "ops_pending"],
   ["canceled", "duplicate"],
+];
+
+/**
+ * On Jira, one `Done` status with a resolution per outcome is the common
+ * shape, and the resolution tells the closed states apart, so `done` may
+ * share their name too when the resolutions differ.
+ */
+const JIRA_CLOSED: ReadonlyArray<CanonicalState> = [
+  "done",
+  "canceled",
+  "duplicate",
 ];
 
 /**
@@ -77,23 +157,53 @@ const ALIASABLE_STATES: ReadonlyArray<ReadonlyArray<CanonicalState>> = [
  * its parent there); an `in_review` named like `in_progress` would read every
  * active child as parked.
  */
-function refuseAmbiguousStates(states: Record<CanonicalState, string>): void {
-  const group = (s: CanonicalState) =>
-    ALIASABLE_STATES.findIndex((g) => g.includes(s));
-  const seen = new Map<string, CanonicalState>();
+function refuseAmbiguousStates(
+  states: StateMap,
+  adapter: string,
+  jira: JiraSettings,
+  at = "issue_tracker.states",
+): void {
+  const r = jira.resolutions;
+  const resolved =
+    adapter === "jira" &&
+    firstRepeat([...r.done, ...r.canceled, ...r.duplicate]) === undefined;
+  const groups = resolved
+    ? [...ALIASABLE_STATES.filter((g) => !g.includes("canceled")), JIRA_CLOSED]
+    : ALIASABLE_STATES;
+  const seen = new Map<string, CanonicalState[]>();
   for (const s of CANONICAL_STATES) {
-    const key = states[s].trim().toLowerCase();
-    const other = seen.get(key);
+    const name = states[s];
+    if (name === null) continue;
+    const key = name.trim().toLowerCase();
+    const sharing = [...(seen.get(key) ?? []), s];
     if (
-      other !== undefined &&
-      (group(other) === -1 || group(other) !== group(s))
+      sharing.length > 1 &&
+      (!groups.some((g) => sharing.every((t) => g.includes(t))) ||
+        (sharing.includes("pr_open") && !sharing.includes("in_review")))
     )
       throw new TrackerConfigError(
-        `issue_tracker.states.${s}`,
-        `issue_tracker.states.${other} and issue_tracker.states.${s} both name '${states[s]}'; each state needs its own name`,
+        `${at}.${s}`,
+        `${at}.${sharing[0]} and ${at}.${s} both name '${name}'; each state needs its own name`,
       );
-    seen.set(key, s);
+    seen.set(key, sharing);
   }
+}
+
+/** Validate the repository map and each Jira type's effective workflow. */
+function refuseWorkflowAmbiguity(
+  states: StateMap,
+  adapter: string,
+  jira: JiraSettings,
+): void {
+  refuseAmbiguousStates(states, adapter, jira);
+  if (adapter !== "jira") return;
+  for (const [type, map] of Object.entries(jiraStateMaps(states, jira)))
+    refuseAmbiguousStates(
+      map,
+      adapter,
+      jira,
+      `issue_tracker.jira.states_by_type.${type}`,
+    );
 }
 
 /**
@@ -103,21 +213,22 @@ function refuseAmbiguousStates(states: Record<CanonicalState, string>): void {
  */
 function refuseSharedLabels(
   adapter: string,
-  states: Record<CanonicalState, string>,
+  states: StateNames,
   github: GitHubSettings,
 ): void {
   if (adapter !== "github") return;
   const { stateLabels } = gitHubModel(states, github);
-  for (const [priority, label] of Object.entries(github.priorityLabels)) {
-    const state = stateLabels.find(
-      (l) => l.trim().toLowerCase() === label.trim().toLowerCase(),
-    );
-    if (state !== undefined)
-      throw new TrackerConfigError(
-        `issue_tracker.github.priority_labels.${priority}`,
-        `issue_tracker.github.priority_labels.${priority} names '${label}', which is also the label of a state in issue_tracker.states; a priority needs a label of its own`,
+  for (const [priority, labels] of Object.entries(github.priorityLabels))
+    for (const label of labels) {
+      const state = stateLabels.find(
+        (l) => l.trim().toLowerCase() === label.trim().toLowerCase(),
       );
-  }
+      if (state !== undefined)
+        throw new TrackerConfigError(
+          `issue_tracker.github.priority_labels.${priority}`,
+          `issue_tracker.github.priority_labels.${priority} names '${label}', which is also the label of a state in issue_tracker.states; a priority needs a label of its own`,
+        );
+    }
 }
 
 /**
@@ -130,8 +241,162 @@ function refuseTeamWithoutAdapter(adapter: unknown, team: unknown): void {
   if ((adapter === undefined || adapter === null) && team !== null)
     throw new TrackerConfigError(
       "issue_tracker.adapter",
-      `issue_tracker.team is set but issue_tracker.adapter is not, and the default adapter is ${DEFAULT_ADAPTER}, which has no team; set issue_tracker.adapter: linear to keep ${team} issue keys`,
+      `issue_tracker.team is set but issue_tracker.adapter is not, and the default adapter is ${DEFAULT_ADAPTER}, which has no team; set issue_tracker.adapter: linear (or jira) to keep ${team} issue keys`,
     );
+}
+
+/** `issue_tracker.types` as work type → labels, its shape checked; `null` when unset. */
+function typeLabelsOf(raw: unknown): Record<string, string[]> | null {
+  if (raw === undefined || raw === null) return null;
+  const bad = (field: string, what: string) =>
+    new TrackerConfigError(field, `${field} must be ${what}`);
+  if (!isRecord(raw) || Object.keys(raw).length === 0)
+    throw bad(
+      "issue_tracker.types",
+      "a mapping from at least one type to the labels that mark it",
+    );
+  const out: Record<string, string[]> = {};
+  for (const [type, list] of Object.entries(raw)) {
+    const field = `issue_tracker.types.${type}`;
+    if (
+      !Array.isArray(list) ||
+      !list.every((l) => typeof l === "string" && l.trim() !== "") ||
+      new Set(list).size !== list.length
+    )
+      throw bad(field, "a list of distinct nonempty label names");
+    out[type] = [...list];
+  }
+  return out;
+}
+
+/** `issue_tracker.taxonomy` as written, or the default. */
+function taxonomyOf(raw: unknown): string {
+  if (raw === undefined || raw === null) return DEFAULT_TAXONOMY;
+  if (typeof raw !== "string" || raw.trim() === "")
+    throw new TrackerConfigError(
+      "issue_tracker.taxonomy",
+      "issue_tracker.taxonomy must be a path to the label taxonomy, relative to the repository root",
+    );
+  return raw;
+}
+
+/**
+ * On GitHub, the priority labels a facet entry names become the adapter's;
+ * `priority_labels` set too must name the same ones.
+ */
+function withFacetPriorityLabels(
+  github: GitHubSettings,
+  adapter: string,
+  facets: FacetEntries,
+  raw: unknown,
+): GitHubSettings {
+  const entry = facets.priority;
+  if (
+    adapter !== "github" ||
+    entry?.store !== "label" ||
+    (entry.labels === undefined && entry.prefix === undefined)
+  )
+    return github;
+  const labels = { ...github.priorityLabels };
+  for (const p of PRIORITY_NAMES)
+    labels[p] = entryLabels(entry, p, () => labels[p]);
+  const declared = isRecord(raw) && raw.priority_labels !== undefined;
+  const differs = PRIORITY_NAMES.find(
+    (p) => !sameNames(labels[p], github.priorityLabels[p]),
+  );
+  if (declared && differs !== undefined)
+    throw new TrackerConfigError(
+      "issue_tracker.facets.priority",
+      `issue_tracker.facets.priority keeps ${differs} in '${labels[differs].join("', '")}', but issue_tracker.github.priority_labels.${differs} names '${github.priorityLabels[differs].join("', '")}'; keep one, or make them agree`,
+    );
+  return { ...github, priorityLabels: labels };
+}
+
+/** Whether two lists name the same things in the same order, ignoring case. */
+const sameNames = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) =>
+  a.length === b.length && a.every((n, i) => fold(n) === fold(b[i] as string));
+
+/**
+ * On Jira, a native priority's `values` are the Jira priorities;
+ * `issue_tracker.jira.priorities` set too must name the same ones.
+ */
+function withFacetPriorities(
+  jira: JiraSettings,
+  adapter: string,
+  facets: FacetEntries,
+  raw: unknown,
+): JiraSettings {
+  const values = facets.priority?.values;
+  if (adapter !== "jira" || values === undefined) return jira;
+  const declared =
+    isRecord(raw) && isRecord(raw.priorities) ? raw.priorities : {};
+  const priorities = { ...jira.priorities };
+  for (const [key, listed] of Object.entries(values)) {
+    const p = PRIORITY_NAMES.find((n) => fold(n) === fold(key));
+    if (p === undefined) continue;
+    const names = [...namesIn(listed)];
+    if (declared[p] !== undefined && !sameNames(jira.priorities[p], names))
+      throw new TrackerConfigError(
+        `issue_tracker.facets.priority.values.${key}`,
+        `issue_tracker.facets.priority.values.${key} names '${names.join("', '")}', but issue_tracker.jira.priorities.${p} names '${jira.priorities[p].join("', '")}'; keep one, or make them agree`,
+      );
+    priorities[p] = names;
+  }
+  refuseSharedNames(
+    "issue_tracker.facets.priority.values",
+    PRIORITY_NAMES.map((p) => [p, priorities[p]] as const),
+    "priority",
+    new Set([...Object.keys(values).map(fold), ...Object.keys(declared)]),
+  );
+  return { ...jira, priorities };
+}
+
+/** What resolving the facets reads from the tracker configuration. */
+export function facetInputs(config: TrackerConfig): FacetInputs {
+  return {
+    adapter: config.adapter,
+    entries: config.facets,
+    types: config.types,
+    bugLabels: config.labels.bug,
+    epic: config.labels.epic,
+    epicTypes: config.labels.epicTypes,
+    priorityLabels:
+      config.adapter === "github" ? config.github.priorityLabels : null,
+    priorityLabelsDeclared: config.github.priorityLabelsDeclared,
+    jiraPriorities: config.adapter === "jira" ? config.jira.priorities : null,
+    jiraFieldLabels: config.adapter === "jira" ? config.jira.fieldLabels : null,
+    stateLabels:
+      config.adapter === "github"
+        ? gitHubModel(config.states, config.github).stateLabels
+        : [],
+  };
+}
+
+/**
+ * The repository's facets: the configuration, with the type and size values
+ * of the label taxonomy of the repository at `root`, or with none when
+ * `root` is `null`.
+ */
+export function facetsOf(config: TrackerConfig, root: string | null): Facets {
+  return resolveFacets(
+    facetInputs(config),
+    root === null ? null : readTaxonomyValues(root, config.taxonomy),
+  );
+}
+
+function parsePersonChecks(
+  section: Record<string, unknown>,
+): string | undefined {
+  const personChecks = section.person_checks;
+  if (
+    personChecks !== undefined &&
+    (typeof personChecks !== "string" || !/^\S+$/.test(personChecks))
+  )
+    throw new TrackerConfigError(
+      "issue_tracker.person_checks",
+      "issue_tracker.person_checks must be a nonempty issue key",
+    );
+  return personChecks;
 }
 
 /** Validate the `issue_tracker` section of a parsed overlay. */
@@ -158,9 +423,9 @@ export function parseTrackerConfig(
 
   refuseTeamWithoutAdapter(section.adapter, team);
 
-  const states = Object.fromEntries(
-    CANONICAL_STATES.map((s) => [s, defaultStateName(s)]),
-  ) as Record<CanonicalState, string>;
+  const personChecks = parsePersonChecks(section);
+
+  const states = defaultStateNames();
   const rawStates = section.states;
   if (rawStates !== undefined && rawStates !== null) {
     if (!isRecord(rawStates))
@@ -177,15 +442,33 @@ export function parseTrackerConfig(
       states[key as CanonicalState] = name;
     }
   }
-  refuseAmbiguousStates(states);
-  const github = parseGitHubSettings(section.github);
+  const facets = parseFacetEntries(section.facets, adapter);
+  const github = withFacetPriorityLabels(
+    parseGitHubSettings(section.github),
+    adapter,
+    facets,
+    section.github,
+  );
+  const jira = withFacetPriorities(
+    parseJiraSettings(section.jira),
+    adapter,
+    facets,
+    section.jira,
+  );
+  refuseWorkflowAmbiguity(states, adapter, jira);
   refuseSharedLabels(adapter, states, github);
   return {
     adapter,
     team,
     states,
     labels: parseTrackerLabels(overlay),
+    ...(personChecks === undefined ? {} : { personChecks }),
     github,
+    jira,
+    linear: parseLinearSettings(section.linear),
+    facets,
+    types: typeLabelsOf(section.types),
+    taxonomy: taxonomyOf(section.taxonomy),
   };
 }
 

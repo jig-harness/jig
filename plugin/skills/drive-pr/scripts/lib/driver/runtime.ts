@@ -1,7 +1,84 @@
 /** Process-lifetime state shared by cancellation, heartbeat callbacks and round phases. */
+import type { ProbeStop } from "../status/probe-stop.ts";
 import type { RunHandle } from "./../proc.ts";
 
 interface DriverRuntime {
+  /** The status probe report this driver stopped on. */
+  stopProbe: ProbeStop | null;
+  /** The recorded circuit answer this driver stopped on, for its closing report; `null` for any other stop. */
+  personStop:
+    | import("../../../../../shared/closing-report.ts").PersonStop
+    | null;
+  /** The retained locks carry the pass identity needed to recheck this stop. */
+  retainedPassStop: boolean;
+  /**
+   * What the stop about to be recorded measured of its tree: set by the
+   * stall stop from what it reports, and recorded on its `stop` event
+   * (`events.ts`). `null` for a stop that measured nothing.
+   */
+  stopLeftWork: { leftWork: boolean; tree: string } | null;
+  /** The reviewer failure the status probe measured on this drive's stop. */
+  reviewerFailure: {
+    reviewerHead: string;
+    reviewerApp?: string;
+    reviewerGaveUp?: true;
+  } | null;
+  /**
+   * The pages a check-runs listing cut short had read, for the stop that
+   * reports it (`CHECK_RUNS_UNREADABLE`); `null` when none was or gh did not
+   * say.
+   */
+  stopListingPages: number | null;
+  /** The `finish-round.ts` state every stalled pass ended on, with the last
+   * one's reason: set by the stall stop when they all agree
+   * (`state/round-finish.ts`), and named by its line and closing report.
+   * `null` for any other stop.
+   */
+  stallFinish: { state: string; reason: string } | null;
+  /**
+   * How the stalled passes finished, set by the stall stop whether or not
+   * they agree (`state/events.ts`'s `StallReasons`): the last reasons they
+   * recorded and how many recorded none. `null` for any other stop.
+   */
+  stallReasons: import("../state/events.ts").StallReasons | null;
+  /**
+   * When the forge's rate limit resets, for a stop on it
+   * (`FORGE_RATE_LIMITED`): recorded on its `stop` event as `until`, which
+   * the dispatcher re-drives it after. `null` for any other stop.
+   */
+  stopLimitedUntil: string | null;
+  /**
+   * The vendors whose usage-limit scan of the last failed pass was cut short
+   * before it found a wall (`DetectOpts.onScanTruncated`); empty when every
+   * scan finished, or before a pass failed. A stop on that failure says so
+   * in its closing report (`closing-report.ts`), since "no wall found" was
+   * then not a finding.
+   */
+  quotaScanTruncated: string[];
+  /** The round loop's waits for the forge's limit to reset since a status probe last read the pull request (`forge-limit-stop.ts`). */
+  forgeLimitWaits: number;
+  /**
+   * The round of the last pass this driver started, review or repair, which
+   * every pass reads as `DRIVE_PR_ROUND`; `null` before the first. The
+   * closing report reads only the round report stamped with it
+   * (`closing-report.ts`).
+   */
+  passRound: number | null;
+  /**
+   * When the last pass this driver started began; `null` before the first.
+   * A round report written before it belongs to an earlier pass of the same
+   * round (a retry, or a repair after a review) and is never read as this
+   * pass's conclusion.
+   */
+  passStartedAt: string | null;
+  /** Model subprocesses started by this driver without a clean exit, including those still running. */
+  incompletePasses: number;
+  /**
+   * The model this driver decided its passes run on (`effectivePassAt`),
+   * `null` when the pass command owns the choice; written into the closing
+   * report so the wrapper can record it on the outcome log's `ended` row.
+   */
+  passModel: string | null;
   /**
    * Set when a held lock stops being this process's — named, so the refusal can
    * say which one. Written from the heartbeat timer, read by the round loop.
@@ -67,6 +144,21 @@ interface DriverRuntime {
 }
 
 export const driverRuntime: DriverRuntime = {
+  stopProbe: null,
+  personStop: null,
+  retainedPassStop: false,
+  stopLeftWork: null,
+  reviewerFailure: null,
+  stopListingPages: null,
+  stallFinish: null,
+  stallReasons: null,
+  stopLimitedUntil: null,
+  forgeLimitWaits: 0,
+  quotaScanTruncated: [],
+  passRound: null,
+  passStartedAt: null,
+  incompletePasses: 0,
+  passModel: null,
   compromised: "",
   activePass: null,
   quotaSleepAbort: null,

@@ -1,12 +1,12 @@
 /**
  * `--doctor`'s classifier. Pure: no filesystem, no subprocess,
- * no clock read of its own. `drives.ts` does every read (the state file, the
+ * no clock read of its own. `drives.ts` does every read (the state, the
  * `ps` probe via `hasPassChild`, the per-worktree `git` calls) and hands the
  * results here as a plain record; this file only DECIDES.
  *
  * WHY THE SEAM MATTERS. The real argument for a separate, pure classifier is
  * not that `drives.ts` is untestable in principle — `drives.test.ts` already
- * spawns it against real lock directories, real state files and real
+ * spawns it against real lock rows, real states and real
  * worktrees — but that comparing WEDGED and HEALTHY side by side requires
  * holding two OTHERWISE-IDENTICAL inputs apart from each other and from
  * whatever `ps` happens to report on the host the suite runs on. A real
@@ -23,8 +23,10 @@
  * scattered across the branches below:
  *
  *   1. Fail closed first — an unreadable/contested lock or an unreadable
- *      state file is `UNKNOWN` before anything else is even asked.
- *   2. No live driver + leftovers in the worktree → `DEAD_WITH_LEFTOVERS`.
+ *      stored state is `UNKNOWN`, except independently confirmed missing
+ *      trees or leftovers can establish `DEAD` or `DEAD_WITH_LEFTOVERS`.
+ *   2. No live driver + a confirmed missing tree → `DEAD`. Otherwise,
+ *      leftovers in the worktree → `DEAD_WITH_LEFTOVERS`.
  *      Checked BEFORE the quota-park and human-parked checks below, because a
  *      drive that parked (or had items parked) and then had its DRIVER die is
  *      still, first and foremost, a tree with stranded work — the park or the
@@ -37,6 +39,11 @@
  *      below, so it is deferred to the trailing `UNKNOWN` default (7)
  *      instead of returned here — see `classifyDrive`'s own comment on
  *      `uninspectableLeftoversReason` for the bug this closed.
+ *      A holder whose process is confirmed gone (`processConfirmedGone`) with
+ *      nothing left to save — a clean tree, or a missing one — is `DEAD`,
+ *      also returned here, since a clean or absent tree admits a takeover.
+ *      Shared Git storage may still hold commits of a missing tree for the
+ *      successor to recover.
  *   3. A recorded quota park → `QUOTA_PARKED`. Outranks both `WEDGED` and
  *      `NEEDS_HUMAN` below because a park is TIME-BOUNDED and self-resolving
  *      in the ordinary case (the window reopens) — including the SLEEP path
@@ -61,7 +68,7 @@
  *      pass-child evidence a later sweep reads may no longer be there) —
  *      would never surface. A human decision waiting is not going anywhere;
  *      a drive that is actually stuck right now is.
- *   5. `parkedCount > 0` → `NEEDS_HUMAN`.
+ *   5. `parkedCount > 0` → `NEEDS_HUMAN`, naming each parked question.
  *   6. A live lock with either a currently-running pass or recent progress →
  *      `HEALTHY` — the only branch that reaches it; the function's own
  *      default is `UNKNOWN`.
@@ -78,13 +85,17 @@
  * file did not anticipate must read as "cannot tell", never as "fine".
  */
 
+import { LEDGER_WINDOW_MIN } from "../../../../shared/liveness.ts";
 import { isDigits, shellQuote } from "./cli.ts";
 import type { PassChildAnswer } from "./pass-child.ts";
 import type { QuotaParkRecord } from "./state/schema.ts";
+import { parseMs } from "../../../../shared/time.ts";
 
 /**
  * How long `lastProgressAt` may go unrefreshed on a LIVE lock before it
- * counts toward `WEDGED`, in minutes.
+ * counts toward `WEDGED`, in minutes: the ledger window, one of the clocks
+ * the shared process identity names (`LEDGER_WINDOW_MIN` in
+ * `shared/liveness.ts`), where its length is set.
  *
  * TWO HUNDRED FORTY, derived rather than guessed. `drive.ts` never invokes
  * `await-round.ts` at all (that script belongs to the SIBLING
@@ -110,7 +121,7 @@ import type { QuotaParkRecord } from "./state/schema.ts";
  * exactly the trade `passTimeoutSeconds`'s own header already refused to
  * make once.
  */
-export const STALL_THRESHOLD_MIN_DEFAULT = 240;
+export const STALL_THRESHOLD_MIN_DEFAULT = LEDGER_WINDOW_MIN;
 
 /**
  * `DRIVE_PR_STALL_MIN`, clamped — mirrors `heartbeatStaleMs()`'s own
@@ -139,6 +150,7 @@ export function stallThresholdMs(): number {
 export type DoctorVerdict =
   | "HEALTHY"
   | "WEDGED"
+  | "DEAD"
   | "DEAD_WITH_LEFTOVERS"
   | "QUOTA_PARKED"
   | "NEEDS_HUMAN"
@@ -154,15 +166,21 @@ export interface DoctorLeftovers {
 export interface DoctorInput {
   /** Lock liveness as `drives.ts` already computes it (`readLock`). */
   lockState: "live" | "stale" | "empty" | "contested" | "unreadable";
+  /** Only true certifies that the local holder process is gone. */
+  processConfirmedGone?: boolean;
   /** ms since `DriveState.lastProgressAt`, `null` when unknown/never/unreadable. */
   progressAgeMs: number | null;
-  /** Whether the state file could be read (and shape-validated) at all. */
+  /** Whether the stored state could be read (and shape-validated) at all. */
   stateReadable: boolean;
   passChild: PassChildAnswer;
   quotaPark: QuotaParkRecord | null;
   parkedCount: number;
-  /** Worktree leftovers; `null` when the worktree could not be inspected. */
-  leftovers: DoctorLeftovers | null;
+  /** Each parked decision's question, so the row names them; absent: the count. */
+  parkedQuestions?: string[];
+  /** The persisted recovery of an exhausted cancelled-workflow re-run. */
+  cancelledCiRecovery?: string | undefined;
+  /** `missing` confirms absence; `null` means inspection could not answer. */
+  leftovers: DoctorLeftovers | "missing" | null;
   stallThresholdMs: number;
   /**
    * The PR number, verbatim from the lock row — plain data, not I/O; folded
@@ -195,6 +213,7 @@ export interface DoctorInput {
 }
 
 export interface DoctorRow {
+  ciHold?: import("./ci-hold-diagnosis.ts").CiHoldDiagnosis;
   verdict: DoctorVerdict;
   reason: string;
   recovery: string | null;
@@ -258,23 +277,80 @@ function describeLeftovers(l: DoctorLeftovers): string {
  * from a minute ago, and a human skimming the fleet has to do that
  * arithmetic themselves for every QUOTA_PARKED row instead of once here.
  */
-function describeQuotaPark(park: QuotaParkRecord, now: Date): string {
+function describeQuotaPark(
+  park: QuotaParkRecord,
+  now: Temporal.Instant,
+): string {
   const reset =
     park.resetAt === null
       ? "unresolved"
-      : Date.parse(park.resetAt) <= now.getTime()
+      : parseMs(park.resetAt) <= now.epochMilliseconds
         ? `resets ${park.resetAt} — already past, not yet re-armed`
         : `resets ${park.resetAt}`;
+  // A refused sign-in has no reset: it lifts when a person signs the
+  // account in again, which is what the reader needs to be told.
+  if (park.window === "unauthorized")
+    return `parked at ${park.at}: the ${park.vendor} account's sign-in was refused; sign it in again, or re-arm on another account`;
   return `parked on a ${park.vendor} ${park.window}-window quota wall at ${park.at} (${reset})`;
 }
 
-export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
-  // 1. Fail closed first. `contested` (more than one claim file in the lock
-  // dir) and `unreadable` (the lock directory or its single claim could not
-  // be parsed) have established NOTHING positive about this drive — neither
-  // "a driver is working it" nor "nobody is". Same for an unreadable state
-  // file: every other field this function reads comes FROM that file, so a
-  // failure to read it poisons the rest of the record, not just one field.
+/** The parked questions, quoted; their count when they are not known. */
+function needsHumanReason(input: DoctorInput): string {
+  const questions = (input.parkedQuestions ?? []).map((q) =>
+    JSON.stringify(q.replace(/\s+/g, " ")),
+  );
+  return questions.length > 0
+    ? `awaiting a person's decision: ${questions.join("; ")}`
+    : `${input.parkedCount} item(s) parked awaiting a human decision`;
+}
+
+/**
+ * A holder confirmed gone with a clean tree → `DEAD`: nothing is left to
+ * save, so a takeover is admitted. `null` otherwise: a tree that could not be
+ * inspected, a human park, or a quota park whose wall is still up or whose
+ * reset is unknown, which keep their own verdict (a missing tree is answered
+ * in `classifyDrive`). A quota park whose `resetAt` has passed no longer
+ * protects anything: nothing re-arms a dead driver, so it reads as `DEAD`.
+ */
+function deadHolder(
+  input: DoctorInput,
+  now: Temporal.Instant,
+): DoctorRow | null {
+  if (input.processConfirmedGone !== true) return null;
+  const park = input.quotaPark;
+  if (
+    park !== null &&
+    (park.resetAt === null || parseMs(park.resetAt) > now.epochMilliseconds)
+  )
+    return null;
+  if (input.parkedCount > 0) return null;
+  const l = input.leftovers;
+  if (
+    l !== null &&
+    l !== "missing" &&
+    !l.uncommitted &&
+    !l.unpushed &&
+    l.unconcludedOp === null
+  )
+    return {
+      verdict: "DEAD",
+      reason:
+        "no live driver: its process is gone, and its worktree holds nothing unpushed or uncommitted; a takeover is admitted",
+      recovery: null,
+    };
+  return null;
+}
+
+export function classifyDrive(
+  input: DoctorInput,
+  now: Temporal.Instant,
+): DoctorRow {
+  // 1. Fail closed first. A lock row the listing could not interpret
+  // (`contested`, `unreadable`) has established NOTHING positive about this
+  // drive — neither "a driver is working it" nor "nobody is". Same for an
+  // unreadable state: every other field this function reads comes FROM it,
+  // so a failure to read it poisons the rest of the record, not just one
+  // field.
   if (input.lockState === "unreadable" || input.lockState === "contested") {
     return {
       verdict: "UNKNOWN",
@@ -282,23 +358,27 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
       recovery: null,
     };
   }
-  // Unreadable state does NOT preempt an independently-established
-  // DEAD_WITH_LEFTOVERS: `gatherDoctorInput` runs the leftovers probe off the
-  // WORKTREE, unconditionally on whether the state snapshot parsed (review
-  // finding) — so a stale claim with an old or malformed state file, sitting
-  // over confirmed uncommitted changes, unpushed commits, or an unconcluded
-  // git operation, has already answered "is something lost in this tree"
-  // before this function ever looks at the state file. Reporting UNKNOWN
-  // over that would discard evidence this classifier already has, and is
-  // reachable immediately after a rollout that (like this PR) intentionally
-  // rejects every pre-existing state shape. Every other unreadable-state case
-  // still returns UNKNOWN here exactly as before — branch 2 below cannot
-  // itself construct DEAD_WITH_LEFTOVERS unless this same combination holds.
+  const confirmedDead =
+    noLiveDriver(input.lockState) && input.processConfirmedGone === true;
+  let uninspectableLeftoversReason: string | null = null;
+  if (noLiveDriver(input.lockState) && input.leftovers === "missing") {
+    if (confirmedDead)
+      return {
+        verdict: "DEAD",
+        reason: `no live driver, and the working tree (${input.worktreePath}) is missing; local work may need recovery; commits may remain in shared Git storage, so inspect branch refs and reflogs before redoing work; resume from the remote head`,
+        recovery: null,
+      };
+    uninspectableLeftoversReason =
+      "the working tree is missing, but the holder process is not confirmed gone";
+  }
+  // Independently confirmed stranded work remains actionable even when
+  // the stored state is unreadable. A stale heartbeat alone proves no death.
   if (
     !input.stateReadable &&
     !(
-      noLiveDriver(input.lockState) &&
+      confirmedDead &&
       input.leftovers !== null &&
+      input.leftovers !== "missing" &&
       (input.leftovers.uncommitted ||
         input.leftovers.unpushed ||
         input.leftovers.unconcludedOp !== null)
@@ -307,7 +387,7 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
     return {
       verdict: "UNKNOWN",
       reason:
-        "the drive state file could not be read — every other signal this classifier reads comes from it",
+        "the drive's stored state could not be read — every other signal this classifier reads comes from it",
       recovery: null,
     };
   }
@@ -321,17 +401,18 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
   // An uninspectable worktree (`leftovers === null`) is NOT a positive
   // finding — it is "this branch could not answer", a WEAKER fact than a
   // quota park or a parked item this classifier already knows for certain
-  // from the state file directly. Returning it immediately would let it
+  // from the stored state directly. Returning it immediately would let it
   // preempt branches 3 and 5 below, which is exactly backwards: a
   // state-file-only row (no lock at all, hence `worktreePath === null`)
   // that recorded a real quota park would reach this early return and
   // report UNKNOWN, never QUOTA_PARKED, letting THIS branch's inconclusive
-  // answer outrank a fact the state file settles outright (see
+  // answer outrank a fact the stored state settles outright (see
   // `doctor.test.ts`'s "an uninspectable worktree does not preempt a KNOWN
   // quota park"). So it is DEFERRED to the trailing fallback (7) instead,
   // and used there ONLY if nothing more specific claimed the row first.
-  let uninspectableLeftoversReason: string | null = null;
   if (noLiveDriver(input.lockState)) {
+    const dead = deadHolder(input, now);
+    if (dead !== null) return dead;
     if (input.leftovers === null) {
       // `worktreePath === null` means the probe was never even ATTEMPTED
       // (no claim to read a worktree from at all — an `empty` lock, or a
@@ -345,9 +426,11 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
           ? "no live driver, and this lock records no worktree to inspect for leftovers"
           : "no live driver, and the worktree could not be inspected for leftovers";
     } else if (
-      input.leftovers.uncommitted ||
-      input.leftovers.unpushed ||
-      input.leftovers.unconcludedOp !== null
+      confirmedDead &&
+      input.leftovers !== "missing" &&
+      (input.leftovers.uncommitted ||
+        input.leftovers.unpushed ||
+        input.leftovers.unconcludedOp !== null)
     ) {
       return {
         verdict: "DEAD_WITH_LEFTOVERS",
@@ -383,7 +466,7 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
   const resetPast =
     input.quotaPark !== null &&
     input.quotaPark.resetAt !== null &&
-    Date.parse(input.quotaPark.resetAt) <= now.getTime();
+    parseMs(input.quotaPark.resetAt) <= now.epochMilliseconds;
   const wedgeFacts =
     input.lockState === "live" &&
     input.progressAgeMs !== null &&
@@ -423,9 +506,11 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
       // `--stop` cannot act on a foreign host — `stop()` itself refuses on
       // sight — so naming the command there would be a recovery a human
       // could copy-paste and watch fail.
-      recovery: input.hostIsLocal
-        ? formatStopCommand(input.selfPath, input.pr)
-        : null,
+      recovery:
+        input.cancelledCiRecovery ??
+        (input.hostIsLocal
+          ? formatStopCommand(input.selfPath, input.pr)
+          : null),
     };
   }
 
@@ -439,8 +524,8 @@ export function classifyDrive(input: DoctorInput, now: Date): DoctorRow {
   if (input.parkedCount > 0) {
     return {
       verdict: "NEEDS_HUMAN",
-      reason: `${input.parkedCount} item(s) parked awaiting a human decision`,
-      recovery: null,
+      reason: needsHumanReason(input),
+      recovery: input.cancelledCiRecovery ?? null,
     };
   }
 

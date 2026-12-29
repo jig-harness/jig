@@ -1,11 +1,20 @@
 /** Read the live round report and preview conflicts from positively measured dry-run evidence. */
+import { announcePolicyBase } from "./policy-base.ts";
 import type { DriveRoundContext } from "./round-context.ts";
+import { backlogVerificationFlags } from "./backlog-verification.ts";
 
-import { conflictRepairRounds } from "./settings.ts";
+import {
+  conflictFixCommands,
+  conflictRepairRounds,
+  fixRemote,
+} from "./settings.ts";
 
-import { run, tsArgv } from "./../proc.ts";
+import { runDriveStatus } from "../run-drive-status.ts";
 
-import { driveStatus } from "./paths.ts";
+import { measureUnpushed } from "./unpushed.ts";
+import { DRIVE_EXIT } from "../status/terminal-states.ts";
+import { driverRuntime } from "./runtime.ts";
+import { escalatedConflictNote } from "./conflict.ts";
 
 async function previewConflictingRound(
   status: Record<string, unknown>,
@@ -19,14 +28,19 @@ async function previewConflictingRound(
   const parkedThreads = num(work.parkedThreads);
   const summaryUnaddressed = num(work.summaryUnaddressed);
   const parkedSummaryFindings = num(work.parkedSummaryFindings);
+  const churnParked =
+    Array.isArray(work.churnParkKeys) && work.churnParkKeys.length > 0;
   if (
     merge.mergeable === "CONFLICTING" &&
     unresolvedThreads !== null &&
     parkedThreads !== null &&
     summaryUnaddressed !== null &&
     parkedSummaryFindings !== null &&
-    unresolvedThreads - parkedThreads <= 0 &&
-    summaryUnaddressed - parkedSummaryFindings <= 0
+    // The drive's own churn park holds whatever work is live, and a
+    // conflict is still reported first, so the preview matches it.
+    (churnParked ||
+      (unresolvedThreads - parkedThreads <= 0 &&
+        summaryUnaddressed - parkedSummaryFindings <= 0))
   ) {
     const base = String(
       (status.base as Record<string, unknown> | undefined)?.refName ?? "",
@@ -40,27 +54,62 @@ async function previewConflictingRound(
     // run a conflict-resolution pass" even though the real,
     // non-dry-run path takes the manual exit-9 stop instead.
     const conflictBudget = conflictRepairRounds();
-    if (base === "") {
+    if (context.escalateConflicts === true) {
+      // The live path prints the escalated note before it reads the base at
+      // all (`conflict.ts`), so an unreadable base must not hide it here.
+      console.error(`(dry-run) ${escalatedConflictNote(context.pr)}`);
+    } else if (base === "") {
       console.error(
         "(dry-run) PR is conflicting with nothing left to work, but the base ref could not be read",
       );
     } else if (conflictBudget > 0) {
       console.error(
-        `(dry-run) would run a conflict-resolution pass against origin/${base}`,
+        `(dry-run) would run a conflict-resolution pass against ${fixRemote()}/${base}`,
       );
     } else {
       console.error(
-        `PR #${context.pr} conflicts with its base and has nothing left to work — stopping.`,
+        `PR #${context.pr} conflicts with its base and has nothing left that the drive can work — stopping.`,
       );
       console.error(reasonLine);
       console.error(
-        `  Fix: bun "<skill-dir>/../../shared/command.ts" -- git fetch origin; after success, bun "<skill-dir>/../../shared/command.ts" -- git merge origin/${base}, resolve, run the gates, push. (DRIVE_PR_CONFLICT_REPAIR_ROUNDS=0 disables the automated repair pass)`,
+        `  Fix: ${conflictFixCommands(base)}, resolve, run the gates, push. (DRIVE_PR_CONFLICT_REPAIR_ROUNDS=0 disables the automated repair pass)`,
       );
     }
     return 9;
   }
 
   return null;
+}
+
+/**
+ * The reviewer failure a status probe's exit-7 stop witnessed, for the stop
+ * event the dispatcher reads (`reviewer-failure.ts`); `null` for any other
+ * stop. A neutral run is terminal here only if it said it did not complete
+ * and the probe could confirm there was no review. Other exit-7 stops keep
+ * their existing recovery rules.
+ */
+export function reviewerFailureOf(
+  code: number,
+  status: Record<string, unknown>,
+): (typeof driverRuntime)["reviewerFailure"] {
+  const apiHead = (status.head as Record<string, unknown> | undefined)?.api;
+  const reviewer = status.reviewer as Record<string, unknown> | undefined;
+  if (
+    code !== DRIVE_EXIT.REVIEWER_FAILED ||
+    status.state !== "REVIEWER_FAILED" ||
+    reviewer?.conclusion !== "neutral" ||
+    typeof apiHead !== "string" ||
+    !/^[0-9a-f]{40}$/.test(apiHead)
+  )
+    return null;
+  const app = reviewer.app;
+  return {
+    reviewerHead: apiHead,
+    ...(typeof app === "string" && /^[a-z0-9-]+$/i.test(app)
+      ? { reviewerApp: app }
+      : {}),
+    ...(reviewer.gaveUp === true ? { reviewerGaveUp: true as const } : {}),
+  };
 }
 
 export async function readRoundStatus(
@@ -72,8 +121,25 @@ export async function readRoundStatus(
   | "continue"
   | { code: number; status: Record<string, unknown>; reasonLine: string }
 > {
-  const statusRes = await run(
-    tsArgv(driveStatus, [context.pr, "--json", ...forward, ...probeFlags]),
+  // Commits a pass left unpushed, or the drive was armed over, go to the gate
+  // as an inherited head rather than to a HEAD_LAG poll that cannot end.
+  const stranded = await measureUnpushed(context);
+  if (stranded !== null) return stranded;
+  const inherited =
+    context.inheritedHead === ""
+      ? []
+      : ["--inherited-head", context.inheritedHead];
+  // Refresh the base branch policy before the gate evaluates the round.
+  await announcePolicyBase(context.pr);
+  const statusRes = await runDriveStatus(
+    [
+      context.pr,
+      "--json",
+      ...forward,
+      ...probeFlags,
+      ...backlogVerificationFlags(context),
+      ...inherited,
+    ],
     { stderr: "inherit" },
   );
   const code = statusRes.code;
@@ -89,6 +155,8 @@ export async function readRoundStatus(
   const mailboxAfterStatus = await context.mailboxCheckpoint();
   if (typeof mailboxAfterStatus === "number") return mailboxAfterStatus;
   if (mailboxAfterStatus === "resumed") return "continue";
+
+  driverRuntime.reviewerFailure = reviewerFailureOf(code, status);
 
   // A dry run can NEVER see the real `code === 9` (PR_CONFLICTING)
   // certification: `--no-count` — part of every dry-run probe's

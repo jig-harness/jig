@@ -1,9 +1,19 @@
 /** Read driver policy and derive exit codes from the terminal-state contract. */
-import { isDigits, fail, testPacing } from "../cli.ts";
+import { readRemoteName } from "../../../../../shared/consumer.ts";
 
-import { driverOnlyExitCode } from "../status/terminal-states.ts";
+import { isDigits, fail, shellQuote, testPacing } from "../cli.ts";
 
-import { maxRoundsSetting, DEFAULT_MAX_ROUNDS } from "../overlay.ts";
+import { DRIVE_EXIT, driverOnlyExitCode } from "../status/terminal-states.ts";
+
+import {
+  maxRoundsSetting,
+  DEFAULT_MAX_ROUNDS,
+  ciRepairRoundsSetting,
+  passDeadlineRetriesSetting,
+  passTransportRetriesSetting,
+  DEFAULT_PASS_DEADLINE_RETRIES,
+  DEFAULT_PASS_TRANSPORT_RETRIES,
+} from "../overlay.ts";
 
 import { reflectionSwitch } from "../../../../reflect/scripts/lib/settings.ts";
 
@@ -89,6 +99,8 @@ export function roundFingerprint(
   if (localSource !== "git") return null;
   const threadKeys = work?.unresolvedThreadKeys;
   const summaryKeys = work?.summaryUnaddressedKeys;
+  const threadVersions = work?.unresolvedThreadVersions;
+  if (!Array.isArray(threadVersions)) return null;
   if (!Array.isArray(threadKeys) || !Array.isArray(summaryKeys)) return null;
   const parkedKeys = work?.parkedKeys;
   // Required, not optional, same as threadKeys/summaryKeys above: parking is
@@ -106,6 +118,7 @@ export function roundFingerprint(
     local,
     localSource,
     threadKeys,
+    threadVersions,
     summaryKeys,
     parkedKeys,
     // The totals ride along as evidence for the printed report, and because a
@@ -235,8 +248,16 @@ export function passExitDisposition(code: number): {
  * hand, verified once by inspection" gap `terminal-states.ts`'s own header
  * used to describe for this whole category.
  */
+/** A command line, working tree or pull request `drive.ts` refuses to start on. */
+export const UNSUPPORTED_CLI_EXIT = driverOnlyExitCode("UNSUPPORTED_CLI");
+
 /** The pass hit its deadline. */
 export const PASS_DEADLINE_EXIT = driverOnlyExitCode("PASS_DEADLINE");
+
+/** A tool requested input that the headless pass could not answer. */
+export const PASS_PERMISSION_REQUIRED_EXIT = driverOnlyExitCode(
+  "PASS_PERMISSION_REQUIRED",
+);
 
 /** The pass died on a usage wall nothing should sleep through. */
 export const QUOTA_PARKED_EXIT = driverOnlyExitCode("QUOTA_PARKED");
@@ -269,6 +290,18 @@ export const MAILBOX_PAUSE_TIMEOUT_EXIT = driverOnlyExitCode(
   "MAILBOX_PAUSE_TIMEOUT",
 );
 
+/** A takeover claim from another clone, newer than this driver's own, wins the drive. */
+export const TAKEN_OVER_EXIT = driverOnlyExitCode("TAKEN_OVER");
+
+/** The converged head's CI still fails once the CI-repair passes are spent. */
+export const CI_REPAIR_SPENT_EXIT = driverOnlyExitCode("CI_REPAIR_SPENT");
+
+/** Every failing check failed on the infrastructure, and its re-runs and head moves are spent. */
+export const CI_INFRA_PERSISTED_EXIT = driverOnlyExitCode("CI_INFRA_PERSISTED");
+
+/** The head's check-runs listing could not be read whole. */
+export const CHECK_RUNS_UNREADABLE_EXIT = DRIVE_EXIT.CHECK_RUNS_UNREADABLE;
+
 /**
  * The result of one `runRepairPass` call, kept apart from a raw process exit
  * code: the spawned command is caller-supplied and its exit space is its
@@ -290,12 +323,30 @@ export const MAILBOX_PAUSE_TIMEOUT_EXIT = driverOnlyExitCode(
  *    pre-spawn checkpoint before anything spawned; there is no code to
  *    report, and the caller re-gates from the top exactly like every other
  *    'resumed' checkpoint in this file.
- *  - `dispatched: false, resumed: false` — nothing spawned, and `code` is
- *    THIS driver's own exit code (a mailbox stop/pause-timeout/unreadable,
- *    or a lock takeover) — safe to return directly from `main()`.
+ *  - `dispatched: false, resumed: false` — nothing spawned, or the pass
+ *    spawned and was refused its account's sign-in, so it did no work and
+ *    earns no charge; `code` is THIS driver's own exit code (a mailbox
+ *    stop/pause-timeout/unreadable, a lock takeover, or `QUOTA_PARKED` for
+ *    the refused sign-in) — safe to return directly from `main()`.
  */
 export type RepairDispatch =
-  | { dispatched: true; code: number; postPassMailboxExit: number | null }
+  | {
+      dispatched: true;
+      code: number;
+      /** The pass was killed at its deadline. */
+      timedOut: boolean;
+      /** The deadline kill could not be witnessed: the driver's locks were dropped, a descendant may still run. */
+      unwitnessed?: boolean;
+      providerWall?: import("../quota/types.ts").QuotaBlock | null;
+      providerTransportReset?:
+        | import("../../../../../shared/outbound/provider-transport.ts").ProviderTransportReset
+        | null;
+      /** Account identity captured immediately before this repair pass spawned. */
+      providerIdentity?: import("../identity.ts").AccountIdentity;
+      postPassMailboxExit: number | null;
+      /** A driver stop classified from the pass after the mailbox checkpoint. */
+      postPassStop?: number;
+    }
   | { dispatched: false; resumed: true }
   | { dispatched: false; resumed: false; code: number };
 
@@ -338,38 +389,23 @@ export function passTimeoutSeconds(): number {
   return seconds;
 }
 
+/** A verification-only pass remains bounded when normal pass deadlines are off. */
+export function backlogVerificationTimeoutSeconds(): number {
+  return passTimeoutSeconds() || 15 * 60;
+}
+
 // ── Repair rounds ────────────────────────────────────────────────
 
 /**
- * The two stops this loop used to hand back to a human for work it can do
- * itself: a red final-CI verdict, and a conflict with no workable finding.
+ * CI repair allowances belong to each exact head and failing check. Conflict
+ * repair allowances belong to the driver. Both live in memory, so a re-armed
+ * driver starts with fresh allowances without changing stored state. Charge
+ * only a pass that actually dispatched.
  *
- * Both were defended on the same reasoning — "this is not a review round, and
- * a triage pass has nothing to do with it" — which is true of TRIAGE and false
- * of the PASS. The pass is a general agent with `/jig:fix-ci` and
- * `/jig:resolve-conflicts` available to it, and `base-sync.ts`'s exit-9
- * row already documents the conflict procedure *for a pass to follow*. The
- * asymmetry that gave the game away: a conflict WITH findings already comes
- * back `ROUND_READY` and gets merged as part of that round, so the identical
- * work was already being done — just never when it was the only thing left.
- *
- * Measured before the change (98 drives in the nine days after `ci:hold`
- * landed): 57 converged, 19 stopped for `/fix-ci`, 9 stopped on a conflict.
- * Roughly 29% of drives ended on a stop whose fix was a command.
- *
- * BUDGETS ARE IN-MEMORY, and that is deliberate rather than a shortcut. The
- * alternative — a `DriveState` field — is not available at an acceptable
- * price: `isUsableState` refuses any file written before a field existed
- * (there is no optional-and-defaulted tier, by documented design), so adding
- * one stops every in-flight drive on the fleet at its next state read. The
- * precedent is `noopRounds`, whose own streak is in-memory for the same
- * reason and whose reset-on-restart semantics are already documented to
- * operators in the skill's `README.md`. A re-armed drive therefore gets a fresh
- * repair budget, exactly as it gets a fresh stall streak.
- *
- * `0` disables a repair kind, restoring the older stop verbatim.
+ * `0` disables repair passes. Failed-job retries are independently controlled
+ * by `ci.rerun_failed_once` and never charge a repair allowance.
  */
-const CI_REPAIR_ROUNDS_DEFAULT = 2;
+export const CI_REPAIR_ROUNDS_DEFAULT = 2;
 
 const CONFLICT_REPAIR_ROUNDS_DEFAULT = 1;
 
@@ -389,12 +425,42 @@ export const FINAL_CI_POLL_SECONDS =
 
 const FINAL_CI_WITNESS_POLLS_DEFAULT = 180;
 
+const READY_REVIEW_WAIT_DEFAULT = 1800;
+
+/**
+ * How many seconds, per head, a converged drive on a Ready pull request waits
+ * for the reviewers `review.draft_skipping_reviewers` names to run
+ * (`DRIVE_PR_READY_REVIEW_WAIT`) before it stops with exit `4`. `0` stops on
+ * the first reviewer that has not run.
+ */
+export function readyReviewWaitSeconds(): number {
+  return wholeEnv(
+    process.env.DRIVE_PR_READY_REVIEW_WAIT,
+    READY_REVIEW_WAIT_DEFAULT,
+  );
+}
+
 /**
  * How long a drive lets GitHub schedule the workflows that removing the CI
  * hold label triggers before it re-reads the evidence.
  */
 export const UNLABEL_SETTLE_SECONDS =
   testPacing("DRIVE_PR_UNLABEL_SETTLE_MS", 5_000, 10) / 1000;
+
+const RELEASE_PROOF_ATTEMPTS_DEFAULT = 3;
+
+/**
+ * Consecutive reads allowed while a successful CI-hold removal still lacks
+ * its timeline proof. The releasing record remains durable when this is
+ * spent, so a later drive can reconcile the transition without guessing.
+ * `0` stops on the first unproven release.
+ */
+export function releaseProofAttempts(): number {
+  return wholeEnv(
+    process.env.DRIVE_PR_RELEASE_PROOF_ATTEMPTS,
+    RELEASE_PROOF_ATTEMPTS_DEFAULT,
+  );
+}
 
 /**
  * How often a paused drive, and a drive waiting out a usage wall, re-reads
@@ -410,11 +476,63 @@ export function finalCiWitnessPolls(): number {
   );
 }
 
-export function ciRepairRounds(): number {
+const FINAL_REGATE_LIMIT_DEFAULT = 3;
+
+/**
+ * How many times in a row, on one head, a converged round re-gates because its
+ * final status re-read disagrees with the round gate, before the drive stops
+ * with exit `1` (`final-regate.ts`). `0` stops on the first disagreement.
+ */
+export function finalRegateLimit(): number {
   return wholeEnv(
-    process.env.DRIVE_PR_CI_REPAIR_ROUNDS,
-    CI_REPAIR_ROUNDS_DEFAULT,
+    process.env.DRIVE_PR_FINAL_REGATE_LIMIT,
+    FINAL_REGATE_LIMIT_DEFAULT,
   );
+}
+
+/**
+ * CI-repair passes per head and failing check: `DRIVE_PR_CI_REPAIR_ROUNDS`
+ * for one run, else the repository's `drive.ci_repair_rounds`, else the
+ * default. An unreadable setting stops the drive rather than guessing a budget.
+ */
+export function ciRepairRounds(): number {
+  const once = wholeEnv(process.env.DRIVE_PR_CI_REPAIR_ROUNDS, -1);
+  if (once >= 0) return once;
+  try {
+    return ciRepairRoundsSetting() ?? CI_REPAIR_ROUNDS_DEFAULT;
+  } catch (e) {
+    return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * The remote a printed conflict fix fetches and merges from:
+ * `repository.remote`, else `origin`. The placeholder `<remote>` when the
+ * setting cannot be read: the line is advice, and the drive's own reads of
+ * the setting are what report it.
+ */
+export function fixRemote(): string {
+  const read = readRemoteName();
+  return "remote" in read ? read.remote : "<remote>";
+}
+
+/**
+ * The printed conflict fix for a pull request whose base is `base`: fetch
+ * the remote, then merge its base. The remote and the base ref are each
+ * shell-quoted, since the line is a command a person may paste and the base
+ * name comes from the forge; the unreadable-setting placeholder stays bare,
+ * outside the quoted base, so filling it in never unquotes the base.
+ */
+export function conflictFixCommands(
+  base: string,
+  remote: string = fixRemote(),
+): string {
+  const placeholder = remote === "<remote>";
+  const fetched = placeholder ? remote : shellQuote(remote);
+  const merged = placeholder
+    ? `${remote}/${shellQuote(base)}`
+    : shellQuote(`${remote}/${base}`);
+  return `bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git fetch ${fetched}; after success, bun "<skill-dir>/../../shared/command.ts" --timeout-seconds 3600 -- git merge ${merged}`;
 }
 
 export function conflictRepairRounds(): number {
@@ -448,7 +566,11 @@ function wholeEnv(raw: string | undefined, fallback: number): number {
  *
  * `SKILL.md` § "Repair rounds" is the pass-side half of this contract.
  */
-export type RepairTask = "ci-repair" | "conflict-resolve";
+export type RepairTask =
+  | "ci-repair"
+  | "ci-diagnose"
+  | "conflict-resolve"
+  | "backlog-verify";
 
 /**
  * The round budget: `--max-rounds` when given, else the repository's
@@ -457,14 +579,46 @@ export type RepairTask = "ci-repair" | "conflict-resolve";
  */
 export function resolveMaxRounds(flag: string | undefined): number {
   if (flag !== undefined) {
-    if (!isDigits(flag)) fail(2, "--max-rounds takes a whole number");
+    if (!isDigits(flag))
+      fail(UNSUPPORTED_CLI_EXIT, "--max-rounds takes a whole number");
     const n = Number.parseInt(flag, 10);
     if (!Number.isSafeInteger(n) || n < 1)
-      fail(2, "--max-rounds must be a whole number of at least 1");
+      fail(
+        UNSUPPORTED_CLI_EXIT,
+        "--max-rounds must be a whole number of at least 1",
+      );
     return n;
   }
   try {
     return maxRoundsSetting() ?? DEFAULT_MAX_ROUNDS;
+  } catch (e) {
+    return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * How many passes killed at their deadline one drive restarts from
+ * (`drive.pass_deadline_retries`). Read once, at the start of the drive, so
+ * the count and the budget it is compared against come from one reading; an
+ * unreadable value stops the drive rather than guessing a budget.
+ */
+export function resolvePassDeadlineRetries(): number {
+  try {
+    return passDeadlineRetriesSetting() ?? DEFAULT_PASS_DEADLINE_RETRIES;
+  } catch (e) {
+    return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+/**
+ * How many passes restarted after a confirmed transient provider transport
+ * reset one drive allows (`drive.pass_transport_retries`). Read once, at the
+ * start of the drive; an unreadable value stops the drive rather than
+ * guessing a budget.
+ */
+export function resolvePassTransportRetries(): number {
+  try {
+    return passTransportRetriesSetting() ?? DEFAULT_PASS_TRANSPORT_RETRIES;
   } catch (e) {
     return fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
   }

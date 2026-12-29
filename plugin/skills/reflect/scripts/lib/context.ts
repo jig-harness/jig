@@ -6,7 +6,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import {
   basename,
   dirname,
@@ -17,18 +17,15 @@ import {
 } from "node:path";
 import { consumerRoot, readConfig } from "../../../../shared/consumer.ts";
 import { jigHome } from "../../../../shared/config-layers.ts";
+import { detectHarness, type Harness } from "../../../../shared/harness.ts";
 import {
   type IssueKeys,
   issueKeysOrNull,
   keyFromBranch,
 } from "../../../do-item/scripts/lib/tracker/keys.ts";
 import { DEFAULT_BRANCH_PATTERN } from "../../../drive-pr/scripts/lib/pr-policy.ts";
-import {
-  type Change,
-  type Harness,
-  parseObject,
-  type Session,
-} from "./events.ts";
+import { type Change, parseObject, type Session } from "./events.ts";
+import { currentMs } from "../../../../shared/time.ts";
 
 /**
  * The longest one git call may take. A call stalled on the repository's
@@ -68,7 +65,7 @@ function runGit(args: string[], cwd: string) {
   const timeout =
     gitDeadline === null
       ? GIT_TIMEOUT_MS
-      : Math.min(GIT_TIMEOUT_MS, gitDeadline - Date.now());
+      : Math.min(GIT_TIMEOUT_MS, gitDeadline - currentMs());
   if (timeout <= 0)
     throw new GitTimeoutError(
       `git ${args.join(" ")} was not started: the caller's time limit has passed`,
@@ -167,6 +164,33 @@ export function gitDir(root = consumerRoot()): string {
 }
 
 /**
+ * Where the journal lives by default, under the worktree's own git
+ * directory, as a relative path, so a tool that removes worktrees on another
+ * machine (the Orca workspace tool) can look for it without running git here.
+ */
+export const DEFAULT_JOURNAL_IN_GIT_DIR = join(
+  "jig",
+  "reflection-journal.jsonl",
+);
+
+/**
+ * `path` as the file system spells it: its nearest existing ancestor with
+ * links resolved and, on Windows, 8.3 short names expanded, as git spells the
+ * top level; the part that does not exist yet as given.
+ */
+function spelled(path: string): string {
+  const rest: string[] = [];
+  let head = path;
+  while (!existsSync(head)) {
+    const parent = dirname(head);
+    if (parent === head) return path;
+    rest.unshift(basename(head));
+    head = parent;
+  }
+  return join(realpathSync.native(head), ...rest);
+}
+
+/**
  * The worktree's journal. The default lives in the worktree's own git
  * directory, which git never tracks and which goes when the worktree goes.
  * A configured path that git would track is refused.
@@ -176,10 +200,10 @@ export function journalPath(
   root = consumerRoot(),
 ): string {
   if (configured === null)
-    return join(gitDir(root), "jig", "reflection-journal.jsonl");
+    return join(gitDir(root), DEFAULT_JOURNAL_IN_GIT_DIR);
   const top = git(["rev-parse", "--show-toplevel"], root);
   if (top !== null) {
-    const inside = relative(resolve(top), configured);
+    const inside = relative(spelled(resolve(top)), spelled(configured));
     // Outside the repository only when its first segment is `..`: a name
     // such as `..notes` is a directory inside it.
     const segments = inside.split(/[\\/]/);
@@ -236,30 +260,6 @@ export function jigVersion(scriptDir: string): string | null {
 }
 
 type Env = Record<string, string | undefined>;
-
-/**
- * The harness, from the variables it sets: Claude Code sets `CLAUDECODE` and
- * `CLAUDE_CODE_ENTRYPOINT`; Codex sets variables named `CODEX_…`; a wrapper
- * that runs the harness adds its own (Herdr's `HERDR_ENV=1`, Conductor's
- * `CONDUCTOR_…`). `null` when nothing identifies one.
- */
-export function detectHarness(env: Env = process.env): Harness | null {
-  const names = Object.keys(env);
-  let name: string | null = null;
-  if (env.CLAUDECODE !== undefined) name = "claude-code";
-  else if (names.some((key) => key.startsWith("CODEX_"))) name = "codex";
-  let wrapper: string | null = null;
-  if (env.HERDR_ENV === "1") wrapper = "herdr";
-  else if (names.some((key) => key.startsWith("CONDUCTOR_")))
-    wrapper = "conductor";
-  if (name === null && wrapper === null) return null;
-  return {
-    name,
-    version: null,
-    entrypoint: env.CLAUDE_CODE_ENTRYPOINT ?? null,
-    wrapper,
-  };
-}
 
 const STATABLE = ["skills", "model", "mode", "harness"] as const;
 

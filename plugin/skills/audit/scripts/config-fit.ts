@@ -3,15 +3,20 @@
  * How well the repository's `.config/jig.yaml` fits the repository and this
  * plugin version. Reports, each with a stable id:
  *
- *   - fields the schema does not know, refuses, or reads only under an older
- *     name, and values of the wrong shape (`config-schema.yaml`);
+ *   - fields the schema does not know, refuses, has retired, or reads only
+ *     under an older name, and values of the wrong shape (`config-schema.yaml`);
  *   - what the skills' own validation rejects;
  *   - derivations that fail: a command whose program or script does not
  *     exist, a configured path that is missing, an integration branch that
  *     cannot be found, a required check that never runs, an unreachable tracker;
+ *   - on GitHub Issues, each issue facet whose store the configuration does
+ *     not name: the line that names the store in force, or the conflict that
+ *     fails its reads and writes;
  *   - declared values the repository contradicts, such as `stacking: none`
  *     with stacked pull requests open, or an AI reviewer named that posted on
- *     no recent pull request (or one that ran while none is named);
+ *     no recent pull request (or one that ran while none is named), or a
+ *     `pull_requests.title_pattern` that most of the integration branch's
+ *     recent commit subjects do not follow;
  *   - the checkout itself: HEAD behind the integration branch, an origin/HEAD
  *     that names another branch than the forge's default, `.context/` not
  *     ignored, and what the former `groundwork` plugin left behind (its
@@ -19,9 +24,10 @@
  *   - a slash command in `issue_tracker.file_command` that resolves nowhere,
  *     commands CI runs that the gate command does not appear to (a
  *     heuristic), and a gate program the Claude Code settings do not allow;
- *   - configured tracker labels that the repository's label taxonomy
- *     (`issue_tracker.taxonomy`, else `label-taxonomy.yaml`) does not
- *     define, and a `review.taxonomy.types` that differs from its types;
+ *   - configured tracker labels the label taxonomy (`issue_tracker.taxonomy`,
+ *     else `label-taxonomy.yaml`) does not define, a `review.taxonomy.types`
+ *     that differs from its types, and a tracker kept with no weekly sweep;
+ *   - workflow steps that open pull requests with no `automation:` label;
  *   - settings the repository's shape suggests but does not use;
  *   - the facts a profile suggestion rests on (`lib/profile-facts.ts`):
  *     contributors, deploy signals in CI and in tracked deploy
@@ -29,9 +35,12 @@
  *     support, and another profile to consider beside it or beside the one
  *     the audit record declares.
  *
- * Each suggested value comes with the fact it was read from, and together
- * they make a starter configuration (`lib/draft.ts`): a whole file for a
- * repository without one, the fields to add for a repository with one.
+ * The values the repository implies come from the shared detector
+ * (`shared/detect.ts`), each with the fact it was read from; this script
+ * offers the ones the file leaves unset (`lib/suggestions.ts`), and together
+ * they make a starter configuration (the detector's `draftConfig`): a whole
+ * file for a repository without one, the fields to add for a repository with
+ * one.
  *
  * Read-only: it runs `git` and, unless `--offline`, read-only `gh` calls and
  * one tracker read. A question it cannot answer is reported as unchecked,
@@ -52,72 +61,93 @@
  * Exit codes: 0 no errors; 1 at least one error; 2 usage or an unreadable
  * configuration file.
  */
-import { changelogValidation } from "./lib/section-validation.ts";
-import { parseDeclaration } from "../../../gc/config.ts";
+import { formatJson } from "../../../shared/json-out.ts";
 import {
-  ENV_PREFIX,
+  sizePointsFindings,
+  skillValidation,
+} from "./lib/section-validation.ts";
+import { render } from "./lib/config-fit-render.ts";
+export { render } from "./lib/config-fit-render.ts";
+import {
+  formatDisplayValue,
   isMapping as isRecord,
   readConfigFile,
-  userConfigPath,
-  userLayerEnabled,
 } from "../../../shared/config-layers.ts";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { machineLayers } from "./lib/machine-layers.ts";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import { isAbsolute, join, normalize, relative } from "node:path";
 import {
   consumerRoot,
   layeredConfig,
   OVERLAY_RELPATH,
   overlayPath,
-  parseReviewConfig,
   reviewerSelection,
 } from "../../../shared/consumer.ts";
-import { adrConfig } from "../../adr/scripts/locate.ts";
-import { sheetRepositories } from "../../decide/scripts/lib/overlay.ts";
-import { parseCodeStatsConfig } from "../../code-stats/scripts/lib/config.ts";
-import { parsePrPolicy } from "../../drive-pr/scripts/lib/pr-policy.ts";
-import { parseSeverityFormats } from "../../drive-pr/scripts/lib/severity-formats.ts";
-import { refuseRenamedSection } from "../../do-item/scripts/lib/overlay.ts";
 import { parseTrackerConfig } from "../../do-item/scripts/lib/tracker/config.ts";
 import { openTracker } from "../../do-item/scripts/lib/tracker/index.ts";
 import { trackerProbeable } from "./lib/tracker-probe.ts";
-import { detectPackageManager } from "../../fix-ci/scripts/consumer-config.ts";
-import { journalPath } from "../../reflect/scripts/lib/context.ts";
-import { parseObligations } from "../../resolve-conflicts/scripts/lib/obligations.ts";
-import { parseReflection } from "../../reflect/scripts/lib/settings.ts";
-import {
-  parseWorkBatchSection,
-  sizePointsMismatch,
-} from "../../work-batch/scripts/lib/policy.ts";
-import { parseTrackerLabels } from "../../../shared/tracker-labels.ts";
-import { ExitError } from "../../../shared/cli.ts";
-import { swallow } from "../../../shared/errors.ts";
-import {
-  settingsRequirement,
-  validSettings,
-} from "../../design-brief-builder/scripts/contracts.ts";
-import { load } from "../../../shared/yaml.ts";
+import { trackerFindings, reachTracker } from "./lib/tracker-fit.ts";
+import { ghCall } from "../../../shared/proc.ts";
 import { type AuditRecord, parseRecord, RECORD_RELPATH } from "./lib/record.ts";
-import { taxonomyFindings } from "./lib/taxonomy-fit.ts";
+import { fileFindings } from "./lib/automation-fit.ts";
+import { guidanceFindings } from "./lib/guidance-fit.ts";
 import {
-  ghJson,
+  behindIntegrationBranch,
+  titlePatternFindings,
+} from "./lib/trunk-fit.ts";
+import { policyFindings, trustedFit } from "./lib/pr-policy-fit.ts";
+import { pathFindings } from "./lib/path-fit.ts";
+import { ciPolicyFindings } from "./lib/ci-policy-fit.ts";
+import { reviewerEvidenceRule, reviewerFindings } from "./lib/reviewer-fit.ts";
+import {
+  trackedNeeds,
   newerInstalledVersion,
-  packageScripts,
+  onDisk,
   pluginVersion,
-  run,
   skillDir,
   today,
   trackedFiles,
 } from "./lib/repo.ts";
-import { draftConfig, type Suggestion, suggestionId } from "./lib/draft.ts";
 import {
-  type KeySource,
-  keyInBranch,
-  keyInText,
+  ASSIGNMENT,
+  type CiJob,
+  ciJobs,
+  commandSegments,
+  commandWords,
+  draftConfig,
+  type ForgeRepo,
+  forgeRepo,
+  gateCommand,
+  ghJson,
+  issueKeySources,
+  makefileOf,
+  mergedPulls,
+  normalLogin,
+  OPEN_PULL_LIMIT,
   type OpenPull,
+  openPulls,
+  originHead,
+  packageScripts,
+  type Pull,
+  reviewBots,
+  reviewerCounts,
+  run,
+  scan,
+  stackedPulls,
+  texts,
+  withoutAssignments,
+} from "../../../shared/detect.ts";
+import {
+  botsSupplied,
+  catalogSuggestion,
   repoSlugSuggestion,
   stackingSuggestion,
+  type Suggestion,
+  suggest,
+  suggestedFacts,
+  suggestionId,
   trackerTeamSuggestion,
-} from "./lib/forge-suggestions.ts";
+} from "./lib/suggestions.ts";
 import {
   type ProfileFacts,
   profileFactLines,
@@ -148,180 +178,6 @@ export interface FitReport {
 }
 
 type Config = Record<string, unknown>;
-
-/**
- * The text entries of a list field. A field of the wrong type is already a
- * finding of its own; the derivations read only the entries that could work.
- */
-function texts(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((v): v is string => typeof v === "string" && v !== "")
-    : [];
-}
-
-/** A word, or a separator between commands. */
-type Token = { word: string } | { separator: string };
-
-/**
- * One piece of a command line: blanks, a separator (`&&`, `||`, `;`, `|`), a
- * single- or double-quoted run (its closing quote captured, empty when
- * missing), or unquoted text. Adjacent pieces other than blanks and
- * separators join into one word.
- */
-const PIECE = /(\s+)|(&&|\|\||;|\|)|'([^']*)('?)|"([^"]*)("?)|([^\s;|'"&]+|&)/g;
-
-/**
- * Unquoted text a shell takes literally. Anything else may be expanded,
- * globbed, redirected or grouped, and splitting on blanks and separators
- * alone cannot say what such a line runs.
- */
-const PLAIN = /^[\p{L}\p{N}_./:=@%+,#^-]+$/u;
-
-/**
- * Syntax in unquoted or double-quoted text that changes how the rest of a
- * line's quotes and separators are read: an escape, a backtick, or a `$` that
- * opens a span which may hold quotes, blanks and separators (`${…}`, `$(…)`,
- * `$((…))`, `$[…]`, and unquoted `$'…'`, where a backslash escapes the closing
- * quote). Any other `$` is a parameter or a literal `$`, and single-quoted
- * text holds no syntax at all.
- */
-const REQUOTES = /[\\`]|\$[{([]/;
-
-/** Whether one piece of a command line, followed by `next`, holds {@link REQUOTES} syntax. */
-function requotes(
-  blank: string | undefined,
-  double: string | undefined,
-  text: string | undefined,
-  next: string,
-): boolean {
-  if (blank !== undefined) return /[\r\n]/.test(blank);
-  if (double !== undefined) return REQUOTES.test(double);
-  if (text === undefined) return false;
-  return REQUOTES.test(text) || (text.endsWith("$") && next === "'");
-}
-
-/** The words and separators of a command line, and an unclosed quote if any. */
-function tokenize(command: string): {
-  tokens: Token[];
-  unclosed: string | null;
-} {
-  const tokens: Token[] = [];
-  let unclosed: string | null = null;
-  let word = "";
-  const endWord = () => {
-    if (word !== "") tokens.push({ word });
-    word = "";
-  };
-  for (const [
-    ,
-    blank,
-    separator,
-    single,
-    singleEnd,
-    double,
-    doubleEnd,
-    text,
-  ] of command.matchAll(PIECE)) {
-    if (blank !== undefined || separator !== undefined) endWord();
-    if (separator !== undefined) tokens.push({ separator });
-    if (singleEnd === "") unclosed ??= "'";
-    if (doubleEnd === "") unclosed ??= '"';
-    word += single ?? double ?? text ?? "";
-  }
-  endWord();
-  return { tokens, unclosed };
-}
-
-/** Shell syntax in one piece of a command line that this scan does not parse. */
-function unsupportedPiece(
-  text: string | undefined,
-  double: string | undefined,
-  wordStart: boolean,
-): string | null {
-  if (double !== undefined)
-    return /[$`]/.test(double) ? `an expansion inside "${double}"` : null;
-  if (text === undefined) return null;
-  if (wordStart && text.startsWith("#")) return "a comment";
-  if (text === "&") return "a background `&`";
-  return PLAIN.test(text) ? null : `\`${text}\``;
-}
-
-/**
- * Each piece of a command line's shell syntax beyond plain words, quotes and
- * separators, and whether any piece changes how the rest of the line's quotes
- * are read. The pieces are read in order, so every piece before the first
- * such syntax is read as a shell reads it, quoted or not.
- */
-function unsupportedPieces(command: string): {
-  found: string[];
-  requoted: boolean;
-} {
-  const found: string[] = [];
-  let requoted = false;
-  let wordStart = true;
-  for (const match of command.matchAll(PIECE)) {
-    const [whole, blank, separator, , , double, , text] = match;
-    const piece = unsupportedPiece(text, double, wordStart);
-    if (piece !== null) found.push(piece);
-    const next = command.charAt(match.index + whole.length);
-    requoted ||= piece === "a comment" || requotes(blank, double, text, next);
-    wordStart = blank !== undefined || separator !== undefined;
-  }
-  return { found, requoted };
-}
-
-/**
- * The first shell syntax beyond plain words, quotes and separators, if any,
- * and whether the line's syntax changes how its quotes are read.
- */
-function unsupportedSyntax(
-  command: string,
-): Pick<Scan, "unsupported" | "requoted"> {
-  const { found: pieces, requoted } = unsupportedPieces(command);
-  if (/[\r\n]/.test(command)) return { unsupported: "a line break", requoted };
-  if (command.includes("\\"))
-    return { unsupported: "a backslash escape", requoted };
-  return { unsupported: pieces[0] ?? null, requoted };
-}
-
-/**
- * A command line split into segments of words, why a shell would refuse it,
- * the syntax it uses that this scan does not parse, and whether that syntax
- * changes how its quotes are read (which makes `syntax` a guess too).
- */
-interface Scan {
-  segments: string[][];
-  syntax: string | null;
-  unsupported: string | null;
-  requoted: boolean;
-}
-
-/** Split a command line on `&&`, `||`, `;` and `|` outside quotes, then into words. */
-function scan(command: string): Scan {
-  const { tokens, unclosed } = tokenize(command);
-  const segments: string[][] = [];
-  let syntax: string | null =
-    unclosed === null ? null : `has an unclosed ${unclosed} quote`;
-  let words: string[] = [];
-  for (const token of tokens) {
-    if ("word" in token) words.push(token.word);
-    else if (words.length > 0) segments.push(words);
-    else if (token.separator !== ";")
-      syntax ??= `has \`${token.separator}\` with no command before it`;
-    if ("separator" in token) words = [];
-  }
-  if (words.length > 0) segments.push(words);
-  const last = tokens.at(-1);
-  if (last !== undefined && "separator" in last && last.separator !== ";")
-    syntax ??= `ends with \`${last.separator}\` and no command after it`;
-  if (segments.length === 0) syntax ??= "runs no command";
-  return { segments, syntax, ...unsupportedSyntax(command) };
-}
-
-/** Split a command line on `&&`, `||`, `;` and `|` outside quotes, then into words. */
-export function commandSegments(command: string): string[][] {
-  return scan(command).segments;
-}
 
 const BUILTINS = new Set([
   "echo",
@@ -399,39 +255,9 @@ function makeTargets(text: string): Set<string> {
   return targets;
 }
 
-/**
- * The makefile `make` would read, by its exact name: listed rather than
- * tested with `existsSync`, which on a case-insensitive file system finds
- * `makefile` when the file is `Makefile`.
- */
-function makefileOf(root: string): string | undefined {
-  const names = new Set(readdirSync(root));
-  return ["GNUmakefile", "makefile", "Makefile"].find((f) => names.has(f));
-}
 const SCRIPT_FILE = /\.(m?[jt]s|cjs|tsx|jsx)$/;
 
 type Problem = { severity: "error" | "warning" | "info"; message: string };
-
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
-
-/** Drop leading `NAME=value` words. */
-function withoutAssignments(words: string[]): string[] {
-  let i = 0;
-  while (i < words.length && ASSIGNMENT.test(words[i] ?? "")) i++;
-  return words.slice(i);
-}
-
-/**
- * The words that run, without leading assignments or an `env` or `exec`
- * prefix; the prefix and its option instead when it takes one, since an
- * option may take a value and what it runs is then unknown here.
- */
-function commandWords(segment: string[]): string[] | string {
-  const words = withoutAssignments(segment);
-  if (words[0] !== "env" && words[0] !== "exec") return words;
-  if (words[1]?.startsWith("-")) return `${words[0]} ${words[1]}`;
-  return commandWords(words.slice(1));
-}
 
 /** What the checks of one command line read from the repository. */
 interface Context {
@@ -445,7 +271,7 @@ interface Context {
  * tracked (a fresh clone lacks it), or, run directly on POSIX, not executable.
  */
 function fileProblems(name: string, ctx: Context, direct: boolean): Problem[] {
-  const path = isAbsolute(name) ? name : join(ctx.root, name);
+  const path = onDisk(ctx.root, name);
   if (!existsSync(path))
     return [{ severity: "error", message: `${name} does not exist` }];
   const stat = statSync(path);
@@ -453,21 +279,20 @@ function fileProblems(name: string, ctx: Context, direct: boolean): Problem[] {
     return [{ severity: "error", message: `${name} is not a file` }];
   if (direct && process.platform !== "win32" && (stat.mode & 0o111) === 0)
     return [{ severity: "error", message: `${name} is not executable` }];
-  const relative = isAbsolute(name)
-    ? null
-    : normalize(name).replaceAll("\\", "/");
-  if (
-    relative !== null &&
-    !relative.startsWith("..") &&
-    !ctx.tracked.has(relative)
-  )
-    return [
-      {
-        severity: "warning",
-        message: `${name} is not tracked, so a fresh clone lacks it`,
-      },
-    ];
-  return [];
+  if (isAbsolute(name)) return [];
+  const { untracked, unsure } = trackedNeeds(ctx.root, name, ctx.tracked);
+  const which = untracked.map((reached) => reached.join(" or ")).join(", ");
+  const messages = unsure.map(
+    ({ reached, held }) =>
+      `${name} reaches one of ${reached.join(" or ")}, the same file, and only ${held.join(" or ")} is tracked; which name the lookup took cannot be told, so a fresh clone may lack it`,
+  );
+  if (untracked.length > 0)
+    messages.unshift(
+      which === normalize(name).replaceAll("\\", "/")
+        ? `${name} is not tracked, so a fresh clone lacks it`
+        : `${name} reaches ${which}, which is not tracked, so a fresh clone lacks it`,
+    );
+  return messages.map((message) => ({ severity: "warning", message }));
 }
 
 /** What a missing package script costs: `target` is the script's name. */
@@ -656,24 +481,6 @@ function commandFindings(
   }));
 }
 
-/** A configured path that does not exist, when the field expects it to. */
-function pathFindings(field: Field, value: unknown, root: string): Finding[] {
-  if (typeof value !== "string" || value.trim() === "" || !field.exists)
-    return [];
-  if (value.startsWith("~")) return [];
-  if (existsSync(isAbsolute(value) ? value : join(root, value))) return [];
-  const required = field.exists === "required";
-  return [
-    {
-      id: `derivation:${field.path}`,
-      severity: required ? "error" : "warning",
-      message: `${field.path}: ${value} does not exist${
-        required ? `; ${field.read_by.join(", ")} refuse(s) to run` : ""
-      }`,
-    },
-  ];
-}
-
 /** The derivation findings of one entry of a list field. */
 function listEntryFindings(
   field: Field,
@@ -692,10 +499,24 @@ function listEntryFindings(
   if (
     typeof field.items === "object" &&
     "fields" in field.items &&
-    field.items.fields.command === "command" &&
+    field.items.fields !== undefined &&
     isRecord(entry)
-  )
-    return commandFindings(`${field.path}[${i}].command`, entry.command, root);
+  ) {
+    return Object.entries(field.items.fields).flatMap(([key, spec]) => {
+      const type = typeof spec === "string" ? spec : spec.type;
+      const at = `${field.path}[${i}].${key}`;
+      if (type === "command") return commandFindings(at, entry[key], root);
+      // A path inside a list entry names a file its readers need.
+      if (type === "path")
+        return pathFindings(
+          { ...field, path: at, exists: "required" },
+          entry[key],
+          root,
+          true,
+        );
+      return [];
+    });
+  }
   return [];
 }
 
@@ -721,19 +542,7 @@ function derivations(config: Config, schema: Schema, root: string): Finding[] {
 
 /** Rules that tie two fields together, which a per-field check cannot see. */
 function crossFieldRules(config: Config): Finding[] {
-  const findings: Finding[] = [];
-  const hold = at(config, "ci.hold_label");
-  const ciChecks = at(config, "ci.required_checks");
-  if (
-    typeof hold === "string" &&
-    !(Array.isArray(ciChecks) && ciChecks.length > 0)
-  )
-    findings.push({
-      id: "rule:ci.hold_label",
-      severity: "error",
-      message:
-        "ci.hold_label needs a nonempty ci.required_checks: the drive certifies a held head only against declared checks",
-    });
+  const findings: Finding[] = ciPolicyFindings(config);
   const pattern = at(config, "review.job_pattern");
   const reviewChecks = at(config, "review.required_checks");
   if (typeof pattern === "string" && pattern !== "") {
@@ -759,8 +568,9 @@ function crossFieldRules(config: Config): Finding[] {
       severity: "error",
       message: `review.repo_label ${repoLabel} is not one of review.taxonomy.repos`,
     });
+  findings.push(...reviewerEvidenceRule(config));
   findings.push(...sizePointsFindings(config));
-  findings.push(...workBatchSizesFindings(config));
+  findings.push(...workBatchSizesFindings(config), ...trustedFit(config));
   return findings;
 }
 
@@ -783,97 +593,6 @@ function workBatchSizesFindings(config: Config): Finding[] {
   ];
 }
 
-/** The batchable sizes the file sets or defaults to; `null` when the labels do not parse. */
-function batchSizesOf(config: Config): string[] | null {
-  try {
-    return parseTrackerLabels(config).batchSizes;
-  } catch (e) {
-    // The tracker validation below reports the labels themselves.
-    swallow(e, "the issue-tracker labels are reported by the tracker check");
-    return null;
-  }
-}
-
-/**
- * `work_batch.size_points` must price exactly the batchable sizes. An error
- * when the repository configures `work_batch`; a warning when it only
- * changed the batchable sizes, since work-batch then refuses to run until the
- * points are set.
- */
-function sizePointsFindings(config: Config): Finding[] {
-  // The size points are the cross-field rule's to report.
-  const batchSizes = batchSizesOf(config);
-  if (batchSizes === null) return [];
-  const points = at(config, "work_batch.size_points");
-  const keys = isRecord(points) ? Object.keys(points) : null;
-  const mismatch = sizePointsMismatch(keys, batchSizes);
-  if (mismatch === null) return [];
-  return [
-    {
-      id: "rule:work_batch.size_points",
-      severity: at(config, "work_batch") === undefined ? "warning" : "error",
-      message: mismatch,
-    },
-  ];
-}
-
-/**
- * Run each skill's own validation of the file, so the audit refuses what they
- * refuse. Each validator gets the repository's file alone: the user layer and
- * the environment belong to whoever runs the audit, not to the repository.
- */
-function skillValidation(
-  config: Config,
-  path: string,
-  root: string,
-): Finding[] {
-  const findings: Finding[] = [];
-  const attempt = (skill: string, check: () => unknown) => {
-    try {
-      check();
-    } catch (e) {
-      findings.push({
-        id: `rejected:${skill}`,
-        severity: "error",
-        message: `${skill} refuses the file: ${e instanceof Error ? e.message : String(e)}`,
-      });
-    }
-  };
-  attempt("do-item (pull-request policy)", () => parsePrPolicy(config));
-  attempt("do-item (tracker)", () => {
-    refuseRenamedSection(config);
-    parseTrackerConfig(config);
-  });
-  attempt("resolve-review-comments", () => parseReviewConfig(config.review));
-  attempt("drive-pr (severity formats)", () => {
-    const review = config.review;
-    if (typeof review === "object" && review !== null && !Array.isArray(review))
-      parseSeverityFormats((review as Config).severity_formats);
-  });
-  attempt("adr", () => adrConfig(path));
-  attempt("decide, explain (sheets)", () => sheetRepositories(config, root));
-  attempt("changelog", () => changelogValidation(config, root));
-  attempt("resolve-conflicts", () =>
-    parseObligations(config.resolve_conflicts),
-  );
-  attempt("code-stats", () => parseCodeStatsConfig(config.code_stats));
-  attempt("gc", () => parseDeclaration(config.gc, root));
-  attempt("design-brief-builder (handback)", () => {
-    const handback = at(config, "design_brief.handback");
-    if (handback !== undefined && !validSettings(handback))
-      throw new ExitError(2, settingsRequirement);
-  });
-  const batchSizes = batchSizesOf(config);
-  if (batchSizes !== null && sizePointsFindings(config).length === 0)
-    attempt("work-batch", () => parseWorkBatchSection(config, batchSizes));
-  attempt("reflect", () => {
-    const reflection = parseReflection(config.reflection, root);
-    const journal = reflection.journal ?? null;
-    if (journal !== null) journalPath(journal, root);
-  });
-  return findings;
-}
-
 /** A newer plugin installed than this session runs: the audit would judge with old criteria. */
 function staleSession(): Finding[] {
   const newer = newerInstalledVersion();
@@ -887,88 +606,6 @@ function staleSession(): Finding[] {
   ];
 }
 
-/** The dotted paths of every value set in `config`. */
-function leafFields(config: Config, prefix = ""): string[] {
-  return Object.entries(config).flatMap(([key, value]) =>
-    isRecord(value)
-      ? leafFields(value, `${prefix}${key}.`)
-      : [`${prefix}${key}`],
-  );
-}
-
-/**
- * What the configuration layers of the machine running the audit add: the
- * audit judges the repository's file alone, but the skills on this machine,
- * and `trackerCheck`, also read the user file and the environment.
- */
-function machineLayers(config: Config, schema: Schema): Finding[] {
-  const findings: Finding[] = [];
-  const path = userConfigPath();
-  let user: Config | null = null;
-  try {
-    user = userLayerEnabled() ? readConfigFile(path) : null;
-  } catch (error) {
-    findings.push({
-      id: "fact:user-layer-unreadable",
-      severity: "warning",
-      message: `this machine's user file cannot be read, so every skill here refuses to run: ${error instanceof Error ? error.message : String(error)}`,
-    });
-  }
-  const refused = schema.fields
-    .filter((f) => f.repository_only && user && at(user, f.path) !== undefined)
-    .map((f) => f.path);
-  if (refused.length > 0)
-    findings.push({
-      id: "fact:user-layer-refused",
-      severity: "warning",
-      message: `this machine's ${path} sets ${refused.join(", ")}, which describe one repository: every skill here refuses the file until they move to the repository's file`,
-    });
-  const repository = new Set(leafFields(config));
-  const filled = user ? leafFields(user).filter((f) => !repository.has(f)) : [];
-  if (filled.length > 0)
-    findings.push({
-      id: "fact:user-layer",
-      severity: "info",
-      message: `on this machine ${path} sets ${filled.join(", ")}, which the repository's file leaves unset: the skills here use those values, others get the defaults. The audit judged the repository's file alone, except for the tracker check, which reads the configuration as the skills here do`,
-    });
-  const variables = Object.keys(process.env).filter((k) =>
-    k.startsWith(ENV_PREFIX),
-  );
-  if (variables.length > 0)
-    findings.push({
-      id: "fact:environment-layer",
-      severity: "info",
-      message: `${variables.join(", ")} set values for this run only; the audit ignored them, except for the tracker check, which reads the configuration as the skills here do`,
-    });
-  return findings;
-}
-
-interface Pull {
-  number: number;
-  title: string;
-  headRefName: string;
-  baseRefName: string;
-  statusCheckRollup?: {
-    name?: string;
-    context?: string;
-    conclusion?: string;
-  }[];
-  reviews?: { author?: { login?: string } }[];
-  comments?: { author?: { login?: string } }[];
-}
-
-const RECENT = 20;
-const AUTOMATION =
-  /^(dependabot|renovate|github-actions|codecov|netlify|vercel)/i;
-const normalLogin = (login: string) =>
-  login.replace(/\[bot\]$/, "").toLowerCase();
-
-interface ForgeRepo {
-  nameWithOwner: string;
-  defaultBranchRef?: { name?: string };
-  deleteBranchOnMerge?: boolean;
-}
-
 /** What classic branch protection says about a branch. */
 type Classic = "protected" | "unprotected" | "unknown";
 
@@ -977,15 +614,14 @@ type Classic = "protected" | "unprotected" | "unknown";
  * whether the branch has classic protection at all; unknown when that could
  * not be read.
  */
-function classicProtection(
+async function classicProtection(
   slug: string,
   base: string,
   root: string,
   required: Set<string>,
   report: FitReport,
-): Classic {
-  const protection = run(
-    "gh",
+): Promise<Classic> {
+  const protection = await ghCall(
     ["api", `repos/${slug}/branches/${base}/protection`],
     { cwd: root },
   );
@@ -993,7 +629,10 @@ function classicProtection(
     if (/not protected/i.test(protection.stderr)) return "unprotected";
     // Reading protection needs admin rights; the branch itself tells any
     // reader whether it is protected at all.
-    const branch = ghJson(["api", `repos/${slug}/branches/${base}`], root);
+    const branch = await ghJson(
+      ["api", `repos/${slug}/branches/${base}`],
+      root,
+    );
     return branch.ok &&
       (branch.value as { protected?: unknown }).protected === false
       ? "unprotected"
@@ -1036,13 +675,16 @@ function protectionChecks(status: unknown): string[] {
  * many ruleset rules apply to the branch; null when the rulesets could not be
  * read.
  */
-function rulesetChecks(
+async function rulesetChecks(
   slug: string,
   base: string,
   root: string,
   required: Set<string>,
-): number | null {
-  const rules = ghJson(["api", `repos/${slug}/rules/branches/${base}`], root);
+): Promise<number | null> {
+  const rules = await ghJson(
+    ["api", `repos/${slug}/rules/branches/${base}`],
+    root,
+  );
   if (!rules.ok || !Array.isArray(rules.value)) return null;
   for (const rule of rules.value as {
     type?: string;
@@ -1059,15 +701,15 @@ function rulesetChecks(
  * rulesets both count. A branch with neither is reported as unprotected,
  * apart from one protected without a required check.
  */
-function requiredChecks(
+async function requiredChecks(
   slug: string,
   base: string,
   root: string,
   report: FitReport,
-): { required: Set<string>; findings: Finding[] } {
+): Promise<{ required: Set<string>; findings: Finding[] }> {
   const required = new Set<string>();
-  const classic = classicProtection(slug, base, root, required, report);
-  const rules = rulesetChecks(slug, base, root, required);
+  const classic = await classicProtection(slug, base, root, required, report);
+  const rules = await rulesetChecks(slug, base, root, required);
   if (classic === "unknown" || rules === null) {
     report.facts.branch_protection =
       "unchecked: protection or rulesets could not be read";
@@ -1095,28 +737,6 @@ function requiredChecks(
   };
 }
 
-/** The last merged pull requests into `base`, or null when unreadable. */
-function mergedPulls(base: string, root: string): Pull[] | null {
-  const merged = ghJson(
-    [
-      "pr",
-      "list",
-      "--state",
-      "merged",
-      "--base",
-      base,
-      "--limit",
-      String(RECENT),
-      "--json",
-      "number,title,headRefName,baseRefName,statusCheckRollup,reviews,comments",
-    ],
-    root,
-  );
-  return merged.ok && Array.isArray(merged.value)
-    ? (merged.value as Pull[])
-    : null;
-}
-
 /** A required check that ran on none of the recent merged pull requests. */
 function checksThatNeverRan(checks: string[], pulls: Pull[]): Finding[] {
   const ran = new Set(
@@ -1133,47 +753,6 @@ function checksThatNeverRan(checks: string[], pulls: Pull[]): Finding[] {
     }));
 }
 
-/** How many of the pull requests each login reviewed or commented on. */
-function reviewerCounts(pulls: Pull[]): Map<string, number> {
-  const authors = new Map<string, number>();
-  for (const p of pulls) {
-    const seen = new Set(
-      [...(p.reviews ?? []), ...(p.comments ?? [])]
-        .map((r) => r.author?.login)
-        .filter((l): l is string => typeof l === "string")
-        .map(normalLogin),
-    );
-    for (const login of seen) authors.set(login, (authors.get(login) ?? 0) + 1);
-  }
-  return authors;
-}
-
-/** Whether a login looks like a review bot that reviewed often enough to list. */
-function likelyReviewBot(login: string, count: number): boolean {
-  return (
-    /(bot|review|ai)$|^ai[-_]|review/i.test(login) &&
-    !AUTOMATION.test(login) &&
-    count >= 2
-  );
-}
-
-/**
- * The login the review skills match for `login`: the forge's GraphQL drops a
- * bot's `[bot]` suffix, and the skills match `review.bots` against the REST
- * login, which carries it. The suffix is added only when the forge confirms
- * the account is a bot, and the login stays as it is only when the forge says
- * there is no such bot; any other answer leaves it unknown (`null`).
- */
-function restLogin(login: string, root: string): string | null {
-  const user = ghJson(["api", `users/${login}[bot]`], root);
-  if (!user.ok) return /\bHTTP 404\b/.test(user.reason) ? login : null;
-  const type =
-    typeof user.value === "object" && user.value !== null
-      ? (user.value as { type?: unknown }).type
-      : undefined;
-  return type === "Bot" ? `${login}[bot]` : null;
-}
-
 /** Record `suggestions` on the report, and the finding each one makes. */
 function offer(report: FitReport, suggestions: Suggestion[]): Finding[] {
   report.suggestions.push(...suggestions);
@@ -1185,58 +764,49 @@ function offer(report: FitReport, suggestions: Suggestion[]): Finding[] {
 }
 
 /** Declared review bots that never reviewed, or, with none declared, likely ones. */
-function reviewBotFindings(
+async function reviewBotFindings(
   config: Config,
   pulls: Pull[],
   root: string,
   report: FitReport,
-): Finding[] {
+): Promise<Finding[]> {
   const authors = reviewerCounts(pulls);
-  const declaredBots = texts(at(config, "review.bots"));
-  const findings: Finding[] = declaredBots
+  const findings: Finding[] = texts(at(config, "review.bots"), "login")
     .filter((bot) => !authors.has(normalLogin(bot)))
     .map((bot) => ({
       id: `contradiction:review.bots:${bot}`,
       severity: "warning",
       message: `review.bots names ${bot}, which reviewed or commented on none of the last ${pulls.length} merged pull requests`,
     }));
-  if (declaredBots.length > 0) return findings;
-  const likely = [...authors].filter(([login, count]) =>
-    likelyReviewBot(login, count),
+  if (botsSupplied(config)) return findings;
+  const { found, unconfirmed } = await reviewBots(pulls, root);
+  const bots = found.map((bot) =>
+    suggest(
+      bot,
+      `${bot.evidence.join("; ")}: list it in review.bots to enable held-reply chat transparency when Jig recognises the bot's finding format`,
+      { key: bot.login },
+    ),
   );
-  const bots: Suggestion[] = [];
-  const unchecked: Finding[] = [];
-  for (const [login, count] of likely) {
-    const evidence = `${login} reviewed ${count} of the last ${pulls.length} merged pull requests`;
-    const rest = restLogin(login, root);
-    if (rest === null)
-      unchecked.push({
-        id: `unchecked:review.bots:${login}`,
-        severity: "info",
-        message: `${evidence}, but whether it is a bot could not be read, so the login review.bots needs is unchecked: no value is suggested`,
-      });
-    else
-      bots.push({
-        field: "review.bots",
-        key: login,
-        value: [rest],
-        evidence,
-        message: `${evidence}: list it in review.bots so the review skills work its threads`,
-      });
-  }
+  const unchecked = unconfirmed.map(
+    ({ login, evidence }): Finding => ({
+      id: `unchecked:review.bots:${login}`,
+      severity: "info",
+      message: `${evidence}, but whether it is a bot could not be read, so the login review.bots needs is unchecked: no value is suggested`,
+    }),
+  );
   return [...findings, ...offer(report, bots), ...unchecked];
 }
 
 /** What the recent merged pull requests show: required checks and reviewers. */
-function mergedPullFindings(
+async function mergedPullFindings(
   config: Config,
   root: string,
   base: string,
   required: Set<string>,
   report: FitReport,
   state: ForgeState,
-): Finding[] {
-  const pulls = mergedPulls(base, root);
+): Promise<Finding[]> {
+  const pulls = await mergedPulls(base, root);
   state.pulls = pulls;
   if (pulls === null)
     return [
@@ -1259,36 +829,21 @@ function mergedPullFindings(
   const checks = Array.isArray(declared) ? texts(declared) : [...required];
   return [
     ...checksThatNeverRan(checks, pulls),
-    ...reviewBotFindings(config, pulls, root, report),
+    ...(await reviewBotFindings(config, pulls, root, report)),
     ...reviewerFindings(config, pulls),
   ];
 }
 
-/** How many open pull requests the stacking check reads. */
-const OPEN_PULL_LIMIT = 200;
-
 /** Whether the open pull requests and the repository fit `pull_requests.stacking`. */
-function stackingFindings(
+async function stackingFindings(
   config: Config,
   root: string,
   base: string,
   repo: ForgeRepo,
   report: FitReport,
-): Finding[] {
-  const open = ghJson(
-    [
-      "pr",
-      "list",
-      "--state",
-      "open",
-      "--limit",
-      String(OPEN_PULL_LIMIT),
-      "--json",
-      "number,baseRefName,headRefName",
-    ],
-    root,
-  );
-  if (!open.ok || !Array.isArray(open.value))
+): Promise<Finding[]> {
+  const pulls = await openPulls(root);
+  if (pulls === null)
     return [
       {
         id: "unchecked:open-pulls",
@@ -1297,20 +852,8 @@ function stackingFindings(
       },
     ];
   const findings: Finding[] = [];
-  // Stacked: based on another open pull request's branch. A pull request into
-  // a release or backport branch targets another branch than the base too.
-  const pulls = open.value as OpenPull[];
-  const heads = new Set(pulls.map((p) => p.headRefName));
-  const stacked = pulls.filter(
-    (p) => p.baseRefName !== base && heads.has(p.baseRefName),
-  );
+  const { stacked, unresolved } = stackedPulls(pulls, base);
   report.facts.stacked_open_pulls = String(stacked.length);
-  // A full page may leave out the parent a pull request is based on, so one
-  // based on a branch no read pull request has may be stacked all the same.
-  const unresolved =
-    pulls.length >= OPEN_PULL_LIMIT
-      ? pulls.filter((p) => p.baseRefName !== base && !heads.has(p.baseRefName))
-      : [];
   if (unresolved.length > 0) {
     report.facts.stacked_open_pulls = `at least ${stacked.length}`;
     findings.push({
@@ -1359,33 +902,6 @@ function stackedWithoutStacking(
   return offer(report, [stackingSuggestion(base, stacked, finding)]);
 }
 
-/** Configured pull-request labels the repository does not have. */
-function labelFindings(config: Config, root: string, slug: string): Finding[] {
-  const labels = texts(at(config, "pull_requests.labels"));
-  if (labels.length === 0) return [];
-  const list = ghJson(
-    ["label", "list", "--limit", "1000", "--json", "name"],
-    root,
-  );
-  if (!list.ok || !Array.isArray(list.value))
-    return [
-      {
-        id: "unchecked:pull_requests.labels",
-        severity: "info",
-        message:
-          "the repository's labels could not be read: whether pull_requests.labels exist is unchecked",
-      },
-    ];
-  const names = new Set((list.value as { name: string }[]).map((l) => l.name));
-  return labels
-    .filter((label) => !names.has(label))
-    .map((label) => ({
-      id: `derivation:pull_requests.labels:${label}`,
-      severity: "error",
-      message: `pull_requests.labels names ${label}, which does not exist in ${slug}: opening a pull request fails`,
-    }));
-}
-
 /**
  * The integration branch: the declared one, else the forge's default branch,
  * else the clone's origin/HEAD. The forge's answer is current, while
@@ -1425,21 +941,13 @@ interface ForgeState {
   pulls: Pull[] | null;
 }
 
-function forgeChecks(
+async function forgeChecks(
   config: Config,
   root: string,
   report: FitReport,
   state: ForgeState,
-): Finding[] {
-  const view = ghJson(
-    [
-      "repo",
-      "view",
-      "--json",
-      "nameWithOwner,defaultBranchRef,deleteBranchOnMerge",
-    ],
-    root,
-  );
+): Promise<Finding[]> {
+  const view = await forgeRepo(root);
   if (!view.ok) {
     report.forge = "unchecked";
     return [
@@ -1451,21 +959,32 @@ function forgeChecks(
     ];
   }
   report.forge = "checked";
-  const repo = view.value as ForgeRepo;
+  const repo = view.value;
   const slug = repo.nameWithOwner;
   report.facts.repository = slug;
   const { base, findings: baseFindings } = forgeBase(repo, report);
   if (base === null) return baseFindings;
-  const { required, findings } = requiredChecks(slug, base, root, report);
+  const { required, findings } = await requiredChecks(slug, base, root, report);
   if (!report.facts.branch_protection?.startsWith("unchecked"))
     state.required = required;
+  // In this order: each reading's suggestions join the report as it runs.
+  const merged = await mergedPullFindings(
+    config,
+    root,
+    base,
+    required,
+    report,
+    state,
+  );
+  const stacking = await stackingFindings(config, root, base, repo, report);
+  const labels = await policyFindings(config, root, slug);
   return [
     ...baseFindings,
     ...findings,
-    ...mergedPullFindings(config, root, base, required, report, state),
-    ...stackingFindings(config, root, base, repo, report),
-    ...labelFindings(config, root, slug),
-    ...offer(report, repoSlugSuggestion(config, slug)),
+    ...merged,
+    ...stacking,
+    ...labels,
+    ...offer(report, repoSlugSuggestion(config, repo)),
   ];
 }
 
@@ -1489,16 +1008,9 @@ async function trackerCheck(
     config = layeredConfig(root, process.env, text).values;
     const trackerConfig = parseTrackerConfig(config);
     if (!trackerProbeable(trackerConfig)) return [];
-    const deadline = new AbortController();
-    const probe = openTracker(trackerConfig, root).reach(deadline.signal);
-    const timeout = new Promise<never>((_, reject) =>
-      setTimeout(() => {
-        reject(new Error("no answer within 30 seconds"));
-        deadline.abort();
-      }, 30_000).unref(),
-    );
-    await Promise.race([probe, timeout]);
-    return [];
+    const tracker = openTracker(trackerConfig, root);
+    await reachTracker(tracker);
+    return await trackerFindings(tracker);
   } catch (e) {
     const reason = e instanceof Error ? e.message : String(e);
     return [
@@ -1514,197 +1026,9 @@ async function trackerCheck(
   }
 }
 
-/** A tracked file named like a change-area catalog, when none is configured. */
-function catalogSuggestion(config: Config, files: string[]): Suggestion[] {
-  if (at(config, "drive.change_areas_catalog") !== undefined) return [];
-  const catalog = files.find(
-    (f) =>
-      /(^|\/)change[-_]?areas?\.ya?ml$/i.test(f) &&
-      !/(^|\/)(fixtures?|templates?)\//.test(f),
-  );
-  if (catalog === undefined) return [];
-  return [
-    {
-      field: "drive.change_areas_catalog",
-      value: catalog,
-      evidence: `${catalog} is tracked and named like a change-area catalog`,
-      message: `${catalog} looks like a change-area catalog: set drive.change_areas_catalog to it so reviews and agent routing use it`,
-    },
-  ];
-}
-
 /**
- * A command that runs the repository's checks, and what shows it;
- * `unsettled` names what keeps it from being the whole check CI runs.
- */
-type Gate = { command: string; evidence: string; unsettled?: string };
-
-/** The package script that runs the repository's checks, with its runner. */
-function scriptGate(root: string): Gate | null {
-  const scripts = packageScripts(root) ?? {};
-  const name = ["gates", "check", "ci", "verify", "validate", "test"].find(
-    (n) => Object.hasOwn(scripts, n),
-  );
-  if (name === undefined) return null;
-  const found = detectPackageManager(root).found;
-  const manager = found?.name ?? "npm";
-  const runner = found
-    ? `, and ${found.lockfile} makes ${manager} its package manager`
-    : "";
-  return {
-    command: `${manager} run ${name}`,
-    evidence: `package.json defines a "${name}" script${runner}`,
-  };
-}
-
-/** The make target that runs the repository's checks. */
-function makeGate(root: string): Gate | null {
-  const makefile = makefileOf(root);
-  if (makefile === undefined) return null;
-  const text = readFileSync(join(root, makefile), "utf8");
-  const target = ["gates", "check", "ci", "verify"].find((t) =>
-    new RegExp(`^${t}\\s*:`, "m").test(text),
-  );
-  if (target === undefined) return null;
-  return {
-    command: `make ${target}`,
-    evidence: `${makefile} defines a "${target}" target`,
-  };
-}
-
-/** A tracked script named like the repository's whole check, at the root or under `scripts/` or `bin/`. */
-const GATE_SCRIPT =
-  /^(?:(?:scripts|bin)\/)?(gates?|checks?|verify|ci)(?:\.(?:sh|bash))?$/;
-
-/** A command line up to its first comment: a shell runs nothing after it. */
-function beforeComment(line: string): string {
-  let wordStart = true;
-  for (const match of line.matchAll(PIECE)) {
-    const [, blank, separator, , , , , text] = match;
-    if (wordStart && text?.startsWith("#")) return line.slice(0, match.index);
-    wordStart = blank !== undefined || separator !== undefined;
-  }
-  return line;
-}
-
-/**
- * One command of a CI line that runs a gate script, as CI writes it (with
- * the environment it sets, if any) and as a configuration could repeat it.
- */
-type CiRun = { written: string; env: string; command: string | null };
-
-/**
- * The commands of a CI command line that run the gate script `file`,
- * directly or through `bash` or `sh`. A mention in an argument
- * (`echo ./scripts/gates.sh`) or after a comment runs nothing, and a line
- * whose syntax changes how its quotes are read shows nothing reliably. Each
- * run's `command` repeats it exactly, interpreter and arguments kept; it is
- * null when no configuration value can: a leading assignment or `env`
- * prefix, or an `env` setting of the workflow, job or step, sets what the
- * script reads, and an argument with expansion, quoting or space reads
- * differently pasted elsewhere.
- */
-function ciRuns(line: CiLine, file: string): CiRun[] {
-  const { segments, requoted } = scan(beforeComment(line.text));
-  if (requoted) return [];
-  return segments.flatMap((segment) => {
-    const words = commandWords(segment);
-    if (typeof words === "string") return [];
-    const shell = words[0] === "bash" || words[0] === "sh" ? words[0] : null;
-    const at = shell === null ? 0 : 1;
-    if (words[at]?.replace(/^\.\//, "") !== file) return [];
-    const args = words.slice(at + 1);
-    const repeatable =
-      line.env.length === 0 &&
-      words.length === segment.length &&
-      args.every((a) => PLAIN_ARGUMENT.test(a));
-    const base = shell === null ? `./${file}` : `${shell} ${file}`;
-    const env = line.env.length === 0 ? "" : ` with ${line.env.join(", ")} set`;
-    return [
-      {
-        written: segment.join(" "),
-        env,
-        command: repeatable ? [base, ...args].join(" ") : null,
-      },
-    ];
-  });
-}
-
-/** An argument that reads the same pasted into a configuration: no expansion, quoting or space. */
-const PLAIN_ARGUMENT = /^[\w.,=:/@+%-]+$/;
-
-/**
- * The tracked gate scripts ({@link GATE_SCRIPT}) a shell can run: an
- * executable one as `./<path>`, a shell script without the executable bit
- * through `bash`. One a CI job's `run` step invokes comes first, with the
- * workflow named in its evidence. When every CI run of it is the same
- * repeatable command, that command is the suggestion, so it runs what CI
- * runs; otherwise the suggestion is the bare script, marked `unsettled`
- * with the runs CI makes, for a reader to choose from.
- */
-function scriptFileGates(
-  root: string,
-  files: string[],
-): (Gate & { ci: boolean })[] {
-  const jobs = ciJobs(root, files);
-  const gates = files.flatMap((file) => {
-    const match = GATE_SCRIPT.exec(file);
-    if (match === null) return [];
-    let mode: number;
-    try {
-      mode = statSync(join(root, file)).mode;
-    } catch (error) {
-      swallow(error, `${file} is tracked but missing from the working tree`);
-      return [];
-    }
-    const executable = process.platform === "win32" || (mode & 0o111) !== 0;
-    if (!executable && !/\.(sh|bash)$/.test(file)) return [];
-    const { runBy, settled, unsettled } = ciSettlement(
-      jobs.flatMap((job) =>
-        job.commands.flatMap((line) =>
-          ciRuns(line, file).map((run) => ({ ...run, file: job.file })),
-        ),
-      ),
-    );
-    const base = executable ? `./${file}` : `bash ${file}`;
-    const kind = executable ? "an executable script" : "a shell script";
-    const ci =
-      runBy.length === 0
-        ? ""
-        : `, and CI runs it (${runBy.join(", ")})${unsettled === undefined ? "" : `; ${unsettled}`}`;
-    return [
-      {
-        command: settled ?? base,
-        evidence: `${file} is ${kind} named like the repository's check${ci}`,
-        ci: runBy.length > 0,
-        ...(unsettled === undefined ? {} : { unsettled }),
-      },
-    ];
-  });
-  return [...gates.filter((g) => g.ci), ...gates.filter((g) => !g.ci)];
-}
-
-/**
- * What a gate script's CI runs settle: the workflows that run it, the one
- * command every run is when there is one, and otherwise how CI runs it.
- */
-function ciSettlement(runs: (CiRun & { file: string })[]): {
-  runBy: string[];
-  settled: string | null;
-  unsettled?: string;
-} {
-  const runBy = [...new Set(runs.map((r) => r.file))];
-  const commands = [...new Set(runs.map((r) => r.command))];
-  const settled = commands.length === 1 ? (commands[0] ?? null) : null;
-  if (runs.length === 0 || settled !== null) return { runBy, settled };
-  const written = [...new Set(runs.map((r) => `\`${r.written}\`${r.env}`))];
-  return { runBy, settled, unsettled: `CI runs it as ${written.join(", ")}` };
-}
-
-/**
- * With no gate command set, the one the repository's shape names: a gate
- * script CI runs, else a package script, else a make target, else a gate
- * script CI does not run.
+ * With no gate command set, the one the repository's shape names
+ * (`gateCommand` in the detector).
  */
 function gateFindings(
   config: Config,
@@ -1713,13 +1037,7 @@ function gateFindings(
   report: FitReport,
 ): Finding[] {
   if (at(config, "gates.command") !== undefined) return [];
-  const scripts = scriptFileGates(root, files);
-  const gate =
-    scripts.find((g) => g.ci) ??
-    scriptGate(root) ??
-    makeGate(root) ??
-    scripts[0] ??
-    null;
+  const gate = gateCommand(root, files);
   if (gate === null)
     return [
       {
@@ -1730,15 +1048,12 @@ function gateFindings(
       },
     ];
   return offer(report, [
-    {
-      field: "gates.command",
-      value: gate.command,
-      evidence: gate.evidence,
-      message:
-        gate.unsettled === undefined
-          ? `set gates.command: ${gate.command}, the repository's whole local check, so the review and CI skills run it before every push`
-          : `${gate.command} is the repository's check, but ${gate.unsettled}: set gates.command to the command that runs all of what CI runs, since ${gate.command} alone may run less`,
-    },
+    suggest(
+      gate,
+      gate.unsettled === undefined
+        ? `set gates.command: ${gate.value}, the repository's whole local check, so the review and CI skills run it before every push`
+        : `${gate.value} is the repository's check, but ${gate.unsettled}: set gates.command to the command that runs all of what CI runs, since ${gate.value} alone may run less`,
+    ),
   ]);
 }
 
@@ -1771,7 +1086,7 @@ function integrationBranch(
         {
           id: "unchecked:repository.base_branch",
           severity: "info",
-          message: `the clone has no origin remote, so whether ${declared} exists there is unchecked`,
+          message: `the clone has no origin remote, so whether ${formatDisplayValue(declared)} exists there is unchecked`,
         },
       ];
     const found = run(
@@ -1785,132 +1100,16 @@ function integrationBranch(
           {
             id: "derivation:repository.base_branch",
             severity: "error",
-            message: `repository.base_branch is ${declared}, but origin has no such branch (fetch, or correct the name)`,
+            message: `repository.base_branch is ${formatDisplayValue(declared)}, but origin has no such branch (fetch, or correct the name)`,
           },
         ];
   }
-  const head = run(
-    "git",
-    ["symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
-    {
-      cwd: root,
-    },
-  );
-  const name = head.stdout.trim();
-  if (head.code === 0 && name.startsWith("origin/")) {
-    report.facts.integration_branch = name.slice("origin/".length);
+  const head = originHead(root);
+  if (head !== null) {
+    report.facts.integration_branch = head.value;
     report.facts.integration_branch_source = "origin/HEAD";
   }
   return [];
-}
-
-/**
- * How many commits of the integration branch HEAD lacks, from the clone's
- * own refs as of its last fetch (the audit never fetches). An audit of a
- * checkout behind it describes a commit the team has moved past.
- */
-function behindIntegrationBranch(root: string, report: FitReport): Finding[] {
-  const branch = report.facts.integration_branch;
-  if (branch === undefined) return [];
-  if (run("git", ["remote", "get-url", "origin"], { cwd: root }).code !== 0)
-    return [];
-  const ref = `refs/remotes/origin/${branch}`;
-  const known =
-    run("git", ["rev-parse", "--verify", "--quiet", ref], { cwd: root })
-      .code === 0;
-  if (!known)
-    return report.facts.integration_branch_source === "repository.base_branch"
-      ? []
-      : [
-          {
-            id: "unchecked:behind-integration-branch",
-            severity: "info",
-            message: `this clone has no origin/${branch} (fetch it), so whether HEAD lacks its commits is unchecked`,
-          },
-        ];
-  const count = run("git", ["rev-list", "--count", `HEAD..${ref}`], {
-    cwd: root,
-  });
-  const behind = Number(count.stdout.trim());
-  if (count.code !== 0 || !Number.isInteger(behind)) return [];
-  report.facts.behind_integration_branch = `${behind} commit(s) of origin/${branch} not in HEAD, as of the last fetch`;
-  if (behind === 0) return [];
-  return [
-    {
-      id: "fact:behind-integration-branch",
-      severity: "warning",
-      message: `HEAD lacks ${behind} commit(s) of origin/${branch} (as of the last fetch): the audit would describe a stale commit. Fetch, then check out or rebase onto origin/${branch} before scoring`,
-    },
-  ];
-}
-
-/** How many commit subjects and branch names the tracker-team count reads. */
-const KEY_HISTORY_LIMIT = 200;
-
-/**
- * Where issue keys can be read: the recent merged pull requests (title, else
- * head branch), the commit subjects of the integration branch (or HEAD when
- * the clone lacks it) and the clone's remote branch names.
- */
-function issueKeySources(
-  root: string,
-  report: FitReport,
-  pulls: Pull[] | null,
-): KeySource[] {
-  const sources: KeySource[] = [];
-  if (pulls !== null && pulls.length > 0)
-    sources.push({
-      label: `the last ${pulls.length} merged pull requests`,
-      keys: pulls.map((p) => keyInText(p.title) ?? keyInBranch(p.headRefName)),
-    });
-  const branch = report.facts.integration_branch;
-  const ref =
-    branch !== undefined &&
-    run(
-      "git",
-      ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${branch}`],
-      {
-        cwd: root,
-      },
-    ).code === 0
-      ? `origin/${branch}`
-      : "HEAD";
-  const log = run(
-    "git",
-    ["log", "-n", String(KEY_HISTORY_LIMIT), "--format=%s", ref, "--"],
-    { cwd: root },
-  );
-  const subjects = log.code === 0 ? lines(log.stdout) : [];
-  if (subjects.length > 0)
-    sources.push({
-      label: `the last ${subjects.length} commit subjects on ${ref}`,
-      keys: subjects.map(keyInText),
-    });
-  const refs = run(
-    "git",
-    [
-      "for-each-ref",
-      `--count=${KEY_HISTORY_LIMIT}`,
-      "--sort=-committerdate",
-      "--format=%(refname:lstrip=3)",
-      "refs/remotes/origin/",
-    ],
-    { cwd: root },
-  );
-  const branches = (refs.code === 0 ? lines(refs.stdout) : []).filter(
-    (b) => b !== "HEAD" && b !== branch,
-  );
-  if (branches.length > 0)
-    sources.push({
-      label: `the ${branches.length} most recent branches on origin`,
-      keys: branches.map(keyInBranch),
-    });
-  return sources;
-}
-
-/** The nonempty lines of a command's output. */
-function lines(text: string): string[] {
-  return text.split("\n").filter((line) => line.trim() !== "");
 }
 
 /** The configuration file of the `groundwork` plugin, which Jig's skills do not read. */
@@ -2034,7 +1233,7 @@ function legacyFields(findings: Finding[]): Finding[] {
 
 /**
  * `.context/` not ignored by git. A drive keeps working files there and
- * refuses to push or certify a tree with untracked files.
+ * excludes it only in its own clone; elsewhere they read as untracked.
  */
 function contextDirFindings(root: string): Finding[] {
   const probe = run("git", ["check-ignore", "-q", ".context/jig-probe"], {
@@ -2054,7 +1253,7 @@ function contextDirFindings(root: string): Finding[] {
       id: "context-dir-not-ignored",
       severity: "warning",
       message:
-        "git does not ignore .context/: a drive keeps working files there and refuses to push or certify a tree with untracked files. Add `.context/` to .gitignore",
+        "git does not ignore .context/: a drive keeps working files there and excludes the folder only in the clone it runs in, so elsewhere they are untracked files that stop a push or a clean-tree check. Add `.context/` to .gitignore",
     },
   ];
 }
@@ -2111,160 +1310,6 @@ function fileCommandFindings(config: Config, files: string[]): Finding[] {
       }: unless every machine that works here installs it (a user command, or another plugin's skill), an agent told to file an issue with it cannot. Add that command to the repository, or set the field to one that exists`,
     },
   ];
-}
-
-/** GitHub Actions workflows. */
-const GITHUB_WORKFLOW = /^\.github\/workflows\/[^/]+\.ya?ml$/;
-
-/** A CI job: where it is, the name its check run takes, and the commands its steps run. */
-interface CiJob {
-  file: string;
-  id: string;
-  name: string;
-  pullRequest: boolean;
-  /** The ids of the jobs it waits for. */
-  needs: string[];
-  commands: CiLine[];
-  /** The `run` steps not read: their lines are not each a command run at the root. */
-  unread: number;
-}
-
-/**
- * One command line of a `run` step, with the environment variables the
- * workflow, job or step sets for it: what the line runs reads them, and a
- * configuration value repeating the line alone would not set them.
- */
-interface CiLine {
-  text: string;
-  env: string[];
-}
-
-/** Whether a workflow's `on` names a pull-request event. */
-function onPullRequest(on: unknown): boolean {
-  const events = ["pull_request", "pull_request_target"];
-  if (typeof on === "string") return events.includes(on);
-  if (Array.isArray(on)) return on.some((e) => events.includes(e));
-  return isRecord(on) && events.some((e) => Object.hasOwn(on, e));
-}
-
-/** Shell words that open or close a compound command, which spans lines. */
-const COMPOUND =
-  /^(if|then|else|elif|fi|for|while|until|do|done|case|esac|select|function|\{|\}|\(|\))(\s|;|$)/;
-
-/**
- * Text that may open a here-document or change folder: `<<` anywhere, or
- * `cd`, `pushd` or `popd` as a word anywhere. Matched on the raw line,
- * comments included and quote marks and backslashes removed (`c'd'` and
- * `c\d` run `cd`), so it can only over-read.
- */
-const NOT_AT_ROOT = /<<|(^|[^\w./-])(cd|pushd|popd)(?![\w./-])/;
-
-/** Whether a line may open a here-document or change folder, in any quoting. */
-function notAtRoot(line: string): boolean {
-  return NOT_AT_ROOT.test(line.replace(/['"\\]/g, ""));
-}
-
-/**
- * The command lines of a `run` block: continuations joined, blanks and
- * comments dropped; null when the block is not read. A block is read only
- * when its lines are each a command run at the repository's root: a compound
- * command (`if`, `for`, …) runs depending on its conditions, a
- * here-document's lines are input, and a `cd` moves what follows it to
- * another folder. Those are recognised by text, not parsed, so a block that
- * only mentions one (`echo '<<EOF'`) is not read either, and the caller says
- * so rather than reading it as running nothing.
- */
-function runLines(run: string): string[] | null {
-  const lines = run
-    .replace(/\s*\\\r?\n\s*/g, " ")
-    .split("\n")
-    .map((line) => line.trim())
-    .filter((line) => line !== "" && !line.startsWith("#"));
-  const unread = lines.some((line) => COMPOUND.test(line) || notAtRoot(line));
-  return unread ? null : lines;
-}
-
-/** The names of the environment variables an `env` setting sets; an expression sets ones unknown. */
-function envNames(env: unknown): string[] {
-  if (env === undefined || env === null) return [];
-  return isRecord(env) ? Object.keys(env) : ["(an expression)"];
-}
-
-/**
- * Whether `defaults` makes `run` steps start in another folder or another
- * shell, where the repository's root scripts do not say what a command runs.
- */
-function runsElsewhere(defaults: unknown): boolean {
-  const run = isRecord(defaults) ? defaults.run : undefined;
-  return (
-    isRecord(run) &&
-    (run["working-directory"] !== undefined || !shellLike(run.shell))
-  );
-}
-
-/** Whether a step's `shell` is a POSIX shell, or unset. */
-function shellLike(shell: unknown): boolean {
-  return (
-    shell === undefined ||
-    (typeof shell === "string" && /^(bash|sh)\b/.test(shell))
-  );
-}
-
-/**
- * The command lines of a `run` step that runs at the root in a POSIX shell,
- * each with the environment `inherited` from its workflow and job and the
- * step's own; null for a `run` step that is not read: one in another folder
- * or shell, or a block {@link runLines} does not read.
- */
-function stepLines(step: unknown, inherited: string[]): CiLine[] | null {
-  if (!isRecord(step) || typeof step.run !== "string") return [];
-  if (step["working-directory"] !== undefined || !shellLike(step.shell))
-    return null;
-  const env = [...new Set([...inherited, ...envNames(step.env)])];
-  return runLines(step.run)?.map((text) => ({ text, env })) ?? null;
-}
-
-/** The jobs of the repository's GitHub Actions workflows that parse. */
-function ciJobs(root: string, files: string[]): CiJob[] {
-  return files
-    .filter((f) => GITHUB_WORKFLOW.test(f))
-    .flatMap((file) => {
-      try {
-        return workflowJobs(file, load(readFileSync(join(root, file), "utf8")));
-      } catch (error) {
-        swallow(error, `${file} does not parse: its jobs are not compared`);
-        return [];
-      }
-    });
-}
-
-/** The jobs of one parsed workflow. */
-function workflowJobs(file: string, doc: unknown): CiJob[] {
-  if (!isRecord(doc) || !isRecord(doc.jobs)) return [];
-  const pullRequest = onPullRequest(doc.on);
-  const elsewhere = runsElsewhere(doc.defaults);
-  return Object.entries(doc.jobs).flatMap(([id, job]) => {
-    if (!isRecord(job)) return [];
-    const steps = Array.isArray(job.steps) ? job.steps : [];
-    const away = elsewhere || runsElsewhere(job.defaults);
-    const env = [...envNames(doc.env), ...envNames(job.env)];
-    const read = steps.map((step) =>
-      away && isRecord(step) && typeof step.run === "string"
-        ? null
-        : stepLines(step, env),
-    );
-    return [
-      {
-        file,
-        id,
-        name: typeof job.name === "string" ? job.name : id,
-        pullRequest,
-        needs: typeof job.needs === "string" ? [job.needs] : texts(job.needs),
-        commands: read.flatMap((lines) => lines ?? []),
-        unread: read.filter((lines) => lines === null).length,
-      },
-    ];
-  });
 }
 
 /**
@@ -2391,7 +1436,7 @@ interface RunFile {
 
 /** The text of a file a command runs, when it is a readable file of modest size. */
 function runFileText(root: string, name: string): RunFile[] {
-  const path = isAbsolute(name) ? name : join(root, name);
+  const path = onDisk(root, name);
   const stat = statSync(path, { throwIfNoEntry: false });
   return stat?.isFile() && stat.size < 1_000_000
     ? [{ name, text: readFileSync(path, "utf8") }]
@@ -3062,102 +2107,6 @@ function gatePermissionFindings(config: Config, root: string): Finding[] {
   ];
 }
 
-/** drive-pr's default name for the AI reviewer's check run, used once a repository names a reviewer. */
-const FORMER_REVIEWER_CHECK = /^ai[ _-]?review(\s*\(.+\))?$/i;
-/** Check names that look like an AI reviewer's. */
-const REVIEWER_LIKE =
-  /(^|[^a-z])(ai|llm|claude|codex|gpt|copilot)[ _-]?(code[ _-]?)?review/i;
-
-/** The checks that ran on a pull request: a skipped one did not. */
-function ranChecks(pull: Pull): string[] {
-  return (pull.statusCheckRollup ?? [])
-    .filter((c) => c.conclusion?.toUpperCase() !== "SKIPPED")
-    .map((c) => c.name ?? c.context ?? "")
-    .filter((name) => name !== "");
-}
-
-/**
- * Whether the configured AI reviewer fits the recent merged pull requests:
- * with none named, a reviewer-looking check that ran is one the drive will
- * not wait for; a named one that posted on none of them is one the drive
- * waits for until its timeout.
- */
-function reviewerFindings(config: Config, pulls: Pull[]): Finding[] {
-  const value = (path: string) => {
-    const v = at(config, path);
-    return typeof v === "string" && v.trim() !== "" ? v : undefined;
-  };
-  const app = value("review.reviewer_app");
-  const pattern = value("review.reviewer_check_pattern");
-  if (app === undefined && pattern === undefined) return unnamedReviewer(pulls);
-  let check: RegExp;
-  try {
-    check =
-      pattern === undefined ? FORMER_REVIEWER_CHECK : new RegExp(pattern, "i");
-  } catch (error) {
-    swallow(error, "the schema check reports a malformed reviewer pattern");
-    return [];
-  }
-  const posted = pulls.filter(
-    (p) =>
-      ranChecks(p).some((name) => check.test(name)) ||
-      (app !== undefined &&
-        [...(p.reviews ?? []), ...(p.comments ?? [])].some(
-          (r) => normalLogin(r.author?.login ?? "") === normalLogin(app),
-        )),
-  );
-  if (posted.length > 0) return [];
-  const fields = [
-    ...(app === undefined ? [] : [`review.reviewer_app (${app})`]),
-    ...(pattern === undefined
-      ? []
-      : [`review.reviewer_check_pattern (${pattern})`]),
-  ];
-  return [
-    {
-      id: "contradiction:review.reviewer",
-      severity: "warning",
-      message: `${fields.join(" and ")} name${fields.length === 1 ? "s" : ""} an AI reviewer, but none of the last ${pulls.length} merged pull requests shows it: no check matching ${check.source} ran${app === undefined ? "" : `, and ${app} neither reviewed nor commented`}. A drive waits for it until its timeout: correct the name, or remove the field${fields.length === 1 ? "" : "s"} if the repository has no AI reviewer`,
-    },
-  ];
-}
-
-/**
- * A reviewer-looking check that ran on recent pull requests while no reviewer
- * is named. It warns even when drive-pr's default check pattern matches the
- * check: the drive applies that default only once a reviewer is named, so
- * with neither field set it waits for no reviewer. The warning says whether
- * the default matches, which decides what naming the reviewer takes.
- */
-function unnamedReviewer(pulls: Pull[]): Finding[] {
-  const names = new Set<string>();
-  let count = 0;
-  for (const p of pulls) {
-    const looking = ranChecks(p).filter(
-      (name) => FORMER_REVIEWER_CHECK.test(name) || REVIEWER_LIKE.test(name),
-    );
-    for (const name of looking) names.add(name);
-    if (looking.length > 0) count++;
-  }
-  if (count < 2) return [];
-  const listed = [...names].slice(0, 3);
-  const quote = (list: string[]) => list.map((n) => `"${n}"`).join(", ");
-  const matching = listed.filter((n) => FORMER_REVIEWER_CHECK.test(n));
-  const others = listed.filter((n) => !FORMER_REVIEWER_CHECK.test(n));
-  const pattern = `the default review.reviewer_check_pattern (${FORMER_REVIEWER_CHECK.source}, matched case-insensitively)`;
-  const naming =
-    others.length === 0
-      ? `${pattern} matches ${listed.length === 1 ? "it" : "them"}, so if a drive should wait for its findings, setting review.reviewer_app to the app that posts it is enough`
-      : `${pattern} ${matching.length > 0 ? `matches ${quote(matching)} but ` : ""}does not match ${quote(others)}, so if a drive should wait for its findings, set review.reviewer_check_pattern to a pattern its check name matches, and review.reviewer_app to the app that posts it to count only that app's check`;
-  return [
-    {
-      id: "contradiction:review.reviewer-unnamed",
-      severity: "warning",
-      message: `${quote(listed)} ran on ${count} of the last ${pulls.length} merged pull requests and looks like an AI reviewer's check, but neither review.reviewer_app nor review.reviewer_check_pattern names a reviewer, so drive-pr will not wait for it: it applies its default check pattern only once a reviewer is named. ${naming[0]?.toUpperCase()}${naming.slice(1)}`,
-    },
-  ];
-}
-
 /** The audit record at `recordPath`, or null when there is none. */
 function auditRecord(recordPath: string): AuditRecord | null {
   if (!existsSync(recordPath)) return null;
@@ -3207,6 +2156,7 @@ export async function configFit(opts: {
     config = readConfigFile(opts.file) ?? {};
     report.findings.push(...legacyFields(checkConfig(config, schema)));
     report.findings.push(...skillValidation(config, opts.file, opts.root));
+    report.findings.push(...guidanceFindings(config, opts.root));
     report.findings.push(...crossFieldRules(config));
     report.findings.push(...derivations(config, schema, opts.root));
   } else
@@ -3218,14 +2168,15 @@ export async function configFit(opts: {
   report.findings.push(...machineLayers(config, schema));
   report.findings.push(...staleSession());
   const files = trackedFiles(opts.root);
-  if (report.configured)
-    report.findings.push(...taxonomyFindings(config, opts.root, files));
+  report.findings.push(...fileFindings(config, files, opts, report));
   report.findings.push(...legacyFindings(opts.root, files, report.configured));
   report.findings.push(...contextDirFindings(opts.root));
   report.findings.push(...integrationBranch(config, opts.root, report));
   const state: ForgeState = { required: null, pulls: null };
   if (!opts.offline) {
-    report.findings.push(...forgeChecks(config, opts.root, report, state));
+    report.findings.push(
+      ...(await forgeChecks(config, opts.root, report, state)),
+    );
     report.findings.push(
       ...(await trackerCheck(opts.file, report.configured, opts.root)),
     );
@@ -3240,11 +2191,18 @@ export async function configFit(opts: {
     report.findings.push(unknownIntegrationBranch(opts.root, report));
   else report.findings.push(...behindIntegrationBranch(opts.root, report));
   report.findings.push(
+    ...titlePatternFindings(config, opts.root, report.facts.integration_branch),
+  );
+  report.findings.push(
     ...offer(
       report,
       trackerTeamSuggestion(
         config,
-        issueKeySources(opts.root, report, state.pulls),
+        issueKeySources(
+          opts.root,
+          report.facts.integration_branch,
+          state.pulls,
+        ),
       ),
     ),
   );
@@ -3258,13 +2216,13 @@ export async function configFit(opts: {
   report.profile_facts = profileFacts(
     opts.root,
     files,
-    new Date(),
+    Temporal.Now.instant(),
     auditRecord(opts.recordPath)?.profile,
   );
   Object.assign(report.facts, profileFactLines(report.profile_facts));
   applyDeclines(report, opts.recordPath);
   const draft = draftConfig(
-    report.suggestions,
+    suggestedFacts(report.suggestions),
     schema,
     report.configured ? config : null,
   );
@@ -3324,62 +2282,6 @@ function applyDeclines(report: FitReport, recordPath: string): void {
   );
 }
 
-const SECTIONS: [Finding["severity"], string][] = [
-  ["error", "Errors"],
-  ["warning", "Warnings"],
-  ["suggestion", "Suggestions"],
-  ["info", "Information"],
-];
-
-export function render(report: FitReport): string {
-  const lines = [`# Configuration fit: ${report.file}`, ""];
-  if (!report.configured)
-    lines.push("The repository has no configuration file.", "");
-  lines.push(`Forge: ${report.forge}.`, "");
-  const facts = Object.entries(report.facts);
-  if (facts.length > 0) {
-    lines.push("## Facts", "");
-    for (const [key, value] of facts) lines.push(`- ${key}: ${value}`);
-    lines.push("");
-  }
-  for (const [severity, title] of SECTIONS) {
-    const rows = report.findings.filter((f) => f.severity === severity);
-    if (rows.length === 0) continue;
-    lines.push(`## ${title} (${rows.length})`, "");
-    for (const f of rows) lines.push(`- \`config/${f.id}\`: ${f.message}`);
-    lines.push("");
-  }
-  lines.push(...closingSections(report));
-  if (report.findings.every((f) => f.severity === "info"))
-    lines.push("Nothing to fix.", "");
-  return lines.join("\n");
-}
-
-/** The report's declined findings and its starter configuration, when present. */
-function closingSections(report: FitReport): string[] {
-  const lines: string[] = [];
-  if (report.declined.length > 0)
-    lines.push(
-      `## Declined (${report.declined.length})`,
-      "",
-      ...report.declined.map(
-        (d) =>
-          `- \`config/${d.finding.id}\`: ${d.reason} Revisit when: ${d.revisit_when}`,
-      ),
-      "",
-    );
-  if (report.draft !== undefined)
-    lines.push(
-      "## Starter configuration",
-      "",
-      "```yaml",
-      report.draft.trimEnd(),
-      "```",
-      "",
-    );
-  return lines;
-}
-
 /** What `--draft` prints when the repository implies nothing to add. */
 export const NOTHING_TO_SUGGEST =
   "Nothing to suggest: the configuration already holds every value the repository implies.";
@@ -3428,11 +2330,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
     process.stdout.write(report.draft ?? `${NOTHING_TO_SUGGEST}\n`);
     return 0;
   }
-  console.log(
-    options.output === "json"
-      ? JSON.stringify(report, null, 2)
-      : render(report),
-  );
+  console.log(options.output === "json" ? formatJson(report) : render(report));
   return report.findings.some((f) => f.severity === "error") ? 1 : 0;
 }
 

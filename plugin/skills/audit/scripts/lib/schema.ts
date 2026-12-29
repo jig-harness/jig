@@ -4,14 +4,18 @@
  *
  * The check reports what the skills would do with each value: a key they
  * ignore (unknown, so probably misspelt), a key they refuse (in a strict map,
- * or a refused section), a value of the wrong shape, and a field kept only
- * under an older name.
+ * or a refused section), a section no skill reads any more, a value of the
+ * wrong shape, and a field kept only under an older name.
  */
 import { isMapping as isRecord } from "../../../../shared/config-layers.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { load } from "../../../../shared/yaml.ts";
 import { skillDir, isSince } from "./repo.ts";
+import {
+  LensConfigError,
+  triggerOf,
+} from "../../../review/scripts/lens-file.ts";
 
 export const FIELD_TYPES = [
   "string",
@@ -20,6 +24,7 @@ export const FIELD_TYPES = [
   "regex",
   "boolean",
   "integer",
+  "number",
   "enum",
   "list",
   "map",
@@ -30,26 +35,55 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 /** A nested value's type: a type name, or a list or map with its own entries' types. */
 export type TypeSpec =
   | FieldType
-  | { type: FieldType; items?: Items; values_type?: TypeSpec };
+  | {
+      type: FieldType;
+      items?: Items;
+      values_type?: TypeSpec;
+      pattern?: string;
+      min?: number;
+      max?: number;
+      nonempty?: boolean;
+      /** list: entries must be distinct. */
+      distinct?: boolean;
+      /** `null` is a value the skill reads as not set. */
+      nullable?: boolean;
+      fields?: Record<string, TypeSpec>;
+      optional?: string[];
+      /** enum: the allowed values. */
+      values?: string[];
+    }
+  | { one_of: TypeSpec[]; type?: never };
 
-/** A list's entries: one type for all, or mappings with a type per key. */
-export type Items = TypeSpec | { fields: Record<string, TypeSpec> };
+/**
+ * A list's entries: one type for all, or mappings with a type per key, the
+ * keys in `optional` allowed to be absent, and an entry of the `or` type
+ * accepted instead of a mapping (a login, or `{login, …}`).
+ */
+export type Items =
+  | TypeSpec
+  | { fields: Record<string, TypeSpec>; optional?: string[]; or?: TypeSpec };
 
 export interface Field {
   path: string;
   type: FieldType;
   values?: string[];
   min?: number;
+  max?: number;
+  excluded?: number[];
   pattern?: string;
   nullable?: boolean;
+  allow_empty?: boolean;
   items?: Items;
   distinct?: boolean;
   nonempty?: boolean;
   keys?: string[];
   values_type?: TypeSpec;
-  exists?: "required" | "expected";
+  exists?: "required" | "expected" | "machine";
+  /** On a path field: the path must be a regular file, not just exist. */
+  file?: boolean;
   read_by: string[];
   repository_only?: boolean;
+  user_only?: boolean;
   default?: unknown;
   deprecated?: string;
   since?: string;
@@ -57,8 +91,13 @@ export interface Field {
 
 export interface Schema {
   strict: string[];
+  /** Sections and fields whose `null` the skills refuse rather than read as not set. */
+  null_refused: string[];
   refused: Record<string, string>;
+  /** Sections no skill reads, with what that means for a file that keeps one. */
+  retired: Record<string, string>;
   fields: Field[];
+  machineFields?: Field[];
 }
 
 export type Severity = "error" | "warning" | "suggestion" | "info";
@@ -77,16 +116,21 @@ const FIELD_KEYS = new Set([
   "type",
   "values",
   "min",
+  "max",
+  "excluded",
   "pattern",
   "nullable",
+  "allow_empty",
   "items",
   "distinct",
   "nonempty",
   "keys",
   "values_type",
   "exists",
+  "file",
   "read_by",
   "repository_only",
+  "user_only",
   "default",
   "deprecated",
   "since",
@@ -102,28 +146,121 @@ function stringList(v: unknown): v is string[] {
 
 type Entry = Record<string, unknown>;
 
-const SPEC_KEYS = new Set(["type", "items", "values_type"]);
+const SPEC_KEYS = new Set([
+  "type",
+  "one_of",
+  "items",
+  "values_type",
+  "pattern",
+  "min",
+  "max",
+  "nonempty",
+  "distinct",
+  "nullable",
+  "fields",
+  "optional",
+  "values",
+]);
+
+function validMappingFields(spec: Record<string, unknown>): boolean {
+  if (spec.fields === undefined) return spec.optional === undefined;
+  if (spec.type !== "map" || !isRecord(spec.fields)) return false;
+  const fields = spec.fields;
+  return (
+    Object.values(fields).every(validSpec) &&
+    (spec.optional === undefined ||
+      (stringList(spec.optional) &&
+        spec.optional.every((k) => Object.hasOwn(fields, k))))
+  );
+}
+
+/** Whether a nested spec's `items` and `values` fit its type: a list's items, an enum's values. */
+function validNested(spec: Record<string, unknown>): boolean {
+  const items =
+    spec.type === "list" ? validItems(spec.items) : spec.items === undefined;
+  const values =
+    spec.type === "enum" ? stringList(spec.values) : spec.values === undefined;
+  const nonempty =
+    spec.type === "list"
+      ? spec.nonempty === undefined || typeof spec.nonempty === "boolean"
+      : spec.nonempty === undefined;
+  const distinct =
+    spec.type === "list"
+      ? spec.distinct === undefined || typeof spec.distinct === "boolean"
+      : spec.distinct === undefined;
+  const nullable =
+    spec.nullable === undefined || typeof spec.nullable === "boolean";
+  return (
+    items &&
+    values &&
+    nonempty &&
+    distinct &&
+    nullable &&
+    validMappingFields(spec)
+  );
+}
 
 /** Whether `spec` is a type name, or a list or map spec with typed entries. */
 function validSpec(spec: unknown): boolean {
   if (isType(spec)) return true;
-  if (!isRecord(spec) || !isType(spec.type)) return false;
+  if (!isRecord(spec)) return false;
+  if (Object.hasOwn(spec, "one_of"))
+    return (
+      Object.keys(spec).length === 1 &&
+      Array.isArray(spec.one_of) &&
+      spec.one_of.length > 0 &&
+      spec.one_of.every(validSpec)
+    );
+  if (!isType(spec.type)) return false;
   if (Object.keys(spec).some((k) => !SPEC_KEYS.has(k))) return false;
-  if (spec.type === "list" ? !validItems(spec.items) : spec.items !== undefined)
-    return false;
+  if (spec.min !== undefined && typeof spec.min !== "number") return false;
+  if (spec.max !== undefined && typeof spec.max !== "number") return false;
+  if (!validNested(spec)) return false;
+  if (!validSpecPattern(spec.type, spec.pattern)) return false;
   return spec.values_type === undefined
     ? true
     : spec.type === "map" && validSpec(spec.values_type);
 }
 
+/** The types whose values are text, and so the only ones a `pattern` constrains. */
+const PATTERN_TYPES: ReadonlySet<unknown> = new Set([
+  "string",
+  "command",
+  "path",
+]);
+
+/**
+ * What is wrong with a `pattern` on a value of `type`, or null when it is
+ * absent or a string on a text type. A malformed pattern throws the regular
+ * expression's own error.
+ */
+function patternProblem(type: unknown, pattern: unknown): string | null {
+  if (pattern === undefined) return null;
+  if (typeof pattern !== "string")
+    return "pattern must be a regular expression";
+  if (!PATTERN_TYPES.has(type))
+    return "pattern applies only to string, command and path";
+  new RegExp(pattern);
+  return null;
+}
+
+/** Whether a spec's `pattern`, when present, is one its type enforces. */
+function validSpecPattern(type: unknown, pattern: unknown): boolean {
+  return patternProblem(type, pattern) === null;
+}
+
 /** Whether a list field's `items` is a type spec or maps keys to type specs. */
 function validItems(items: unknown): boolean {
   if (validSpec(items)) return true;
+  if (!isRecord(items) || !isRecord(items.fields)) return false;
+  const fields = items.fields;
   return (
-    isRecord(items) &&
-    Object.keys(items).length === 1 &&
-    isRecord(items.fields) &&
-    Object.values(items.fields).every(validSpec)
+    Object.keys(items).every((k) => ["fields", "optional", "or"].includes(k)) &&
+    Object.values(fields).every(validSpec) &&
+    (items.optional === undefined ||
+      (stringList(items.optional) &&
+        items.optional.every((k) => Object.hasOwn(fields, k)))) &&
+    (items.or === undefined || validSpec(items.or))
   );
 }
 
@@ -156,13 +293,27 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
     e.min !== undefined && typeof e.min !== "number"
       ? "min must be a number"
       : null,
-  (e) => {
-    if (e.pattern === undefined) return null;
-    if (typeof e.pattern !== "string")
-      return "pattern must be a regular expression";
-    new RegExp(e.pattern);
-    return null;
-  },
+  (e) =>
+    e.max !== undefined && typeof e.max !== "number"
+      ? "max must be a number"
+      : null,
+  (e) =>
+    e.excluded !== undefined &&
+    (e.type !== "integer" ||
+      !Array.isArray(e.excluded) ||
+      !e.excluded.every((n) => Number.isSafeInteger(n)))
+      ? "excluded must be a list of whole numbers on an integer"
+      : null,
+  (e) =>
+    Array.isArray(e.excluded) &&
+    e.excluded.some(
+      (n) =>
+        (typeof e.min === "number" && n < e.min) ||
+        (typeof e.max === "number" && n > e.max),
+    )
+      ? "excluded must lie within min and max"
+      : null,
+  (e) => patternProblem(e.type, e.pattern),
   (e) =>
     e.keys !== undefined && !stringList(e.keys) ? "keys must be a list" : null,
   (e) =>
@@ -172,16 +323,30 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
   (e) =>
     e.type === "list" && !validItems(e.items) ? "a list needs items" : null,
   (e) =>
-    e.exists !== undefined && e.exists !== "required" && e.exists !== "expected"
-      ? "exists is required or expected"
+    e.exists !== undefined &&
+    e.exists !== "required" &&
+    e.exists !== "expected" &&
+    e.exists !== "machine"
+      ? "exists is required, expected or machine"
+      : null,
+  (e) =>
+    e.file !== undefined && e.type !== "path"
+      ? "file belongs to a path field"
       : null,
   flag("repository_only"),
+  flag("user_only"),
+  flag("file"),
+  (e) =>
+    e.repository_only === true && e.user_only === true
+      ? "a field is repository_only or user_only, not both"
+      : null,
   (e) =>
     e.default !== undefined &&
     typeProblem(e.default, e.type as FieldType, e as unknown as Field) !== null
       ? "default must be a value the field accepts"
       : null,
   flag("nullable"),
+  flag("allow_empty"),
   flag("distinct"),
   flag("nonempty"),
   (e) =>
@@ -195,10 +360,15 @@ const ENTRY_CHECKS: ((entry: Entry) => string | null)[] = [
 ];
 
 /** Parse one field entry; throws naming the field and what is wrong. */
-function parseField(path: string, entry: unknown): Field {
+function parseField(path: string, entry: unknown, machine = false): Field {
   const at = `config schema: ${path}`;
-  if (!/^[a-z_]+(\.[a-z_]+)+$/.test(path))
-    throw new Error(`${at}: a field path is section.field`);
+  const validPath = machine
+    ? /^[a-z_]+(\.[a-z_]+)*$/.test(path)
+    : /^[a-z_]+(\.[a-z_]+)+$/.test(path);
+  if (!validPath)
+    throw new Error(
+      `${at}: a field path is ${machine ? "field or section.field" : "section.field"}`,
+    );
   if (!isRecord(entry)) throw new Error(`${at}: must be a mapping`);
   for (const key of Object.keys(entry))
     if (!FIELD_KEYS.has(key)) throw new Error(`${at}: unknown key ${key}`);
@@ -209,26 +379,94 @@ function parseField(path: string, entry: unknown): Field {
   return { path, ...entry } as unknown as Field;
 }
 
+/** A map from a section to a message (`refused`, `retired`); throws naming it otherwise. */
+function sectionMessages(value: unknown, name: string): Record<string, string> {
+  if (
+    !isRecord(value) ||
+    Object.values(value).some((m) => typeof m !== "string")
+  )
+    throw new Error(`config schema: ${name} must map a section to a message`);
+  return value as Record<string, string>;
+}
+
+/** Refuse a `retired` section the schema also declares as live. */
+function checkRetired(
+  schema: Schema,
+  index: ReturnType<typeof indexSchema>,
+): void {
+  for (const section of Object.keys(schema.retired)) {
+    if (
+      index.byPath.has(section) ||
+      index.prefixes.has(section) ||
+      schema.strict.includes(section) ||
+      Object.hasOwn(schema.refused, section)
+    )
+      throw new SchemaRetiredError(
+        `config schema: retired names ${section}, which the schema also declares`,
+      );
+  }
+}
+
 /** Parse and check the schema; throws naming the first malformed entry. */
 export function parseSchema(raw: unknown): Schema {
   if (!isRecord(raw) || raw.version !== 1)
     throw new Error("config schema: expected version: 1");
   if (!stringList(raw.strict))
     throw new Error("config schema: strict must be a list of field paths");
-  if (
-    !isRecord(raw.refused) ||
-    Object.values(raw.refused).some((m) => typeof m !== "string")
-  )
-    throw new Error("config schema: refused must map a section to a message");
+  const refused = sectionMessages(raw.refused, "refused");
+  const retired = sectionMessages(raw.retired ?? {}, "retired");
   if (!isRecord(raw.fields))
     throw new Error("config schema: fields must be a mapping");
-  return {
+  const machineFields = raw.machine_fields ?? {};
+  if (!isRecord(machineFields))
+    throw new SchemaMachineFieldsError(
+      "config schema: machine_fields must be a mapping",
+    );
+  const nullRefused = raw.null_refused ?? [];
+  if (!stringList(nullRefused))
+    throw new SchemaNullRefusedError(
+      "config schema: null_refused must be a list of section or field paths",
+    );
+  const schema: Schema = {
     strict: raw.strict,
-    refused: raw.refused as Record<string, string>,
+    null_refused: nullRefused,
+    refused,
+    retired,
+    machineFields: Object.entries(machineFields).map(([path, entry]) =>
+      parseField(path, entry, true),
+    ),
     fields: Object.entries(raw.fields).map(([path, entry]) =>
       parseField(path, entry),
     ),
   };
+  const index = indexSchema(schema);
+  checkRetired(schema, index);
+  for (const path of schema.null_refused) {
+    const field = index.byPath.get(path);
+    if (!field && !index.prefixes.has(path))
+      throw new SchemaNullRefusedError(
+        `config schema: null_refused names ${path}, which is not a section or field`,
+      );
+    if (field?.nullable)
+      throw new SchemaNullRefusedError(
+        `config schema: null_refused names ${path}, which is nullable`,
+      );
+  }
+  return schema;
+}
+
+class SchemaMachineFieldsError extends Error {
+  override readonly name = "SchemaMachineFieldsError";
+}
+
+/** A `null_refused` list that does not name the schema's own refusable paths. */
+class SchemaNullRefusedError extends Error {
+  override readonly name = "SchemaNullRefusedError";
+}
+
+/** A `retired` section the schema also declares as live. */
+class SchemaRetiredError extends Error {
+  override readonly name = "SchemaRetiredError";
 }
 
 export const SCHEMA_PATH = join(skillDir(), "config-schema.yaml");
@@ -282,6 +520,7 @@ const isText = (v: unknown): v is string =>
   typeof v === "string" && v.trim() !== "";
 
 function textProblem(value: unknown, field?: Field): string | null {
+  if (field?.allow_empty && value === "") return null;
   if (!isText(value)) return "must be a nonempty string";
   if (field?.pattern && !new RegExp(field.pattern).test(value))
     return `must match ${field.pattern}`;
@@ -298,15 +537,48 @@ function regexProblem(value: unknown): string | null {
   }
 }
 
+/** Whether `value` is a number `kind` accepts within the field's `min` and `max`; else what it must be. */
+function boundedNumber(
+  value: unknown,
+  field: Field | undefined,
+  kind: { name: string; accepts: (n: number) => boolean },
+): string | null {
+  const min = field?.min ?? Number.NEGATIVE_INFINITY;
+  const max = field?.max ?? Number.POSITIVE_INFINITY;
+  if (
+    typeof value === "number" &&
+    kind.accepts(value) &&
+    value >= min &&
+    value <= max
+  )
+    return null;
+  const limits = [
+    field?.min === undefined ? null : `≥ ${min}`,
+    field?.max === undefined ? null : `≤ ${max}`,
+  ].filter((l) => l !== null);
+  return [kind.name, limits.join(" and ")].join(" ").trim();
+}
+
 function integerProblem(value: unknown, field?: Field): string | null {
   const words = field?.values ?? [];
   if (typeof value === "string" && words.includes(value)) return null;
-  const min = field?.min ?? Number.NEGATIVE_INFINITY;
-  if (typeof value === "number" && Number.isSafeInteger(value) && value >= min)
-    return null;
-  const bound =
-    field?.min === undefined ? "a whole number" : `a whole number ≥ ${min}`;
-  return `must be ${[bound, ...words].join(" or ")}`;
+  const bound = boundedNumber(value, field, {
+    name: "a whole number",
+    accepts: Number.isSafeInteger,
+  });
+  const holes = field?.excluded ?? [];
+  if (bound === null && typeof value === "number" && holes.includes(value))
+    return `must not be ${holes.join(" or ")}`;
+  return bound === null ? null : `must be ${[bound, ...words].join(" or ")}`;
+}
+
+/** A number, whole or not, within the field's `min` and `max`. */
+function numberProblem(value: unknown, field?: Field): string | null {
+  const bound = boundedNumber(value, field, {
+    name: "a number",
+    accepts: Number.isFinite,
+  });
+  return bound === null ? null : `must be ${bound}`;
 }
 
 function enumProblem(value: unknown, field?: Field): string | null {
@@ -318,9 +590,35 @@ function enumProblem(value: unknown, field?: Field): string | null {
 
 /** What is wrong with a value of a nested type spec, or null. */
 function specProblem(value: unknown, spec: TypeSpec): string | null {
-  return typeof spec === "string"
-    ? typeProblem(value, spec)
-    : typeProblem(value, spec.type, spec as Field);
+  if (typeof spec === "string") return typeProblem(value, spec);
+  if ("one_of" in spec)
+    return spec.one_of.some(
+      (alternative) => specProblem(value, alternative) === null,
+    )
+      ? null
+      : `must be one of ${spec.one_of.map(specDescription).join(", ")}`;
+  if (value === null && spec.nullable === true) return null;
+  return typeProblem(value, spec.type, spec as Field);
+}
+
+function specDescription(spec: TypeSpec): string {
+  if (typeof spec === "string") return spec;
+  if ("one_of" in spec) return spec.one_of.map(specDescription).join(" or ");
+  return spec.type;
+}
+
+type MappingFields = {
+  fields: Record<string, TypeSpec>;
+  optional?: string[];
+};
+
+function mappingFieldsOf(spec: TypeSpec | Items): MappingFields | null {
+  if (typeof spec === "string" || !("fields" in spec)) return null;
+  if (spec.fields === undefined) return null;
+  return {
+    fields: spec.fields,
+    ...(spec.optional === undefined ? {} : { optional: spec.optional }),
+  };
 }
 
 /** What is wrong with entry `label` of a list whose items are of `items`. */
@@ -329,15 +627,35 @@ function listEntryProblem(
   items: Items,
   label: string,
 ): string | null {
-  if (typeof items === "string" || !("fields" in items)) {
-    const problem = specProblem(entry, items);
+  const mapping = mappingFieldsOf(items);
+  if (mapping === null) {
+    const problem = specProblem(entry, items as TypeSpec);
     return problem ? `${label} ${problem}` : null;
   }
+  const alternative = (items as { or?: TypeSpec }).or;
+  if (alternative !== undefined && !isRecord(entry)) {
+    const problem = specProblem(entry, alternative);
+    return problem ? `${label} ${problem}, or a mapping` : null;
+  }
   if (!isRecord(entry)) return `${label} must be a mapping`;
+  const problem = mappingEntryProblem(entry, mapping, label);
+  // A mapping the fields refuse may still satisfy the alternative.
+  if (problem !== null && alternative !== undefined)
+    return specProblem(entry, alternative) === null ? null : problem;
+  return problem;
+}
+
+/** What is wrong with a mapping entry of a list whose items have `fields`. */
+function mappingEntryProblem(
+  entry: Record<string, unknown>,
+  items: MappingFields,
+  label: string,
+): string | null {
   for (const key of Object.keys(entry))
     if (!Object.hasOwn(items.fields, key))
       return `${label} has unknown key ${key} (known: ${Object.keys(items.fields).join(", ")})`;
   for (const [key, keyType] of Object.entries(items.fields)) {
+    if (entry[key] === undefined && items.optional?.includes(key)) continue;
     const problem =
       entry[key] === undefined
         ? "is missing"
@@ -360,13 +678,44 @@ function listProblem(value: unknown, field?: Field): string | null {
   return null;
 }
 
+/** What review refuses in the additions to lens triggers: an unknown key or a pattern that does not compile. */
+function lensTriggersProblem(value: Record<string, unknown>): string | null {
+  for (const [id, additions] of Object.entries(value)) {
+    try {
+      triggerOf(additions, id);
+    } catch (error) {
+      if (error instanceof LensConfigError) return error.message;
+      throw error;
+    }
+  }
+  return null;
+}
+
+function mapValueProblem(
+  entry: unknown,
+  spec: TypeSpec,
+  key: string,
+): string | null {
+  const mapping = mappingFieldsOf(spec);
+  if (mapping !== null) {
+    if (!isRecord(entry)) return `entry ${key} must be a mapping`;
+    return mappingEntryProblem(entry, mapping, `entry ${key}`);
+  }
+  const problem = specProblem(entry, spec);
+  return problem === null ? null : `entry ${key} ${problem}`;
+}
+
 function mapProblem(value: unknown, field?: Field): string | null {
   if (!isRecord(value)) return "must be a mapping";
+  if (field?.path === "review.lenses.triggers") {
+    const lens = lensTriggersProblem(value);
+    if (lens) return lens;
+  }
   for (const [key, entry] of Object.entries(value)) {
     if (field?.keys && !field.keys.includes(key))
       return `has unknown key ${key} (known: ${field.keys.join(", ")})`;
-    const problem = specProblem(entry, field?.values_type ?? "string");
-    if (problem) return `entry ${key} ${problem}`;
+    const problem = mapValueProblem(entry, field?.values_type ?? "string", key);
+    if (problem) return problem;
   }
   return null;
 }
@@ -383,6 +732,7 @@ const TYPE_PROBLEMS: Record<
   boolean: (value) =>
     typeof value === "boolean" ? null : "must be true or false",
   integer: integerProblem,
+  number: numberProblem,
   enum: enumProblem,
   list: listProblem,
   map: mapProblem,
@@ -427,15 +777,37 @@ function knownKeys(index: SchemaIndex, prefix: string): string[] {
     .map((p) => p.slice(prefix.length + 1).split(".")[0] ?? "");
 }
 
-/** A known field's value: null where it is not nullable, the wrong shape, an older name. */
+/** The error for a `null` the skills refuse at `path`. */
+function refusedNullFinding(path: string): Finding {
+  return {
+    id: `null:${path}`,
+    severity: "error",
+    message: `${path} is null, which the skills refuse rather than read as not set; remove it or give it a value`,
+  };
+}
+
+/** A field only the host may set, in the file the audit judges: refused whatever its value. */
+function userOnlyFinding(path: string): Finding {
+  return {
+    id: `user-only:${path}`,
+    severity: "error",
+    message: `${path} is the host's to set, in its user file: every skill refuses a repository's file that sets it, whatever its value, so remove it here (CONFIGURATION.md § Configuration layers)`,
+  };
+}
+
+/** A known field's value: only the host's to set, null where it is not nullable, the wrong shape, an older name. */
 function knownFieldFindings(
+  index: SchemaIndex,
   path: string,
   value: unknown,
   field: Field,
 ): Finding[] {
+  if (field.user_only) return [userOnlyFinding(path)];
   const findings: Finding[] = [];
   const problem = value === null ? null : typeProblem(value, field.type, field);
-  if (value === null && !field.nullable)
+  if (value === null && index.schema.null_refused.includes(path))
+    findings.push(refusedNullFinding(path));
+  else if (value === null && !field.nullable)
     findings.push({
       id: `null:${path}`,
       severity: "info",
@@ -474,13 +846,19 @@ function unknownKeyFinding(
   };
 }
 
-/** A section's findings: none when null, an error when not a mapping, else its keys'. */
+/**
+ * A section's findings: none when null (an error where the skills refuse a
+ * null section), an error when not a mapping, else its keys'.
+ */
 function sectionFindings(
   index: SchemaIndex,
   path: string,
   value: unknown,
 ): Finding[] {
-  if (value === null) return [];
+  if (value === null)
+    return index.schema.null_refused.includes(path)
+      ? [refusedNullFinding(path)]
+      : [];
   if (!isRecord(value))
     return [
       {
@@ -508,8 +886,16 @@ function keyFindings(
         message: `${key} is refused: ${index.schema.refused[key]}`,
       },
     ];
+  if (!prefix && Object.hasOwn(index.schema.retired, key))
+    return [
+      {
+        id: `retired:${key}`,
+        severity: "info",
+        message: `${key} no longer has an effect: ${index.schema.retired[key]}`,
+      },
+    ];
   const field = index.byPath.get(path);
-  if (field) return knownFieldFindings(path, value, field);
+  if (field) return knownFieldFindings(index, path, value, field);
   if (index.prefixes.has(path)) return sectionFindings(index, path, value);
   return [unknownKeyFinding(index, prefix, key, path)];
 }
@@ -527,8 +913,8 @@ function walk(
 /**
  * Check a parsed configuration against the schema. Reports every key the
  * schema does not know (an error inside a strict map, a warning elsewhere,
- * since the skills ignore it there), every refused section, every value of
- * the wrong shape and every field kept under a deprecated name.
+ * since the skills ignore it there), every refused or retired section, every
+ * value of the wrong shape and every field kept under a deprecated name.
  */
 export function checkConfig(
   config: Record<string, unknown>,

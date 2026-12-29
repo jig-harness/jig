@@ -5,20 +5,21 @@
  * nothing when it is off, so the switch is decided by scripts, not by
  * instructions.
  */
+import { formatJson } from "../../../../shared/json-out.ts";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { isAbsolute, join, type posix, resolve } from "node:path";
 import {
   consumerRoot,
-  readConfig,
+  layeredConfig,
   withSource,
 } from "../../../../shared/consumer.ts";
+import { splitCommandWords } from "../../../../shared/command-words.ts";
+import { DEFAULT_REFLECTION_TIMEOUT_SEC } from "../../../../shared/repo-commands.ts";
 import { isMapping, jigHome } from "../../../../shared/config-layers.ts";
 import { notionId } from "./notion/ids.ts";
-
-/** A `reflection` setting that cannot be used, naming the field. */
-export class SettingError extends Error {
-  override name = "SettingError";
-}
+import { classSeedSources, type ClassSeedSource } from "./class-seeds.ts";
+import { SettingError } from "./setting-error.ts";
+export { SettingError } from "./setting-error.ts";
 
 export const STORE_KINDS = [
   "filesystem",
@@ -46,6 +47,11 @@ export interface ReflectionSettings {
   escalateAfter: number;
   timeoutSec: number;
   mode: Mode;
+  /**
+   * Ordered vocabulary sources, read on call: their files are read only by
+   * gather, so only `gather` can fail on them.
+   */
+  classSeedSources: () => ClassSeedSource[];
 }
 
 /**
@@ -60,34 +66,42 @@ export type Reflection =
 const DEFAULTS = {
   store: "filesystem" as StoreKind,
   escalateAfter: 3,
-  timeoutSec: 120,
+  timeoutSec: DEFAULT_REFLECTION_TIMEOUT_SEC,
   mode: "quick" as Mode,
 };
 
-/** `~` and `~/…` name the home directory; a relative path is the repository's. */
-export function expandPath(raw: string, root = consumerRoot()): string {
-  if (raw === "~") return homedir();
-  if (raw.startsWith("~/") || raw.startsWith("~\\"))
-    return join(homedir(), raw.slice(2));
-  return isAbsolute(raw) ? raw : resolve(root, raw);
-}
+/** The path rules a path setting is expanded under: this machine's, or another machine's where its setting is read from here. */
+export type PathRules = Pick<typeof posix, "isAbsolute" | "join" | "resolve">;
 
 /**
- * Split a command line into words: spaces separate them, single or double
- * quotes keep spaces inside one, and no shell runs it, so the same setting
- * behaves alike on every operating system.
+ * `~`, `~/…` and `~\…` name `home`; a relative path is `root`'s; `rules`
+ * are the path rules of the machine the path is on. The one statement of
+ * how a path setting is read, so a reader that resolves a setting for
+ * another machine (the Orca workspace tool, for a worktree on a server's
+ * host) expands it exactly as this skill does there.
  */
+export function expandPathWith(
+  raw: string,
+  root: string,
+  home: string,
+  rules: PathRules = { isAbsolute, join, resolve },
+): string {
+  if (raw === "~") return home;
+  if (raw.startsWith("~/") || raw.startsWith("~\\"))
+    return rules.join(home, raw.slice(2));
+  return rules.isAbsolute(raw) ? raw : rules.resolve(root, raw);
+}
+
+/** `expandPathWith` for this machine: its home directory and path rules. */
+export function expandPath(raw: string, root = consumerRoot()): string {
+  return expandPathWith(raw, root, homedir());
+}
+
+/** Split a command line into words without a shell (`splitCommandWords`). */
 export function splitWords(line: string): string[] {
-  const words: string[] = [];
-  // A word is a run of unquoted non-space characters and quoted stretches.
-  const word = /(?:[^\s'"]+|'[^']*'|"[^"]*")+/g;
-  for (const match of line.matchAll(word))
-    words.push(match[0].replace(/'([^']*)'|"([^"]*)"/g, "$1$2"));
-  const rest = line.replace(word, "");
-  const unclosed = /['"]/.exec(rest);
-  if (unclosed !== null)
-    throw new SettingError(`unclosed ${unclosed[0]} in "${line}"`);
-  return words;
+  const words = splitCommandWords(line);
+  if (!words.ok) throw new SettingError(`${words.failure.reason} in "${line}"`);
+  return words.value;
 }
 
 const KNOWN = [
@@ -101,6 +115,8 @@ const KNOWN = [
   "escalate_after",
   "timeout_sec",
   "mode",
+  "classes",
+  "classes_from",
 ];
 
 function oneOf<T extends string>(
@@ -293,17 +309,30 @@ export function parseReflection(
       MAX_TIMEOUT_SEC,
     ),
     mode: oneOf(section.mode, MODES, "mode", DEFAULTS.mode),
+    classSeedSources: () => [],
   };
 }
 
 /** The repository's reflection settings, from every configuration layer. */
 export function reflectionSettings(): Reflection {
-  const values = readConfig();
+  const config = layeredConfig();
+  const { values } = config;
+  let settings: Reflection;
   try {
-    return parseReflection(values.reflection);
+    settings = parseReflection(values.reflection);
   } catch (error) {
     throw withSource(values, "reflection", error);
   }
+  if (!settings.on) return settings;
+  // Evaluated by `gather` alone: a mistake in a vocabulary must not stop the
+  // journal or the review of stored findings. It validates every active layer,
+  // including a lower layer the merged read would replace, and its error names
+  // that layer's source.
+  return {
+    ...settings,
+    classSeedSources: () =>
+      classSeedSources(config.layers, (path) => expandPath(path)),
+  };
 }
 
 /**
@@ -317,4 +346,16 @@ export function reflectionSwitch(): boolean | Error {
   } catch (error) {
     return error instanceof Error ? error : new Error(String(error));
   }
+}
+
+/** Run `run` with the reflection settings, or report `{on: false}` and stop. */
+export async function whenReflectionOn(
+  run: (settings: ReflectionSettings) => number | Promise<number>,
+): Promise<number> {
+  const settings = reflectionSettings();
+  if (!settings.on) {
+    console.log(formatJson({ on: false }));
+    return 0;
+  }
+  return run(settings);
 }

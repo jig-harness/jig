@@ -8,52 +8,94 @@ import { isDigits } from "./../cli.ts";
 import {
   ciRepairRounds,
   finalCiWitnessPolls,
-  MAILBOX_STOPPED_EXIT,
-  MAILBOX_PAUSE_TIMEOUT_EXIT,
-  SINGLE_INSTANCE_LOCK_EXIT,
+  FINAL_CI_POLL_SECONDS,
+  finalRegateLimit,
+  releaseProofAttempts,
 } from "./settings.ts";
 
 import { FinalCiWait } from "./../final-ci-wait.ts";
 
-import { waitAtMailboxCheckpoint } from "./mailbox.ts";
+import { statusViewFlags } from "./final-regate.ts";
 
-import { driverRuntime } from "./runtime.ts";
+import { infraRecoveryBudget } from "./infra-recovery.ts";
+
+import { mailboxCheckpointOrExit } from "./mailbox.ts";
 
 import type { DriveRoundContext } from "./round-context.ts";
 
 import { runRoundIteration } from "./round-step.ts";
 
+import { clearPassRetries, prReadsClosed } from "./restart.ts";
+
+import type { CircuitLimits } from "./circuit-breaker.ts";
+import { ledgerRenewal } from "./ledger.ts";
+import {
+  roundBoundaryTakeoverCheck,
+  standDownOnNewerClaim,
+} from "./takeover-check.ts";
+
 interface DriverRoundOptions {
   pr: string;
   mailboxDir: string;
+  /** This driver's generation, which an addressed mailbox `stop` names. */
+  generation: number;
   keepDraft: boolean;
   dryRun: boolean;
   agent: string[];
+  routingStage: DriveRoundContext["routingStage"];
+  passModelOverride: boolean;
+  /** Whether the pass command as given to `drive.ts` named a model (a provider pin). */
+  passCommandNamesModel: boolean;
   held: DriveLock[];
   maxRoundsN: number;
+  /** The passes allowed on one head: the base budget, which a re-arm resets rather than raises. */
+  maxAttemptsN: number;
+  /** The round ceiling and wall-clock cap (`circuit-breaker.ts`). */
+  circuit?: CircuitLimits;
   forward: string[];
   probeFlags: string[];
   markReadyPolicy: MarkReady;
+  /** `drive.pass_deadline_retries`, resolved before the locks were taken. */
+  deadlineRetryBudget: number;
+  /** `drive.pass_transport_retries`, resolved before the locks were taken. */
+  transportRetryBudget: number;
+  /** What the first pass is told: a takeover, the answers a re-arm read, the stop it was armed after. */
+  firstPassNotice: string;
+  settleWorktree?: boolean;
+  escalateConflicts?: boolean;
+  /** The tree's edits at arm are a stalled or deadline-stopped drive's, which this drive finishes (`stop-pickup.ts`). */
+  inheritsEdits?: boolean;
 }
 
 export async function runDriverRounds({
   pr,
   mailboxDir,
+  generation,
   keepDraft,
   dryRun,
   agent,
+  routingStage,
+  passModelOverride,
+  passCommandNamesModel,
   held,
   maxRoundsN,
+  maxAttemptsN,
+  circuit,
   forward,
   probeFlags,
   markReadyPolicy,
+  deadlineRetryBudget,
+  transportRetryBudget,
+  firstPassNotice,
+  settleWorktree = false,
+  escalateConflicts = false,
+  inheritsEdits = false,
 }: DriverRoundOptions): Promise<number> {
   const passes = 0;
   // Whether THIS run fired the draft→Ready transition. Not the durable claim —
-  // that answers "has it ever been marked", which is the wrong question for a
-  // convergence report. What the operator needs to know is that the reviewers
-  // which skip drafts were summoned moments ago and have not answered yet, and
-  // that is true only of the run that did the summoning.
+  // that answers "has it ever been marked", which is the wrong question here.
+  // The wait for the reviewers that skip drafts must tolerate a forge that
+  // has not yet shown the mark, and that holds only for the run that made it.
   const markedReadyThisRun = false;
   // Whether the transition was left in ANOTHER driver's hands. Reported
   // separately from `markedReadyThisRun` because it is a different fact with a
@@ -102,7 +144,7 @@ export async function runDriverRounds({
   const prevFingerprint: string | null = null;
   const noopRounds = 0;
   // Repair-round budgets. In-memory for the reason `ciRepairRounds`
-  // documents — a new `DriveState` field would refuse every state file written
+  // documents — a new `DriveState` field would refuse every stored state written
   // before it existed, stopping the whole fleet's in-flight drives — and on
   // the `noopRounds` precedent directly above, whose reset-across-restarts
   // semantics operators already know from the skill's `README.md`.
@@ -115,6 +157,7 @@ export async function runDriverRounds({
   // iteration and compared against its counter in the same expression.)
   const ciRepairBudget = ciRepairRounds();
   const ciRepairs = 0;
+  const ciInfra = infraRecoveryBudget();
   const conflictRepairs = 0;
   // Consecutive "converged, nothing failing, but no fresh required-check
   // witness" polls — bounded for the reason that branch documents. `0`
@@ -124,34 +167,36 @@ export async function runDriverRounds({
   // The head `witnessWaits` is counting against — see the reset at its own
   // branch for why the count is per-head rather than per-drive.
   const witnessWaitHead = "";
-  const finalCiWait = new FinalCiWait(pr);
-  const pauseMaxRaw = process.env.DRIVE_PR_PAUSE_MAX_SEC ?? "1800";
-  const pauseMaxSec =
-    isDigits(pauseMaxRaw) &&
-    Number(pauseMaxRaw) >= 1 &&
-    Number(pauseMaxRaw) <= 86400
-      ? Number(pauseMaxRaw)
-      : 1800;
-  const mailboxCheckpoint = async (): Promise<"clear" | "resumed" | number> => {
-    const outcome = await waitAtMailboxCheckpoint(mailboxDir, pr, pauseMaxSec);
-    switch (outcome) {
-      case "clear":
-      case "resumed":
-        return outcome;
-      case "stopped":
-        return MAILBOX_STOPPED_EXIT;
-      case "pause-timeout":
-        return MAILBOX_PAUSE_TIMEOUT_EXIT;
-      case "compromised":
-        console.error(
-          `drive.ts: the ${driverRuntime.compromised} lock was recovered by another driver at a mailbox checkpoint — stopping.`,
-        );
-        return SINGLE_INSTANCE_LOCK_EXIT;
-      case "unreadable":
-        return 1;
-    }
+  // A successful unlabel whose timeline witness stays unreadable otherwise
+  // re-enters convergence forever without charging a round or witness poll.
+  const releaseProofWaits = 0;
+  const releaseProofKey = "";
+  const releaseProofWaitLimit = releaseProofAttempts();
+  const finalCiWait = new FinalCiWait(
+    pr,
+    undefined,
+    undefined,
+    FINAL_CI_POLL_SECONDS * 1000,
+  );
+  const mailboxOnly = (): Promise<"clear" | "resumed" | number> =>
+    mailboxCheckpointOrExit(
+      { dir: mailboxDir, pr, generation },
+      ledgerRenewal(pr),
+    );
+  // The claim check only before a pass, not on every checkpoint: a quota
+  // wait polls the mailbox every few seconds for hours, and the claims are a
+  // forge read.
+  const mailboxCheckpoint = async (opts?: {
+    beforePass?: boolean;
+  }): Promise<"clear" | "resumed" | number> => {
+    const outcome = await mailboxOnly();
+    if (outcome !== "clear" || opts?.beforePass !== true) return outcome;
+    return (await standDownOnNewerClaim(pr, { beforePass: true })) ?? outcome;
   };
   const context: DriveRoundContext = {
+    backlogVerificationHeads: new Set(),
+    settleWorktree,
+    escalateConflicts,
     prevFingerprint,
     noopRounds,
     readyMarkFailures,
@@ -164,16 +209,51 @@ export async function runDriverRounds({
     readyLeftToOtherDriver,
     readyFlippedToDraftBeforeRecord,
     finalCiWait,
+    readyReviewers: {
+      lastRead: null,
+      unreadableSaid: false,
+      wait: null,
+      reGatedHead: null,
+    },
     witnessWaits,
+    releaseProofWaits,
+    releaseProofKey,
+    releaseProofWaitLimit,
     ciRepairs,
     ciRepairBudget,
+    ciInfra,
     dryRun,
     agent,
+    routingStage,
+    passModelOverride,
+    passCommandNamesModel,
+    passIdentity: null,
     mailboxCheckpoint,
+    roundBoundaryTakeoverCheck: roundBoundaryTakeoverCheck(pr),
     held,
     witnessWaitHead,
     witnessWaitLimit,
+    statusView: statusViewFlags(forward),
+    finalRegates: 0,
+    finalRegateKey: "",
+    finalRegateLimit: finalRegateLimit(),
     maxRoundsN,
+    maxAttemptsN,
+    ...(circuit === undefined ? {} : { circuit }),
+    budgetAtLimit: false,
+    deadlineRetryBudget,
+    transportRetryBudget,
+    stallExtraRound: false,
+    stallNarrative: null,
+    passNotice: "",
+    carriedNotice: firstPassNotice,
+    inheritedHead: "",
+    unpushedNotice: "",
+    uncommittedMeasured: null,
+    // Edits found at arm are left alone as a person's, unless the drive is
+    // armed after a stall that left them: then none were there before it.
+    uncommittedBeforePass: inheritsEdits ? "" : null,
+    inheritsOperation: inheritsEdits,
   };
   for (;;) {
     {
@@ -185,7 +265,21 @@ export async function runDriverRounds({
         markReadyPolicy,
       );
       if (stage === "continue") continue;
-      if (stage !== null) return stage;
+      if (stage === null) continue;
+      return dryRun ? stage : await endDrive(pr, stage);
     }
   }
+}
+
+/**
+ * The drive is over once it converged or the PR closed: its pass-deadline
+ * restarts stop counting against a later drive. A stop 5 clears the count only
+ * when a read confirms the closure, since a pass can exit 5 on its own. A count
+ * that could not be cleared ends the drive as a failure, so it is not reported
+ * over as an ordinary end.
+ */
+async function endDrive(pr: string, stage: number): Promise<number> {
+  if (stage !== 0 && stage !== 5) return stage;
+  if (stage === 5 && !(await prReadsClosed(pr))) return stage;
+  return (await clearPassRetries(pr)) ? stage : 1;
 }

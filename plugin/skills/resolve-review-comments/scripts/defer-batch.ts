@@ -1,221 +1,30 @@
 #!/usr/bin/env bun
+import {
+  summaryEntryKey,
+  headingEntryKey,
+  entryHeadings,
+  hasEntry,
+} from "./lib/deferred-identity.ts";
+export { summaryEntryKey, headingEntryKey, entryHeadings, hasEntry };
+import { deferBatchCommand } from "./lib/defer-batch-command.ts";
 import { retryAttempts, retryDelay, wait } from "../../../shared/retry.ts";
 /**
- * Find-or-create the per-PR+Type BATCH follow-up issue for a deferred review
- * finding, append the finding as a self-contained entry, and print the issue
- * link for the `**deferred**` reply — the mechanized path behind
- * references/deferral-protocol.md § Batching is the default.
- *
- * Batching is the protocol's default because filing a fresh issue per finding
- * is the path of least resistance mid-round, and left to that path almost
- * nothing gets batched. This script makes the batch cheaper than a fresh issue
- * — one command, no Linear UI, an idempotent append.
+ * File deferred findings through the configured tracker interface. One open
+ * backlog batch per repository, pull request and type holds their entries,
+ * highest priority and union of categories. Native related links preserve the
+ * originating issue and its epic; a new batch never receives a parent.
  *
  * Usage:
- *   defer-batch.ts [--batch] <PR#> <type> \
- *     (--thread-url <url> | --comment-url <url> --fingerprint <marker-safe>) \
- *     --reason <text> \
- *     --severity <blocker|high|medium|low|unknown> --category <cat|unknown> \
- *     --originating <TEAM-1234|none> [--team <KEY>] \
- *     [--fix <text>] [--size xs|small] [--repo-label <name>] \
- *     [--labels a,b] [--no-parent --no-parent-reason <text>] \
- *     [--repo-slug owner/name] [--dry-run]   < finding.txt
+ *   defer-batch.ts <PR> <type> --thread-url <url> --reason <text>
+ *     --severity <severity> --category <category> --originating <key|none>
+ * Read the finding from stdin. For a summary finding, replace --thread-url
+ * with --comment-url <url> --fingerprint <key>. --dry-run writes nothing.
  *
- *   `--severity` is REQUIRED, matching `--reason`/`--originating` — the bug
- *   this closes (follow-up issues filed with no Linear priority) is severity
- *   being silently dropped, so an optional flag would just reproduce the same
- *   failure with an escape hatch. It sets
- *   the batch's Linear `priority` field (see `SEVERITY_TO_PRIORITY`) on both
- *   the CREATE and APPEND paths, escalating an existing batch's priority but
- *   never downgrading it. Same vocabulary and flag name as
- *   `triage-ladder.ts --severity`, imported from `./lib/ladder.ts` rather than
- *   re-pinned.
- *
- *   `--category` is REQUIRED, matching `--severity` — mirrors
- *   `triage-ladder.ts`'s own requirement: an omitted flag is
- *   indistinguishable from an explicit `unknown` and could silently discard a
- *   real parsed value. It is recorded in the entry text only
- *   (`**Category**: <token>`) — it has no Linear label side-effect.
- *   When reviewer emission is available, pass `unknown` explicitly only for
- *   a finding whose reviewer genuinely emitted no `🏷️ category:` tag — never
- *   as a stand-in for an omitted flag.
- *
- *   `--dry-run` previews without writing, and resolves and validates every
- *   label first — a preview that skipped that printed "would create" for a
- *   command the real run aborts.
- *
- *   <type> is the Type-group label the batched findings share, from the
- *   repository's declared taxonomy (bug, feature, infra, docs, chore) — it is
- *   in the title because it is the lookup key.
- *   The reviewer's FINDING text is read from STDIN, never from an argument:
- *   review text routinely contains backticks/$( )/$VAR that a shell argument
- *   would evaluate or drop before the script runs (the same reason reply bodies use stdin). Use a quoted heredoc (<<'EOF') or a file.
- *
- *   `--thread-url` must be a review-thread permalink on THIS repository and
- *   THIS PR. A summary-only finding instead uses `--comment-url` for the PR
- *   conversation-comment permalink plus the reviewer's stable marker-safe
- *   `--fingerprint`. The source is both the audit backlink and the basis of
- *   the idempotency key, so a URL from anywhere else files the entry under a
- *   key no later run for the real finding can match. `--reason`, `--fix` and
- *   `--no-parent-reason` are rendered as raw Markdown and must be SINGLE
- *   LINES — a newline in one forges the `### <url>` heading that keys the
- *   append, which would report a later real deferral as already present.
- *
- * Behaviour:
- *   - FIND: searches open issues whose title is exactly
- *     `PR #<N> <type> review follow-ups` (case-insensitive) — keyed on the
- *     TITLE, deliberately not on `pr-followup`, because filtering by that
- *     label made a batch missing it invisible and the helper then minted a
- *     second issue under a key that already had one; it is a run-independent
- *     mandatory label, so the batch is found and the label reconciled onto it
- *     — AND which do not
- *     carry a DIFFERENT Repo label — the title carries no repository, so
- *     another repo's PR of the same number and Type mints an identically
- *     titled batch, and appending to it files the deferral into someone
- *     else's backlog. A candidate carrying NO Repo label ABORTS the run: it
- *     is ambiguous rather than ours, and claiming it would both misfile the
- *     finding and stamp that issue with this repo's label. A candidate whose
- *     TYPE disagrees with the title aborts too — Type is the lookup key, so
- *     the batch is mislabelled and appending would file the finding under a
- *     Type that decides which findings may share the batch. An API failure
- *     ABORTS — it is never read as "not found", because create-on-error is how
- *     duplicate batch keys are minted . A TRUNCATED page aborts for the same reason: a batch sitting
- *     past the requested page reads as absent, and the helper would mint a
- *     second issue under the key it exists to keep unique — so every Linear
- *     connection this script reads is checked for `hasNextPage` and refuses
- *     rather than acting on a partial view. Two open issues under one key is
- *     a pre-existing defect: the oldest wins the append and the others are
- *     named on stderr. Find-then-create is likewise not atomic and Linear has
- *     no unique-title constraint, so two runs that both saw no candidate both
- *     create. That cannot be PREVENTED here for the same reason the append
- *     race cannot, but it is NOTICED: a create re-queries the key afterwards
- *     and names any duplicate loudly, so the run that made the mess reports it
- *     rather than leaving it for whoever reads the tracker next. Merging them
- *     stays a human call — closing someone else's issue is not a deferral
- *     helper's decision.
- *   - CREATE (when absent): title per the protocol; labels = `pr-followup` +
- *     <type> + size (default `small`) + consumer-configured repo label +
- *     the originating issue's inherited context labels (`agent:*`,
- *     `domain:*`, `codearea:*`) + `--labels` extras; parent = the originating
- *     issue's own parent (one level up, per the protocol — `--no-parent`
- *     for the domain-mismatch judgment, which requires `--no-parent-reason`
- *     because the protocol files a parentless follow-up only with the
- *     mismatch stated in its description); on the protocol's PARENTLESS rows,
- *     the originating issue's project and milestone, so the follow-up stays
- *     in its planning context; a `related` link back to the originating
- *     issue — unless the originating issue is ITSELF an epic (it carries the
- *     workspace's `epic` flag label — that label and nothing else, since a
- *     child-bearing issue is usually a mid-tree grouping with a real epic
- *     parent), which is a row of the
- *     protocol's table in its own right: that batch is filed PARENTLESS with
- *     the originating issue's project and milestone, so a nested epic's batch
- *     is not silently hung off the grandparent. Any required label the
- *     workspace cannot resolve aborts the
- *     create, as does a `<type>` outside the repository's DECLARED Type
- *     taxonomy (`BATCH_TYPES`, loaded from consumer configuration) or a `<type>`/`--size`/`--repo-label` that is not actually
- *     in Linear's Type/Size/Repo group — the two answer different questions,
- *     "is it one of ours" and "is it a Type at all" — a `--labels` extra that sits
- *     in one of those single-valued groups (it would file two Size labels on
- *     one issue), and a create with no `agent:*`/`domain:*`/`codearea:*`
- *     label to apply — a batch issue filed without its mandatory groups is
- *     tracker noise with provenance. The Context check is the PREFIX filter,
- *     not a count of labels supplied: `--labels manual-ops` supplies a label
- *     without supplying a context one.
- *   - APPEND: adds the entry (source-backed identity heading, quoted finding, reason,
- *     optional fix sketch) to the description. Idempotent on the entry's
- *     HEADING LINE (`### <key>`), not on a substring search for the URL: one
- *     thread URL is a prefix of another (`…_r1` inside `…_r10`) and a URL
- *     quoted inside a neighbouring finding matches too, either of which
- *     reports `alreadyPresent` for a finding never recorded. The
- *     read-modify-write is not atomic and Linear takes a WHOLE description,
- *     so a concurrent writer's replacement can erase this entry. `labelIds` is
- *     a whole-set replacement for the same reason, so a concurrent run can
- *     equally erase the labels this one added. BOTH effects are therefore
- *     VERIFIED by re-reading the issue after the write and rebuilding from
- *     what is live — the description re-appended, the label set re-UNIONed
- *     against the latest read rather than a stale snapshot — up to a small
- *     retry bound, aborting rather than reporting success if either did not
- *     survive. Without that, the loser of the race printed a ready
- *     `**deferred**` reply, and `labelsAdded` claimed a reconciliation that
- *     never persisted.
- *
- *     What is verified is the CLAIM the reply makes, not this run's own
- *     edits: the entry is checked even when it was already present and this
- *     run appended nothing (a concurrent replacement can erase a PRE-EXISTING
- *     entry), and the label check is the whole batch contract via
- *     `batchContractHolds` rather than just the labels this run added (a
- *     replacement can drop a mandatory label that predates the run, which a
- *     "did my additions land" test never asks about). The verification
- *     therefore runs even on the nothing-to-write path, since that path still
- *     prints a ready reply.
- *
- *     That verification NARROWS the race; it does not close it, and it must
- *     not be read as a guarantee. The interleaving A-write → A-verify →
- *     B-write(stale) → B-verify passes on both sides while B has already
- *     erased A's entry. Closing it needs compare-and-swap or a lock, and
- *     Linear's API offers neither — `issueUpdate` has no conditional form,
- *     and a filesystem lock would only serialize runs on ONE machine, which
- *     is a guarantee this script cannot make about where it is invoked from.
- *     What the verification does buy is that the COMMON interleavings become
- *     a loud abort instead of a silent loss. The residual is a genuinely
- *     concurrent second writer on the same PR+Type batch.
- *   - RECONCILE (on every append, not only at create): the batch is brought
- *     back to the contract each run, because create is several effects and
- *     only the first is retried by find-or-create. Missing CONTEXT labels
- *     (`inherited` + `--labels`) are added ONLY once ownership is settled —
- *     an incoming `agent:`/`domain:` set that shares NO label at all with the
- *     batch's own aborts before reconciliation runs at all
- *     (`ownerDomainMismatches`), per the protocol's different-owner rule
- *     (lines 105-108); any overlap counts as shared ownership, since both
- *     groups are multi-valued (`pick: "1-3"`) and ordinary triage can add a
- *     second label to an already-filed batch. `codearea:*` is exempt from
- *     that check and reconciles additively regardless. A single-valued group (Type/Size)
- *     that is ABSENT is filled, while a differing SIZE is kept and reported —
- *     the group is satisfied, both values are legitimate, and adding the
- *     second label would violate the taxonomy in the name of repairing it. A
- *     differing Type aborts instead, per FIND above; Repo never reaches here;
- *     and MORE THAN ONE label in any single-valued group aborts, since that
- *     group is then not satisfied at all and which value governs is
- *     undecidable. Reconciliation is deliberately scoped to what has a
- *     RUN-INDEPENDENT correct value — the mandatory label groups, and a
- *     `related` link to this run's originating issue, which is additive —
- *     `pr-followup` included, since a batch that lost it stops being
- *     discoverable at all. It
- *     does NOT touch the batch's PLACEMENT (parent epic, project, milestone):
- *     those are single-valued and belong to whichever originating issue filed
- *     the batch FIRST, so a later run's originating issue is not authoritative
- *     over them and repairing them would reparent the batch under whichever
- *     epic happened to defer last. A
- *     missing `related` link back to the originating issue is created —
- *     without which an `issueRelationCreate` that failed after a successful
- *     create left the batch permanently unlinked, since the next run takes
- *     the append branch and nothing there retried it. The Context group FAILS
- *     CLOSED here exactly as at create: a batch with no context label that
- *     this run cannot repair aborts rather than warning, because the operator
- *     can re-run with `--labels` — the refusal is retryable, whereas a warning
- *     ships a `**deferred**` reply for a batch that still violates the
- *     contract.
- *   - DRY-RUN reports what each path WOULD do and returns `dryRun: true` from
- *     both, never the ordinary success output — that output carries a ready
- *     `**deferred**` reply, and a caller acting on it resolves a thread whose
- *     finding was never persisted.
- *
- * Every mutation's `success` is CHECKED. Linear returns `success: false`
- * without a top-level GraphQL error, so discarding it reports a persisted
- * entry that does not exist — and the caller resolves the review thread with
- * no tracked finding behind it.
- *
- * Output (stdout, JSON): { identifier, url, title, created, appended,
- * alreadyPresent, labelsAdded, relatedLinked } — plus a ready-to-adapt
- * `**deferred**` reply line on stderr. Exit 0 on success, 2 on usage, 1 on
- * API/env failure.
- *
- * Auth: LINEAR_API_TOKEN (the repo's script-side convention —
- * consumer environment), with
- * LINEAR_API_KEY accepted as a fallback (the name many environments export). Calls are bounded at 30s each, mirroring GH_CALL_TIMEOUT.
- *
- * On Windows, invoke through the runtime (`bun defer-batch.ts …`) — a shebang
- * only carries the POSIX direct-execution path.
+ * The command boundary in lib/defer-batch-command.ts validates inputs and
+ * delegates to the governed tracker adapter. Its JSON result names the issue,
+ * whether it was created and whether the finding was already present.
+ * Existing exported Linear helpers remain available to their callers; they
+ * do not supply the command-line filing path.
  */
 
 import {
@@ -225,6 +34,7 @@ import {
 } from "../../../shared/consumer.ts";
 import {
   DEFAULT_TRACKER_LABELS,
+  isEpic,
   parseTrackerLabels,
 } from "../../../shared/tracker-labels.ts";
 import { fail, readStdinAll, runMain } from "../../../shared/cli.ts";
@@ -233,30 +43,31 @@ import {
   CATEGORY_UNKNOWN,
   SEVERITY_UNKNOWN,
 } from "./lib/ladder.ts";
+import {
+  priorityAfterSeverity,
+  priorityReflectsSeverity,
+  priorityText,
+  SEVERITY_TO_PRIORITY,
+} from "./lib/severity-priority.ts";
 import { type Clock, systemClock } from "../../../shared/clock.ts";
+import {
+  batchKeyMarker,
+  batchTitle,
+  hasBatchKey,
+  leadingKeyLine,
+  descriptionForRepair,
+  initialDescription,
+  keyComponentError,
+  type NoParentRationale,
+  placementMatchesFreshParent,
+  scaffoldPortion,
+} from "./lib/batch-description.ts";
 
-const LINEAR_API = "https://api.linear.app/graphql";
-const LINEAR_TIMEOUT_MS = 30_000;
-
+import type { LinearClient } from "../../do-item/scripts/lib/tracker/linear-deferral.ts";
+export type { LinearClient } from "../../do-item/scripts/lib/tracker/linear-deferral.ts";
 /**
- * How long the WHOLE run may spend on Linear calls before it is aborted
- * outright, rather than left to the retry loop's attempt count alone.
- *
- * `APPEND_ATTEMPTS` bounds the number of attempts, not the duration of any one
- * awaited `linear(...)` call — a stalled request could otherwise pin the
- * unattended drive loop forever. `LINEAR_TIMEOUT_MS` already caps a single
- * `fetch`, but that cap lived only inside `makeClient`, one implementation of
- * the `LinearClient` port; nothing in the PORT's own type required it, so a
- * test double (or a future client) had no obligation to honor any bound at all,
- * and no caller could bound the loop AS A WHOLE rather than call-by-call.
- * Threading a caller-supplied deadline through the port makes the guarantee
- * part of the CONTRACT every implementation must honor — `makeClient` combines
- * it with its own per-call timeout via `AbortSignal.any`, and `appendWithRetry`
- * checks it directly so a stalled or endlessly-retried run aborts instead of
- * blocking past this ceiling. Generous relative to `LINEAR_TIMEOUT_MS` *
- * `APPEND_ATTEMPTS` (30s × 3 = 90s of pure call time) to leave room for the
- * `RETRY_MAX_MS`-bounded backoff between attempts and the label/relation calls
- * outside the retry loop.
+ * Bound the whole workflow, including retries and backoff. The adapter also
+ * caps each request, while the workflow checks this signal before each call.
  */
 export const RUN_DEADLINE_MS = 5 * 60_000;
 
@@ -294,12 +105,14 @@ const labels = (() => {
   }
 })();
 export const PROVENANCE_LABEL = labels.followup;
-export const EPIC_LABEL = labels.epic;
 export const BATCH_REPOS = consumer.taxonomy?.repos ?? [];
 export const BATCH_TYPES = consumer.taxonomy?.types ?? [];
 export const REVIEW_CATEGORIES = consumer.taxonomy?.categories ?? [];
 const CONTEXT_PREFIXES = consumer.taxonomy?.context_prefixes ?? [];
 const OWNERSHIP_PREFIXES = consumer.taxonomy?.ownership_prefixes ?? [];
+
+/** Where this skill's PRs live; `--repo-slug` covers a fork. */
+export const DEFAULT_REPO_SLUG = consumer.repo_slug ?? "";
 
 /**
  * Is this Size label one a BATCH may carry? Shared by the pre-write gate and
@@ -308,153 +121,6 @@ const OWNERSHIP_PREFIXES = consumer.taxonomy?.ownership_prefixes ?? [];
  */
 export function isBatchableSize(name: string): boolean {
   return (BATCH_SIZES as readonly string[]).includes(name);
-}
-
-/**
- * Linear's `priority` field for each severity token — the priority-preservation
- * rule: without it, follow-up issues carry no priority at all, because severity
- * is accepted by the deferral tooling and then silently dropped on the floor
- * rather than written anywhere.
- *
- * Linear defines urgent=1, high=2, medium=3, low=4, none=0. A blocker maps
- * to urgent because ranking it below high would understate the one severity
- * that should never have been deferred at all (see the contradiction warning
- * in runDeferBatch). The consumer's severity mapping is tested against this
- * map so the deferral and triage tools cannot disagree about priority.
- *
- * This map is a BIJECTION onto Linear's full `{0,1,2,3,4}` priority domain —
- * every priority value has exactly one severity token that produces it, which
- * is what makes `PRIORITY_TO_SEVERITY` (its total, well-defined inverse)
- * possible below.
- */
-export const SEVERITY_TO_PRIORITY: Record<string, number> = {
-  [SEVERITY_UNKNOWN]: 0, // None
-  low: 4,
-  medium: 3,
-  high: 2,
-  blocker: 1, // Urgent
-};
-
-// Fails CLOSED at import time if this map's key set ever drifts from the
-// canonical severity vocabulary. Unlike `SEVERITY_RANK_ORDER` (derived from
-// `CANONICAL_SEVERITIES` below), this map's VALUES — Linear priority numbers
-// — have no derivable relationship to severity tokens, so the map itself
-// must stay hand-written; only its key set can be checked against the
-// accepted vocabulary. Without this, a canonical severity token added to
-// `lib/ladder.ts` with no matching entry here parses fine in `parseArgs`
-// (which validates against `CANONICAL_SEVERITIES` directly) and then
-// silently produces `undefined` from `SEVERITY_TO_PRIORITY[token]` —
-// `priorityAfterSeverity` returns `undefined`, so CREATE sends no `priority`
-// field at all and the severity is accepted and then dropped, exactly the
-// failure class the other boundaries already reject
-// (concurrent-write regression).
-{
-  const expected = new Set([...CANONICAL_SEVERITIES, SEVERITY_UNKNOWN]);
-  const actual = new Set(Object.keys(SEVERITY_TO_PRIORITY));
-  const missing = [...expected].filter((s) => !actual.has(s));
-  const extra = [...actual].filter((s) => !expected.has(s));
-  if (missing.length > 0 || extra.length > 0) {
-    throw new Error(
-      `defer-batch: SEVERITY_TO_PRIORITY's keys no longer match the canonical severity vocabulary` +
-        `${missing.length > 0 ? ` — missing [${missing.join(", ")}]` : ""}` +
-        `${extra.length > 0 ? ` — stale [${extra.join(", ")}]` : ""}. ` +
-        `Update SEVERITY_TO_PRIORITY (and PRIORITY_TO_SEVERITY) to match CANONICAL_SEVERITIES/SEVERITY_UNKNOWN.`,
-    );
-  }
-}
-
-/**
- * The inverse of `SEVERITY_TO_PRIORITY`. Well-defined and total because
- * Linear's `priority` field only ever holds one of exactly `{0,1,2,3,4}`, and
- * `SEVERITY_TO_PRIORITY` is a bijection onto that set — every live priority
- * this script ever reads back from Linear resolves to exactly one severity
- * token here.
- *
- * Needed by `priorityAfterSeverity`/`priorityReflectsSeverity`: a batch's
- * LIVE `priority` is a Linear priority NUMBER, not a severity token, so
- * answering "does this priority already reflect at least this severity"
- * requires converting it back to a severity first and comparing RANKS (see
- * `SEVERITY_RANK_ORDER`) — comparing the raw numbers directly is wrong (see
- * that constant's own doc).
- */
-export const PRIORITY_TO_SEVERITY: Record<number, string> = {
-  0: SEVERITY_UNKNOWN,
-  4: "low",
-  3: "medium",
-  2: "high",
-  1: "blocker",
-};
-
-/**
- * Severity, weakest→strongest, `unknown` lowest of all.
- *
- * Deliberately NOT `SEVERITY_TO_PRIORITY`'s own values, and not derivable
- * from them by numeric comparison: those are Linear PRIORITY numbers, where a
- * lower number is MORE urgent (1 Urgent, 4 Low) except for 0 (None), which is
- * numerically the lowest of all despite being the LEAST severe — the absence
- * of a priority, not a real one. Comparing `SEVERITY_TO_PRIORITY` values
- * directly to decide "which severity is more severe" is therefore wrong in
- * two different ways at once. This is the explicit rank table
- * `severityRank`/`priorityAfterSeverity`/`priorityReflectsSeverity` use
- * instead of ever touching the priority numbers for that comparison.
- *
- * DERIVED from `CANONICAL_SEVERITIES` (already weakest-first per
- * `lib/ladder.ts`'s own doc), not a second hand-copy of it: `parseArgs`
- * validates `--severity` against `[...CANONICAL_SEVERITIES, SEVERITY_UNKNOWN]`
- * — a hand-maintained literal here could silently drift from that list if a
- * token is ever added there, and the failure mode is exactly the bug this
- * file exists to close: `severityRank` would return `-1` (`indexOf` on a miss)
- * for the new token, making `priorityReflectsSeverity` true against EVERY live
- * priority (so a batch is never escalated) and `SEVERITY_TO_PRIORITY[token]`
- * `undefined` (so CREATE sends no `priority` field at all) — severity accepted
- * and then silently dropped, fail-open where the other boundaries already
- * fail closed.
- */
-export const SEVERITY_RANK_ORDER = [SEVERITY_UNKNOWN, ...CANONICAL_SEVERITIES];
-
-/** Where `severity` sits on `SEVERITY_RANK_ORDER` — higher is more severe. */
-export function severityRank(severity: string): number {
-  return SEVERITY_RANK_ORDER.indexOf(severity);
-}
-
-/**
- * Does a batch's LIVE `priority` field already imply a severity at least as
- * severe as `severity`? Converts the live Linear priority number back to its
- * severity token via the total `PRIORITY_TO_SEVERITY` map and compares RANKS
- * (`severityRank`), never the raw priority numbers — see
- * `SEVERITY_RANK_ORDER`'s own doc for why a numeric comparison would be
- * wrong. `?? SEVERITY_UNKNOWN` is defensive only: every priority this script
- * ever reads back from Linear is one of the five `PRIORITY_TO_SEVERITY` keys.
- */
-export function priorityReflectsSeverity(
-  currentPriority: number,
-  severity: string,
-): boolean {
-  const currentSeverity =
-    PRIORITY_TO_SEVERITY[currentPriority] ?? SEVERITY_UNKNOWN;
-  return severityRank(currentSeverity) >= severityRank(severity);
-}
-
-/**
- * The priority a batch's live `priority` field SHOULD have once it also
- * reflects `severity` — NEVER a downgrade, only an escalation or a no-op.
- *
- * A batch may already carry a MORE severe priority than the finding being
- * added (an earlier, worse finding in the same batch), and that must be
- * preserved rather than overwritten down to this finding's own weaker
- * severity — the same "keep the stronger of the two" contract
- * `missingSingleValued`'s Size handling documents for a different field.
- */
-export function priorityAfterSeverity(
-  currentPriority: number,
-  severity: string,
-): number {
-  if (priorityReflectsSeverity(currentPriority, severity)) {
-    return currentPriority;
-  }
-  const priority = SEVERITY_TO_PRIORITY[severity];
-  if (priority === undefined) throw new Error(`Unknown severity '${severity}'`);
-  return priority;
 }
 
 /** How many times an append re-reads and retries against a concurrent writer. */
@@ -526,28 +192,13 @@ async function sleepUnlessAborted(
   }
 }
 
-/** The protocol's lookup key: Type is in the title deliberately. */
-export function batchTitle(pr: string, type: string): string {
-  return `PR #${pr} ${type} review follow-ups`;
-}
-
-/**
- * Does an existing issue title carry this PR+Type batch key? Case-insensitive
- * and whitespace-trimmed — a hand-filed batch issue may vary casing, and a
- * near-miss that spawns a SECOND issue under the same key recreates exactly
- * the noise batching exists to eliminate.
- */
-export function isBatchTitle(title: string, pr: string, type: string): boolean {
-  return title.trim().toLowerCase() === batchTitle(pr, type).toLowerCase();
-}
-
 export interface EntryInput {
   sourceUrl: string;
   /** The exact heading-key idempotency marker; defaults to `sourceUrl`. */
   entryKey?: string;
   finding: string;
   reason: string;
-  /** A `SEVERITY_RANK_ORDER` token — always rendered, even `unknown`. */
+  /** A severity token, or `unknown` — always rendered. */
   severity: string;
   /** A `REVIEW_CATEGORIES` token, or `unknown` — always rendered. */
   category: string;
@@ -595,9 +246,6 @@ export function entryHeading(entryKey: string): string {
   return `### ${entryKey}`;
 }
 
-/** Where this skill's PRs live; `--repo-slug` covers a fork. */
-export const DEFAULT_REPO_SLUG = consumer.repo_slug ?? "";
-
 /**
  * The shape a `--thread-url` must have: a GitHub review-thread permalink on
  * THIS repository and THIS PR.
@@ -644,114 +292,6 @@ export function commentUrlPattern(repoSlug: string, pr: string): RegExp {
  */
 export const FINDING_FINGERPRINT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
-/** Stable, non-linkified heading key for one finding in a sticky comment. */
-export function summaryEntryKey(
-  commentUrl: string,
-  fingerprint: string,
-): string {
-  const match = /#issuecomment-([0-9]+)$/.exec(commentUrl);
-  if (match === null) {
-    throw new Error(`cannot derive a summary entry key from '${commentUrl}'`);
-  }
-  return `ai-review-backlog:issuecomment-${match[1]}:${fingerprint}`;
-}
-
-/**
- * Append `entry` to `description`, idempotently keyed on the entry's HEADING
- * LINE: a re-run after a crash mid-round must not duplicate the entry.
- *
- * The key is a whole trimmed line equal to `### <url>`, not a substring search
- * for the URL. A substring is not evidence the thread has an entry, in two
- * measured ways: one thread URL is a PREFIX of another (`…#discussion_r1` sits
- * inside `…#discussion_r10`), and a URL quoted inside a neighbouring finding's
- * text matches too. Either reports `alreadyPresent` for a finding that was
- * never recorded, and the caller then resolves the review thread with nothing
- * tracking it.
- */
-/**
- * The exact idempotency key an entry heading names, or null if the line is not one.
- *
- * MEASURED: Linear rewrites a bare
- * URL into a markdown link when it stores a description, so the heading this
- * script WRITES is not the heading it reads back —
- * `### https://…#discussion_r1` returns as
- * `### [https://…#discussion_r1](<https://…#discussion_r1>)`. An exact
- * line-equality key therefore never matched after a round trip: every append
- * failed its own post-write verification, the retry loop re-appended, and the
- * issue ended up with the same entry three times before the run aborted.
- *
- * Parsing the URL out and comparing it EXACTLY keeps the property the
- * line-equality key was chosen for — a thread URL that merely prefixes another
- * (`…_r1` inside `…_r10`) still does not match, and a URL quoted inside a
- * neighbouring finding is not on a `###` line at all.
- */
-export function headingEntryKey(line: string): string | null {
-  // 0-3 leading spaces, per CommonMark: that is the range which still parses
-  // as a heading. FOUR or more makes it an indented CODE BLOCK, so a Markdown
-  // example inside a description would otherwise be read as a real entry and
-  // make the helper skip the append — resolving the thread with nothing
-  // tracking it (a legal-but-unexpected indentation must never read as a
-  // real entry). A bare `trim()` erased that distinction.
-  const heading = /^ {0,3}### (.*)$/.exec(line.trimEnd());
-  if (heading === null) return null;
-  const rest = (heading[1] ?? "").trim();
-  const link = /^\[([^\]]*)\]\(<?([^)>]*)>?\)$/.exec(rest);
-  return link ? link[2] || link[1] || "" : rest;
-}
-
-/**
- * The entry headings a description actually contains, skipping anything inside
- * a FENCED code block.
- *
- * CommonMark renders a `### …` line inside ``` or ~~~ as code, not a heading,
- * so counting one as a real entry makes the append skip a finding that was
- * never recorded — the thread then resolves with nothing tracking it. Same
- * failure the indented-code-block bound closed; this is its sibling, and the
- * two together are what "a heading is a heading" actually means here.
- */
-export function entryHeadings(description: string): string[] {
-  const found: string[] = [];
-  // CommonMark's fence rules in full, rather than one clause per round:
-  //  - an opener is 3+ backticks or tildes at 0-3 spaces of indent;
-  //  - a BACKTICK opener may not carry a backtick in its info string;
-  //  - a closer must use the SAME character, be at least as LONG as the
-  //    opener, and carry nothing but whitespace after it.
-  // The length rule is why the opener's length is kept: after a ```` opener a
-  // ``` line is NOT a close, and treating it as one exposes the code beneath
-  // as headings again.
-  let fence: { char: string; len: number } | null = null;
-  for (const line of description.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-    let consumed = false;
-    if (marker !== null) {
-      const fenceText = marker[1] ?? "";
-      const char = fenceText.charAt(0);
-      const len = fenceText.length;
-      const info = marker[2] ?? "";
-      if (fence === null) {
-        if (char !== "`" || !info.includes("`")) {
-          fence = { char, len };
-          consumed = true;
-        }
-        // else: not a legal opener, so fall through and read it as content
-      } else {
-        if (char === fence.char && len >= fence.len && info.trim() === "") {
-          fence = null;
-        }
-        consumed = true; // either the close, or a line inside the fence
-      }
-    }
-    if (consumed || fence !== null) continue;
-    const key = headingEntryKey(line);
-    if (key !== null) found.push(key);
-  }
-  return found;
-}
-
-export function hasEntry(description: string, entryKey: string): boolean {
-  return entryHeadings(description).includes(entryKey);
-}
-
 export function appendEntry(
   description: string,
   entry: string,
@@ -765,180 +305,6 @@ export function appendEntry(
     description: base === "" ? entry : `${base}\n\n${entry}`,
     appended: true,
   };
-}
-
-/**
- * The domain-mismatch exception's audit trail: the protocol requires a
- * parentless follow-up to state WHY no epic holds it and which epic was
- * rejected, so `--no-parent` carries both rather than silently dropping the
- * parent (deferral-protocol.md § Parent).
- */
-export interface NoParentRationale {
-  reason: string;
-  /**
-   * The originating issue's own epic, `''` when it had none to reject, or
-   * `null` when this run genuinely does not KNOW which of those two is
-   * true (a repair reconstructing a wiped description with no rationale of
-   * its own to fall back on — see `noParentRationaleForRepair`). `''` and
-   * `null` render differently in `initialDescription`: `''` is an asserted
-   * fact ("no epic to inherit"), `null` is an admitted gap. Collapsing the
-   * two would assert a fact this run never verified.
-   */
-  rejectedEpic: string | null;
-}
-
-/** The scaffold a freshly created batch issue starts from. */
-export function initialDescription(
-  pr: string,
-  originating: string,
-  noParent?: NoParentRationale,
-): string {
-  const provenance =
-    originating === ""
-      ? `Batch of review deferrals from PR #${pr} (no originating issue — PR has no ticket).`
-      : `Batch of review deferrals from PR #${pr}; originating issue ${originating}.`;
-  const lines = [
-    provenance,
-    "",
-    "Filed per the batch-by-default rule in Jig's resolve-review-comments",
-    "`references/deferral-protocol.md` § Batching",
-    "is the default. Each entry is self-contained: the review-source URL, the",
-    "reviewer's finding quoted, and why it was deferred rather than fixed in the PR.",
-  ];
-  if (noParent !== undefined) {
-    // THREE renderings, not two: `null` must not fall into either asserted
-    // branch below — see `NoParentRationale.rejectedEpic`'s own doc. Only
-    // `''` (a verified fact: this run read the originating issue and it had
-    // no epic) and a real identifier (a verified fact: this run read the
-    // originating issue and rejected its named epic) are assertions this
-    // scaffold is entitled to make.
-    const placement =
-      noParent.rejectedEpic === null
-        ? ""
-        : noParent.rejectedEpic === ""
-          ? " (the originating issue has no epic to inherit)."
-          : ` Originating issue's epic is ${noParent.rejectedEpic} (rejected as unrelated).`;
-    lines.push("", `**No epic parent**: ${noParent.reason}${placement}`);
-  }
-  lines.push("", "## Entries");
-  return lines.join("\n");
-}
-
-/**
- * The no-parent scaffold to use when rebuilding a WIPED description (a
- * hand-filed/partial batch, or a concurrent writer's blank-out mid-append) —
- * derived from the batch's OWN current placement, not this invocation's
- * `noParentRationale`.
- *
- * RECONCILE never touches a batch's `parentId` (see the file header): it
- * belongs to whichever entry filed the batch FIRST, and an append neither
- * changes nor reads it. A repair that rebuilt the scaffold from THIS
- * invocation's own `--no-parent` flag ignored that entirely — an append that
- * happens to pass `--no-parent` onto a batch whose first entry selected a
- * normal epic parent left the issue's `parentId` field untouched (still
- * parented) while its just-rebuilt description asserted
- * `**No epic parent**` and named THIS run's rejected epic, corrupting the
- * placement audit trail a reader relies on. `hasParent` is read from a fresh
- * query of the batch's actual `parent` field, not from `args.noParent`.
- *
- * When the batch genuinely has no parent, `invocationRationale` is NEVER
- * reused here — even when this run happens to have one of its own. Having
- * one only proves THIS append also passed `--no-parent`; it proves nothing
- * about whether that reason matches the reason the batch's FIRST entry was
- * originally placed parentless. Those can differ (a different originating
- * issue, a different rejected epic), and presenting one as the other writes
- * false placement provenance into the audit trail. A repair therefore always falls back to the
- * generic placeholder that records the original reason as lost — with
- * `rejectedEpic: null`, NOT `''`. `''` is `initialDescription`'s rendering
- * for a VERIFIED fact ("the originating issue has no epic to inherit"),
- * which this fallback has no way to know: the batch could equally have been
- * filed parentless because ITS OWN originating issue rejected a real epic.
- * Reusing `''` here rendered a description that both admitted the reason
- * was unrecoverable AND asserted a specific, possibly false, one in the same
- * sentence.
- */
-export function noParentRationaleForRepair(
-  hasParent: boolean,
-): NoParentRationale | undefined {
-  if (hasParent) return undefined;
-  return {
-    reason:
-      "the batch was filed with no epic parent; the original reason was lost when its description was cleared and this repair could not recover it",
-    rejectedEpic: null,
-  };
-}
-
-/**
- * The description this run should treat the batch as starting from: the
- * LIVE description when non-empty, otherwise a freshly built scaffold whose
- * no-parent block (if any) is derived from `hasParent` alone via
- * `noParentRationaleForRepair` — this invocation's own rationale is never
- * consulted, because it describes why THIS append used `--no-parent`, not
- * why the batch was originally placed parentless.
- *
- * Shared by BOTH sites that rebuild a wiped description — `runDeferBatch`'s
- * pre-loop read and `appendWithRetry`'s own mid-loop rebuild after a
- * concurrent writer clobbers it — so the two cannot silently diverge. Testing
- * this function directly (below, in the test suite) covers the LOGIC both
- * call sites share, but NOT whether either call site is actually wired to
- * it — that overclaim is what the pre-loop site's rebuild being reachable by
- * no test at all let slip through once (`main()` was neither exported nor
- * exercised by this file's suite, so a regression at that call site failed
- * nothing). `main()` was extracted into `runDeferBatch` for exactly this
- * reason, mirroring `appendWithRetry`'s own seam, and each call site's wiring
- * is now tested separately against a mock `LinearClient`.
- */
-export function descriptionForRepair(
-  liveDescription: string,
-  pr: string,
-  originating: string,
-  hasParent: boolean,
-): string {
-  return liveDescription.trim() === ""
-    ? initialDescription(pr, originating, noParentRationaleForRepair(hasParent))
-    : liveDescription;
-}
-
-/**
- * The SCAFFOLD slice of a batch description — everything `initialDescription`
- * writes (provenance, the batching-protocol note, and the `**No epic
- * parent**` placement claim when present) — as opposed to `## Entries` and
- * everything after it.
- *
- * Every placement check must be scoped to this slice, never the whole
- * description: an entry's finding/reason/fix-sketch is external,
- * model-generated text, so an unrestricted `description.includes('**No epic
- * parent**')` mistakes an entry that happens to quote that exact marker for
- * the scaffold's own claim (both in `placementMatchesFreshParent`, which is
- * why the split lives here once rather than being duplicated at each call
- * site).
- */
-export function scaffoldPortion(description: string): string {
-  return description.split("## Entries", 1)[0] ?? description;
-}
-
-/**
- * Does a description's own placement claim (its `**No epic parent**` block,
- * present or absent) agree with the issue's FRESHLY read `hasParent`?
- *
- * A blank-description repair can race a reparent/unparent between the initial
- * candidate lookup and this run's first write, so the REBUILT scaffold is built
- * from a `hasParent` that was already stale the moment it was written —
- * `appendWithRetry`'s verify step re-reads `parent` fresh on every attempt, but
- * until this function existed nothing compared that fresh value against what
- * the description it had just confirmed actually CLAIMS. Only meaningful for a
- * description THIS run rebuilt (see `appendWithRetry`'s `everRebuiltScaffold`
- * tracking) — an ordinary batch's placement claim predates this run, and
- * RECONCILE deliberately never touches it (`descriptionForRepair`'s own doc:
- * placement "belongs to whichever originating issue filed the batch FIRST").
- */
-export function placementMatchesFreshParent(
-  description: string,
-  hasParent: boolean,
-): boolean {
-  const claimsNoParent =
-    scaffoldPortion(description).includes("**No epic parent**");
-  return claimsNoParent === !hasParent;
 }
 
 interface PageInfo {
@@ -1032,47 +398,6 @@ export function pickBatch<T extends { createdAt: string }>(candidates: T[]): T {
   );
 }
 
-/** Whether a same-key candidate belongs to this repository, or cannot be told. */
-export type RepoVerdict =
-  | "this-repo"
-  | "other-repo"
-  | "unlabelled"
-  | "ambiguous";
-
-/**
- * Is this candidate a batch for THIS repository?
- *
- * The batch key is `PR #<N> <type>`, which carries no repository — so a
- * different repo in the same Linear workspace hitting the same PR number and
- * Type produces an identically titled `pr-followup` issue, and appending to it
- * misfiles the deferral into another repo's backlog entirely.
- *
- * Four outcomes, because a Repo group that is MISSING or holds more than one
- * label is ambiguous rather than reassuring, and BOTH uncertain states fail
- * closed — a caller that handles only `other-repo` would skip the two verdicts
- * that matter most. An earlier revision treated a missing label as this
- * repo's — a repairable gap — reasoning that skipping it would mint a
- * duplicate under the key. That is the wrong trade: an unlabelled
- * `PR #42 chore review follow-ups` filed for another repo would be claimed,
- * appended to, and then STAMPED `project` by the reconciliation path.
- * Claiming it is destructive and silent; a duplicate is tracker noise a human
- * merges. So `unlabelled` and `ambiguous` both fail closed and the caller asks
- * the operator to fix the issue's Repo group.
- */
-export function repoVerdict(
-  labels: LabelNode[],
-  repoLabel: string,
-): RepoVerdict {
-  const repo = labels.filter((l) => groupOf(l) === REPO_GROUP);
-  if (repo.length === 0) return "unlabelled";
-  // CARDINALITY, not membership. A batch carrying both `project` and
-  // `website` contains the requested label, so a `.some()` test calls it ours
-  // — while it is exactly as ambiguous as carrying none, and taxonomy-invalid
-  // besides. Being in a single-valued group means being the ONLY one.
-  if (repo.length > 1) return "ambiguous";
-  return repo[0]?.name === repoLabel ? "this-repo" : "other-repo";
-}
-
 /**
  * Which single-valued mandatory groups an existing batch is missing entirely,
  * as the label name that should fill each.
@@ -1083,10 +408,17 @@ export function repoVerdict(
  * call's `xs` would overwrite a decision this script did not make. Adding the
  * second one is the outcome that is never acceptable — one issue carrying two
  * Size labels violates the taxonomy in the name of repairing it.
+ *
+ * Repo is decided here with Type and Size. The key marker carries the
+ * repository and settles ownership before this runs, so Repo reconciles like
+ * any mandatory label — except that a single DIFFERING value
+ * is a conflict, not a tolerable alternative as with Size: it contradicts the
+ * key in the issue's own description, so stamping over it rewrites a
+ * mislabelling silently.
  */
 export function missingSingleValued(
   present: LabelNode[],
-  wanted: { type: string; size: string },
+  wanted: { type: string; size: string; repoLabel: string },
 ): {
   add: string[];
   conflicts: Array<{ group: string; has: string; duplicate: boolean }>;
@@ -1094,12 +426,10 @@ export function missingSingleValued(
   const add: string[] = [];
   const conflicts: Array<{ group: string; has: string; duplicate: boolean }> =
     [];
-  // Repo is NOT here: `repoVerdict` already decided it, and it fails closed on
-  // an unlabelled or ambiguous candidate — so anything reaching this point
-  // carries exactly the right Repo label and there is nothing left to report.
   for (const [group, want] of [
     [TYPE_GROUP, wanted.type],
     [SIZE_GROUP, wanted.size],
+    [REPO_GROUP, wanted.repoLabel],
   ] as const) {
     const held = present.filter((l) => groupOf(l) === group);
     const has = held.map((l) => l.name).join(", ");
@@ -1163,8 +493,6 @@ export function batchContractHolds(
   requiredExtras: string[],
 ): string[] {
   const problems: string[] = [];
-  const repo = repoVerdict(live, wanted.repoLabel);
-  if (repo !== "this-repo") problems.push(`Repo group is ${repo}`);
   if (!live.some((l) => l.name === PROVENANCE_LABEL)) {
     // Not merely bookkeeping: `FIND_BATCHES` no longer filters on it, but
     // anything else that does — and the protocol's own contract — stops
@@ -1177,6 +505,9 @@ export function batchContractHolds(
   for (const c of single.conflicts) {
     if (c.duplicate) problems.push(`${c.group} holds ${c.has}`);
     else if (c.group === TYPE_GROUP) problems.push(`${TYPE_GROUP} is ${c.has}`);
+    // Repo reports like Type, not Size: a differing value contradicts the
+    // repository in this batch's own key marker.
+    else if (c.group === REPO_GROUP) problems.push(`${REPO_GROUP} is ${c.has}`);
     else if (
       c.group === SIZE_GROUP &&
       !(BATCH_SIZES as readonly string[]).includes(c.has)
@@ -1292,19 +623,19 @@ export function contextLabelsToAdd(
  * `fetchLabels` and written twice, so dedupe the SET rather than one pairing
  * of it.
  *
- * The Repo repair is gated on `repoVerdict`, not on `liveNames.has(...)`
- * membership: a concurrent writer that REPLACES the Repo label with a
- * different Repo-group value (`other-repo`) is not the same state as one
- * that ERASES it entirely (`unlabelled`), even though both make
+ * The Repo repair is gated on the Repo GROUP's occupancy, via
+ * `missingSingleValued`, not on `liveNames.has(...)` membership: a concurrent
+ * writer that REPLACES the Repo label with a different Repo-group value is not
+ * the same state as one that ERASES it entirely, even though both make
  * `liveNames.has(wanted.repoLabel)` false. Treating them alike unioned
  * `wanted.repoLabel` onto the conflicting value, leaving the LIVE issue
- * carrying two Repo labels — `repoVerdict` then reports `ambiguous` on the
- * very next read, so the retry loop still fails safe eventually, but the
- * invalid two-label mutation it wrote along the way persists and needs
- * manual cleanup. Only a genuinely ABSENT Repo group is repairable here;
- * `other-repo`/`ambiguous` are left unrepaired for `batchContractHolds` to
- * flag as a problem — the same treatment a differing Type or a duplicated
- * group already gets above, via `missingSingleValued`'s `conflicts`.
+ * carrying two Repo labels — the very next read then reports the group as
+ * duplicated, so the retry loop still fails safe eventually, but the invalid
+ * two-label mutation it wrote along the way persists and needs manual
+ * cleanup. Only a genuinely ABSENT Repo group is repairable here; a differing
+ * or duplicated one is left unrepaired for `batchContractHolds` to flag as a
+ * problem — the same treatment a differing Type or a duplicated group already
+ * gets, and now through the same code path.
  */
 export function repairableMissingLabels(
   live: LabelNode[],
@@ -1313,23 +644,23 @@ export function repairableMissingLabels(
   requiredExtras: string[],
 ): string[] {
   const liveNames = new Set(live.map((l) => l.name));
-  const repoIsAbsent = repoVerdict(live, wanted.repoLabel) === "unlabelled";
   // `wanted.repoLabel` is excluded from the generic `requiredContext` /
-  // `requiredExtras` filters below and repaired ONLY through the dedicated
-  // `repoIsAbsent` branch above. The generic filters test raw
-  // `!liveNames.has(n)` membership — exactly the signal a CONFLICTING Repo
-  // value also produces — so a caller naming the repo label via `--labels`
-  // (legitimate: see "does not duplicate a REPO label that is also passed
-  // as an extra" below) would otherwise let those filters re-add it onto a
-  // conflicting value even though the dedicated branch just correctly
-  // refused to. `repoIsAbsent` already covers the one case those filters
-  // could legitimately help with (genuinely absent), so excluding the name
-  // from them entirely loses nothing and closes the bypass.
+  // `requiredExtras` filters below and repaired ONLY through
+  // `missingSingleValued` above, which decides the Repo group on the same
+  // absent/duplicate/differing terms as Type and Size. The generic filters
+  // test raw `!liveNames.has(n)`
+  // membership — exactly the signal a CONFLICTING Repo value also produces —
+  // so a caller naming the repo label via `--labels` (legitimate: see "does
+  // not duplicate a REPO label that is also passed as an extra" below) would
+  // otherwise let those filters re-add it onto a conflicting value even though
+  // the single-valued pass just correctly refused to. That pass already covers
+  // the one case those filters could legitimately help with (genuinely
+  // absent), so excluding the name from them entirely loses nothing and closes
+  // the bypass.
   return [
     ...new Set([
       ...(liveNames.has(PROVENANCE_LABEL) ? [] : [PROVENANCE_LABEL]),
       ...missingSingleValued(live, wanted).add,
-      ...(repoIsAbsent ? [wanted.repoLabel] : []),
       ...requiredContext.filter(
         (n) => n !== wanted.repoLabel && !liveNames.has(n),
       ),
@@ -1409,66 +740,6 @@ export function hasRelationTo(
       n.type === RELATED_TYPE &&
       (n.issue?.id === otherUuid || n.relatedIssue?.id === otherUuid),
   );
-}
-
-/**
- * The `signal` is REQUIRED, not optional — see `RUN_DEADLINE_MS`'s own doc.
- * A caller-supplied deadline that an implementation is free to ignore is no
- * guarantee at all, so it is part of the port's own type, not bolted on
- * per-call. This does NOT, by itself, force every existing test double to
- * accept it: TypeScript's function-type assignability allows a
- * fewer-parameter function to stand in for a type expecting more (the
- * caller may pass extra arguments; JS ignores them), so a 2-arg fake typed
- * as `LinearClient` still type-checks and simply never sees `signal`. The
- * actual enforcement is `appendWithRetry`'s own `checkDeadline` (below),
- * which does not trust an implementation to honor the signal at all — it
- * checks `signal.aborted` itself before making any call. `makeClient`'s real
- * implementation additionally races the signal against `fetch` via
- * `AbortSignal.any`, so a REAL client does cancel the in-flight request; a
- * test double that ignores `signal` merely resolves as if the deadline had
- * not fired, which `checkDeadline` still catches on the next loop check.
- */
-export type LinearClient = (
-  query: string,
-  variables: Record<string, unknown>,
-  signal: AbortSignal,
-) => Promise<Record<string, unknown>>;
-
-function makeClient(token: string): LinearClient {
-  return async (query, variables, signal) => {
-    let resp: Response;
-    try {
-      resp = await fetch(LINEAR_API, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: token },
-        body: JSON.stringify({ query, variables }),
-        // Whichever fires first: this one call's own LINEAR_TIMEOUT_MS cap,
-        // or the caller's run-wide deadline — so a single stalled request is
-        // bounded even when the deadline still has room left, AND the loop
-        // as a whole cannot outlast the deadline by retrying calls that each
-        // individually look fine.
-        signal: AbortSignal.any([
-          AbortSignal.timeout(LINEAR_TIMEOUT_MS),
-          signal,
-        ]),
-      });
-    } catch (e) {
-      throw new Error(
-        `Linear API unreachable: ${e instanceof Error ? e.message : String(e)}`,
-      );
-    }
-    if (!resp.ok) {
-      throw new Error(`Linear API HTTP ${resp.status}`);
-    }
-    const json = (await resp.json()) as {
-      data?: Record<string, unknown>;
-      errors?: unknown;
-    };
-    if (json.errors) {
-      throw new Error(`Linear API error: ${JSON.stringify(json.errors)}`);
-    }
-    return json.data ?? {};
-  };
 }
 
 /** Refuse to act on a page the API truncated — see `isComplete`. */
@@ -1631,17 +902,22 @@ async function createRelated(
  * re-query cannot drift apart — they must agree about what counts as a
  * candidate or the second read would answer a different question.
  *
- * Keyed on the TITLE alone, deliberately NOT on `pr-followup`. Filtering by
- * that label made a hand-filed or partially-created batch missing it
- * INVISIBLE, so the helper minted a second issue under a key that already had
- * one — the exact defect this lookup exists to prevent. It is a
- * run-independent mandatory label like any other, so the right move is to find
- * the batch and reconcile the label onto it. The title needle is exact enough
- * to keep the population tight (`isBatchTitle` then demands equality), and
- * every ambiguity below still fails closed.
+ * Keyed on the description's `batchKeyMarker`, deliberately NOT on
+ * `pr-followup`. Filtering by that label made a hand-filed or
+ * partially-created batch missing it INVISIBLE, so the helper minted a second
+ * issue under a key that already had one — the exact defect this lookup exists
+ * to prevent. It is a run-independent mandatory label like any other, so the
+ * right move is to find the batch and reconcile the label onto it.
+ *
+ * `contains`, not `containsIgnoreCase`: the needle is machine-written, so an
+ * exact-case filter loses nothing and narrows what can come back. It is still
+ * only a SUBSTRING match — an issue quoting another batch's marker matches too
+ * — so the server filter narrows and `hasBatchKey` decides, the same division
+ * of labour the title lookup used before it (`title: containsIgnoreCase`
+ * narrowed, `isBatchTitle` demanded equality).
  */
 const FIND_BATCHES = `query($search: String!) { issues(first: 50, filter: {
-     title: { containsIgnoreCase: $search },
+     description: { contains: $search },
      state: { type: { nin: ["completed", "canceled"] } }
    }) {
      pageInfo { hasNextPage }
@@ -1651,14 +927,6 @@ const FIND_BATCHES = `query($search: String!) { issues(first: 50, filter: {
        relations(first: 50) { pageInfo { hasNextPage } nodes { type issue { id } relatedIssue { id } } }
        inverseRelations(first: 50) { pageInfo { hasNextPage } nodes { type issue { id } relatedIssue { id } } }
      } } }`;
-
-const USAGE = `usage: defer-batch.ts [--batch] <PR#> <type> (--thread-url <url> | --comment-url <url> --fingerprint <marker-safe>) --reason <text> \\
-         --severity <blocker|high|medium|low|unknown> --category <cat|unknown> \\
-         --originating <TEAM-1234|none> [--team <KEY>] [--fix <text>] \\
-         [--size xs|small] [--repo-label <name>] [--repo-slug owner/name] \\
-         [--labels a,b] [--no-parent --no-parent-reason <text>] [--dry-run] \\
-         < finding.txt
-The reviewer's finding is read from stdin (quoted heredoc or file) — never an argument.`;
 
 /**
  * Every option that takes a value. An unrecognised `--flag` is REJECTED rather
@@ -1694,7 +962,7 @@ export interface Args {
   /** Heading-key identity: source URL for threads, comment-id + fingerprint for summaries. */
   entryKey: string;
   reason: string;
-  /** A `SEVERITY_RANK_ORDER` token — required, never defaulted (see USAGE). */
+  /** A severity token, or `unknown` — required, never defaulted (see USAGE). */
   severity: string;
   /** A `REVIEW_CATEGORIES` token, or `CATEGORY_UNKNOWN` — required, never defaulted (see USAGE). */
   category: string;
@@ -1755,9 +1023,17 @@ export function parseArgs(argv: string[]): Args | string {
   if (pr === undefined || type === undefined)
     return "expected exactly <PR#> and <type>";
   if (!/^[0-9]+$/.test(pr)) return `PR number must be digits, got '${pr}'`;
-  if (!(BATCH_TYPES as readonly string[]).includes(type)) {
-    return `<type> must be one of ${BATCH_TYPES.join("|")}, got '${type}' — the repository's declared Type taxonomy (consumer review.taxonomy.types)`;
-  }
+  // Membership AND key-component shape in one check: the Type vocabulary is
+  // consumer YAML, so a value containing whitespace or a comment delimiter
+  // cannot be embedded in `batchKeyMarker`. Refused before any network call.
+  const typeError = keyComponentError(
+    "<type>",
+    type,
+    BATCH_TYPES as readonly string[],
+    TYPE_GROUP,
+    "review.taxonomy.types",
+  );
+  if (typeError !== undefined) return typeError;
   const repoSlug = opts["repo-slug"] ?? DEFAULT_REPO_SLUG;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repoSlug)) {
     return `--repo-slug must look like owner/name, got '${repoSlug}'`;
@@ -1846,9 +1122,17 @@ export function parseArgs(argv: string[]): Args | string {
     return "--team <KEY> is required with --originating none";
   }
   const repoLabel = opts["repo-label"] ?? consumer.repo_label ?? "";
-  if (!(BATCH_REPOS as readonly string[]).includes(repoLabel)) {
-    return `--repo-label must be one of ${BATCH_REPOS.join("|")}, got '${repoLabel}' — the repository's declared Repo taxonomy (consumer review.taxonomy.repos)`;
-  }
+  // The Repo sibling of the `<type>` check, and the one that most needs the
+  // shape half: a label like `my repo` renders a `repo=` value that runs into
+  // the next field.
+  const repoError = keyComponentError(
+    "--repo-label",
+    repoLabel,
+    BATCH_REPOS as readonly string[],
+    REPO_GROUP,
+    "review.taxonomy.repos",
+  );
+  if (repoError !== undefined) return repoError;
   const extraLabels = (opts.labels ?? "")
     .split(",")
     .map((x) => x.trim())
@@ -1948,6 +1232,7 @@ async function rebuildDescriptionAndLabels(
   wantedForRepair: Args,
   requiredContext: string[],
   signal: AbortSignal,
+  identifier: string,
 ): Promise<{
   description: string;
   needsDescriptionWrite: boolean;
@@ -1955,8 +1240,16 @@ async function rebuildDescriptionAndLabels(
   missingLabels: string[];
   addLabels: LabelNode[];
 }> {
+  abortOnForeignKey(liveDescription, args, identifier);
   const description = appendEntry(
-    descriptionForRepair(liveDescription, args.pr, args.originating, hasParent),
+    descriptionForRepair(
+      liveDescription,
+      args.repoLabel,
+      args.pr,
+      args.type,
+      args.originating,
+      hasParent,
+    ),
     entry,
     args.entryKey,
   ).description;
@@ -1978,6 +1271,49 @@ async function rebuildDescriptionAndLabels(
     missingLabels,
     addLabels,
   };
+}
+
+/**
+ * What a freshly read description is missing for this append to count as
+ * confirmed: this run's entry, and the batch key line.
+ *
+ * The entry is checked unconditionally, never only when this run appended
+ * it: an entry already present at read time can be erased by a concurrent
+ * stale replacement after it. The key line likewise: a concurrent writer can
+ * keep the entry while dropping the marker, and a batch confirmed without its
+ * key is one the next round cannot find, so it files a duplicate.
+ */
+function descriptionGapsOf(liveDescription: string, args: Args): string[] {
+  return [
+    hasEntry(liveDescription, args.entryKey) ? "" : "the entry",
+    hasBatchKey(liveDescription, args.repoLabel, args.pr, args.type)
+      ? ""
+      : "the batch key line",
+  ].filter((gap) => gap !== "");
+}
+
+/**
+ * Abort if a FRESH read shows the batch's description now leads with a
+ * DIFFERENT batch's key line. A missing key line is repaired
+ * (`descriptionForRepair` puts this batch's marker back); a conflicting one
+ * is not, because either key may be the one a later round should find, and
+ * overwriting it would orphan the other batch's lookup.
+ */
+function abortOnForeignKey(
+  liveDescription: string,
+  args: Args,
+  identifier: string,
+): void {
+  const keyLine = leadingKeyLine(liveDescription);
+  if (
+    keyLine !== null &&
+    keyLine !== batchKeyMarker(args.repoLabel, args.pr, args.type)
+  ) {
+    fail(
+      1,
+      `defer-batch: ${identifier}'s description now leads with a different batch key ('${keyLine}') than this finding's ('${batchKeyMarker(args.repoLabel, args.pr, args.type)}') — a concurrent writer replaced the key line. Do NOT resolve the review thread. Restore the key line that belongs to ${identifier}, then re-run.`,
+    );
+  }
 }
 
 /**
@@ -2145,7 +1481,7 @@ export async function appendWithRetry(
   // Checked before any call an attempt would make, not only relied on to
   // cancel an in-flight `fetch` — see `RUN_DEADLINE_MS`'s own doc. A test
   // double standing in for `LinearClient` is not obliged to honor the signal
-  // it is handed (only `makeClient`'s real implementation races it against
+  // it is handed (only the adapter client's real implementation races it against
   // `fetch`), so an explicit check here is what makes the deadline's effect
   // on the LOOP verifiable without a real network call. Called BOTH at the
   // top of each attempt and right after the retry pause: `sleep` itself can
@@ -2169,11 +1505,7 @@ export async function appendWithRetry(
   // escalates to 1 (Urgent), this run computes 2 (High) from the STALE 0 and
   // writes it — silently downgrading the live Urgent — and the verify below
   // only checks that priority now reflects THIS run's own severity, never
-  // that it didn't just erase a stronger concurrent one. Only worth the
-  // extra round-trip when a write is actually going to happen AND the stale
-  // snapshot itself looks like it needs a bump — a batch already at/above
-  // `args.severity` per `originalPriority` cannot be under-escalated by staying
-  // stale, since this loop never lowers a priority it reads. One fresh read
+  // that it didn't just erase a stronger concurrent one. One fresh read
   // here, taken as close to the first write as this function gets, shrinks that
   // window down to the same network-round-trip-sized gap every later attempt's
   // own verify-then-retry already accepts.
@@ -2195,12 +1527,13 @@ export async function appendWithRetry(
   // additive-write discipline) and rebuilt through the exact same
   // read-then-decide path (`rebuildDescriptionAndLabels`) the mid-loop retry
   // already uses, so priming and the mid-loop retry cannot drift on what
-  // "read-then-decide" means. Gated the same way as the priority-only
-  // priming it replaces — `needsWrite` first, so a pure no-op run pays
-  // nothing — plus `needsInitialDescriptionWrite`: a labels- or
-  // priority-only write never sends `description` at all (see that
-  // parameter's own doc), so it carries none of THIS race's clobber risk
-  // and gets none of this extra round-trip.
+  // "read-then-decide" means. Gated on `needsWrite` alone, so a pure no-op
+  // run pays nothing while every write is preceded by a fresh read: the
+  // guards in this read (`abortOnOwnershipMismatch`, and `abortOnForeignKey`
+  // inside `rebuildDescriptionAndLabels`) must pass before ANY mutation, a
+  // label-only `issueAddLabel` included — a batch whose key line a
+  // concurrent writer replaced is refused before this run stamps its labels
+  // on it, not after.
   //
   // Same residual as the priority-only priming above, for the same reason:
   // this narrows the window from "the caller's entire initial read plus
@@ -2217,11 +1550,7 @@ export async function appendWithRetry(
   // → B-write(stale) → B-verify interleaving in this file's own doc comment
   // passes on both sides. That is the documented, accepted residual, and it
   // applies to this priming for the same reason.
-  if (
-    needsWrite &&
-    (needsInitialDescriptionWrite ||
-      !priorityReflectsSeverity(originalPriority, args.severity))
-  ) {
+  if (needsWrite) {
     const primed = await linear(
       `query($id: String!) { issue(id: $id) {
          description
@@ -2264,6 +1593,7 @@ export async function appendWithRetry(
       wantedForRepair,
       requiredContext,
       signal,
+      target.identifier,
     );
     description = rebuilt.description;
     needsDescriptionWrite = rebuilt.needsDescriptionWrite;
@@ -2382,11 +1712,7 @@ export async function appendWithRetry(
     livePriority = issue.priority;
     const liveDescription = issue.description ?? "";
     const liveNames = new Set(liveLabels.map((l) => l.name));
-    // UNCONDITIONAL, not `!appended || …`. An entry that was already
-    // present at read time can be erased by a concurrent stale
-    // replacement after it, and treating "I did not need to append" as
-    // "the entry is there" approves exactly that case.
-    const entryOk = hasEntry(liveDescription, args.entryKey);
+    const descriptionGaps = descriptionGapsOf(liveDescription, args);
     // The whole CONTRACT, not just this run's additions — a concurrent
     // replacement can drop a mandatory label that predates this run, which
     // a `missingLabels`-only check never asks about.
@@ -2405,7 +1731,7 @@ export async function appendWithRetry(
     // is exactly the case this check exists to catch and repair on retry.
     const priorityOk = priorityReflectsSeverity(livePriority, args.severity);
     if (
-      entryOk &&
+      descriptionGaps.length === 0 &&
       stillMissing.length === 0 &&
       contractProblems.length === 0 &&
       priorityOk
@@ -2436,10 +1762,8 @@ export async function appendWithRetry(
       // function's only SAFE full rebuild path is the wipe branch above — which
       // does not apply here, because the description is not wiped, only wrongly
       // placed. The write already landed by this point, so a bare "re-run"
-      // would NOT self-heal it: a later run's own `seedWasRepaired` reads
-      // `false` against this now-non-empty description, so
-      // `descriptionForRepair` returns it unchanged and nothing ever revisits
-      // the placement claim again.
+      // would NOT self-heal it: `descriptionForRepair` returns this
+      // now-non-empty description unchanged, so nothing revisits the claim.
       //
       // The message below sends a HUMAN to do the surgery an automated
       // repair here may not: edit ONLY the scaffold's placement line,
@@ -2471,19 +1795,18 @@ export async function appendWithRetry(
       };
     }
     unconfirmed = [
-      entryOk ? "" : "the entry",
+      ...descriptionGaps,
       stillMissing.length === 0 ? "" : `label(s) ${stillMissing.join(", ")}`,
       contractProblems.length === 0
         ? ""
         : `the batch contract (${contractProblems.join("; ")})`,
       priorityOk
         ? ""
-        : // Named by SEVERITY, not by the raw Linear priority number — Linear's
-          // scale runs LOWER-is-more-urgent (except 0/None, the exception to
-          // that too), so "requires priority 2 or higher" reads as satisfied by
-          // 3/4 to a human, which is backwards. This is the one message an
-          // operator sees when the retry loop gives up on this clause.
-          `the priority (finding severity '${args.severity}' needs the batch's Linear priority to reflect AT LEAST that severity; live priority is ${livePriority} — '${PRIORITY_TO_SEVERITY[livePriority] ?? SEVERITY_UNKNOWN}', which is less severe)`,
+        : // Each priority named as well as numbered: the numbers count down
+          // with urgency, so "priority 2 or higher" reads backwards. This is
+          // the one message an operator sees when the retry loop gives up on
+          // this clause.
+          `the priority (finding severity '${args.severity}' needs the batch's Linear priority at least as urgent as ${priorityText(SEVERITY_TO_PRIORITY[args.severity] ?? 0)}; live priority is ${priorityText(livePriority)}, which is less urgent)`,
     ]
       .filter((x) => x !== "")
       .join(" and ");
@@ -2539,6 +1862,7 @@ export async function appendWithRetry(
         wantedForRepair,
         requiredContext,
         signal,
+        target.identifier,
       );
       // Compared against THIS attempt's own fresh `liveDescription`, not the
       // pre-loop seed — mirrors `livePriority`'s refresh-from-the-latest-read
@@ -2586,30 +1910,7 @@ export async function appendWithRetry(
 
 async function main(): Promise<number> {
   if (consumerError !== undefined) fail(2, `defer-batch: ${consumerError}`);
-  const parsed = parseArgs(process.argv.slice(2));
-  if (typeof parsed === "string") fail(2, `defer-batch: ${parsed}`, "", USAGE);
-  const args = parsed;
-
-  const finding = (await readStdinAll()).trim();
-  if (finding === "") {
-    fail(2, "defer-batch: the finding body on stdin was empty", "", USAGE);
-  }
-
-  // UNSET and EMPTY both fall through — the same `${VAR:-…}` semantics
-  // shared/cli.ts's envOrDefault documents (an empty export from optional
-  // templating must not shadow the fallback name).
-  const token =
-    [process.env.LINEAR_API_TOKEN, process.env.LINEAR_API_KEY].find(
-      (v) => v !== undefined && v !== "",
-    ) ?? "";
-  if (token === "") {
-    fail(
-      1,
-      "defer-batch: LINEAR_API_TOKEN (or LINEAR_API_KEY) is required — the batch issue lives in Linear.",
-    );
-  }
-  const linear = makeClient(token);
-  return runDeferBatch(linear, args, finding);
+  return deferBatchCommand(process.argv.slice(2), await readStdinAll());
 }
 
 /**
@@ -2709,9 +2010,8 @@ export async function runDeferBatch(
     // PARENTLESS, discarding the real parent the table asks for. The epic label
     // (`issue_tracker.labels.epic`) exists for exactly this question, so ask
     // it.
-    const originatingIsEpic = issue.labels.nodes.some(
-      (n) => n.name === EPIC_LABEL,
-    );
+    const names = issue.labels.nodes.map((n) => n.name);
+    const originatingIsEpic = isEpic({ labels: names }, labels);
     if (!args.noParent && !originatingIsEpic && issue.parent) {
       parentId = issue.parent.id;
     }
@@ -2722,7 +2022,7 @@ export async function runDeferBatch(
       projectId = issue.project?.id;
       projectMilestoneId = issue.projectMilestone?.id;
     }
-    inherited = inheritedContextLabels(issue.labels.nodes.map((n) => n.name));
+    inherited = inheritedContextLabels(names);
   } else {
     assertNotAborted(signal, "the team lookup");
     const data = await linear(
@@ -2752,49 +2052,25 @@ export async function runDeferBatch(
 
   // FIND — a failure here THROWS (runMain → exit 1); it is never "not found",
   // and neither is a truncated page (`assertComplete` below). The needle is
-  // the WHOLE batch title rather than `PR #<N> `: `isBatchTitle` demands exact
-  // equality anyway, so nothing that could match is lost, and the narrower
+  // the whole `batchKeyMarker`: `hasBatchKey` demands the description's
+  // leading line equal it anyway, so nothing that could match is lost, and the narrower
   // server-side filter keeps the page from being where a same-key batch hides.
+  const marker = batchKeyMarker(args.repoLabel, args.pr, args.type);
   assertNotAborted(signal, "the FIND_BATCHES lookup");
-  const found = await linear(
-    FIND_BATCHES,
-    { search: batchTitle(args.pr, args.type) },
-    signal,
-  );
+  const found = await linear(FIND_BATCHES, { search: marker }, signal);
   const foundConn = found.issues as Connection<Candidate>;
   assertComplete(
     foundConn.pageInfo,
-    `the open \`pr-followup\` issues matching '${batchTitle(args.pr, args.type)}'`,
+    `the open \`pr-followup\` issues carrying '${marker}'`,
   );
-  const titleMatches = (foundConn.nodes ?? []).filter((c) =>
-    isBatchTitle(c.title, args.pr, args.type),
+  // The marker carries the repository, so a foreign consumer's batch for the
+  // same PR number and Type does not match; the Repo label is ordinary
+  // reconciliation (see `missingSingleValued`), not an ownership gate.
+  const candidates = (foundConn.nodes ?? []).filter((c) =>
+    hasBatchKey(c.description ?? "", args.repoLabel, args.pr, args.type),
   );
-  for (const c of titleMatches) {
+  for (const c of candidates) {
     assertComplete(c.labels.pageInfo, `the labels on ${c.identifier}`);
-  }
-  // The key carries no repository, so another repo's PR of the same number and
-  // Type produces an identically titled batch. Excluding it here is what keeps
-  // a deferral from being filed into someone else's backlog.
-  const candidates: Candidate[] = [];
-  for (const c of titleMatches) {
-    const verdict = repoVerdict(c.labels.nodes, args.repoLabel);
-    if (verdict === "this-repo") {
-      candidates.push(c);
-    } else if (verdict === "other-repo") {
-      console.error(
-        `defer-batch: ignoring ${c.identifier} — same title, different Repo label than '${args.repoLabel}'.`,
-      );
-    } else if (verdict === "ambiguous") {
-      fail(
-        1,
-        `defer-batch: ${c.identifier} matches the batch key '${batchTitle(args.pr, args.type)}' but carries MORE THAN ONE Repo label, so which repository it belongs to is undecidable even though '${args.repoLabel}' is among them. Fix ${c.identifier}'s Repo group in Linear, then re-run.`,
-      );
-    } else {
-      fail(
-        1,
-        `defer-batch: ${c.identifier} matches the batch key '${batchTitle(args.pr, args.type)}' but carries no Repo label, so there is no way to tell whether it is this repository's batch or another's. Refusing to append: claiming it would file this finding into someone else's backlog AND stamp that issue '${args.repoLabel}'. Label ${c.identifier} with its Repo group in Linear, then re-run.`,
-      );
-    }
   }
 
   const entry = renderEntry({
@@ -2809,6 +2085,10 @@ export async function runDeferBatch(
 
   let identifier: string;
   let url: string;
+  // The batch's ACTUAL title: the title is display-only now, so a batch may
+  // have been retitled and reporting the seed would name an issue that no
+  // longer exists.
+  let title: string;
   let created = false;
   let appended = false;
   let alreadyPresent = false;
@@ -2834,36 +2114,17 @@ export async function runDeferBatch(
     );
     identifier = target.identifier;
     url = target.url;
-    // A hand-filed or partially-created batch can have a null/empty
-    // description — reachable since the lookup became title-keyed and started
-    // finding batches it previously skipped. Appending the bare entry to it
-    // would leave the description never recording the PR or the originating
-    // issue, which the protocol requires of every follow-up.
-    //
-    // The no-parent block in the rebuilt scaffold is derived from the
-    // batch's OWN `parent` field (`target.parent`), not from this
-    // invocation's own `noParentRationale` — see `descriptionForRepair` /
-    // `noParentRationaleForRepair`. An append neither changes nor reads a
-    // batch's `parentId`, so using this run's own flag here could describe a
-    // genuinely parented batch as parentless (or the reverse), corrupting
-    // the placement audit trail. `!= null`, not `!== null` — see the sibling
-    // call site's own comment in `appendWithRetry`.
+    title = target.title;
+    // No `descriptionForRepair` here, unlike `appendWithRetry`'s seed rebuild
+    // — a consequence of the key living in the description, not an omission.
+    // `target` reaches this branch only by carrying the marker on a scaffold
+    // line, so `existingDescription` is non-blank by construction and a
+    // rebuild could never fire. A wipe is handled where it is reachable —
+    // `appendWithRetry`'s mid-loop rebuild, which also restores the key. See
+    // `descriptionForRepair`.
     const existingDescription = target.description ?? "";
-    // Whether `baseDescription` below is a rebuild from a wipe, using
-    // `target.parent` — read at the INITIAL find, not a later query — as its
-    // `hasParent`. That staleness is exactly what `appendWithRetry`'s
-    // `everRebuiltScaffold`/placement check exists to catch: a reparent or
-    // unparent racing between this read and the write below leaves the
-    // scaffold's placement claim wrong the moment it is written.
-    const seedWasRepaired = existingDescription.trim() === "";
-    const baseDescription = descriptionForRepair(
-      existingDescription,
-      args.pr,
-      args.originating,
-      target.parent != null,
-    );
-    const next = appendEntry(baseDescription, entry, args.entryKey);
-    appended = next.appended || baseDescription !== existingDescription;
+    const next = appendEntry(existingDescription, entry, args.entryKey);
+    appended = next.appended;
     alreadyPresent = !next.appended;
 
     // The ownership judgment the protocol requires BEFORE batching
@@ -2948,14 +2209,24 @@ export async function runDeferBatch(
         );
       }
       if (c.group === TYPE_GROUP) {
-        // Type is not a judgment like Size — it IS the batch key. A batch
-        // titled `… chore review follow-ups` carrying `bug` is not this key's
-        // batch, so appending a chore finding to it and telling the caller to
-        // resolve against it misfiles the finding under a Type that decides
-        // which findings may share the batch at all.
+        // Type is not a judgment like Size — it is PART OF the batch key. A
+        // batch whose key marker says `type=chore` carrying the `bug` label is
+        // not this key's batch, so appending a chore finding to it and telling
+        // the caller to resolve against it misfiles the finding under a Type
+        // that decides which findings may share the batch at all.
         fail(
           1,
-          `defer-batch: ${identifier} matches the key '${batchTitle(args.pr, args.type)}' but carries ${TYPE_GROUP} '${c.has}'. Type is the lookup key, so a batch whose Type disagrees with its title is mislabelled — appending here would file a '${args.type}' finding into a '${c.has}' batch. Fix ${identifier}'s Type in Linear, then re-run.`,
+          `defer-batch: ${identifier} carries the key '${marker}' but is labelled ${TYPE_GROUP} '${c.has}'. Type is part of the lookup key, so a batch whose Type label disagrees with its own key is mislabelled — appending here would file a '${args.type}' finding into a '${c.has}' batch. Fix ${identifier}'s Type in Linear, then re-run.`,
+        );
+      }
+      if (c.group === REPO_GROUP) {
+        // The Repo sibling of the Type case: the repository is in the key
+        // too, so a contradicting label is a mislabelling to report. Stamping
+        // over it is how a batch belonging to another consumer gets claimed —
+        // what the retired `repoVerdict` existed to prevent.
+        fail(
+          1,
+          `defer-batch: ${identifier} carries the key '${marker}' but is labelled ${REPO_GROUP} '${c.has}'. The repository is part of the lookup key, so the label and the key contradict each other and which repository owns this batch is undecidable. Fix ${identifier}'s Repo group in Linear (or its key marker, if the label is the correct one), then re-run.`,
         );
       }
       console.error(
@@ -3041,7 +2312,7 @@ export async function runDeferBatch(
         `${JSON.stringify({
           identifier,
           url,
-          title: batchTitle(args.pr, args.type),
+          title,
           created: false,
           appended: false,
           alreadyPresent: false,
@@ -3057,7 +2328,10 @@ export async function runDeferBatch(
         linear,
         { id: target.id, identifier },
         next.description,
-        seedWasRepaired,
+        // Never a rebuild: the seed is the description this candidate was
+        // FOUND by, so it carries the key. `appendWithRetry` still raises its
+        // own `everRebuiltScaffold` on a mid-loop wipe.
+        false,
         // A priority bump is a THIRD reason this run must write, alongside
         // a fresh entry and a missing label — see `priorityReflectsSeverity`.
         appended ||
@@ -3151,7 +2425,13 @@ export async function runDeferBatch(
       return 0;
     }
     const desc = appendEntry(
-      initialDescription(args.pr, args.originating, noParentRationale),
+      initialDescription(
+        args.repoLabel,
+        args.pr,
+        args.type,
+        args.originating,
+        noParentRationale,
+      ),
       entry,
       args.entryKey,
     ).description;
@@ -3167,7 +2447,7 @@ export async function runDeferBatch(
           description: desc,
           labelIds,
           priority: SEVERITY_TO_PRIORITY[args.severity],
-          ...(parentId !== undefined ? { parentId } : {}),
+
           ...(projectId !== undefined ? { projectId } : {}),
           ...(projectMilestoneId !== undefined ? { projectMilestoneId } : {}),
         },
@@ -3188,10 +2468,13 @@ export async function runDeferBatch(
     }
     identifier = createdIssue.identifier;
     url = createdIssue.url;
+    // The seed title this run just wrote — accurate at creation, and the only
+    // moment the seed and the live title are guaranteed to agree.
+    title = batchTitle(args.pr, args.type);
     created = true;
     appended = true;
     labelsAdded = wanted;
-    // Find-then-create is not atomic and Linear has no unique-title
+    // Find-then-create is not atomic and Linear has no unique-key
     // constraint, so two runs that both saw no candidate both create. That
     // cannot be prevented here (see the header's concurrency note), but it CAN
     // be noticed: re-query the key now and name the duplicate loudly, so the
@@ -3205,49 +2488,26 @@ export async function runDeferBatch(
     // finding this run DID persist, the exact false-failure `assertNotAborted`
     // exists to prevent elsewhere, turned inside out. A deadline firing here
     // just skips the duplicate-notice best-effort re-query, which is safe.
-    const after = await linear(
-      FIND_BATCHES,
-      { search: batchTitle(args.pr, args.type) },
-      signal,
-    );
+    const after = await linear(FIND_BATCHES, { search: marker }, signal);
     const afterConn = after.issues as Connection<Candidate>;
-    // Same completeness guards the initial lookup applies — a truncated page
-    // here means a concurrent duplicate could sit past it, or a candidate's
-    // Repo label be omitted, and the run would print success without the
-    // warning this re-query exists to emit.
+    // Same completeness guard the initial lookup applies — a truncated page
+    // here means a concurrent duplicate could sit past it, and the run would
+    // print success without the warning this re-query exists to emit.
     assertComplete(
       afterConn.pageInfo,
-      `the post-create re-query for '${batchTitle(args.pr, args.type)}'`,
+      `the post-create re-query for '${marker}'`,
     );
-    const sameKey = (afterConn.nodes ?? []).filter(
+    // Every same-key issue is this repository's by construction, so the
+    // ownership triage that stood here has nothing to decide: anything else
+    // carrying this marker is a concurrent duplicate.
+    const others = (afterConn.nodes ?? []).filter(
       (c) =>
-        isBatchTitle(c.title, args.pr, args.type) && c.id !== createdIssue.id,
+        hasBatchKey(c.description ?? "", args.repoLabel, args.pr, args.type) &&
+        c.id !== createdIssue.id,
     );
-    for (const c of sameKey) {
-      assertComplete(c.labels.pageInfo, `the labels on ${c.identifier}`);
-    }
-    const others: Candidate[] = [];
-    for (const c of sameKey) {
-      const verdict = repoVerdict(c.labels.nodes, args.repoLabel);
-      if (verdict === "this-repo") {
-        others.push(c);
-      } else if (verdict !== "other-repo") {
-        // The initial lookup aborts on `unlabelled`/`ambiguous` because
-        // ownership cannot be determined, and that matters MORE here: a
-        // same-key issue of undecidable ownership appearing right after a
-        // concurrent create is the case most likely to be a duplicate.
-        // Dropping it silently would let this run report success over exactly
-        // that. The created issue stands — re-run once the ambiguity is
-        // resolved and the append is idempotent.
-        fail(
-          1,
-          `defer-batch: created ${identifier}, then found ${c.identifier} under the same batch key '${batchTitle(args.pr, args.type)}' whose Repo group is ${verdict} — ownership is undecidable, so this run cannot say whether it just made a duplicate. ${identifier} exists and carries the entry; do NOT resolve the review thread yet. Fix ${c.identifier}'s Repo group (and merge if it is a duplicate), then re-run.`,
-        );
-      }
-    }
     for (const c of others) {
       console.error(
-        `defer-batch: WARNING — ${c.identifier} carries the same batch key '${batchTitle(args.pr, args.type)}' as the ${identifier} just created; a concurrent run created one too. Both are open: merge them, keeping the oldest.`,
+        `defer-batch: WARNING — ${c.identifier} carries the same batch key '${marker}' as the ${identifier} just created; a concurrent run created one too. Both are open: merge them, keeping the oldest.`,
       );
     }
     if (originatingUuid !== "") {
@@ -3260,7 +2520,7 @@ export async function runDeferBatch(
     `${JSON.stringify({
       identifier,
       url,
-      title: batchTitle(args.pr, args.type),
+      title,
       created,
       appended,
       alreadyPresent,

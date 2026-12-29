@@ -43,6 +43,8 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
+  utimesSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -63,6 +65,8 @@ import {
 } from "./lib/classify.ts";
 import { THROWAWAY_INDEX_CONFIG } from "./lib/attributes.ts";
 import { droppedLines } from "./lib/drops.ts";
+import { checkMigrations } from "./lib/migration-check.ts";
+import { migrationPlans } from "./lib/migration-plan.ts";
 import {
   git,
   gitPath,
@@ -193,6 +197,7 @@ function checkPath(
       message,
     });
   const { decision, reason, command, dropped } = entry.resolution;
+  const inspectDrops = entry.class === "text" || entry.class === "migration";
 
   if (decision === null || decision === undefined) {
     if (!stillUnmerged)
@@ -229,7 +234,7 @@ function checkPath(
       problem(
         `removed from the index, but the decision is '${decision}': record deleted with a reason, or restore the path`,
       );
-    else if (entry.class === "text")
+    else if (inspectDrops)
       for (const d of droppedLines(root, stages, ""))
         note(`${d.side} line ${d.line} dropped: "${d.text}"`);
     return;
@@ -268,7 +273,7 @@ function checkPath(
   for (const line of [...lines].sort((a, b) => a - b))
     problem("conflict marker left in the staged file", line);
 
-  if (entry.class !== "text") return;
+  if (!inspectDrops) return;
   // A hand-edited acknowledgement counts only with a reason and its lines.
   const acknowledgement =
     typeof dropped?.why === "string" &&
@@ -411,7 +416,18 @@ export function checkResolution(
     );
   result.problems.push(...stagedMarkers(root, snapshot.paths));
   result.problems.push(
-    ...provenanceProblems(root, snapshot, new Set(unmerged.keys())),
+    ...provenanceProblems(
+      root,
+      snapshot,
+      new Set(unmerged.keys()),
+      (staged, proof) =>
+        checkMigrations(
+          root,
+          migrationPlans(root, snapshot, proof),
+          staged,
+          proof[snapshot.sides.integration],
+        ),
+    ),
   );
   result.exit =
     result.escalations.length > 0 ? 4 : result.problems.length > 0 ? 1 : 0;
@@ -480,8 +496,14 @@ const SKIPPED_DIFFERS =
  * symlink, submodule) and whatever the checkout settings. Every git call on
  * that copy turns off the settings that would set a flag again on the way in
  * (`core.ignorestat` marks each re-staged entry assume-unchanged) or split the
- * copy across files. Initialized submodules are checked the same way, since
- * git's status of a submodule trusts the flags in the submodule's own index.
+ * copy across files. The copy keeps the source index's timestamps, because git
+ * decides whether an entry is racily clean against the index file's own mtime:
+ * a fresh copy is younger than every entry, so git trusts an entry whose file
+ * changed with the same size in the same second as its recorded mtime and
+ * reports no difference. `update-index` writes the copy, which gives it a fresh
+ * mtime again, so the timestamps go back after that write too. Initialized
+ * submodules are checked the same way, since git's status of a submodule
+ * trusts the flags in the submodule's own index.
  */
 function differingPaths(root: string, prefix = ""): Finding[] {
   const flagged = skippedEntries(root);
@@ -489,15 +511,25 @@ function differingPaths(root: string, prefix = ""): Finding[] {
   try {
     const index = join(dir, "index");
     const source = gitPath(root, "index");
-    if (existsSync(source)) copyFileSync(source, index);
+    const timestamps = existsSync(source) ? statSync(source) : null;
+    const keepTimestamps = () => {
+      if (timestamps !== null)
+        utimesSync(index, timestamps.atime, timestamps.mtime);
+    };
+    if (timestamps !== null) {
+      copyFileSync(source, index);
+      keepTimestamps();
+    }
     const env = { ...process.env, GIT_INDEX_FILE: index };
-    if (flagged.size > 0)
+    if (flagged.size > 0) {
       git(
         root,
         [...THROWAWAY_INDEX_CONFIG, "update-index", "-z", "--index-info"],
         [...flagged.values()].map((record) => `${record}\0`).join(""),
         env,
       );
+      keepTimestamps();
+    }
     const differing = splitNul(
       git(
         root,

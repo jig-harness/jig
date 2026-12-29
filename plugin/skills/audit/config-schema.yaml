@@ -8,16 +8,27 @@
 # CONFIGURATION.md and to the skill in one pull request.
 #
 # Field entries, keyed by the dotted path of the field:
-#   type      string | command | path | regex | boolean | integer | enum
-#             | list | map | any
+#   type      string | command | path | regex | boolean | integer | number
+#             | enum | list | map | any
 #               command: a shell command line; its program must resolve
 #               path:    relative to the repository root unless absolute
-#   values    enum: the allowed values; integer: words allowed besides a number
-#   min       integer: the least allowed number
-#   pattern   string: a regular expression the value must match
+#   values    enum: the allowed values, also in a nested type spec of an
+#             enum (a list's `items`); integer: words allowed besides a number
+#   one_of    nested type spec: alternatives, one of which must accept the value
+#   min       integer, number: the least allowed number
+#   max       integer, number: the greatest allowed number
+#   excluded  integer: whole numbers inside min..max that are refused
+#   pattern   string, command, path: a regular expression the value must
+#             match; also allowed in a nested type spec of one of those types
+#             (a list's `items`), applying to each entry; refused on any other
+#             type
+#   allow_empty  string: true when the empty string is a value the skill reads
+#             (an off-switch), not a missing one
 #   nullable  true when `null` is accepted and means "not set"
 #   items     list: the type of each entry: a type name; `fields:` for a
-#             list of mappings, each field typed; or, for a nested list or map,
+#             list of mappings, each field typed, with `optional:` naming the
+#             fields an entry may leave out and `or:` a type an entry may take
+#             instead of a mapping; or, for a nested list or map,
 #             `{ type: list, items: … }` or `{ type: map, values_type: … }`
 #   distinct  list: entries must be distinct
 #   nonempty  list: at least one entry
@@ -25,10 +36,17 @@
 #   values_type  map: the type of each value (default string)
 #   exists    path: `required` when the reading skill refuses a configured path
 #             that does not exist; `expected` when a missing one only makes
-#             the field useless
-#   read_by   the skills that read the field (CONFIGURATION.md's "Read by")
+#             the field useless; `machine` when the path names a place that
+#             exists on some machines only (a worktree root), so a missing one
+#             is not a finding
+#   read_by   the skills that read the field (CONFIGURATION.md's "Read by");
+#             `gc` names the collector (`jig.ts gc`) and `evidence` the
+#             shared evidence record (`shared/evidence.ts`)
 #   repository_only  true for a field that describes one repository: the user
 #             file refuses it (CONFIGURATION.md § Configuration layers)
+#   user_only  true for a field only the host may set, in its user file or one
+#             run's environment: a repository's file refuses it, whatever its
+#             value (CONFIGURATION.md § Configuration layers)
 #   default   the value a skill uses when the field is absent, where that is
 #             one fixed value; a starter configuration never writes it
 #   deprecated  the message a re-run prints: what to use instead
@@ -40,6 +58,125 @@ version: 1
 # Maps whose keys the skills look up: an unknown key there is refused, since
 # it would silently keep the default it was written to change. Unknown keys
 # elsewhere are ignored, so other tooling can share the file.
+# Fields of the separate dispatcher machine file. These are never read
+# from the repository configuration above.
+machine_fields:
+  steward.remit:
+    type: list
+    items: { type: enum, values: [settle, redrive, rerun-checks, retry-followup] }
+    default: []
+    read_by: [dispatch]
+    since: 0.353.0
+  failures.startup_threshold:
+    type: integer
+    min: 1
+    default: 3
+    read_by: [dispatch]
+    since: 0.295.0
+  load.validation:
+    type: number
+    # The smallest positive JavaScript number makes zero invalid.
+    min: 5.0e-324
+    max: 1
+    default: 1
+    read_by: [dispatch]
+    since: 0.288.0
+  notify.channels:
+    type: list
+    items:
+      fields:
+        name: string
+        kind: { type: enum, values: [webhook] }
+        url_env: string
+        format: { type: enum, values: [text, slack, discord] }
+      optional: [format]
+    read_by: [dispatch]
+    since: 0.296.0
+  provider_profiles:
+    type: map
+    values_type:
+      type: map
+      fields:
+        protocol:
+          type: enum
+          values: [anthropic-messages, openai-responses]
+        credential_env:
+          type: enum
+          values: [ANTHROPIC_AUTH_TOKEN, OPENAI_API_KEY]
+        allowed_hosts:
+          type: list
+          items: string
+          nonempty: true
+    read_by: [dispatch]
+    since: 0.381.0
+  workers.max_concurrency:
+    type: integer
+    min: 1
+    default: 4
+    read_by: [dispatch]
+    since: 0.411.0
+  workers.default_timeout:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    default: "240s"
+    read_by: [dispatch]
+    since: 0.411.0
+  workers.default_max_turns:
+    type: integer
+    min: 1
+    nullable: true
+    read_by: [dispatch]
+    since: 0.431.0
+  workers.ttl:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    default: "24h"
+    read_by: [dispatch]
+    since: 0.411.0
+  workers.model_families:
+    type: map
+    values_type:
+      type: map
+      fields:
+        models:
+          type: list
+          items:
+            type: string
+            pattern: "^(?!-)[^\\x00-\\x20\\x7f-\\x9f,;=\\u202A-\\u202E\\u2066-\\u2069]+$"
+          nonempty: true
+          distinct: true
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
+    read_by: [dispatch]
+    since: 0.419.0
+  workers.roles:
+    type: map
+    values_type:
+      type: map
+      fields:
+        account: string
+        accounts:
+          type: list
+          items: string
+          nonempty: true
+        model: string
+        profile:
+          type: path
+          pattern: "^(?:/|~/)"
+          nullable: true
+        effort: string
+        timeout:
+          type: string
+          pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+        max_concurrency: integer
+        max_turns:
+          type: integer
+          min: 1
+          nullable: true
+      optional: [account, accounts, model, profile, effort, timeout, max_concurrency, max_turns]
+    read_by: [dispatch]
+    since: 0.411.0
 strict:
   - gc
   - changelog
@@ -49,15 +186,66 @@ strict:
   - issue_tracker.labels
   - issue_tracker.github
   - issue_tracker.github.priority_labels
+  - issue_tracker.jira
+  - issue_tracker.jira.priorities
+  - issue_tracker.jira.resolutions
+  - issue_tracker.jira.link_types
+  - issue_tracker.jira.blocked_fields
+  - issue_tracker.linear
+  - issue_tracker.linear.app
+  - docs.index
+  - plan_epic
   - resolve_conflicts
+  - review.lenses
   - reflection
   - code_stats
+  - followup
+  - docs
+  - dispatch
+  - dispatch.overlap
+  - priorities.start_policy
+  - specs
+  - file_issue
+  - file_issue.sweep
   - work_batch
   - work_batch.ranking
+  - orca.board
+  - routing
+  - routing.raise
+  - verify
+
+# Sections and fields whose `null` a skill refuses rather than reading it as
+# not set: a higher layer's `null` there would otherwise put a lower layer's
+# value back to its default unnoticed. At other declared field and section
+# paths a repository may set, the schema reads a `null` as not set (a field only
+# the user file may set is an error in a repository's file whatever its value,
+# `null` included); nested map types and a skill's
+# own validators can still reject it (a work-type entry must be a mapping, and
+# routing's validation refuses a `null` for `routing.model_tiers`, `routing.stages`,
+# `routing.stages.<stage>.models` and `routing.subagents` separately, and the
+# loader refuses one that survives the merge).
+null_refused:
+  - repository
+  - repository.remote
+  - drive
+  - file_issue
+  - file_issue.sweep
+  - file_issue.sweep.move
+  - routing.model_tiers
+  - routing.stages
+  - routing.subagents
+  - reflection.classes
+  - reflection.classes_from
 
 # Sections a skill refuses outright, with what to do instead.
 refused:
   do_issue: "renamed do_item: rename the section (its fields are unchanged); do-item refuses to run while it exists"
+  clones: "it describes one machine, and every skill refuses a repository's file that sets it: move it to the user file"
+
+# Sections no skill reads, with what that means for a file that keeps one.
+# The skills ignore them; the configuration-fit check notes each once.
+retired:
+  workspace_name: "no skill renames a workspace, so the section can be removed"
 
 fields:
   gc.kinds:
@@ -70,27 +258,389 @@ fields:
   gc.worktree_roots:
     type: list
     items: path
+    exists: machine
     distinct: true
-    read_by: [audit, gc]
+    read_by: [audit, gc, drive-pr]
     repository_only: true
     since: 0.83.0
   gc.scratch_prefixes:
     type: list
     items: path
+    exists: machine
     distinct: true
     read_by: [audit, gc]
     repository_only: true
     since: 0.83.0
+
+  gc.regenerable_paths:
+    type: list
+    items: string
+    distinct: true
+    read_by: [audit, gc]
+    repository_only: true
+    since: 0.247.2
+
+  gc.verified_files:
+    type: map
+    values_type: string
+    read_by: [audit, gc]
+    repository_only: true
+    since: 0.375.0
+
+  priorities.start_policy.unallocated:
+    type: any
+    default: start
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.378.0
+  priorities.start_policy.hold_bug_other:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.378.0
+  priorities.start_policy.objective_bugs:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.378.0
+
+  dispatch.identity:
+    type: string
+    read_by: [dispatch, do-item]
+    repository_only: true
+    since: 0.105.0
+  dispatch.person:
+    type: string
+    pattern: "^(?=[A-Za-z0-9_-]{1,39}(?![A-Za-z0-9_-]))[A-Za-z0-9](?:-?[A-Za-z0-9])*(?:_[A-Za-z0-9]{3,8})?(?:\\[bot\\])?(?![\\s\\S])"
+    read_by: [drive-pr]
+    since: 0.161.0
+  dispatch.states:
+    type: list
+    items: { type: enum, values: [triage, backlog, todo, in_review, ops_pending, done, canceled, duplicate] }
+    distinct: true
+    nonempty: true
+    read_by: [dispatch, do-item]
+    repository_only: true
+    since: 0.105.0
+  dispatch.followup_command:
+    type: string
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.105.0
+  dispatch.stalled_after:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.114.0
+  dispatch.stalled_scope:
+    type: enum
+    values: [claimed, assigned]
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.225.0
+  dispatch.stalled_relaunch:
+    type: enum
+    values: [finish-once, never]
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.280.0
+  dispatch.red_base_failures:
+    type: integer
+    min: 2
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.373.0
+  dispatch.red_base_window:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.373.0
+  dispatch.red_base_resume_at:
+    type: string
+    pattern: "^[0-9a-f]{40}$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.373.0
+  dispatch.missing_priority:
+    type: enum
+    values: [hold, start]
+    read_by: [dispatch, work-batch]
+    repository_only: true
+    since: 0.299.0
+  dispatch.blocked_after:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.114.0
+  dispatch.drive_rounds_flat:
+    type: integer
+    min: 1
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.117.0
+  dispatch.epic_width:
+    type: any
+    nullable: true
+    deprecated: "ignored; use dispatch.overlap, or execution plan dependency edges or a serialized area for one child at a time"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.244.0
+  dispatch.overlap.max_per_file:
+    type: integer
+    min: 0
+    default: 4
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.patience:
+    type: map
+    keys: [urgent, high, medium, low, none]
+    values_type:
+      one_of:
+        - type: string
+          pattern: "^\\s*(?:0+\\s*[smhd]?|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+        - type: integer
+          min: 0
+          max: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.file_rate:
+    type: number
+    min: 0
+    max: 1
+    default: 0.5
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.area_rate:
+    type: number
+    min: 0
+    max: 1
+    default: 0.2
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.unknown_cost:
+    type: number
+    min: 0
+    max: 100
+    default: 0.5
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.ignore:
+    type: list
+    items: string
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.quiet_after:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.bound_patience:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.283.0
+  dispatch.overlap.expedite:
+    type: list
+    items: { type: enum, values: [urgent, high, medium, low, none] }
+    distinct: true
+    default: [urgent]
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.349.0
+  dispatch.pickup_within:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.117.0
+  dispatch.pickup_deadline:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.182.0
+  dispatch.followup_within:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.117.0
+  dispatch.followup_stale_after:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.149.0
+  dispatch.followup_routine:
+    type: list
+    items: { type: enum, values: [local-leftover, person-owed, drafted-items] }
+    distinct: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.319.0
+  dispatch.notices_linger:
+    type: string
+    pattern: "^\\s*(?:0+\\s*[smhd]|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.142.0
+  dispatch.notices_branch:
+    type: string
+    pattern: "^\\S+$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.149.0
+  dispatch.renotify_after:
+    type: string
+    pattern: "^\\s*(?:0+\\s*[smhd]|0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s))\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.149.0
+  dispatch.reviewer_failures_before_escalation:
+    type: integer
+    min: 1
+    default: 3
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.298.0
+  dispatch.redrive.stalled:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.redrive.conflict:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.redrive.ci:
+    type: integer
+    min: 0
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.331.0
+  dispatch.allowed_providers:
+    type: list
+    nullable: true
+    distinct: true
+    items: { type: string, pattern: "^[a-z][a-z0-9-]*$" }
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.326.0
+  dispatch.labels.enabled:
+    type: boolean
+    default: false
+    read_by: [dispatch, drive-pr]
+    repository_only: true
+    since: 0.122.0
+  dispatch.labels.prefix:
+    type: string
+    default: "jig:"
+    pattern: "^(?=.{1,35}$)[^,\\s](?:[^,]*[^,\\s])?$"
+    read_by: [dispatch, drive-pr]
+    repository_only: true
+    since: 0.122.0
+  dispatch.labels.only_labeled:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.122.0
+  dispatch.adopt.enabled:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.138.0
+  dispatch.adopt.authors:
+    type: list
+    items: { type: string, pattern: "^\\S+$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.138.0
+  dispatch.adopt.within:
+    type: string
+    pattern: "^\\s*0*(?:(?:[1-9]|1\\d|2[0-4])\\s*d|(?:[1-9]\\d?|[1-4]\\d\\d|5[0-6]\\d|57[0-6])\\s*h|(?:[1-9]\\d{0,3}|[12]\\d{4}|3[0-3]\\d{3}|34[0-4]\\d{2}|345[0-5]\\d|34560)\\s*m|(?:[1-9]\\d{0,5}|1\\d{6}|20[0-6]\\d{4}|207[0-2]\\d{3}|2073[0-5]\\d{2}|2073600)\\s*s)\\s*$"
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.138.0
+  dispatch.adopt.trusted_automation:
+    type: boolean
+    default: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.309.2
+  dispatch.pool.states:
+    type: list
+    items: { type: enum, values: [triage, backlog, todo, in_review, ops_pending, done, canceled, duplicate] }
+    distinct: true
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.217.0
+
+  dispatch.pool.types:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.include_labels:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.exclude_labels:
+    type: list
+    items: { type: string, pattern: "^.*\\S.*$" }
+    nonempty: true
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
+  dispatch.pool.allow_implicit_todo:
+    type: boolean
+    default: false
+    read_by: [dispatch]
+    repository_only: true
+    since: 0.367.0
 
   gates.command:
     type: command
     read_by: [resolve-review-comments, drive-pr, fix-ci, resolve-conflicts, descar]
     repository_only: true
 
+  gates.dispatch_fast:
+    type: boolean
+    read_by: [jig-gates]
+    repository_only: true
+    since: 0.277.2
+
   review.bots:
     type: list
-    items: string
-    read_by: [resolve-review-comments, drive-pr, review]
+    items:
+      or: string
+      fields: { login: string, confirmation_marker: string, chat_marker: string }
+      optional: [confirmation_marker, chat_marker]
+    read_by: [resolve-review-comments, drive-pr, review, dispatch]
   review.job_pattern:
     type: regex
     nullable: true
@@ -101,12 +651,21 @@ fields:
     distinct: true
     nonempty: true
     read_by: [resolve-review-comments]
+  review.scanner_apps:
+    type: list
+    items: string
+    distinct: true
+    nonempty: true
+    read_by: [resolve-review-comments]
+    default: [sonarqubecloud]
+    since: 0.87.0
   review.deferral_team:
     type: string
     read_by: [resolve-review-comments]
   review.repo_label:
     type: string
-    read_by: [resolve-review-comments, work-batch]
+    pattern: "^[A-Za-z0-9._:@+/-]+$"
+    read_by: [resolve-review-comments, work-batch, dispatch]
     repository_only: true
   review.repo_slug:
     type: string
@@ -115,16 +674,16 @@ fields:
     repository_only: true
   review.taxonomy.types:
     type: list
-    items: string
+    items: { type: string, pattern: "^[A-Za-z0-9._:@+/-]+$" }
     distinct: true
     nonempty: true
     read_by: [resolve-review-comments, work-batch]
   review.taxonomy.repos:
     type: list
-    items: string
+    items: { type: string, pattern: "^[A-Za-z0-9._:@+/-]+$" }
     distinct: true
     nonempty: true
-    read_by: [resolve-review-comments, drive-pr, work-batch]
+    read_by: [resolve-review-comments, drive-pr, work-batch, dispatch]
   review.taxonomy.sizes:
     type: list
     items: string
@@ -159,16 +718,50 @@ fields:
     deprecated: "use issue_tracker.labels.epic; the older name is still read while that is unset"
   review.reviewer_app:
     type: string
-    read_by: [drive-pr]
+    read_by: [drive-pr, dispatch]
   review.reviewer_check_pattern:
     type: regex
+    read_by: [drive-pr, dispatch]
+  review.reviewer_poll_max_seconds:
+    type: integer
+    min: 1
+    default: 300
     read_by: [drive-pr]
+    since: 0.298.0
+  review.reviewer_evidence:
+    type: enum
+    values: [sticky, review_object]
+    read_by: [drive-pr, dispatch]
+    since: 0.210.0
+  review.draft_skipping_reviewers:
+    type: list
+    items: string
+    distinct: true
+    read_by: [drive-pr]
+    since: 0.210.0
   review.sticky_marker:
     type: string
-    read_by: [drive-pr]
+    read_by: [drive-pr, dispatch]
   review.reviewed_sha_marker:
     type: string
+    read_by: [drive-pr, dispatch]
+  review.skip_notice_marker:
+    type: string
+    read_by: [drive-pr, dispatch]
+    since: 0.169.0
+  review.skip_excluded_paths:
+    type: list
+    items: { type: string, pattern: "^(?!\\s*$)(?!/)(?!\\\\)(?![A-Za-z]:[\\\\/])(?![\\s\\S]*//)(?![\\s\\S]*\\x00)(?![\\s\\S]*[\\r\\n\\u2028\\u2029])(?![\\s\\S]*(?:^|/)\\.{1,2}(?:/|$))(?![\\s\\S]*\\/$)[^\\r\\n\\u2028\\u2029\\u0000]+$" }
+    distinct: true
+    repository_only: true
     read_by: [drive-pr]
+    since: 0.326.0
+  review.code_scanning_severities:
+    type: map
+    nullable: true
+    values_type: string
+    read_by: [drive-pr, resolve-review-comments]
+    since: 0.189.2
   review.severity_formats:
     type: list
     nullable: true
@@ -179,12 +772,48 @@ fields:
         severities: { type: map, values_type: string }
     read_by: [drive-pr, resolve-review-comments]
     since: 0.61.0
+  review.lenses.dir:
+    type: path
+    exists: expected
+    read_by: [review, do-item]
+    since: 0.116.0
+  review.lenses.off:
+    type: list
+    items: string
+    distinct: true
+    read_by: [review, do-item]
+    since: 0.116.0
+  review.lenses.triggers:
+    type: map
+    values_type: { type: map, values_type: { type: list, items: string } }
+    read_by: [review, do-item]
+    since: 0.116.0
 
   repository.base_branch:
     type: string
     pattern: "^(?!origin/)[^\\s~^:?*\\[\\\\]+$"
-    read_by: [drive-pr, do-item, review, descar, changelog]
+    read_by: [drive-pr, do-item, review, descar, changelog, docs]
     repository_only: true
+
+  repository.remote:
+    type: string
+    pattern: "^(?!-)(?!.*\\.\\.)(?!.*//)(?!/)(?!.*/$)(?!.*\\.$)(?!(?:.*/)?\\.)(?!.*\\.lock(?:/|$))[A-Za-z0-9._/-]+$"
+    default: origin
+    read_by: [drive-pr, do-item, fix-ci, resolve-conflicts, work-batch, file-issue, reflect, gc, jig]
+    since: 0.94.0
+
+  repository.icon:
+    type: path
+    exists: expected
+    # A repository-relative SVG or PNG file: no absolute path, no `~`, no
+    # `..` segment, an `.svg` or `.png` suffix — the contract the dispatcher's
+    # icon reader enforces, so the fit check reports a value the reader would
+    # silently ignore.
+    pattern: "^(?![~/])(?!.*(?:^|/)\\.\\.(?:/|$))[^\\n]+\\.(?:svg|png)$"
+    file: true
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.413.0
 
   pull_requests.stacking:
     type: enum
@@ -209,7 +838,7 @@ fields:
     type: string
     pattern: "\\{key(_lower)?\\}"
     default: "{key_lower}-{slug}"
-    read_by: [do-item]
+    read_by: [do-item, dispatch]
   pull_requests.issue_link:
     type: enum
     values: [closes, refs, none]
@@ -224,10 +853,98 @@ fields:
     items: string
     distinct: true
     read_by: [do-item]
+  pull_requests.labels_from_issue:
+    type: map
+    since: 0.194.0
+    read_by: [do-item]
+  pull_requests.reviewers_from_issue:
+    type: map
+    values_type: { type: list, items: string }
+    since: 0.194.0
+    read_by: [do-item]
   pull_requests.title_format:
     type: enum
-    values: [conventional, free]
+    values: [conventional, free, pattern]
     read_by: [do-item]
+  pull_requests.title_pattern:
+    type: string
+    pattern: "\\{key\\}"
+    since: 0.204.0
+    read_by: [do-item]
+  pull_requests.base_rules:
+    type: list
+    items:
+      fields:
+        when: { type: map, values_type: { type: list, items: string } }
+        base: string
+    since: 0.206.0
+    read_by: [do-item]
+  pull_requests.commit_prefix:
+    type: string
+    pattern: "\\{key\\}"
+    since: 0.206.0
+    read_by: [do-item, drive-pr, fix-ci, resolve-conflicts]
+  pull_requests.trusted_automation:
+    type: list
+    items:
+      or: string
+      fields:
+        login: string
+        paths: { type: list, items: string }
+        update_types:
+          type: list
+          items: { type: enum, values: [lockfile, pin, patch, minor, major] }
+        signed: boolean
+        committers: { type: list, items: string }
+      optional: [paths, update_types, signed, committers]
+    repository_only: true
+    read_by: [drive-pr, dispatch]
+    since: 0.308.0
+
+  pull_requests.merge.mode:
+    type: enum
+    values: [merge, shadow]
+    default: merge
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.382.0
+  pull_requests.merge.identity.app_id:
+    type: integer
+    min: 1
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.identity.installation_id:
+    type: integer
+    min: 1
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.protected_paths:
+    type: list
+    items: string
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
+  pull_requests.merge.classes:
+    type: list
+    items:
+      fields:
+        name: string
+        commits: { type: list, items: string }
+        authors: { type: list, items: string }
+        paths: { type: list, items: string }
+        max_size: { type: enum, values: [xs, small, medium, large, xl] }
+        max_changed_lines: integer
+        refuse_labels: { type: list, items: string }
+        refuse_paths: { type: list, items: string }
+        required_checks: { type: list, items: string }
+        reviewer_check: string
+        method: { type: enum, values: [squash, merge, rebase] }
+      optional: [commits, authors, paths, refuse_labels, refuse_paths, method]
+    repository_only: true
+    read_by: [dispatch]
+    since: 0.370.0
 
   drive.validation_plan_command:
     type: command
@@ -235,10 +952,31 @@ fields:
   drive.load_guard_command:
     type: command
     read_by: [drive-pr]
+  drive.dependency_install:
+    type: map
+    keys: [bun.lock, bun.lockb, package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, Cargo.lock, go.sum, uv.lock, poetry.lock, Gemfile.lock, composer.lock]
+    values_type: command
+    nullable: true
+    since: 0.299.0
+    read_by: [drive-pr, resolve-conflicts]
   drive.change_areas_catalog:
     type: path
     exists: expected
-    read_by: [drive-pr, do-item, review, decide, work-batch, change-areas, resolve-conflicts]
+    read_by: [drive-pr, do-item, review, decide, work-batch, change-areas, resolve-conflicts, resolve-review-comments, dispatch]
+  drive.status_poll.waiting_share:
+    type: number
+    min: 0
+    max: 1
+    default: 0.25
+    since: 0.291.2
+    read_by: [drive-pr]
+  drive.status_poll.max_interval_seconds:
+    type: integer
+    min: 5
+    max: 3600
+    default: 300
+    since: 0.291.2
+    read_by: [drive-pr]
   drive.reviews_drafts:
     type: boolean
     read_by: [drive-pr, do-item]
@@ -248,10 +986,110 @@ fields:
     default: 10
     since: 0.33.0
     read_by: [drive-pr]
+  drive.max_total_rounds:
+    type: integer
+    min: 1
+    max: 50
+    default: 8
+    since: 0.312.0
+    read_by: [drive-pr]
+  drive.max_wall_clock_hours:
+    type: number
+    min: 0.1
+    since: 0.312.0
+    read_by: [drive-pr]
+  drive.churn_rounds:
+    type: integer
+    min: 0
+    max: 12
+    excluded: [1]
+    default: 4
+    since: 0.309.0
+    read_by: [drive-pr]
+  drive.pass_deadline_retries:
+    type: integer
+    min: 0
+    default: 2
+    since: 0.98.0
+    read_by: [drive-pr]
+  drive.pass_transport_retries:
+    type: integer
+    min: 0
+    default: 2
+    since: 0.431.0
+    read_by: [drive-pr]
+  drive.ci_repair_rounds:
+    type: integer
+    min: 0
+    default: 2
+    since: 0.241.0
+    read_by: [drive-pr]
+  drive.pass_model:
+    type: string
+    pattern: "^(?!-)(?![\\s\\S]*[\\uD800-\\uDBFF](?![\\uDC00-\\uDFFF]))(?![\\s\\S]*(?<![\\uD800-\\uDBFF])[\\uDC00-\\uDFFF])[^\\s,;=\\x00-\\x1F\\x7F-\\x9F\\u061C\\u200E\\u200F\\u202A-\\u202E\\u2066-\\u2069]+$"
+    default: sonnet
+    since: 0.102.0
+    read_by: [drive-pr, do-item]
+  drive.pass_args:
+    type: list
+    items:
+      type: string
+      pattern: "^(?!(?:--|-p|--print|--model)$)(?!--model=)\\S+$"
+    default: []
+    since: 0.109.0
+    read_by: [drive-pr, do-item, dispatch]
+    user_only: true
+  drive.codex_pass_args:
+    type: list
+    items:
+      type: string
+      pattern: "^(?!(?:--|-|--model|--image|--dangerously-bypass-approvals-and-sandbox|--yolo)$)(?!--model=|--image=|--config=model=|-c=?model=|-m|-i)\\S+$"
+    default: []
+    since: 0.232.0
+    read_by: [drive-pr, do-item, dispatch]
+    user_only: true
+  drive.codex_bypass:
+    type: boolean
+    default: false
+    since: 0.132.0
+    read_by: [drive-pr, do-item, dispatch]
+    user_only: true
   drive.escape_baseline_doc:
     type: path
     exists: expected
     read_by: [drive-pr]
+
+  autonomy.level:
+    type: enum
+    values: [attended, unattended, wide]
+    default: attended
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
+    since: 0.103.0
+  autonomy.max_level:
+    type: enum
+    values: [attended, unattended, wide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
+    repository_only: true
+    since: 0.103.0
+  autonomy.off_hours.level:
+    type: enum
+    values: [attended, unattended, wide]
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide, dispatch]
+    since: 0.113.0
+  autonomy.off_hours.schedule:
+    type: list
+    items: string
+    nonempty: true
+    read_by: [drive-pr, resolve-review-comments, file-issue, decide]
+    since: 0.113.0
+  autonomy.park_classes:
+    type: list
+    items: { type: string, pattern: "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" }
+    distinct: true
+    nonempty: true
+    read_by: [drive-pr]
+    repository_only: true
+    since: 0.103.0
 
   ci.required_checks:
     type: list
@@ -262,58 +1100,172 @@ fields:
   ci.hold_label:
     type: string
     read_by: [drive-pr]
+  ci.rerun_failed_once:
+    type: boolean
+    default: true
+    repository_only: true
+    read_by: [drive-pr]
+    since: 0.237.1
+  ci.hold_sentinels:
+    type: list
+    items: string
+    distinct: true
+    default: []
+    repository_only: true
+    read_by: [drive-pr]
+    since: 0.233.0
+  ci.advisory_checks:
+    type: list
+    items: string
+    distinct: true
+    default: []
+    repository_only: true
+    read_by: [drive-pr]
+    since: 0.233.0
+  ci.log_command:
+    type: command
+    read_by: [fix-ci]
+    repository_only: true
+    since: 0.205.0
+  ci.repair_skill:
+    type: string
+    pattern: "^[A-Za-z0-9][A-Za-z0-9._-]*(?::[A-Za-z0-9][A-Za-z0-9._-]*)?$"
+    read_by: [drive-pr]
+    since: 0.205.0
 
   issue_tracker.adapter:
     type: enum
-    values: [linear, github]
+    values: [linear, github, jira]
     default: github
-    read_by: [do-item, drive-pr, decide, work-batch]
+    read_by: [do-item, drive-pr, decide, work-batch, dispatch]
   issue_tracker.team:
     type: string
     pattern: "^[A-Z][A-Z0-9]*$"
-    read_by: [do-item, drive-pr, review, work-batch]
+    read_by: [do-item, drive-pr, review, work-batch, dispatch, jig]
     repository_only: true
   issue_tracker.states:
     type: map
-    keys: [triage, backlog, todo, in_progress, in_review, ops_pending, done, canceled, duplicate]
-    read_by: [do-item, work-batch]
+    keys: [triage, backlog, todo, in_progress, pr_open, blocked, in_review, ops_pending, done, canceled, duplicate]
+    read_by: [do-item, drive-pr, work-batch, dispatch]
   issue_tracker.github.repository:
     type: string
     pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
-    read_by: [do-item, drive-pr, file-issue, reflect, work-batch]
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
   issue_tracker.github.states_from:
     type: enum
     values: [labels, project]
     default: labels
-    read_by: [do-item, drive-pr, file-issue, reflect, work-batch]
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     since: 0.82.0
   issue_tracker.github.project:
     type: string
     pattern: "^https://github\\.com/(orgs|users)/[A-Za-z0-9-]+/projects/[1-9][0-9]*/?$"
-    read_by: [do-item, drive-pr, file-issue, reflect, work-batch]
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     repository_only: true
     since: 0.82.0
   issue_tracker.github.status_field:
     type: string
     default: Status
-    read_by: [do-item, drive-pr, file-issue, reflect, work-batch]
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
     since: 0.82.0
   issue_tracker.github.priority_labels:
     type: map
     keys: [urgent, high, medium, low]
-    read_by: [do-item, drive-pr, file-issue, reflect, work-batch]
+    values_type: any
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
     since: 0.82.0
+  issue_tracker.jira.site:
+    type: string
+    pattern: "^https://[A-Za-z0-9.-]+/?$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    repository_only: true
+    since: 0.111.0
+  issue_tracker.jira.api_base:
+    type: string
+    pattern: "^https://api\\.atlassian\\.com/ex/jira/[A-Za-z0-9][A-Za-z0-9-]{0,63}/?$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    repository_only: true
+    since: 0.209.0
+  issue_tracker.jira.issue_type:
+    type: string
+    default: Task
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.111.0
+  issue_tracker.jira.subtask_type:
+    type: string
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.111.0
+  issue_tracker.jira.priorities:
+    type: map
+    keys: [urgent, high, medium, low]
+    values_type: any
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.111.0
+  issue_tracker.jira.resolutions:
+    type: map
+    keys: [done, canceled, duplicate]
+    values_type: any
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.111.0
+  issue_tracker.jira.link_types:
+    type: map
+    keys: [blocks, related, duplicate]
+    values_type: any
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.111.0
+  issue_tracker.jira.field_labels:
+    type: map
+    values_type: string
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.145.0
+  issue_tracker.jira.states_by_type:
+    type: map
+    values_type: { type: map, values_type: any }
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.215.0
+  issue_tracker.jira.pool_issue_types:
+    type: list
+    items: string
+    distinct: true
+    nonempty: true
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    since: 0.192.0
+  issue_tracker.jira.blocked_fields:
+    type: map
+    keys: [reason, since]
+    values_type: string
+    read_by: [do-item, drive-pr, dispatch]
+    since: 0.211.0
+  issue_tracker.linear.app.client_id:
+    type: string
+    pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    user_only: true
+    since: 0.395.0
+  issue_tracker.linear.app.client_secret:
+    type: string
+    pattern: "^[a-z][a-z0-9+.-]*://\\S+$"
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch]
+    user_only: true
+    since: 0.395.0
   issue_tracker.labels.epic:
     type: string
-    read_by: [do-item, resolve-review-comments, drive-pr, work-batch]
+    read_by: [do-item, resolve-review-comments, drive-pr, work-batch, file-issue, reflect, dispatch]
+  issue_tracker.labels.epic_types:
+    type: list
+    items: string
+    distinct: true
+    nonempty: true
+    read_by: [do-item, resolve-review-comments, drive-pr, work-batch, file-issue, reflect, dispatch]
+    since: 0.220.0
   issue_tracker.labels.hitl:
     type: string
     read_by: [do-item, decide, work-batch]
   issue_tracker.labels.manual_ops:
     type: string
-    read_by: [do-item, work-batch]
+    read_by: [do-item, work-batch, followup, dispatch, accept-epic]
   issue_tracker.labels.followup:
     type: string
     read_by: [do-item, resolve-review-comments, drive-pr, work-batch]
@@ -322,7 +1274,7 @@ fields:
     items: string
     distinct: true
     nonempty: true
-    read_by: [do-item]
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
   issue_tracker.labels.pattern_prefix:
     type: string
     read_by: [do-item, reflect, review-reflections]
@@ -331,11 +1283,27 @@ fields:
     items: string
     distinct: true
     read_by: [do-item, work-batch]
+  issue_tracker.person_checks:
+    type: string
+    pattern: "^\\S+$"
+    read_by: [do-item]
+    since: 0.290.0
   issue_tracker.labels.extractable_tails:
     type: list
     items: string
     distinct: true
-    read_by: [do-item]
+    read_by: [do-item, accept-epic]
+  issue_tracker.types:
+    type: map
+    values_type: { type: list, items: string }
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
+    since: 0.89.0
+  issue_tracker.facets:
+    type: map
+    keys: [type, priority, size]
+    values_type: { type: map, values_type: any }
+    read_by: [do-item, drive-pr, file-issue, reflect, work-batch, dispatch, resolve-review-comments]
+    since: 0.158.0
   issue_tracker.file_command:
     type: string
     read_by: [do-item, decide, resolve-review-comments, descar, github-actions, promote-memory, reflect, review-reflections]
@@ -343,7 +1311,7 @@ fields:
     type: path
     exists: required
     default: label-taxonomy.yaml
-    read_by: [file-issue]
+    read_by: [file-issue, do-item, drive-pr, reflect, work-batch, dispatch, resolve-review-comments]
     since: 0.67.0
 
   do_item.agents.default:
@@ -376,10 +1344,98 @@ fields:
         paths: { type: list, items: string }
         skill: string
     read_by: [do-item]
+  do_item.guidance:
+    type: list
+    items:
+      fields:
+        labels: { type: list, items: string }
+        paths: { type: list, items: string }
+        skills: { type: list, items: string }
+        notes: string
+      optional: [labels, paths, skills, notes]
+    since: 0.194.0
+    read_by: [do-item]
   do_item.execution_plan_block:
     type: string
     default: execution-plan-v1
+    read_by: [do-item, dispatch]
+  do_item.work_types:
+    type: map
+    values_type: { type: map, values_type: any }
     read_by: [do-item]
+    since: 0.89.0
+  do_item.preflight_command:
+    type: command
+    nullable: true
+    read_by: [do-item, work-batch, dispatch]
+    repository_only: true
+    since: 0.198.0
+  do_item.claim_from:
+    type: list
+    items: { type: enum, values: [triage, backlog, todo, in_review, ops_pending, done, canceled, duplicate] }
+    distinct: true
+    nonempty: true
+    read_by: [do-item, work-batch, dispatch]
+    repository_only: true
+    since: 0.198.0
+  do_item.claim_marker:
+    type: boolean
+    read_by: [do-item, work-batch, dispatch]
+    repository_only: true
+    since: 0.198.0
+  do_item.override_label:
+    type: string
+    pattern: "\\S"
+    nullable: true
+    read_by: [do-item]
+    repository_only: true
+    since: 0.323.0
+  do_item.arm_drive:
+    type: enum
+    values: [auto, tab, background, print]
+    default: auto
+    since: 0.102.0
+    read_by: [do-item, drive-pr]
+  do_item.post_merge_state:
+    type: enum
+    values: [done, ops_pending, in_review]
+    default: done
+    since: 0.196.0
+    read_by: [do-item, work-batch, followup]
+  do_item.post_merge_closer:
+    type: string
+    since: 0.196.0
+    read_by: [do-item, work-batch, followup]
+
+  specs.adapters:
+    type: list
+    items: { type: enum, values: [body] }
+    distinct: true
+    nonempty: true
+    read_by: [do-item]
+    repository_only: true
+    since: 0.100.0
+  specs.body_section:
+    type: string
+    pattern: "^[ \\t]*[^#\\s][^\\r\\n]*$"
+    default: Spec
+    read_by: [do-item]
+    repository_only: true
+    since: 0.100.0
+  specs.verification_section:
+    type: string
+    pattern: "^[ \\t]*[^#\\s][^\\r\\n]*$"
+    default: Verification
+    read_by: [do-item]
+    repository_only: true
+    since: 0.222.0
+
+  orca.board:
+    type: map
+    keys: [in_progress, in_review, completed]
+    values_type: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$" }
+    read_by: [do-item, drive-pr]
+    since: 0.126.0
 
   work_batch.point_budget:
     type: integer
@@ -428,6 +1484,70 @@ fields:
     default: 1
     read_by: [work-batch]
     since: 0.57.0
+  file_issue.sweep.move:
+    type: boolean
+    default: true
+    read_by: [file-issue]
+    since: 0.216.0
+
+  routing.complex_flags:
+    type: list
+    items: string
+    distinct: true
+    read_by: [do-item]
+    since: 0.179.0
+  routing.types:
+    type: map
+    values_type: { type: map, values_type: string }
+    read_by: [do-item]
+    since: 0.92.0
+  routing.raise.flags:
+    type: any
+    read_by: [do-item]
+    since: 0.92.0
+  routing.raise.sizes:
+    type: list
+    items: string
+    distinct: true
+    read_by: [do-item]
+    since: 0.92.0
+  routing.raise.reviews:
+    type: boolean
+    default: true
+    read_by: [do-item]
+    since: 0.92.0
+  routing.models:
+    type: map
+    values_type: { type: map, values_type: string }
+    read_by: [do-item, drive-pr, dispatch]
+    since: 0.92.0
+  routing.family_tiers:
+    type: map
+    values_type: { type: map, values_type: { type: map } }
+    read_by: [do-item, drive-pr, dispatch]
+    since: 0.179.0
+  routing.model_tiers:
+    type: map
+    values_type: { type: map, values_type: { type: map } }
+    read_by: [do-item, drive-pr, dispatch, review, work-batch]
+    since: 0.311.0
+  routing.stages:
+    type: map
+    values_type:
+      type: map
+      values_type: { type: map, values_type: { type: map, values_type: string } }
+    read_by: [do-item, drive-pr, dispatch, review, work-batch]
+    since: 0.311.0
+  routing.subagents:
+    type: map
+    values_type: { type: map, values_type: string }
+    read_by: [do-item, drive-pr, review, work-batch]
+    since: 0.390.0
+  routing.efforts:
+    type: map
+    values_type: { type: map, values_type: string }
+    read_by: [do-item, dispatch]
+    since: 0.92.0
 
   fleet_health.config:
     type: path
@@ -437,10 +1557,34 @@ fields:
     type: path
     read_by: [drive-pr]
 
+  verify.store:
+    type: path
+    read_by: [evidence]
+    since: 0.90.0
+  verify.output_lines:
+    type: integer
+    min: 1
+    default: 60
+    read_by: [evidence]
+    since: 0.90.0
+  verify.timeout_minutes:
+    type: integer
+    min: 1
+    max: 35791
+    default: 30
+    read_by: [evidence]
+    since: 0.90.0
+  verify.retention_days:
+    type: integer
+    min: 1
+    default: 30
+    read_by: [evidence]
+    since: 0.90.0
+
   adr.directory:
     type: path
     exists: required
-    read_by: [adr, review, decide, explain]
+    read_by: [adr, review, decide, explain, docs]
   adr.rules_file:
     type: path
     exists: required
@@ -453,6 +1597,59 @@ fields:
   descar.lint_command:
     type: command
     read_by: [descar]
+  docs.root:
+    type: path
+    exists: required
+    read_by: [docs]
+    repository_only: true
+    since: 0.95.0
+  docs.schema:
+    type: path
+    exists: required
+    read_by: [docs]
+    repository_only: true
+    since: 0.95.0
+  docs.stale_after_days:
+    type: integer
+    min: 1
+    default: 180
+    read_by: [docs]
+    since: 0.95.0
+  docs.promoted_statuses:
+    type: list
+    items:
+      type: string
+      pattern: '^\S+$'
+    distinct: true
+    nonempty: true
+    read_by: [docs]
+    default: [approved]
+    since: 0.175.0
+  docs.index.preamble:
+    type: path
+    exists: required
+    read_by: [docs]
+    repository_only: true
+    since: 0.190.0
+  docs.index.descriptions:
+    type: map
+    read_by: [docs]
+    since: 0.190.0
+  docs.index.descriptions_from_readme:
+    type: boolean
+    default: false
+    read_by: [docs]
+    since: 0.190.0
+  docs.index.order:
+    type: any
+    default: name
+    read_by: [docs]
+    since: 0.190.0
+  docs.index.frontmatter:
+    type: map
+    values_type: any
+    read_by: [docs]
+    since: 0.190.0
   promote_memory.lint_command:
     type: command
     read_by: [promote-memory]
@@ -470,6 +1667,17 @@ fields:
         paths: { type: list, items: string }
         command: command
     read_by: [resolve-conflicts]
+  resolve_conflicts.sequenced_migrations:
+    type: list
+    items:
+      fields:
+        directory: path
+        journal: path
+        snapshots: { type: list, items: string }
+        command: command
+      optional: [snapshots]
+    read_by: [resolve-conflicts]
+    since: 0.298.0
   resolve_conflicts.hotspot_min_merges:
     type: integer
     min: 1
@@ -545,36 +1753,85 @@ fields:
     type: command
     read_by: [explain]
 
+  plan_epic.ops_check_command:
+    type: any
+    read_by: [plan-epic]
+    since: 0.394.0
+  plan_epic.max_plan_age_days:
+    type: number
+    min: 0
+    default: 30
+    read_by: [plan-epic]
+    since: 0.394.0
+  plan_epic.scope.candidates:
+    type: enum
+    values: [propose, report]
+    default: propose
+    read_by: [plan-epic]
+    since: 0.396.0
+  plan_epic.scope.destination:
+    type: enum
+    values: [follow_up_epic, backlog]
+    default: follow_up_epic
+    read_by: [plan-epic]
+    since: 0.396.0
+  plan_epic.scope.signs:
+    type: enum
+    values: [both, priority_rule, outside_work, none]
+    default: both
+    read_by: [plan-epic]
+    since: 0.396.0
+  plan_epic.scope.follow_up_type:
+    type: any
+    default: chosen
+    read_by: [plan-epic]
+    since: 0.396.0
+
   reflection.enabled:
     type: boolean
-    read_by: [reflect, review-reflections, drive-pr, resolve-review-comments]
+    read_by: [reflect, review-reflections, drive-pr, resolve-review-comments, dispatch]
     since: 0.28.0
   reflection.store:
     type: enum
     values: [filesystem, command, notion, github]
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.28.0
   reflection.path:
     type: path
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.28.0
   reflection.command:
     type: any
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.28.0
   reflection.notion.database:
     type: string
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.30.0
   reflection.github.repository:
     type: string
     pattern: "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$"
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.82.0
   reflection.journal:
     type: path
     read_by: [reflect, resolve-review-comments]
     since: 0.28.0
+  reflection.classes:
+    type: list
+    items:
+      fields:
+        slug: { type: string, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' }
+        shape: { type: string, pattern: '^[^\r\n\u2028\u2029]*$' }
+        source: string
+      optional: [source]
+    read_by: [reflect]
+    since: 0.318.0
+  reflection.classes_from:
+    type: path
+    pattern: '^(?!\s*[A-Za-z][A-Za-z0-9+.-]*://)(?!\s*[\\/]{2})[^\u0000]*$'
+    read_by: [reflect]
+    since: 0.318.0
   reflection.escalate_after:
     type: integer
     min: 1
@@ -583,7 +1840,7 @@ fields:
   reflection.timeout_sec:
     type: integer
     min: 1
-    read_by: [reflect, review-reflections]
+    read_by: [reflect, review-reflections, dispatch]
     since: 0.28.0
   reflection.mode:
     type: enum
@@ -674,6 +1931,31 @@ fields:
     read_by: [changelog]
     repository_only: true
     since: 0.44.0
+  changelog.release.rerun_failed_gates:
+    type: integer
+    min: 0
+    default: 1
+    read_by: [changelog, dispatch]
+    repository_only: true
+    since: 0.227.2
+  changelog.release.tagged_by:
+    type: enum
+    values: [workflow, person]
+    default: workflow
+    read_by: [changelog, dispatch]
+    repository_only: true
+    since: 0.301.0
+  changelog.consumer_actions:
+    type: boolean
+    default: false
+    read_by: [changelog]
+    repository_only: true
+    since: 0.219.0
+  changelog.consumer_actions_record:
+    type: path
+    read_by: [changelog]
+    repository_only: true
+    since: 0.219.0
 
   code_stats.areas:
     type: list
@@ -707,3 +1989,39 @@ fields:
     read_by: [code-stats]
     repository_only: true
     since: 0.50.0
+  followup.off:
+    type: list
+    items: { type: enum, values: [tracker, deferred-findings, out-of-tree, release, scaffolding, live-verification, next-step, workspace-board] }
+    distinct: true
+    nullable: true
+    read_by: [followup]
+    repository_only: true
+    since: 0.259.0
+  followup.authority:
+    type: map
+    keys: [tracker-status, file-items, read-only-checks, board-card, release-workflow, deploy-rerun, post-deploy-action, stop-driver, other-repository, origin-boundary, merge]
+    values_type: { type: enum, values: [own, ask, person, never] }
+    nullable: true
+    read_by: [followup]
+    since: 0.259.0
+  followup.release_item_labels:
+    type: list
+    items: string
+    nullable: true
+    read_by: [dispatch]
+    since: 0.359.0
+  followup.arms:
+    type: list
+    items:
+      fields:
+        id: { type: string, pattern: "^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$" }
+        title: string
+        when: { type: list, items: string }
+        instructions: path
+        check_command: command
+        skill: { type: string, pattern: "^\\/[A-Za-z0-9][A-Za-z0-9._:-]*(?:\\s+\\S.*)?$" }
+      optional: [title, when, instructions, check_command, skill]
+    nullable: true
+    read_by: [followup]
+    repository_only: true
+    since: 0.261.0

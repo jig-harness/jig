@@ -26,6 +26,23 @@ state, including in standalone installs. This is a check immediately before a
 write, not atomic protection: a merge between the read and mutation remains
 possible. The caller performing a push owns its separate liveness check.
 
+Thread resolution also requires a reply from the resolving login after the
+latest substantive reviewer comment. When `drive-pr` is installed, its canonical
+transparent bot confirmations and acknowledgements after that reply do not
+require another answer; a standalone install treats every later reviewer post
+as substantive. `resolve-thread.ts` refuses with exit `6`
+(`REPLY_REQUIRED`) when that reply is missing, and exit `1` when its evidence
+cannot be read. In an unattended drive pass, the
+[drive pass guard](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md#drive-pass-guard)
+also refuses direct `gh api graphql` `resolveReviewThread` calls on Claude
+Code and trusted Codex; direct mutations outside the hook remain an accepted
+risk ([mechanism map](../../MECHANISMS.md#where-the-boundary-rests-on-instructions)).
+
+With a configured reviewer, the review loop waits for its successful check
+and reviewed-commit marker on the current head before reporting convergence.
+The marker check needs the sibling `drive-pr` skill installed; a standalone
+install of this skill waits for the check alone.
+
 ## Outcomes
 
 Every thread ends with exactly one of the outcomes below, and the reply that
@@ -35,18 +52,27 @@ refuses a reply that does not open with one, unless it is passed
 `--no-outcome` for a reply that settles nothing, such as a clarifying
 question.
 
-| Outcome | When | Code changes | Thread resolves | Leaves behind | What it says about the reviewer |
-|---------|------|--------------|-----------------|---------------|---------------------------------|
-| `accepted` | The finding is real, and worth fixing in this pull request | A minimal fix, and the same fix on its siblings | Only after the checks pass and the fix is pushed | The fix commit | A hit |
-| `rejected` | The finding is wrong, already handled, or intended | None | At once | The reason, citing the code, decision record or test | A false positive |
-| `wont-fix` | The finding is real but optional: the [triage rubric](references/triage-rubric.md) says the change costs more than it is worth here | None | At once | The rubric row that declined it, and a count in the round report | A hit, on something that did not matter enough |
-| `deferred` | The finding is real and must be fixed some day, but not in this pull request: it widens the scope, needs a decision the agent may not make, or depends on other work | None | At once, once the follow-up issue's link is on the thread | A tracked follow-up issue ([deferral protocol](references/deferral-protocol.md)) | A hit, on work still owed |
-| `moot` | The finding no longer applies: its code was removed or rewritten, another fix covered it, or it repeats a thread fixed elsewhere | None | At once; if this round's unpushed fix is what made it moot, with that fix | What made it moot | Neither: the reviewer may have been right about code that is gone |
+| Outcome    | When                                                                                                                                                                 | Code changes                                    | Thread resolves                                                                                                     | Leaves behind                                                                                                                                                               | What it says about the reviewer                                   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `accepted` | The finding is real, and worth fixing in this pull request                                                                                                           | A minimal fix, and the same fix on its siblings | Only after the checks pass and the fix is pushed                                                                    | The fix commit                                                                                                                                                              | A hit                                                             |
+| `rejected` | The finding is wrong, already handled, or intended                                                                                                                   | None                                            | At once                                                                                                             | The reason, citing the code, decision record or test                                                                                                                        | A false positive                                                  |
+| `wont-fix` | The finding is real but optional: the [triage rubric](references/triage-rubric.md) says the change costs more than it is worth here                                  | None                                            | At once                                                                                                             | The rubric row that declined it, and a count in the round report                                                                                                            | A hit, on something that did not matter enough                    |
+| `deferred` | The finding is real and must be fixed some day, but not in this pull request: it widens the scope, needs a decision the agent may not make, or depends on other work | None                                            | At once, once the follow-up issue's link, or the link to the pull request's `## Deferred` section, is on the thread | A tracked follow-up issue, or an entry in the pull request's `## Deferred` section where no tracker adapter can file ([deferral protocol](references/deferral-protocol.md)) | A hit, on work still owed                                         |
+| `moot`     | The finding no longer applies: its code was removed or rewritten, another fix covered it, or it repeats a thread fixed elsewhere                                     | None                                            | At once; if this round's unpushed fix is what made it moot, with that fix                                           | What made it moot                                                                                                                                                           | Neither: the reviewer may have been right about code that is gone |
 
 The rubric and the [Review Arbiter](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
 decide the outcome; a person decides only what the arbiter escalates. A thread
 whose outcome changes in a later round gets a new reply with the new outcome,
 so the thread keeps its history.
+
+Under a drive at the `wide` autonomy level, an escalation of the class
+`escalated` with no recorded human decision behind it does not wait for a
+person: it gets a **provisional** `rejected`, `wont-fix` or `deferred`
+(the reply reads `**wont-fix** **provisional** — …`), never a fix, is
+resolved, and is listed first in the morning report. Comment on the thread
+to reverse it; the drive then parks it for you. Unresolving the thread alone
+reverses nothing. `wide` is not yet validated
+([configuration](../../CONFIGURATION.md#autonomy)).
 
 The outcomes that decline a fix look alike and mean different things,
 and confusing them sends the wrong signal:
@@ -58,20 +84,19 @@ and confusing them sends the wrong signal:
   tracker with follow-ups nobody needs.
 - `deferred` says the reviewer was **right** and the work is **owed**. It is
   the only outcome that leaves work behind, so nothing is deferred without a
-  tracked issue.
+  tracked issue, or, where no tracker adapter can file one, an entry in the
+  pull request's own `## Deferred` section that `file-deferred.ts` files
+  later.
 
 ### What the outcomes are for
 
 Because each outcome is written down when the thread is answered, the replies
 are data that these readers can use:
 
-- **Planning.** Deferred findings arrive in the tracker as follow-up issues
-  with the repository's `followup` label, by default grouped into one issue
-  per pull request and type of work (a finding that needs its own design
-  decision, whose fix sizes above `small`, or that belongs to another owner
-  or domain gets an issue of its own, with the reason recorded), linked to the pull
-  request. A follow-up is filed under the epic its work item belongs to when
-  that epic shares the finding's domain, and with no parent otherwise
+- **Planning.** Deferred findings arrive in the backlog with the repository's
+  `followup` label, grouped into one open issue per pull request and type of
+  work. Native related links preserve the originating issue and its epic;
+  the follow-up is never their child
   ([deferral protocol](references/deferral-protocol.md)). M7's
   [post-merge stage](https://github.com/jig-harness/jig/blob/main/modules/M7-pr-lifecycle-review/README.md#core-pieces)
   checks after the merge that each one was filed. Deferrals that keep landing on the same area point
@@ -105,8 +130,8 @@ oracle. The export adapter reports `wont-fix` as `rejected`,
 which is right for its question (is every thread closed?) and wrong for
 scoring, so a counting script reads the outcome word from the replies
 themselves. It counts only the last reply on each thread that opens with an
-outcome word and was written by an `OWNER`, `MEMBER` or `COLLABORATOR` of the
-repository: an outcome can change, and a review thread is open to anyone's
+outcome word and was written by a verified repository writer or the signed-in
+credential: an outcome can change, and a review thread is open to anyone's
 comments, so an earlier or outside reply is not the decision
 ([triage rubric § Contradictory findings](references/triage-rubric.md#contradictory-findings)).
 
@@ -131,27 +156,34 @@ invalid. `JIG_OVERLAY` points at another file and
 the skill does not read are ignored, so a configuration shared with other
 tooling can carry more.
 
-| Field | Meaning |
-|-------|---------|
-| `gates.command` | Required. Complete local checks required before a fix is committed and pushed |
-| `review.bots` | Required. Expected reviewer identities for instructions |
-| `review.job_pattern` | Regular expression selecting checks to wait on; requires `review.required_checks`. Absent or `null`: reviewer checks are recognised by name |
-| `review.required_checks` | Distinct exact check names that must each complete; missing or skipped members cannot settle |
-| `review.deferral_team` | Required. Linear team used by the deferral adapter |
-| `review.repo_slug` | GitHub repository (`owner/name`) used to validate finding permalinks; a deferral without it needs `--repo-slug` |
-| `review.repo_label` | Repository label used on follow-up issues, one of `review.taxonomy.repos`; a deferral without it needs `--repo-label` |
-| `review.taxonomy` | Consumer label sets used when filing deferred findings: `types`, `repos`, `sizes` (default `xs`, `small`), `categories`, `context_prefixes`, and `ownership_prefixes` (required once `types`, `repos` or `context_prefixes` is set). `provenance_label` and `epic_label` are older spellings of the `followup` and `epic` roles in `issue_tracker.labels`; set either one, or both to the same name |
-| `review.severity_formats` | Optional. How a reviewer writes a finding's severity, for one with no built-in format or words a built-in one does not read (entries are tried first; the built-in formats still apply after them), so the decline ladder can use it ([severity formats](../../EXTENDING.md#severity-formats)) |
-| `issue_tracker.labels` | Optional. The repository's label per role; deferral reads `followup` (default `pr-followup`) and `epic` (default `epic`). Checked at step 0 |
-| `issue_tracker.team`, `issue_tracker.file_command` | Optional. Shown to the agent for filing follow-up issues by hand |
+| Field                                              | Meaning                                                                                                                                                                                                                                                                                                                                                                                             |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gates.command`                                    | Required. Complete local checks required before a fix is committed and pushed                                                                                                                                                                                                                                                                                                                       |
+| `review.bots`                                      | The repository's reviewer logins, named to the agent. A known `review.reviewer_app` supplies its default login when this is omitted; otherwise threads are worked whoever wrote them. An explicit empty list disables the default                                                                                                                                                                                                                                   |
+| `review.job_pattern`                               | Regular expression selecting checks to wait on; requires `review.required_checks`. Absent or `null`: reviewer checks are recognised by name                                                                                                                                                                                                                                                         |
+| `review.required_checks`                           | Distinct exact check names that must each complete; missing or skipped members cannot settle                                                                                                                                                                                                                                                                                                        |
+| `review.deferral_team`                             | Linear team used by the deferral adapter, falling back to `issue_tracker.team`; `--team` overrides it on Linear and is refused on other adapters                                                                                                                                                                                                                                                                                               |
+| `review.repo_slug`                                 | GitHub repository (`owner/name`) used to validate finding permalinks; derived from the pull request when unset                                                                                                                                                                                                                                                                                     |
+| `review.repo_label`                                | Repository label used on follow-up issues, one of `review.taxonomy.repos`; when unset the batch key uses the repository slug                                                                                                                                                                                                                                                                       |
+| `review.taxonomy`                                  | Consumer label sets used when filing deferred findings: `types`, `repos`, `sizes` (default `xs`, `small`), `categories`, `context_prefixes`, and `ownership_prefixes` (required once `types`, `repos` or `context_prefixes` is set). `provenance_label` and `epic_label` are older spellings of the `followup` and `epic` roles in `issue_tracker.labels`; set either one, or both to the same name |
+| `review.severity_formats`                          | Optional. How a reviewer writes a finding's severity, for one with no built-in format or words a built-in one does not read (entries are tried first; the built-in formats still apply after them), so the decline ladder can use it ([severity formats](../../EXTENDING.md#severity-formats))                                                                                                      |
+| `issue_tracker.labels`                             | Optional. The repository's label per role; deferral reads `followup` (default `pr-followup`) and `epic` (default `epic`). Checked at step 0                                                                                                                                                                                                                                                         |
+| `issue_tracker.team`, `issue_tracker.file_command` | Optional. Shown to the agent for filing follow-up issues by hand                                                                                                                                                                                                                                                                                                                                    |
 
 A minimal configuration:
 
 ```yaml
 gates:
   command: bun run gates
+```
+
+With the reviewer and the deferral team named:
+
+```yaml
+gates:
+  command: bun run gates
 review:
-  bots: ["example-review[bot]"]   # your review bot's GitHub login
+  bots: ["example-review[bot]"] # your review bot's GitHub login
   deferral_team: ENG
 ```
 
@@ -203,10 +235,28 @@ thread filter; consumer bot names do not silently widen it to human threads.
 [triage rubric](references/triage-rubric.md) determines materiality and scope;
 the [deferral protocol](references/deferral-protocol.md) requires a tracked
 follow-up before a deferred thread resolves. The executable deferral adapter
-files those follow-ups in Linear directly, through Linear's GraphQL API, with
-the credential in `LINEAR_API_TOKEN` or `LINEAR_API_KEY`. It does not go
-through the [tracker interface](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md) that `do-item` and `drive-pr` use, so
-another tracker needs its own deferral adapter.
+files those follow-ups through the configured tracker interface on GitHub,
+Linear and Jira. Every pull request and type has one open backlog batch;
+its priority is the highest of its findings and its categories are their
+union. Later findings append to it. Native related links preserve the
+originating issue and epic, and no follow-up is parented to either.
+Where no adapter can file, `defer-in-pr.ts` records the finding in the pull
+request's `## Deferred` section and the thread links that section.
+`file-deferred.ts`, run from the repository's post-merge step or on a pull
+request closed without merging, groups those entries by the same batch key,
+files or appends through the tracker interface and replaces each entry with
+its issue's link. It derives required labels beyond size from the change-area
+catalog's areas covering the file the thread is on, using their declared
+tracker labels and flags. Added flags can exempt a required family. An entry
+with an underived family or an unmet label prerequisite stays in the section
+for a person, and the run names what it needs.
+
+A review bot's follow-up to a reply (a confirmation, or a chat
+acknowledgement with no outcome token and no finding) is transparent: it is
+never triaged or answered, and a held thread resolves over it. A confirmation
+needs the bot's confirmation marker; an acknowledgement needs the bot listed
+in `review.bots`. A comment the check cannot classify is a new
+comment.
 
 Where the repository turned on the [`changelog`](../changelog/README.md) skill
 (`changelog.file` in the `.config/jig.yaml` its base branch holds), an accepted fix that changes
@@ -257,6 +307,25 @@ tool posts beside its alerts (SonarQube Cloud's quality gate, for one) is not
 a thread, and the loop does not read it; a quality gate that fails on
 something other than its alerts, such as coverage, is a failing check for
 the person or the drive that owns CI.
+
+## Scanner annotations
+
+Some tools report to the pull request as
+[scanner annotations](https://github.com/jig-harness/jig/blob/main/GLOSSARY.md)
+(check-run annotations) rather than as review threads or code scanning alerts:
+SonarQube Cloud's pull request decoration is one. They appear as warnings on
+the changed lines, and nothing in the thread listing shows them.
+`scripts/list-scanner-annotations.ts` lists the warnings and failures of the
+apps named in `review.scanner_apps` (default `sonarqubecloud`) on the head
+commit, and the skill works each as a finding: a fix, or a line in the round's
+report. Nothing can be replied to, resolved or dismissed from here, and the app
+clears an annotation itself when it analyses a head without the finding. The
+listing says so when it cannot vouch for a complete answer: a scanner still
+running, a configured one that has not reported, a check that did not analyse
+the head, a head that moved, a response that contradicts itself (fewer or more
+annotations than the check reports), or a head with more check suites than
+GitHub lists runs from. The drive does not yet wait for these findings
+before it converges.
 
 ## Platform support
 

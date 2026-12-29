@@ -6,13 +6,16 @@ export {
   STDERR_TAIL_BYTES,
 } from "./process-output.ts";
 import {
-  captureProcessOutput,
+  accountingStderr,
+  captureRun,
+  clearProcessTimers,
   lastBytes,
-  type ProcessTimers,
 } from "./process-output.ts";
 import { windowsProcessLifecycle } from "./windows-process.ts";
 import { stopWindowsTree } from "./process-tree.ts";
 import { registerSignalHandler, shutdownRequested } from "./cleanup.ts";
+import { gitIdentityEnv } from "./git-env.ts";
+export { GIT_LOCATION_VARS, gitIdentityEnv } from "./git-env.ts";
 /**
  * Process spawning with deadlines — the TypeScript successor to
  * `lib/gh-deadline.sh`, and the place every skill's `gh` is spawned from.
@@ -48,9 +51,11 @@ import { registerSignalHandler, shutdownRequested } from "./cleanup.ts";
  */
 
 import type { SpawnOptions } from "node:child_process";
-import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
 import { fail } from "./cli.ts";
-import { errnoCode } from "./errors.ts";
+import { traceEnv, traceGhRunner, traceRunner } from "./trace.ts";
+import { errnoCode, JigError } from "./errors.ts";
+import { detachedTreeRecord } from "./driven-tree.ts";
+import type { OutboundFailure } from "./outbound/failure.ts";
 
 /**
  * Validate a timeout environment variable the way `gh-deadline.sh` did: unset
@@ -114,6 +119,8 @@ export interface RunResult {
   stdout: string;
   stderr: string;
   timedOut: boolean;
+  /** A read the forge client paged: how many pages it read before it ended. */
+  pagesRead?: number;
   /** `true` when captured stdout+stderr hit `maxBufferBytes` and the child was killed for it. */
   bufferExceeded: boolean;
   /**
@@ -150,6 +157,11 @@ export interface RunResult {
    * members of its process group alive; they were killed.
    */
   groupSurvived?: boolean;
+  /**
+   * The failure a held run answers instead of sending: its class and reason
+   * as they were met, so a reader does not classify its own reason text again.
+   */
+  held?: OutboundFailure;
 }
 
 /**
@@ -167,9 +179,10 @@ const SUBCOMMAND_PROGRAMS = new Set(["gh", "git"]);
  * Pass it as the `cause` of the error a caller throws (`failFrom` in
  * `cli.ts`), so the command-line boundary shows it under `JIG_LOG=debug`.
  */
-export class ChildFailure extends Error {
+export class ChildFailure extends JigError<"child-failed"> {
   readonly command: string;
-  readonly code: number;
+  /** The child's exit code. */
+  readonly exitCode: number;
   readonly stderrTail: string;
   constructor(argv: readonly string[], result: RunResult) {
     const [program = "", next] = argv;
@@ -187,10 +200,10 @@ export class ChildFailure extends Error {
         : result.bufferExceeded
           ? "was killed for too much output"
           : `exited ${result.code}`;
-    super(`${command} ${how}`);
+    super("child-failed", `${command} ${how}`);
     this.name = "ChildFailure";
     this.command = command;
-    this.code = result.code;
+    this.exitCode = result.code;
     this.stderrTail = result.stderrTail;
   }
 }
@@ -210,6 +223,13 @@ export function writeChildInput(
 export interface RunOptions {
   /** Seconds before the child is killed. Omit for no deadline. */
   timeoutSec?: number;
+  /** Stops the child (and its process group when it has one) when aborted. */
+  signal?: AbortSignal;
+  /**
+   * On a paged `gh api` read, seconds the whole read may take when that is
+   * longer than one call's deadline, which each page then keeps.
+   */
+  pagedWholeSec?: number;
   /** Text written to the child's stdin (the pipe closes after it). */
   stdin?: string;
   cwd?: string;
@@ -221,10 +241,25 @@ export interface RunOptions {
    * null device, which is exactly what a `2>/dev/null` child saw.
    */
   stderr?: "pipe" | "inherit" | "ignore";
+  /** Redact stderr while it is captured, before its bounded tail is retained. */
+  redactStderr?: (text: string, final?: boolean) => string;
+  /**
+   * Whether a complete stdout line is retained. A rejected line is neither
+   * captured nor counted against the buffer cap.
+   */
+  keepStdoutLine?: (line: string) => boolean;
   /** 'inherit' streams output through (converge.ts's pass command). */
   stdout?: "pipe" | "inherit" | "ignore";
   /** 'inherit' hands the child this process's stdin (the pass command again). */
   stdinInherit?: boolean;
+  /**
+   * Called with each captured chunk of output as it arrives, so a caller can
+   * keep both streams in one log in arrival order. That is not always the
+   * order the child wrote them: each stream is its own pipe, so writes to
+   * stdout and stderr close together can arrive swapped. Output past the
+   * buffer cap is not passed on.
+   */
+  onOutput?: (stream: "stdout" | "stderr", text: string) => void;
   /** Overrides `MAX_BUFFER_BYTES` — a test knob, not a per-caller tuning lever. */
   maxBufferBytes?: number;
   /**
@@ -481,7 +516,53 @@ export const ghCall = traceGhRunner<RunResult, RunOptions>(
   (args, opts) => run(["gh", ...args], opts),
   ghCallTimeoutSeconds,
   {},
+  heldRun,
+  true,
 );
+
+/** What a `gh` call this run holds answers: a failed run that sent nothing, its error output the failure's reason. */
+export function heldRun(failure: OutboundFailure): RunResult {
+  return {
+    code: 1,
+    stdout: "",
+    stderr: `${failure.reason}\n`,
+    timedOut: false,
+    bufferExceeded: false,
+    spawnFailed: false,
+    stderrTail: failure.reason,
+    held: failure,
+  };
+}
+
+/**
+ * Spawn `argv`, or the result a spawn that threw before any child existed
+ * answers. The lifecycle's resources are released on a throw.
+ */
+export function spawnOrFailure(
+  argv: string[],
+  spawnOpts: SpawnOptions,
+  windows: ReturnType<typeof windowsProcessLifecycle>,
+): { child: ReturnType<typeof spawnCommand> } | { failure: RunResult } {
+  try {
+    return { child: spawnCommand(argv, spawnOpts) };
+  } catch (e) {
+    windows.dispose();
+    const message = e instanceof Error ? e.message : String(e);
+    return {
+      failure: {
+        code: 127,
+        stdout: "",
+        stderr: message,
+        timedOut: false,
+        bufferExceeded: false,
+        // `spawn` threw before any child existed: the synchronous half of the
+        // same fact `child.on('error')` reports asynchronously.
+        spawnFailed: true,
+        stderrTail: lastBytes(message),
+      },
+    };
+  }
+}
 
 function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
   return new Promise((resolve) => {
@@ -528,28 +609,15 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
             ? "ignore"
             : "pipe",
         opts.stdout ?? "pipe",
-        opts.stderr ?? "pipe",
+        accountingStderr(opts.stderr),
       ],
     };
-    let child: ReturnType<typeof spawnCommand>;
-    try {
-      child = spawnCommand(argv, spawnOpts);
-    } catch (e) {
-      windows.dispose();
-      const message = e instanceof Error ? e.message : String(e);
-      resolve({
-        code: 127,
-        stdout: "",
-        stderr: message,
-        timedOut: false,
-        bufferExceeded: false,
-        // `spawn` threw before any child existed — the synchronous half of
-        // the same fact `child.on('error')` reports asynchronously below.
-        spawnFailed: true,
-        stderrTail: lastBytes(message),
-      });
+    const spawned = spawnOrFailure(argv, spawnOpts, windows);
+    if ("failure" in spawned) {
+      resolve(spawned.failure);
       return;
     }
+    const child = spawned.child;
 
     windows.bind(child);
 
@@ -564,18 +632,17 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     let groupSurvived = false;
     let terminationSignal: NodeJS.Signals | undefined;
 
-    const timers: ProcessTimers = {};
-    const output = captureProcessOutput(child, opts, {
+    const { timers, output } = captureRun(child, opts, {
       timedOut: () => timedOut,
-      timers,
       signalTree: (signal) => signalTree(signal),
       settle: (code) => settle(code),
     });
 
     const settle = (code: number, extraErr?: string) =>
       windows.finish(() => {
-        if (timers.kill) clearTimeout(timers.kill);
-        if (timers.escalate) clearTimeout(timers.escalate);
+        output.finish();
+        clearProcessTimers(timers);
+        opts.signal?.removeEventListener("abort", stopOnAbort);
         // Untracked here rather than on 'close', because `settle` is also the
         // deadline's own exit path — which fires while the group may still be
         // dying. A stale pgid in the set would have a later cancellation signal
@@ -607,6 +674,9 @@ function runProcess(argv: string[], opts: RunOptions): Promise<RunResult> {
     //
     const signalTree = (sig: NodeJS.Signals) =>
       windows.signal(child, detached, sig);
+    const stopOnAbort = () => signalTree("SIGTERM");
+    if (opts.signal?.aborted) stopOnAbort();
+    else opts.signal?.addEventListener("abort", stopOnAbort, { once: true });
 
     armProcessDeadline(
       child,
@@ -693,12 +763,32 @@ export function tsArgv(scriptPath: string, args: string[] = []): string[] {
 }
 
 /**
- * Resolve the PR number: an explicit argument wins; otherwise ask `gh` for
- * the current branch's PR. Returns '' when neither yields one — each caller
- * owns its own refusal message, as the bash scripts did.
+ * The pull request a drive attached the process's working tree to, while its
+ * head is detached and the record still describes it (`driven-tree.ts`); ''
+ * otherwise. For a caller that would ask `gh` for the current branch's pull
+ * request, which a detached head has none of. Scrubbed of an inherited
+ * GIT_DIR, which would read another checkout's record, and bounded by
+ * GIT_CALL_TIMEOUT as drive-pr's local git calls are.
+ */
+export async function attachedTreePr(): Promise<string> {
+  const deadline = readTimeoutEnv("GIT_CALL_TIMEOUT", 30);
+  const timeoutSec = deadline.ok ? deadline.seconds : 30;
+  const attached = await detachedTreeRecord((args) =>
+    git(args, { stderr: "pipe", timeoutSec, env: gitIdentityEnv() }),
+  );
+  return attached === null ? "" : String(attached.pr);
+}
+
+/**
+ * Resolve the PR number: an explicit argument wins; then, on a detached head,
+ * the pull request a drive attached the tree to (`driven-tree.ts`);
+ * otherwise ask `gh` for the current branch's PR. Returns '' when none yields
+ * one — each caller owns its own refusal message, as the bash scripts did.
  */
 export async function resolvePr(explicit: string): Promise<string> {
   if (explicit !== "") return explicit;
+  const attached = await attachedTreePr();
+  if (attached !== "") return attached;
   const r = await ghCall(["pr", "view", "--json", "number", "-q", ".number"], {
     stderr: "ignore",
   });
