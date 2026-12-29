@@ -183,12 +183,17 @@ async function openPage(
     },
     label: (text: string) =>
       trigger.filter({ hasText: text }).waitFor({ state: "visible", ...WAIT }),
+    /** Chooses these, and waits until the Hub has them all. The page saves one
+     * click after the other, and a reload drops what is not saved yet. */
     async pick(...names: string[]) {
+      const whole = JSON.stringify(names.map((name) => `north/${name}`).sort());
+      const all = saved(page, `"repositories":${whole}`);
       await trigger.click();
       const menu = page.locator(".repo-picker-menu");
       await menu.getByRole("button", { name: "None", exact: true }).click();
       for (const name of names)
         await menu.getByRole("checkbox", { name: `north/${name}` }).check();
+      await all;
     },
     wider,
     async shot(name: string) {
@@ -472,9 +477,7 @@ test("the open menu shows what went wrong and keeps the keyboard", async () => {
       expect(await menu.isVisible()).toBe(false);
 
       // The same by mouse, then a choice by name.
-      const both = saved(page, "part-002");
       await at.pick("part-001", "part-002");
-      await both;
       await at.label("2 of 102 repos");
       await page.route(`**${WORKING_SET_PATH}`, (route) => route.abort());
       await menu.getByRole("checkbox", { name: "north/part-002" }).focus();
@@ -494,9 +497,7 @@ test("the open menu shows what went wrong and keeps the keyboard", async () => {
       // Another device chooses meanwhile.
       await using other = await openPage(browser, hub, "#merge");
       await other.label("2 of 102 repos");
-      const elsewhere = saved(other.page, "part-003");
       await other.pick("part-003");
-      await elsewhere;
       await keyboard.press("Space");
       await told("Your choice had changed meanwhile. Choose again.");
       await at.label("1 of 102 repos");
