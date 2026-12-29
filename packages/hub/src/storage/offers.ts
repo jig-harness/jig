@@ -503,9 +503,8 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly lifetimeMs: number;
 };
 
-/** A failed read is tried again after this long, and in its last minute a held
- * offer does not wait for its read. */
-const LAST_READ_MS = 60_000;
+/** A read that left an open gap on the issue is tried again after this long. */
+const GAP_RETRY_MS = 60_000;
 
 const explicitOffer = sql`json_type(o.payload,'$.automatic') IS NULL
   AND json_type(o.payload,'$.round') IS NULL AND json_type(o.payload,'$.followup') IS NULL`;
@@ -726,12 +725,12 @@ export function offerOperations(
     heldDispatches() {
       return readQuery(() =>
         read
-          .all<{ offer_id: string; work_id: string; expires_ms: bigint }>(
-            sql`SELECT o.offer_id,o.work_id,o.expires_ms FROM offer AS o
+          .all<{ offer_id: string; work_id: string }>(
+            sql`SELECT o.offer_id,o.work_id FROM offer AS o
               WHERE o.p='work' AND o.status='pending' AND o.expires_ms>${now()}
                 AND ${explicitOffer}`,
           )
-          .flatMap(({ offer_id: offerId, work_id: workId, expires_ms }) => {
+          .flatMap(({ offer_id: offerId, work_id: workId }) => {
             const pulls = linkedPullsInTheWay(read, workId).filter(
               (pull) =>
                 !(onlyUnread(pull) && wentPast(read, workId, pull, offerId)),
@@ -739,16 +738,14 @@ export function offerOperations(
             const due = pulls.flatMap(({ issueDueAtMs }) => issueDueAtMs ?? []);
             // A read that did not find the issue holds the offer back alone.
             const { partition, item: target = "" } = sourceItemOf(workId) ?? {};
-            const gap = partition
-              ? latestGap(read, { partition, target })
-              : undefined;
-            if (gap?.open && pulls.length === 0)
-              due.push(gap.observedAtMs + LAST_READ_MS);
+            const gap =
+              pulls.length === 0 && partition
+                ? latestGap(read, { partition, target })
+                : undefined;
+            if (gap?.open) due.push(gap.observedAtMs + GAP_RETRY_MS);
             // One that is known to be open keeps the offer back all the same.
             if (due.length === 0 || due.length < pulls.length) return [];
-            const expiresAtMs = storedInteger(expires_ms, "offer expiry");
-            const dueAtMs = Math.min(...due, expiresAtMs - LAST_READ_MS);
-            return [{ offerId, workId, dueAtMs }];
+            return [{ offerId, workId, dueAtMs: Math.min(...due) }];
           }),
       );
     },

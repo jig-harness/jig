@@ -2,12 +2,21 @@
 // machine claims it, because GitHub did not say what that one closes. The Hub
 // reads the issue again, and the same offer goes on once its list is known.
 import { expect, test } from "bun:test";
+import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import { startPickups } from "../../packages/hub/src/program/pickups.ts";
-import { claim, OFFER_MS, REPO } from "../packages/hub-offers-fixture.ts";
+import { openHost, request } from "../packages/hub-enrollment-fixture.ts";
+import {
+  claim,
+  feedOf,
+  OFFER_MS,
+  REPO,
+  SCOPE,
+} from "../packages/hub-offers-fixture.ts";
 import {
   LABEL,
   openPickups,
   type Pickups,
+  signal,
   workId,
 } from "../packages/hub-pickups-fixture.ts";
 import { REPO_ID } from "../packages/hub-intake-fixture.ts";
@@ -175,28 +184,150 @@ test(
   LIMIT_MS,
 );
 
-test.each([
-  { heardAtMs: 5 * MINUTE, readAtMs: 6 * MINUTE },
-  // A minute later the offer would be gone.
-  { heardAtMs: 9.5 * MINUTE, readAtMs: 9.5 * MINUTE + 1_000 },
-])(
-  "an offer that waited $heardAtMs ms for a full machine is still claimed after such news",
-  async ({ heardAtMs, readAtMs }) => {
+test(
+  "an offer that waited while its one machine was off is still claimed after such news",
+  async () => {
     const { on, offerId } = await dispatched();
     await using _ = on;
     const reads = issueReads(on);
     await using loop = looks(on);
     await loop.settled();
-    await loop.after(heardAtMs);
+    await loop.after(5 * MINUTE);
     expect(await offerIds(on)).toEqual([offerId]);
     await heard(on);
     expect(await offerIds(on)).toEqual([]);
-    await loop.after(1_000);
-    await loop.after(Math.max(0, readAtMs - heardAtMs - 1_000));
-    expect(reads).toEqual([readAtMs]);
+    await loop.after(MINUTE);
+    expect(reads).toEqual([6 * MINUTE]);
     expect(await claim(on, await on.feed.poll(null))).toMatchObject({
       ok: true,
     });
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a 60 s offer on a Hub with several machines waits a minute before reading",
+  async () => {
+    const { on } = await dispatched();
+    await using _ = on;
+    const second = openHost(on.scratch, on.hub, "second");
+    await second.join({ ...request, scope: SCOPE, totalSlots: 1 });
+    const other = feedOf(second, on.hub, on.scratch);
+    const first = await on.feed.poll(null);
+    await other.poll(null);
+    const [event] = first.events;
+    const host = on.host.state.read();
+    if (event?.kind !== "work.offered" || !host) throw new Error("no offer");
+    expect(
+      await on.hub.hub.declineOffer({
+        id: "decline-1",
+        idempotencyKey: "decline-1",
+        hostId: host.hostId,
+        boot: host.incarnation,
+        offerId: event.payload.offerId,
+        workId: workId(12),
+        reason: "tool-mismatch",
+        toolRetryInMs: 1_000,
+        grantRevision: event.payload.grantRevision,
+        authorityGeneration: 1,
+        nowMs: on.scratch.clock.now(),
+      }),
+    ).toMatchObject({ ok: true });
+    await reofferDispatches(on.options(), on.source, signal);
+    expect((await other.poll(null)).events).toHaveLength(1);
+    on.scratch.advance(1);
+    await heard(on);
+    const heardAt = on.scratch.clock.now();
+    const reads = issueReads(on);
+    await using loop = looks(on);
+    await loop.settled();
+    await loop.after(1_000);
+    await loop.after(MINUTE - 2_000);
+    expect(reads).toEqual([]);
+    expect(on.hub.hub.heldDispatches()).toMatchObject([
+      { workId: workId(12), dueAtMs: heardAt + MINUTE },
+    ]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a read that succeeded ends its wait when another pull request becomes unread in the same second",
+  async () => {
+    const { on, offerId } = await dispatched();
+    await using _ = on;
+    const reads = issueReads(on);
+    await using loop = looks(on);
+    await loop.settled();
+    await loop.after(10_000);
+    await heard(on, 8);
+    await loop.after(MINUTE);
+    expect(reads).toEqual([70_000]);
+    on.scratch.advance(500);
+    await heard(on, 9);
+    await loop.after(500);
+    await loop.after(4_000);
+    for (let step = 0; step < 12; step += 1) await loop.after(5_000);
+    expect(reads).toEqual([70_000, 135_000]);
+    on.scratch.advance(500);
+    await heard(on, 10);
+    await loop.after(500);
+    await loop.after(4_000);
+    for (let step = 0; step < 12; step += 1) await loop.after(5_000);
+    expect(reads).toEqual([70_000, 135_000, 200_000]);
+    expect(await offerIds(on)).toEqual([offerId]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "an offer that went past an unread pull request is not read again",
+  async () => {
+    await using on = await openPickups();
+    expect((await on.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+    await heard(on, 7);
+    for (const operation of ["JigPull", "JigPullReadiness"])
+      on.reads.answer(operation, () => refused("access-missing"));
+    await on.reads.refresher.refresh(PULL);
+    on.scratch.advance(1);
+    on.set(12, { ...NONE, closedByPullRequestsReferences: list([null]) });
+    const { offerId } = await on.dispatch();
+    expect(on.hub.hub.heldDispatches()).toEqual([]);
+    const reads = issueReads(on);
+    await using loop = looks(on);
+    await loop.settled();
+    await loop.after(2 * MINUTE);
+    expect(reads).toEqual([]);
+    expect(await offerIds(on)).toEqual([offerId]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "an unread pull request does not schedule reads while a known open pull request closes the issue",
+  async () => {
+    const { on } = await dispatched();
+    await using _ = on;
+    await heard(on, 7);
+    for (const operation of ["JigPull", "JigPullReadiness"])
+      on.reads.answer(operation, () =>
+        pullAnswer({
+          number: 7,
+          state: "OPEN",
+          closingIssuesReferences: list([
+            { number: 12, repository: { databaseId: REPO_ID } },
+          ]),
+        }),
+      );
+    expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    await heard(on, 8);
+    expect(on.hub.hub.heldDispatches()).toEqual([]);
+    const reads = issueReads(on);
+    await using loop = looks(on);
+    await loop.settled();
+    await loop.after(2 * MINUTE);
+    expect(reads).toEqual([]);
+    expect(await offerIds(on)).toEqual([]);
   },
   LIMIT_MS,
 );

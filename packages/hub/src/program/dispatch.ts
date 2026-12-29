@@ -566,7 +566,8 @@ export function createHeldReads(
       const waitMs = 2 * (tries.get(offerId)?.waitMs ?? REOFFER_RETRY_MS / 2);
       tries.set(offerId, { untilMs: clock.wallMs() + waitMs, waitMs });
       const { partition, item: target } = issue;
-      await refresher.confirm?.({ partition, target }, signal);
+      const done = await refresher.confirm?.({ partition, target }, signal);
+      if (done?.kind === "refreshed") tries.delete(offerId);
     }
     const next = Math.min(...waiting().map(({ dueAtMs }) => dueAtMs));
     return Number.isFinite(next) ? next : null;
