@@ -15,13 +15,13 @@
  *   connector walkthrough
  * - `program`: the Hub's own walkthroughs and retry cases, and every other
  *   PostgreSQL test file that no shard names
- * - `hub-postgres`: outages of a host or the Hub, kept follow-up refusals,
- *   the recovery checkpoint tests, and every `hub-postgres-*` and `postgres-*`
- *   file that no shard names
+ * - `hub-postgres`: host outage recovery of kept results, kept follow-up
+ *   refusals, the recovery checkpoint tests, and every `hub-postgres-*` and
+ *   `postgres-*` file that no shard names
  * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-6`
- *   and `hub-postgres-storage-7`, kept in one half so two 3-worker runs never
- *   overlap), a host's refusal, the Hub program walkthrough, and the PostgreSQL
- *   pause and flush walkthroughs
+ *   through `hub-postgres-storage-8`, kept in one half so two 3-worker runs
+ *   never overlap), a host outage and host refusal, the Hub program walkthrough,
+ *   and the PostgreSQL pause and flush walkthroughs
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so `planPackageHalves` keeps any shard's storage parts in one
@@ -366,7 +366,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       {
         kind: "walkthrough",
         files: [
-          "tools/packages/host-outage.test.ts",
           "tools/packages/host-outage-kept.test.ts",
           "tools/packages/followup-kept-refusals.test.ts",
           "tools/packages/followup-kept-refusals-postgres.test.ts",
@@ -374,9 +373,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
         requiredCases: {
-          "tools/packages/host-outage.test.ts": [
-            "an issue whose host is away past its lease gets one draft, from the host that took it over",
-          ],
           "tools/packages/host-outage-kept.test.ts": [
             "a result that the Hub knows stays with its host while that host is away",
             "a result that ended while the Hub was killed is published by its own host, also when that one is back last",
@@ -449,6 +445,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
   },
   walkthroughShard("hub-storage", {
+    "tools/packages/host-outage.test.ts": [
+      "an issue whose host is away past its lease gets one draft, from the host that took it over",
+    ],
     "tools/packages/dispatcher-host-refusal.test.ts": [
       "of one attempt's evidence does so with the recovery log on PostgreSQL",
       "of one attempt's evidence does so with the Hub's store on PostgreSQL",
@@ -475,6 +474,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
     "tools/packages/hub-postgres-storage-7.test.ts": [
       "every storage test of part 7 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-postgres-storage-8.test.ts": [
+      "every storage test of part 8 passes on PostgreSQL",
     ],
   }),
 ];
