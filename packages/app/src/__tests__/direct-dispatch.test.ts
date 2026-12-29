@@ -113,6 +113,7 @@ async function openHosted(options?: {
   locks?: LockManager;
   row?: ViewerRowUpdate;
   labelStatus?: string;
+  unreadPulls?: string;
   onChange?: (kind: string, payload: unknown) => Promise<unknown>;
 }) {
   const fixture = await writesFixture({
@@ -136,6 +137,8 @@ async function openHosted(options?: {
       onHeaders?.(
         new Headers({ "X-Jig-Linear-Pickup-Label": options.labelStatus }),
       );
+    if (options?.unreadPulls)
+      onHeaders?.(new Headers({ "X-Jig-Unread-Pulls": options.unreadPulls }));
     if (options?.onChange) return await options.onChange(kind, payload);
     return appliedReply();
   }) as typeof fixture.viewer.change;
@@ -276,6 +279,24 @@ test("hosted Dispatch sends work.dispatch to the Hub first, then adds jig:hub-pi
     ],
   ]);
 });
+
+for (const [outcome, issueLabels] of [
+  ["dispatched", ["jig:hub-pickup"]],
+  ["not labelled", []],
+] as const)
+  test(`a dispatch past an unread pull request says so once it is ${outcome}`, async () => {
+    const unreadPulls = "The Hub could not read example/sample#7.";
+    const { fixture, actions, confirm } = await openHosted({
+      row: { ...hostedRow, issueLabels: [...issueLabels] },
+      unreadPulls,
+    });
+    fixture.github.onWrite = () => new Response("", { status: 500 });
+    await confirm();
+    await until(
+      () => !!actions.root.textContent?.includes("Dispatched by Jig"),
+    );
+    expect(actions.root.textContent).toContain(unreadPulls);
+  });
 
 test("an issue that has the pickup label and never started is dispatched once, and GitHub is not written", async () => {
   const labelled = { ...hostedRow, issueLabels: ["jig:hub-pickup"] };
