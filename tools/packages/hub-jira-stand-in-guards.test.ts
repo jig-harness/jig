@@ -31,12 +31,26 @@ type D = {
   errorMessages?: string[];
   errors?: Obj;
   transition?: { status: number };
+  issues?: {
+    id: string;
+    fields?: {
+      issuelinks?: {
+        id: string;
+        inwardIssue?: { id: string; fields?: { status?: { name: string } } };
+        outwardIssue?: { id: string; fields?: { status?: { name: string } } };
+      }[];
+    };
+  }[];
   fields: {
     status: { name: string };
     priority: { id: string; name: string };
     resolution: Obj | null;
     summary: string;
-    issuelinks: { id: string }[];
+    issuelinks: {
+      id: string;
+      inwardIssue?: { id: string; fields?: { status?: { name: string } } };
+      outwardIssue?: { id: string; fields?: { status?: { name: string } } };
+    }[];
     [k: string]: unknown;
   };
   comments: { id: string }[];
@@ -641,4 +655,172 @@ test("change() can record author-less changelog entries alongside authored ones"
   eq("author" in (expanded?.[1] ?? {}), false);
   eq(expanded?.[2]?.author?.accountId, "person-1");
   eq(j.faults, []);
+});
+
+test("linked issue status stays current after transition or change()", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0), mk(2, T0));
+  eq(
+    (
+      await req(j, "POST /issueLink", {
+        type: { name: "Blocks" },
+        inwardIssue: { key: "PROJ-1" },
+        outwardIssue: { key: "PROJ-2" },
+      })
+    ).status,
+    201,
+  );
+  eq(
+    (await req(j, `POST ${P1}/transitions`, { transition: { id: "21" } }))
+      .status,
+    204,
+  );
+  const g2 = await req(j, `GET ${P2}`);
+  eq(
+    g2.data.fields.issuelinks[0]?.inwardIssue?.fields?.status?.name,
+    "In Progress",
+  );
+  j.change("PROJ-1", { status: st("done") });
+  const s = await req(j, "POST /search/jql", {
+    jql: `project = ${PID}`,
+    fields: ["issuelinks"],
+  });
+  const row2 = s.data.issues?.find((x) => x.id === "20002");
+  eq(row2?.fields?.issuelinks?.[0]?.inwardIssue?.fields?.status?.name, "Done");
+});
+
+test("transition screen allowedValues applies to system fields and their defaults", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0));
+  j.state.transitions = {
+    "1": [
+      trOf("81", {
+        summary: sFld("summary", {
+          allowedValues: ["Allowed"],
+          hasDefaultValue: true,
+          defaultValue: "Disallowed",
+        }),
+      }),
+    ],
+  };
+  eq(
+    (
+      await req(j, `POST ${P1}/transitions`, {
+        transition: { id: "81" },
+        fields: { summary: "Other" },
+      })
+    ).status,
+    400,
+  );
+  eq(
+    (await req(j, `POST ${P1}/transitions`, { transition: { id: "81" } }))
+      .status,
+    400,
+  );
+  eq(
+    (
+      await req(j, `POST ${P1}/transitions`, {
+        transition: { id: "81" },
+        fields: { summary: "Allowed" },
+      })
+    ).status,
+    204,
+  );
+});
+
+test("required transition screen labels cannot be emptied by update.labels", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0, { labels: ["keep"] }));
+  j.state.transitions = {
+    "1": [
+      trOf("82", {
+        labels: sFld("labels", {
+          operations: ["add", "remove", "set"],
+        }),
+      }),
+    ],
+  };
+  eq(
+    (
+      await req(j, `POST ${P1}/transitions`, {
+        transition: { id: "82" },
+        update: { labels: [{ set: [] }] },
+      })
+    ).status,
+    400,
+  );
+  eq(
+    (
+      await req(j, `POST ${P1}/transitions`, {
+        transition: { id: "82" },
+        update: { labels: [{ remove: "keep" }] },
+      })
+    ).status,
+    400,
+  );
+  eq((await req(j, `GET ${P1}`)).data.fields.status.name, "To Do");
+});
+
+test("non-positive maxResults and pageSize are refused instead of looping", async () => {
+  expect(() => start({ writable: true, pageSize: 0 })).toThrow();
+  expect(() => start({ writable: true, pageSize: -1 })).toThrow();
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0));
+  eq(
+    (
+      await req(j, "POST /search/jql", {
+        jql: `project = ${PID}`,
+        maxResults: 0,
+      })
+    ).status,
+    400,
+  );
+  eq(
+    (
+      await req(j, "POST /search/jql", {
+        jql: `project = ${PID}`,
+        maxResults: -5,
+      })
+    ).status,
+    400,
+  );
+  eq(
+    (
+      await req(
+        j,
+        `GET /search/jql?jql=${encodeURIComponent(`project = ${PID}`)}&maxResults=0`,
+      )
+    ).status,
+    400,
+  );
+  eq((await req(j, `GET ${P1}/changelog?maxResults=0`)).status, 400);
+  eq((await req(j, `GET ${P1}/comment?maxResults=0`)).status, 400);
+});
+
+test("atlassian().isLive returns false after grant revocation", async () => {
+  const oauth = A.atlassian({ cloudId: F.CLOUD_ID, nowMs: () => T0 });
+  const code = oauth.agree("write", "5b10:example");
+  const res = await oauth.answer(
+    new Request("https://example.invalid/auth.atlassian.com/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "authorization_code",
+        client_id: oauth.clients.write.id,
+        client_secret: oauth.clients.write.secret,
+        code,
+        redirect_uri: A.CALLBACK,
+      }),
+    }),
+  );
+  const { access_token: token } = (await res.json()) as {
+    access_token: string;
+  };
+  eq(oauth.isLive(token), true);
+  oauth.revoke();
+  eq(oauth.isLive(token), false);
 });

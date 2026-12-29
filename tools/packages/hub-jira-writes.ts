@@ -544,6 +544,8 @@ export function createWriteHandlers(env: WriteEnv) {
       commitWrite(issue, trPlan.prep, c.actor, { status: trPlan.ch.to });
     return reply;
   }
+  const badMax = (q: R.SMap) =>
+    q.maxResults !== undefined && Number(q.maxResults) < 1;
   const pageSlice = <T>(all: readonly T[], q: R.SMap) => {
     const startAt = Number(q.startAt ?? 0);
     const cap = Math.min(100, env.pageSize ?? 100);
@@ -553,6 +555,7 @@ export function createWriteHandlers(env: WriteEnv) {
   };
   const changelog = (c: Call) =>
     withVis(c, (i) => {
+      if (badMax(c.q)) return bad("Bad maxResults.");
       const now = st.nowMs();
       const all = (env.logs.get(i.id) ?? []).filter(
         (e) => e.visibleAtMs <= now,
@@ -568,6 +571,7 @@ export function createWriteHandlers(env: WriteEnv) {
       return Response.json(page);
     });
   function listComments(list: readonly Obj[], c: Call) {
+    if (badMax(c.q)) return bad("Bad maxResults.");
     const ob = c.q.orderBy;
     if (ob !== undefined && !["created", "+created", "-created"].includes(ob))
       return bad("Bad orderBy.");

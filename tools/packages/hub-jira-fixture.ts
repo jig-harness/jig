@@ -131,19 +131,28 @@ type OpenApiOp = {
   request?: string;
 };
 const ROUTES = (Object.keys(openApi.paths) as JiraPath[]).map(
-  (n) =>
-    [
-      new RegExp(`^${n.slice(API.length).replace(/\{[^}]+\}/g, "([^/]+)")}$`),
-      n,
-    ] as const,
+  (n) => [n.slice(API.length).split("/"), n] as const,
 );
+function matchRoute(segs: readonly string[], parts: readonly string[]) {
+  if (segs.length !== parts.length) return undefined;
+  const caps: string[] = [];
+  for (let i = 0; i < segs.length; i++) {
+    const s = segs[i] ?? "";
+    const p = parts[i] ?? "";
+    if (s.startsWith("{") && s.endsWith("}")) {
+      if (!p) return undefined;
+      caps.push(p);
+    } else if (s !== p) return undefined;
+  }
+  return caps;
+}
 function described(url: URL, method: string) {
   const path = url.pathname.slice(BASE.length);
   if (!path.startsWith(API)) throw new HubFixtureError(`no route ${path}`);
-  const tail = path.slice(API.length);
-  for (const [form, name] of ROUTES) {
-    const m = form.exec(tail);
-    if (!m) continue;
+  const parts = path.slice(API.length).split("/");
+  for (const [segs, name] of ROUTES) {
+    const caps = matchRoute(segs, parts);
+    if (!caps) continue;
     const op = (openApi.paths[name] as Record<string, OpenApiOp>)[method];
     if (!op) throw new HubFixtureError(`no ${method} ${path}`);
     for (const [k, v] of url.searchParams) {
@@ -152,8 +161,8 @@ function described(url: URL, method: string) {
         throw new HubFixtureError(`bad param ${k}`);
     }
     const [item, subItem] = [
-      decodeURIComponent(m[1] ?? ""),
-      decodeURIComponent(m[2] ?? ""),
+      decodeURIComponent(caps[0] ?? ""),
+      decodeURIComponent(caps[1] ?? ""),
     ];
     return { name, op, item, subItem };
   }
@@ -345,6 +354,11 @@ type Flag = boolean | ((r: JiraRequest) => boolean);
 export function startStandInJira(
   options: { pageSize?: number; writable?: boolean; auth?: Atlassian } = {},
 ) {
+  if (
+    options.pageSize !== undefined &&
+    (!Number.isInteger(options.pageSize) || options.pageSize < 1)
+  )
+    throw new HubFixtureError("pageSize must be a positive integer");
   const issues = new Map<string, Issue>();
   const properties = new Map<string, PropBag>();
   const stale = new Map<string, IndexedSnap>();
@@ -408,6 +422,29 @@ export function startStandInJira(
   ) {
     pushLog(id, buildLog(author, items, state.nowMs(), visAt));
   }
+  function liveLinkSide(side: unknown) {
+    if (!isRecord(side) || typeof side.id !== "string") return side;
+    const live = issues.get(side.id);
+    if (!live) return side;
+    const f = isRecord(side.fields) ? side.fields : {};
+    return { ...side, fields: { ...f, status: live.fields.status } };
+  }
+  function liveLinks(raw: unknown) {
+    if (!Array.isArray(raw)) return raw;
+    return raw.map((l) =>
+      isRecord(l)
+        ? {
+            ...l,
+            ...("inwardIssue" in l
+              ? { inwardIssue: liveLinkSide(l.inwardIssue) }
+              : {}),
+            ...("outwardIssue" in l
+              ? { outwardIssue: liveLinkSide(l.outwardIssue) }
+              : {}),
+          }
+        : l,
+    );
+  }
   type SList = readonly string[];
   function shown(
     i: Issue,
@@ -419,7 +456,14 @@ export function startStandInJira(
   ) {
     const project = { id: i.projectId, key: i.key.split("-")[0] };
     const updated = R.jiraTime(i.updatedMs, state.timeZone);
-    const all: R.Obj = { ...i.fields, project, updated };
+    const issuelinks =
+      "issuelinks" in i.fields ? liveLinks(i.fields.issuelinks) : undefined;
+    const all: R.Obj = {
+      ...i.fields,
+      ...(issuelinks !== undefined ? { issuelinks } : {}),
+      project,
+      updated,
+    };
     const allF =
       !names || names.includes("*all") || names.includes("*navigable");
     const fields = allF
@@ -501,14 +545,25 @@ export function startStandInJira(
     }
     return out;
   }
+  function checkSearchBounds(p: {
+    max: number | undefined;
+    rec: readonly string[];
+    props: readonly string[];
+  }) {
+    if (p.max !== undefined && (!Number.isInteger(p.max) || p.max < 1))
+      return R.err(400, ["Bad maxResults."]);
+    if (p.rec.length > 50 || p.props.length > 5) return R.err(400, ["Limit."]);
+    return undefined;
+  }
   function handleSearch(c: R.WriteCall, url: URL): Response {
     const p = parseSearch(c, url);
     if (p instanceof Response) return p;
-    if (p.rec.length > 50 || p.props.length > 5) return R.err(400, ["Limit."]);
+    const boundErr = checkSearchBounds(p);
+    if (boundErr) return boundErr;
     const parsed = parseJql(p.jql, state.timeZone, state.nowMs());
     if (parsed instanceof Response) return parsed;
     const rec = new Set(p.rec);
-    const recKey = [...rec].sort().join(",");
+    const recKey = [...rec].sort((a, b) => a.localeCompare(b)).join(",");
     const tok = p.next !== undefined ? tokens.get(p.next) : undefined;
     if (
       p.next !== undefined &&

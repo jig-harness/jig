@@ -359,7 +359,7 @@ const canonJson = (v: unknown): string => {
   if (isRecord(v)) {
     const ks = Object.keys(v)
       .filter((k) => v[k] !== undefined)
-      .sort();
+      .sort((a, b) => a.localeCompare(b));
     return `{${ks.map((k) => `${JSON.stringify(k)}:${canonJson(v[k])}`).join(",")}}`;
   }
   return JSON.stringify(v);
@@ -538,15 +538,16 @@ const CF_OK: Readonly<Record<string, (v: unknown) => { v: unknown } | string>> =
 export function coerceField(k: string, v: unknown, c: Ctx) {
   const m = c.screen?.[k];
   if (m?.required && isBlank(v)) return "Required.";
-  if (SYS_F[k]) return SYS_F[k](v, c);
   const cf = c.st.customFields[k];
-  if (cf) {
-    const r = CF_OK[cf.type]?.(v) ?? { v };
-    if (typeof r === "string") return r;
-  }
+  const base = SYS_F[k]
+    ? SYS_F[k](v, c)
+    : cf
+      ? (CF_OK[cf.type]?.(v) ?? { v })
+      : { v };
+  if (typeof base === "string") return base;
   const mAl = Array.isArray(m?.allowedValues) ? m.allowedValues : undefined;
   const al = mAl ?? cf?.allowedValues;
-  return al && v !== null ? (matchOpt(v, al) ?? "Invalid.") : { v };
+  return al && base.v !== null ? (matchOpt(base.v, al) ?? "Invalid.") : base;
 }
 type LVerb = (l: string[], v: unknown) => string[] | string;
 const L_VERBS: Readonly<Record<string, LVerb>> = {
@@ -555,7 +556,11 @@ const L_VERBS: Readonly<Record<string, LVerb>> = {
   set: (_l, v) =>
     Array.isArray(v) && v.every(labelOk) ? [...new Set(v)] : "Bad.",
 };
-function applyLabelOps(cur: readonly string[], ops: readonly Obj[]) {
+function applyLabelOps(
+  cur: readonly string[],
+  ops: readonly Obj[],
+  required = false,
+) {
   let list = [...cur];
   for (const op of ops) {
     const verb = Object.keys(op)[0] ?? "";
@@ -565,7 +570,7 @@ function applyLabelOps(cur: readonly string[], ops: readonly Obj[]) {
     if (!Array.isArray(next)) return next;
     list = next;
   }
-  return { v: list };
+  return required && list.length === 0 ? "Required." : { v: list };
 }
 export function applyOps(
   k: string,
@@ -581,7 +586,11 @@ export function applyOps(
     !al.includes(Object.keys(o)[0] ?? "");
   if (ops.some(bad)) return "Bad op.";
   if (k === "labels")
-    return applyLabelOps((cur as string[] | undefined) ?? [], ops as Obj[]);
+    return applyLabelOps(
+      (cur as string[] | undefined) ?? [],
+      ops as Obj[],
+      Boolean(c.screen?.labels?.required),
+    );
   let val = cur;
   for (const op of ops as Obj[]) {
     const verb = Object.keys(op)[0] ?? "";

@@ -235,7 +235,11 @@ export function atlassian(
     tokenRequests: () => sent.filter(({ body }) => body !== undefined),
     isLive: (value: string) => {
       const holder = access.get(value);
-      return holder !== undefined && holder.endsAtMs > nowMs();
+      return (
+        holder !== undefined &&
+        holder.endsAtMs > nowMs() &&
+        !holder.grant.isEnded
+      );
     },
     /** Resolves a Bearer header to its active grant, or undefined if expired/ended. */
     bearer: (authorization: string | null) => {
