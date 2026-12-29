@@ -114,15 +114,19 @@ const FORMAL_JOB = {
         "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
         'dir="$GITHUB_WORKSPACE/.context/lean4"',
         `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
-        'mkdir -p "$dir"',
-        "curl -fsSL --proto '=https' --proto-redir '=https' \\",
-        `"https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
-        '-o "$dir/lean.tar.zst"',
-        `printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
-        'tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
-        'rm "$dir/lean.tar.zst"',
+        '  mkdir -p "$dir"',
+        "  # Both the request and every redirect it follows must stay HTTPS:",
+        "  # a redirect to plain HTTP would fetch an archive over a channel",
+        "  # the digest check below cannot tell from the pinned one.",
+        "  curl -fsSL --proto '=https' --proto-redir '=https' \\",
+        `    "https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
+        '    -o "$dir/lean.tar.zst"',
+        `  printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
+        '  tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
+        '  rm "$dir/lean.tar.zst"',
         "fi",
         `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
+        "",
       ],
     },
     {
@@ -165,7 +169,7 @@ const FORMAL_JOB = {
     {
       name: "Install the pinned Apalache",
       if: QUINT_LEGS,
-      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts"],
+      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts", ""],
     },
     {
       name: "Check the hosted Hub's bounded models",
@@ -176,6 +180,7 @@ const FORMAL_JOB = {
         "bun tools/formal/check-hub-models.ts",
         "bun tools/formal/generate-hub-storage-traces.ts --verify",
         "bun tools/formal/generate-hub-replay.ts --verify",
+        "",
       ],
     },
     {
@@ -185,6 +190,7 @@ const FORMAL_JOB = {
       run: [
         ...WITH_JAVA,
         "bun run test --parallel=2 tools/formal/hub-models/run",
+        "",
       ],
     },
     {
@@ -215,82 +221,38 @@ const FORMAL_JOB = {
   ],
 };
 
-// Scripts carrying CRLF, GitHub Actions expressions (`${{`), or shell options
-// that alter how later lines parse (`extglob`, `shopt`, `alias`) stay verbatim.
-const UNSAFE_SCRIPT = /\r|\$\{\{|extglob|\b(?:shopt|alias)\b/;
-// One safe token of an unquoted single line: closed single or double quotes,
-// an escaped character, simple `${...}` or `$(...)`, plain `$`, `<<<`, single
-// `<` or `[`, or an ordinary character (excluding backticks, parens and braces
-// including extglobs `?*+@!(...)` / `((...))` / `<(...)`, `<<`, `[[`, and
-// inline `#`).
-const SAFE_TOKEN = new RegExp(
-  [
-    "'[^']*'",
-    String.raw`"(?:\\.|[^"\\$\x60]|\$\{[A-Za-z_][A-Za-z0-9_]*\}|\$(?![({]))*"`,
-    String.raw`\\.`,
-    String.raw`\$\{[A-Za-z_][A-Za-z0-9_]*(?:##?[A-Za-z0-9_.*:/-]+)?\}`,
-    String.raw`\$\((?:'[^']*'|<(?!<)|[A-Za-z0-9_./:=>\t -])+\)`,
-    String.raw`\$(?!['"{(])`,
-    "<<<(?!<)",
-    "<(?!<)",
-    String.raw`\[(?!\[)`,
-    String.raw`[^'"\\$<[\x60(){}#]`,
-  ].join("|"),
-  "y",
+const VERBATIM_SCRIPT =
+  /\r|\$\{\{|<<|\b(?:alias|shopt|caller|history|verbose)\b|LINENO|\bset\b[^\n]*-[A-Za-z]*v/;
+const BASH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^(?:SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$/i.test(k),
+  ),
 );
-
-/**
- * Check whether one non-comment line stays within the single-line shell subset.
- * Returns `"continued"` for a trailing `\` after unescaped whitespace, `"ok"`
- * for a closed single line, or `"unsafe"` for anything outside the allowlist.
- */
-function scanSafeLine(line: string): "ok" | "continued" | "unsafe" {
-  let pos = 0;
-  let afterBlank = false;
-  while (pos < line.length) {
-    if (line[pos] === "\\" && pos + 1 === line.length) {
-      return afterBlank ? "continued" : "unsafe";
-    }
-    SAFE_TOKEN.lastIndex = pos;
-    const match = SAFE_TOKEN.exec(line);
-    if (!match) return "unsafe";
-    afterBlank = match[0] === " " || match[0] === "\t";
-    pos = SAFE_TOKEN.lastIndex;
-  }
-  return "ok";
-}
-
-/**
- * Strip standalone blank lines, standalone `#` comment lines, and leading
- * horizontal indentation when the whole script stays within the simple
- * single-line shell subset; otherwise compare every line verbatim so unknown
- * forms err toward reporting a difference rather than hiding one. Assumes the
- * script does not inspect source line numbers (`LINENO` / `BASH_LINENO`) as
- * data.
- */
+/** Drop `#` lines only when `bash -n` accepts the kept prefix with no stderr
+    and it does not end in `\`; scripts matching `VERBATIM_SCRIPT` stay as-is. */
 function readableScript(run: string): string[] {
   const lines = run.split("\n");
-  if (UNSAFE_SCRIPT.test(run)) return lines;
-  const out: string[] = [];
-  let continued = false;
-
-  for (const raw of lines) {
-    const trimmed = raw.replace(/^[ \t]+/, "");
-    if (trimmed === "" || trimmed.startsWith("#")) {
-      if (continued) return lines;
-      continue;
+  const flat = run.replace(/\\\n/g, "");
+  if (VERBATIM_SCRIPT.test(run) || VERBATIM_SCRIPT.test(flat)) return lines;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^[ \t]*#/.test(line) && !kept.at(-1)?.endsWith("\\")) {
+      if (kept.length === 0) continue;
+      const r = Bun.spawnSync(["bash", "-n"], {
+        stdin: Buffer.from(`${kept.join("\n")}\n`),
+        stdout: "ignore",
+        stderr: "pipe",
+        env: BASH_ENV,
+      });
+      if (r.exitCode === 0 && r.stderr.length === 0) continue;
     }
-    const kind = scanSafeLine(trimmed);
-    if (kind === "unsafe") return lines;
-    out.push(trimmed);
-    continued = kind === "continued";
+    kept.push(line);
   }
-
-  return out;
+  return kept;
 }
 
 /** A step without what may change on its own: an action's pinned commit, and
-    standalone comments and indentation of a script. */
+    top-level standalone comments of a script. */
 function readable(step: WorkflowStep) {
   const { uses, run, ...rest } = step;
   return {
@@ -315,10 +277,9 @@ type ReadableCase = {
   same: boolean;
 };
 
-// Every case below was checked against bash: `same: true` only when the two
-// scripts behave the same in the shell, and `same: false` whenever a comment,
-// blank line, quote, backslash or heredoc changes execution (or cannot be
-// decided simply).
+// Every `same: true` case below was checked against bash to behave identically;
+// `same: false` covers every case where bash differs plus conservative cases
+// where the helper keeps `#` lines rather than guessing.
 const READABLE_CASES: readonly ReadableCase[] = [
   {
     name: "a comment alone may differ",
@@ -351,10 +312,12 @@ const READABLE_CASES: readonly ReadableCase[] = [
     same: true,
   },
   {
+    // Conservative: bash does not continue after \\, but the helper keeps #
+    // after any trailing backslash rather than counting backslashes by hand.
     name: "a line ending in two backslashes is not continued",
     left: "printf '[%s]' \\\\\n# comment\nprintf '[%s]' ok",
     right: "printf '[%s]' \\\\\nprintf '[%s]' ok",
-    same: true,
+    same: false,
   },
   {
     name: "a line ending in three backslashes is continued",
@@ -471,16 +434,64 @@ const READABLE_CASES: readonly ReadableCase[] = [
     same: false,
   },
   {
+    // Conservative: bash treats <<< as a here-string, but any script with <<
+    // stays verbatim so open here-documents never rely on bash -n warnings.
     name: "a here-string <<< does not hide a standalone comment after it",
     left: "cat <<< x\n# comment\nprintf '[%s]' ok",
     right: "cat <<< x\nprintf '[%s]' ok",
-    same: true,
+    same: false,
   },
   {
     name: "a # line inside a multi-line extended glob pattern stays significant",
     left: "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\n# data\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
     right:
       "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    same: false,
+  },
+  {
+    name: "a standalone comment between complete commands is dropped",
+    left: "printf '[%s]' a\n# standalone note\nprintf '[%s]' b",
+    right: "printf '[%s]' a\nprintf '[%s]' b",
+    same: true,
+  },
+  {
+    name: "a # line inside multi-line $[...] arithmetic stays significant",
+    left: "printf '%s\\n' $[1 +\n# data\n2]",
+    right: "printf '%s\\n' $[1 +\n2]",
+    same: false,
+  },
+  {
+    // Under extglob, @( spans lines so # data is pattern text; bash -n rejects @(a directly.
+    name: "a # line inside an unclosed @( extended glob stays significant",
+    left: "echo @(a\n# data\nb)",
+    right: "echo @(a\nb)",
+    same: false,
+  },
+  {
+    // Conservative: bash ignores comments inside an open if, but the prefix is
+    // incomplete for bash -n so the comment stays as text.
+    name: "a # comment inside an open if block stays as text",
+    left: "if true; then\n  # note\n  printf '[%s]' ok\nfi",
+    right: "if true; then\n  printf '[%s]' ok\nfi",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using set -v stays significant",
+    left: "set -v\n# note\nprintf '[%s]' ok",
+    right: "set -v\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using LINENO stays significant",
+    left: "# note\nprintf '[%s]' \"$LINENO\"",
+    right: "printf '[%s]' \"$LINENO\"",
+    same: false,
+  },
+  {
+    // Conservative: alias can alter parsing, so scripts naming alias stay verbatim.
+    name: "a # comment in a script using alias stays as text",
+    left: "alias greet='printf ok'\n# note\nprintf '[%s]' ok",
+    right: "alias greet='printf ok'\nprintf '[%s]' ok",
     same: false,
   },
 ];
@@ -516,6 +527,19 @@ test("a comment placed between a backslash-continued line and the next line fail
         `${target}            # comment inserted inside a continued command\n`,
       ),
     };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
+});
+
+test("changing one word in a formal proof step fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "--parallel=2";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return { ...step, run: step.run.replace(target, "--parallel=3") };
   });
   expect(replaced).toBe(1);
   expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
