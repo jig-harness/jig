@@ -163,8 +163,7 @@ export function mergeSentences(
   const { item } = work;
   const reasons = workReasons(work, nowMs);
   if (reasons?.length) return reasons.map(waitingFor);
-  const note = work.pullJudgment?.readyCheckNote;
-  if (reasons && readiness === "ready") return note ? [note] : [];
+  if (reasons && readiness === "ready") return [];
   const threads = item.unresolvedThreadCount ?? 0;
   return [
     ...(item.isDraft ? ["Still a draft."] : []),

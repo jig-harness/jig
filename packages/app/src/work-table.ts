@@ -5,9 +5,8 @@ import { h, replaceWithFocus, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { mergeStatus } from "./merge-evidence.ts";
 import {
-  ciOf,
   priorityMark,
-  readyNote,
+  readyReason,
   recordIdentity,
   recordTitle,
   statusBadges,
@@ -71,8 +70,7 @@ function report(
     agentAccount,
     repairRounds,
     lastContactAtMs,
-    ciStatus,
-    reason,
+    ciStatus: ci,
     updatedAtMs,
   }: ViewerRowUpdate,
   host: string | undefined,
@@ -81,6 +79,7 @@ function report(
 ): HTMLElement {
   const fact = (name: string, value: string | HTMLElement, style = "") =>
     h("span", "", `${name} `, h("b", style, value));
+  const checks = ci === "passed" ? "Required checks" : "Checks";
   return h(
     "div",
     "record-report",
@@ -94,9 +93,9 @@ function report(
     repairRounds !== undefined && fact("Repair rounds", String(repairRounds)),
     lastContactAtMs !== undefined &&
       fact("Last contact", clock(lastContactAtMs, now)),
-    ciStatus &&
-      ciStatus !== "unknown" &&
-      fact(ciOf(reason), words(ciStatus), ciStatus === "failed" ? "bad" : ""),
+    ci &&
+      ci !== "unknown" &&
+      fact(checks, words(ci), ci === "failed" ? "bad" : ""),
     fact("Last update", readableTime(age(updatedAtMs, now))),
   );
 }
@@ -153,12 +152,13 @@ export function tableRow(
     );
   state.classList.add("record-state");
   const time = elapsed(row, now);
-  const n = readyNote(row.reason, !listed && mergeStatus(row, now) === "ready");
+  const ready = !listed && mergeStatus(row, now) === "ready";
+  const reason = ready && readyReason(row.reason);
   return h(
     "li",
     `work-row record-columns${active ? " selected" : ""}`,
     priorityMark(row.priority) ?? h("span", "record-priority none"),
-    h("div", "record-name", title, recordIdentity(row, repoIcons), n),
+    h("div", "record-name", title, recordIdentity(row, repoIcons), reason),
     state,
     diffCell(row),
     roundsCell(row),

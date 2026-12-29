@@ -1,7 +1,6 @@
 // The selected Merge pane uses the Hub's controls and comparison. A browser
 // receipt only proves the wish was recorded. GitHub settlement comes from show.
 import type { MergeControl, MergeWishRequest } from "@jig/protocol/contract";
-import { readyCheckNoteIn as noteIn } from "@jig/protocol/ready-check-note";
 import { h, link, replaceWithFocus, sourceLink } from "./dom.ts";
 import { namedHolds, UNNAMED_HOLDS } from "./hold-choice.ts";
 import { mayOperate } from "./hub-actions.ts";
@@ -97,7 +96,7 @@ export function status(item: MergeControl): [string, string] {
       [unavailable[item.unavailable], ...waitDetails(item)].join(" "),
     ];
   return button === "merge"
-    ? ["Ready", "Checks and review passed."]
+    ? ["Ready", "Required checks and review passed."]
     : ["Waiting", waiting(item)];
 }
 
@@ -195,9 +194,6 @@ function code(error: unknown): string {
   return error instanceof ViewerError ? error.code : "invalid-request";
 }
 
-const optOf = (s: LiveState, id = "") => !!noteIn(s.view?.rows.get(id)?.reason);
-const readyPair = (o: boolean, [t, m]: readonly [string, string]) =>
-  [t, o && t === "Ready" ? `Required ${m.toLowerCase()}` : m] as const;
 export class MergeActions {
   readonly root = h("div", "merge-standing");
   readonly dialog = h("dialog", "merge-confirmation");
@@ -838,7 +834,6 @@ export class MergeActions {
   }
 
   #paint(): void {
-    const o = optOf(this.#state, this.#target?.workId);
     const key = JSON.stringify([
       this.#item,
       this.#note,
@@ -853,14 +848,13 @@ export class MergeActions {
       !!this.#target && mayOperate(this.#state, this.#target.repoId),
       this.#target?.url,
       this.#target?.unanswered,
-      o,
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;
     this.root.hidden = !this.#target || (!this.#allowed && !this.#canCancel);
     const item = this.#item;
     const waiting = this.#live && this.#target?.unanswered;
-    const [title, message] = readyPair(o, this.#status());
+    const [title, message] = this.#status();
     const heading = h(
       "strong",
       "",

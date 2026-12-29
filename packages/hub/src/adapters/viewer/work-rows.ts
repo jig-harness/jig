@@ -198,10 +198,13 @@ function reasonOf(
   ];
 }
 
-/** As many whole sentences as fit, and `last` always. */
-function fitted(sentences: readonly string[], last: string): string {
-  let text = "";
-  for (const sentence of sentences) {
+/** Keep the lead and reserved tail. Fit the check note ahead of other context. */
+function fitted(lines: string[], last: string, note?: readonly string[]) {
+  const leadAndTail = [lines[0], last].filter(Boolean).join(" ");
+  const keep = leadAndTail.length <= MAX_REASON ? leadAndTail : last;
+  const room = MAX_REASON - keep.length - Number(!!keep);
+  let text = note?.find((line) => line.length <= room) ?? "";
+  for (const sentence of lines) {
     const longer = text ? `${text} ${sentence}` : sentence;
     if (longer.length + (last ? last.length + 1 : 0) > MAX_REASON) break;
     text = longer;
@@ -328,6 +331,8 @@ function rowReason(
     ),
   ];
   const failed = failedReadText(work, nowMs);
+  let note = work.pullJudgment?.readyCheckNote;
+  if (note && readinessOf(work, nowMs) !== "ready") note = undefined;
   if (timedOut) {
     const unread = notReadText(work);
     const read = failed.length || unread.length ? failed : [unanswered];
@@ -343,11 +348,13 @@ function rowReason(
     return fitted(
       [lead, ...notes, ...read, ...rest, lastSentence].filter(Boolean),
       [...unread, ...place].join(" "),
+      note,
     );
   }
   return fitted(
     context,
     [...failed, ...place, lastSentence].filter(Boolean).join(" "),
+    note,
   );
 }
 

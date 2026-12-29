@@ -87,15 +87,51 @@ const mkFacts = (
   reviewedHead: false,
 });
 
+type SeedOptions = {
+  headSha?: string;
+  prNumber?: number;
+  title?: string;
+  policy?: MergePolicy;
+};
+
+const defaultTitle = "Tighten webhook timeout handling";
+
+function seedReadyPull(
+  hub: Awaited<ReturnType<typeof openHub>>,
+  nowMs: number,
+  mergeState: string,
+  checks: readonly PullCheck[] | null,
+  {
+    headSha = HEAD_1,
+    prNumber = 41,
+    title = defaultTitle,
+    policy = POLICY,
+  }: SeedOptions = {},
+) {
+  const { approvalEvidence, ...pull } = mkPull(headSha);
+  return keepPull(
+    hub,
+    nowMs,
+    { coverage: "complete", events: [] },
+    {
+      facts: {
+        ...pull,
+        repo: WIDGETS.repoId,
+        observedAtMs: nowMs,
+        prNumber,
+        title,
+        mergeableState: mergeState === "CLEAN" ? "clean" : "unknown",
+        approvalEvidence,
+      },
+      readiness: mkFacts(mergeState, checks, policy),
+    },
+  );
+}
+
 async function seedAndRead(
   mergeState: string,
   checks: readonly PullCheck[] | null,
-  opts: {
-    headSha?: string;
-    prNumber?: number;
-    title?: string;
-    policy?: MergePolicy;
-  } = {},
+  opts: SeedOptions = {},
 ) {
   using scratch = enrollmentScratch();
   await using hub = await openHub(scratch, "hub", {
@@ -109,35 +145,8 @@ async function seedAndRead(
     viewer: "front:bob@example.com",
     repositories: [SECRETS.repoId],
   });
-  const nowMs = scratch.clock.now();
   const prNumber = opts.prNumber ?? 41;
-  const headSha = opts.headSha ?? HEAD_1;
-  const title = opts.title ?? "Tighten webhook timeout handling";
-  await keepPull(
-    hub,
-    nowMs,
-    { coverage: "complete", events: [] },
-    {
-      facts: {
-        prNumber,
-        headSha,
-        baseSha: BASE_SHA,
-        state: "open",
-        isDraft: false,
-        pullLabels: [],
-        unresolvedThreadCount: 0,
-        title,
-        mergeableState: mergeState === "CLEAN" ? "clean" : "unknown",
-        approvalEvidence: {
-          baseRef: "main",
-          forgeDecision: "none",
-          coverage: "complete",
-          events: [],
-        },
-      },
-      readiness: mkFacts(mergeState, checks, opts.policy ?? POLICY),
-    },
-  );
+  await seedReadyPull(hub, scratch.clock.now(), mergeState, checks, opts);
   const workId = `pull:${FORGE}:${WIDGETS.repositoryId}:${prNumber}`;
   const aliceSnap = await askSnapshot(hub, {}, asAlice);
   expect(aliceSnap.status).toBe(200);
@@ -175,9 +184,8 @@ test("clean ready pull request has no failed-check note", async () => {
   );
 });
 
-test("one non-required failing check keeps PR ready and names it in Work and Inbox; outsider sees nothing", async () => {
-  const expected =
-    "Ready to merge. One check failed that isn't required: lint.";
+test("one non-required failing check is named on the ready row and stays hidden from an outsider", async () => {
+  const expected = "1 non-required check failed: lint.";
   const { row, card, bobRows, bobInbox } = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "lint", false, "failed"),
@@ -186,7 +194,7 @@ test("one non-required failing check keeps PR ready and names it in Work and Inb
   expect(row?.reason).toBe(expected);
   expect(card?.category).toBe("merge-ready");
   expect(card?.summary).toBe(
-    `${expected} — PR #41 · Tighten webhook timeout handling`,
+    "Ready to merge: PR #41 · Tighten webhook timeout handling",
   );
   // A viewer who may not see the repository sees nothing new.
   expect(bobRows).toEqual([]);
@@ -194,8 +202,7 @@ test("one non-required failing check keeps PR ready and names it in Work and Inb
 });
 
 test("several non-required failing checks name up to 3 and count extras", async () => {
-  const expected3 =
-    "Ready to merge. 3 checks failed that aren't required: lint, coverage, docs.";
+  const expected3 = "3 non-required checks failed: lint, coverage, docs.";
   const three = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "lint", false, "failed"),
@@ -204,12 +211,9 @@ test("several non-required failing checks name up to 3 and count extras", async 
   ]);
   expect(three.row?.mergeReadiness).toBe("ready");
   expect(three.row?.reason).toBe(expected3);
-  expect(three.card?.summary).toBe(
-    `${expected3} — PR #41 · Tighten webhook timeout handling`,
-  );
+  expect(three.card?.category).toBe("merge-ready");
 
-  const expected5 =
-    "Ready to merge. 5 checks failed that aren't required: a, b, c, and 2 more.";
+  const expected5 = "5 non-required checks failed: a, b, c.";
   const five = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
     mkCheck("2", "a", false, "failed"),
@@ -220,9 +224,7 @@ test("several non-required failing checks name up to 3 and count extras", async 
   ]);
   expect(five.row?.mergeReadiness).toBe("ready");
   expect(five.row?.reason).toBe(expected5);
-  expect(five.card?.summary).toBe(
-    `${expected5} — PR #41 · Tighten webhook timeout handling`,
-  );
+  expect(five.card?.category).toBe("merge-ready");
 });
 
 test("a required failing check stays blocked and never receives the non-required note", async () => {
@@ -240,20 +242,19 @@ test("a required failing check stays blocked and never receives the non-required
   ]);
   expect(row?.mergeReadiness).toBe("blocked");
   expect(row?.reason).toContain("Waiting for a failed check to be repaired.");
-  expect(row?.reason).not.toContain("isn't required");
+  expect(row?.reason).not.toContain("non-required check");
   expect(card).toBeUndefined();
 });
 
 test("unreadable failed check names on UNSTABLE never show PR as all green", async () => {
-  const expected =
-    "Ready to merge. A check failed that isn't required, and its name is not known.";
+  const expected = "1 non-required check failed: name unknown.";
   const { row, card } = await seedAndRead("UNSTABLE", [
     mkCheck("1", "tests", true, "passed"),
   ]);
   expect(row?.mergeReadiness).toBe("ready");
   expect(row?.reason).toBe(expected);
   expect(card?.summary).toBe(
-    `${expected} — PR #41 · Tighten webhook timeout handling`,
+    "Ready to merge: PR #41 · Tighten webhook timeout handling",
   );
 
   // When the rollup itself could not be read, Hub stays checking (not ready).
@@ -289,33 +290,10 @@ test("a red non-required check on an older head or superseded run never leaks on
   await using hub = await openHub(scratch, "hub", { repositories: [WIDGETS] });
   await hub.hub.addPartition(repoPartition(FORGE, WIDGETS.repositoryId));
   const nowMs = scratch.clock.now();
-  await keepPull(
-    hub,
-    nowMs,
-    { coverage: "complete", events: [] },
-    {
-      facts: {
-        prNumber: 41,
-        headSha: HEAD_1,
-        baseSha: BASE_SHA,
-        state: "open",
-        isDraft: false,
-        pullLabels: [],
-        unresolvedThreadCount: 0,
-        title: "Tighten webhook timeout handling",
-        approvalEvidence: {
-          baseRef: "main",
-          forgeDecision: "none",
-          coverage: "complete",
-          events: [],
-        },
-      },
-      readiness: mkFacts("UNSTABLE", [
-        mkCheck("1", "tests", true, "passed"),
-        mkCheck("2", "lint", false, "failed"),
-      ]),
-    },
-  );
+  await seedReadyPull(hub, nowMs, "UNSTABLE", [
+    mkCheck("1", "tests", true, "passed"),
+    mkCheck("2", "lint", false, "failed"),
+  ]);
   const work = hub.hub.workItem(`pull:${FORGE}:${WIDGETS.repositoryId}:41`, [
     WIDGETS.repositoryId,
   ]);
@@ -333,8 +311,8 @@ test("a red non-required check on an older head or superseded run never leaks on
       { ...item, headSha: HEAD_2 },
       nowMs + 1_000,
     );
-    expect(sameHead?.readyCheckNote).toBe(
-      "Ready to merge. One check failed that isn't required: lint.",
+    expect(sameHead?.readyCheckNote?.[0]).toBe(
+      "1 non-required check failed: lint.",
     );
     expect(movedHead?.readyCheckNote).toBeUndefined();
   } finally {

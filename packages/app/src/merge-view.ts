@@ -7,7 +7,7 @@ import { type MergeStatus, unansweredMerge } from "./merge-evidence.ts";
 import { type Candidate, compare } from "./merge-order.ts";
 import {
   priorityName,
-  readyNote,
+  readyReason,
   recordIdentity,
   recordLinks,
   recordTitle,
@@ -98,7 +98,7 @@ function change(
     );
   if (row.openedOutside)
     identity.append(h("span", "merge-outside", "Outside Jig"));
-  const note = readyNote(row.reason, status === "ready");
+  const note = status === "ready" && readyReason(row.reason);
   return h("div", "record-name", title, open, identity, note);
 }
 

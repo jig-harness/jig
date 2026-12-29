@@ -388,9 +388,12 @@ test("the details of a ready one say what merging it would change", async () => 
   // No approval came, so none is claimed.
   expect(said(".merge-standing > :not(.desktop-command)")).toEqual([
     "Ready",
-    "Checks and review passed.",
+    "Required checks and review passed.",
   ]);
-  expect(said(".merge-proof li")).toEqual(["Checks passed", "No open threads"]);
+  expect(said(".merge-proof li")).toEqual([
+    "Required checks passed",
+    "No open threads",
+  ]);
   expect(said(".merge-map li")).toEqual([
     "? Pickups waiting",
     "1 PR to recheck",

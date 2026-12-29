@@ -233,10 +233,7 @@ const ROUND_NEXT =
 
 /** `lead: PR #7 · title`, `lead outcome unknown for #7 · title` or
  * `Publication refused — reason (#7 · title)`, each also without a title. */
-const READY = /^(Ready to merge\. .+\.) — ((?:PR #\d+|pull:\S+)(?: · .+)?)$/s;
 function parts(summary: string) {
-  const r = READY.exec(summary);
-  if (r) return { lead: r[1] ?? "", ...namedWork(r[2] ?? "") };
   const read =
     /^(Publication refused) — .+? \(((?:PR #\d+|\S+)(?: · .+)?)\)$/s.exec(
       summary,
@@ -301,7 +298,7 @@ export function whyOf(item: ViewerInboxItem): string | undefined {
   if (kind === "round") return roundsStopped(item);
   return kind === "question"
     ? item.decision?.framing.call.why
-    : (READY.exec(item.summary)?.[1] ?? texts[kind].why);
+    : texts[kind].why;
 }
 
 /** Plain-language next step for an item that is not a structured question. */

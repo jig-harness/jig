@@ -40,7 +40,7 @@
  */
 
 /** The lanes of Ready to merge, in the order of the work they ask. */
-import { readyCheckNote } from "@jig/protocol/ready-check-note";
+import { checkNote } from "@jig/protocol/ready-check-note";
 import { VOUCHED_ASSOCIATIONS } from "../../../../../../plugin/shared/author-association.ts";
 import type { VerifiedAuthor } from "../../../shared/trusted-authors.ts";
 import type { Outcome } from "../../../../../../plugin/shared/outcome.ts";
@@ -827,13 +827,13 @@ export function readiness(facts: MergeFacts, rules: ReadyRules): Readiness {
   const matched = ROWS.map((row) => row(r)).find((row) => row !== null);
   const [place, waitsOn, says, lane = null, built = NO_COMMAND] =
     matched ?? mergeNow(facts);
-  const note = place === "ready" ? readyCheckNote(r.optional, r.state) : "";
+  const note = checkNote(r.optional, r.state)?.[0];
   return {
     place,
     route: r.route,
     held: facts.held,
     lane,
-    says: note ? `${says}. ${note}` : says,
+    says: place === "ready" && note ? `${says}. ${note}` : says,
     waitsOn,
     ...built,
     conditions: CONDITIONS.map((condition) => condition(r)),

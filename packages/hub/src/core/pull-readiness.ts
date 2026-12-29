@@ -194,7 +194,7 @@ export interface PullJudgment {
   readonly checks: "queued" | "failed" | "passed" | null;
   /** The failed checks the merge waits for, the first ones by name. */
   readonly failedChecks?: readonly string[];
-  readonly readyCheckNote?: string;
+  readonly readyCheckNote?: readonly string[];
   /** The findings the merge waits for, by severity and place. */
   readonly openFindings?: readonly string[];
   /** What the read could not see, where it leaves the merge state unknown. */

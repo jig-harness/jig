@@ -3,7 +3,6 @@ import type {
   ViewerApproval,
   ViewerRowUpdate,
 } from "@jig/protocol/contract";
-import { readyCheckNoteIn as noteIn } from "@jig/protocol/ready-check-note";
 import { h, link, sourceLink, timestamp, words } from "./dom.ts";
 import { highlighted } from "./highlight.ts";
 import type { LiveState } from "./live-viewer.ts";
@@ -227,6 +226,8 @@ const mergeLabels: Record<NonNullable<MergeStatus>, string> = {
   blocked: "Waiting",
   checking: "Checking",
 };
+export const readyReason = (reason?: string) =>
+  reason ? h("p", "muted ready-reason", revealProse(reason)) : undefined;
 
 function workflowLabel(row: ViewerRowUpdate): string | undefined {
   return row.trackerState ?? (row.workflowState && words(row.workflowState));
@@ -278,7 +279,6 @@ type PullFacts = Pick<
   | "isDraft"
   | "mergeableState"
   | "ciStatus"
-  | "reason"
   | "commentCount"
   | "unresolvedThreadCount"
   | "additions"
@@ -299,9 +299,9 @@ export function pullFacts(row: PullFacts, size = true): HTMLElement {
   if (row.requestedReviewers?.length)
     fact(`Review requested from ${row.requestedReviewers.join(", ")}`);
   if (row.mergeableState) fact(`Mergeability ${row.mergeableState}`);
-  const ci = ciOf(row.reason);
-  if (row.ciStatus)
-    fact(`${ci} ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
+  if (row.ciStatus === "passed") fact("Required checks passed");
+  else if (row.ciStatus)
+    fact(`Checks ${row.ciStatus}`, row.ciStatus === "failed" ? "bad" : "");
   if (row.commentCount !== undefined)
     fact(counted(row.commentCount, "comment", "comments"));
   if (row.unresolvedThreadCount !== undefined)
@@ -495,8 +495,3 @@ export function recordTitle(
   anchor.dataset.focus = row.workId;
   return anchor;
 }
-export const readyNote = (text?: string, ok = true) => {
-  const n = ok ? noteIn(text) : undefined;
-  return n ? h("p", "ready-check-note", revealProse(n)) : undefined;
-};
-export const ciOf = (r?: string) => (noteIn(r) ? "Required checks" : "Checks");

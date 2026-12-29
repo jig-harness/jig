@@ -9,7 +9,7 @@ import { h, link, sourceLink, timestamp, words } from "./dom.ts";
 import { age } from "./health-model.ts";
 import { icon } from "./icons.ts";
 import { prose, proseLine, revealProse } from "./prose.ts";
-import { readyNote, recordLinks } from "./record-presentation.ts";
+import { readyReason, recordLinks } from "./record-presentation.ts";
 import { asksHub, holdsWork } from "./hub-question.ts";
 import { kindOf, labelOf, refOf, refusalOf, titleOf } from "./inbox-words.ts";
 import { type RepoIcons, repoName } from "./repo.ts";
@@ -132,7 +132,6 @@ export function entryRow(
       ),
     ),
     h("div", "inbox-line", title, icon("open", 18)),
-    readyNote(item.summary, item.category === "merge-ready"),
     h("div", "inbox-line", place(item, origin, true), stageText(stage)),
   );
 }
@@ -161,6 +160,8 @@ export function reported(
   item: ViewerInboxItem,
   { row }: Origin,
 ): HTMLElement[] {
+  const reason = item.category === "merge-ready" && readyReason(row?.reason);
+  if (reason && row?.mergeReadiness === "ready") return [reason];
   if (item.category !== "budget-exhausted") return [];
   const { attemptDecline } = item;
   // Why the rounds stopped says nothing of what the last one found.

@@ -26,4 +26,3 @@
 .th-command, .th-function, .th-type, .th-link, .th-inserted { color: var(--accent); }
 .th-string, .th-number, .th-literal, .th-code-inline { color: var(--warning); }
 .th-deleted { color: var(--error); }
-.ready-check-note { margin: 4px 0 0; color: var(--warning); font-size: 13px; font-weight: 550; line-height: 1.45; overflow-wrap: anywhere; }

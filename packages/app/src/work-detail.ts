@@ -42,7 +42,7 @@ import {
   linkedRecords,
   progress,
   pullFacts,
-  readyNote,
+  readyReason,
   reasonText,
   recordId,
   recordLinks,
@@ -194,7 +194,9 @@ function recordIntroduction(
     h("h2", "", row.title ?? recordId(row)),
     statusBadges(row, state.now, state.view?.listed !== undefined),
     progress(row),
-    row.reason && reasonText(row.reason),
+    status === "ready"
+      ? readyReason(row.reason)
+      : row.reason && reasonText(row.reason),
     row.attemptDecline &&
       h("p", "muted reason attempt-decline", revealProse(row.attemptDecline)),
     row.followupWrites && trackerWrites(row.followupWrites),
@@ -733,7 +735,7 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
-        readyNote(row.reason, ready),
+        ready ? readyReason(row.reason) : undefined,
         this.#merge.root,
         ready ? mergeProof(row, approved) : undefined,
         ready && approved ? undefined : approval,

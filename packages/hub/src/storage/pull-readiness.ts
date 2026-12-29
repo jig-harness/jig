@@ -1,4 +1,4 @@
-import { readyCheckNote } from "@jig/protocol/ready-check-note";
+import { checkNote } from "@jig/protocol/ready-check-note";
 import { once } from "./item-facts.ts";
 import { publisherBasePending } from "./base-mergeability.ts";
 // The evidence and verdict of a governed read belong to the same decision as
@@ -300,9 +300,9 @@ export function recordedVerdict(
       checks: null,
     };
   const { reasons, checks } = verdict as PullJudgment;
-  const ok = headSha === item.headSha && Array.isArray(reasons);
-  const f = ok && !reasons.length ? (facts as PullReadinessFacts) : null;
-  const note = f ? readyCheckNote(headChecks(f)?.optional, f.mergeState) : "";
+  const f = facts as PullReadinessFacts | undefined;
+  const current = f && headSha === item.headSha && reasons?.length === 0;
+  const note = current && checkNote(headChecks(f)?.optional, f.mergeState);
   return {
     checkedAtMs: event.occurredAtMs,
     ...waitFacts(event.body, item),

@@ -222,3 +222,32 @@ test("an issue with a rest or an asked retry has one sentence about what starts 
   expect(rest).toContain("Choose Dispatch to start it.");
   expect(rest).not.toContain(BY_HAND);
 });
+
+test("a full ready reason keeps its lead, repair place and history with a count", () => {
+  const count = "2 non-required checks failed.";
+  const history = "History coverage: partial.";
+  const sentence = (detail: string) =>
+    `An earlier base could not be read for ${detail}.`;
+  const width = 256 - [count, sentence(""), PLACE, history].join(" ").length;
+  const lead = sentence("x".repeat(width));
+  const work = holder({
+    order: { baseRefusal: lead, evidenceRevision: 1, remaining: 0 },
+    pullJudgment: {
+      checks: "passed",
+      reasons: [],
+      readyCheckNote: [
+        `2 non-required checks failed: ${"x".repeat(40)}, ${"y".repeat(40)}.`,
+        count,
+      ],
+    } as never,
+  });
+  const row = rows.rowOf(
+    { ...work, item: { ...work.item, readinessExpiresAtMs: 100 } },
+    access,
+    1,
+    history,
+  );
+  expect(row?.mergeReadiness).toBe("ready");
+  expect(row?.reason).toBe(`${count} ${lead} ${PLACE} ${history}`);
+  expect(row?.reason?.length).toBe(256);
+});

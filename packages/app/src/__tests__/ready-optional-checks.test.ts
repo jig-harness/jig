@@ -2,7 +2,6 @@
 // non-required failed check wording and never misrepresent the PR as all green.
 import { expect, test } from "bun:test";
 import type { ViewerInboxItem, ViewerRowUpdate } from "@jig/protocol/contract";
-import { entryRow } from "../inbox-card.ts";
 import { titleOf, whyOf } from "../inbox-words.ts";
 import { mergeProof } from "../merge-detail.ts";
 import { candidate } from "../merge-order.ts";
@@ -22,11 +21,9 @@ import { REPO, writesFixture } from "./personal-fixtures.ts";
 
 useDocument();
 
-const NOTE_1 = "Ready to merge. One check failed that isn't required: lint.";
-const NOTE_3 =
-  "Ready to merge. 3 checks failed that aren't required: lint, coverage, docs.";
-const NOTE_UNKNOWN =
-  "Ready to merge. A check failed that isn't required, and its name is not known.";
+const NOTE_1 = "1 non-required check failed: lint.";
+const NOTE_3 = "3 non-required checks failed: lint, coverage, docs.";
+const NOTE_UNKNOWN = "1 non-required check failed: name unknown.";
 
 const readyPull = (reason?: string): ViewerRowUpdate => ({
   ...makeReady,
@@ -58,13 +55,13 @@ test("Work list row shows the non-required check note and qualifies Checks", () 
     selected: undefined,
   };
   const clean = tableRow(readyPull(), ctx);
-  expect(clean.querySelector(".ready-check-note")).toBeNull();
-  expect(clean.textContent).toContain("Checks Passed");
+  expect(clean.querySelector(".ready-reason")).toBeNull();
+  expect(clean.textContent).toContain("Required checks Passed");
 
   for (const note of [NOTE_1, NOTE_3, NOTE_UNKNOWN]) {
     const row = tableRow(readyPull(note), ctx);
     expect(row.textContent).toContain("Ready to merge");
-    expect(row.querySelector(".ready-check-note")?.textContent).toBe(note);
+    expect(row.querySelector(".ready-reason")?.textContent).toBe(note);
     expect(row.textContent).toContain("Required checks Passed");
     expect(row.textContent).not.toContain("Checks Passed");
   }
@@ -88,7 +85,7 @@ test("Merge list row stays Ready and names the failed non-required check(s)", ()
   const cleanText = render()
     .map((el) => el.textContent)
     .join(" ");
-  expect(cleanText).not.toContain("isn't required");
+  expect(cleanText).not.toContain("non-required check");
 
   for (const note of [NOTE_1, NOTE_3, NOTE_UNKNOWN]) {
     const nodes = render(note);
@@ -104,7 +101,9 @@ test("Merge detail page and merge proof name the failed check and never claim al
     "Required checks passed",
   );
   expect(mergeProof(row, true)?.textContent).not.toContain("Checks passed");
-  expect(mergeProof(readyPull(), true)?.textContent).toContain("Checks passed");
+  expect(mergeProof(readyPull(), true)?.textContent).toContain(
+    "Required checks passed",
+  );
 
   const ctrl = mergeable({
     workId: row.workId,
@@ -143,9 +142,7 @@ test("Merge detail page and merge proof name the failed check and never claim al
       detail.root.querySelector("[data-merge-status]")?.textContent !==
       "Checking again",
   );
-  expect(detail.root.querySelector(".ready-check-note")?.textContent).toBe(
-    NOTE_1,
-  );
+  expect(detail.root.querySelector(".ready-reason")?.textContent).toBe(NOTE_1);
   expect(detail.root.textContent).toContain(
     "Required checks and review passed.",
   );
@@ -157,53 +154,46 @@ test("Merge detail page and merge proof name the failed check and never claim al
   detail.dispose();
 });
 
-test("Inbox list and opened card show the exact shared wording and preserve PR title", async () => {
-  const itemWith = (note: string): ViewerInboxItem => ({
+test("Inbox keeps the title with a misleading delimiter and shows the whole Work reason", async () => {
+  const title = "Export report. — PR #7 · Follow-up";
+  const item: ViewerInboxItem = {
     ...inboxReady,
-    summary: `${note} — PR #7 · Export report`,
-  });
-  for (const note of [NOTE_1, NOTE_3, NOTE_UNKNOWN]) {
-    const item = itemWith(note);
-    expect(titleOf(item)).toBe("Merge “Export report”?");
-    expect(whyOf(item)).toBe(note);
-    const listRow = entryRow(
-      { item, stage: "Ready" },
-      { row: { ...inboxPull, reason: note }, host: undefined },
-      { opened: false, now: NOW },
-    );
-    expect(listRow.querySelector(".ready-check-note")?.textContent).toBe(note);
-  }
-
-  // Title spoofing guard: a clean PR whose title mimics the wording stays clean.
-  const spoof: ViewerInboxItem = {
-    ...inboxReady,
-    summary: `Ready to merge: PR #7 · ${NOTE_1}`,
+    summary: `Ready to merge: PR #7 · ${title}`,
   };
-  expect(whyOf(spoof)).toBe(
+  const reason =
+    "1 non-required check failed: lint. Its due repair round holds one of the repair places.";
+  const row = { ...inboxPull, mergeReadiness: "ready" as const, reason };
+  expect(titleOf(item)).toBe(`Merge “${title}”?`);
+  expect(whyOf(item)).toBe(
     "Its checks and review requirements are met for this commit.",
   );
-
-  // Opened Inbox card shows the note in .inbox-why and qualifies MergeActions.
-  const opened = await inbox(
-    ["work.read", "work.merge"],
-    itemWith(NOTE_3),
-    { ...inboxPull, reason: NOTE_3 },
-    [
-      mergeable({
-        occurrenceId: inboxReady.occurrenceId ?? inboxReady.inboxId,
-      }),
-    ],
+  const opened = await inbox(["work.read", "work.merge"], item, row, [
+    mergeable({ occurrenceId: item.occurrenceId ?? item.inboxId }),
+  ]);
+  expect(opened.view.detail.querySelector(".ready-reason")?.textContent).toBe(
+    reason,
   );
-  await until(
-    () =>
-      opened.view.detail.querySelector("[data-merge-status]")?.textContent !==
-      "Checking again",
-  );
-  expect(opened.view.detail.querySelector(".inbox-why")?.textContent).toBe(
-    NOTE_3,
-  );
-  expect(opened.view.detail.textContent).not.toContain(
-    "Checks and review passed.",
+  expect(opened.view.detail.querySelector(".inbox-ask h2")?.textContent).toBe(
+    `Merge “${title}”?`,
   );
   opened.view.dispose();
+});
+
+test("Merge shows the whole ready reason including sentences after the check note", () => {
+  const reason = `${NOTE_1} History coverage: partial. Its due repair round holds one of the repair places.`;
+  const nodes = mergeList(
+    {
+      suggested: [candidate(readyPull(reason), "ready", new Map())],
+      tracking: [],
+      selected: undefined,
+      ranked: true,
+      paged: false,
+    },
+    NOW,
+  );
+  expect(
+    nodes
+      .flatMap((node) => [...node.querySelectorAll(".ready-reason")])
+      .map((node) => node.textContent),
+  ).toEqual([reason]);
 });
