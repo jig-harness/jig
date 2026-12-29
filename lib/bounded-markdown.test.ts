@@ -22,10 +22,19 @@ const tempRoot = fs.mkdtempSync(join(tmpdir(), "jig-bounded-md-"));
 afterAll(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
 function writeDocs(dir: string, docs: Docs): string[] {
+  // Hard-link repeated bodies so many-file fixtures cost one file on disk.
+  const written = new Map<string, string>();
   for (const [rel, body] of Object.entries(docs)) {
     const full = join(dir, rel);
     fs.mkdirSync(dirname(full), { recursive: true });
-    fs.writeFileSync(full, body);
+    const existing = written.get(body);
+    if (existing !== undefined && existing !== full) {
+      fs.rmSync(full, { force: true });
+      fs.linkSync(existing, full);
+    } else {
+      fs.writeFileSync(full, body);
+      written.set(body, full);
+    }
   }
   return Object.keys(docs);
 }
@@ -217,8 +226,6 @@ const MANY_MIN_LIMIT_MS = 1_000;
 const MANY_MAX_LIMIT_MS = 8_000;
 const MANY_OVERHEAD_MS = 9_000;
 const MANY_MIN_MARGIN = 6;
-const MANY_MAX_BYTES = 40_000_000;
-const MANY_MAX_FILES = 1_200;
 
 // Calibrate in a plain `bun` subprocess (not `bun test`, which runs ~2x slower
 // than the spawned script) with wide margins on both sides so a >5x speed swing
@@ -235,20 +242,19 @@ function calibrateSmall(kind: "code" | "links") {
   const script = `import { ${fnName} as fn } from ${JSON.stringify(mod)};
 const tail = ${JSON.stringify(tail)};
 fn("- ".repeat(256) + tail);
-let n = 256;
-let ms = 0;
-for (let step = 256; step <= 131_072; step = Math.round(step * Math.SQRT2)) {
-  n = step;
+for (let n = 256; ; n = Math.round(n * Math.SQRT2)) {
   const content = "- ".repeat(n) + tail;
   const t = [0, 1, 2].map(() => {
     const s = performance.now();
     fn(content);
     return performance.now() - s;
   });
-  ms = t.sort((a, b) => a - b)[1] ?? 0;
-  if (ms >= 60) break;
-}
-console.log(JSON.stringify({ n, ms }));`;
+  const ms = t.sort((a, b) => a - b)[1] ?? 0;
+  if (ms >= 60) {
+    console.log(JSON.stringify({ n, ms }));
+    break;
+  }
+}`;
   const calStart = performance.now();
   const proc = Bun.spawnSync([process.execPath, "-e", script], {
     stdout: "pipe",
@@ -274,21 +280,11 @@ console.log(JSON.stringify({ n, ms }));`;
     maxLimitMs,
     Math.max(MANY_MIN_LIMIT_MS, Math.round(ms * 12)),
   );
-  const content = `${"- ".repeat(n)}${tail}`;
-  const maxCount = Math.min(
-    MANY_MAX_FILES,
-    Math.floor(MANY_MAX_BYTES / content.length),
-  );
-  const wanted =
-    ms > 0 ? Math.max(40, Math.ceil((limitMs * 30) / ms)) : maxCount;
-  const count = Math.min(maxCount, wanted);
-  const measuredWorkMs = count * ms;
-  if (!(measuredWorkMs >= limitMs * MANY_MIN_MARGIN)) {
-    throw new Error(
-      `cannot reach ${MANY_MIN_MARGIN}x the ${limitMs} ms limit within ${MANY_MAX_FILES} files / ${MANY_MAX_BYTES / 1_000_000} MB: ${count} files at ${ms.toFixed(2)} ms per file measure only ${measuredWorkMs.toFixed(1)} ms`,
-    );
-  }
-  return { content, limitMs, count };
+  return {
+    content: `${"- ".repeat(n)}${tail}`,
+    limitMs,
+    count: Math.ceil((limitMs * 30) / ms),
+  };
 }
 
 test("default reading limit is 60 seconds", () => {
