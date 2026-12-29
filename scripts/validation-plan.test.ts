@@ -9,7 +9,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
+import { VALIDATION_PLAN_SHAPE } from "../plugin/shared/repo-command-shapes.ts";
 import { REPO_COMMAND_MAX_OUTPUT_BYTES } from "../plugin/shared/repo-commands.ts";
+import { matches } from "../plugin/shared/shapes.ts";
 import { readCatalog, resolveAreas, validCatalog } from "./change-areas.ts";
 import { TEST_FILE } from "./test-reach.ts";
 import { validationPlanner } from "./validation-plan.ts";
@@ -30,8 +32,11 @@ interface Printed {
   changedFiles: string[];
   seedAreas: string[];
   areas: string[];
-  reviewSkills?: string[];
+  flags?: Record<string, true>;
   postDeploy?: unknown[];
+  review?: Array<{ area: string; skills: string[] }>;
+  reviewSkills?: string[];
+  linear?: { labels: string[]; flags: string[] };
   generated?: Array<{
     area: string;
     outputs?: string[];
@@ -40,10 +45,17 @@ interface Printed {
     check: string;
   }>;
   validation: {
+    sourceAreas?: string[];
     profiles: string[];
     localChecks: string[];
     verificationChecks: string[];
-    testbox: { required: boolean };
+    testbox: {
+      required: boolean;
+      command?: string | null;
+      warmupCommand?: string | null;
+      reason?: string | null;
+      requiredBy?: Array<{ area: string; files: string[] }>;
+    };
     repositoryHooksRequired: boolean;
     githubCiRequired: boolean;
   };
@@ -54,7 +66,9 @@ function printed(input: string, cwd = root): Printed {
   const result = run(cwd, input);
   expectSpawnExit(result, 0);
   expect(result.stderr.toString()).toBe("");
-  return JSON.parse(result.stdout.toString());
+  const out: unknown = JSON.parse(result.stdout.toString());
+  expect(matches(VALIDATION_PLAN_SHAPE, out)).toBe(true);
+  return out as Printed;
 }
 
 /** What the command prints to stderr on a fatal error (exit 2, empty stdout). */
@@ -131,13 +145,15 @@ const TEST_SUFFIXES = everyMatch(TEST_FILE);
 
 // The command's own planner, warmed once for the Jig-catalog group below so
 // each test does not re-parse the repository in a fresh child process. Every
-// command outcome kind — exit 0 for docs-only, skill+generator with reached
-// tests, unmatched and untested paths, readable and dangling preloads,
-// broad-reach stdout budget fallback, proof-review with reached tests, a
-// non-proof lookalike, CRLF input, closure/deduplication, and empty stdin,
-// plus the exit-2 catalog cases below — still runs through the real command
-// (`run` / `printed` / `failed`), and the Jig CLI test checks byte-for-byte
-// stdout parity alongside independent assertions.
+// command outcome kind — exit 0 for multi-path docs-only, skill+generator
+// (touched and untouched) with reached tests, unmatched and untested paths
+// alone and after a covered companion, first and second readable preloads and
+// a dangling preload, broad-reach stdout budget fallback, proof-review with
+// reached tests, a non-proof lookalike, CRLF input, closure/deduplication,
+// and empty stdin, plus the exit-2 catalog cases below — still runs through
+// the real command (`run` / `printed` / `failed`) with whole-response and
+// command-shape checks, and the Jig CLI test checks byte-for-byte stdout
+// parity alongside independent assertions.
 let planner: ReturnType<typeof validationPlanner> | undefined;
 function planned(input: string): Printed {
   planner ??= validationPlanner(root);
@@ -317,7 +333,9 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   expect(walkedRun.stdout.toString()).toBe(
     `${JSON.stringify(planned(walked))}\n`,
   );
-  const walkedPlan = JSON.parse(walkedRun.stdout.toString()) as Printed;
+  const walkedOut: unknown = JSON.parse(walkedRun.stdout.toString());
+  expect(matches(VALIDATION_PLAN_SHAPE, walkedOut)).toBe(true);
+  const walkedPlan = walkedOut as Printed;
   expect(walkedPlan.changedFiles).toEqual([
     "packages/harness/src/skills/explain/sheet.ts",
   ]);
@@ -386,6 +404,10 @@ areas:
         source: ['fx-skill/gen-src.ts']
         command: 'make gen'
         check: 'make gen-check'
+      - outputs: ['fx-skill/idle-out.txt']
+        source: ['fx-skill/idle-src.ts']
+        command: 'make idle-gen'
+        check: 'make idle-gen-check'
   lib:
     title: Library
     category: library
@@ -423,11 +445,15 @@ areas:
     );
     writeFileSync(
       join(dir, "bunfig.toml"),
-      '[test]\npreload = ["./fx-lib/boot-preload.ts"]\n',
+      '[test]\npreload = ["./fx-lib/boot-preload.ts", "./fx-lib/second-preload.ts"]\n',
     );
     writeFileSync(join(dir, "fx-docs/note.md"), "# note\n");
+    writeFileSync(join(dir, "fx-docs/lifecycle.md"), "# lifecycle\n");
+    writeFileSync(join(dir, "fx-docs/plan.md"), "# plan\n");
     writeFileSync(join(dir, "fx-skill/gen-src.ts"), "export const s = 1;\n");
     writeFileSync(join(dir, "fx-skill/gen-out.txt"), "generated\n");
+    writeFileSync(join(dir, "fx-skill/idle-src.ts"), "export const u = 1;\n");
+    writeFileSync(join(dir, "fx-skill/idle-out.txt"), "idle\n");
     writeFileSync(
       join(dir, "fx-skill/tests/skill.test.ts"),
       'import "../gen-src.ts";\n',
@@ -437,6 +463,10 @@ areas:
       'import "../fx-skill/gen-src.ts";\n',
     );
     writeFileSync(join(dir, "fx-lib/boot-preload.ts"), "export const p = 1;\n");
+    writeFileSync(
+      join(dir, "fx-lib/second-preload.ts"),
+      "export const p2 = 2;\n",
+    );
     writeFileSync(join(dir, "fx-lib/plain-mod.ts"), "export const q = 1;\n");
     writeFileSync(
       join(dir, "fx-lib/sample.fixture.ts"),
@@ -485,163 +515,227 @@ areas:
     ])
       expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0);
 
-    const cases: Array<{
-      name: string;
-      input: string;
+    const skillGenerators = [
+      {
+        area: "skill",
+        outputs: ["fx-skill/gen-out.txt"],
+        source: ["fx-skill/gen-src.ts"],
+        command: "make gen",
+        check: "make gen-check",
+      },
+      {
+        area: "skill",
+        outputs: ["fx-skill/idle-out.txt"],
+        source: ["fx-skill/idle-src.ts"],
+        command: "make idle-gen",
+        check: "make idle-gen-check",
+      },
+    ];
+
+    // Hand-written whole-response expectation for each row (nothing in the
+    // printed plan varies from run to run).
+    const expectedPlan = (fields: {
       changedFiles: string[];
       seedAreas: string[];
-      areas: string[];
-      reviewSkills: string[];
-      generated: Array<{
-        area: string;
-        outputs: string[];
-        source: string[];
-        command: string;
-        check: string;
-      }>;
+      review?: Array<{ area: string; skills: string[] }>;
+      reviewSkills?: string[];
+      generated?: typeof skillGenerators;
       profiles: string[];
       localChecks: string[];
       verificationChecks: string[];
-    }> = [
+    }) => ({
+      changedFiles: fields.changedFiles,
+      seedAreas: fields.seedAreas,
+      areas: fields.seedAreas,
+      flags: Object.fromEntries(
+        fields.seedAreas.map((area) => [area, true as const]),
+      ),
+      postDeploy: [],
+      review: fields.review ?? [],
+      reviewSkills: fields.reviewSkills ?? [],
+      linear: { labels: [], flags: [] },
+      validation: {
+        sourceAreas: fields.seedAreas,
+        profiles: fields.profiles,
+        localChecks: fields.localChecks,
+        verificationChecks: fields.verificationChecks,
+        testbox: {
+          required: false,
+          command: null,
+          warmupCommand: null,
+          reason: null,
+          requiredBy: [],
+        },
+        repositoryHooksRequired: true,
+        githubCiRequired: true,
+      },
+      generated: fields.generated ?? [],
+    });
+
+    const cases = [
       {
-        name: "docs only",
-        input: "fx-docs/note.md\n",
-        changedFiles: ["fx-docs/note.md"],
-        seedAreas: ["docs"],
-        areas: ["docs"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["docs"],
-        localChecks: ["make quick"],
-        verificationChecks: ["make quick-verify"],
+        name: "docs only (three distinct paths in unsorted order)",
+        input: "fx-docs/note.md\nfx-docs/plan.md\nfx-docs/lifecycle.md\n",
+        expected: expectedPlan({
+          changedFiles: [
+            "fx-docs/lifecycle.md",
+            "fx-docs/note.md",
+            "fx-docs/plan.md",
+          ],
+          seedAreas: ["docs"],
+          profiles: ["docs"],
+          localChecks: ["make quick"],
+          verificationChecks: ["make quick-verify"],
+        }),
       },
       {
-        name: "skill own tests with generator checks and outside reached test",
+        name: "skill own tests with touched and untouched generators and outside reached test",
         input: "fx-skill/gen-src.ts\n",
-        changedFiles: ["fx-skill/gen-src.ts"],
-        seedAreas: ["skill"],
-        areas: ["skill"],
-        reviewSkills: [],
-        generated: [
-          {
-            area: "skill",
-            outputs: ["fx-skill/gen-out.txt"],
-            source: ["fx-skill/gen-src.ts"],
-            command: "make gen",
-            check: "make gen-check",
-          },
-        ],
-        profiles: ["area"],
-        localChecks: [
-          "make gen",
-          "make quick",
-          "bun run test ./fx-skill/tests/",
-          "bun run test ./fx-outside/uses-skill.test.ts",
-        ],
-        verificationChecks: [
-          "make quick-verify",
-          "make gen-check",
-          "bun run test ./fx-skill/tests/",
-          "bun run test ./fx-outside/uses-skill.test.ts",
-        ],
+        expected: expectedPlan({
+          changedFiles: ["fx-skill/gen-src.ts"],
+          seedAreas: ["skill"],
+          generated: skillGenerators,
+          profiles: ["area"],
+          localChecks: [
+            "make gen",
+            "make quick",
+            "bun run test ./fx-skill/tests/",
+            "bun run test ./fx-outside/uses-skill.test.ts",
+          ],
+          verificationChecks: [
+            "make quick-verify",
+            "make gen-check",
+            "bun run test ./fx-skill/tests/",
+            "bun run test ./fx-outside/uses-skill.test.ts",
+          ],
+        }),
       },
       {
         name: "no area matches",
         input: "fx-stray.xyz\n",
-        changedFiles: ["fx-stray.xyz"],
-        seedAreas: [],
-        areas: [],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["deep"],
-        localChecks: ["make all"],
-        verificationChecks: ["make all-verify"],
+        expected: expectedPlan({
+          changedFiles: ["fx-stray.xyz"],
+          seedAreas: [],
+          profiles: ["deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
+      },
+      {
+        name: "covered path with an unmatched companion",
+        input: "fx-lib/plain-mod.ts\nfx-stray.xyz\n",
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/plain-mod.ts", "fx-stray.xyz"],
+          seedAreas: ["lib"],
+          profiles: ["area", "deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
       },
       {
         name: "code in an area without own tests",
         input: "fx-uncovered/untested.toml\n",
-        changedFiles: ["fx-uncovered/untested.toml"],
-        seedAreas: ["uncovered"],
-        areas: ["uncovered"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["area", "deep"],
-        localChecks: ["make all"],
-        verificationChecks: ["make all-verify"],
+        expected: expectedPlan({
+          changedFiles: ["fx-uncovered/untested.toml"],
+          seedAreas: ["uncovered"],
+          profiles: ["area", "deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
       },
       {
-        name: "readable configured preload",
+        name: "covered path with an untested companion",
+        input: "fx-skill/gen-src.ts\nfx-uncovered/untested.toml\n",
+        expected: expectedPlan({
+          changedFiles: ["fx-skill/gen-src.ts", "fx-uncovered/untested.toml"],
+          seedAreas: ["skill", "uncovered"],
+          generated: skillGenerators,
+          profiles: ["area", "deep"],
+          localChecks: ["make gen", "make all"],
+          verificationChecks: ["make all-verify", "make gen-check"],
+        }),
+      },
+      {
+        name: "first readable configured preload",
         input: "fx-lib/boot-preload.ts\n",
-        changedFiles: ["fx-lib/boot-preload.ts"],
-        seedAreas: ["lib"],
-        areas: ["lib"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["area", "deep"],
-        localChecks: ["make all"],
-        verificationChecks: ["make all-verify"],
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/boot-preload.ts"],
+          seedAreas: ["lib"],
+          profiles: ["area", "deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
+      },
+      {
+        name: "second readable configured preload",
+        input: "fx-lib/second-preload.ts\n",
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/second-preload.ts"],
+          seedAreas: ["lib"],
+          profiles: ["area", "deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
       },
       {
         name: "reached by more tests than a printed plan can name",
         input: "fx-shared/wide-mod.ts\n",
-        changedFiles: ["fx-shared/wide-mod.ts"],
-        seedAreas: ["shared"],
-        areas: ["shared"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["area", "deep"],
-        localChecks: ["make all"],
-        verificationChecks: ["make all-verify"],
+        expected: expectedPlan({
+          changedFiles: ["fx-shared/wide-mod.ts"],
+          seedAreas: ["shared"],
+          profiles: ["area", "deep"],
+          localChecks: ["make all"],
+          verificationChecks: ["make all-verify"],
+        }),
       },
       {
         name: "proof review together with reached tests",
         input: "fx-proof/proof-mod.ts\n",
-        changedFiles: ["fx-proof/proof-mod.ts"],
-        seedAreas: ["proof"],
-        areas: ["proof"],
-        reviewSkills: ["proof-review"],
-        generated: [],
-        profiles: ["area"],
-        localChecks: [
-          "make quick",
-          "bun run test ./fx-proof/tests/",
-          "bun run test ./fx-outside/uses-proof.test.ts",
-        ],
-        verificationChecks: [
-          "make quick-verify",
-          "bun run test ./fx-proof/tests/",
-          "bun run test ./fx-outside/uses-proof.test.ts",
-        ],
+        expected: expectedPlan({
+          changedFiles: ["fx-proof/proof-mod.ts"],
+          seedAreas: ["proof"],
+          review: [{ area: "proof", skills: ["proof-review"] }],
+          reviewSkills: ["proof-review"],
+          profiles: ["area"],
+          localChecks: [
+            "make quick",
+            "bun run test ./fx-proof/tests/",
+            "bun run test ./fx-outside/uses-proof.test.ts",
+          ],
+          verificationChecks: [
+            "make quick-verify",
+            "bun run test ./fx-proof/tests/",
+            "bun run test ./fx-outside/uses-proof.test.ts",
+          ],
+        }),
       },
       {
         name: "fixture lookalike that requires no proof review",
         input: "fx-lib/sample.fixture.ts\n",
-        changedFiles: ["fx-lib/sample.fixture.ts"],
-        seedAreas: ["lib"],
-        areas: ["lib"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["area"],
-        localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
-        verificationChecks: [
-          "make quick-verify",
-          "bun run test ./fx-lib/tests/",
-        ],
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/sample.fixture.ts"],
+          seedAreas: ["lib"],
+          profiles: ["area"],
+          localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
+          verificationChecks: [
+            "make quick-verify",
+            "bun run test ./fx-lib/tests/",
+          ],
+        }),
       },
       {
         name: "CRLF input with exact changedFiles and area profile",
         input: "fx-lib/plain-mod.ts\r\n\r\n",
-        changedFiles: ["fx-lib/plain-mod.ts"],
-        seedAreas: ["lib"],
-        areas: ["lib"],
-        reviewSkills: [],
-        generated: [],
-        profiles: ["area"],
-        localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
-        verificationChecks: [
-          "make quick-verify",
-          "bun run test ./fx-lib/tests/",
-        ],
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/plain-mod.ts"],
+          seedAreas: ["lib"],
+          profiles: ["area"],
+          localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
+          verificationChecks: [
+            "make quick-verify",
+            "bun run test ./fx-lib/tests/",
+          ],
+        }),
       },
     ];
 
@@ -652,17 +746,9 @@ areas:
       expect(result.stdout.byteLength, c.name).toBeLessThan(
         REPO_COMMAND_MAX_OUTPUT_BYTES,
       );
-      const out = JSON.parse(result.stdout.toString()) as Printed;
-      expect(out.changedFiles, c.name).toEqual(c.changedFiles);
-      expect(out.seedAreas, c.name).toEqual(c.seedAreas);
-      expect(out.areas, c.name).toEqual(c.areas);
-      expect(out.reviewSkills, c.name).toEqual(c.reviewSkills);
-      expect(out.generated, c.name).toEqual(c.generated);
-      expect(out.validation.profiles, c.name).toEqual(c.profiles);
-      expect(out.validation.localChecks, c.name).toEqual(c.localChecks);
-      expect(out.validation.verificationChecks, c.name).toEqual(
-        c.verificationChecks,
-      );
+      const out: unknown = JSON.parse(result.stdout.toString());
+      expect(matches(VALIDATION_PLAN_SHAPE, out), c.name).toBe(true);
+      expect(out, c.name).toEqual(c.expected);
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
