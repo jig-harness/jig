@@ -52,6 +52,9 @@ import type { Offer } from "./slot.ts";
 const SHOWN_AFTER_MS = [
   1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000,
 ] as const;
+/** All these pauses together. The ledger works in turn, so whatever Jira answers,
+ * the host's other effects wait no longer than this and one more request. */
+const SHOWN_WITHIN_MS = SHOWN_AFTER_MS.reduce((sum, ms) => sum + ms, 0);
 const LONGEST_PAUSE_MS = 60_000;
 /** Between two questions to the Hub about the same write. */
 const HUB_RETRY_MS = 2_000;
@@ -139,12 +142,19 @@ class NotShown extends Unanswered {}
 
 /** How long to wait after a step that applied nothing: after a limit as long as
  * Jira asks, however often; after a silence or a late history as named above,
- * and then no more. */
-function pauseAfter(error: Unanswered, count: number): number | undefined {
+ * and then no more. Never longer than `leftMs`, and not at all when nothing
+ * is left or Jira asks for more. */
+function pauseAfter(
+  error: Unanswered,
+  count: number,
+  leftMs: number,
+): number | undefined {
   const next = SHOWN_AFTER_MS[count];
-  return error instanceof RateLimited
-    ? Math.max(next ?? LONGEST_PAUSE_MS, error.retryAfterMs ?? 0)
-    : next;
+  const isLimit = error instanceof RateLimited;
+  const askedMs = isLimit ? (error.retryAfterMs ?? 0) : 0;
+  if (askedMs >= leftMs) return undefined;
+  const ms = isLimit ? Math.max(next ?? LONGEST_PAUSE_MS, askedMs) : next;
+  return ms && Math.min(ms, leftMs);
 }
 
 function routeOf(settings: PublisherSettings, workId: string, repo: string) {
@@ -250,8 +260,8 @@ interface ClaimWrite {
   readonly note: (isSent: boolean) => void;
   readonly send: () => Promise<object | { readonly refused: JiraRefusal }>;
   /** When Jira shows it as arrived, by Jira's clock. A stop does not cut this
-   * read off: once settled, the write needs no recovery. */
-  readonly shownAtMs: () => Promise<number | undefined>;
+   * read off: once settled, the write needs no recovery. `end` does. */
+  readonly shownAtMs: (end: AbortSignal) => Promise<number | undefined>;
 }
 
 /** Take the issue, or say why no agent may start on it. An error that it throws
@@ -274,8 +284,11 @@ export async function claimJiraIssue(
   }
 
   /** Repeats a step that applied nothing, for as long as `pauseAfter` says and
-   * the lease lasts. */
-  async function patiently<T>(step: () => Promise<T>): Promise<T> {
+   * the lease lasts, and not after `untilMs`. */
+  async function patiently<T>(
+    step: () => Promise<T>,
+    untilMs = Infinity,
+  ): Promise<T> {
     for (let count = 0; ; count += 1) {
       const tried = await step().then(
         (value) => ({ value }),
@@ -286,7 +299,7 @@ export async function claimJiraIssue(
       );
       if ("value" in tried) return tried.value;
       const { error } = tried;
-      const ms = pauseAfter(error, count);
+      const ms = pauseAfter(error, count, untilMs - now());
       if (ms === undefined || !(await waited(ms)))
         throw error instanceof RateLimited
           ? deferred(error.message)
@@ -335,6 +348,11 @@ export async function claimJiraIssue(
       const refusal = refusalOf(issue, accountId);
       if (refusal) throw ended(refusal);
       const transition = await offeredTransition();
+      // Jira would show no change, so nothing could prove the claim.
+      if (issue.statusId === transition.toStatusId)
+        throw ended(
+          `The Jira issue is already in "${issue.statusName}", the status that Jig would move it to`,
+        );
       const history = await client.history(itemId, signal);
       if (!history.complete)
         throw new NotShown("The issue's history could not be read to its end");
@@ -406,12 +424,13 @@ export async function claimJiraIssue(
         if (error instanceof RateLimited || !(error instanceof Unanswered))
           throw error;
       }
+      const end = AbortSignal.timeout(SHOWN_WITHIN_MS + JIRA_DEADLINE_MS);
       const trackerRevision = await patiently(async () => {
-        const atMs = await write.shownAtMs();
+        const atMs = await write.shownAtMs(end);
         if (atMs === undefined)
           throw new NotShown("The issue does not show it yet");
         return atMs;
-      }).catch((error: unknown) => {
+      }, now() + SHOWN_WITHIN_MS).catch((error: unknown) => {
         unknown(error instanceof Error ? error.message : String(error));
         throw new Unanswered(`Jira does not show ${write.what}`);
       });
@@ -488,8 +507,8 @@ export async function claimJiraIssue(
           : sent().filter((one) => one !== change);
         save();
       },
-      shownAtMs: async () =>
-        writtenAtMs(await client.history(itemId), intent, change),
+      shownAtMs: async (end) =>
+        writtenAtMs(await client.history(itemId, end), intent, change),
     });
 
     const marker = markerText(hubId, leaseId);
@@ -538,8 +557,9 @@ export async function claimJiraIssue(
             made = { commentId: answer.commentId, atMs: answer.createdAtMs };
           return answer;
         },
-        async shownAtMs() {
-          const own = made ?? markedAtMs(await client.comments(itemId), intent);
+        async shownAtMs(end) {
+          const own =
+            made ?? markedAtMs(await client.comments(itemId, end), intent);
           if (!own) return undefined;
           record.marker = { commentId: own.commentId };
           save();

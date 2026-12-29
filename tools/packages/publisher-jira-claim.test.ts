@@ -1,7 +1,7 @@
 // Scope: taking a Jira issue, state by state: what refuses it before anything
 // is written, each write's answers, late history, limits, and what the page and
 // the Hub hear. The clock is the test's own; nothing here waits.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, spyOn, test } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { EffectLedger } from "../../packages/dispatcher/src/effects/ledger.ts";
@@ -183,6 +183,14 @@ test.each<[string, Refused, string]>([
     "in progress",
     facts({ status: status("indeterminate") }),
     "already in In Progress",
+  ],
+  [
+    "in the target status, whatever its category",
+    {
+      ...offers(move("5", { to: status("new") })),
+      project: { inProgressStatus: status("new").name },
+    },
+    `already in "${status("new").name}", the status that Jig would move it to`,
   ],
   ["held", facts({ labels: ["Jig:Hold"] }), "has the label Jig:Hold"],
   [
@@ -426,9 +434,11 @@ test.each(each)(
     ]);
     expect(on.record.sent).toEqual(SENT.slice(0, at + 1));
     expect(on.record.marker).toEqual(at === 2 ? {} : undefined);
-    expect(on.waits).toEqual([
-      ...[1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000],
+    // The last pause is as long as the reads before it left of two minutes.
+    expect(on.waits.slice(0, -1)).toEqual([
+      ...[1_000, 2_000, 4_000, 8_000, 15_000, 30_000],
     ]);
+    expect(on.waits.at(-1)).toBe(60_000 - 7 * 10);
   },
 );
 
@@ -570,6 +580,93 @@ test("history that is more than two minutes late: no agent, nothing taken back, 
     () => Promise.reject(new Error("sent twice")),
   );
   expect(again.state).toBe("uncertain");
+});
+
+test.each(each)(
+  "the wait for a lost %s ends after two minutes, also at a limit or in silence",
+  async (_, at) => {
+    const silence = () => new Response(null, { status: 503 });
+    for (const [answer, takesMs, waitsMs] of [
+      [() => limit(1), 0, 120_000],
+      [() => limit(), 0, 120_000],
+      [silence, 20_000, 120_000],
+      // Jira wants to be left alone for longer than that.
+      [() => limit(121), 0, 0],
+    ] as const) {
+      await using site = openSite();
+      using on = openClaimer(site);
+      let sentMs = 0;
+      site.jira.state.afterWrite = () => {
+        if (site.writes().length <= at) return undefined;
+        sentMs = site.now();
+        return silence();
+      };
+      site.at(() => {
+        if (sentMs === 0) return undefined;
+        site.advance(takesMs);
+        return answer();
+      });
+      expect(await run(on)).toMatchObject({
+        kind: "needs-person",
+        wrote: true,
+      });
+      const tookMs = site.now() - sentMs;
+      expect(tookMs).toBeGreaterThanOrEqual(waitsMs);
+      // One request more, which began before the end.
+      expect(tookMs).toBeLessThan(waitsMs + takesMs + 100);
+      expect(site.writes()).toEqual(WRITES.slice(0, at + 1));
+      expect(states(on).at(-1)).toBe(`${KINDS[at]} escalated`);
+    }
+  },
+);
+
+test.each(each)(
+  "a slow reading after %s is cut off as well",
+  async (name, at) => {
+    await using site = openSite();
+    using on = openClaimer(site);
+    site.jira.state.afterWrite = (request) =>
+      nameOf(request) === name
+        ? new Response(null, { status: 503 })
+        : undefined;
+    const real = AbortSignal.timeout;
+    using _spy = spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === 140_000 && site.writes().length > at
+        ? AbortSignal.abort()
+        : real(ms),
+    );
+    expect(await run(on)).toMatchObject({ kind: "needs-person", wrote: true });
+    expect(site.writes()).toEqual(WRITES.slice(0, at + 1));
+  },
+);
+
+test("an entry that leaves out what was there before proves nothing", async () => {
+  for (const from of [null, "", undefined]) {
+    await using site = openSite();
+    using on = openClaimer(site);
+    site.at((request) => {
+      if (nameOf(request) !== "GET changelog") return undefined;
+      const items = [
+        { fieldId: "assignee", from, to: US.accountId },
+        { fieldId: "status", from: "1", to: "3" },
+      ].slice(0, site.writes().length);
+      const values = items.map((item, at) => ({
+        ...{ id: String(at + 1), created: F.jiraTime(T0), author: US },
+        items: [item],
+      }));
+      const total = values.length;
+      return Response.json({ startAt: 0, total, isLast: true, values });
+    });
+    const end = await run(on);
+    if (from !== undefined) {
+      expect(end).toMatchObject(claimed);
+      continue;
+    }
+    // Somebody else may have been there, and Jira shows that late.
+    expect(end).toMatchObject({ kind: "needs-person", wrote: true });
+    expect("reason" in end && end.reason).toContain("cannot be understood");
+    expect(site.writes()).toEqual(["PUT assignee"]);
+  }
 });
 
 test("consent that ends after a write leaves that write open", async () => {

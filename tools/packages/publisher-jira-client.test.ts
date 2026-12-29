@@ -778,15 +778,15 @@ test("what cannot be read of a change is kept as such, and never as no change", 
         items: [
           { fieldId: "Link", from: null, to: "PROJ-2" },
           { fieldId: "status", from: null, to: "" },
-          { fieldId: "", from: "1", to: null },
-          { fieldId: "", from: null, to: null },
+          { fieldId: "", from: "1", to: "" },
+          { fieldId: "", from: "", to: "" },
         ],
       },
       {
         id: "2",
         createdAtMs: Number.NaN,
         author: { accountId: "a", accountType: null },
-        items: [{ fieldId: "", from: null, to: null }],
+        items: [{ fieldId: "", from: "", to: "" }],
       },
     ],
   });

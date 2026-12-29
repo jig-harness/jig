@@ -156,13 +156,14 @@ two of them apart. The lease, the effect ledger and the marker do.
 1. **The Hub's lease is the lock.** The Hub grants one exclusive
    tracker-assignment lease per issue; the source instance joins its key.
 2. **The dispatcher reads the issue by its ID before it claims,** never by
-   search, and refuses when the issue is in progress or assigned to
-   someone else.
+   search, and refuses when the issue is in progress, already in the
+   configured status, or assigned to anybody.
 3. **The dispatcher writes the claim:** it records the intent in its effect
    ledger, then sets the assignee, moves the issue to its in-progress
    status and adds a marker comment naming the lease.
-   For an issue a person assigned to the served identity, the assignee is
-   already set, and the dispatcher writes only the status and the marker.
+   The first version starts work from the pickup label only, so it refuses an
+   issue that a person has assigned to the served identity. Starting from an
+   assignment comes later ([#5626](https://github.com/jig-harness/jig/issues/5626)).
 4. **It checks the claim in the issue's history,** looking only at entries
    that the read before the intent did not show, by their ID and never by
    their time alone. The claim is proved when the history was read to its end
@@ -260,7 +261,8 @@ was killed, are not built yet.
 
 1. **Before anything is written:** the token's account, the issue by its ID, the
    transitions that Jira offers and the whole history. The claim is refused when
-   the issue is closed, assigned, in progress or held, when not exactly one
+   the issue is closed, assigned, in progress or held, when it is already in the
+   configured status, whatever that status's category, when not exactly one
    transition leads to the configured status, when that status closes an issue,
    or when the transition requires a field without a default. The reason names
    what Jira offers. It is refused as well while a write of an earlier attempt is
@@ -273,16 +275,18 @@ was killed, are not built yet.
    claim left it, the write is not sent.
 4. **Each write is settled by what Jira shows,** with the time of its history
    entry, or of the comment. The dispatcher reads at once and then after 1, 2, 4,
-   8, 15, 30 and 60 seconds, two minutes in all. If the write still does not show,
-   its ledger entry stays open and keeps the issue locked, no agent starts, and
-   nothing is taken back.
+   8, 15, 30 and 60 seconds, two minutes in all, also when Jira answers with a
+   limit or not at all. It stops at once when Jira asks to be left alone for
+   longer. The last request may take 20 seconds more. If the write still does not
+   show, its ledger entry stays open and keeps the issue locked, no agent starts,
+   and nothing is taken back.
 5. **The proof is one more look,** and the launch has to ask for it again
    directly before it is handed over, because setting up a workspace takes a
    while.
 
-After a limit the dispatcher waits as long as Jira asks, within the lease it was
-granted, looks at the issue again and takes the same step. The marker is a
-comment with one line that a program can read,
+After a limit at any other step the dispatcher waits as long as Jira asks, within
+the lease it was granted, looks at the issue again and takes the same step. The
+marker is a comment with one line that a program can read,
 `[jig-claim hub=<Hub's ID> lease=<lease ID>]`.
 
 #### Stopping a project

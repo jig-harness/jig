@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, expect, spyOn, test } from "bun:test";
 import type { Grant } from "../../packages/dispatcher/src/host/hub.ts";
+import { mayStartLater } from "../../packages/dispatcher/src/host/lease.ts";
 import {
   claimJiraIssue,
   type JiraClaimEnd,
@@ -17,7 +18,7 @@ import { jiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import * as F from "./hub-jira-fixture.ts";
 import { type JiraActor, status } from "./hub-jira-rules.ts";
-import { openLedger } from "./hub-effects-fixture.ts";
+import { launch, launched, openLedger } from "./hub-effects-fixture.ts";
 import { openJiraHub } from "./hub-jira-fixture.ts";
 import { meetClocks, optionsOf, put, started } from "./hub-jira-offers.ts";
 import { claim } from "./hub-offers-fixture.ts";
@@ -360,62 +361,79 @@ test(
   SLOW_MS,
 );
 
+/** A dispatcher that holds the lease of an issue, with a whole Hub. */
+async function openHolder() {
+  await using open = new AsyncDisposableStack();
+  const world = open.use(await openJiraHub({ writable: true }));
+  put(world, 1);
+  open.use(await started(world, [1]));
+  const pickups = createPickups(optionsOf(world));
+  meetClocks(world);
+  await pickups.evaluate(new AbortController().signal);
+  const served = await world.feed.poll(null);
+  meetClocks(world);
+  const claiming = await claim(world, served, leaseOf(1));
+  assert(claiming.ok, JSON.stringify(claiming));
+  const [event] = served.events;
+  assert(event?.kind === "work.offered");
+  const { now } = world.scratch.clock;
+  const { instanceId } = world.hub.pin;
+  const enrollment = world.host.state.read();
+  assert(enrollment);
+  const { hostId, grantRevision, authorityGeneration } = enrollment;
+  const held = { ...event.payload, attempt: 1, leaseId: leaseOf(1) };
+  const { workId, attempt, leaseId, evidenceRevision } = held;
+  const issue = { workId, attempt, leaseId };
+  const ledger = open.use(
+    openLedger(join(world.scratch.directory, "host"), instanceId, now),
+  );
+  const folder = mkdtempSync(join(tmpdir(), "jig-jira-claim-"));
+  open.defer(() => rmSync(folder, { recursive: true, force: true }));
+  const hub = jiraClaimHub(ledger.client, () => ledger.signer);
+  const record: JiraClaimRecord = {};
+  const all = open.move();
+  return {
+    ...{ jira: world.jira, now, ledger, issue },
+    /** What a launch and a write name. */
+    lease: { ...issue, grantRevision, evidenceRevision },
+    /** Another server is found at work in the project. */
+    stop: () =>
+      hub.tell(issue, { reason: "foreign-marker", id: "77001", atMs: now() }),
+    claim: () =>
+      claimJiraIssue({
+        settings: settingsFor(world.jira.url, folder),
+        offer: { repo: REPO },
+        grant: {
+          ...{ ...issue, endsAtMs: now() + 290_000 },
+          ...{ authorityGeneration, grantRevision, evidenceRevision },
+        } as Grant,
+        ...{ hubId: instanceId, hub, ledger, now, record },
+        signal: new AbortController().signal,
+        save: () => undefined,
+        wait: async (ms) => world.scratch.advance(ms),
+      }),
+    release: (reason: "refused-before-launch" | "source-ineligible") =>
+      world.hub.hub.releaseLease({
+        ...{ ...issue, hostId, reason, authorityGeneration, nowMs: now() },
+        ...{ id: "release", idempotencyKey: "release" },
+      }),
+    [Symbol.asyncDispose]: () => all.disposeAsync(),
+  };
+}
+
 test(
   "a whole Hub admits the claim, answers it, and keeps an open one from everybody else",
   async () => {
     for (const isLost of [false, true]) {
-      await using world = await openJiraHub({ writable: true });
-      put(world, 1);
-      await using _running = await started(world, [1]);
-      const pickups = createPickups(optionsOf(world));
-      meetClocks(world);
-      await pickups.evaluate(new AbortController().signal);
-      const served = await world.feed.poll(null);
-      meetClocks(world);
-      const claiming = await claim(world, served, leaseOf(1));
-      assert(claiming.ok, JSON.stringify(claiming));
-      const [event] = served.events;
-      assert(event?.kind === "work.offered");
-      const { workId } = event.payload;
-      const { now } = world.scratch.clock;
-      const { instanceId } = world.hub.pin;
-      const enrollment = world.host.state.read();
-      assert(enrollment);
-      const { hostId, grantRevision, authorityGeneration } = enrollment;
-      using ledger = openLedger(
-        join(world.scratch.directory, "host"),
-        instanceId,
-        now,
-      );
-      const folder = mkdtempSync(join(tmpdir(), "jig-jira-claim-"));
-      using _folder = {
-        [Symbol.dispose]: () =>
-          rmSync(folder, { recursive: true, force: true }),
-      };
-      const { jira } = world;
+      await using on = await openHolder();
+      const { ledger } = on;
       if (isLost)
-        jira.state.beforeWrite = (request) =>
+        on.jira.state.beforeWrite = (request) =>
           nameOf(request) === MOVE ? "kill" : undefined;
-      const record: JiraClaimRecord = {};
-      const endsAtMs = now() + 290_000;
-      const end = await claimJiraIssue({
-        settings: settingsFor(jira.url, folder),
-        offer: { repo: REPO },
-        grant: {
-          ...{ workId, attempt: 1, leaseId: leaseOf(1), endsAtMs },
-          ...{ authorityGeneration, grantRevision },
-          evidenceRevision: event.payload.evidenceRevision,
-        } as Grant,
-        hubId: instanceId,
-        hub: jiraClaimHub(ledger.client, () => ledger.signer),
-        ...{ ledger, now, record },
-        signal: new AbortController().signal,
-        save: () => undefined,
-        wait: async () => undefined,
-      });
+      const end = await on.claim();
       expect(end).toMatchObject({ kind: isLost ? "needs-person" : "claimed" });
       const states: string[] = [];
-      for (const { reservationId } of ledger.history(workId, 1))
+      for (const { reservationId } of ledger.history(on.issue.workId, 1))
         states.push(
           (await ledger.hub.status({ reservationId: reservationId ?? "" }))
             .state,
@@ -426,14 +444,46 @@ test(
           ? ["escalated"]
           : ["confirmed-applied", "confirmed-applied"]),
       ]);
-      const released = await world.hub.hub.releaseLease({
-        ...{ workId, attempt: 1, leaseId: leaseOf(1), hostId },
-        ...{ id: "release", idempotencyKey: "release", nowMs: now() },
-        ...{ authorityGeneration, reason: "refused-before-launch" },
-      });
-      expect(released).toMatchObject({
+      expect(await on.release("refused-before-launch")).toMatchObject({
         ok: true,
         value: { exclusivityStillHeld: isLost },
+      });
+    }
+  },
+  SLOW_MS,
+);
+
+test(
+  "no agent starts in a project that was stopped during the claim or after it, and the lease comes free",
+  async () => {
+    for (const at of ["never", "PUT assignee", MOVE, "POST comment", "after"]) {
+      await using on = await openHolder();
+      let isHeard = at === "never";
+      on.jira.state.beforeWrite = async (request) => {
+        if (nameOf(request) === at) isHeard = await on.stop();
+        return undefined;
+      };
+      const end = await on.claim();
+      if (end.kind !== "claimed") throw new TypeError(end.reason);
+      if (at === "after") isHeard = await on.stop();
+      expect({ at, isHeard }).toEqual({ at, isHeard: true });
+      let agents = 0;
+      const start = await on.ledger.perform(on.lease, launch, async () => {
+        agents += 1;
+        return { applied: launched };
+      });
+      if (at === "never") {
+        expect([start.state, agents]).toEqual(["running", 1]);
+        continue;
+      }
+      expect({ at, agents }).toEqual({ at, agents: 0 });
+      expect(start).toMatchObject({
+        ...{ state: "not-started", code: "stale-revision", reported: true },
+      });
+      expect(mayStartLater(start)).toBe(true);
+      expect(await on.release("source-ineligible")).toMatchObject({
+        ok: true,
+        value: { exclusivityStillHeld: false },
       });
     }
   },

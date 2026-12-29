@@ -114,11 +114,11 @@ function authorOf(value: unknown): JiraAuthor | null {
       };
 }
 
-/** Jira writes "none" as null, and its description has it as an empty text. */
+/** Jira writes "none" as null, and its description has it as an empty text. A
+ * value that is left out may have been anybody, so like all that cannot be read
+ * it becomes an empty text, which is no value here. */
 const changedValue = (value: unknown): string | null =>
-  value === null || value === undefined || value === ""
-    ? null
-    : (textOf(value) ?? "");
+  value === null || value === "" ? null : (textOf(value) ?? "");
 
 /** Jira's description lets an item leave out the field's ID, as for a link. Its
  * name then stands for it: a field of Jira's own has the same for both. */
