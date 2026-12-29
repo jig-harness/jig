@@ -302,7 +302,7 @@ export async function dispatchReviewPass(
   // would let a claim revoked or a directive posted during its probes still
   // spawn a pass. Prepared first, the checkpoint below stays the last await
   // before the charge and the spawn.
-  const passPrepared = prepareRoundPass(prepared?.argv ?? context.agent, {
+  const passPrepared = await prepareRoundPass(prepared?.argv ?? context.agent, {
     env: prepared?.env ?? baseEnv,
   });
   let passRes: RoundPassResult;
@@ -344,7 +344,7 @@ export async function dispatchReviewPass(
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
-        { round, pending: spawned },
+        { round, pending: spawned, locks: context.held },
         {
           env: prepared?.env ?? baseEnv,
           // `0` disables, matching every other deadline knob in this skill; `run()`

@@ -143,7 +143,7 @@ async function startPass(h: Host, words: string[] = [], program = h.claude) {
   const argv = [program, ...words, "-p", "the prompt"];
   const said = spyOn(console, "error").mockImplementation(() => undefined);
   try {
-    const prepared = prepareRoundPass(argv, { env: h.env, cwd: h.cwd });
+    const prepared = await prepareRoundPass(argv, { env: h.env, cwd: h.cwd });
     const shims = prepared.ok ? prepared.installed.shimDir : null;
     const result = await runRoundPass(
       prepared,

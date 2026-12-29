@@ -39,6 +39,7 @@ const RECORD = s.object({
       fault: s.optional(s.string()),
     }),
   ),
+  active: s.optional(s.boolean()),
   reason: s.string(),
 });
 
@@ -146,7 +147,8 @@ export function rememberPendingPass(
     ownedCgroup?: OwnedCgroup;
     syncOwnedCgroup?: () => void;
   },
-  reason: string,
+  reason = "a pass was running when its driver stopped",
+  active = false,
 ): boolean {
   pass.syncOwnedCgroup?.();
   const stateDir = held[0]?.stateDir;
@@ -163,6 +165,7 @@ export function rememberPendingPass(
       ? {}
       : { cgroupNamespace: pass.cgroupNamespace }),
     ...(pass.ownedCgroup ? { ownedCgroup: pass.ownedCgroup } : {}),
+    ...(active ? { active: true } : {}),
     ...(namespace === undefined ? {} : { namespace }),
   };
   try {
@@ -268,4 +271,13 @@ export function pendingPassReason(row: LockRow): string | null {
   return pass === "unreadable"
     ? "the retained pass identity is unreadable"
     : (pass?.reason ?? null);
+}
+export const pendingPassActive = (row: LockRow) => {
+  const p = pendingPassOf(row);
+  return p !== null && p !== "unreadable" && p.active === true;
+};
+export async function observedPendingPassClear(r: LockRow | null, dir: string) {
+  const fb = r ? fallbackPendingPass({ stateDir: dir, nonce: r.token }) : null;
+  if (!r || (pendingPassOf(r) === null && fb === null)) return true;
+  return pendingPassActive(r) && (await pendingPassFault(r, fb)) === null;
 }

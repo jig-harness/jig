@@ -323,7 +323,7 @@ export async function runRepairPass(
   // checkpoint would let a claim revoked or a directive posted during its
   // probes still spawn the pass. Prepared first, the checkpoint below
   // stays the last await before an admitted spawn.
-  const passPrepared = prepareRoundPass(prepared?.argv ?? repairAgent, {
+  const passPrepared = await prepareRoundPass(prepared?.argv ?? repairAgent, {
     env: prepared?.env ?? env,
   });
   let res: RoundPassResult;
@@ -356,7 +356,7 @@ export async function runRepairPass(
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(
         passPrepared,
-        { round, pending: spawned },
+        { round, pending: spawned, locks },
         {
           env: prepared?.env ?? env,
           ...(resolvedDeadlineSec > 0

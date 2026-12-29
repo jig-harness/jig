@@ -8,6 +8,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import * as net from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -106,43 +107,60 @@ export function writeStatus(dir: string, uid: number, extra = ""): void {
   );
 }
 
+/** Populate one synthetic /proc/<pid> directory for deterministic liveness tests. */
+export function addProcEntry(
+  root: string,
+  pid: number,
+  opts: {
+    ticks?: number;
+    parent?: number;
+    pgrp?: number;
+    comm: string;
+    uid?: number;
+    cgroup: string;
+    environ?: string | "unreadable";
+    cmdline?: string;
+    statusExtra?: string;
+  },
+): void {
+  const dir = join(root, String(pid));
+  writeProcStat(
+    dir,
+    String(pid),
+    opts.ticks ?? Number.MAX_SAFE_INTEGER,
+    opts.parent ?? 1,
+    opts.pgrp ?? pid,
+    opts.comm,
+  );
+  writeStatus(dir, opts.uid ?? OUR_UID, opts.statusExtra ?? "");
+  writeFileSync(join(dir, "cgroup"), `0::${opts.cgroup}\n`);
+  if (opts.cmdline !== undefined)
+    writeFileSync(join(dir, "cmdline"), opts.cmdline);
+  if (opts.environ === "unreadable") makeUnreadableEnviron(dir);
+  else if (opts.environ !== undefined)
+    writeFileSync(join(dir, "environ"), opts.environ);
+}
+
 export function addForeignDockerContainer(
   root: string,
   pid = UNREADABLE_PID,
   shimPid = UNREADABLE_PID - 1,
 ): void {
-  const shimDir = join(root, String(shimPid));
-  writeProcStat(
-    shimDir,
-    String(shimPid),
-    Number.MAX_SAFE_INTEGER - 1,
-    1,
-    shimPid,
-    "containerd-shim",
-  );
-  writeStatus(shimDir, FOREIGN_UID);
-  writeFileSync(
-    join(shimDir, "cgroup"),
-    "0::/system.slice/containerd.service\n",
-  );
-  makeUnreadableEnviron(shimDir);
-
-  const cDir = join(root, String(pid));
-  writeProcStat(
-    cDir,
-    String(pid),
-    Number.MAX_SAFE_INTEGER,
-    shimPid,
-    pid,
-    "docker-worker",
-  );
-  writeStatus(cDir, OUR_UID, `NSpid:\t${pid} 1\n`);
-  writeFileSync(join(cDir, "cmdline"), "/usr/bin/docker-worker\0");
-  writeFileSync(
-    join(cDir, "cgroup"),
-    "0::/system.slice/docker-deadbeef1234.scope\n",
-  );
-  makeUnreadableEnviron(cDir);
+  addProcEntry(root, shimPid, {
+    ticks: Number.MAX_SAFE_INTEGER - 1,
+    comm: "containerd-shim",
+    uid: FOREIGN_UID,
+    cgroup: "/system.slice/containerd.service",
+    environ: "unreadable",
+  });
+  addProcEntry(root, pid, {
+    parent: shimPid,
+    comm: "docker-worker",
+    cgroup: "/system.slice/docker-abcdef0123456789.scope",
+    cmdline: "/usr/bin/docker-worker\0",
+    statusExtra: `NSpid:\t${pid} 1\n`,
+    environ: "unreadable",
+  });
 }
 
 export function addTailscaleSshHelper(
@@ -154,53 +172,33 @@ export function addTailscaleSshHelper(
     sessionCgroup?: string;
   },
 ): void {
-  const {
-    daemonPid,
-    rootHelperPid = UNREADABLE_PID - 3,
-    userHelperPid = UNREADABLE_PID - 2,
-    sessionCgroup = `/user.slice/user-${OUR_UID}.slice/session-c999999.scope`,
-  } = opts;
-  const daemonDir = join(root, String(daemonPid));
-  writeProcStat(daemonDir, String(daemonPid), 1, 1, daemonPid, "tailscaled");
-  writeStatus(daemonDir, FOREIGN_UID);
-  writeFileSync(
-    join(daemonDir, "cgroup"),
-    "0::/system.slice/tailscaled.service\n",
-  );
-  makeUnreadableEnviron(daemonDir);
-
-  const rootDir = join(root, String(rootHelperPid));
-  writeProcStat(
-    rootDir,
-    String(rootHelperPid),
-    Number.MAX_SAFE_INTEGER - 1,
-    daemonPid,
-    rootHelperPid,
-    "tailscaled",
-  );
-  writeStatus(rootDir, FOREIGN_UID);
-  writeFileSync(
-    join(rootDir, "cgroup"),
-    "0::/system.slice/tailscaled.service\n",
-  );
-  makeUnreadableEnviron(rootDir);
-
-  const userDir = join(root, String(userHelperPid));
-  writeProcStat(
-    userDir,
-    String(userHelperPid),
-    Number.MAX_SAFE_INTEGER,
-    rootHelperPid,
-    userHelperPid,
-    "tailscaled",
-  );
-  writeStatus(userDir, OUR_UID);
-  writeFileSync(
-    join(userDir, "cmdline"),
-    "/usr/sbin/tailscaled\0be-child\0ssh\0",
-  );
-  writeFileSync(join(userDir, "cgroup"), `0::${sessionCgroup}\n`);
-  makeUnreadableEnviron(userDir);
+  const rootHelperPid = opts.rootHelperPid ?? UNREADABLE_PID - 1;
+  const userHelperPid = opts.userHelperPid ?? UNREADABLE_PID;
+  const sessionCgroup =
+    opts.sessionCgroup ??
+    `/user.slice/user-${OUR_UID}.slice/session-c200.scope`;
+  addProcEntry(root, opts.daemonPid, {
+    ticks: 1,
+    comm: "tailscaled",
+    uid: FOREIGN_UID,
+    cgroup: "/system.slice/tailscaled.service",
+    environ: "unreadable",
+  });
+  addProcEntry(root, rootHelperPid, {
+    ticks: Number.MAX_SAFE_INTEGER - 1,
+    parent: opts.daemonPid,
+    comm: "tailscaled",
+    uid: FOREIGN_UID,
+    cgroup: "/system.slice/tailscaled.service",
+    environ: "unreadable",
+  });
+  addProcEntry(root, userHelperPid, {
+    parent: rootHelperPid,
+    comm: "tailscaled",
+    cgroup: sessionCgroup,
+    cmdline: "/usr/sbin/tailscaled\0be-child\0ssh\0",
+    environ: "unreadable",
+  });
 }
 
 export function addUserServiceUnreadable(
@@ -208,22 +206,13 @@ export function addUserServiceUnreadable(
   pid = UNREADABLE_PID - 10,
   parent = 1,
 ): void {
-  const dir = join(root, String(pid));
-  writeProcStat(
-    dir,
-    String(pid),
-    Number.MAX_SAFE_INTEGER,
+  addProcEntry(root, pid, {
     parent,
-    pid,
-    "user-scoped-helper",
-  );
-  writeStatus(dir, OUR_UID);
-  writeFileSync(join(dir, "cmdline"), "/usr/bin/user-scoped-helper\0");
-  writeFileSync(
-    join(dir, "cgroup"),
-    `0::/user.slice/user-${OUR_UID}.slice/user@${OUR_UID}.service/app.slice/pass-spawned.scope\n`,
-  );
-  makeUnreadableEnviron(dir);
+    comm: "user-scoped-helper",
+    cgroup: `/user.slice/user-${OUR_UID}.slice/user@${OUR_UID}.service/app.slice/pass-spawned.scope`,
+    cmdline: "/usr/bin/user-scoped-helper\0",
+    environ: "unreadable",
+  });
 }
 
 export function initFakeProc(
@@ -275,6 +264,33 @@ export function initFakeCgroupTree(
       writeFileSync(join(scopeAbs, "cgroup.events"), opts.events);
   }
   return { cgRoot, scopeRel, scopeAbs };
+}
+
+/** Silent Unix sockets on both systemd/private and bus so systemd-run hangs until timeout. */
+export async function createHungBus(onConnect?: () => void): Promise<{
+  env: Record<string, string>;
+  close: () => void;
+}> {
+  const dir = mkdtempSync("/tmp/jig-hb-");
+  extraDirs.push(dir);
+  const sdDir = join(dir, "systemd");
+  mkdirSync(sdDir, { recursive: true });
+  const privSock = join(sdDir, "private");
+  const busSock = join(dir, "bus");
+  const srv1 = net.createServer(() => onConnect?.());
+  const srv2 = net.createServer(() => onConnect?.());
+  await new Promise<void>((res) => srv1.listen(privSock, res));
+  await new Promise<void>((res) => srv2.listen(busSock, res));
+  return {
+    env: {
+      XDG_RUNTIME_DIR: dir,
+      DBUS_SESSION_BUS_ADDRESS: `unix:path=${busSock}`,
+    },
+    close: () => {
+      srv1.close();
+      srv2.close();
+    },
+  };
 }
 
 export function scanProc(
@@ -331,7 +347,7 @@ export function detachedUnmarkedPassScript(name: string): {
       "if (count === 1) {",
       "  const env = { ...process.env };",
       "  delete env.JIG_DRIVE_PASS_TOKEN;",
-      '  const child = spawn("sh", ["-c", \'echo $$ > "$0"; exec sleep 60\', pidFile], { detached: true, env, stdio: "ignore" });',
+      `  const child = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', pidFile], { detached: true, env, stdio: "ignore" });`,
       "  child.unref();",
       "  const until = Date.now() + 10_000;",
       "  while (!existsSync(pidFile) && Date.now() < until) await Bun.sleep(20);",
@@ -362,6 +378,26 @@ export function withEnv<T>(
   }
   try {
     return fn();
+  } finally {
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
+}
+
+export async function withEnvAsync<T>(
+  overrides: Record<string, string | undefined>,
+  fn: () => Promise<T>,
+): Promise<T> {
+  const saved: Record<string, string | undefined> = {};
+  for (const [k, v] of Object.entries(overrides)) {
+    saved[k] = process.env[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  try {
+    return await fn();
   } finally {
     for (const [k, v] of Object.entries(saved)) {
       if (v === undefined) delete process.env[k];

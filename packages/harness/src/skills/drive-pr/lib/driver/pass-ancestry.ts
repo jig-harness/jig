@@ -146,7 +146,9 @@ function stable(links: readonly Link[]): boolean {
     .every((link) => sameLink(link.stat, readStat(link.dir)));
 }
 
-/** C3 fallback: clear an older shared foreign-UID daemon in `pass.ancestors`. */
+/** Process scan fallback: clear an older shared different-user daemon in `pass.ancestors`. */
+const olderMatch = (l: readonly Link[], p: PassEvidence, ppid: number) =>
+  p.ancestors.includes(ppid) ? olderForeignSharedDaemon(l, p) : stable(l);
 function olderForeignSharedDaemon(links: readonly Link[], pass: PassEvidence) {
   const u = process.getuid?.();
   const [d, c, p] = [links[0]?.dir, links.at(-2)?.dir, links.at(-1)?.dir];
@@ -161,17 +163,6 @@ function olderForeignSharedDaemon(links: readonly Link[], pass: PassEvidence) {
   if (pU === undefined || pU === u || cU !== pU) return false;
   if (!ext(pC) || cC !== pC || !ext(dC)) return false;
   return stable(links) && snap().every((v, i) => v === b[i]);
-}
-
-function olderMatch(
-  ppid: number,
-  start: number,
-  links: readonly Link[],
-  pass: PassEvidence,
-) {
-  if (pass.ancestors.includes(ppid))
-    return start < pass.start && olderForeignSharedDaemon(links, pass);
-  return start < pass.start ? stable(links) : null;
 }
 
 /**
@@ -213,12 +204,12 @@ export function rootedOutsidePass(
       childStart === undefined ||
       parentStart > childStart ||
       links.some((link) => link.dir === parentDir) ||
-      (pass.pgid !== undefined && parent.pgrp === pass.pgid)
+      (pass.pgid !== undefined && parent.pgrp === pass.pgid) ||
+      (parentStart >= pass.start && pass.ancestors.includes(child.ppid))
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    const older = olderMatch(child.ppid, parentStart, links, pass);
-    if (older !== null) return older;
+    if (parentStart < pass.start) return olderMatch(links, pass, child.ppid);
     const environment = linkEnvironment(parentDir, pass.entry);
     if (environment === "pass") return false;
     if (environment === "free")

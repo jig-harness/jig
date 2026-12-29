@@ -116,7 +116,10 @@ export function readLock(
     : null;
   row.state = claimAlive(claim) ? "live" : "stale";
   row.holderGone = holderGone(claim);
-  if (claim.pendingPassReason !== null)
+  if (
+    claim.pendingPassReason !== null &&
+    !(row.state === "live" && claim.pendingPassActive)
+  )
     row.pendingPass = { reason: claim.pendingPassReason };
   return row;
 }

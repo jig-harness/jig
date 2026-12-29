@@ -25,6 +25,7 @@ import {
 import {
   fallbackPendingPass,
   removeFallbackPendingPass,
+  pendingPassActive,
   pendingPassFault,
   pendingPassOf,
   pendingPassReason,
@@ -102,6 +103,7 @@ export interface Claim {
   /** When the holder last renewed its heartbeat. */
   renewedAt: string;
   pendingPassReason: string | null;
+  pendingPassActive?: boolean;
 }
 
 /** The claim a lock row records. */
@@ -118,6 +120,7 @@ function claimOf(row: LockRow): Claim {
     diag: row.detail === null ? null : parseDiagText(row.detail),
     renewedAt: row.renewed_at,
     pendingPassReason: pendingPassReason(row),
+    pendingPassActive: pendingPassActive(row),
   };
 }
 
@@ -251,6 +254,7 @@ export async function acquireAfterPendingPass(
   if (row === null || (pendingPassOf(row) === null && fallback === null))
     return acquire(lock, pr);
   const claim = claimOf(row);
+  if (claimAlive(claim) && claim.pendingPassActive) return acquire(lock, pr);
   if (!holderGone(claim))
     fail(
       11,
@@ -270,11 +274,18 @@ export async function acquireAfterPendingPass(
 export function acquireObservedLock(
   lock: DriveLock,
   expectedNonce: string | null,
+  checked?: LockRow,
 ): boolean {
   const row = readLockRow(driveDb(lock.stateDir), lock.name);
+  const ok =
+    row !== null &&
+    pendingPassActive(row) &&
+    checked?.detail === row.detail &&
+    checked.renewed_at === row.renewed_at;
   return (
     (row?.token ?? null) === expectedNonce &&
     (row === null ||
+      ok ||
       (pendingPassOf(row) === null &&
         fallbackPendingPass({ stateDir: lock.stateDir, nonce: row.token }) ===
           null)) &&
@@ -285,11 +296,15 @@ export function acquireObservedLock(
 /** Renew this acquisition's heartbeat; `false` when the lock is no longer this acquisition's. */
 export function renewLock(lock: DriveLock, diag?: ClaimDiag): boolean {
   if (lock.nonce === undefined) return true;
+  const cur = diag ? readLockRow(driveDb(lock.stateDir), lock.name) : null;
+  const pp = cur?.token === lock.nonce ? pendingPassOf(cur) : null;
+  const d =
+    diag && pp && pp !== "unreadable" ? { ...diag, pendingPass: pp } : diag;
   return renewLockRow(
     driveDb(lock.stateDir),
     lock.name,
     lock.nonce,
-    diag === undefined ? undefined : JSON.stringify(diag),
+    d === undefined ? undefined : JSON.stringify(d),
   );
 }
 

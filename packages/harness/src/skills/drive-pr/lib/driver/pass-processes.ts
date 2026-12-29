@@ -335,51 +335,36 @@ function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
 }
 
 type CStat = ReturnType<typeof candidateStat>;
-
-function ownedState(pid: number, dir: string, stat: CStat, look: Look) {
-  const { owned, pass } = look;
-  if (owned.kind !== "ok") return { inOwned: false, fault: null };
-  const obj = stat !== null && typeof stat !== "string" ? stat : null;
-  const live = obj !== null && obj.state !== "Z";
-  const inOwned =
-    owned.pids.has(pid) ||
-    (live && cg.inCgroupSubtree(cgroupOf(dir) ?? "", owned.path));
-  const left =
-    live &&
-    !inOwned &&
+const inScope = (p: number, d: string, l: boolean, o: cg.OwnedCgroupScan) =>
+  o.kind === "ok" &&
+  (o.pids.has(p) || (l && cg.inCgroupSubtree(cgroupOf(d) ?? "", o.path)));
+function judgePid(pid: number, dir: string, st: CStat, look: Look): Carried {
+  const { owned: ow, pass } = look;
+  const dead = Boolean(st && typeof st !== "string" && st.state === "Z");
+  const obj = st && typeof st !== "string" && !dead ? st : null;
+  const inCg = inScope(pid, dir, obj !== null, ow);
+  if (
+    ow.kind === "ok" &&
+    obj &&
+    !inCg &&
     pid === pass.pgid &&
-    pass.start !== undefined &&
-    comparableTicks(obj.start) === pass.start;
-  if (left)
-    return { inOwned, fault: `pass left its recorded cgroup ${owned.path}` };
-  if (!inOwned || (obj !== null && !live)) return { inOwned, fault: null };
-  const fault =
-    typeof stat === "string"
-      ? stat
-      : "running in pass cgroup without pass token or process group";
-  return { inOwned, fault };
+    comparableTicks(obj.start) === pass.start
+  )
+    return {
+      kind: "unknown",
+      reason: `pass left its recorded cgroup ${ow.path}`,
+    };
+  const f = carries(dir, st, look);
+  if (f.kind === "yes") return { ...f, byGroup: f.byGroup && !inCg };
+  if (!inCg || dead) return f;
+  const why = "running in pass cgroup without pass token or process group";
+  return { kind: "unknown", reason: typeof st === "string" ? st : why };
 }
-
-function judgePid(pid: number, dir: string, stat: CStat, look: Look): Carried {
-  const { inOwned, fault } = ownedState(pid, dir, stat, look);
-  if (fault && !inOwned) return { kind: "unknown", reason: fault };
-  const found = carries(dir, stat, look);
-  if (found.kind === "yes")
-    return { ...found, byGroup: found.byGroup && !inOwned };
-  return fault ? { kind: "unknown", reason: fault } : found;
-}
-
 /**
  * The live processes carrying the pass's token in their environment or in its
  * process group, read from `/proc`, with the reasons a process of this user
  * could not be inspected; `null` when `/proc` cannot be listed.
  */
-function scanPids(entries: string[], owned: cg.OwnedCgroupScan) {
-  const pids = new Set<number>(owned.kind === "ok" ? owned.pids : []);
-  for (const n of entries) if (/^[0-9]+$/.test(n)) pids.add(Number(n));
-  return pids;
-}
-
 function pendingTasksLinux(
   pass: PendingPass,
 ): { tasks: PendingTask[]; uninspected: string[] } | null {
@@ -393,7 +378,8 @@ function pendingTasksLinux(
   const tasks: PendingTask[] = [];
   const byGroup: PendingTask[] = [];
   const { look, uninspected } = lookFor(pass);
-  const pids = scanPids(entries, look.owned);
+  const pids = new Set<number>(look.owned.kind === "ok" ? look.owned.pids : []);
+  for (const n of entries.filter((x) => /^\d+$/.test(x))) pids.add(Number(n));
   const stats: ReturnType<typeof candidateStat>[] = [];
   for (const pid of pids) {
     if (pid === process.pid) continue;
@@ -612,8 +598,6 @@ async function signalAndWait(
     const why = signalOf(task.pid, sig);
     if (why !== null) refused.push(why);
   }
-  if (sig === "SIGKILL" && same.length > 0 && pass.ownedCgroup)
-    cg.killOwnedCgroup(pass, currentCgroupNamespace());
   const left = await waitForTasks(pass, waitMs);
   if ("unknown" in left) return left;
   return left.tasks.length === 0 ? null : RUNNING;
