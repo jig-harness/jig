@@ -38,7 +38,6 @@ type PendingPassRecord = Infer<typeof RECORD>;
 
 /** The reason of a record written before its pass started. */
 export const RUNNING = "its driver ended while the pass was running";
-
 /** Orders this driver's records; every record of one acquisition is its. */
 let writes = 0;
 
@@ -62,6 +61,9 @@ function writeFallback(
       const temporary = `${path}.${process.pid}.tmp`;
       writeFileSync(temporary, JSON.stringify(pass), { mode: 0o600 });
       renameSync(temporary, path);
+      // Read after publishing: a driver that takes the lock later finds the file.
+      const row = readLockRow(driveDb(lock.stateDir), lock.name);
+      if (row?.token !== lock.nonce) return false;
     }
     return true;
   } catch (error) {
@@ -135,8 +137,9 @@ function recordedPass(row: LockRow, stateDir: string) {
   const fallback = fallbackPendingPass({ stateDir, nonce: row.token });
   if (stored === null || fallback === null) return stored ?? fallback;
   if (stored === "unreadable" || fallback === "unreadable") return "unreadable";
-  if (!stored.seq || !fallback.seq) return "unreadable";
-  return stored.seq > fallback.seq ? stored : fallback;
+  const lead = (stored.seq ?? NaN) - (fallback.seq ?? NaN);
+  if (!lead) return "unreadable";
+  return lead > 0 ? stored : fallback;
 }
 
 /** Update both exact acquisitions together, or preserve their existing records; `"lost"`: one is no longer this driver's. */
@@ -199,9 +202,8 @@ export function rememberPendingPass(
       }
       return true;
     });
-    if (!recorded) return "lost";
-    for (const lock of held) removeFallbackPendingPass(lock);
-    return "recorded";
+    if (recorded) for (const lock of held) removeFallbackPendingPass(lock);
+    return recorded ? "recorded" : "lost";
   } catch (error) {
     swallow(error, "the pass recheck could not be recorded against its locks");
   }

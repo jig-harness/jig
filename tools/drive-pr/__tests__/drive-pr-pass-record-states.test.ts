@@ -134,6 +134,24 @@ describe("the record of a pass", () => {
     expect(lockRow(stateDir, other.name)?.detail).toBeNull();
   });
 
+  it("does not count as written beside a lost lock while the storage is busy", () => {
+    const { stateDir } = fixture("lost-busy");
+    const [lock, other] = taken(stateDir);
+    const { db } = driveDb(stateDir);
+    putLock(stateDir, other.name, { token: "another" });
+    const busy = spyOn(db, "transaction").mockImplementationOnce(() => {
+      throw new Error("database is locked");
+    });
+    try {
+      expect(rememberPendingPass([lock, other], PASS, RUNNING)).toBe("failed");
+      expect(busy).toHaveBeenCalledTimes(1);
+    } finally {
+      busy.mockRestore();
+    }
+    forgetPendingPass([lock, other]);
+    expect(fallbacks(stateDir)).toEqual([]);
+  });
+
   it("is the later one of the lock row and the fallback file", () => {
     const { stateDir } = fixture("later");
     const locks = taken(stateDir);
@@ -154,16 +172,21 @@ describe("the record of a pass", () => {
     expect(reasonOf(lock)).toBeNull();
   });
 
-  it.each(["cut", "without a number"])(
+  it.each(["cut", "without a number", "of the same number"])(
     "refuses beside a fallback file that is %s, until the host has restarted",
     async (how) => {
       const { stateDir } = fixture(`unreadable-${how.replaceAll(" ", "-")}`);
       const locks = taken(stateDir);
       const [lock] = locks;
       rememberPendingPass(locks, PASS, RUNNING);
+      const row = JSON.parse(lockRow(stateDir, lock.name)?.detail ?? "{}");
+      const seq =
+        how === "of the same number" ? { seq: row.pendingPass.seq } : {};
       writeFileSync(
         fallbackOf(lock),
-        how === "cut" ? "{" : JSON.stringify({ token: "old", reason: "old" }),
+        how === "cut"
+          ? "{"
+          : JSON.stringify({ token: "old", reason: "old", ...seq }),
       );
       await killHolder(stateDir);
       expect(await faultOf(lock)).toBe(
