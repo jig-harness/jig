@@ -124,7 +124,7 @@ import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
-import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { holdFenceWrite, repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
@@ -190,6 +190,7 @@ function coordinatorWriter(
   const { db, store, fence, capture } = connection;
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
+  let quietCount = 0;
   let keysOf = options.pushTransitionKeys;
   const turns = writerTurns();
   let pending = 0;
@@ -377,12 +378,14 @@ function coordinatorWriter(
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
         return file.commitServing(() => {
+          if (outcome === holdFenceWrite) quietCount += 1;
           cycles.committed(written);
           openings.committed(written, BigInt(serial));
           recorded = entry;
         });
       });
-      for (const decided of listeners) inNoHurry(decided);
+      if (outcome !== holdFenceWrite)
+        for (const decided of listeners) inNoHurry(decided);
       return outcome;
     }, harmless);
 
@@ -607,13 +610,6 @@ function coordinatorWriter(
     });
   }
 
-  /** Hear of every committed decision until the returned function is called. A
-   * listener only notes it: it runs while the decision's caller still waits. */
-  function onDecision(decided: () => void): () => void {
-    listeners.add(decided);
-    return () => listeners.delete(decided);
-  }
-
   /** End the run after the decisions ahead of it. One more commit and its
    * number in the independent log then tell this database from every copy that
    * was made while the run served. A failure leaves what a crash leaves. */
@@ -666,7 +662,11 @@ function coordinatorWriter(
     openings,
     withPushSeedBoundary,
     clearPushSeedBoundary,
-    onDecision,
+    quietCount: () => quietCount,
+    onDecision(decided: () => void): () => void {
+      listeners.add(decided);
+      return () => listeners.delete(decided);
+    },
     /** Until the storage closes, keep what this finds after each decision. */
     keepPushTransitions(inspect: PushTransitionKeys) {
       keysOf = inspect;
@@ -777,7 +777,7 @@ export async function recoverStorage(
         resultOperations(writer.mutate, now, config),
         Object.assign(
           Object.assign(
-            pickupOperations(writer.mutate, read, now),
+            pickupOperations(writer.mutate, read, now, writer.quietCount),
             askedRetryOperations(writer.mutate, read, now),
           ),
           roundOfferOperations(writer.mutate, read, now, held),

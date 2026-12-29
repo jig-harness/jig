@@ -29,8 +29,10 @@ export const blockedBy = (...numbers: number[]) =>
 type Fields = Record<string, unknown>;
 
 /** A Hub whose issues a test sets. Each change has a later update time. */
-export async function openPickups(join = true) {
-  const offers = await openOffers();
+export async function openPickups(join = true, readCapacity?: number) {
+  const offers = await openOffers(
+    readCapacity === undefined ? {} : { readCapacity },
+  );
   const { hub, reads, scratch, source, inTurn } = offers;
   if (join) await offers.join();
   const issues = new Map<number, Fields>();

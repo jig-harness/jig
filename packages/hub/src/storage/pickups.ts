@@ -422,12 +422,6 @@ export function pickupReadOperations(read: Queries, now: () => number) {
   }
 
   return {
-    /** A number that rises with every decision of this Hub. */
-    decisions: () =>
-      readQuery(() =>
-        storedInteger(readPosition(read)?.serial ?? 0, "recovery serial"),
-      ),
-
     /** Stored controls, offers, attempts, and takeover status for explicit
      * source items, independent of the stored source snapshot's label or open
      * filter. */
@@ -521,9 +515,17 @@ export function pickupOperations(
   mutate: RecoveryMutation,
   read: Queries,
   now: () => number,
+  quietCount = () => 0,
 ) {
   return {
     ...pickupReadOperations(read, now),
+    /** A position for work loops in this run. Fence-only writes leave it alone. */
+    decisions: () =>
+      readQuery(
+        () =>
+          storedInteger(readPosition(read)?.serial ?? 0, "recovery serial") -
+          quietCount(),
+      ),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,

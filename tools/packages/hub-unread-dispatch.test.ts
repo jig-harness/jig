@@ -2,22 +2,38 @@
 // while GitHub gives neither list whole that could tell: it starts and says
 // what was not read. Everything that starts by itself waits.
 import { expect, test } from "bun:test";
+import { databaseAt } from "../design/hub-storage-fixture.ts";
 import { randomBytes } from "node:crypto";
+import { startPickups } from "../../packages/hub/src/program/pickups.ts";
+import { createIssueLister } from "../../packages/hub/src/intake/index.ts";
 import { reofferDispatches } from "../../packages/hub/src/program/dispatch.ts";
 import {
   issueWork,
   pickupTerms,
 } from "../../packages/hub/src/program/issue-offers.ts";
 import { BASE, FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { claim, ISSUE, REPO } from "./hub-offers-fixture.ts";
+import { openHost, request } from "./hub-enrollment-fixture.ts";
 import {
+  claim,
+  feedOf,
+  ISSUE,
+  PARTITION,
+  REPO,
+  SCOPE,
+} from "./hub-offers-fixture.ts";
+import {
+  LABEL,
   openPickups,
   type Pickups,
   signal,
+  target,
   workId,
 } from "./hub-pickups-fixture.ts";
 import {
+  baseAnswer,
+  issueAnswer,
   list,
+  openIssuesAnswer,
   PULL,
   pullAnswer,
   REFRESHED,
@@ -79,6 +95,337 @@ async function openUnread(own: Record<string, unknown> = hidden()) {
   await on.change(12, own);
   return on;
 }
+
+const names = (labels: readonly string[]) =>
+  list(labels.map((name) => ({ name })));
+const CLOSED_BY = { closedByPullRequestsReferences: list([PULL_7]) };
+const repositoryId = String(REPO_ID);
+const customHold = "ops:held";
+
+async function seedClosingPull(
+  on: Pickups,
+  labels: readonly string[] = [LABEL],
+) {
+  expect((await on.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  await heard(on);
+  onPull(on, () => pullAnswer(closesIssue));
+  expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+  on.scratch.advance(1);
+  await on.change(12, { ...CLOSED_BY, labels: names(labels) });
+  await on.evaluate();
+  expect(await on.offered()).toEqual([]);
+}
+
+function steppedPickups(on: Pickups) {
+  const { hub, scratch, source } = on;
+  const options = on.options();
+  const passes: number[] = [];
+  const refusals: string[] = [];
+  const defects: number[] = [];
+  let sleeping = Promise.withResolvers<() => void>();
+  const loop = startPickups({
+    ...options,
+    clock: {
+      wallMs: scratch.clock.now,
+      async sleep(ms, signal) {
+        expect(ms).toBe(1_000);
+        const step = Promise.withResolvers<"elapsed" | "aborted">();
+        const abort = () => step.resolve("aborted");
+        signal?.addEventListener("abort", abort, { once: true });
+        sleeping.resolve(() => step.resolve("elapsed"));
+        if (signal?.aborted) abort();
+        try {
+          return await step.promise;
+        } finally {
+          signal?.removeEventListener("abort", abort);
+        }
+      },
+    },
+    source: { ...source, pickupLabel: LABEL },
+    storage: {
+      ...hub.hub,
+      endQuestions() {
+        passes.push(scratch.clock.now());
+        return hub.hub.endQuestions();
+      },
+      async offerWork(...args) {
+        const outcome = await hub.hub.offerWork(...args);
+        refusals.push(outcome.ok ? "offered" : outcome.code);
+        return outcome;
+      },
+    },
+    onDefect: () => defects.push(scratch.clock.now()),
+  });
+  return {
+    passes,
+    refusals,
+    settled: async () => {
+      await sleeping.promise;
+    },
+    async step() {
+      const wake = await sleeping.promise;
+      const before = passes.length;
+      sleeping = Promise.withResolvers<() => void>();
+      scratch.advance(1_000);
+      wake();
+      await sleeping.promise;
+      return passes.length - before;
+    },
+    async [Symbol.asyncDispose]() {
+      await loop?.[Symbol.asyncDispose]();
+      expect(defects).toEqual([]);
+    },
+  };
+}
+
+test("a closing pull keeps its issue on the ordinary pickup retry", async () => {
+  await using on = await openPickups(true, 2_000);
+  const { hub, reads, scratch } = on;
+  // Match a Hub with Push inspecting decisions and recording their clock.
+  hub.hub.keepPushTransitions(() => []);
+  await seedClosingPull(on);
+  scratch.advance(1);
+  const started = scratch.clock.now();
+  const callsAt = reads.requests.length;
+  using db = databaseAt(hub.config.databasePath);
+  const serial = () =>
+    db
+      .query<{ serial: number }, []>("SELECT serial FROM recovery_position")
+      .get()?.serial ?? 0;
+  const decisionsAt = serial();
+  let notices = 0;
+  const unsubscribe = hub.hub.onDecision(() => {
+    notices += 1;
+  });
+  try {
+    await using loop = steppedPickups(on);
+    for (let second = 1; second <= 600; second += 1) await loop.step();
+    expect({
+      decisions: serial() - decisionsAt,
+      notices,
+      passes: loop.passes.length,
+      bases: reads.requests
+        .slice(callsAt)
+        .filter(({ operation }) => operation === "JigBase").length,
+    }).toEqual({ decisions: 11, notices: 0, passes: 11, bases: 11 });
+    expect(loop.passes).toEqual(
+      Array.from({ length: 11 }, (_, minute) => started + minute * 60_000),
+    );
+    expect(loop.refusals).toEqual(Array(11).fill("pull-open"));
+  } finally {
+    unsubscribe();
+  }
+  expect(await on.offered()).toEqual([]);
+});
+
+test("a hold received while the base read is waiting still stops the pickup", async () => {
+  await using on = await openPickups();
+  await on.change(12);
+  const started = Promise.withResolvers<void>();
+  const answer = Promise.withResolvers<ReturnType<typeof baseAnswer>>();
+  on.reads.answer("JigBase", () => {
+    started.resolve();
+    return answer.promise;
+  });
+  const evaluating = on.evaluate();
+  try {
+    await started.promise;
+    await on.change(12, { labels: names([LABEL, "jig:hold"]) });
+  } finally {
+    answer.resolve(baseAnswer());
+    await evaluating;
+  }
+  expect(on.reasons(12)).toEqual(["held"]);
+  expect(await on.offered()).toEqual([]);
+});
+
+test.each([
+  { action: "adding", beforeLabels: [LABEL], afterLabels: [LABEL, "jig:hold"] },
+  {
+    action: "removing",
+    beforeLabels: [LABEL, "jig:hold"],
+    afterLabels: [LABEL],
+  },
+])(
+  "$action an issue hold wakes a pickup at the next look",
+  async ({ action, beforeLabels, afterLabels }) => {
+    await using on = await openPickups();
+    await seedClosingPull(on, beforeLabels);
+    await using loop = steppedPickups(on);
+    expect(await loop.step()).toBe(0);
+    const previous = loop.refusals.length;
+    await on.change(12, { ...CLOSED_BY, labels: names(afterLabels) });
+    expect(await loop.step()).toBe(1);
+    if (action === "adding") expect(on.reasons(12)).toEqual(["held"]);
+    else expect(loop.refusals.slice(previous)).toEqual(["pull-open"]);
+    expect(await on.offered()).toEqual([]);
+  },
+);
+
+test.each([
+  {
+    name: "changed",
+    text: "ci:\n  hold_label: ops:held\n",
+    labels: ["jig:hold", customHold],
+  },
+  { name: "unreadable", text: "ci: [", labels: null },
+])(
+  "$name repository hold policy wakes a pickup at the next look",
+  async ({ text, labels }) => {
+    await using on = await openPickups();
+    const { hub, reads, source, scratch } = on;
+    await seedClosingPull(on, [LABEL, customHold]);
+    await using loop = steppedPickups(on);
+    expect(await loop.step()).toBe(0);
+    scratch.advance(1);
+    reads.answer("JigBase", () =>
+      baseAnswer(BASE, { text, isTruncated: false }),
+    );
+    const [repo] = source.repositories;
+    if (!repo) throw new Error("expected a repository");
+    const base = await reads.github.base(repo, signal);
+    expect(base.ok).toBe(labels !== null);
+    const seen = reads.github.holdLabels?.(repositoryId);
+    expect(seen).toEqual(labels);
+    // Check the policy write itself, even if an unread base also changes the
+    // separate provider policy in this fixture.
+    const before = hub.hub.decisions();
+    expect(
+      await hub.hub.recordRepoHoldLabels(
+        repositoryId,
+        seen ?? null,
+        scratch.clock.now(),
+      ),
+    ).toMatchObject({ ok: true, changed: true });
+    expect(hub.hub.decisions()).toBe(before + 1);
+    expect(await loop.step()).toBe(1);
+    expect(await on.offered()).toEqual([]);
+  },
+);
+
+test("concurrent host reads keep the offer held after a newer policy confirmation", async () => {
+  await using on = await openPickups();
+  const { hub, reads, scratch, source } = on;
+  const other = openHost(scratch, hub, "second");
+  await other.join({ ...request, scope: SCOPE });
+  const second = feedOf(other, hub, scratch);
+  await Promise.all([on.feed.poll(null), second.poll(null)]);
+  await on.change(12, { labels: names([LABEL, customHold]) });
+  reads.answer("JigBase", () =>
+    baseAnswer(BASE, {
+      text: "ci:\n  hold_label: ops:held\n",
+      isTruncated: false,
+    }),
+  );
+  const holds = ["jig:hold", customHold];
+  const began = scratch.clock.now();
+  scratch.advance(3);
+  const storage = hub.hub;
+  await storage.recordRepoHoldLabels(repositoryId, holds, began + 1);
+  const before = storage.decisions();
+  const [confirmed, older] = await Promise.all([
+    storage.recordRepoHoldLabels(repositoryId, holds, began + 3),
+    storage.recordRepoHoldLabels(repositoryId, ["jig:hold"], began + 2),
+  ]);
+  expect(confirmed).toMatchObject({ ok: true });
+  expect(older).toMatchObject({ ok: true, changed: false });
+  expect(storage.decisions()).toBe(before);
+  expect(storage.repoHoldLabels(repositoryId)).toEqual(holds);
+  const [repo] = source.repositories;
+  if (!repo) throw new Error("expected a repository");
+  expect(await reads.github.base(repo, signal)).toMatchObject({
+    ok: true,
+    value: { holdLabels: holds },
+  });
+  await on.evaluate();
+  expect(on.reasons(12)).toEqual(["held"]);
+  const held = await Promise.all([on.feed.poll(null), second.poll(null)]);
+  expect(held.flatMap(({ events }) => events)).toEqual([]);
+
+  scratch.advance(1);
+  reads.answer("JigBase", () => baseAnswer());
+  await on.evaluate();
+  const unheld = await Promise.all([on.feed.poll(null), second.poll(null)]);
+  expect(unheld.flatMap(({ events }) => events)).toHaveLength(1);
+});
+
+test("a restart keeps the newest policy time and starts a fresh pickup look", async () => {
+  await using on = await openPickups();
+  const { hub, scratch } = on;
+  await seedClosingPull(on);
+  const holds = ["jig:hold", customHold];
+  const began = scratch.clock.now();
+  await hub.hub.recordRepoHoldLabels(repositoryId, holds, began + 1);
+  await hub.hub.recordRepoHoldLabels(repositoryId, holds, began + 3);
+  await hub.restart();
+  expect(
+    await hub.hub.recordRepoHoldLabels(repositoryId, null, began + 2),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(hub.hub.repoHoldLabels(repositoryId)).toEqual(holds);
+  scratch.advance(4);
+  await using loop = steppedPickups(on);
+  await loop.settled();
+  expect(loop.passes).toEqual([scratch.clock.now()]);
+});
+
+test("a wall clock step back cannot replace a confirmed policy with a stale reading", async () => {
+  await using on = await openPickups();
+  const { hub, scratch } = on;
+  await seedClosingPull(on);
+  const holds = ["jig:hold", customHold];
+  const storage = hub.hub;
+  scratch.advance(2_000);
+  await storage.recordRepoHoldLabels(repositoryId, holds, scratch.clock.now());
+  scratch.advance(2_000);
+  await storage.recordRepoHoldLabels(repositoryId, holds, scratch.clock.now());
+  const before = storage.decisions();
+  scratch.advance(-1_000);
+  expect(
+    await storage.recordRepoHoldLabels(repositoryId, [], scratch.clock.now()),
+  ).toMatchObject({ ok: true, changed: false });
+  expect(storage.decisions()).toBe(before);
+  expect(storage.repoHoldLabels(repositoryId)).toEqual(holds);
+  scratch.advance(2_000);
+  expect(
+    await storage.recordRepoHoldLabels(repositoryId, [], scratch.clock.now()),
+  ).toMatchObject({ ok: true, changed: true });
+  expect(storage.decisions()).toBe(before + 1);
+});
+
+test("the issue sweep wakes a pickup as soon as it finds a missed hold label change", async () => {
+  await using on = await openPickups();
+  const { hub, reads, scratch } = on;
+  await seedClosingPull(on);
+  await using loop = steppedPickups(on);
+  expect(await loop.step()).toBe(0);
+  const updatedAt = Temporal.Instant.fromEpochMilliseconds(
+    scratch.clock.now() + 1_000,
+  ).toString();
+  const labels = [LABEL, "jig:hold"];
+  reads.answer("JigOpenIssues", () =>
+    openIssuesAnswer({ 12: updatedAt }, undefined, { 12: labels }),
+  );
+  reads.answer("JigIssue", () =>
+    issueAnswer({ ...CLOSED_BY, updatedAt, labels: names(labels) }),
+  );
+  const lister = createIssueLister({
+    forgeId: FORGE,
+    storage: hub.hub,
+    reader: reads.github,
+    refresher: reads.refresher,
+    nowMs: scratch.clock.now,
+    onDefect: ({ cause }) => {
+      throw new Error(String(cause));
+    },
+  });
+  expect(await lister.list(repositoryId, signal)).toMatchObject({ read: 1 });
+  expect(hub.hub.sourceItem(PARTITION, target(12))?.labels).toEqual(
+    labels.toSorted(),
+  );
+  expect(await loop.step()).toBe(1);
+  expect(on.reasons(12)).toEqual(["held"]);
+  expect(await on.offered()).toEqual([]);
+});
 
 test("a person's dispatch goes past a pull request that can't be read, while a pickup waits", async () => {
   await using on = await openUnread();

@@ -20,6 +20,9 @@ import type { SourceItemRef } from "./source-model.ts";
 const HOLD_LABELS_FAMILY = "repo-hold-labels";
 export const SOURCE_INELIGIBLE_FAMILY = "source-ineligible";
 
+/** The writer commits this outcome without waking work. Its identity is local. */
+export const holdFenceWrite = { ...changed };
+
 /** How long a work item waits after a host saw it held or closed at its source,
  * unless a newer Hub read of that source item arrives sooner. */
 export const SOURCE_INELIGIBLE_COOLDOWN_MS = 300_000;
@@ -98,19 +101,19 @@ function saveRepoHoldLabels(
   repositoryId: string,
   holdLabels: RepoHoldLabels,
   observedAtMs: number,
-): boolean {
+) {
   const repo = identifier(repositoryId);
   const atMs = safeInteger(observedAtMs, "hold labels observation time");
   const prior = latestHoldLabelsRecord(tx, repo);
   if (prior) {
     const priorAtMs = storedInteger(prior.occurred_ms, "repo-hold-labels time");
-    if (atMs < priorAtMs) return false;
+    if (atMs < priorAtMs) return unchanged;
     if (sameHoldLabels(decodeHoldLabels(prior.body), holdLabels)) {
-      if (atMs === priorAtMs) return false;
+      if (atMs === priorAtMs) return unchanged;
       tx.run(sql`UPDATE event_record SET occurred_ms=${atMs}
         WHERE p='work' AND family=${HOLD_LABELS_FAMILY} AND entity=${repo}
           AND revision=${prior.revision}`);
-      return true;
+      return holdFenceWrite;
     }
   }
   const next =
@@ -119,7 +122,7 @@ function saveRepoHoldLabels(
       : 0) + 1;
   tx.run(sql`INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
     VALUES ('work',${HOLD_LABELS_FAMILY},${repo},${next},${repo},${atMs},${canonicalJson({ version: 1, holdLabels })})`);
-  return true;
+  return changed;
 }
 
 /** Repository ID encoded in a `pull:<forge>:<repositoryId>:<number>` work ID. */
@@ -204,7 +207,7 @@ export function repoHoldLabelOperations(
       if (readQuery(() => !needsHoldLabelsWrite(read, repo, holdLabels, atMs)))
         return Promise.resolve(unchanged);
       return mutate("work", [], (tx) =>
-        saveRepoHoldLabels(tx, repo, holdLabels, atMs) ? changed : unchanged,
+        saveRepoHoldLabels(tx, repo, holdLabels, atMs),
       );
     },
   };
