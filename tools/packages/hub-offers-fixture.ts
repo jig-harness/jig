@@ -1,3 +1,4 @@
+import { claimRulesFor } from "../../packages/hub/src/program/claim-rules.ts";
 import { providerRefusalFor } from "../../packages/hub/src/program/provider-policy.ts";
 // Scope: a whole in-process Hub with one host that can join it, the governed
 // reads of one issue behind it, and what a host does with an offer.
@@ -181,6 +182,10 @@ export async function openOffers({
           ) => providerRefusalFor(source)(...args),
         }
       : {}),
+    claimRules: {
+      isEpic: (...args) => claimRulesFor(sourceRef).isEpic(...args),
+      listedValues: (id) => claimRulesFor(sourceRef).listedValues(id),
+    },
     pickupLabels: ["ready"],
     githubParking: (repositoryId, scope) =>
       githubParkingFor(sourceRef)(repositoryId, scope),

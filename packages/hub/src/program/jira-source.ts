@@ -11,6 +11,7 @@ import {
 } from "../intake/jira-reader.ts";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
 import type { IssueLister, SourceScope } from "../intake/index.ts";
+import type { ClaimRules } from "../storage/claim-item.ts";
 import type { TrackerIssueSource } from "./issue-offers.ts";
 import { followJiraAccess } from "./jira-access.ts";
 import { jiraKeys } from "./source-breakers.ts";
@@ -63,6 +64,7 @@ export function buildJiraSource({
   scope,
   config,
   token,
+  listedValues,
 }: {
   readonly http: HttpOptions;
   readonly governed: GovernedDependencies;
@@ -73,6 +75,8 @@ export function buildJiraSource({
     tokenFile: string,
     isLook?: boolean,
   ) => () => string | undefined;
+  /** Without it no priority that the site named itself is kept. */
+  readonly listedValues?: ClaimRules["listedValues"];
 }) {
   const { jira } = config;
   if (!jira) return NO_SITE;
@@ -113,6 +117,7 @@ export function buildJiraSource({
     ...(delivery > 0 ? { deliveryBudgetKey: keys.delivery } : {}),
     sourceInstanceId,
     projects: jira.projects,
+    listedValues,
     siteRead: access.siteRead,
   });
   const issues: TrackerIssueSource = {

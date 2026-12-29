@@ -10,8 +10,10 @@ import {
   EPIC_RETRY_FACET,
   EPIC_SUMMARY_FACET,
   ISSUE_TYPE_FACET,
+  ISSUE_TYPE_NONE_FACET,
   ISSUE_TYPE_UNREAD_FACET,
   issueItem,
+  PRIORITY_GAP_FACET,
 } from "./source-facts.ts";
 import { addInvalidation } from "./source-fence.ts";
 import type {
@@ -21,15 +23,12 @@ import type {
 } from "./source-model.ts";
 import { replaceFacet } from "./source-projection.ts";
 
-export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
-  const {
-    captured: { partition, target },
-    epicWork,
-    issueType,
-    issueTypeUnread,
-  } = input;
-  if (input.reads[0]?.kind !== "tracker") return;
-  const item = { partition, item: target };
+/** Keep what the read said of the native type and priority of an issue. */
+function keepNativeFields(
+  tx: Queries,
+  item: Parameters<typeof replaceFacet>[1],
+  { issueType, issueTypeUnread, priorityGap }: TrustedReadCommit,
+): void {
   // The native type is what makes an issue an epic where no label does. One
   // the read could not see is kept as unread, never as none.
   if (issueType !== undefined || issueTypeUnread) {
@@ -40,7 +39,30 @@ export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
       ISSUE_TYPE_UNREAD_FACET,
       issueTypeUnread ? ["unread"] : [],
     );
+    replaceFacet(
+      tx,
+      item,
+      ISSUE_TYPE_NONE_FACET,
+      issueType === null ? ["none"] : [],
+    );
   }
+  if (priorityGap !== undefined)
+    replaceFacet(
+      tx,
+      item,
+      PRIORITY_GAP_FACET,
+      priorityGap === null ? [] : [priorityGap],
+    );
+}
+
+export function keepEpicWork(tx: Queries, input: TrustedReadCommit): void {
+  const {
+    captured: { partition, target },
+    epicWork,
+  } = input;
+  if (input.reads[0]?.kind !== "tracker") return;
+  const item = { partition, item: target };
+  keepNativeFields(tx, item, input);
   replaceFacet(
     tx,
     item,

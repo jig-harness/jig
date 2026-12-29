@@ -6,7 +6,11 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { hasEffectInFlight, stepWhileIdle } from "./two-hosts-clock.ts";
+import {
+  hasEffectInFlight,
+  hasHarnessProbe,
+  stepWhileIdle,
+} from "./two-hosts-clock.ts";
 
 function withEffectDb(
   run: (databasePath: string, db: Database) => void | Promise<void>,
@@ -133,3 +137,116 @@ test("stepWhileIdle pauses through consumption and resumes after the write is se
     expect(nowMs).toBe(31_000);
   });
 });
+
+test("stepWhileIdle default step stays below the handshake and Hub read deadlines", async () => {
+  const steps: number[] = [];
+  const done = Promise.withResolvers<string>();
+  const running = stepWhileIdle(done.promise, {
+    isBusy: () => false,
+    advance: (ms) => {
+      steps.push(ms);
+      if (steps.length === 2) done.resolve("ok");
+    },
+    waitMs: 5,
+    maxWaitMs: 60_000,
+  });
+  expect(await running).toBe("ok");
+  expect(steps).toHaveLength(2);
+  for (const step of steps) {
+    expect(step).toBeGreaterThan(0);
+    expect(step).toBeLessThan(5_000);
+  }
+});
+
+test("stepWhileIdle pauses while a pre-claim harness probe is running", async () => {
+  expect(hasHarnessProbe("/nonexistent/jig-two-hosts-probe")).toBe(false);
+  const scratch = mkdtempSync(join(tmpdir(), "jig-two-hosts-scratch-"));
+  try {
+    expect(hasHarnessProbe(scratch)).toBe(false);
+    const unrelated = mkdtempSync(join(scratch, "other-"));
+    expect(hasHarnessProbe(scratch)).toBe(false);
+    rmSync(unrelated, { recursive: true, force: true });
+
+    const probe = mkdtempSync(join(scratch, "jig-probe-"));
+    expect(hasHarnessProbe(scratch)).toBe(true);
+    const steps: number[] = [];
+    const done = Promise.withResolvers<string>();
+    let polls = 0;
+    const sampled = Promise.withResolvers<void>();
+    const running = stepWhileIdle(done.promise, {
+      isBusy: () => {
+        const busy = hasHarnessProbe(scratch);
+        if (busy && ++polls === 5) sampled.resolve();
+        return busy;
+      },
+      advance: (ms) => {
+        steps.push(ms);
+        if (steps.length === 2) done.resolve("resumed");
+      },
+      waitMs: 5,
+      maxWaitMs: 60_000,
+    });
+    await sampled.promise;
+    expect(steps).toEqual([]);
+
+    rmSync(probe, { recursive: true, force: true });
+    expect(hasHarnessProbe(scratch)).toBe(false);
+    expect(await running).toBe("resumed");
+    expect(steps).toHaveLength(2);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  {
+    label: "default budget and step",
+    expectedBudget: 240_000,
+    expectedFinalStep: 2_000,
+  },
+  {
+    label: "non-multiple step and budget",
+    stepMs: 4_000,
+    maxWaitMs: 10_000,
+    expectedBudget: 10_000,
+    expectedFinalStep: 2_000,
+  },
+  {
+    label: "step larger than budget",
+    stepMs: 5_000,
+    maxWaitMs: 3_000,
+    expectedBudget: 3_000,
+    expectedFinalStep: 3_000,
+  },
+] as readonly {
+  readonly label: string;
+  readonly stepMs?: number;
+  readonly maxWaitMs?: number;
+  readonly expectedBudget: number;
+  readonly expectedFinalStep: number;
+}[])(
+  "stepWhileIdle clamps the final step to the remaining budget ($label)",
+  async ({ stepMs, maxWaitMs, expectedBudget, expectedFinalStep }) => {
+    const steps: number[] = [];
+    let total = 0;
+    const done = Promise.withResolvers<string>();
+    const reached = Promise.withResolvers<void>();
+    const running = stepWhileIdle(done.promise, {
+      isBusy: () => false,
+      advance: (ms) => {
+        steps.push(ms);
+        total += ms;
+        if (total >= expectedBudget) reached.resolve();
+      },
+      waitMs: 0,
+      ...(stepMs === undefined ? {} : { stepMs }),
+      ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
+    });
+    await reached.promise;
+    await Bun.sleep(20);
+    done.resolve("stopped");
+    expect(await running).toBe("stopped");
+    expect(steps.reduce((sum, step) => sum + step, 0)).toBe(expectedBudget);
+    expect(steps.at(-1)).toBe(expectedFinalStep);
+  },
+);

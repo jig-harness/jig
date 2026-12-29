@@ -144,7 +144,11 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
         clock.ms,
       ),
 
-    readIssue: (work: Delivery, facts: Partial<Tracker> = {}) =>
+    readIssue: (
+      work: Delivery,
+      facts: Partial<Tracker> = {},
+      rest: Partial<TrustedReadCommit> = {},
+    ) =>
       commitRead(
         hub,
         work.issue,
@@ -156,6 +160,7 @@ export function helpersOf(hub: RecoveredHubStorage, clock: Clock) {
           ),
         ],
         clock.ms,
+        rest,
       ),
 
     readChecks: (

@@ -770,7 +770,7 @@ export async function recoverStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config),
+        claimOperations(writer.mutate, read, now, held, config, options.start),
         offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now, config),
         Object.assign(

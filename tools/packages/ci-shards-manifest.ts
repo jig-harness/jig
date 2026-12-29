@@ -21,9 +21,10 @@
  *   and every `hub-postgres-*` and
  *   `postgres-*` file that no shard names
  * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-6`
- *   through `hub-postgres-storage-8`, kept in one half so two 3-worker runs
- *   never overlap), a host outage and host refusal, the Hub program walkthrough,
- *   and the PostgreSQL pause and flush walkthroughs
+ *   through `hub-postgres-storage-9`, kept in one half so two 3-worker runs
+ *   never overlap), a host outage and host refusal, the SQLite kept follow-up
+ *   kill walkthrough, the Hub program walkthrough, and the PostgreSQL pause and
+ *   flush walkthroughs
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so `planPackageHalves` keeps any shard's storage parts in one
@@ -315,7 +316,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
-          "tools/packages/followup-kept-kills.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
         ],
         requiredCases: {
@@ -349,10 +349,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "a green reviewer check needs a witness for this head",
             "readiness keeps a complete pinned comparison including previous paths",
             "a Hub restart keeps the comparison and original readiness expiry",
-          ],
-          "tools/packages/followup-kept-kills.test.ts": [
-            "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
-            "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
           ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
@@ -458,6 +454,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     "tools/packages/host-outage.test.ts": [
       "an issue whose host is away past its lease gets one draft, from the host that took it over",
     ],
+    "tools/packages/followup-kept-kills.test.ts": [
+      "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
+      "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
+    ],
     "tools/packages/dispatcher-host-refusal.test.ts": [
       "of one attempt's evidence does so with the recovery log on PostgreSQL",
       "of one attempt's evidence does so with the Hub's store on PostgreSQL",
@@ -487,6 +487,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
     ],
     "tools/packages/hub-postgres-storage-8.test.ts": [
       "every storage test of part 8 passes on PostgreSQL",
+    ],
+    "tools/packages/hub-postgres-storage-9.test.ts": [
+      "every storage test of part 9 passes on PostgreSQL",
     ],
   }),
 ];
