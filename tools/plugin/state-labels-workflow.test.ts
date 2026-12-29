@@ -3,7 +3,7 @@
  * request it replaces `converged` with `stale`, and it leaves a pull request
  * without `converged` as it is. The template leaves Jig for other
  * repositories, so it is held to the lints Jig holds its own workflows to
- * (M13's workflow conventions, M7's PR-target safety, actionlint where it is
+ * (M13's workflow conventions, M7's PR-target safety, arbitre where it is
  * installed), and its run script is run against a fake `gh`. It lives here
  * rather than in the skill's `__tests__/` because the lints are Jig's,
  * outside `plugin/`.
@@ -19,6 +19,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { arbitre, lintWorkflows } from "../../lib/test-helpers/arbitre.ts";
 import {
   expectSpawnExit,
   expectSpawnExitNot,
@@ -77,16 +78,11 @@ describe("the template passes Jig's workflow lints", () => {
     expectSpawnExit(result, 0, "pr-target");
   });
 
-  const actionlint = Bun.which("actionlint");
-  test.skipIf(actionlint === null && !process.env.CI)(
-    "actionlint (skipped locally without actionlint; mise.toml pins it)",
+  test.skipIf(arbitre === null && !process.env.CI)(
+    "arbitre (skipped locally without arbitre; mise.toml pins it)",
     () => {
-      expect(actionlint).not.toBeNull();
-      expectSpawnExit(
-        spawn([actionlint ?? "actionlint", template]),
-        0,
-        "actionlint",
-      );
+      expect(arbitre).not.toBeNull();
+      expectSpawnExit(lintWorkflows([template]), 0, "arbitre");
     },
   );
 });

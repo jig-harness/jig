@@ -609,6 +609,17 @@ status. A new area,
 or a new directory of tests, declares its profile and own tests in the same change, or
 its code runs the whole gate set.
 
+On Linux, shards take files by measured time, not by count
+([`scripts/test-timings.ts`](scripts/test-timings.ts)): each full run on `main`
+whose test legs all pass blends the times it took into one map. The map lives
+in GitHub's cache, never in the repository, and a pull request's run only reads
+it. Which files a shard takes depends on the map, so the `areas` job picks it
+once for the whole run. When it finds none, every shard splits by file count;
+when it found one and a shard cannot read it, that shard fails, and only a
+re-run of all jobs picks again. The nightly run on macOS and Windows splits by
+file count. To see a split locally, set `JIG_TEST_TIMINGS` to a map and run
+`bun run test --shard=<k>/<n>`.
+
 A slow hosted runner can turn a whole test shard red. When a red `gates` run
 on `main` or a pull request ends its first attempt,
 [`scripts/slow-runner/`](scripts/slow-runner/classify.ts) puts a red test job
@@ -1267,6 +1278,14 @@ A release goes like this:
    that would bring that version to `stable` runs. A rollback across a breaking release needs
    `-f across-breaking=true`, which applies to a rollback only. One `stable` request runs at a time; a second
    one made while another waits replaces it.
+
+   Either run also publishes jig-harness.dev again, whose pages about
+   installing and using Jig describe the version `stable` carries. When that
+   version is older than the site supports (`OLDEST` in
+   `website/src/lib/repository.ts`) or a check of the build fails, the website
+   run fails and the site stays as it was, also for later pushes to `main`,
+   until `stable` carries a version it can describe. To see it beforehand, run
+   `JIG_SITE_VERSION=v0.442.6 bun run build`, with its number, in `website/`.
 
 The workflows push, tag and move the channels as the `jig-release` GitHub
 App, the one actor `main`'s ruleset lets past its pull-request and check

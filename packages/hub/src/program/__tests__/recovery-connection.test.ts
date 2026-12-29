@@ -1,6 +1,10 @@
 // What a recovery log in PostgreSQL still says after it was closed.
 import { expect, test } from "bun:test";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { type AddressInfo, createServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { diagnostic } from "../failure.ts";
 import { connect } from "../recovery-connection.ts";
 
 /** One message of PostgreSQL's protocol. */
@@ -130,3 +134,33 @@ test("a log that was closed no longer tells the start what its clean-up meets", 
     server.close();
   }
 }, 20_000);
+
+// Root may enter every directory, and Windows has no such mode.
+test.skipIf(process.platform === "win32" || process.geteuid?.() === 0)(
+  "a log or a copy that cannot be looked at is named",
+  () => {
+    const root = mkdtempSync(join(tmpdir(), "jig-look-"));
+    const logPath = join(root, "log", "recovery-log.sqlite");
+    const copyPath = join(root, "copy", "recovery-copy.sqlite");
+    for (const name of ["log", "copy"]) mkdirSync(join(root, name));
+    try {
+      for (const [name, path] of [
+        ["log", logPath],
+        ["copy", copyPath],
+      ] as const) {
+        chmodSync(join(root, name), 0);
+        let said = "nothing";
+        try {
+          connect({ logPath, copyPath }, { log: () => undefined });
+        } catch (error) {
+          said = diagnostic(error);
+        }
+        expect(said).toStartWith(`log-unavailable: ${path}: `);
+        chmodSync(join(root, name), 0o700);
+      }
+    } finally {
+      for (const name of ["log", "copy"]) chmodSync(join(root, name), 0o700);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+);

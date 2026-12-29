@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm/sql";
 import { digestBytes, failure, success } from "../recovery-log/integrity.ts";
 import type {
   HostedRecoveryLog,
@@ -6,17 +7,21 @@ import type {
   RecoveryResult,
 } from "../recovery-log/port.ts";
 import {
+  changed,
   type Decision,
+  first,
   HubStorageError,
   identifier,
   isIdentifier,
   type Queries,
   readQuery,
   refuse,
+  safeInteger,
   unchanged,
 } from "./connection.ts";
 import { readVerifiedEvidence } from "./evidence.ts";
-import type { RecoveryPurge } from "./recovered.ts";
+import { canonicalJson, parseStoredJson } from "./records.ts";
+import type { RecoveryMutation, RecoveryPurge } from "./recovered.ts";
 
 /** A request's reason never changes, so it has one revision. */
 const revision = 1;
@@ -44,6 +49,51 @@ export type RequestReason =
   | { readonly state: "recorded"; readonly text: string }
   | { readonly state: "removed" };
 
+export interface RequestReasonRemovalAudit {
+  readonly actor: string;
+  readonly requestId: string;
+  readonly removedAtMs: number;
+}
+
+function readRemovalAudit(
+  tx: Queries,
+  requestId: string,
+): RequestReasonRemovalAudit | undefined {
+  const row = first<{ body: string }>(
+    tx,
+    sql`SELECT body FROM event_record WHERE p='directory' AND family='audit'
+      AND entity=${reasonObject(requestId)} AND binding='request-reason'
+      ORDER BY revision DESC LIMIT 1`,
+  );
+  if (!row) return undefined;
+  const body = parseStoredJson(row.body);
+  if (typeof body !== "object" || body === null || Array.isArray(body))
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub audit event",
+    );
+  const record = body as Record<string, unknown>;
+  if (
+    record.version !== 1 ||
+    !isIdentifier(record.actor) ||
+    record.action !== "request-reason.remove" ||
+    record.target !== requestId ||
+    record.decision !== "removing" ||
+    typeof record.recordedAtMs !== "number" ||
+    !Number.isSafeInteger(record.recordedAtMs) ||
+    record.recordedAtMs < 0
+  )
+    throw new HubStorageError(
+      "invalid-database",
+      "invalid stored Hub audit event",
+    );
+  return {
+    actor: record.actor,
+    requestId,
+    removedAtMs: record.recordedAtMs,
+  };
+}
+
 function decodeReason(bytes: Uint8Array): RecoveryResult<RequestReason> {
   try {
     const text = new TextDecoder("utf-8", {
@@ -57,11 +107,13 @@ function decodeReason(bytes: Uint8Array): RecoveryResult<RequestReason> {
 }
 
 export function requestReasonOperations(
+  mutate: RecoveryMutation,
   db: Queries,
   log: HostedRecoveryLog,
   fence: RecoveryFence,
   purge: RecoveryPurge,
   serving: () => boolean,
+  now: () => number,
   stored: (
     db: Queries,
     requestId: string,
@@ -112,6 +164,44 @@ export function requestReasonOperations(
           return request.reasonDigest === null ? unchanged : undefined;
         },
       );
+    },
+
+    /** Who removed a request's reason and when, if an audit record was saved. */
+    readRequestReasonRemoval(
+      requestId: string,
+    ): RequestReasonRemovalAudit | undefined {
+      if (!isIdentifier(requestId)) return undefined;
+      return readQuery(() => readRemovalAudit(db, requestId));
+    },
+
+    /**
+     * Durably reserve the original remover and time before erasing evidence.
+     * A later retry finds this record, so a crash between the independent
+     * purge and its local marker cannot replace the original attribution.
+     */
+    prepareRequestReasonRemoval(requestId: string, actor: string) {
+      const target = identifier(requestId);
+      const who = identifier(actor);
+      return mutate("directory", [], (tx) => {
+        const existing = readRemovalAudit(tx, target);
+        if (existing) return { ...unchanged, audit: existing };
+        const removedAtMs = safeInteger(now(), "Hub clock");
+        const body = canonicalJson({
+          version: 1,
+          actor: who,
+          action: "request-reason.remove",
+          target,
+          decision: "removing",
+          recordedAtMs: removedAtMs,
+          revision: 1,
+        });
+        tx.run(sql`INSERT INTO event_record (p,family,entity,revision,binding,occurred_ms,body)
+          VALUES ('directory','audit',${reasonObject(target)},1,'request-reason',${removedAtMs},${body})`);
+        return {
+          ...changed,
+          audit: { actor: who, requestId: target, removedAtMs },
+        };
+      });
     },
   };
 }

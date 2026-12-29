@@ -29,7 +29,11 @@ import {
   quarantined,
   trackerPartition,
 } from "./records.ts";
-import { type LinkedPull, linkedPullsInTheWay } from "./linked-pulls.ts";
+import {
+  closersDue,
+  type LinkedPull,
+  linkedPullsInTheWay,
+} from "./linked-pulls.ts";
 import type { RecoveryMutation } from "./recovered.ts";
 import { type HeldSources, sourceIds } from "./source-bindings.ts";
 import { checkReplay, replayIdentity, saveReplay } from "./replay.ts";
@@ -60,6 +64,8 @@ interface DispatchReplay {
 
 export interface ViewerDispatchCaller {
   readonly message: WorkDispatchRequest;
+  /** In place of the message's own, which the dispatch's reads may outdate. */
+  readonly expectedEvidenceRevision?: number;
   readonly access: ViewerAccess;
   readonly signal: AbortSignal;
   readonly verify: () => ViewerResult<undefined>;
@@ -162,7 +168,7 @@ export function checkTrackerQueue({
 function issueHoldRefusal(
   tx: Queries,
   labels: readonly string[],
-  repositoryId: string,
+  repositoryId: string | null,
 ): Extract<Decision, { ok: false }> | undefined {
   const holdLabels = repoHoldLabels(tx, repositoryId);
   if (holdLabels === null) return refuse("work-unavailable");
@@ -202,11 +208,24 @@ export function checkIssueReady(
     return refuse("stale-revision");
   const tracked =
     input.partition !== trackerPartition(terms.publishTo.sourceInstanceId);
+  return issueRefusal(tx, terms, item, tracked);
+}
+
+/** What the Hub's last read of an issue refuses, for an offer and for what Work
+ * says of a dispatch. */
+export function issueRefusal(
+  tx: Queries,
+  terms: Pick<OfferTerms, "workId" | "inputs" | "evaluated">,
+  item: SourceItemView,
+  tracked: boolean,
+): Extract<Decision, { ok: false }> | undefined {
+  const [input] = terms.inputs;
+  if (!input) return refuse("stale-evidence");
   if (isClosed(item, tracked)) return refuse("attempt-closed");
   const { issueLabels, blockedBy } = item.families;
   if (!issueLabels || issueLabels.coverage === "unknown")
     return refuse("work-unavailable");
-  const held = issueHoldRefusal(tx, item.labels, terms.publishTo.repositoryId);
+  const held = issueHoldRefusal(tx, item.labels, item.repositoryId);
   if (held) return held;
   if (!blockedBy || blockedBy.coverage === "unknown")
     return refuse("work-unavailable");
@@ -306,6 +325,10 @@ export function viewerDispatchOperations(
       return readQuery(() => linkedPullsInTheWay(read, workId));
     },
 
+    /** Whether the issue must be read again before it can start by itself. */
+    closersDue: (workId: string, nowMs: number): boolean =>
+      readQuery(() => closersDue(read, workId, nowMs)),
+
     /** The configured base branch at the commit of the last stored offer.
      * With no configured branch, an earlier offer does not show which branch
      * is the default one now. */
@@ -348,7 +371,8 @@ export function viewerDispatchOperations(
 
     /** Atomically validate viewer grant, replay, quarantine, obstacles,
      * revision, labels and blockers, then record one offer and replay receipt. */
-    dispatchViewerWork(terms: OfferTerms, caller: ViewerDispatchCaller) {
+    dispatchViewerWork(asked: OfferTerms, caller: ViewerDispatchCaller) {
+      const terms = { ...asked, byPerson: true as const };
       const { offerId } = terms;
       const sources = helpers.offerSources(terms);
       const { message, access } = caller;
@@ -383,7 +407,8 @@ export function viewerDispatchOperations(
           const issueProblem = checkIssueReady(
             tx,
             terms,
-            message.payload.expectedEvidenceRevision,
+            caller.expectedEvidenceRevision ??
+              message.payload.expectedEvidenceRevision,
           );
           if (issueProblem) return issueProblem;
           const stored = helpers.recordOffer(tx, terms, targets, nowMs);

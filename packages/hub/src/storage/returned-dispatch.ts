@@ -46,6 +46,10 @@ const returned = (workId: SQL) => sql`FROM work_order AS b
       WHERE c.p=b.p AND c.target=b.work_id AND c.action='retry'
         AND json_extract(c.arguments,'$.attempt')>=d.attempt_no)`;
 
+/** Whether a try of a dispatch came back, without a look at a later close. */
+export const dispatchReturned = (workId: SQL) =>
+  sql`EXISTS (SELECT 1 ${returned(workId)})`;
+
 /** Work that is no source item has a target of another form. */
 const targetPart = (index: 0 | 1) =>
   sql.raw(

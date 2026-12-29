@@ -5,7 +5,7 @@
  */
 import { modules, profiles } from "./data/index.ts";
 import { LEVEL_NAME, type Level } from "./data/modules.ts";
-import { levelRank } from "./view.ts";
+import { levelRank } from "./presentation.ts";
 
 interface PlanRow {
   id: string;
