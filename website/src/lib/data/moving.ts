@@ -109,58 +109,85 @@ function requireHistory(root: string, since: number): void {
     );
 }
 
-/** The newest first; empty when no readable note came in the last days. */
-export function newThings(root: string): NewThing[] {
-  const since =
-    Number(git(root, ["log", "-1", "--format=%ct"])) - DAYS * 86_400;
-  requireHistory(root, since);
-  const log = git(root, [
+interface Commit {
+  hash: string;
+  date: string;
+  /** What it did to each file, `A`, `M` or `D`, and the file. */
+  files: (readonly [string, string])[];
+}
+
+/** The commits of the days the page covers, the newest first. */
+function commitsSince(root: string, since: number): Commit[] {
+  return git(root, [
     "log",
     "--no-renames",
     "--name-status",
     "--format=@%H %cs",
     `--since=${since}`,
-  ]);
-  // Newest first, so a note's last text and its end are known at its start.
-  const texts = new Map<string, string>();
-  const ends = new Map<string, "released" | "withdrawn">();
-  return log
+  ])
     .split(/^@/m)
     .slice(1)
-    .flatMap((block) => {
+    .map((block) => {
       const [head = "", ...lines] = block.split("\n");
-      const [commit = "", date = ""] = head.split(" ");
-      const files = lines.filter(Boolean).map((l) => l.split("\t"));
-      const paths = files.map(([, path = ""]) => path);
-      const things: NewThing[] = [];
-      for (const [kind, path = ""] of files) {
-        if (!/^changes\/(?!README).+\.md$/.test(path)) continue;
-        if (kind === "D") {
-          const end = paths.includes("CHANGELOG.md") ? "released" : "withdrawn";
-          ends.set(path, end);
-          texts.delete(path);
-          continue;
-        }
-        if (!texts.has(path)) texts.set(path, commit);
-        if (kind !== "A") continue;
-        const at = texts.get(path);
-        const end = ends.get(path);
-        texts.delete(path);
-        ends.delete(path);
-        if (end === "withdrawn") continue;
-        const note = git(root, ["show", `${at}:${path}`]);
-        const forTheHub = paths.some(
-          (p) => PACKAGES.test(p) && !PLUGIN.test(p),
-        );
-        if (forTheHub && OFF_ON_THE_HUB.test(note)) continue;
-        for (const text of readable(note)) {
-          const part = partOf(text, paths);
-          // A skill's note that a release has taken stands in that release.
-          if (!part || (part === "skills" && end === "released")) continue;
-          const href = `${REPO_URL}/blob/${at}/${path}`;
-          things.push({ date, part, text, href });
-        }
-      }
-      return things;
+      const [hash = "", date = ""] = head.split(" ");
+      const files = lines.filter(Boolean).map((line) => {
+        const [kind = "", path = ""] = line.split("\t");
+        return [kind, path] as const;
+      });
+      return { hash, date, files };
     });
+}
+
+interface Note {
+  path: string;
+  date: string;
+  /** The files of the commit that added it. */
+  beside: readonly string[];
+  /** The newest commit that wrote it. */
+  at: string;
+  /** What deleted it, if anything did. */
+  end?: "released" | "withdrawn";
+}
+
+/** The notes those commits added, each with what later ones did to it. */
+function notesIn(commits: readonly Commit[]): Note[] {
+  const later = new Map<string, Partial<Pick<Note, "at" | "end">>>();
+  return commits.flatMap(({ hash, date, files }) => {
+    const beside = files.map(([, path]) => path);
+    const end = beside.includes("CHANGELOG.md") ? "released" : "withdrawn";
+    return files.flatMap(([kind, path]) => {
+      if (!/^changes\/(?!README).+\.md$/.test(path)) return [];
+      const known =
+        kind === "D" ? ({ end } as const) : { at: hash, ...later.get(path) };
+      later.set(path, known);
+      if (kind !== "A") return [];
+      return [{ path, date, beside, at: hash, ...known }];
+    });
+  });
+}
+
+/** Whether a note speaks of what the hub has switched off. */
+const isOff = (text: string, { beside }: Note) =>
+  OFF_ON_THE_HUB.test(text) &&
+  beside.some((path) => PACKAGES.test(path) && !PLUGIN.test(path));
+
+/** The newest first; empty when no readable note came in the last days. */
+export function newThings(root: string): NewThing[] {
+  const since =
+    Number(git(root, ["log", "-1", "--format=%ct"])) - DAYS * 86_400;
+  requireHistory(root, since);
+  return notesIn(commitsSince(root, since)).flatMap((note) => {
+    const { path, date, beside, at, end } = note;
+    if (end === "withdrawn") return [];
+    const whole = git(root, ["show", `${at}:${path}`]);
+    if (isOff(whole, note)) return [];
+    const href = `${REPO_URL}/blob/${at}/${path}`;
+    return readable(whole).flatMap((text) => {
+      const part = partOf(text, beside);
+      // A skill's note that a release has taken stands in that release.
+      return !part || (part === "skills" && end === "released")
+        ? []
+        : [{ date, part, text, href }];
+    });
+  });
 }
