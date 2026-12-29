@@ -11,9 +11,9 @@ import {
 import { consumerRoot, layeredConfig, OVERLAY_RELPATH } from "../consumer.ts";
 import { JigError } from "../errors.ts";
 import {
-  absenceReason,
   type RepositoryFile,
   repositoryFile,
+  requireNothingConfigured,
 } from "./judgment-file.ts";
 
 /** Integration branch resolved by the driver for a stacked pull request. */
@@ -99,12 +99,7 @@ function repositoryPolicy(
       "config-invalid",
       `drive policy cannot read the ${branch} branch's configuration: ${result.from === "unreadable" ? result.reason : "no snapshot is available"}`,
     );
-  const absence = result.absent === true ? absenceReason(file, commit) : null;
-  if (absence !== null)
-    throw new JigError(
-      "config-invalid",
-      `the ${branch} branch has no configuration to judge by: ${absence}. Commit the file itself to that branch, or let JIG_OVERLAY name a file outside the repository`,
-    );
+  if (result.absent === true) requireNothingConfigured(file, commit, branch);
   const snapshot = {
     values: result.values,
     source: `${path} at ${commit.slice(0, 12)} (${branch} branch)`,

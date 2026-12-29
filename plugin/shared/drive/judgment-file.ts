@@ -19,18 +19,26 @@ export interface RepositoryFile {
   path: string;
 }
 
+/** What git prints in `root`; a call that fails stops the drive with its reason. */
+function gitOutput(root: string, ...args: string[]): string {
+  const read = gitIn(root, args, process.env);
+  if ("error" in read)
+    throw new JigError(
+      "config-invalid",
+      `drive policy cannot read the repository of ${root}: ${read.error}`,
+    );
+  return read.out;
+}
+
 const tops = new Map<string, string>();
 
 function topOf(root: string): string {
   const known = tops.get(root);
   if (known !== undefined) return known;
-  const read = gitIn(root, ["rev-parse", "--show-toplevel"], process.env);
-  if ("error" in read)
-    throw new JigError(
-      "config-invalid",
-      `drive policy cannot find the repository of ${root}: ${read.error}`,
-    );
-  const top = read.out.replace(/\r?\n$/, "");
+  const top = gitOutput(root, "rev-parse", "--show-toplevel").replace(
+    /\r?\n$/,
+    "",
+  );
   tops.set(root, top);
   return top;
 }
@@ -47,53 +55,70 @@ export function repositoryFile(root: string): RepositoryFile | null {
   return path === null ? null : { top, path };
 }
 
+type Entry =
+  | { kind: "folder" | "file" | "nothing" }
+  | { kind: "link"; target: string }
+  /** Whatever lies there is not in this repository at that commit. */
+  | { kind: "elsewhere"; by: string };
+
+const OUTSIDE: Entry = {
+  kind: "elsewhere",
+  by: "a link out of the repository",
+};
+
+/** What `commit` holds at `path`, from the repository's top; a link is not followed. */
+function entryAt(top: string, commit: string, path: string): Entry {
+  if (path === ".") return { kind: "folder" };
+  if (/^\.\.(?:\/|$)/.test(path)) return OUTSIDE;
+  const tree = `${commit}^{commit}`;
+  const listed = gitOutput(top, "ls-tree", "--full-tree", tree, "--", path);
+  switch (listed.slice(0, 6)) {
+    case "":
+      return { kind: "nothing" };
+    case "040000":
+      return { kind: "folder" };
+    case "160000":
+      return { kind: "elsewhere", by: "a submodule" };
+    case "120000": {
+      const target = gitOutput(top, "cat-file", "blob", `${commit}:${path}`);
+      return win32.isAbsolute(target) ? OUTSIDE : { kind: "link", target };
+    }
+    default:
+      return { kind: "file" };
+  }
+}
+
 /**
- * Why git does not list a file at `path` although `commit` leads to one, or
- * may: through a link or into a submodule. `null` when there is none.
+ * What hides a file at `path` from git although `commit` leads to one, or may:
+ * a link or a submodule on the way. `null` when there is no such file.
  */
-function outOfSight(
+function hiddenBy(
   { top, path }: RepositoryFile,
   commit: string,
 ): string | null {
   const rest = path.split("/");
   let at = ".";
   let links = 0;
-  while (rest.length > 0) {
-    const next = posix.join(at, rest.shift() as string);
-    if (next === ".." || next.startsWith("../"))
-      return `${path} lies behind a link out of the repository`;
-    if (next === ".") {
-      at = next;
-      continue;
+  while (links <= MOST_LINKS) {
+    const name = rest.shift();
+    if (name === undefined) return null;
+    const next = posix.join(at, name);
+    const entry = entryAt(top, commit, next);
+    switch (entry.kind) {
+      case "folder":
+        at = next;
+        break;
+      case "link":
+        links++;
+        rest.unshift(...entry.target.split("/"));
+        break;
+      case "elsewhere":
+        return entry.by;
+      default:
+        return entry.kind === "file" && rest.length === 0 ? "a link" : null;
     }
-    const listed = gitIn(
-      top,
-      ["ls-tree", "--full-tree", `${commit}^{commit}`, "--", next],
-      process.env,
-    );
-    if ("error" in listed) return listed.error;
-    const mode = listed.out.slice(0, 6);
-    if (mode === "160000") return `${path} lies in a submodule`;
-    if (mode === "120000") {
-      const link = gitIn(
-        top,
-        ["cat-file", "blob", `${commit}:${next}`],
-        process.env,
-      );
-      if ("error" in link) return link.error;
-      if (win32.isAbsolute(link.out))
-        return `${path} lies behind a link out of the repository`;
-      if (++links > MOST_LINKS) return `${path} lies behind links in a circle`;
-      rest.unshift(...link.out.split("/"));
-      continue;
-    }
-    if (mode !== "040000")
-      return mode !== "" && rest.length === 0
-        ? `${path} lies behind a linked folder`
-        : null;
-    at = next;
   }
-  return null;
+  return "links in a circle";
 }
 
 /**
@@ -103,19 +128,28 @@ function outOfSight(
  * the checkout unknown to git, was meant to configure the drive. Without it
  * the drive would ask for no reviewer and no check.
  */
-export function absenceReason(
-  file: RepositoryFile,
-  commit: string,
-): string | null {
+function absenceReason(file: RepositoryFile, commit: string): string | null {
   const { top, path } = file;
-  const hidden = outOfSight(file, commit);
-  if (hidden !== null) return hidden;
+  const hidden = hiddenBy(file, commit);
+  if (hidden !== null) return `${path} lies behind ${hidden}`;
   if (nonEmpty(process.env.JIG_OVERLAY) !== undefined)
     return `JIG_OVERLAY names ${path}, which is not committed there`;
   if (!existsSync(join(top, path))) return null;
-  const known = gitIn(top, ["ls-files", "--", path], process.env);
-  if ("error" in known) return known.error;
-  return known.out.trim() === ""
+  return gitOutput(top, "ls-files", "--", path).trim() === ""
     ? `${path} is in the checkout, but git does not track it there`
     : null;
+}
+
+/** Stop the drive unless the lack of `file` at `commit`, of the `branch` branch, means that nothing is configured. */
+export function requireNothingConfigured(
+  file: RepositoryFile,
+  commit: string,
+  branch: string,
+): void {
+  const reason = absenceReason(file, commit);
+  if (reason !== null)
+    throw new JigError(
+      "config-invalid",
+      `the ${branch} branch has no configuration to judge by: ${reason}. Commit the file itself to that branch, or let JIG_OVERLAY name a file outside the repository`,
+    );
 }

@@ -422,7 +422,7 @@ describe("a base without the configuration file", () => {
     [
       "a link to the folder that holds it",
       (config) => symlinkSync("settings", config),
-      "lies behind a linked folder",
+      "lies behind a link. ",
     ],
     [
       "a link out of the repository",
@@ -430,9 +430,14 @@ describe("a base without the configuration file", () => {
       "lies behind a link out of the repository",
     ],
     [
+      "an absolute link",
+      (config) => symlinkSync(join(tmpRoot, "absolute"), config),
+      "lies behind a link out of the repository",
+    ],
+    [
       "a submodule",
       (config) => submodule(config, "jig.yaml"),
-      "lies in a submodule",
+      "lies behind a submodule",
     ],
     [
       "a link into a submodule",
@@ -440,7 +445,7 @@ describe("a base without the configuration file", () => {
         submodule(join(dir, "vendor"), "conf/jig.yaml");
         symlinkSync("vendor/conf", config);
       },
-      "lies in a submodule",
+      "lies behind a submodule",
     ],
     [
       "a link in a circle",
@@ -514,7 +519,7 @@ describe("a repository root below the top of the checkout", () => {
   test("stops the drive when it lies in no repository", () => {
     expect(
       refusal(repo, { ...passEnv({ base }), JIG_CONSUMER_ROOT: tmpRoot }),
-    ).toContain("cannot find the repository");
+    ).toContain("cannot read the repository");
   });
 });
 

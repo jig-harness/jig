@@ -602,7 +602,7 @@ function gitTimeoutMs(env: Env): number {
 export function gitIn(
   root: string,
   args: string[],
-  env: Env,
+  env: Readonly<Record<string, string | undefined>>,
 ): { out: string } | { error: string } {
   // `--no-replace-objects`: a `refs/replace/*` ref in the clone would
   // otherwise substitute another object for the base commit's tree or file.
