@@ -193,6 +193,20 @@ describe("the isolation scan", () => {
     });
   });
 
+  test("knows a built-in that the runtime lists only by its full name", () => {
+    expect(
+      issuesOf({
+        full: 'import { backup } from "node:sqlite";\nexport const b = backup;\n',
+        bare: 'import sqlite from "sqlite";\nexport const s = sqlite;\n',
+        unknown: 'import x from "node:not-there";\nexport const y = x;\n',
+      }),
+    ).toEqual({
+      full: undefined,
+      bare: refused("sqlite"),
+      unknown: refused("node:not-there"),
+    });
+  });
+
   test("refuses the modules and workers that load a file by a path it does not see", () => {
     const load = `loader.module(${HELPER}, () => ({}));\n`;
     const mocks = {

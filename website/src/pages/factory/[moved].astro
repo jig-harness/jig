@@ -14,14 +14,16 @@ const places = [...new Set(Object.values(anchors))].filter((a) => a !== to);
 ---
 
 <!doctype html>
-<html lang="en">
+<html lang="en" data-to={to} data-moved={JSON.stringify(anchors)}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex" />
     <title>{title} · Jig Harness</title>
     <link rel="canonical" href={to} />
-    <script is:inline define:vars={{ to, anchors }}>
+    <script is:inline>
+      const { to, moved } = document.documentElement.dataset;
+      const anchors = JSON.parse(moved);
       let id = "";
       try {
         id = decodeURIComponent(location.hash.slice(1));

@@ -503,6 +503,53 @@ The backup does not contain the recovery log, and cannot be restored without it.
 bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 ```
 
+A backup writes at most 100 MiB a second, so that the Hub's own writes on the
+same disk do not wait long behind it. With its checks and the rehearsal, a backup
+of 5 GiB took about 2.5 minutes in a trial, instead of 1 at full speed. Set
+another whole number, from 1 to 10,000, in the Hub's configuration:
+
+```json
+"backupMiBPerSecond": 100
+```
+
+Take this line out before you return to a release from before the setting. With
+the line still there, that release's `start` prints only `invalid-configuration`
+and does not name it, and its `doctor` says that the settings are ok.
+
+The Hub cannot shorten the file that ends in `-wal` while the copy is made, so a
+slower backup lets that file grow for longer.
+
+The disk of the backup needs room for the database twice, since the rehearsal
+works on a copy of its own, and 256 MiB that stay free. With less, `backup`
+refuses as `storage-unavailable`, names the folder and leaves nothing there. A
+backup that is killed never leaves an unfinished file under the name you gave.
+Its folder, whose name begins with `hub-backup-unfinished-`, stays until the next
+backup to the same place removes it. One killed in its first or last moments can
+leave such a folder without a copy in it; delete that yourself.
+
+The copy is made page by page, so it is as large as the database file, and it
+holds what stands in the unused parts of that file. The Hub overwrites each row
+that it deletes, also after a [purge](#reading-measurements) or at the end of its
+retention. Three things can stay readable in the file and in its backups, for a
+program that looks for them, until the Hub uses their place again:
+
+- rows that a release from before this rule deleted;
+- old copies of rows that an upgrade of the database moved to a new table;
+- in rare cases a single index entry, such as the identifier of an event.
+
+For a small copy without any of them, let SQLite write one from the finished
+backup:
+
+```sh
+umask 077
+sqlite3 -readonly /srv/backups/hub.sqlite \
+  "VACUUM INTO '/mnt/other/hub-small.sqlite'"
+```
+
+`restore` takes the small file like the first one. Write it to another disk than
+the Hub's, because this command keeps to no rate. Then delete the first file.
+The Hub's own database stays as it is.
+
 To restore it:
 
 1. Stop the Hub, keep it from starting again by itself, and verify the Hub
@@ -1456,8 +1503,40 @@ The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
-killed or stops because it could not account for a process, and only then does
+killed or ends in any other way that nobody asked for, and only then does
 systemd start it again. Without that guard `run` refuses to start.
+
+Systemd starts the dispatcher again five seconds after every end, however often
+it ends and also when it ends with success. Only `systemctl --user stop` and a
+dispatcher that was replaced (exit code 3) end the unit, so stop it with
+`systemctl` and not with `kill`.
+
+When `main.js` or `bun` is missing, empty or not open to the user, another start
+can't help, so one start waits for it and looks every five seconds. Once both
+files are there, after an update, a repair, or a disk that was mounted late, the
+dispatcher runs within about ten seconds, and nobody has to start it. Systemd
+read `agent.env` before the wait, so the start that waited ends with an error,
+and a new one reads the file again. In that moment the journal shows the line
+`program-back`, systemd's lines about a start that failed with status 1, and five
+seconds later the new start. That is as intended.
+
+During the wait the unit is `active`, although no dispatcher runs, and
+the host is silent on the Hub. `systemctl --user status jig-dispatcher` shows
+the line `program-unusable` with the path, which comes again every five minutes.
+Install the dispatcher again. If the path of `main.js` or `bun` changed, print
+and install the unit again too. A file that is damaged but not empty is started
+every five seconds until it is repaired.
+
+Only the program is waited for. When it is there and `agent.env` is not, the
+dispatcher starts without that sign-in. Restart the unit after you write or
+change `agent.env`.
+
+An upgrade doesn't change a unit that is already installed. A unit from before
+this behavior starts a missing program again every five seconds without end. A
+dispatcher that runs in such a unit writes `unit-outdated` to its journal at
+each start. Print and install the unit again as above, run
+`systemctl --user daemon-reload`, and restart the dispatcher. The new unit also
+runs an older dispatcher, so a way back needs no other unit.
 
 Within the unit each attempt has a control group of its own, the kernel's list of
 its processes, which the line
@@ -5575,7 +5654,9 @@ the host.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
-facts once it is restored.
+facts once it is restored. The removed rows are overwritten in the database file,
+with [few exceptions](#back-up-and-restore). A backup from before the purge still
+holds them, so delete it when they must be gone.
 
 ### Limits of the measurements
 
@@ -5607,8 +5688,9 @@ facts once it is restored.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. The recovery log keeps the
-  images of the removed rows until its own retention ends.
+- A purge withdraws the whole day it falls in. The recovery log and its
+  copy keep the images of the removed rows. Nothing removes those from the log
+  yet.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The

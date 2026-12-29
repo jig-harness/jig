@@ -2,9 +2,9 @@
 // How far the hub is, in one sentence. It stands wherever a page describes
 // the hub, so no reader takes the hub for something they can install. The
 // version is read from the repository.
-import { currentRelease } from "../lib/site.ts";
+import { installable } from "../lib/site.ts";
 
-const { version } = currentRelease();
+const { version } = installable();
 ---
 
 <p class="hub-status">
