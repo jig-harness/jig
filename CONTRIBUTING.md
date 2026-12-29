@@ -610,13 +610,15 @@ or a new directory of tests, declares its profile and own tests in the same chan
 its code runs the whole gate set.
 
 Every shard takes its files by count. A run on `main` whose gate-set and
-drive-pr legs all pass also blends the times those legs kept of their files
-into one map ([`scripts/test-timings.ts`](scripts/test-timings.ts)), which lives
-in GitHub's cache, never in the repository. No CI shard is cut by it: Bun cuts by time in
-the order of the file paths, so a shard gets neighbouring files, and those that
-start many processes slow each other past their time limits. A split by time has
-to keep such files apart. To see what the map would give a shard, set
-`JIG_TEST_TIMINGS` to a map and run `bun run test --shard=<k>/<n>`.
+drive-pr legs all pass also tries to blend the times those legs kept of their
+files into one map ([`scripts/test-timings.ts`](scripts/test-timings.ts)), which
+lives in GitHub's cache, never in the repository; when keeping or blending them
+fails, the run still passes and the map keeps its older times. No CI shard is
+cut by it: Bun cuts by time in the order of the file paths, so a shard gets
+neighbouring files, and those that start many processes can slow each other past
+their time limits. A split by time has to keep such files apart. To see what the
+map would give a shard, set `JIG_TEST_TIMINGS` to a map and run
+`bun run test --shard=<k>/<n>`.
 
 A slow hosted runner can turn a whole test shard red. When a red `gates` run
 on `main` or a pull request ends its first attempt,

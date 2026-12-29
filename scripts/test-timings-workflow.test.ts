@@ -74,10 +74,15 @@ const runsShard = (job: Job, step: Step) =>
     { ...job.env, ...step.env }.JIG_GATES_TEST_SHARD !== undefined);
 
 test("no workflow cuts a shard by recorded times", () => {
-  // The parsed file: a comment may name them, and a quoted key is read as is.
+  // The parsed file, so that a comment may name them, without its quotes and
+  // backslashes, which a shell takes out of a flag. A name put together from
+  // variables is not seen.
   for (const file of readdirSync(WORKFLOWS))
     expect(
-      JSON.stringify(load(readFileSync(join(WORKFLOWS, file), "utf8"))),
+      JSON.stringify(load(readFileSync(join(WORKFLOWS, file), "utf8"))).replace(
+        /['"\\]/g,
+        "",
+      ),
     ).not.toMatch(/--timings|JIG_TEST_TIMINGS/);
 });
 
