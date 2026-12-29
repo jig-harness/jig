@@ -96,7 +96,12 @@ async function world(
   async function read(
     sourceRevision: number,
     facts: object = {},
-    { project = PROJECT, item = ITEM, seenAt = 220 } = {},
+    {
+      project = PROJECT,
+      item = ITEM,
+      seenAt = 220,
+      doneAt = seenAt as number | null,
+    } = {},
   ) {
     expect(
       await hub.recordSourceObservation({
@@ -122,8 +127,10 @@ async function world(
     ).toEqual(accepted);
     const position = hub.nextSourceInvalidation(partition);
     if (!position) throw new TypeError("expected the recorded read");
+    // Kept, and not told to the work yet.
+    if (doneAt === null) return position;
     expect(await hub.applySourceInvalidation(position)).toEqual(accepted);
-    expect(await hub.confirmSourceInvalidation(position, 220)).toEqual(
+    expect(await hub.confirmSourceInvalidation(position, doneAt)).toEqual(
       accepted,
     );
     return position;
@@ -264,6 +271,18 @@ async function world(
     giveBack,
     onIssue,
     offer,
+    /** Somebody changed the issue in this project, says a webhook. */
+    async announce(project: string) {
+      expect(
+        await hub.recordWebhookDelivery({
+          partition,
+          target: JSON.stringify([project, ITEM]),
+          authenticatedIdentity: "webhook",
+          bodyDigest: DIGEST,
+          receivedAtMs: 220,
+        }),
+      ).toEqual(accepted);
+    },
     current: () =>
       hub.readUpToDate({
         partition,
@@ -703,6 +722,9 @@ test("an issue read in another project ends the old project's attempt", async ()
   const ours = { assignee: "Our account", assigneeId: OURS };
   await w.read(120, ours);
   expect(await all()).toEqual(goesOn);
+  // An announcement there is still to be read, and says nothing by itself.
+  await w.announce(ELSEWHERE.project);
+  expect(await all()).toEqual(goesOn);
   // Other issues of the other project say nothing about this one.
   await w.read(130, {}, { ...ELSEWHERE, item: "10043" });
   await w.read(130, {}, { ...ELSEWHERE, item: "1004" });
@@ -728,20 +750,24 @@ test("the publication's writes end too when the issue was moved", async () => {
   expect(await w.ask(LINK)).toEqual(STALE);
 });
 
-test("only a read of the other project made at the admission's or later counts", async () => {
-  for (const [seenAt, starts] of [
-    [219, "starts"],
-    [220, STALE.code],
-  ] as const) {
+// A read is known by its start, and its answer can be as late as its end.
+test.each([
+  ["ended before", 210, 219, "starts"],
+  ["ran on into", 210, 220, STALE.code],
+  ["is not yet told to the work since", 210, null, STALE.code],
+  ["began after", 221, 222, STALE.code],
+])(
+  "a read of the other project that %s the admission's",
+  async (_, seenAt, doneAt, starts) => {
     using f = recoveryFixture();
     using w = await world(f);
-    await w.read(130, {}, { ...ELSEWHERE, seenAt });
+    await w.read(130, {}, { ...ELSEWHERE, seenAt, doneAt });
     expect([await w.start(), w.current()]).toEqual([
       starts,
       starts === "starts",
     ]);
-  }
-});
+  },
+);
 
 test("the old project's copy of a moved issue is not offered", async () => {
   using f = recoveryFixture();

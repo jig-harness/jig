@@ -1,6 +1,6 @@
 import { closingNeverRead } from "./closing-unread.ts";
 import { epicWorkDelivery } from "./source-epic-work.ts";
-import { addInvalidation } from "./source-fence.ts";
+import { addInvalidation, trustedDelta } from "./source-fence.ts";
 import {
   type CiObservation,
   type ForgeObservation,
@@ -469,12 +469,13 @@ export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
 }
 
 /**
- * Whether the Hub read this Jira issue in another project when it made the read
- * at this position, or later. The issue's ID stays when a person moves it, and
- * its work belongs to the project. So the old project's copy no longer counts,
- * also for an attempt whose issue was moved back since. Only the time of the
- * Hub's reads orders two copies: each counts its revisions by itself.
- * It seeks the key once per project of the site.
+ * Whether the Hub read this Jira issue in another project during the read at
+ * this position, or later. The issue's ID stays when a person moves it, and its
+ * work belongs to the project. So the old project's copy no longer counts, also
+ * for an attempt whose issue was moved back since. Each copy counts its
+ * revisions by itself, so only the Hub's clock orders two. It keeps the start of
+ * a read, whose answer can be later, so the other read is held to its end.
+ * This seeks the key once per project of the site.
  */
 function readInOtherProject(
   tx: Queries,
@@ -488,15 +489,18 @@ function readInOtherProject(
       UNION ALL SELECT (SELECT min(target) FROM source_fence WHERE p=${partition}
         AND target>json_array(json_extract(known.target,'$[0]'))) FROM known
       WHERE known.target IS NOT NULL
-    ) SELECT 1 FROM known JOIN observation AS o ON o.p=${partition} AND o.source='tracker'
-      AND o.event_id='trusted:' || json_array(
+    ) SELECT 1 FROM known JOIN invalidation AS other ON other.p=${partition}
+      AND other.target=json_array(
         json_extract(known.target,'$[0]'),json_extract(${target},'$[1]'))
-    WHERE known.target IS NOT NULL AND o.binding<>${target}
-      AND o.observed_ms>=(SELECT own.observed_ms FROM invalidation AS i
+    WHERE known.target IS NOT NULL AND other.target<>${target}
+      AND ${trustedDelta("other")}='trusted'
+      AND (other.applied_ms IS NULL OR other.applied_ms>=(
+        SELECT own.observed_ms FROM invalidation AS i
         JOIN observation AS own ON own.p=i.p AND own.source='tracker'
-          AND own.event_id='trusted:' || i.target
+          AND own.event_id IN ('trusted:' || i.target,i.target)
           AND own.revision=CAST(json_extract(i.delta,'$.sourceRevision') AS INTEGER)
-        WHERE i.p=${partition} AND i.target=${target} AND i.watermark=${watermark}) LIMIT 1`,
+        WHERE i.p=${partition} AND i.target=${target} AND i.watermark=${watermark}
+        ORDER BY own.event_id=i.target LIMIT 1)) LIMIT 1`,
   );
 }
 
