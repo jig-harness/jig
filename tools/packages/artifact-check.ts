@@ -24,14 +24,18 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative, sep } from "node:path";
 import { isBuiltin } from "node:module";
-import { analyze } from "eslint-scope";
 import { parseSync } from "oxc-parser";
 import { isRecord } from "../../lib/record.ts";
 import {
   type AstNode,
+  commonJsScopes,
   isNode,
   literalValue,
   propertyName,
+  type ReadProgram,
+  readProgram,
+  type Scopes,
+  scopesOf,
   walkAst,
 } from "./artifact-tree.ts";
 import { workerProgramProblems, workerPrograms } from "./artifact-workers.ts";
@@ -325,9 +329,7 @@ function isLoaderShape(node: AstNode, parent: AstNode): boolean {
  */
 const SHADOWABLE = new Set([...ROOT_NAMES, "module"]);
 
-type Variable = ReturnType<
-  typeof analyze
->["scopes"][number]["variables"][number];
+type Variable = Scopes[number]["variables"][number];
 
 /** A script's top-level `var`: CommonJS keeps the runtime's value under it. */
 const isRuntimeVar = (variable: Variable): boolean =>
@@ -337,16 +339,7 @@ const isRuntimeVar = (variable: Variable): boolean =>
   );
 
 /** Where each of the code's own variables is declared and read. */
-function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
-  // CommonJS runs a script inside a function, so it gets that scope here too.
-  const { scopes } = analyze(
-    program as unknown as Parameters<typeof analyze>[0],
-    {
-      ecmaVersion: 2026,
-      sourceType: isModule ? "module" : "script",
-      nodejsScope: !isModule,
-    },
-  );
+function ownNameStarts(scopes: Scopes, isModule: boolean): Set<unknown> {
   const own = scopes
     .flatMap((scope) => scope.variables)
     .filter(
@@ -371,8 +364,15 @@ function ownNameStarts(program: AstNode, isModule: boolean): Set<unknown> {
  * hands such a variable is refused where it is handed over. An identifier is
  * matched by its position, which a shorthand property's key shares.
  */
-function renameDeclaredNames(program: AstNode, isModule: boolean): void {
-  const own = ownNameStarts(program, isModule);
+function renameDeclaredNames({
+  program,
+  scopes,
+}: Pick<ReadProgram, "program" | "scopes">): void {
+  const isModule = program.sourceType === "module";
+  const own = ownNameStarts(
+    isModule ? (scopes ?? scopesOf(program)) : commonJsScopes(program),
+    isModule,
+  );
   walkAst(program, (node) => {
     if (
       node.type === "Identifier" &&
@@ -526,19 +526,15 @@ function problemAt(
  */
 function staticProblems(
   file: string,
-  text: string,
-  sourceType: "module" | "commonjs" | undefined,
+  read: ReadProgram,
   allowed: ReadonlySet<string>,
   allowHubServer: boolean,
 ): string[] {
-  const parsed = parseSync(file, text, { range: true, sourceType });
-  if (parsed.errors.length > 0 || !isNode(parsed.program))
-    return [
-      `${file} cannot be parsed: ${parsed.errors.map((e) => e.message).join("; ")}`,
-    ];
+  if (read.errors.length > 0)
+    return [`${file} cannot be parsed: ${read.errors.join("; ")}`];
   const problems = new Set<string>();
-  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
-  walkAst(parsed.program, (node, parent) => {
+  renameDeclaredNames(read);
+  walkAst(read.program, (node, parent) => {
     const problem = problemAt(file, node, allowed, allowHubServer);
     if (problem !== undefined) problems.add(problem);
     if (isComputedReach(node) || isUnreadableValue(node, parent))
@@ -604,7 +600,7 @@ function computedPluginLoads(file: string, text: string): string[] | null {
   const parsed = parseSync(file, text, { lang: "js", range: true });
   if (parsed.errors.length || !isNode(parsed.program)) return null;
   const problems = new Set<string>();
-  renameDeclaredNames(parsed.program, parsed.program.sourceType === "module");
+  renameDeclaredNames({ program: parsed.program });
   walkAst(parsed.program, (node, parent) => {
     if (
       isUnreadableValue(node, parent) ||
@@ -745,17 +741,27 @@ function fileProblems(
   const allowed = modulesFor(manifest.name);
   const allowHubServer =
     options.expectedPackage === "@jig/hub" && manifest.name === "@jig/hub";
-  const check = (name: string, program: string) =>
+  const check = (name: string, program: string, read: ReadProgram) =>
     problems.push(
       ...importProblems(name, program, allowed, allowHubServer),
-      ...staticProblems(name, program, sourceType, allowed, allowHubServer),
+      ...staticProblems(
+        name,
+        sourceType === undefined || sourceType === read.program.sourceType
+          ? read
+          : readProgram(name, program, sourceType),
+        allowed,
+        allowHubServer,
+      ),
     );
-  check(file, text);
-  const workers = workerPrograms(file, text);
+  const read = readProgram(file, text);
+  const scopes = scopesOf(read.program);
+  // Before the static check, which renames what it reads in the same tree.
+  const workers = workerPrograms(file, read.program, scopes);
+  check(file, text, { ...read, scopes });
   problems.push(...workers.problems);
   for (const program of workers.programs) {
     const name = `${file}'s worker`;
-    check(name, program);
+    check(name, program, readProgram(name, program));
     problems.push(...workerProgramProblems(name, program));
   }
   return problems;
