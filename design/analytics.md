@@ -13,7 +13,7 @@ This is the design of [plan.md](plan.md) item 66
 built of [Seeing where the work went](hub-data.md#seeing-where-the-work-went)
 and of the operation
 [`OP-EXT-14`](hub-protocol/catalog-effects-and-extensions.md). Where they
-differ, this design wins once it is accepted. None of it is in Jig yet. What
+differ, this design wins. None of it is in Jig yet. What
 exists already is under [What the hub records today](#what-the-hub-records-today).
 
 In this text a *change* is one pull request that Jig opened or took over, from
@@ -41,9 +41,13 @@ Left for later: *how much may merge without a person reading it?* Few merged
 changes are known to come back, and how long one area needs before the figure
 means anything isn't measured.
 
-Left out, because no answer would change what anyone does: lines of code,
-commits, tokens as an achievement, the share of code written by agents,
-"hours saved", and a total score.
+One pull request can grow enough during review to need splitting. Show its
+size over successive versions inside that change alone. Tests, generated
+files, reformatting and a moving base can all change the count.
+
+Leave out lines and tokens as achievements, commits as a measure of output,
+the share of code written by agents, "hours saved" and a total score.
+Never total line counts across changes or compute a cost per line.
 
 ### What must never be built
 
@@ -52,8 +56,9 @@ commits, tokens as an achievement, the share of code written by agents,
   ranking also spoils the numbers it is made from: people hand over the easy
   work and hide the failures. Where such lists were tried, they produced
   [work for the list](https://blog.pragmaticengineer.com/the-pulse-tokenmaxxing-as-a-weird-new-trend/).
-- **No league of teams.** Teams have different work. The hub never puts two of
-  them side by side.
+- **No league of teams.** Teams have different work. A team is chosen as a
+  filter and compared with its own past. The hub never puts two of them side by
+  side, and a [very small one](#hidden-repositories) gets no total.
 - **No measure of human effort.** Nobody records it, and it can't be guessed
   from the times of comments. In a controlled trial, developers felt a fifth
   faster and [were a fifth slower](https://arxiv.org/abs/2507.09089).
@@ -84,15 +89,16 @@ request that a newer read replaced is in no total and goes by its age alone.
 | When a pull request was opened | Read from the forge for one purpose, and not kept | 1 |
 | Repair runs and their cause | Stay. The launch counts a run that answers a review and failed checks at once as review only, but the hub's offer names every check and review point the run was **given**. Whether it **fixed** them is stored nowhere | 2, 4 |
 | Reviews and threads | Kept while the pull request is open. Once it is closed, those older than 28 days can go. That a thread is resolved doesn't say that its finding was fixed. A severity is kept only for some severe findings, on pull requests that Jig manages | 2 |
-| Checks | The state at each read. After 28 days only the newest one stays, and only for the last commit of a pull request. Start and end only for pull requests that Jig manages | 2, 3 |
-| Type, size, area and priority of the item | Only the present ones. An earlier value is overwritten | 4, 6 |
+| Checks | Current state and recent history. Managed pull requests can supply start and end. Stored full reads can also contain earlier snapshots. Check coverage before relying on them | 2, 3 |
+| Type, size, area, priority and parent of the item | Current values only. A parent can be an ordinary issue. The epic field alone is empty | 1, 4, 6 |
+| Code areas and size | A managed pull request can report lines per file and, with a repository catalogue, per area. Work can show the present values. A read can miss an intermediate version | 1, 2 |
 | Questions to a person, holds, approvals | Start and end stay, with who answered. They show these acts, not every minute in which somebody was waited for | 3 |
 | Waits for a free place, a check or a red base | Only the start. The record is deleted when the wait ends | 3 |
 | What was in force: the packages on a host, and the hub's release | Written only once a rollout has begun, and then only the present ones | 7 |
 | The repository's instructions in force | Not kept, but they can be read from the commit that the run started from, while the repository has it | 7 |
 | Money | An estimate, only for accounts with a daily cap | 5 |
 | Whether an account is billed by use | Every host reports "unknown". Only accounts marked as metered are known | 5 |
-| What became of a finding: fixed, rejected, deferred | The host knows and doesn't tell the hub. The hub has code to store it that nothing calls | 2 |
+| Agent’s answer to a review thread | The agent can report fixed, replied, deferred or needs a person. The result stays on the machine. Jig’s replies and resolutions can be present in the hub. Neither proves a fix or a rejection. The thread reader drops the opener’s account kind | 2 |
 | A merged change that was reverted or caused a later bug | Nowhere | 7 |
 | Charges and applied bundles | The hub would store them. No host sends them | none |
 | Tracker history | The hub stores it when a connector sends it. None of ours does | none |
@@ -113,10 +119,10 @@ them, and each is recorded without anything that shows it.
 
 | Fact | What it costs to record |
 | --- | --- |
-| **One small row for each run**, written when its report arrives: tokens by model, how long it took, its outcome | One read and one write more, in the decision that stores the report |
-| **What was in force at each start**: the hub's release, the packages of the host's process, and the item's type, size, area and priority | A host names its packages when its process first speaks to the hub, and the hub keeps them for that process. The claim names the process, and keeps the hub's release and the item's facts. No change on a host |
+| **One small row for each run** when its report arrives | Keep fresh input, output, cache read, cache write and reasoning by reported model. Preserve long cache writes at the granularity reported. Reasoning is included in output and long writes in writes. Keep duration, outcome and gaps in the same decision |
+| **What was in force at each start** | The process reports its packages. Keep them with the hub release and the item’s type, size, declared area, priority, parent reference and whether that parent qualified as an epic. Preserve unknown separately from no parent |
 | **The end of a wait** for a free place, a check or a red base | One closed record in place of the deletion |
-| **What became of each finding** | One optional field in the host's result: the thread and its outcome, without text |
+| **What became of each finding** | Bind a stable thread reference to the version first seen, the kind of opener and, when available, the answering attempt, answer and evidence of a commit. The answers are fixed, answered, deferred, left to a person and, new for agents, rejected. The kind of opener is a person or automatic, and left out when it isn't known. Send no text, name or login. Old hosts can omit the field. An old hub must still accept the result |
 
 These can wait, because the [forge](../GLOSSARY.md) still has them: when a
 pull request was opened, the check times of older pull requests, reverts.
@@ -171,17 +177,24 @@ removes nothing by age yet.
 
 **The row of a change** holds:
 
-- **Identity:** the pull request, the item, the repositories it rests on.
-- **What it was:** kind, size and area, as they were at the first start.
-- **What was in force:** tier, runner, model, effort, versions, the side of a
-  [trial](#did-it-help).
-- **What it took:** days and durations, runs, repair rounds by cause, tokens by
-  model and stage, the part billed by use, and where the time went.
-- **What came of it:** merged or closed, whether it came back, and for each
-  check and each automatic reviewer that the repository has configured: its
-  findings and their outcomes, its failures and how often it wasn't steady.
-  Reviews by people are one number without names.
-- **What is not known,** by name. A missing value is never a zero.
+- **Identity.** Pull request, starting item, qualifying epic at first start
+  and repositories the work rests on. A change that serves several epics
+  belongs once under “several”. Use the existing rule for replacement work.
+- **What it was.** Kind, expected size and declared area at first start.
+  Keep the distinct set of areas actually touched at the last comparison,
+  its catalogue revision and any gaps separately.
+- **What was in force.** Tier, coding tool, chosen model, effort, versions
+  and side of a [trial](#did-it-help).
+- **What it took.** Days and durations, runs and their assignments, repair
+  rounds, reported models and separate token kinds, billing and time in parts.
+  Keep the observed versions in order with base, additions and removals at
+  each reading. Repeated reads of a version count once. Mark base changes,
+  missing readings and any limit on the history.
+- **What came of it.** Merge or other end, returns, check failures and
+  instability, and distinct review threads with latest answers by source
+  kind and first observed version. Keep automatic reviewer references only
+  where configured. Combine all people in one unnamed source.
+- **What is unknown.** Keep a gap for every missing fact.
 
 Neither row holds a title, a text, a path, or a name or account of a person. The
 row of a run says when its reports were completed; the row of a change has no
@@ -204,21 +217,40 @@ its pull request, its item, its attempt and its day; only the month stays. With
 them go the facts of the claim, the ended waits and the outcomes of findings,
 and a host's packages that no claim names any more. A total of such a month says
 that its changes can no longer be opened. From then on the row is closed: a
-report or a revert that comes later finds none, is counted as "came too late",
-and changes no figure. After 400 days it goes, like the daily totals.
-This thins the rows, not the hub: the attempts and launches that it keeps today
-still name their item and pull request. To settle before step 5: from which day
-each of these counts its 180, and how a change that ends later keeps what its
-row needs.
+report or revert arriving after the link expires counts as “came too late”
+and changes no figure. After 400 days the row goes, like the daily totals.
+The hub’s existing attempts and launches can still identify an item.
+
+At thinning remove epic and thread references, version details and links.
+Do not rebuild the link from attempts. **An epic that runs longer than that has
+no total for its whole life.** It shows a dated window and says that the
+earlier part is missing.
+
+Each record counts its 180 days from its own day: the row of a run from the end
+of the run, the facts of a claim from the claim, a wait from its end, an answer
+from the report that brought it, and the row of a change from the change's end.
+So a change that stays open longer loses its first runs, and its row says "at
+least".
+
+**A thinned row must not lead back by its figures.** The launches that stay
+hold a start, an end and a model, and an exact duration or a month with a single
+run would match one of them. So the exact duration goes with the link, and step
+5 tries to match what is left. What still fits only one or a few launches is
+folded into the total of its repository and month and is kept as no row.
 
 ### Definitions
 
-Every measure counts changes by the day on which the hub learned that they
-**ended**, in whole weeks from Monday or whole months, in Coordinated Universal
-Time (UTC). A past week changes its count only if a pull request is opened
-again, if a second one of the same item takes its place, or by a purge. The page
-then says that the week was corrected. *Typical* means the median: half took
-less, half took more.
+For an ended change the day is when the hub learned it ended, in whole weeks
+from Monday or whole calendar months in Coordinated Universal Time (UTC).
+The unfinished month ends at the last complete UTC day and gets no comparison
+with full months. Reopening, replacement or a purge can correct an earlier
+week. Mark it corrected. Typical means the median.
+
+Read open changes separately and date that reading. For one epic since its
+first start, show the counts by status. Sum agent time and permitted use for
+its distinct started changes, including open and unmerged work, through the
+reading. Show unstarted issues separately when membership is known. A missing
+report or an unobserved part cannot supply a zero. Give no forecast.
 
 | Measure | Definition | Unit |
 | --- | --- | --- |
@@ -226,10 +258,14 @@ less, half took more.
 | Given up | Pull requests closed without a merge, and items whose agent stopped without a pull request and had no new start for 14 days | changes |
 | Time on the line | First start of an agent to the merge, less the time in which only a person was waited for, as far as a [question, hold or approval](#waiting-for-people) shows it | typical, hours |
 | Where the time went | The time on the line in four parts: an agent works, a check runs, no free place, not known. Each minute counts once, for the first of these that holds | hours |
-| Repair rounds | Repair runs after the pull request opened, by cause: review, check, both, conflict. A check is named as what the run was given, never as what it fixed | typical, rounds |
+| Repair rounds | Runs after opening for answering review comments, repairing a failed check, both together or resolving a merge conflict. Read the offer as well as the launch. A combined assignment counts once. Keep the names of all assigned checks beneath it. A retry of the first version is no repair | typical, rounds |
+| Runs by purpose | Writing the first version, answering review comments, repairing a failed check, resolving a merge conflict, answering comments and repairing a failed check, following up after the merge, or unknown. Follow-up stands outside the change total. A reviewer running elsewhere contributes no run or tokens here | runs, agent minutes |
+| Size during review | For one change, the lines added and removed against the observed base at opening, at each version seen and at the end. Show the difference in size between observations. Never add the snapshots | lines on one pull request |
 | Use of a finished change | The use of all changes that ended in the window, given-up ones included, divided by the finished ones | mean, money |
 | Billed by use, estimated | The part of the use on accounts that a provider bills by use, at list prices, and how much of it went into given-up changes | sum, money |
-| Findings acted on | Of the findings of an automatic reviewer or a check, the share that led to a change. Rejected and deferred ones are shown beside it | share |
+| Findings acted on | Keep the existing share for automatic findings with evidence of a change, with coverage. Do not rank reviewers by acceptance | share |
+| Review comments | Count each opening thread once. Group by first observed version and opener kind, person, automatic reviewer or unknown. A version can have several responding runs or none. Count distinct responding runs separately | threads, runs |
+| Latest answer | Accepted requires the agent’s fixed answer and a commit. Answered means a reply without a change. Deferred, rejected and for a person require the corresponding explicit answers. Open needs evidence that the thread still awaits an answer. Missing evidence is unknown. An agent’s answer is its own report | threads |
 | Unsteady checks | Runs that failed and then passed on the same commit and the same base. This shows that the check gave two answers, not which one was wrong | runs |
 | Came back | Merged changes that were reverted, or that a later fix names as its cause, within 28 days | share |
 | Waited for people | Hours in which only a person was waited for, and how many changes needed one. [Off until it is turned on](#waiting-for-people) | hours, changes |
@@ -246,7 +282,8 @@ is billed is *not stated*, and never counted as under a subscription. The page n
 prices" until a provider's bill can be read. A change with a run that didn't
 report its tokens shows "at least".
 
-**A price** names its source, its currency, the day from which it holds, and its
+**A price** comes from a dated list that is shipped with Jig. It names its
+source, its currency, the day from which it holds, and its
 own rates for input, output, and reading and writing the cache. A run is priced
 by the list of its day. An owner's own price replaces the list for the days it
 names, and past figures then say that they were computed anew. Two currencies
@@ -420,17 +457,37 @@ item of a kind.
 - **At the end** a person decides. Nothing changes by itself.
 
 A trial is an entry in the host's dispatch file, the same on each host that
-takes part. One runs at a time for a kind of work. Without a trial, the hub
+takes part. **Only an owner starts one,** and none can start before the simulation
+has shown that the method works. One runs at a time for a kind of work. Without a trial, the hub
 offers a before-and-after for each change it can see in what was in force: a new
 version of Jig, another model for a tier, changed instructions, or a day that a
 person marked.
 
 ## How a person sees it
 
-**Results** is a second page inside Health, which then has the parts *Now* and
-*Results*. Now says whether the line runs; Results says what came of it. The
-phone's bar already holds five tabs, so there is no sixth. The views of
-Results are the week, the month, the changes and the trials.
+**Results** sits beside *Now* in Health. The phone keeps its existing tabs.
+Open the week with a period, grouping, measure and filters in fixed places.
+Changing one keeps the others where applicable. Show active restrictions
+and keep the exact set behind a number when it opens. Back restores the
+selection, scroll position and control.
+
+Group by epic, repository, code area, kind of work, run purpose, model,
+coding tool or change. Team opens a single team selector and groups its
+current repositories. Keep this selection while regrouping. Recompute the
+same visible repositories for its own earlier weeks. Suppress team figures
+when the effective group is too small to report or eligibility is unknown.
+The selector has no counts. No people or team comparisons are returned.
+
+Filter by the same fields, size and result. Run filters must hold on the
+same run. Count only matching runs, their own minutes and permitted use.
+Count matching changes distinctly. Comment counts refer to whole matching
+changes and can overlap across run groups. Show the distinct total.
+
+The model table counts matching changes by kind. Use the reported model,
+“mixed” for several and the explicitly marked chosen model when no report
+names one. Show the spread of matching run minutes. Only a trial can say
+a choice helped. For touched areas use one row per exact set. Filtering
+by any member finds the change. Never divide its time or use among areas.
 
 The pictures show an invented team, drawn with the frame and styles of the app.
 All of them, in light and dark, are in
@@ -439,61 +496,82 @@ this text differ, the text holds. The words that differ are listed there.
 
 ### The week
 
-The page a person opens on Monday. It leads with **Worth a look**: up to five
-changes that took far more than others of their kind, each with the reason in
-words. Outliers can be acted on when averages can't. Beside it stand at most
-four sentences, made by fixed rules from the figures and never written by a
-model. Each number opens the changes it counts, for the 180 days in which their
-rows name them. **Still open** lists the changes that took most so far, for the
-decision to step in or stop. If a week was as usual, the page says so in one
-line.
+Lead with the open change that needs attention on a phone. Say when a
+repair limit has stopped work. Beside it on a desk show the two latest weeks
+against the previous eight. Put the named check, its measured minutes,
+the total time in checks and the coverage beside the share. Count each
+minute once. Overlap without a unique check goes under unknown. Keep time
+waiting for checks separate from runs assigned failed checks.
 
-![The week on a desk: five changes worth a look, four sentences beside their usual range, where the time went, and what is still open](prototypes/analytics/pictures/week-desk-light.webp)
+Below this, group the ended work by run purpose. **Worth a look** lists
+up to five unusual changes with reasons in words, using rounds and time
+where permitted. Keep the rules for few cases and gaps. Open each figure’s
+changes while links remain. A quiet week needs only a short sentence.
 
-> *What a person says:* "Forty-one finished, about as always. Checks take more
-> of the time for the second week. Two of the expensive ones failed again and
-> again at the same check, so I repair that check first. And #413 is open for
-> four days and has taken more than almost any finished one: I'll split it."
+![An open change at the repair limit, recent check times and the runs by purpose](prototypes/analytics/pictures/week-desk-light.webp)
+
+> *What a person says:* “Checks took 43% of the time after 41% last week.
+> I’ll look at Double booking. The open change grew from 100 to 714 lines,
+> so I’ll check whether it still belongs together.”
 
 ### The month
 
-For the person who pays, and for the one who decides what to hand over: the use on
-accounts billed by use and under a subscription, both estimated at list prices;
-and by repository and by kind of work, how much finished, how much was given up, and how many rounds it took.
+Show the month so far or a full month. State coverage and the estimate
+at list prices before the amounts. Split billed by use, subscription and
+unknown billing. Opening the billed amount for unmerged work selects only
+its contributing runs. Opening the unmerged count gives every such change.
+The same grouping and filters apply here.
 
-![The month on a desk: four sentences about money, then finished and given-up changes, rounds, use billed and under a subscription by repository and by kind of work](prototypes/analytics/pictures/month-desk-light.webp)
+![Estimates by account and the work behind them](prototypes/analytics/pictures/month-desk-light.webp)
 
-> *What a person says:* "About 212 dollars at list prices, 31 of them for work
-> that led nowhere. That is fine, and the subscription stays. But one feature in ten is
-> given up and the others take three rounds. We'll write those issues better."
+> *What a person says:* “About $232 at list prices on accounts billed by
+> use in November. I’ll open the $6.30 on work that ended unmerged.”
 
 ### The changes
 
-The list behind every number, one line for each change: what it was, model,
-time, rounds, use, what came of it. Above the list each change is a dot. A
-filter narrows by repository, kind, size, model and result. A line opens the
-change's own page in Work, which gets a section *What it took*: each run with
-its use, and where the time went.
+Open the changes behind the figure in Results. Show the issue and pull
+request separately beside each change, with the destination and new tab
+marked. Read a title live only when permitted. When there is no pull request,
+address or right, omit that link. Distinguish closing without a merge from
+stopping before a pull request.
 
-![The changes on a desk: every change as a dot by kind, the list below, and beside it what one change took](prototypes/analytics/pictures/changes-desk-light.webp)
+Within one change show each assignment, its tool, model and agent time.
+Mark the matching runs when opening a subset. Show versions, comment
+sources, latest answers and size in order. With the costs right also show
+the estimate and token columns per run. A missing column remains unknown.
 
-> *What a person says:* "Seven of its nine rounds were for the check called
-> storage, and they took as much as writing the change."
+![One change with its run assignments, time and links](prototypes/analytics/pictures/change-desk-light.webp)
+
+> *What a person says:* “Four of five repairs were given Double booking.
+> Together they took 57 minutes.”
+
+### One epic
+
+One epic at a time, from its first start: how many of its parts are merged,
+open, ended or not started, and the time and use so far. The use of the ended
+and the open parts is in the sum. An epic older than 180 days shows a dated
+window and no total for its whole life.
+
+![One epic with its parts, its time and use so far, and what its runs were for](prototypes/analytics/pictures/epic-desk-light.webp)
 
 ### Before and after, and trials
 
-Both sides as dots, one sentence, and what else moved. A before-and-after also
-shows the mix of kinds.
+Trials keep their own dates, measure and assigned cases. Page filters cannot
+change either arm. Show both sides on the same scale with their values in
+a list. Give the interval for the agreed measure and the other outcomes
+without a second verdict. While a trial runs give progress only. A
+before-and-after also shows the mix of kinds.
 
 ![A trial that is done, with both sides as dots, and one that runs and shows no result yet](prototypes/analytics/pictures/trial-desk-light.webp)
 
-> *What a person says:* "Less, and nothing else got worse as far as one can
-> see. I'll make it the rule once the last ones are settled." Or: "It can't
-> tell yet, 23 of 40. I'll leave it alone."
+> *What a person says:* “Linden took less time on these fixes. I’ll look
+> at those that came back before deciding.”
 
 ### On a phone
 
-Every view is complete on a phone; the dots become a list with bars.
+On a phone keep all controls and the active selection. Give each table
+value its column label. The change occupies the screen with Back in a fixed
+place. Give every drawing an equivalent table or list of the same values.
 
 | The week | The changes | The week without the right to costs |
 | --- | --- | --- |
@@ -522,8 +600,9 @@ Rights are applied before anything is read, joined, counted or sorted.
 - **It holds everywhere:** for the use of merged changes and the tokens of a
   host that Health shows today, and for the `usage` part of the planned export.
 - **Who loses something:** today `health.read` or `fleet.read` opens the use of
-  merged changes, in every repository where the person holds one of these or
-  `work.read`. Without the new right they lose it, on the page and through the
+  merged changes, where every repository behind a change is covered by one of
+  these or by `work.read`. The tokens of a single host need access to the whole
+  fleet. Without the new right they lose both, on the page and through the
   API. `work.read` alone is refused today and loses nothing. The release says
   so, and the owner sees beforehand whom it concerns. Seeing the whole fleet
   doesn't include costs.
@@ -549,6 +628,11 @@ Rights are applied before anything is read, joined, counted or sorted.
 - **Teams** come from the groups of the sign-in provider and give rights to
   repositories. A team is therefore a filter over repositories, never a row in
   a table, and has no list of members here.
+- **A very small team gets no total.** The hub doesn't know today how many people
+  a team has, and may not show it. Until it can tell without naming anybody, no
+  team gets one. This keeps a figure from carrying the name of a team that is
+  really a person. It hides nothing from somebody who may read the same
+  repositories, and the settings say so.
 
 ### People
 
@@ -559,7 +643,9 @@ says so openly, and does what can be done:
 
 - Results has no filter, order or total by person. Lists that can be filtered by
   author, such as Work, show no use, time or rounds beside each other.
-- It names automatic reviewers only.
+- Of whoever raised a comment it says only *a person* or *automatic*. The one
+  name it can show is that of an automatic reviewer that the repository has
+  configured.
 - The page carries one fixed sentence: these figures are about the work, and not
   for judging people.
 - Joining the export with a list of authors stays possible for whoever holds
@@ -592,7 +678,9 @@ with its changes marked, and says:
 - each field, its purpose, who sees it, and when it goes;
 - how a row can lead to a person, and what is technically possible, not only
   what is meant;
-- every copy and its end: raw facts, rows, the recovery log, backups, exports;
+- every copy and its end: raw facts, rows, the recovery log, backups, exports,
+  and the stored full reads of a pull request, which hold file paths, have no
+  end by age today and aren't reached by a purge of measurements;
 - who holds `costs.read`, `hub.export` and `fleet.admin`;
 - whether waiting for people is on, since when, and which trials run.
 
@@ -610,8 +698,8 @@ figures that a person sees.
 
 | Read | Answers | On the command line |
 | --- | --- | --- |
-| `results.summary` | One week or month: each measure with its count, what is unknown, the range before, and the changes worth a look | `jig hub results week` |
-| `results.changes` | The rows, filtered, by page | `jig hub results changes` |
+| `results.summary` | Selected period or epic with one grouping, filters, measures, coverage, distinct totals and permitted history. A team is a single scope. No team rows | `jig hub results week` |
+| `results.changes` | Page through the exact contributing changes. Include matching runs, known versions and links, with the same rights, filter and definition revision | `jig hub results changes` |
 | `results.compare` | A trial, or two groups: the ratio, its interval, the verdict as a code, the mix of kinds | `jig hub results compare` |
 
 Every answer names the definition and version of each measure, the window, and
@@ -717,8 +805,7 @@ held it for seconds. So:
 ## Build order
 
 **Facts first, readers after.** Steps 1 to 4 only record. They show nothing to
-anybody, change no page and can go ahead before the rest is decided: each week
-without them is lost. Each brings its purge of a repository and its way back to
+anybody and change no page: each week without them is lost. Each brings its purge of a repository and its way back to
 the release before. No reader comes before step 5, and none shows tokens or
 money before the right to them, step 6.
 
@@ -727,23 +814,24 @@ Each step is one pull request. S is under 200 lines of product code, M under
 
 | # | Step | Answers | Size | Needs |
 | ---: | --- | --- | --- | --- |
-| 1 | **The row of a run**, in the decision that stores its report | — | M | — |
-| 2 | **What was in force at a start**: the packages of the host's process, and at the claim the hub's release and the item's facts | — | M | — |
+| 1 | **The row of a run** in the decision storing its report, preserving reported model and all separate token fields with gaps | — | M | — |
+| 2 | **Facts at a start** including the parent reference and whether it qualified as an epic, with the existing package and item facts | — | M | — |
 | 3 | **The end of a wait** | — | S | — |
-| 4 | **What became of each finding**, in the host's result. A hub that doesn't know the field must not refuse the result. A finding that comes up in several rounds counts once, by its last outcome | — | M | — |
-| 5 | **Thinning and removal by age** of all that steps 1 to 4 keep: the rows of runs, what was in force, the ended waits, the outcomes of findings. And the purge of one pull request | — | M | 1, 2, 3, 4 |
-| 6 | **The right to costs**, on what Health shows today too | — | M | decision 3 |
-| 7 | **The first reader**, `jig hub results changes`: runs, rounds by cause, the checks they were given, and result of each change, joined from what is there. Tokens only with the right to costs | Which changes took most, and in what? (1, 2) | M | 1, 5, 6 |
-| 8 | **The row of a change**, for merged ones only | — | M | 1, 2, 5 |
-| 9 | **The other ends**: given up, opened again, a second pull request; and the time in parts | Where does work stand still? (3) | M | 3, 8 |
-| 10 | **The list as a page** on desk and phone: *Worth a look* and *What it took* from the finished rows, and *Still open* by a read of its own, because an open change has no row yet | 1, 2 on a phone | M | 6, 9 |
-| 11 | **Use and money**: how each account is billed, and a dated price list | What did it take, and on which kind of account? (5) | M | 6, 8, decision 2 |
-| 12 | **The week and the month** | 1 to 5 | M | 10, 11 |
-| 13 | **Findings acted on**, and unsteady checks | Which review or check is worth its time? (2) | M | 4, 8 |
+| 4 | **Review answers** by thread, opening version, source kind and responding attempt. Add explicit rejection. Preserve compatibility and count the latest answer once | — | M | — |
+| 5 | **Thinning, removal and purge** including parents, version evidence, thread links, run and start facts and closed waits. Test an epic still open at thinning | — | M | 1, 2, 3, 4 |
+| 6 | **The right to costs**, on what Health shows today too | — | M | — |
+| 7 | **First reader**. Join offer and launch to the run. Show assignments, coding tool, model, checks, result and permitted links. Gate tokens on the right to costs | Which changes took most? (1, 2) | M | 1, 5, 6 |
+| 8 | **Merged changes**. Keep touched area sets, catalogue revision, size at each observed version and the qualifying epic. Use the same removal rules for these additions | — | M | 1, 2, 5 |
+| 9 | **Other ends and time in parts**. Handle replacement and reopening. Record when named check times cannot be assigned uniquely | Where did work stand still? (3) | M | 3, 8 |
+| 10 | **Results on desk and phone**. First the list, open work, one change and return path. Use the same filters and grouping in the page and reads | 1, 2 | M | 6, 9 |
+| 10a | **Groups and coverage**. Add the purpose table, model by kind, exact area sets, one epic and the single team selector. Withhold unsafe team totals before reading or sorting | 1, 2, 4, 6 | M | 10 |
+| 11 | **Use and money**. Account billing and the dated list, with separate token columns and incomplete reports | Which kind of account? (5) | M | 6, 8 |
+| 12 | **The week, full months and unfinished month**. Keep the same table and selection | 1 to 5 | M | 10a, 11 |
+| 13 | **Review comments and check stability**. Show the latest answer by opener kind and observed version. Keep unsteady checks separate | Which check or reviewer merits a look? (2) | M | 4, 8, 10a |
 | 14 | **Came back**: reverts, and fixes that name their cause | — | M | 8 |
-| 15 | **Dealing a trial**: first the written rule of who belongs to it and what counts, with the simulation that is owed; then the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, decision 4 |
+| 15 | **Dealing a trial**: first the written rule of who belongs to it and what counts, with the simulation that is owed; then the entry in the dispatch file, the side at the choice of a runner, the item in the offer of a repair | — | M | 2, the simulation |
 | 16 | **The verdict**, for trials and for before and after | "Helped?", "Different?" (6, 7) | M | 9, 11, 14, 15 |
-| 17 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 12, decision 5 |
+| 17 | **Waiting for people**, off until turned on | Where does work wait for us? (3) | S | 12 |
 | 18 | **The export** and the spreadsheet, with the given-up, reopened and replaced changes | — | M | 5, 6, 8, 9, #5124 |
 | 19 | **The page to hand over** to a works council or a data protection officer | — | S | 18 |
 | 20 | **Health's 7 and 14 days from the kept rows**, then the daily totals that nothing reads any more | — | M | 9 |
@@ -796,8 +884,9 @@ What every step's tests show, on both databases:
 
 ## Left out
 
-- **A workbench** with free charts and any two groups. It finds differences that
-  aren't there. An agent with the same reads covers the odd question.
+- **Free charts comparing arbitrary groups.** Grouping one selection can
+  explain a total. It cannot say a route helped. Trials keep their own
+  assignment and evidence rules.
 - **Text written by a model** on the page. It would explain chance.
 - **A weekly mail or message.** The page comes first. A notification can point
   to it once somebody misses it.
@@ -810,26 +899,42 @@ What every step's tests show, on both databases:
 - **The [outcome check](outcome-check-study.md)** of a product goal. It asks
   whether a change did its users good; this asks what the change took.
 
-## Open decisions
+## What was decided
 
-A person decides these before the steps that name them. Steps 1 to 4 need none
-of them.
+On 29 December 2026 the owner decided:
 
-1. Whether this plan replaces the earlier text, in its direction and with facts
-   before readers. That includes the export: one that can change while it is
-   read and says how many rows did, in place of one bound to a fixed set of
-   revisions. The order after step 7 is a proposal, to be looked at again when
-   the first facts are there.
-2. Where a price comes from: a dated list shipped with Jig that an owner can
-   overrule, or only prices that the owner enters. Either gives an estimate, not
-   a bill.
-3. Whether costs get a right of their own, which also covers what Health shows
-   today, or stay with the rights that show Health.
-4. Whether Jig may deal out settings by chance for a trial, once the rule of step
-   15 and its simulation are there. A trial speaks for its own items and weeks,
-   and can end without an answer.
-5. Whether waiting for people is off, for the whole hub, until an owner turns it
-   on.
+1. This plan replaces the earlier text, with facts before readers. The pages of
+   the third drawing are the ones that get built, after the recording.
+2. A team is chosen as a filter and compared with its own past, never with
+   another team. A very small team gets no total.
+3. After 180 days a run no longer leads to its epic, so a long epic has no total
+   for its whole life.
+4. Prices come from a dated list shipped with Jig, and an owner may overrule
+   them.
+5. Costs get a right of their own.
+6. Jig may deal out a setting by chance to every second item, only when an owner
+   starts it, never for a check or an approval, and only after a simulation has
+   shown that it works.
+7. Time spent waiting for people is off until an owner turns it on.
+
+He also said yes to recording now, with nothing shown to anybody:
+
+- for each run: what it was for, the model, how long it took, how it ended, and
+  its tokens, split into input, output, cache read, cache write and reasoning;
+- at the start of a piece of work: its kind, size, area, priority and epic, and
+  the version of Jig;
+- how long it waited for a free place, a check or a red base;
+- for each review comment: fixed, answered, deferred, left to a person or
+  rejected, and whether a person or an automatic reviewer raised it. No text and
+  no name.
+
+After 180 days a run no longer leads to a single pull request, and purging a
+repository removes all of it. Each piece is a pull request of its own, which the
+owner sees before it is merged.
+
+Still to settle, each before the step that is named with it above: which team is
+very small and how the hub learns it (10a), how the median is computed without
+holding the thread (10), and the rule and simulation of a trial (15).
 
 ## Review
 
@@ -841,3 +946,8 @@ separate and off.
 
 On the same day a third reader checked the text twice against the code, last at
 `f084536480`, and the measurements against their output.
+
+On 2026-12-29 a fresh reader examined the second drawing and this design against
+the code. The third drawing follows from it: what each run was for, epics, code
+areas and links to the originals came in, a size is shown inside one change
+only, and a reply is no longer taken for a rejection.

@@ -964,8 +964,7 @@ for each run and later one for each finished change, a page in Health that says 
 came of a week and opens the changes behind each number, a month for the
 person who pays, trials that deal starts out by chance so that "it helped" can
 be said, a right of its own for costs, and no list, order or total by
-person. It waits for the decisions at the design's end
-([#3589](https://github.com/jig-harness/jig/issues/3589)). Recording comes
+person ([#3589](https://github.com/jig-harness/jig/issues/3589)). Recording comes
 first and shows nothing yet, because what is not kept can't be had again; the
 readers follow. One pull request per step,
 in the design's order.

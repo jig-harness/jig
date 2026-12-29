@@ -1,34 +1,30 @@
 # Analytics: the pictures
 
 Pictures for the design [Analytics, what came of the work](../../analytics.md).
-They show an invented team and invented numbers. They are drawings of a page
-that doesn't exist yet, not a landed design under [the rubric](../rubric.md).
-Where they differ from the design, its text holds. These words do:
-
-| In the picture | What the page will say |
-| --- | --- |
-| "was paid by use", "Paid by use", "of it paid" | Billed by use, estimated at list prices |
-| "Paid or covered", "Subscriptions covered", "Covered by a subscription" | Estimated at list prices, on either kind of account; under a subscription |
-| "7 of them for the check", "Repair after the check" | The check that the run was given. It doesn't say that the run fixed it |
-| "less for each change" | Typically less. Given-up items count as the worst; how they enter the range is still to be settled |
-| "Done: 42 and 40" | Open: what happens when one side has its number first |
+They are drawings of the pages that get built once the recording is there, and
+not a landed design under [the rubric](../rubric.md). The people, repositories,
+prices, models and numbers in them are invented. The dark bar at the top, with
+*Invented data*, *Facts* and *Guide*, belongs to the drawing and not to the
+page. Where a picture and the design differ, the text of the design holds.
 
 | Picture | Shows |
 | --- | --- |
-| `week-desk`, `week-phone` | The week |
+| `week-desk`, `week-phone` | The week, by what each run was for |
 | `nocosts-phone` | The week for somebody without the right to costs |
-| `month-desk`, `month-phone` | The month, for the person who pays or hands work over |
-| `changes-desk`, `changes-phone` | The changes behind "Worth a look", and what one of them took |
+| `month-desk`, `month-phone` | A full month, for the person who pays or hands work over |
+| `epic-desk`, `epic-phone` | One epic since its first start |
+| `changes-desk`, `changes-phone` | The changes behind a number |
+| `change-desk`, `change-phone` | One change: what each run was for, its model and its time |
 | `trial-desk`, `trial-phone` | One trial that is done, and one that runs |
 
-Each is in [pictures/](pictures/) in light and dark.
+Each is in [pictures/](pictures/) in light and dark. They show the full height of
+the page. In a window the controls stay in place and the work scrolls.
 
 ## How they were drawn
 
 From one page with the header, icons, colours and font of the app
 ([packages/app/src](../../../packages/app/src)) on that day. That page and its
-invented changes aren't kept here. The figures of the week were computed from
-those changes, by the definitions in the design. The usual ranges, how many
-earlier changes came back, the month, and the lines under "What else moved"
-were entered by hand. The two sides of the trial come from a fixed seed, and the verdict was
-computed from them.
+invented changes aren't kept here. Its figures are computed from the invented
+changes by the definitions in the design, and a script checked that the parts
+add up to the totals. The earlier weeks and the two sides of the trial are
+invented too.
