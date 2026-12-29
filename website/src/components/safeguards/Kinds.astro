@@ -1,0 +1,69 @@
+---
+// What a program, an agent and a person each do about a mistake, for a reader
+// who wants to know what comes out the same every time (lib/safeguards.ts).
+import { KIND_WORDS, KINDS } from "../../lib/safeguards.ts";
+import KindMark from "./KindMark.astro";
+---
+
+<div class="kinds">
+  {
+    KIND_WORDS.map(({ kind, title, text, does }) => (
+      <section class={`in-${KINDS[kind].tone}`}>
+        <KindMark kind={kind} size={46} />
+        <h3>{title}</h3>
+        <p>{text}</p>
+        <ul>{does.map((d) => <li>{d}</li>)}</ul>
+      </section>
+    ))
+  }
+</div>
+
+<style>
+  .kinds {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0 clamp(26px, 3.4vw, 52px);
+    margin-top: clamp(28px, 3vw, 42px);
+  }
+  section {
+    --signal: var(--accent);
+    padding-top: 26px;
+    border-top: 2px solid var(--signal);
+  }
+  .in-blue {
+    --signal: var(--blue);
+  }
+  .in-amber {
+    --signal: var(--amber);
+  }
+  h3 {
+    margin: 16px 0 8px;
+    font-size: clamp(19px, 1.5vw, 22px);
+    line-height: 1.25;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+  p {
+    margin: 0;
+    color: var(--muted);
+    text-wrap: pretty;
+  }
+  ul {
+    margin: 16px 0 0;
+    padding: 0;
+    list-style: none;
+  }
+  li {
+    padding: 11px 0;
+    border-top: 1px solid var(--line);
+    font-size: 15.5px;
+    line-height: 1.5;
+    text-wrap: pretty;
+  }
+  @media (width <= 860px) {
+    .kinds {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 34px;
+    }
+  }
+</style>

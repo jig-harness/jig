@@ -1,6 +1,6 @@
 ---
 // The subjects of a security review, one a line, each with a link to its exact
-// rule. The words and what proves them are in lib/security.ts.
+// rule and, where it has one, to its place on the Safeguards page. The words and what proves them are in lib/security.ts.
 import type { Point } from "../../lib/security.ts";
 import { REPO_URL } from "../../lib/routes.ts";
 import { SIGNS } from "../../lib/scene.ts";
@@ -20,6 +20,7 @@ const { points } = Astro.props;
           <div>
             <h3>{p.title}</h3>
             <a href={`${REPO_URL}/blob/${p.link.at ?? "main"}/${p.link.href}`}>{p.link.label}</a>
+            {p.safeguard && <a href={p.safeguard.href}>{p.safeguard.label}</a>}
           </div>
         </div>
         <p>{p.text}</p>
@@ -68,8 +69,12 @@ const { points } = Astro.props;
     letter-spacing: -0.02em;
   }
   a {
+    display: table;
     font-size: 14px;
     line-height: 1.5;
+  }
+  a + a {
+    margin-top: 4px;
   }
   p {
     max-width: 78ch;

@@ -125,6 +125,11 @@ const PAGES: [string, string, string][] = [
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
   ],
   [
+    "Safeguards: where an agent's mistake is caught",
+    "/factory/safeguards/",
+    "safeguards guardrails trust confidence mistake risk control predictable consistent refuse check review person merge limit rounds conflict unattended required tests policy practice module audit",
+  ],
+  [
     "With a hub: work that starts by itself",
     "/factory/unattended/",
     "hub server machine unattended nobody at the keyboard pickup review round repair follow-up inbox queue merge health notification phone dashboard account usage limit reserve lease isolated agent publisher webhook",
