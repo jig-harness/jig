@@ -34,7 +34,7 @@ function unfinishedRecords(nowMs: number) {
   return sql`
     SELECT work_id AS target FROM work_order AS o WHERE p='work' AND (
       EXISTS (SELECT 1 FROM json_each(o.eligibility)
-        WHERE key NOT IN ('pickupPosition','offerId')
+        WHERE key NOT IN ('pickupPosition','offerId','offerRefused')
           AND NOT (key IN ('baseRefusal','dispatchBaseRefusal') AND value IS ''))
       OR coalesce((SELECT a.terminal NOT IN
         ('completed','published','released:completed','released:superseded','released:stopped')

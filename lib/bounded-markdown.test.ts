@@ -7,8 +7,6 @@ import {
   type BoundOptions,
   MARKDOWN_READ_LIMIT_MS,
 } from "./bounded-markdown.ts";
-import { blankCode } from "./markdown-code.ts";
-import { markdownLinks } from "./markdown-links.ts";
 import * as exits from "./test-helpers/expect-spawn-exit.ts";
 const { expectSpawnExit: okExit, expectSpawnExitNot: notExit } = exits;
 import * as reap from "./test-reap-children.ts";
@@ -23,11 +21,45 @@ const proseDir =
 const tempRoot = fs.mkdtempSync(join(tmpdir(), "jig-bounded-md-"));
 afterAll(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
+const LINK_UNSUPPORTED = new Set([
+  "EACCES",
+  "EMLINK",
+  "ENOSYS",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "EXDEV",
+]);
+
 function writeDocs(dir: string, docs: Docs): string[] {
+  // Hard-link repeated bodies so many-file fixtures cost one file on disk;
+  // fall back to copying when the filesystem does not allow hard links.
+  const written = new Map<string, string>();
+  let copiedBytes = 0;
   for (const [rel, body] of Object.entries(docs)) {
     const full = join(dir, rel);
     fs.mkdirSync(dirname(full), { recursive: true });
-    fs.writeFileSync(full, body);
+    const existing = written.get(body);
+    if (existing !== undefined && existing !== full) {
+      fs.rmSync(full, { force: true });
+      try {
+        fs.linkSync(existing, full);
+      } catch (e) {
+        if (!LINK_UNSUPPORTED.has((e as NodeJS.ErrnoException)?.code ?? "")) {
+          throw e;
+        }
+        copiedBytes += Buffer.byteLength(body);
+        if (copiedBytes > 1024 * 1024 * 1024) {
+          throw new Error(
+            `hard links are not possible in ${dir}, and copies would need more than 1 GiB`,
+          );
+        }
+        fs.copyFileSync(existing, full);
+      }
+    } else {
+      fs.writeFileSync(full, body);
+      written.set(body, full);
+    }
   }
   return Object.keys(docs);
 }
@@ -212,27 +244,98 @@ async function gone(
   expect(await waitUntil(() => isGone(pid), 5_000), `${label} gone`).toBe(true);
   await noKids(pid, cap, label);
 }
+// Keep calibration, single run (<= limitMs), many run (<= limitMs + 5 s slack),
+// and setup/spawns (4 s) inside the 30 s test timeout: calMs + 2*limitMs + 9 s <= 30 s.
+const MANY_TEST_TIMEOUT_MS = 30_000;
+const MANY_MIN_LIMIT_MS = 1_000;
+const MANY_MAX_LIMIT_MS = 8_000;
+const MANY_OVERHEAD_MS = 9_000;
+const MANY_MIN_MARGIN = 6;
+const MANY_CAL_TIMEOUT_MS =
+  MANY_TEST_TIMEOUT_MS - MANY_OVERHEAD_MS - 2 * MANY_MIN_LIMIT_MS;
+// 256 MiB in 60 ms requires >4.2 GiB/s of Markdown parsing (multi-pass reads
+// and writes hit single-core DRAM bandwidth ~20-40 GB/s), so a real parser
+// cannot finish in 60 ms; stop here so a broken parser never exhausts host RAM.
+const MANY_MAX_CAL_MIB = 256;
+const MANY_MAX_CAL_BYTES = MANY_MAX_CAL_MIB * 1024 * 1024;
+const MANY_CAL_UNJUDGED = `no file of up to ${MANY_MAX_CAL_MIB} MiB reached 60 ms: the parser answers without reading, or this machine cannot be judged`;
+
+// Calibrate in a plain `bun` subprocess (not `bun test`, which runs ~2x slower
+// than the spawned script) with wide margins on both sides so a >5x speed swing
+// between calibration and run still passes one file and times out across many.
 function calibrateSmall(kind: "code" | "links") {
   const tail = kind === "code" ? "`x`\n" : "[a](b)\n";
-  const fn = kind === "code" ? blankCode : markdownLinks;
-  fn(`${"- ".repeat(256)}${tail}`);
-  let content = "";
-  let ms = 0;
-  for (let n = 2_048; n <= 16_384; n *= 2) {
-    content = `${"- ".repeat(n)}${tail}`;
-    const t = [0, 1, 2].map(() => {
-      const s = performance.now();
-      fn(content);
-      return performance.now() - s;
-    });
-    ms = t.sort((a, b) => a - b)[1] ?? 0;
-    if (ms >= 120) break;
+  const mod = pathToFileURL(
+    join(
+      import.meta.dir,
+      kind === "code" ? "markdown-code.ts" : "markdown-links.ts",
+    ),
+  ).href;
+  const fnName = kind === "code" ? "blankCode" : "markdownLinks";
+  const maxN = Math.floor((MANY_MAX_CAL_BYTES - tail.length) / 2);
+  const script = `import { ${fnName} as fn } from ${JSON.stringify(mod)};
+const tail = ${JSON.stringify(tail)};
+fn("- ".repeat(256) + tail);
+let found = false;
+for (let n = 256; n <= ${maxN}; n = n === ${maxN} ? ${maxN} + 1 : Math.min(${maxN}, Math.round(n * Math.SQRT2))) {
+  const content = "- ".repeat(n) + tail;
+  const t = [0, 1, 2].map(() => {
+    const s = performance.now();
+    fn(content);
+    return performance.now() - s;
+  });
+  const ms = t.sort((a, b) => a - b)[1] ?? 0;
+  if (ms >= 60) {
+    console.log(JSON.stringify({ n, ms }));
+    found = true;
+    break;
   }
-  const limitMs = Math.max(1_000, Math.round(ms * 4));
+}
+if (!found) {
+  console.error(${JSON.stringify(MANY_CAL_UNJUDGED)});
+  process.exitCode = 1;
+}`;
+  const calStart = performance.now();
+  const proc = Bun.spawnSync([process.execPath, "-e", script], {
+    stdout: "pipe",
+    stderr: "pipe",
+    timeout: MANY_CAL_TIMEOUT_MS,
+  });
+  const calMs = performance.now() - calStart;
+  if (proc.exitedDueToTimeout) {
+    throw new Error(
+      `${MANY_CAL_UNJUDGED} (calibration timed out after ${MANY_CAL_TIMEOUT_MS / 1_000} s)`,
+    );
+  }
+  if (proc.exitCode !== 0) {
+    const detail = proc.stderr.toString().trim();
+    throw new Error(
+      detail === MANY_CAL_UNJUDGED
+        ? MANY_CAL_UNJUDGED
+        : `calibrateSmall failed: ${detail || `signal ${proc.signalCode}`}`,
+    );
+  }
+  const { n, ms } = JSON.parse(proc.stdout.toString()) as {
+    n: number;
+    ms: number;
+  };
+  const maxLimitMs = Math.min(
+    MANY_MAX_LIMIT_MS,
+    Math.floor((MANY_TEST_TIMEOUT_MS - calMs - MANY_OVERHEAD_MS) / 2),
+  );
+  if (maxLimitMs < MANY_MIN_LIMIT_MS || ms * MANY_MIN_MARGIN > maxLimitMs) {
+    throw new Error(
+      `this machine is too slow to judge: one file measured ${ms.toFixed(1)} ms (calibration ${Math.round(calMs)} ms), leaving at most ${Math.max(0, maxLimitMs)} ms for the shared limit inside the ${MANY_TEST_TIMEOUT_MS / 1_000} s test`,
+    );
+  }
+  const limitMs = Math.min(
+    maxLimitMs,
+    Math.max(MANY_MIN_LIMIT_MS, Math.round(ms * 12)),
+  );
   return {
-    content,
+    content: `${"- ".repeat(n)}${tail}`,
     limitMs,
-    count: Math.max(12, Math.ceil((limitMs * 3) / Math.max(ms, 1))),
+    count: Math.ceil((limitMs * 30) / ms),
   };
 }
 
