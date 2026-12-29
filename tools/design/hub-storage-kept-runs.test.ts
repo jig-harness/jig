@@ -4,6 +4,7 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { digestOf } from "../../packages/hub/src/storage/measurement/model.ts";
 import { keptModel } from "../../packages/hub/src/storage/measurement/run-words.ts";
 import { onPostgres } from "./hub-storage-fixture.ts";
 import {
@@ -314,6 +315,66 @@ test.each<[name: string, steps: readonly Step[], stands: object]>([
   await say(next, SECOND);
   await next.settle();
   expect(kept(f)).toEqual(row);
+});
+
+test("a third statement changes nothing when the evidence of a contradicted run is gone", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  await say(m, FIRST);
+  await say(m, SECOND);
+  const row = kept(f);
+  expect(reportsOf(f)).toEqual([{ ...SAID, disputed: "first" }]);
+  dropEvidence(f);
+  await say(m, terminal(ALPHA, { usage: counts({ inputTokens: 7 }) }));
+  expect(kept(f)).toEqual(row);
+});
+
+test("the first statement stands when upkeep meets it on a later page than the second", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  await say(m, FIRST);
+  await say(m, SECOND);
+  // More reports than one decision looks at end between the two.
+  for (let n = 0; n < 26; n++) {
+    const work = {
+      ...ALPHA,
+      workId: `between-${n}`,
+      leaseId: n.toString(16).padStart(32, "0"),
+    };
+    await m.startAttempt(work, 1, [ALPHA.issue]);
+    await say(m, terminal(work, { completedAtMs: NOON - HOUR / 2 }), work);
+  }
+  forgetRows(f);
+  const next = await reopened(f, m);
+  using _next = next.hub;
+  await next.settle();
+  expect(kept(f)).toHaveLength(27);
+  expect(reportsOf(f)).toEqual([{ ...SAID, disputed: "first" }]);
+});
+
+test("two runs stay two when the digests of their names end alike", async () => {
+  const names = ["part-111246", "part-149656"];
+  const ends = names.map((name) => digestOf(name).slice(-8));
+  expect(ends[0]).toBe(ends[1] ?? "");
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  for (const [n, name] of names.entries())
+    await say(
+      m,
+      terminal(ALPHA, {
+        usage: counts({ inputTokens: n + 1 }),
+        runEvidence: runOf(name),
+      }),
+    );
+  const runs = reportsOf(f) as { run: number; disputed?: string }[];
+  expect(runs).toHaveLength(2);
+  expect(new Set(runs.map(({ run }) => run)).size).toBe(2);
+  for (const { run, disputed } of runs) {
+    expect(Number.isSafeInteger(run)).toBe(true);
+    expect(disputed).toBeUndefined();
+  }
 });
 
 test("the first statement stands when the row had more reports than it takes", async () => {

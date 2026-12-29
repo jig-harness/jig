@@ -116,13 +116,14 @@ const word = (value: unknown) =>
 
 /** The number of a run inside its attempt. A host names the run of an attempt by
  * its lease, which this number does not lead to. Any other name always gets the
- * same number, in whatever order the reports come. */
+ * same number, in whatever order the reports come: 52 bits of its digest, which
+ * is what a stored number holds. */
 const runNumber = (runId: string | null, leaseId: string | undefined) =>
   runId === null
     ? undefined
     : runId === `run:${leaseId}`
       ? 1
-      : 2 + Number.parseInt(digestOf(runId).slice(-8), 16);
+      : 2 + Number.parseInt(digestOf(runId).slice(-13), 16);
 
 type Reported = Pick<
   Evidence,
@@ -284,7 +285,7 @@ function withRun(
     ? { ...stands, disputed: disputed === "later" ? "later" : "first" }
     : stands;
   const keyOf = ({ kind, run = 0 }: KeptReport) =>
-    `${kind} ${String(run).padStart(10, "0")}`;
+    `${kind} ${String(run).padStart(16, "0")}`;
   return {
     ...record,
     reports: [...others, entry].sort((a, b) => byCodeUnit(keyOf(a), keyOf(b))),

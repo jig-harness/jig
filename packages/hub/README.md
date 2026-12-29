@@ -6029,9 +6029,9 @@ its launch and its offer hold them under the same attempt.
   reports that no row holds, such as those of a time under an older release.
 - A host chooses the names of its models and stages. A model keeps its name if
   Jig's own catalog of models has it, and a stage if it is an order of the
-  harness. All others stand
-  together as `other`. The name that a host gives a run is not kept, only a
-  number inside the attempt.
+  harness. All others stand together as `other`. The name that a host gives a
+  run is not kept, only a number inside the attempt: 1 for the attempt's own run,
+  and 52 bits of a digest of any other name.
 - No state of the row refuses a report. One that can't be read is begun again
   and says so. A database that can't write still refuses the report whole.
 
