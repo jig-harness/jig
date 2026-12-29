@@ -171,7 +171,7 @@ const lines = (all: readonly string[], tone: Tone) => all.map((d, i) => ({ d, to
             </div>
           );
         })}
-        <span class="nothing">Jig has no function for it</span>
+        <span class="nothing">no automatic reporting</span>
         {f.marks.map((m) => <StationMark class={m.outside ? "at out" : "at"} name={m.name} sign={m.sign} tone={m.name === "You" ? "amber" : m.outside ? "blue" : "accent"} style={place(m.at, m.slim, f)} />)}
       </div>
     ))

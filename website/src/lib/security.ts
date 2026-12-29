@@ -25,7 +25,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "Code goes to your model provider and to GitHub",
     session:
       "Your agent sends the code it reads to the model provider you chose. It pushes branches to GitHub with your account. Jig asks you before it files a bug report with its maker.",
-    hub: "The same, and setup scripts reach package registries. The hub passes a change you open to your browser.",
+    hub: "The agent sends the code it reads to its model provider. The publisher pushes the change to GitHub with a token of its own. Setup scripts reach package registries. The hub passes a change you open to your browser.",
   },
   {
     id: "credentials",
@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. At most, an agent can read the sign-in to its own model. If you review in the dashboard, your GitHub token stays in your browser.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, a separate program on the machine, holds the token that writes. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, your GitHub token stays in your browser.",
   },
   {
     id: "records",
@@ -156,7 +156,7 @@ export const POINTS: readonly Point[] = [
     id: "downloads",
     sign: "pick-up",
     title: "Packages installed before the work",
-    text: "With a hub, the repository's setup commands run without your files and sign-ins. They reach only package registries. They can read the code, so list only commands you trust.",
+    text: "With a hub, the repository's setup commands run without your files and sign-ins. They reach only package registries. They can read the code and send it to those registries, so list only commands you trust.",
     link: {
       label: "How a workspace is prepared",
       href: `${HUB_GUIDE}#the-workspace-of-an-attempt`,
@@ -176,7 +176,7 @@ export const POINTS: readonly Point[] = [
     id: "alone",
     sign: "machine",
     title: "Unattended work without a hub",
-    text: "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot. Once it is lifted, the agent can do what the account can. Start unattended work only on pull requests you trust: hooks in their own settings can run on your machine. A repository can also allow a class of checked changes to merge without a person.",
+    text: "What your agent tool would ask a person about is denied while nobody is there. The machine's settings can lift this, and so can whoever starts the work. A repository's file cannot. Once it is lifted, the agent can do what the account can. Start unattended work only on pull requests you trust: hooks in their own settings can run on your machine, also when nothing is lifted. A repository can also allow a class of checked changes to merge without a person.",
     link: {
       label: "What you accept when you lift it",
       href: `${CONFIGURATION}#a-hosts-opt-in-to-bypass`,
@@ -197,7 +197,7 @@ export const POINTS: readonly Point[] = [
     id: "log",
     sign: "report",
     title: "What is recorded",
-    text: "The hub writes each decision to a log before it acts on it. At each start it checks that the entries still fit together, and refuses a damaged log. In your session, the record is the pull request, the issue and files on your machine.",
+    text: "The hub writes each decision to a log before it acts on it. At each start it checks that the entries still fit together, and refuses a damaged log. Run agents where they cannot open the log. In your session, the record is the pull request, the issue and files on your machine.",
     link: {
       label: "How the log works",
       href: `${HUB_GUIDE}#the-recovery-log-in-a-file`,
@@ -227,7 +227,7 @@ export const POINTS: readonly Point[] = [
     id: "made",
     sign: "build",
     title: "How Jig itself is made",
-    text: "The source is public. A new version of a dependency waits three days, unless it fixes a known flaw. No dependency runs a script when it is installed. CodeQL scans the code.",
+    text: "The source is public. A new version of a dependency normally waits three days. No dependency runs a script when it is installed. CodeQL scans the code.",
     link: {
       label: "Jig's own supply chain",
       href: "CONTRIBUTING.md#jigs-own-supply-chain",
