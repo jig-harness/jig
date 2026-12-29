@@ -55,13 +55,13 @@ jobs:
       # The PR's tree — inspected as DATA only; its scripts never run the gate.
       - uses: actions/checkout@<full-commit-sha> # v4
         with: { path: pr }
-      # The gate scripts, from the BASE commit the PR targets — the PR cannot
-      # edit these, so it cannot make an unsafe workflow report success.
+      # The base supplies the gate scripts. Protect the job definition
+      # and runtime separately so the change cannot replace the invocation.
       - uses: actions/checkout@<full-commit-sha> # v4
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
-      - name: Reviewer wiring is fork-safe (blocking)
+      - name: Check privileged workflow patterns (blocking)
         # scan the PR's workflow files as data for pull_request_target,
         # issue_comment and workflow_run (refs/pull/... and triggering-run
         # heads untrusted; base-only checkouts pass); run the base-owned gate
@@ -81,7 +81,7 @@ jobs:
         # `**accepted** — fixed in abc1234` would bury the verdict, and the thread
         # would export as `unclassified` and block a correct resolution. The
         # exporter takes the freshest reply that actually declares one.
-        env: { GH_TOKEN: ${{ github.token }} }
+        env: { GH_TOKEN: '${{ github.token }}' }
         run: |
           gh api graphql --paginate \
             -F owner='${{ github.repository_owner }}' \

@@ -92,27 +92,3 @@ export function readYaml(path: string): YamlFile | { error: string } {
     return { error: `cannot parse ${path} as YAML: ${String(e)}` };
   }
 }
-const SINGLE_EVENT_IF =
-  /^\s*(?:\$\{\{\s*)?github\.event_name\s*==\s*(['"])([A-Za-z0-9_]+)\1(?:\s*\}\})?\s*$/;
-
-/** The jobs of a parsed workflow that can run under one of `privileged`
- * triggers: excludes only jobs whose `if:` is strictly a single equality check
- * pinning `github.event_name` to a non-privileged event. A document without a
- * `jobs:` mapping is returned whole. */
-export function privilegedJobs(doc: unknown, privileged: string[]): unknown[] {
-  const jobs = (doc as { jobs?: unknown } | null)?.jobs;
-  if (!jobs || typeof jobs !== "object" || Array.isArray(jobs)) return [doc];
-  return Object.values(jobs).filter((job) => {
-    const cond = (job as { if?: unknown } | null)?.if;
-    if (typeof cond !== "string") return true;
-    const match = cond.match(SINGLE_EVENT_IF);
-    return !match || privileged.includes(match[2] ?? "");
-  });
-}
-/** The events a parsed workflow's `on:` names, in scalar, list or map form. */
-export function workflowEvents(doc: unknown): string[] {
-  const on = (doc as { on?: unknown } | null)?.on;
-  if (typeof on === "string") return [on];
-  if (Array.isArray(on)) return on.map(String);
-  return on && typeof on === "object" ? Object.keys(on) : [];
-}

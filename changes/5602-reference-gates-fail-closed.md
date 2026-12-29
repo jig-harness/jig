@@ -4,24 +4,16 @@ release: minor
 
 ### Fixed
 
-- Three reference gates now fail closed when they checked nothing or when a
-  change switched them off. **Breaking:** M5's `adr-rules-check` refuses an
-  unreadable or empty rules catalog, an unknown, repeated or multi-line field,
-  an unknown or empty severity, a repeated rule id, a rule without a pattern,
-  and a named file that does not exist unless the change deletes it, and a
-  pass reports how many rules and files it read; copied
-  catalogs with a misspelt key, field or severity now exit 2. M5's
-  `check-skeleton-adr` counts an inventory edit as authority only for a
-  protected file whose own parsed entry was added, removed or changed, so a
-  comment, a reordering or another file's entry no longer authorizes it; a
-  change that relied on such an edit, or on an inventory edit alone, may turn
-  red. M7's `check-pr-target-safety` treats `issue_comment` and `workflow_run`
-  as privileged triggers, with pull refs and the triggering run's head
-  untrusted, while a base-only checkout still passes; a copied workflow that
-  checked out such a head now fails. **Consumer action:** required at
-  configuration,
-  instructions. Teams that copied these gates take the updated gate files,
-  fix copied rules catalogs that `adr-rules-check` now refuses (an omitted
-  severity still means `warning`), and run it in CI as M5's mappings show:
-  from a pinned Jig checkout, with the catalog from the base commit, on the
-  changed code files only.
+- **Breaking:** Copied M5 and M7 checks can now turn red. M5's
+  `adr-rules-check` exits 2 on unreadable input, an empty catalog, unknown
+  keys or severities, missing or invalid patterns and missing files unless
+  Git confirms deletion. A pass reports rule and file counts. YAML reads
+  `[0-9]` as a list, so put it in quotes (`'[0-9]'`). M5's skeleton gate
+  requires a change to the matching entry or an approved record. Comments,
+  reordering and unrelated edits no longer count. M7 now flags
+  `issue_comment` and `workflow_run` workflows that pair a pull ref or
+  triggering run head with a run step or local action, even across jobs.
+  **Consumer action:** required at instructions. Update copied checks and
+  their runbooks together. Keep the shared helpers and vendored YAML reader
+  as shown in M5's copy instructions, quote regexes, name the affected
+  contract in inventory edits and keep privileged checkouts on the base.

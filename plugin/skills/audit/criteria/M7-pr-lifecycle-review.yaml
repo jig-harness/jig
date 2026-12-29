@@ -155,11 +155,10 @@ criteria:
     level: standard
     requires: mechanical
     statement: >-
-      No secret-bearing reviewer workflow checks out and runs untrusted head or
-      fork code under a privileged trigger (`pull_request_target`,
-      `issue_comment` or `workflow_run`), and a lint enforces it: a `pull/` ref
-      and the head of the triggering run are untrusted, while a workflow that
-      checks out only the base passes.
+      A lint flags a workflow on `pull_request_target`, `issue_comment` or
+      `workflow_run` that pairs an untrusted ref or repository with a run
+      step or local action anywhere in the file. Pull refs and the triggering
+      run's head count as untrusted. Base-only checkouts pass.
     observe:
       - "a safety lint runs in CI over the workflows for pull_request_target, issue_comment and workflow_run and no workflow trips it on its supported checkout-and-execution patterns (base-only checkouts pass)"
       - "privileged jobs keep untrusted head and fork code as data across checkout, shell fetches and third-party actions (including paths outside the lint's static patterns)"

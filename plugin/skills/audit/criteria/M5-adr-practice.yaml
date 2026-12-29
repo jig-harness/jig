@@ -121,8 +121,8 @@ criteria:
     statement: >-
       Pattern-checkable ADR decisions are distilled into a machine-readable
       rules catalog, each rule citing its ADR, and a checker enforces them on
-      changed code in CI; the checker fails closed on a catalog it cannot read
-      or that has no rules, an unknown field or severity, a rule without a
+      changed code in CI. The checker fails closed on a catalog it cannot read
+      or that has no rules, an unknown field or severity, a missing or invalid
       pattern, and a named file that is missing unless the change deletes it,
       and a pass reports how many rules and files it read.
     observe:
@@ -209,7 +209,7 @@ criteria:
       The files that hold the architecture's contracts are listed in a
       machine-readable inventory, and a check blocks a change to one unless
       the change adds, removes or changes the inventory entry that covers that
-      file or a commit trailer names an approved decision record; comments,
+      file or a commit trailer names an approved decision record. Comments,
       entry order and another file's entry give no authority. The check fails
       when an inventory entry matches no file, and the agent instructions tell
       agents to read the inventory before modifying and treat those files as

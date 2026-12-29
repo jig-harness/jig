@@ -46,16 +46,16 @@ The range form treats a pull request as one change: a trailer on any of its
 commits authorizes the range, so a fix-up commit does not need its own, and a
 squash merge that keeps the trailer stays valid.
 
-An edit of the inventory counts as authority only for a skeleton file whose
-own parsed entry was added, removed or changed. Comments, the order of entries
-and edits to another file's entry authorize nothing. When an existing
-inventory is edited, coverage includes both the previous and current entries
-(so named decision records are still validated when an entry is removed or
-narrowed) and trailer authority (`trailer`, `decision_records`,
-`approved_statuses`) is evaluated under the previous inventory's policy. In
-range mode, coverage and trailer policy also include the target branch's
-(`--base`) current inventory so a branch that diverged before a contract was
-added cannot bypass it.
+For each touched file the gate compares the parsed entries covering it
+before and after the change. Adding, removing or changing one of those
+entries counts. Comments, reordering and edits to other entries do not.
+A new entry for the destination can record a rename.
+
+The hook compares `HEAD` with the index. The range compares the merge base
+with `head`. If the inventory changes, the previous trailer key, record
+directory and approved statuses apply. The gate reads the records themselves
+from the index or `head`. It does not check policy or record changes made
+only on the target branch after divergence.
 
 Exit codes follow [M1](../../../M1-gates-enforcement-ladder/README.md)'s three
 outcomes: `0` passed, `1` violations (each names the rule, the problem and the
@@ -105,10 +105,8 @@ one approved record next to a draft one still fails.
   YAML parser vendored under `lib/vendor/` by paths relative to its own file
   (`../../../../lib/`), so it runs from a Jig checkout pinned to one commit,
   which is what the [mappings](../../mappings.md) recipes do. A vendored copy
-  keeps that layout: `lib/` and this directory at
-  `modules/M5-adr-practice/reference/skeleton-gate/` under one root. The
-  gate then needs nothing installed; the self-test also imports
-  `plugin/shared/`, so it runs in Jig's own checks.
+  keeps `lib/`, `plugin/shared/` (used by `lib/record.ts`) and
+  `modules/M5-adr-practice/reference/skeleton-gate/` under one root.
 - **Which record.** The gate checks that the record named is approved, not
   that it covers the files changed: that match is what a reviewer reads. A
   record is read from the change's own tree, so a record added and approved in

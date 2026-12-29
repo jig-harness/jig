@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 // Require recorded authority for a change to a skeleton file: the change
-// updates the inventory, or a commit trailer names an approved decision
+// updates its inventory entry, or a commit trailer names an approved decision
 // record. Fails closed on a stale inventory and on an unresolvable record.
 import { readFileSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 import { posix } from "node:path";
 import { cli, strictOptions } from "../../../../lib/cli.ts";
 import {
@@ -169,93 +170,37 @@ export interface Change {
   messages: string[];
 }
 
-type Owned = Inventory["entries"][number] & {
-  matches: (path: string) => boolean;
-};
+const matchers = (entries: Inventory["entries"]) =>
+  entries.map((entry) => ({
+    path: entry.path,
+    key: JSON.stringify(entry),
+    matches: matcher(entry),
+  }));
 
-/** The parsed entries matching one path, independent of their order. */
-const entriesFor = (owned: Owned[], path: string): string[] =>
-  owned
-    .filter((entry) => entry.matches(path))
-    .map((entry) => JSON.stringify([entry.path, entry.glob, entry.why]))
-    .sort((a, b) => a.localeCompare(b));
-
-const ownEntries = (inv: Inventory): Owned[] =>
-  inv.entries.map((entry) => ({ ...entry, matches: matcher(entry) }));
-
-/** Previous and target-branch inventory state for coverage and baseline policy. */
-function baselineState(
-  edited: boolean,
-  previous: Source | undefined,
-  target: Source | undefined,
-  inventoryPath: string,
-): {
-  prior?: Inventory | undefined;
-  previousOwned?: Owned[] | undefined;
-  targetInv?: Inventory | undefined;
-  targetOwned: Owned[];
-} {
-  let prior: Inventory | undefined;
-  let previousOwned: Owned[] | undefined;
-  if (edited && previous !== undefined) {
-    const oldText = previous.read(inventoryPath);
-    if (oldText === undefined) previousOwned = [];
-    else {
-      prior = parseInventory(oldText);
-      previousOwned = ownEntries(prior);
-    }
-  }
-  const targetText = target?.read(inventoryPath);
-  const targetInv =
-    targetText !== undefined ? parseInventory(targetText) : undefined;
-  return {
-    prior,
-    previousOwned,
-    targetInv,
-    targetOwned: targetInv ? ownEntries(targetInv) : [],
-  };
-}
-
-/** Whether the inventory edit authorizes a path: the entries covering it, or
- * covering the destination it was renamed to, were added, removed or changed.
- * `previousOwned` is undefined when the inventory was not edited. */
-function inventoryAuthority(
-  owned: Owned[],
-  previousOwned: Owned[] | undefined,
+// Compare sets of parsed entries so order and repeated copies don't matter.
+function authority(
+  owned: ReturnType<typeof matchers>,
+  previous: Inventory,
   change: Change,
-): (path: string) => boolean {
-  const entryChanged = (path: string) =>
-    previousOwned !== undefined &&
-    JSON.stringify(entriesFor(previousOwned, path)) !==
-      JSON.stringify(entriesFor(owned, path));
-  return (path) =>
-    entryChanged(path) ||
-    change.renames.some(
-      ([from, to]) =>
-        from === path &&
-        owned.some((entry) => entry.matches(to)) &&
-        entryChanged(to),
+) {
+  const before = matchers(previous.entries);
+  const covering = (entries: typeof owned, path: string) =>
+    new Set(
+      entries.filter((entry) => entry.matches(path)).map((entry) => entry.key),
     );
-}
-
-/** A covered skeleton file renamed to a path no entry covers. */
-function movedOut(
-  owned: Owned[],
-  change: Change,
-  inventoryPath: string,
-): Finding[] {
-  return change.renames
-    .filter(
-      ([from, to]) =>
-        owned.some((entry) => entry.matches(from)) &&
-        !owned.some((entry) => entry.matches(to)),
-    )
-    .map(([from, to]) => ({
-      rule: "skeleton-file-moved-out",
-      file: from,
-      problem: `skeleton file moved to ${to}, where no inventory entry covers it: it silently stops being protected`,
-      remedy: `Edit the inventory (${inventoryPath}) so an entry covers ${to}, or remove the contract's entry on purpose.`,
-    }));
+  const pending = new Set<string>();
+  const changed = new Set<string>();
+  for (const path of change.touched) {
+    const old = covering(before, path);
+    const current = covering(owned, path);
+    if (!isDeepStrictEqual(old, current)) changed.add(path);
+    else if (current.size) pending.add(path);
+  }
+  // An entry added for the destination records the move of this same file.
+  for (const [from, to] of change.renames)
+    if (changed.has(to) && owned.some((entry) => entry.matches(to)))
+      pending.delete(from);
+  return { pending, protectedChange: pending.size > 0 || changed.size > 0 };
 }
 
 export function check(
@@ -263,16 +208,11 @@ export function check(
   inventoryPath: string,
   change: Change,
   source: Source,
-  previous?: Source,
-  target?: Source,
+  previous: Inventory = inventory,
 ): Finding[] {
   const findings: Finding[] = [];
   const present = source.files();
-  const touched = new Set(change.touched);
-  const owned: Owned[] = inventory.entries.map((entry) => ({
-    ...entry,
-    matches: matcher(entry),
-  }));
+  const owned = matchers(inventory.entries);
 
   for (const entry of owned) {
     if (present.some(entry.matches)) continue;
@@ -284,49 +224,36 @@ export function check(
     });
   }
 
-  const { prior, previousOwned, targetInv, targetOwned } = baselineState(
-    touched.has(repoRelative(inventoryPath)),
-    previous,
-    target,
-    inventoryPath,
-  );
-  const covered = [...owned, ...(previousOwned ?? []), ...targetOwned];
-  const skeleton = [...touched].filter((path) =>
-    covered.some((entry) => entry.matches(path)),
-  );
-  if (!skeleton.length) return findings;
-
-  // Evaluate trailer authority under the target/baseline policy so policy edits
-  // or stale branch bases cannot weaken protection for touched entries.
-  const policy = targetInv ?? prior ?? inventory;
-  const authorizedByInventory = inventoryAuthority(
-    owned,
-    previousOwned,
-    change,
-  );
+  const { pending, protectedChange } = authority(owned, previous, change);
+  if (!protectedChange) return findings;
   const named = change.messages.flatMap((message) =>
-    namedRecords(message, policy.trailer),
+    namedRecords(message, previous.trailer),
   );
-  findings.push(...movedOut(owned, change, inventoryPath));
-  const unauthorized = skeleton.filter(
-    (path) => !named.length && !authorizedByInventory(path),
-  );
-  if (unauthorized.length) {
+  for (const [from, to] of change.renames) {
+    if (!owned.some((entry) => entry.matches(from))) continue;
+    if (owned.some((entry) => entry.matches(to))) continue;
+    findings.push({
+      rule: "skeleton-file-moved-out",
+      file: from,
+      problem: `skeleton file moved to ${to}, where no inventory entry covers it: it silently stops being protected`,
+      remedy: `Edit the inventory (${inventoryPath}) so an entry covers ${to}, or remove the contract's entry on purpose.`,
+    });
+  }
+  if (!named.length && pending.size) {
     findings.push({
       rule: "skeleton-change-unauthorized",
-      problem: `changes skeleton file(s) ${unauthorized.join(", ")} without recorded authority`,
-      remedy: `Change the inventory entry (${inventoryPath}) that covers the file, in this change, or add a \`${policy.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
+      problem: `changes skeleton file(s) ${[...pending].join(", ")} without recorded authority`,
+      remedy: `Update the matching inventory entry (${inventoryPath}) in this change, or add a \`${previous.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
     });
     return findings;
   }
-  if (!named.length) return findings;
   for (const id of new Set(named)) {
-    const reason = unapproved(id, policy, source, present);
+    const reason = unapproved(id, previous, source, present);
     if (reason)
       findings.push({
         rule: "skeleton-record-not-approved",
-        problem: `\`${policy.trailer}: ${id}\` ${reason}`,
-        remedy: `Name a record under ${policy.decisionRecords}/ whose status is ${policy.approvedStatuses.join(" or ")}; a draft or deprecated record authorizes nothing.`,
+        problem: `\`${previous.trailer}: ${id}\` ${reason}`,
+        remedy: `Name a record under ${previous.decisionRecords}/ whose status is ${previous.approvedStatuses.join(" or ")}; a draft or deprecated record authorizes nothing.`,
       });
   }
   return findings;
@@ -369,21 +296,11 @@ function unapproved(
   return undefined;
 }
 
-function spawnGit(args: string[]) {
-  try {
-    return Bun.spawnSync(["git", ...args], {
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-  } catch (error) {
-    throw new Unreadable(
-      `git ${args[0]} failed: ${error instanceof Error ? error.message : error}`,
-    );
-  }
-}
-
 function git(args: string[]): string {
-  const result = spawnGit(args);
+  const result = Bun.spawnSync(["git", ...args], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   // A git killed by a signal has a null exit code: only an explicit 0 is a
   // complete answer, or a truncated diff would read as "nothing changed".
   if (result.exitCode !== 0)
@@ -391,22 +308,6 @@ function git(args: string[]): string {
       `git ${args[0]} failed: ${result.stderr.toString().trim()}`,
     );
   return result.stdout.toString();
-}
-
-/** Resolve HEAD for the staged comparison: `"HEAD"` when a commit exists,
- * `undefined` only for a confirmed unborn branch, and `Unreadable` on any
- * git error or signal termination. */
-function headRef(): string | undefined {
-  const result = spawnGit(["rev-parse", "-q", "--verify", "HEAD"]);
-  if (result.exitCode === 0) return "HEAD";
-  if (result.exitCode === null)
-    throw new Unreadable("git rev-parse HEAD terminated by signal");
-  const status = git(["status", "--porcelain=v2", "--branch"]);
-  if (status.split(/\r?\n/).includes("# branch.oid (initial)"))
-    return undefined;
-  throw new Unreadable(
-    `cannot resolve HEAD: ${result.stderr.toString().trim() || `exit ${result.exitCode}`}`,
-  );
 }
 
 const names = (out: string) => out.split("\0").filter(Boolean);
@@ -445,17 +346,8 @@ function listedSource(list: () => string[], prefix: string): Source {
   };
 }
 
-/** A source over the tree at `ref`, or an empty source when it does not exist. */
-function treeSource(ref: string | undefined): Source {
-  if (ref === undefined) return { files: () => [], read: () => undefined };
-  return listedSource(
-    () => names(git(["ls-tree", "-r", "--name-only", "-z", ref])),
-    `${ref}:`,
-  );
-}
-
 /** The staged change, read from the index (the commit-msg hook's view). */
-function stagedChange(messageFile: string): [Change, Source, Source] {
+function stagedChange(messageFile: string): [Change, Source] {
   let message: string;
   try {
     message = readFileSync(messageFile, "utf8");
@@ -465,7 +357,6 @@ function stagedChange(messageFile: string): [Change, Source, Source] {
   const touched = names(
     git(["diff", "--cached", "--name-only", "--no-renames", "-z"]),
   );
-  const baseline = headRef();
   return [
     {
       touched,
@@ -482,15 +373,11 @@ function stagedChange(messageFile: string): [Change, Source, Source] {
       messages: [message],
     },
     listedSource(() => names(git(["ls-files", "-z"])), ":"),
-    treeSource(baseline),
   ];
 }
 
 /** A range of commits taken as one change (CI's view of a pull request). */
-function rangeChange(
-  base: string,
-  head: string,
-): [Change, Source, Source, Source] {
+function rangeChange(base: string, head: string): [Change, Source] {
   const touched = names(
     git(["diff", "--name-only", "--no-renames", "-z", `${base}...${head}`]),
   );
@@ -498,7 +385,6 @@ function rangeChange(
     .split("\0")
     .map((message) => message.trim())
     .filter(Boolean);
-  const mergeBase = git(["merge-base", base, head]).trim();
   return [
     {
       touched,
@@ -518,16 +404,36 @@ function rangeChange(
       () => names(git(["ls-tree", "-r", "--name-only", "-z", head])),
       `${head}:`,
     ),
-    treeSource(mergeBase),
-    treeSource(base),
   ];
 }
 
-function mergeInProgress(): boolean {
-  const mergeHead = spawnGit(["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
-  if (mergeHead.exitCode === null)
-    throw new Unreadable("git rev-parse MERGE_HEAD terminated by signal");
-  return mergeHead.exitCode === 0;
+// Use the same diff to distinguish an added inventory (including the first
+// commit) from a failed read of the previous tree.
+function inventories(
+  path: string,
+  change: Change,
+  source: Source,
+  { base, head }: { base?: string | undefined; head?: string | undefined },
+): [Inventory, Inventory] {
+  const text = source.read(path);
+  if (text === undefined)
+    throw new Unreadable(
+      `the inventory ${path} is not in the tree being checked`,
+    );
+  const current = parseInventory(text);
+  if (!change.touched.includes(path)) return [current, current];
+  const added = git([
+    "diff",
+    "--no-renames",
+    "--name-only",
+    "--diff-filter=A",
+    "-z",
+    base && head ? `${base}...${head}` : "--cached",
+  ]);
+  if (names(added).includes(path))
+    return [current, { ...current, entries: [] }];
+  const ref = base && head ? git(["merge-base", base, head]).trim() : "HEAD";
+  return [current, parseInventory(git(["show", `${ref}:${path}`]))];
 }
 
 export function main(argv = process.argv.slice(2)): number {
@@ -551,26 +457,25 @@ export function main(argv = process.argv.slice(2)): number {
   )
     throw new Error(USAGE);
   const inventoryPath = repoRelative(values.inventory);
+  // A merge brings in changes already checked on the branch they came from;
+  // the range form reads them from the merge-base, so the hook leaves it be.
+  if (
+    !range &&
+    Bun.spawnSync(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"])
+      .exitCode === 0
+  )
+    return 0;
   try {
-    // A merge brings in changes already checked on the branch they came from;
-    // the range form reads them from the merge-base, so the hook leaves it be.
-    if (!range && mergeInProgress()) return 0;
-    const [change, source, previous, target] = range
+    const [change, source] = range
       ? rangeChange(values.base as string, values.head as string)
-      : [...stagedChange(positionals[0] as string), undefined];
-    const text = source.read(inventoryPath);
-    if (text === undefined)
-      throw new Unreadable(
-        `the inventory ${inventoryPath} is not in the tree being checked`,
-      );
-    const findings = check(
-      parseInventory(text),
+      : stagedChange(positionals[0] as string);
+    const [inventory, previous] = inventories(
       inventoryPath,
       change,
       source,
-      previous,
-      target,
+      values,
     );
+    const findings = check(inventory, inventoryPath, change, source, previous);
     if (!findings.length) return 0;
     reportFindings(findings);
     return 1;

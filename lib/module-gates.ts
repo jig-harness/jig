@@ -25,12 +25,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, isAbsolute } from "node:path";
-import {
-  privilegedJobs,
-  readYaml,
-  workflowFiles as listWorkflows,
-  workflowEvents,
-} from "./workflows.ts";
+import { readYaml, workflowFiles as listWorkflows } from "./workflows.ts";
 
 export interface Result {
   code: number;
@@ -528,65 +523,78 @@ export function roundConverged(args: string[], env: Environment): Result {
     `Round ${round} settled with all ${expected} named reviewers reported and no open threads — the loop may stop.`,
   );
 }
-const REPO_BASE_CONTEXT =
+const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
+const PR_HEAD_SHA = /^\$\{\{\s*github\.event\.pull_request\.head\.sha\s*\}\}$/;
+const BASE_CONTEXT =
   /^github\.(?:sha|ref|ref_name|repository|repository_owner|event\.repository\.(?:full_name|default_branch))$/;
-const PR_BASE_CONTEXT =
+const PR_BASE =
   /^github\.(?:base_ref|event\.pull_request\.base\.(?:sha|ref|repo\.full_name))$/;
-const untrustedRef = (value: string, prBase: boolean) =>
-  /(?:^|\/)pull\//.test(value) ||
-  value
-    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, b: string) =>
-      REPO_BASE_CONTEXT.test(b.trim()) ||
-      (prBase && PR_BASE_CONTEXT.test(b.trim()))
+interface WorkflowShape {
+  events: string[];
+  untrusted: boolean;
+  executes: boolean;
+}
+function untrustedRef(value: string, events: string[]) {
+  const target = events.includes("pull_request_target");
+  if (/(?:^|\/)pull\//.test(value)) return true;
+  return value
+    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, body: string) =>
+      BASE_CONTEXT.test(body.trim()) || (target && PR_BASE.test(body.trim()))
         ? ""
         : "${{",
     )
     .includes("${{");
-interface WorkflowShape {
-  untrusted: boolean;
-  executes: boolean;
 }
 const SCRIPT_TYPES = new Set(["string", "number", "boolean"]);
-const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
-function untrustedInputs(inputs: unknown, prBase: boolean): boolean {
+/** The two follow-up events supply no pull_request object. A bare PR SHA
+ * in a shared workflow selects a head only on the ordinary PR event. */
+function untrustedInputs(inputs: unknown, events: string[], uses: unknown) {
   if (!inputs || typeof inputs !== "object" || Array.isArray(inputs))
     return false;
-  return Object.entries(inputs).some(
-    ([key, value]) =>
-      ["ref", "repository"].includes(key.toLowerCase()) &&
-      value != null &&
-      untrustedRef(String(value), prBase),
-  );
+  const entries = Object.entries(inputs);
+  const prOnly =
+    typeof uses === "string" &&
+    uses.startsWith("actions/checkout@") &&
+    events.includes("pull_request") &&
+    !events.includes("pull_request_target") &&
+    !entries.some(([key]) => key.toLowerCase() === "repository");
+  return entries.some(([key, value]) => {
+    if (value == null || !["ref", "repository"].includes(key.toLowerCase()))
+      return false;
+    if (prOnly && PR_HEAD_SHA.test(String(value))) return false;
+    return untrustedRef(String(value), events);
+  });
 }
-function mappingShape(
-  map: Record<string, unknown>,
-  shape: WorkflowShape,
-  prBase: boolean,
-) {
+function mappingShape(map: Record<string, unknown>, shape: WorkflowShape) {
   for (const [key, value] of Object.entries(map))
-    if (key.toLowerCase() === "with" && untrustedInputs(value, prBase))
+    if (
+      key.toLowerCase() === "with" &&
+      untrustedInputs(value, shape.events, map.uses)
+    )
       shape.untrusted = true;
-  if (
-    (typeof map.uses === "string" && map.uses.trim().startsWith("./")) ||
-    SCRIPT_TYPES.has(typeof map.run)
-  )
-    shape.executes = true;
+  const local =
+    typeof map.uses === "string" && map.uses.trim().startsWith("./");
+  if (local || SCRIPT_TYPES.has(typeof map.run)) shape.executes = true;
+}
+function workflowEvents(doc: unknown): string[] {
+  if (!doc || typeof doc !== "object") return [];
+  const on = (doc as Record<string, unknown>).on;
+  if (typeof on === "string") return [on];
+  if (Array.isArray(on)) return on.map(String);
+  return on && typeof on === "object" ? Object.keys(on) : [];
 }
 function workflowShape(
   node: unknown,
   shape: WorkflowShape,
   seen: Set<object>,
-  prBase: boolean,
 ): void {
   if (!node || typeof node !== "object" || seen.has(node)) return;
   seen.add(node);
   if (!Array.isArray(node))
-    mappingShape(node as Record<string, unknown>, shape, prBase);
-  for (const child of Object.values(node))
-    workflowShape(child, shape, seen, prBase);
+    mappingShape(node as Record<string, unknown>, shape);
+  for (const child of Object.values(node)) workflowShape(child, shape, seen);
 }
-/** The workflow files under `dir`; a missing folder holds none, and one that
- * cannot be read is an error result. */
+/** A missing workflows folder holds none. An unreadable one is an error. */
 function workflowFiles(dir: string): string[] | Result {
   const listing = listWorkflows(dir);
   if ("missing" in listing)
@@ -599,24 +607,15 @@ function workflowFiles(dir: string): string[] | Result {
     );
   return listing.files;
 }
-/** Whether one workflow is fork-unsafe (js-yaml rejects duplicate keys). */
+/** Pair input and execution signals anywhere in the workflow. */
 function unsafeWorkflow(path: string): boolean | Result {
   const read = readYaml(path);
   if ("error" in read) return error(read.error);
-  const privileged = PRIVILEGED.filter((t) =>
-    workflowEvents(read.doc).includes(t),
-  );
-  if (!privileged.length) return false;
-  const prBase = privileged.every((t) => t === "pull_request_target");
-  const jobs = privilegedJobs(read.doc, PRIVILEGED);
-  const shape = { untrusted: false, executes: false };
-  let calls = false;
-  for (const job of jobs) {
-    workflowShape(job, shape, new Set(), prBase);
-    if (typeof (job as { uses?: unknown } | null)?.uses === "string")
-      calls = true;
-  }
-  return shape.untrusted && (shape.executes || calls);
+  const events = workflowEvents(read.doc);
+  if (!events.some((event) => PRIVILEGED.includes(event))) return false;
+  const shape = { events, untrusted: false, executes: false };
+  workflowShape(read.doc, shape, new Set());
+  return shape.untrusted && shape.executes;
 }
 export function prTargetSafety(args: string[], env: Environment): Result {
   const files = args.length
@@ -628,7 +627,7 @@ export function prTargetSafety(args: string[], env: Environment): Result {
     const unsafe = unsafeWorkflow(path);
     if (typeof unsafe !== "boolean") return unsafe;
     if (unsafe)
-      out += `UNSAFE ${path}\n  privileged trigger (pull_request_target, issue_comment or workflow_run) + checkout of untrusted head/fork code + a run: step or local action.\n  A fork or triggering run's head can exfiltrate this job's secrets.\n  Fix: under a privileged trigger, check out the BASE ref only and treat\n       the head as data; run the head's own code on the pull_request\n       trigger (no secrets) and pass results back via artifacts.\n\n`;
+      out += `UNSAFE ${path}\n  Privileged trigger + untrusted ref or repository + a run: step or local action.\n  Check out only the base. Treat pull requests and triggering runs as data.\n\n`;
   }
   return out
     ? result(
@@ -636,7 +635,10 @@ export function prTargetSafety(args: string[], env: Environment): Result {
         out +
           "PR-target safety lint FAILED — fork-unsafe reviewer wiring found.\n",
       )
-    : result(0, "OK — no fork-unsafe privileged-trigger workflows\n");
+    : result(
+        0,
+        "OK — no unsafe checkout and execution pair on a privileged trigger\n",
+      );
 }
 interface Entry {
   section: string;
