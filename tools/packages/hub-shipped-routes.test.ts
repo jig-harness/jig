@@ -57,6 +57,8 @@ const BESIDE = new Map<string, string>([
   ["feed POST /feed/teams", "teams.create"],
   ["feed PUT /feed/teams", "teams.replace"],
   ["feed POST /feed/teams/remove", "teams.remove"],
+  ["feed POST /feed/export/start", "export.start"],
+  ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
   // The front brings the browser here after a consent at Atlassian.
   ["feed GET /sources/jira/callback", "jira.consent.callback"],

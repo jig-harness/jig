@@ -90,6 +90,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "owner-duty": 15,
   "stop-follows": 15,
   "viewer-groups": 15,
+  "hub-export-usage": 13,
   "older-base-rounds": 12,
   shutdown: 12,
   "gathered-reads": 11,
@@ -266,8 +267,9 @@ export function estimatedPartWallSeconds(
 export const storageParts: readonly (readonly string[])[] = dealt(
   [
     ...filesOf("tools/design/hub-storage*.test.ts"),
-    // A whole Hub on PostgreSQL, over its real listeners.
+    // Whole Hubs on PostgreSQL, over their real listeners.
     "tools/packages/hub-working-set.test.ts",
+    "tools/packages/hub-export-usage.test.ts",
   ],
   storagePartFiles.length,
 );

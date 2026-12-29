@@ -81,6 +81,10 @@ const UNSERVED = "404 not-found";
 const TOLD: Readonly<Record<string, string>> = {
   "viewer.hello 0": "200",
   "api.describe 0": "200",
+  // This person may not export. hub-export.test.ts has who may.
+  "export.start 0": "403 outside-scope",
+  "export.start 1": "403 outside-scope",
+  "export.page 0": "403 outside-scope",
   "health.use 0": "200",
   "health.stall 0": UNSERVED,
   "health.totals 0": "200 repository",

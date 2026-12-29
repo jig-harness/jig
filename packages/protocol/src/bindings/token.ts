@@ -18,6 +18,12 @@ import type {
 } from "../health-totals.ts";
 import type { HealthUseReply, HealthUseRequest } from "../health-use.ts";
 import type {
+  ExportPageReply,
+  ExportPageRequest,
+  ExportStartReply,
+  ExportStartRequest,
+} from "../hub-export.ts";
+import type {
   InboxListReply,
   InboxListRequest,
   InboxPostReply,
@@ -39,6 +45,8 @@ import type { WorkRoundsReply, WorkRoundsRequest } from "../work-rounds.ts";
 type Call<Request, Reply> = { request: Request; reply: Reply | ErrorEnvelope };
 type BesideCalls = {
   "api.describe": Call<ApiDescribeRequest, ApiDescribeReply>;
+  "export.page": Call<ExportPageRequest, ExportPageReply>;
+  "export.start": Call<ExportStartRequest, ExportStartReply>;
   "health.deliveries": Call<HealthDeliveriesRequest, HealthDeliveriesReply>;
   "health.totals": Call<HealthTotalsRequest, HealthTotalsReply>;
   "health.use": Call<HealthUseRequest, HealthUseReply>;

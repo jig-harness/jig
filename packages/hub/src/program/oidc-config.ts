@@ -6,8 +6,14 @@ import type { GroupGrant } from "../core/viewer/group-access.ts";
 import { uniqueSorted } from "../core/viewer/sorted.ts";
 import { exact, fail, list, path } from "./fields.ts";
 
-// `work.merge` needs the person's GitHub login, and `fleet.admin` and
-// `teams.configure` a decision per person, so no group gives any of them.
+// `work.merge` needs the person's GitHub login, and the others a decision per
+// person, so no group gives one of them.
+const PER_PERSON: readonly unknown[] = [
+  "work.merge",
+  "fleet.admin",
+  "hub.export",
+  "teams.configure",
+] satisfies ViewerCapability[];
 const CAPABILITIES: readonly string[] = [
   "work.read",
   "work.operate",
@@ -54,13 +60,9 @@ function issuer(value: unknown): string {
 }
 
 function capability(value: unknown): ViewerCapability {
-  if (
-    value === "work.merge" ||
-    value === "fleet.admin" ||
-    value === "teams.configure"
-  )
+  if (PER_PERSON.includes(value))
     return fail(
-      `Invalid oidc groupGrants: ${value} is given per person, with allow`,
+      `Invalid oidc groupGrants: ${String(value)} is given per person, with allow`,
     );
   return typeof value === "string" && CAPABILITIES.includes(value)
     ? (value as ViewerCapability)
