@@ -1,17 +1,28 @@
 // Scope: what holds a repair round back for an hour stands in the row of its
-// pull request, with since when and who can end it, for each reason there is.
-// SQLite and PostgreSQL say the same.
+// pull request, with since when and who can end it, for waits on machines, Hub
+// work, GitHub reads, reviewers and checks. Stopped rounds, holds and base
+// changes live in `hub-storage-held-back-stops.test.ts`. SQLite and PostgreSQL
+// say the same.
 import { expect, test } from "bun:test";
 import { configuredReviewer } from "../../packages/hub/src/core/reviewer-health.ts";
-import type { HeldReason } from "../../packages/hub/src/storage/held-back.ts";
 import { accepted } from "./hub-storage-fixture.ts";
+import {
+  begin,
+  CLEAN,
+  checkHeldBackHour,
+  finish,
+  type HeldBackCase,
+  head,
+  OLDER_CONFLICT,
+  RED,
+  TO_ANSWER,
+  type WaitHeldReason,
+} from "./hub-storage-held-back-fixture.ts";
 import {
   BASE_1,
   checkNode,
-  HEAD,
   MINUTE,
   REVIEWER_POLICY,
-  setupPull,
   WORK,
 } from "./hub-storage-older-base-fixture.ts";
 import {
@@ -20,38 +31,6 @@ import {
   pullRead,
   readCommit,
 } from "./hub-storage-read-fixture.ts";
-import {
-  type Fixture,
-  recoveryFixture,
-  runner,
-} from "./hub-storage-recovery-fixture.ts";
-import {
-  type On,
-  type Read,
-  HOUR,
-  BETWEEN,
-  CLEAN,
-  TO_ANSWER,
-  OLDER_CONFLICT,
-  RED,
-  head,
-  minuteOf,
-  reasonOf,
-  begin,
-  finish,
-  giveBack,
-  roundsAt,
-  control,
-} from "./hub-storage-held-back-fixture.ts";
-
-interface Case {
-  /** What brings the pull request there. */
-  readonly start?: (f: Fixture, on: On) => Promise<unknown>;
-  /** What each read shows from then on. */
-  readonly read: Read;
-  /** What the row says beside the time: the reason, and who can end it how. */
-  readonly says: readonly string[];
-}
 
 const baseRed = {
   baseChecks: [
@@ -66,8 +45,9 @@ const baseRed = {
 };
 const reviewing = checkNode("PENDING", "AI review", "reviewer", 13);
 
-/** Each reason there is: one without a case here does not compile. */
-const CASES: Readonly<Record<HeldReason, Case>> = {
+/** Waiting reasons; paired with `hub-storage-held-back-stops.test.ts`, any
+ * `HeldReason` without a case does not compile. */
+const CASES: Readonly<Record<WaitHeldReason, HeldBackCase>> = {
   due: {
     read: [TO_ANSWER],
     says: ["A repair round is due", "whoever runs the machines has to free"],
@@ -192,120 +172,9 @@ const CASES: Readonly<Record<HeldReason, Case>> = {
     read: [RED],
     says: ["outside this change", "a person can run it again or push"],
   },
-  "comparison-refused": {
-    start: async (f, on) => {
-      await on.ingest(TO_ANSWER);
-      const attempt = await begin(on);
-      await finish(f, on, attempt, { roundComparisonMoved: true });
-      on.advance(MINUTE);
-    },
-    read: [TO_ANSWER],
-    says: ["refused this head and base as moved", "for a person to push"],
-  },
-  "conflict-gone": {
-    start: async (f, on) => {
-      on.hostLooks(true);
-      await on.ingest({ ...CLEAN, mergeable: "CONFLICTING" });
-      await finish(f, on, await begin(on), { roundConflictGone: true });
-      on.advance(MINUTE);
-    },
-    read: [{ ...CLEAN, mergeable: "CONFLICTING" }],
-    says: ["a conflict that Jig can’t find", "for a person to push"],
-  },
-  "round-limit": {
-    start: (f, on) => roundsAt(f, on, [2, 3, 4, 5].map(head).concat(HEAD)),
-    read: [TO_ANSWER],
-    says: ["used its 5 rounds", "a person has to ask for one more or push"],
-  },
-  "no-progress": {
-    start: (f, on) => roundsAt(f, on, [HEAD, HEAD]),
-    read: [TO_ANSWER],
-    says: ["Two repair rounds left", "a person has to ask for one more"],
-  },
-  "refused-at-source": {
-    start: async (_, on) => {
-      for (let time = 0; time < 3; time += 1) {
-        on.advance(10 * MINUTE);
-        await on.ingest(TO_ANSWER);
-        await giveBack(on, await begin(on), "source-ineligible");
-      }
-      on.advance(10 * MINUTE);
-    },
-    read: [TO_ANSWER],
-    says: ["held or closed on GitHub", "a person has to push a commit"],
-  },
-  stop: {
-    start: (_, on) => control(on, "stop"),
-    read: [TO_ANSWER],
-    says: ["A stop has held", "a person can release it in Work"],
-  },
-  hold: {
-    start: (_, on) => control(on, "hold"),
-    read: [TO_ANSWER],
-    says: ["A hold has held", "a person can release it in Work"],
-  },
-  "hold-label": {
-    read: [{ ...TO_ANSWER, labels: ["jig:hold"] }],
-    says: ["A hold label has held", "a person can take it off on GitHub"],
-  },
-  "hold-policy": {
-    start: (_, on) =>
-      on.hub().recordRepoHoldLabels("repository", null, on.now()),
-    read: [TO_ANSWER],
-    says: ["Unreadable hold labels", "a person has to repair .config/jig.yaml"],
-  },
-  "other-base": {
-    read: [{ ...TO_ANSWER, baseName: "release" }],
-    says: ["The changed base branch has held", "a person can set the old one"],
-  },
 };
 
 test.each(Object.entries(CASES))(
   "what holds a round back for an hour says so in the row: %s",
-  async (reason, { start, read, says }) => {
-    using f = recoveryFixture();
-    using on = await setupPull(f, CLEAN);
-    await start?.(f, on);
-    await on.ingest(...read);
-    const since = on.now();
-    for (let time = 1; time < HOUR / BETWEEN; time += 1) {
-      expect(on.work()?.heldBack).toBeUndefined();
-      on.advance(BETWEEN);
-      await on.ingest(...read);
-      if (time === 18) await on.reopen();
-    }
-    on.advance(BETWEEN - 1);
-    expect(on.work()?.heldBack).toBeUndefined();
-    expect(reasonOf(on)).not.toContain(minuteOf(since));
-
-    // The hour ends without another read, and an open page learns of it.
-    const place = on.hub().feedPosition(on.now());
-    expect(on.hub().dashboardDeadline(on.now())).toBeLessThanOrEqual(
-      on.now() + 1,
-    );
-    on.advance(1);
-    expect(
-      on.hub().feedChanges(place, on.now(), ["repository"])?.work.has(WORK),
-    ).toBe(true);
-    expect(on.work()?.heldBack).toEqual({
-      reason: reason as HeldReason,
-      sinceMs: since,
-    });
-    const said = reasonOf(on);
-    for (const words of [minuteOf(since), ...says])
-      expect(said).toContain(words);
-    expect(said).not.toContain(runner.hostId);
-
-    // Nothing asks for a round any more, so nothing is held back.
-    f.db.query("DELETE FROM control_request").run();
-    f.db.query("DELETE FROM effect WHERE reservation='r-1'").run();
-    await on.hub().recordRepoHoldLabels("repository", ["hold"], on.now());
-    f.db
-      .query("UPDATE attempt SET terminal='failed' WHERE terminal IS NULL")
-      .run();
-    on.advance(MINUTE);
-    await on.ingest({ ...CLEAN, head: head(9) });
-    expect(on.work()?.heldBack).toBeUndefined();
-    expect(reasonOf(on)).not.toContain(minuteOf(since));
-  },
+  (reason, item) => checkHeldBackHour(reason as WaitHeldReason, item),
 );

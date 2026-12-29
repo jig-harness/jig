@@ -49,12 +49,17 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * ratio observed on run 52381043399 (`measurement-portions` 50/50;
  * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
  * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
- * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
- * Unmeasured files default to
- * `DEFAULT_SECONDS`. */
+ * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner;
+ * `held-back`, `held-back-stops`, `held-back-changes` and `held-back-one-more`
+ * scaled from a 3-worker PostgreSQL 18 run beside `measurement-retention`,
+ * `measurement-scope` and `jira-sick-site` (factor 176 / 43.7 = 4.03x).
+ * Unmeasured files default to `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-charges": 75,
   "jira-listing": 74,
+  "held-back": 71,
+  "held-back-changes": 66,
+  "held-back-stops": 66,
   "spend-cap": 60,
   "jira-sick-site": 59,
   "measurement-scope": 59,
@@ -68,6 +73,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "returned-dispatch": 45,
   result: 44,
   "measurement-lineage": 42,
+  "held-back-one-more": 39,
   "older-base-conflict": 39,
   clock: 32,
   "closing-unread": 31,
