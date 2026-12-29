@@ -948,12 +948,16 @@ outside the pass's process group and cgroup (both known), such as a desktop app'
 during the pass whose sandboxed helpers cannot be read. A pass descendant's
 only adopters are the driver and the driver's own ancestors, so such an
 ancestor is not one, and what it starts inherits its environment.
-A same-user process in another cgroup, inside a PID namespace below the
-scan's — a container's — is not that evidence: a helper the pass starts can
-move itself or its child between cgroups and create a PID namespace for its
-own children, so neither identifies the pass. A pass that starts a container
-therefore still stops the drive until a dedicated pass identity ships
-([#2988](https://github.com/jig-harness/jig/issues/2988)).
+When a Linux drive starts outside its user's service tree (`user@<uid>.service`, read from `/proc/self/cgroup`), each pass runs in its own transient systemd user scope (`systemd-run --user --scope --quiet --collect --expand-environment=no`) with a pre-exec witness file (`0700` directory, `0600` regular file recording PID and exact scope path). Once entry is witnessed, unreadable processes outside both the pass scope and `user@<uid>.service` (such as unrelated Docker containers or other SSH sessions) are ruled out, while unreadable processes inside `user@<uid>.service` stay `unknown` and unmarked processes inside the pass scope stay `unknown` without being killed. A drive already inside `user@<uid>.service` (the dispatcher's unit or any other user service) takes no scope so it stays within that unit's limits and stop semantics, and is judged with the `/proc` ancestry scan plus the shared foreign-UID daemon rule (clearing unrelated Tailscale SSH helpers; foreign containers beside a user-service drive remain fail-closed until part two of [#2988](https://github.com/jig-harness/jig/issues/2988)).
+
+| Host / launch environment | Pass isolation | When unavailable or in doubt |
+|---|---|---|
+| Linux plain shell / SSH session | Transient `systemd-run --user --scope --collect` (C2) | Bounded bus probe (2.5 s) degrades before spawn to `/proc` + shared foreign-UID daemon check (C3); any entry, witness, path, or read doubt returns `unknown` and keeps both locks. |
+| Linux systemd user service (`jig-dispatcher` or any unit in `user@<uid>.service`) | No scope (detected from `/proc/self/cgroup`, preserves unit limits and stopping) | Judged as before plus the shared foreign-UID daemon rule; foreign containers still fail closed (`unknown`) until part two. |
+| Linux CI runner / WSL2 with systemd (outside `user@<uid>.service`) | Transient user scope (C2) when `user@<uid>.service` and user bus answer; else C3 | Degrades before spawn to C3; any scope doubt returns `unknown` and keeps locks. |
+| Linux container / WSL without systemd | `/proc` ancestry scan + shared foreign-UID daemon rule (C3) | Fails closed (`unknown`) on unreadable candidates without ancestry proof. |
+| macOS *(unchanged)* | `ps` process-group check | Stops nothing; keeps locks until the process group is empty. |
+| Windows *(unchanged)* | Followed process tree | Stops nothing; retained locks clear on host restart or process exit. |
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original

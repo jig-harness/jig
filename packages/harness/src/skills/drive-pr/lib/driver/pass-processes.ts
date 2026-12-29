@@ -17,9 +17,11 @@ import {
   cgroupOf,
   comparableTicks,
   procFile,
+  realUidOf,
   rootedOutsidePass,
   statOf,
 } from "./pass-ancestry.ts";
+import * as cg from "./pass-cgroup.ts";
 import { scanWindowsPass } from "./pass-windows-tasks.ts";
 
 /**
@@ -56,6 +58,8 @@ export interface PendingPass {
   ancestors?: number[];
   cgroup?: string;
   cgroupNamespace?: string;
+  ownedCgroup?: cg.OwnedCgroup;
+  syncOwnedCgroup?: () => void;
 }
 
 /**
@@ -125,8 +129,8 @@ function ownedByUs(dir: string): boolean {
   if (typeof process.getuid !== "function") return true;
   // Linux gives non-dumpable processes root-owned proc entries even when
   // their real user is unchanged. Read that user from status when available.
-  const realUid = /^Uid:\s+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1];
-  if (realUid !== undefined) return Number(realUid) === process.getuid();
+  const realUid = realUidOf(dir);
+  if (realUid !== undefined) return realUid === process.getuid();
   try {
     return statSync(dir).uid === process.getuid();
   } catch (err) {
@@ -167,6 +171,7 @@ interface Look {
   pgid: number | undefined;
   /** The pass's cgroup, when this process can compare it. */
   cgroup: string | undefined;
+  owned: cg.OwnedCgroupScan;
 }
 
 /**
@@ -200,11 +205,12 @@ function carries(
 function unreadable(
   dir: string,
   stat: NonNullable<ReturnType<typeof statOf>>,
-  { pass, entry, cgroup }: Look,
+  { pass, entry, cgroup, owned }: Look,
   code: string,
 ): Carried {
   if (!ownedByUs(dir) || !couldDescend(stat.start, pass.start))
     return { kind: "no" };
+  if (cg.clearedByOwnedCgroup(dir, stat, owned)) return { kind: "no" };
   const ruledOut =
     entry !== null &&
     pass.start !== undefined &&
@@ -308,21 +314,59 @@ function judgeGroup(
 
 /** What to look for, and why the pass's process group cannot be judged. */
 function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
-  const { cgroupNamespace, token } = pass;
-  const comparable =
-    cgroupNamespace !== undefined &&
-    cgroupNamespace === currentCgroupNamespace();
+  pass.syncOwnedCgroup?.();
+  const { cgroupNamespace: ns, token } = pass;
+  const curNs = currentCgroupNamespace();
+  const owned = cg.inspectOwnedCgroup(pass.ownedCgroup, ns, curNs);
   const group = ownGroup(pass);
   const unknown = "unknown" in group;
+  const uninspected = unknown ? [group.unknown] : [];
+  if (owned.kind === "unknown") uninspected.push(owned.reason);
   return {
     look: {
       pass,
       entry: token === "" ? null : `${PASS_TOKEN_VARIABLE}=${token}`,
       pgid: unknown ? undefined : group.pgid,
-      cgroup: comparable ? pass.cgroup : undefined,
+      cgroup: ns !== undefined && ns === curNs ? pass.cgroup : undefined,
+      owned,
     },
-    uninspected: unknown ? [group.unknown] : [],
+    uninspected,
   };
+}
+
+type CStat = ReturnType<typeof candidateStat>;
+
+function ownedState(pid: number, dir: string, stat: CStat, look: Look) {
+  const { owned, pass } = look;
+  if (owned.kind !== "ok") return { inOwned: false, fault: null };
+  const obj = stat !== null && typeof stat !== "string" ? stat : null;
+  const live = obj !== null && obj.state !== "Z";
+  const inOwned =
+    owned.pids.has(pid) ||
+    (live && cg.inCgroupSubtree(cgroupOf(dir) ?? "", owned.path));
+  const left =
+    live &&
+    !inOwned &&
+    pid === pass.pgid &&
+    pass.start !== undefined &&
+    comparableTicks(obj.start) === pass.start;
+  if (left)
+    return { inOwned, fault: `pass left its recorded cgroup ${owned.path}` };
+  if (!inOwned || (obj !== null && !live)) return { inOwned, fault: null };
+  const fault =
+    typeof stat === "string"
+      ? stat
+      : "running in pass cgroup without pass token or process group";
+  return { inOwned, fault };
+}
+
+function judgePid(pid: number, dir: string, stat: CStat, look: Look): Carried {
+  const { inOwned, fault } = ownedState(pid, dir, stat, look);
+  if (fault && !inOwned) return { kind: "unknown", reason: fault };
+  const found = carries(dir, stat, look);
+  if (found.kind === "yes")
+    return { ...found, byGroup: found.byGroup && !inOwned };
+  return fault ? { kind: "unknown", reason: fault } : found;
 }
 
 /**
@@ -330,6 +374,12 @@ function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
  * process group, read from `/proc`, with the reasons a process of this user
  * could not be inspected; `null` when `/proc` cannot be listed.
  */
+function scanPids(entries: string[], owned: cg.OwnedCgroupScan) {
+  const pids = new Set<number>(owned.kind === "ok" ? owned.pids : []);
+  for (const n of entries) if (/^[0-9]+$/.test(n)) pids.add(Number(n));
+  return pids;
+}
+
 function pendingTasksLinux(
   pass: PendingPass,
 ): { tasks: PendingTask[]; uninspected: string[] } | null {
@@ -343,14 +393,14 @@ function pendingTasksLinux(
   const tasks: PendingTask[] = [];
   const byGroup: PendingTask[] = [];
   const { look, uninspected } = lookFor(pass);
+  const pids = scanPids(entries, look.owned);
   const stats: ReturnType<typeof candidateStat>[] = [];
-  for (const name of entries) {
-    const pid = /^[0-9]+$/.test(name) ? Number.parseInt(name, 10) : null;
-    if (pid === null || pid === process.pid) continue;
-    const dir = `${procRoot()}/${name}`;
+  for (const pid of pids) {
+    if (pid === process.pid) continue;
+    const dir = `${procRoot()}/${pid}`;
     const stat = candidateStat(dir);
     stats.push(stat);
-    const found = carries(dir, stat, look);
+    const found = judgePid(pid, dir, stat, look);
     if (found.kind === "yes")
       (found.byGroup ? byGroup : tasks).push({
         pid,
@@ -562,6 +612,8 @@ async function signalAndWait(
     const why = signalOf(task.pid, sig);
     if (why !== null) refused.push(why);
   }
+  if (sig === "SIGKILL" && same.length > 0 && pass.ownedCgroup)
+    cg.killOwnedCgroup(pass, currentCgroupNamespace());
   const left = await waitForTasks(pass, waitMs);
   if ("unknown" in left) return left;
   return left.tasks.length === 0 ? null : RUNNING;

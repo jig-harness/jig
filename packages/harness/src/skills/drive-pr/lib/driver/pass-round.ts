@@ -44,6 +44,8 @@ import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import { preparePassCgroup } from "./pass-cgroup.ts";
+import type { PendingPass } from "./pass-processes.ts";
 import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
 import type { QuotaBlock } from "../quota/types.ts";
 
@@ -274,17 +276,24 @@ export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
 /** Stamp a pass's round at spawn. */
 export async function runRoundPass(
   prepared: PreparedRoundPass,
-  { round }: { round: number },
+  { round, pending }: { round: number; pending?: PendingPass },
   options: RunOptions,
 ): Promise<RoundPassResult> {
   if (!prepared.ok) return prepared.result;
   let startedAt: string | null = null;
+  let spawnedPid: number | undefined;
   const output = observePassOutput(prepared.harness, options);
   // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
-  let result: RunResult;
+  const env = prepared.installed.env;
+  const cg = pending
+    ? preparePassCgroup(pending.token, passArgv, env, options.cwd)
+    : null;
+  if (pending && cg)
+    pending.syncOwnedCgroup = () => cg.sync(pending, spawnedPid, false);
+  let result: RunResult | undefined;
   try {
-    result = await runObservedPass(passArgv, {
+    result = await runObservedPass(cg ? cg.wrapArgv(passArgv) : passArgv, {
       ...options,
       env: prepared.installed.env,
       stdout: "inherit",
@@ -292,6 +301,7 @@ export async function runRoundPass(
       detached: true,
       ...output.options,
       onSpawn: (handle) => {
+        spawnedPid = handle.pid;
         driverRuntime.incompletePasses += 1;
         startedAt = currentIso();
         driverRuntime.activePass = handle;
@@ -302,6 +312,11 @@ export async function runRoundPass(
       },
     });
   } finally {
+    if (pending && cg) {
+      if (result?.spawnFailed !== true) cg.sync(pending, spawnedPid, true);
+      cg.cleanup();
+      delete pending.syncOwnedCgroup;
+    }
     prepared.installed.cleanup();
   }
   if (

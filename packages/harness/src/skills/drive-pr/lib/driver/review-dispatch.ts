@@ -344,7 +344,7 @@ export async function dispatchReviewPass(
     passRes = await span("pass", { round }, () =>
       runRoundPass(
         passPrepared,
-        { round },
+        { round, pending: spawned },
         {
           env: prepared?.env ?? baseEnv,
           // `0` disables, matching every other deadline knob in this skill; `run()`

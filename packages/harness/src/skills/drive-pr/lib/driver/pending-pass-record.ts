@@ -1,3 +1,4 @@
+import type { OwnedCgroup } from "./pass-cgroup.ts";
 import { describeTasks, pendingTasks } from "./pass-processes.ts";
 import { windowsRestartedSince } from "./pass-windows-tasks.ts";
 /** Local evidence needed to recheck a stopped drive's retained locks. */
@@ -30,6 +31,14 @@ const RECORD = s.object({
   namespace: s.optional(s.string()),
   cgroup: s.optional(s.string()),
   cgroupNamespace: s.optional(s.string()),
+  ownedCgroup: s.optional(
+    s.object({
+      mode: s.literal("scope"),
+      entered: s.boolean(),
+      path: s.optional(s.string()),
+      fault: s.optional(s.string()),
+    }),
+  ),
   reason: s.string(),
 });
 
@@ -134,9 +143,12 @@ export function rememberPendingPass(
     ancestors?: number[];
     cgroup?: string;
     cgroupNamespace?: string;
+    ownedCgroup?: OwnedCgroup;
+    syncOwnedCgroup?: () => void;
   },
   reason: string,
 ): boolean {
+  pass.syncOwnedCgroup?.();
   const stateDir = held[0]?.stateDir;
   if (held.length !== 2 || stateDir === undefined) return false;
   const namespace = linuxPidNamespace();
@@ -150,6 +162,7 @@ export function rememberPendingPass(
     ...(pass.cgroupNamespace === undefined
       ? {}
       : { cgroupNamespace: pass.cgroupNamespace }),
+    ...(pass.ownedCgroup ? { ownedCgroup: pass.ownedCgroup } : {}),
     ...(namespace === undefined ? {} : { namespace }),
   };
   try {

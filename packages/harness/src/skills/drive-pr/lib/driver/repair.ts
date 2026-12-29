@@ -356,7 +356,7 @@ export async function runRepairPass(
     res = await span("pass", { kind: "repair" }, () =>
       runRoundPass(
         passPrepared,
-        { round },
+        { round, pending: spawned },
         {
           env: prepared?.env ?? env,
           ...(resolvedDeadlineSec > 0
