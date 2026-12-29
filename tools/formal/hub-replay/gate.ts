@@ -34,6 +34,19 @@ import {
 export const READINESS_NOTICE =
   "test readiness only; effect operations were checked at the storage layer";
 
+export const GATE_STAGES = [
+  "cases",
+  "evidence",
+  "contract-cases",
+  "contract-replay",
+  "storage-replay",
+  "host-revocation",
+  "faults",
+  "archive",
+] as const;
+
+export type GateStage = (typeof GATE_STAGES)[number];
+
 export interface GateOptions {
   root?: string;
   /** Replace the recorded cases (tests). */
@@ -43,6 +56,12 @@ export interface GateOptions {
   writing?: boolean;
   /** Skip a stage by name. */
   skip?: readonly string[];
+  /** Run only these named stages (tests). When omitted, every stage runs. */
+  stages?: readonly GateStage[];
+  /** Precomputed replay runs when running the archive stage alone (tests). */
+  replayed?: readonly SubjectRun[];
+  /** Precomputed fault results when running the archive stage alone (tests). */
+  faults?: readonly FaultResult[];
 }
 
 export interface StageResult {
@@ -91,6 +110,8 @@ export interface GateReport {
   projections: ({ subject: string } & Projection)[];
   /** Fields of the model's state no layer is compared on. */
   modelOnly: readonly { field: string; reason: string }[];
+  /** Runs recorded by the replay stages (excluded from `--json` output). */
+  runs: SubjectRun[];
   /** What formal/hub/replay-archive.json should hold. */
   archive: unknown;
   totalMs: number;
@@ -238,20 +259,32 @@ async function timed(
   stages.push({ name, ms: Math.round(performance.now() - started), failures });
 }
 
+function stageFilter(options: GateOptions): (name: GateStage) => boolean {
+  const skip = new Set(options.skip ?? []);
+  const selected =
+    options.stages === undefined ? undefined : new Set<string>(options.stages);
+  return (name) =>
+    !skip.has(name) && (selected === undefined || selected.has(name));
+}
+
+function initialList<T>(items: readonly T[] | undefined): T[] {
+  return items ? [...items] : [];
+}
+
 export async function runGate(options: GateOptions = {}): Promise<GateReport> {
   const started = performance.now();
   const root = options.root ?? rootOf();
-  const skip = new Set(options.skip ?? []);
+  const includes = stageFilter(options);
   const stages: StageResult[] = [];
   let all: ReplayCase[] = [];
-  const replayed: SubjectRun[] = [];
+  const replayed: SubjectRun[] = initialList(options.replayed);
   const coverage: SubjectCoverage[] = [];
-  let faults: FaultResult[] = [];
+  let faults: FaultResult[] = initialList(options.faults);
   const make = contractSubject(root);
   const contract = make([]);
   const storage = storageSubject(options.storage ?? storageModule);
-  const stage = (name: string, run: () => Promise<string[]> | string[]) =>
-    skip.has(name) ? Promise.resolve() : timed(name, stages, run);
+  const stage = (name: GateStage, run: () => Promise<string[]> | string[]) =>
+    includes(name) ? timed(name, stages, run) : Promise.resolve();
 
   await stage("cases", async () => {
     all = options.cases ?? (await loadReplayCases(root));
@@ -264,8 +297,12 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
     () => verifyHubContractCases({ root }).failures,
   );
   const subjects = [contract, storage];
-  for (const subject of subjects) {
-    await stage(`${subject.name}-replay`, async () => {
+  const replayStages: readonly [GateStage, ReplaySubject][] = [
+    ["contract-replay", contract],
+    ["storage-replay", storage],
+  ];
+  for (const [stageName, subject] of replayStages) {
+    await stage(stageName, async () => {
       const runs = await replayAll(subject, cases);
       replayed.push(...runs);
       coverage.push(coverageOf(subject, runs));
@@ -306,6 +343,7 @@ export async function runGate(options: GateOptions = {}): Promise<GateReport> {
     fieldGaps: subjects.flatMap((s) => s.fieldGaps.map(named(s))),
     projections: subjects.flatMap((s) => s.projections.map(named(s))),
     modelOnly: MODEL_ONLY,
+    runs: replayed,
     archive,
     totalMs: Math.round(performance.now() - started),
     firstFailureMs: failing.length > 0 ? firstFailureAt(stages) : null,

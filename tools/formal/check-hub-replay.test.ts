@@ -13,7 +13,12 @@ import {
   STORAGE_FAULTS,
   storageFaults,
 } from "./hub-replay/faults.ts";
-import { type GateReport, runGate, unexercised } from "./hub-replay/gate.ts";
+import {
+  GATE_STAGES,
+  type GateReport,
+  runGate,
+  unexercised,
+} from "./hub-replay/gate.ts";
 import { mutatedText, MutationError } from "./hub-replay/mutated-storage.ts";
 import { formatReport } from "./hub-replay/report.ts";
 import { reproduce } from "./hub-replay/reproduce.ts";
@@ -40,6 +45,10 @@ test("the joined gate passes on the tree", () => {
   const failures = report.stages.flatMap((s) => s.failures);
   expect(failures).toEqual([]);
   expect(report.ok).toBe(true);
+});
+
+test("the default gate runs every stage in order", () => {
+  expect(report.stages.map((s) => s.name)).toEqual([...GATE_STAGES]);
 });
 
 test("each model fault is caught by the model and a broken storage guard, each restore fault by storage and each stand-in fault by the contract replay", () => {
@@ -232,12 +241,32 @@ test("an empty case list fails the gate", async () => {
 });
 
 test("a stale archive fails the gate", async () => {
+  const fresh = await runGate({
+    root,
+    cases,
+    stages: ["cases", "archive"],
+    replayed: report.runs,
+    faults: report.faults,
+  });
+  expect(fresh.ok).toBe(true);
+  expect(fresh.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
+
   const changed = loadFreshCases();
+  const extra = changed.at(-1);
+  if (!extra) throw new Error("no extra case");
+  const extraRuns = [
+    await replayCase(contractSubject(root)([]), clone(extra)),
+    await replayCase(storageSubject(storage), clone(extra)),
+  ];
   const stale = await runGate({
     root,
     cases: changed,
-    skip: ["evidence", "contract-cases"],
+    stages: ["cases", "archive"],
+    replayed: [...report.runs, ...extraRuns],
+    faults: report.faults,
   });
+  expect(stale.ok).toBe(false);
+  expect(stale.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
   expect(
     stale.stages.find((s) => s.name === "archive")?.failures.join(),
   ).toContain("stale");
