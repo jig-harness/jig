@@ -32,6 +32,10 @@
     "unused-files": "error",
     "unused-exports": "error",
     "duplicate-exports": "warn",
+    // An exported signature names its types. With this rule on, fallow keeps
+    // the `export` of a type such a signature uses instead of reporting it as
+    // unused, and warns where a signature uses a type that is not exported.
+    "private-type-leaks": "warn",
     // CRAP weighs complexity by test coverage. Bun writes coverage only as
     // lcov, which fallow does not read, so fallow estimates coverage from the
     // import graph; a score built on that guess informs but does not gate.

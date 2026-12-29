@@ -15,7 +15,13 @@ export type Input = Readonly<Record<string, unknown>>;
 
 export function text(input: Input, field: string): string {
   const value = input[field];
-  if (typeof value !== "string" || !value || value.length > 256)
+  if (
+    typeof value !== "string" ||
+    !value ||
+    value.length > 256 ||
+    value.includes("\0") ||
+    !value.isWellFormed()
+  )
     throw new InvalidCommand(`invalid ${field}`);
   return value;
 }

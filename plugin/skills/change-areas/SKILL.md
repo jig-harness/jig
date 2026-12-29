@@ -48,7 +48,10 @@ bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-ar
 Use the repository's base branch for `origin/main`. An empty list means
 nothing changed, and owes no checks. The script reads the merge base, tracked
 diff and untracked paths internally, keeps path bytes intact and stops on any
-failed Git command. Other entry points:
+failed Git command. The configured catalog and its declared fields are read
+from the base, never from the change, so a branch cannot classify itself: an
+edit of the catalog counts once it is merged. A base without a catalog, or
+one the clone does not hold, is refused with what to do. Other entry points:
 `--base <branch>` (a pull request's diff, `origin/<branch>...HEAD`), `--event
 push` (every commit since the push event's `before`, or `--before <sha>`;
 the last commit without one), `--event workflow_dispatch --since <ref>`
@@ -139,10 +142,14 @@ Then check the catalog, and fix every problem it prints:
 bun "${CLAUDE_SKILL_DIR}/../../runtime/standalone-harness.ts" -- skill change-areas check
 ```
 
-Exit 0 is valid, 1 a problem (each printed), 2 a catalog that cannot be
-read, or a repository whose files cannot be listed.
-It checks the schema (an unknown field is an error, so a typo cannot pass
-silently), the `impliedBy` graph, the GitHub output names, each workspace
+Exit 0 is valid, 1 a problem (each printed), 2 a usage error, unreadable or
+malformed Jig configuration (such as an invalid `drive.change_areas_fields`),
+a catalog that cannot be read, or a repository whose files cannot be listed.
+It checks the schema (an unknown field not declared in
+`drive.change_areas_fields` when using `drive.change_areas_catalog` is an
+error, so a typo cannot pass silently; `--catalog` runs standalone without
+reading Jig configuration), the
+`impliedBy` graph, the GitHub output names, each workspace
 (a directory, every file in it matched by its own area's paths), and each
 generator's outputs and sources against the repository's files.
 

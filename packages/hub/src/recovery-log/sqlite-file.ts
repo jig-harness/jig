@@ -51,6 +51,7 @@ import {
   noteChanging,
   noteFile,
   NoWholeLog,
+  PairFault,
   PoorerCopy,
   RecoveryLogFault,
   rewriteWal,
@@ -357,7 +358,9 @@ function faultOfPair(
         : new PoorerCopy(copyPath, fault);
     // Every refusal that stands here names `rebuild-log`.
     if (!isCopyUnusable && isAsLeft(copyPath))
-      return tellsMore(path, copyPath) ? new LossyWay(fault, "copy") : fault;
+      return tellsMore(path, copyPath)
+        ? new LossyWay(fault, "copy")
+        : new PairFault(fault.code, fault.path, fault);
     return isLogWhole ? new LossyWay(fault, "log") : new NoWholeLog(fault);
   } catch (error) {
     // Without all answers no step is safe to name. Who runs the command again
