@@ -40,6 +40,7 @@ const write = (workId: string) => ({
 /** What each route is asked about hidden work: once or in several forms. */
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
+  "api.describe": () => [{}],
   "health.check": () => [{}],
   "health.use": () => [{}],
   "health.stall": () => [{}],

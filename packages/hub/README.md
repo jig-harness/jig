@@ -3248,14 +3248,40 @@ owner of the scope's repositories without a login is refused. Another login for
 an owner ends the merges asked for under the old one. Upgrade dashboard readers before granting the new
 capability. Existing grants keep their original capabilities on upgrade. When
 adding the capability to an existing grant, include all the scope values the
-person should keep. CLI and MCP
-tokens cannot take the merge capability.
+person should keep. No token takes `work.merge` or `fleet.admin`.
+
+#### A token for an agent
+
+Give each agent a token of its own that names only what the agent needs:
+
+```sh
+bun --no-env-file --no-install main.js token hub.json \
+  front:alice@example.com --class human-cli --label "nightly report" \
+  --capability work.read --repository acme/app --hours 8
+```
+
+Repeat `--capability` and `--repository` for more. Without `--capability` the
+token gets everything the viewer has, except what no token takes.
+
+The command prints a narrow token only after the running Hub has shown that the
+token holds no more than you asked for. A Hub of an earlier version makes a wide
+token instead, as between an update and its restart. Then the command ends that
+token, does not print it, and fails with `token-not-narrow`. If it cannot end the
+token, it says so and names the token's ID: run `revoke hub.json token <token ID>`
+once the Hub answers.
+
+If you stop the command before it answers, or it loses the Hub's answer
+(`hub-unreachable`), look in `viewers hub.json` for a token with your label and
+revoke it: it can live for up to 24 hours, though nobody was shown its secret.
+
+`POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
+and answers any valid token. `jig hub api` prints it.
 
 | On the server | What it does |
 | --- | --- |
-| `viewers hub.json` | Lists the viewers, their grants and their live tokens. |
+| `viewers hub.json` | Lists the viewers, their grants and their live tokens, each with what was stored with it. A `fleet.admin` in an earlier token still shows there and no longer counts. |
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
-| `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. |
+| `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |

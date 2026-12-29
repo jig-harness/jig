@@ -3,6 +3,7 @@
 // requests whose every attempt stated complete counts, and how many did.
 // Outside the frozen Hub 1.0 contract, so an older Hub answers 404.
 import type { RouteBinding } from "./contract/binding-runtime.ts";
+import { windowDays } from "./health-totals.ts";
 import {
   bool,
   boundedString,
@@ -15,7 +16,6 @@ import {
   oneOf,
   type ReadShape,
   safeInt,
-  type ShapeReader,
   text,
 } from "./rolling-upgrade/shape.ts";
 
@@ -36,9 +36,6 @@ export const MAX_RECENT_DELIVERIES = 50;
 const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
 const repoSlug = boundedString(3, 256);
-
-const windowDays: ShapeReader<7 | 14> = (value, at) =>
-  value === 7 || value === 14 ? { ok: true, value } : { ok: false, at };
 
 /** Over the delivered changes whose counts were complete; null when none was. */
 const SPREAD = nullable(
@@ -145,7 +142,17 @@ export const HEALTH_DELIVERIES_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["health.read", "fleet.read"],
-  request: { kind: "health.deliveries", check: isHealthDeliveriesRequest },
-  replies: [{ kind: "health.deliveries", check: isHealthDeliveriesReply }],
+  request: {
+    kind: "health.deliveries",
+    check: isHealthDeliveriesRequest,
+    schema: HEALTH_DELIVERIES_REQUEST.schema,
+  },
+  replies: [
+    {
+      kind: "health.deliveries",
+      check: isHealthDeliveriesReply,
+      schema: HEALTH_DELIVERIES_REPLY.schema,
+    },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;

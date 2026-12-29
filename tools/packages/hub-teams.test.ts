@@ -71,6 +71,7 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "rollout.status": "nothing",
   "host.capacity": "id and name",
   "push.config": "nothing",
+  "api.describe": "nothing",
   "viewer.token.list": "nothing",
   "viewer.token.issue": "nothing",
   "viewer.token.refresh": "nothing",

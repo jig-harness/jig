@@ -71,6 +71,7 @@ type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
  * the hidden repository and of the machine that the answer holds. */
 const ANSWERS: Readonly<Record<string, Answers>> = {
   "viewer.hello 0": ["200", "200", "200"],
+  "api.describe 0": ["200", "200", "200"],
   "health.use 0": [NO, NO, "200 host"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],

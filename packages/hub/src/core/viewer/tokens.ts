@@ -22,6 +22,7 @@ import {
   type ViewerTokenRecord,
   type ViewerTokenTransaction,
 } from "./ports.ts";
+import { tokenMayHold } from "./token-rights.ts";
 import { makeTokenPageCursor, readTokenPageCursor } from "./token-page.ts";
 
 const DAY = 86_400_000;
@@ -186,7 +187,12 @@ function standingOf(
   readonly capabilities: LiveViewerGrant["capabilities"];
 }> {
   const held = transaction.grantOf(prior);
-  const capabilities = intersect(prior.capabilities, held?.capabilities ?? []);
+  // The token may be from before it was decided what no token holds.
+  const capabilities = held
+    ? intersect(prior.capabilities, held.capabilities).filter((one) =>
+        tokenMayHold(held.principalKind, one),
+      )
+    : [];
   return held && capabilities.length
     ? succeed({ held, capabilities })
     : refuse(
@@ -225,7 +231,9 @@ export function createViewerTokens(
             (payload.tokenClass === "service-read") !==
               (grant.principalKind === "service") ||
             capabilities.length === 0 ||
-            capabilities.includes("work.merge") ||
+            !capabilities.every((one) =>
+              tokenMayHold(grant.principalKind, one),
+            ) ||
             repos === undefined
           )
             return refuse(

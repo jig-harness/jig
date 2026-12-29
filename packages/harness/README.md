@@ -19,6 +19,20 @@ jig hub request show r9 --json
 jig hub watch --repo sample/widgets --cursor-file ./work.cursor --jsonl
 ```
 
+`jig hub api` prints the Hub's answer with its own description of every call
+that a token can make, an [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1
+document. A program that wants the bare document takes
+`jig hub api --json | jq .payload.description`.
+`jig hub call <operation> --payload '<object>'` makes any of the calls, by its
+`operationId` there:
+
+```sh
+jig hub api --json
+jig hub call health.totals --payload '{"days":7}' --json
+```
+
+A Hub from before this call answers `not-found`.
+
 `jig hub --help` lists the commands and flags. Use `--payload` with a
 JSON object for typed list filters, sorting or other advanced arguments.
 `--json` emits one compact, versioned result. `--jsonl` emits the same
