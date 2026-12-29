@@ -19,6 +19,7 @@ export interface HostNeeds {
   readonly avoid?: string | undefined;
   readonly workId: string;
   readonly takenOver?: boolean;
+  readonly conflictPrecheck?: boolean;
   readonly stage?: HostStage;
   readonly allowedProviders?: AllowedProviders | null | undefined;
   readonly testPostgres?: TestPostgres | undefined;
