@@ -8,6 +8,7 @@ import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   readlinkSync,
   rmSync,
@@ -17,11 +18,35 @@ import {
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
+  acquireAfterPendingPass,
+  acquireObservedLock,
+  type DriveLock,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/locks.ts";
+import {
   inspectOwnedCgroup,
+  type OwnedCgroup,
   preparePassCgroup,
   verifyWitnessFile,
 } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-cgroup.ts";
 import { PASS_TOKEN_VARIABLE } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pass-processes.ts";
+import {
+  fallbackPendingPass,
+  observedPendingPassClear,
+  pendingPassFault,
+  pendingPassMeta,
+  rememberPendingPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import {
+  readLock,
+  recheckPendingPass,
+} from "../../../packages/harness/src/skills/drive-pr/lib/lock-listing.ts";
+import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
+import {
+  type LockRow,
+  readLockRow,
+} from "../../../packages/harness/src/skills/drive-pr/lib/state/lock.ts";
+import { lockIdentity } from "../../../plugin/shared/liveness.ts";
+import { refuseWrites } from "./drive-loop-harness.ts";
 import { SCRIPTS, useDrivePrSuite } from "./drive-pr-harness.ts";
 import {
   addForeignDockerContainer,
@@ -560,5 +585,333 @@ describe.skipIf(!linux)(
       },
       30_000,
     );
+
+    describe("Point 1: pre-spawn pending ownedCgroup states and non-blocking transitions", () => {
+      const pidNs = linux ? readlinkSync("/proc/self/ns/pid") : "pid:[1]";
+      const cgNs = linux ? readlinkSync("/proc/self/ns/cgroup") : "cgroup:[1]";
+      const deadRow = (
+        detail: Record<string, unknown> | null,
+        bootId = lockIdentity().bootId,
+      ): LockRow => ({
+        name: "pr-drive-999",
+        label: "PR #999",
+        token: "tok-dead-1",
+        pid: 999_999,
+        start: "1",
+        host: lockIdentity().host,
+        host_id: lockIdentity().hostId,
+        boot_id: bootId,
+        platform: process.platform,
+        acquired_at: new Date().toISOString(),
+        renewed_at: new Date().toISOString(),
+        detail: detail ? JSON.stringify(detail) : null,
+      });
+
+      it("distinguishes pending (not entered yet) scope states without clearing unreadable doubts", async () => {
+        const { cgRoot, scopeRel, scopeAbs } = initFakeCgroupTree(
+          "pending-scope",
+          { createScope: false },
+        );
+        const emptyRoot = makeScratch("jig-pending-noncg-");
+        const pend = {
+          mode: "scope" as const,
+          entered: false,
+          path: scopeRel,
+          pending: true,
+        };
+        withEnv({ DRIVE_PR_CGROUP_ROOT: cgRoot }, () => {
+          // Never started / scope gone under live cgroup2 parent -> pending empty
+          expect(inspectOwnedCgroup(pend, cgNs, cgNs)).toEqual({
+            kind: "pending",
+            pids: new Set(),
+            path: scopeRel,
+          });
+          // Fault still forces unknown even if pending is set
+          expect(
+            inspectOwnedCgroup({ ...pend, fault: "bad" }, cgNs, cgNs),
+          ).toEqual({ kind: "unknown", reason: "bad" });
+          // Namespace mismatch -> unknown
+          expect(inspectOwnedCgroup(pend, "cgroup:[0]", cgNs).kind).toBe(
+            "unknown",
+          );
+          // Empty live scope (populated 0) -> pending empty
+          mkdirSync(scopeAbs, { recursive: true });
+          writeFileSync(join(scopeAbs, "cgroup.events"), "populated 0\n");
+          writeFileSync(join(scopeAbs, "cgroup.procs"), "");
+          expect(inspectOwnedCgroup(pend, cgNs, cgNs)).toEqual({
+            kind: "pending",
+            pids: new Set(),
+            path: scopeRel,
+          });
+          // Populated 1 without pids -> unknown
+          writeFileSync(join(scopeAbs, "cgroup.events"), "populated 1\n");
+          expect(inspectOwnedCgroup(pend, cgNs, cgNs).kind).toBe("unknown");
+          // Live unmarked member -> pending with pids
+          writeFileSync(join(scopeAbs, "cgroup.procs"), "42424\n");
+          expect(inspectOwnedCgroup(pend, cgNs, cgNs)).toEqual({
+            kind: "pending",
+            pids: new Set([42424]),
+            path: scopeRel,
+          });
+        });
+        // Non-cgroup2 root -> unknown
+        withEnv({ DRIVE_PR_CGROUP_ROOT: emptyRoot }, () => {
+          expect(inspectOwnedCgroup(pend, cgNs, cgNs).kind).toBe("unknown");
+        });
+
+        // Dead-driver recheck table: never started, started & ended, live helper,
+        // live token, unreadable doubt, host restarted.
+        const procRoot = initFakeProc("pending-recheck");
+        const basePass = {
+          token: "pass-tok-1",
+          reason: "a pass was running when its driver stopped",
+          start: 100,
+          ancestors: [process.pid, 1],
+          cgroup: `/user.slice/user-${OUR_UID}.slice/session-c100.scope`,
+          cgroupNamespace: cgNs,
+          ownedCgroup: pend,
+          active: true,
+          seq: 1,
+          namespace: pidNs,
+        };
+        rmSync(scopeAbs, { recursive: true, force: true });
+        await withEnvAsync(
+          { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot },
+          async () => {
+            // 1. Never started (no pgid, no token, no scope) -> free
+            expect(
+              await pendingPassFault(deadRow({ pendingPass: basePass })),
+            ).toBeNull();
+            // 2. Started and ended (with pgid, no token, no pgid member, scope gone) -> free
+            expect(
+              await pendingPassFault(
+                deadRow({ pendingPass: { ...basePass, pgid: 77777 } }),
+              ),
+            ).toBeNull();
+            // 3. Live unmarked helper in expected scope -> blocked (unknown)
+            mkdirSync(scopeAbs, { recursive: true });
+            writeFileSync(join(scopeAbs, "cgroup.events"), "populated 1\n");
+            writeFileSync(join(scopeAbs, "cgroup.procs"), "42424\n");
+            addProcEntry(procRoot, 42424, {
+              parent: 1,
+              pgrp: 42424,
+              ticks: 200,
+              uid: OUR_UID,
+              comm: "unmarked-helper",
+              environ: "PATH=/usr/bin\0",
+              cgroup: scopeRel,
+            });
+            expect(
+              await pendingPassFault(deadRow({ pendingPass: basePass })),
+            ).toContain("running in pass cgroup without pass token");
+            // 4. Host restarted (boot_id changed) -> free even with live scope
+            expect(
+              await pendingPassFault(
+                deadRow({ pendingPass: basePass }, "different-boot-id"),
+              ),
+            ).toBeNull();
+            rmSync(scopeAbs, { recursive: true, force: true });
+            rmSync(join(procRoot, "42424"), { recursive: true, force: true });
+            // 5. Process carrying token before scope entry -> blocked
+            addProcEntry(procRoot, 42425, {
+              parent: 1,
+              pgrp: 42425,
+              ticks: 200,
+              uid: OUR_UID,
+              comm: "pre-entry",
+              environ: `${PASS_TOKEN_VARIABLE}=pass-tok-1\0`,
+              cgroup: basePass.cgroup,
+            });
+            expect(
+              await pendingPassFault(deadRow({ pendingPass: basePass })),
+            ).toContain("pid 42425");
+            rmSync(join(procRoot, "42425"), { recursive: true, force: true });
+            // 6. Any doubt: foreign unreadable process beside pending:true stays unknown
+            addForeignDockerContainer(procRoot);
+            expect(
+              await pendingPassFault(deadRow({ pendingPass: basePass })),
+            ).toContain("docker-worker");
+          },
+        );
+      });
+    });
+
+    describe("Point 3: fallback precedence over older SQLite row and retention until committed", () => {
+      const pidNs = linux ? readlinkSync("/proc/self/ns/pid") : "pid:[1]";
+      const cgNs = linux ? readlinkSync("/proc/self/ns/cgroup") : "cgroup:[1]";
+
+      it("honors a newer fallback over an older row, checks both when incomparable, fails closed on unreadable fallback, and keeps fallback until SQLite commits", async () => {
+        const stateDir = makeScratch("jig-fb-precedence-");
+        const { cgRoot, scopeRel } = initFakeCgroupTree("fb-scope", {
+          createScope: false,
+        });
+        const procRoot = initFakeProc("fb-proc");
+        addForeignDockerContainer(procRoot);
+        const drive = driveDb(stateDir);
+        const id = lockIdentity();
+        const mkLock = (name: string, nonce: string): DriveLock => ({
+          stateDir,
+          name,
+          what: name,
+          nonce,
+        });
+        const locks = [
+          mkLock("worktree", "wt-tok-1"),
+          mkLock("pr-drive-999", "pr-tok-1"),
+        ];
+        const now = new Date().toISOString();
+        const cols =
+          "clone,name,token,pid,start,host,host_id,boot_id,platform,label,acquired_at,renewed_at,detail";
+        const qs = "?,?,?,?,?,?,?,?,?,?,?,?,?";
+        for (const l of locks) {
+          const vals = [
+            drive.clone,
+            l.name,
+            l.nonce ?? "",
+            999_999,
+            "1",
+            id.host,
+            id.hostId,
+            id.bootId,
+            process.platform,
+            l.what,
+            now,
+            now,
+            "{}",
+          ];
+          drive.db.run(`INSERT INTO locks (${cols}) VALUES (${qs})`, vals);
+        }
+        const pass = {
+          token: "p-tok-fb",
+          pgid: 88888,
+          start: 100,
+          ancestors: [process.pid, 1],
+          cgroup: `/user.slice/user-${OUR_UID}.slice/session-c100.scope`,
+          cgroupNamespace: cgNs,
+          ownedCgroup: {
+            mode: "scope",
+            entered: false,
+            path: scopeRel,
+            pending: true,
+          } as OwnedCgroup,
+        };
+        // Write 1 commits to SQLite (pending: true, seq N) -> no fallback file
+        expect(rememberPendingPass(locks, pass, undefined, true)).toBe(true);
+        const fbFile = join(stateDir, "pending-pass-pr-tok-1.json");
+        expect(existsSync(fbFile)).toBe(false);
+
+        // Break SQLite detail writes -> Write 2 (entered: true, seq N+1) goes to fallback
+        const allowWrites = refuseWrites(stateDir, "locks", {}, ["detail"]);
+        pass.ownedCgroup = {
+          mode: "scope" as const,
+          entered: true,
+          path: scopeRel,
+          pending: false,
+        };
+        expect(rememberPendingPass(locks, pass, undefined, true)).toBe(true);
+        expect(existsSync(fbFile)).toBe(true);
+        const row = readLockRow(drive, "pr-drive-999");
+        if (!row) throw new Error("missing pr lock row");
+        // Newer fallback (entered: true) beats older SQLite row (pending: true) and clears foreign Docker
+        await withEnvAsync(
+          { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot },
+          async () => {
+            expect(await pendingPassFault(row, null, stateDir)).toBeNull();
+            expect(await observedPendingPassClear(row, stateDir)).toBe(true);
+          },
+        );
+
+        // Write 3 (retained fault, active=false, seq N+2) overwrites fallback; stays stricter than older SQLite row
+        pass.ownedCgroup = {
+          mode: "scope" as const,
+          entered: false,
+          path: scopeRel,
+          fault: "witness torn",
+        };
+        expect(rememberPendingPass(locks, pass, "retained reason", false)).toBe(
+          true,
+        );
+        expect(existsSync(fbFile)).toBe(true);
+        expect(pendingPassMeta(row, stateDir)).toEqual({
+          reason: "retained reason",
+          active: false,
+        });
+        await withEnvAsync(
+          { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot },
+          async () => {
+            expect(await pendingPassFault(row, null, stateDir)).toContain(
+              "witness torn",
+            );
+            expect(await observedPendingPassClear(row, stateDir)).toBe(false);
+            const guard: DriveLock = {
+              stateDir,
+              name: "pr-drive-999",
+              what: "PR",
+            };
+            expect(acquireObservedLock(guard, "pr-tok-1", row)).toBe(false);
+            const listed = readLock(stateDir, "pr", "999");
+            if (!listed) throw new Error("missing listed lock");
+            expect(listed.pendingPass?.reason).toBe("retained reason");
+            expect((await recheckPendingPass(listed))?.fault).toContain(
+              "witness torn",
+            );
+
+            // Incomparable pair (different token in fallback): checks BOTH, stricter counts
+            const otherFb = {
+              token: "other-tok",
+              reason: "other pass",
+              namespace: pidNs,
+              cgroupNamespace: cgNs,
+              ownedCgroup: {
+                mode: "scope" as const,
+                entered: false,
+                path: scopeRel,
+                fault: "other fault",
+              },
+            };
+            writeFileSync(fbFile, JSON.stringify(otherFb));
+            expect(await pendingPassFault(row, null, stateDir)).toContain(
+              "other fault",
+            );
+          },
+        );
+
+        // Unreadable fallback fails closed even while SQLite row is valid
+        writeFileSync(fbFile, "{broken json");
+        expect(await pendingPassFault(row, null, stateDir)).toBe(
+          "the retained pass identity is unreadable",
+        );
+        expect(pendingPassMeta(row, stateDir).active).toBe(false);
+
+        // Restore SQLite writes -> committing to SQLite removes the fallback file
+        allowWrites();
+        pass.ownedCgroup = {
+          mode: "scope" as const,
+          entered: true,
+          path: scopeRel,
+        };
+        expect(rememberPendingPass(locks, pass, undefined, true)).toBe(true);
+        expect(existsSync(fbFile)).toBe(false);
+        expect(fallbackPendingPass({ stateDir, nonce: "pr-tok-1" })).toBeNull();
+
+        // acquireAfterPendingPass cleans up dead acquisition's fallback using row.token
+        const allow2 = refuseWrites(stateDir, "locks", {}, ["detail"]);
+        expect(rememberPendingPass(locks, pass, "done", false)).toBe(true);
+        expect(existsSync(fbFile)).toBe(true);
+        allow2();
+        await withEnvAsync(
+          { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot },
+          async () => {
+            const next: DriveLock = {
+              stateDir,
+              name: "pr-drive-999",
+              what: "PR",
+            };
+            await acquireAfterPendingPass(next, "999");
+            expect(existsSync(fbFile)).toBe(false);
+          },
+        );
+      });
+    });
   },
 );

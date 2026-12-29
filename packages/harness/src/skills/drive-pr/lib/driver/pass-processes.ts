@@ -336,29 +336,21 @@ function lookFor(pass: PendingPass): { look: Look; uninspected: string[] } {
 
 type CStat = ReturnType<typeof candidateStat>;
 const inScope = (p: number, d: string, l: boolean, o: cg.OwnedCgroupScan) =>
-  o.kind === "ok" &&
+  "pids" in o &&
   (o.pids.has(p) || (l && cg.inCgroupSubtree(cgroupOf(d) ?? "", o.path)));
 function judgePid(pid: number, dir: string, st: CStat, look: Look): Carried {
   const { owned: ow, pass } = look;
-  const dead = Boolean(st && typeof st !== "string" && st.state === "Z");
-  const obj = st && typeof st !== "string" && !dead ? st : null;
+  const unk = (reason: string): Carried => ({ kind: "unknown", reason });
+  const obj = st && typeof st !== "string" && st.state !== "Z" ? st : null;
   const inCg = inScope(pid, dir, obj !== null, ow);
-  if (
-    ow.kind === "ok" &&
-    obj &&
-    !inCg &&
-    pid === pass.pgid &&
-    comparableTicks(obj.start) === pass.start
-  )
-    return {
-      kind: "unknown",
-      reason: `pass left its recorded cgroup ${ow.path}`,
-    };
+  const left = ow.kind === "ok" && obj && !inCg && pid === pass.pgid;
+  if (left && comparableTicks(obj.start) === pass.start)
+    return unk(`pass left its recorded cgroup ${ow.path}`);
   const f = carries(dir, st, look);
   if (f.kind === "yes") return { ...f, byGroup: f.byGroup && !inCg };
-  if (!inCg || dead) return f;
+  if (!inCg || (!obj && typeof st !== "string" && st !== null)) return f;
   const why = "running in pass cgroup without pass token or process group";
-  return { kind: "unknown", reason: typeof st === "string" ? st : why };
+  return unk(typeof st === "string" ? st : why);
 }
 /**
  * The live processes carrying the pass's token in their environment or in its
@@ -378,7 +370,7 @@ function pendingTasksLinux(
   const tasks: PendingTask[] = [];
   const byGroup: PendingTask[] = [];
   const { look, uninspected } = lookFor(pass);
-  const pids = new Set<number>(look.owned.kind === "ok" ? look.owned.pids : []);
+  const pids = new Set<number>("pids" in look.owned ? look.owned.pids : []);
   for (const n of entries.filter((x) => /^\d+$/.test(x))) pids.add(Number(n));
   const stats: ReturnType<typeof candidateStat>[] = [];
   for (const pid of pids) {

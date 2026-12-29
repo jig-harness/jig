@@ -37,13 +37,18 @@ const RECORD = s.object({
       entered: s.boolean(),
       path: s.optional(s.string()),
       fault: s.optional(s.string()),
+      pending: s.optional(s.boolean()),
     }),
   ),
   active: s.optional(s.boolean()),
+  seq: s.optional(s.integer({ minimum: 1 })),
   reason: s.string(),
 });
 
 export type PendingPassRecord = Infer<typeof RECORD>;
+type Fb = PendingPassRecord | "unreadable" | null;
+const BAD_PASS = "the retained pass identity is unreadable";
+let writeSeq = 0;
 
 /**
  * A lock-detail write can fail while the lock row itself remains readable.
@@ -68,6 +73,7 @@ function writeFallback(
     }
     return true;
   } catch (error) {
+    for (const l of held) removeFallbackPendingPass(l, `.${process.pid}.tmp`);
     swallow(error, "the fallback pass recheck could not be recorded");
     return false;
   }
@@ -93,10 +99,11 @@ export function fallbackPendingPass(
 /** Remove a fallback only after its pass was witnessed gone. */
 export function removeFallbackPendingPass(
   lock: Pick<DriveLock, "stateDir" | "nonce">,
+  suffix = "",
 ): void {
   if (lock.nonce === undefined) return;
   try {
-    unlinkSync(fallbackPath(lock.stateDir, lock.nonce));
+    unlinkSync(fallbackPath(lock.stateDir, lock.nonce) + suffix);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT")
       swallow(error, "the fallback pass recheck could not be removed");
@@ -166,6 +173,7 @@ export function rememberPendingPass(
       : { cgroupNamespace: pass.cgroupNamespace }),
     ...(pass.ownedCgroup ? { ownedCgroup: pass.ownedCgroup } : {}),
     ...(active ? { active: true } : {}),
+    seq: ++writeSeq,
     ...(namespace === undefined ? {} : { namespace }),
   };
   try {
@@ -199,7 +207,10 @@ export function rememberPendingPass(
       }
       return true;
     });
-    if (recorded) return true;
+    if (recorded) {
+      for (const l of held) removeFallbackPendingPass(l);
+      return true;
+    }
   } catch (error) {
     swallow(error, "the pass recheck could not be recorded against its locks");
   }
@@ -226,13 +237,28 @@ export function forgetPendingPass(held: readonly DriveLock[]): void {
 }
 
 /** Recheck in the original host and PID namespace; only a clean scan permits replacement. */
+const fbOf = (r: LockRow, d?: string) =>
+  d ? fallbackPendingPass({ stateDir: d, nonce: r.token }) : null;
+function resolvePasses(row: LockRow, fb: Fb = null) {
+  const db = pendingPassOf(row);
+  if (db === "unreadable" || fb === "unreadable") return "unreadable" as const;
+  if (!db || !fb) return db ? [db] : fb ? [fb] : [];
+  return db.token === fb.token && db.seq && fb.seq && db.seq !== fb.seq
+    ? [fb.seq > db.seq ? fb : db]
+    : [fb, db];
+}
 export async function pendingPassFault(
   row: LockRow,
-  fallback: PendingPassRecord | "unreadable" | null = null,
+  fb: Fb = null,
+  dir?: string,
 ): Promise<string | null> {
-  const pass = pendingPassOf(row) ?? fallback;
-  if (pass === null) return null;
-  if (pass === "unreadable") return "the retained pass identity is unreadable";
+  const all = resolvePasses(row, fb ?? fbOf(row, dir));
+  if (all === "unreadable") return BAD_PASS;
+  const [a, b] = all;
+  if (!a) return null;
+  return (await faultOne(row, a)) ?? (b ? faultOne(row, b) : null);
+}
+async function faultOne(row: LockRow, pass: PendingPassRecord) {
   if (
     !samePidNamespace({
       host: row.host,
@@ -266,18 +292,14 @@ export async function pendingPassFault(
         .join("; ")}`;
 }
 
-export function pendingPassReason(row: LockRow): string | null {
-  const pass = pendingPassOf(row);
-  return pass === "unreadable"
-    ? "the retained pass identity is unreadable"
-    : (pass?.reason ?? null);
+export function pendingPassMeta(r: LockRow, dir?: string) {
+  const p = resolvePasses(r, fbOf(r, dir));
+  if (p === "unreadable") return { reason: BAD_PASS, active: false };
+  const active = p.length > 0 && p.every((x) => x.active);
+  return { reason: p[0]?.reason ?? null, active };
 }
-export const pendingPassActive = (row: LockRow) => {
-  const p = pendingPassOf(row);
-  return p !== null && p !== "unreadable" && p.active === true;
-};
 export async function observedPendingPassClear(r: LockRow | null, dir: string) {
-  const fb = r ? fallbackPendingPass({ stateDir: dir, nonce: r.token }) : null;
-  if (!r || (pendingPassOf(r) === null && fb === null)) return true;
-  return pendingPassActive(r) && (await pendingPassFault(r, fb)) === null;
+  const m = r ? pendingPassMeta(r, dir) : null;
+  if (!r || !m?.reason) return true;
+  return m.active && (await pendingPassFault(r, null, dir)) === null;
 }

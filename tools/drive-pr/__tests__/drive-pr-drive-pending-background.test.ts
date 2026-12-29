@@ -929,12 +929,13 @@ it
       "drive-pr-push-held-finish-fixtures.ts",
     );
     const ready = join(tmpRoot, `${name}-ready`);
+    const started = `${ready}-started`;
     const args = [
       "--no-head-sync",
       "--",
       "sh",
       "-c",
-      `: pass for 999; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
+      `: pass for 999; : > '${started}'; n=0; while [ ! -e '${ready}' ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done; if [ -e '${ready}-ran' ]; then exit 1; fi; : > '${ready}-ran'; '${process.execPath}' '${writer}' || exit 70; exit 17`,
     ];
     const settings = {
       env: {
@@ -943,20 +944,16 @@ it
       },
     };
     const locks = lockDirs(dir, stateDir, await worktreeLockNameFor(tree));
-    const allowWrites = refuseWrites(
-      stateDir,
-      "locks",
-      { name: locks.pr.name },
-      ["detail"],
-    );
     const running = runDriveIn(dir, stateDir, args, tree, settings);
     const row = await pollUntil(
-      () => lockRow(stateDir, locks.pr.name) ?? undefined,
+      () =>
+        (existsSync(started) ? lockRow(stateDir, locks.pr.name) : null) ??
+        undefined,
       1200,
     );
-    if (row === undefined) throw new Error("the drive never took its lock");
-    // A directory where the fallback record is staged makes its write fail
-    // while the record itself still reads as absent.
+    if (row === undefined) throw new Error("the drive never started its pass");
+    const prOpt = { name: locks.pr.name };
+    const allowWrites = refuseWrites(stateDir, "locks", prOpt, ["detail"]);
     const staged = join(
       stateDir,
       `pending-pass-${row.token}.json.${row.pid}.tmp`,
@@ -978,12 +975,14 @@ it
     if (ending === "processes end") {
       rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
       const ended = await running;
-      expectSpawnExit({ ...ended, stdout: null }, 9);
+      expectSpawnExit({ ...ended, stdout: null }, 1);
       const { stderr } = ended;
       expect(stderr).toContain("They are gone now.");
       expect(stderr).toContain("Running conflict-resolution pass");
       expect(stderr).toContain("re-running the round");
+      expect(stderr).toContain("cannot record the pass on disk");
       expect(stderr).not.toContain("NOT releasing this drive's locks");
+      expect(lockHeld(locks.worktree) || lockHeld(locks.pr)).toBe(false);
       allowWrites();
       return;
     }

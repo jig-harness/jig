@@ -958,6 +958,16 @@ When a Linux drive starts outside its user's service tree (`user@<uid>.service`,
 | Linux container / WSL without systemd | The process scan as before plus the shared different-user daemon rule | Fails closed (`unknown`) on unreadable candidates without ancestry proof. |
 | macOS *(unchanged)* | `ps` process-group check | Stops nothing; keeps locks until the process group is empty. |
 | Windows *(unchanged)* | Followed process tree | Stops nothing; retained locks clear on host restart or process exit. |
+
+Before any pass spawns, the driver durably records the pass token, a start lower bound, and (when scoped) the expected scope path marked not entered yet against both drive locks (falling back to the token-bound fallback file if the database write fails). If neither can be written, no pass starts, a clear error is printed, and the drive ends as it does for an unwritable disk (`exit 1`, releasing both locks cleanly). Once spawned, the record is updated with the pass process group, and once the pre-exec witness lands, with confirmed entry. A newer fallback file wins over an older lock row (incomparable pairs check both and the stricter result counts), and the fallback file stays until its content commits to the lock row.
+
+| Not-entered-yet record with dead driver | Outcome and how it ends |
+|---|---|
+| Never started (killed after record, before spawn) | Nothing carries the token, no process of its group, no scope under a live cgroup2 parent, no unreadable doubt -> free immediately; any unreadable doubt without ancestry proof stays `unknown` and keeps both locks. |
+| Started and still running (or detached unmarked helper in expected scope) | Caught by token, process group, or `cgroup.procs` in the expected scope -> blocked (`unknown` / live processes), locks stay. |
+| Started and ended | Pass and all helpers exit and systemd `--collect` removes the scope -> no token, no group member, no scope -> free. |
+| Host restarted | `boot_id` mismatch clears the retained record -> free. |
+| Scope gone (never created or collected) | Live cgroup2 ancestor confirms absence -> free when token, group, and unreadable checks are clear; missing non-cgroup2 root, symlink, or namespace mismatch stays `unknown` and keeps both locks. |
 If the scan still cannot answer, the driver records a stopped ledger naming
 the failed read and keeps both locks. The dispatcher classifies it as a
 read failure. The doctor report shows the stop. Re-arm from the original

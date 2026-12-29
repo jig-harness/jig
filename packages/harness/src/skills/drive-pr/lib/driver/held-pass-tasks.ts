@@ -116,7 +116,7 @@ export async function retainHeldPass(
         // The shutdown coordinator owns process exit.
       });
     if (gone) {
-      if (recorded) forgetPendingPass(locks);
+      forgetPendingPass(locks);
       return "gone";
     }
     if (!windows && rememberPendingPass(locks, pass, reason)) return "recorded";

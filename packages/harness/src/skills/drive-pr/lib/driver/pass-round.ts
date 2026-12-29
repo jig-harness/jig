@@ -44,10 +44,11 @@ import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
 import type { DriveLock } from "./locks.ts";
 import { type PassScope, preparePassCgroup } from "./pass-cgroup.ts";
-import { PASS_TOKEN_VARIABLE, type PendingPass } from "./pass-processes.ts";
-import { rememberPendingPass } from "./pending-pass-record.ts";
+import * as pp from "./pass-processes.ts";
+import * as ppr from "./pending-pass-record.ts";
 import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
 import type { QuotaBlock } from "../quota/types.ts";
 
@@ -251,12 +252,14 @@ export async function prepareRoundPass(
   // be installed, or whose turn-budget guard does not answer, is never
   // spawned with the guard silently disarmed.
   if (!installed.ok) return refusePass(installed.reason);
-  const { env } = installed;
-  const tok = env[PASS_TOKEN_VARIABLE] ?? "";
-  const ok = async (a: string[]): Promise<PreparedRoundPass> => {
-    const cgroup = await preparePassCgroup(tok, a, env, options.cwd);
-    return { ok: true, argv: a, harness, installed, cgroup };
-  };
+  const tok = installed.env[pp.PASS_TOKEN_VARIABLE] ?? "";
+  const ok = async (argv: string[]): Promise<PreparedRoundPass> => ({
+    ok: true,
+    argv,
+    harness,
+    installed,
+    cgroup: await preparePassCgroup(tok, argv, installed.env, options.cwd),
+  });
   if (harness?.runtime !== CLAUDE_CODE_RUNTIME || installed.shimDir === null)
     return ok(prepared.argv);
   const guarded = guardClaudePass(prepared.argv, {
@@ -279,35 +282,60 @@ export async function prepareRoundPass(
  * idempotent beside it.
  */
 export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
-  if (prepared.ok) {
-    prepared.cgroup?.cleanup();
-    prepared.installed.cleanup();
-  }
+  if (!prepared.ok) return;
+  prepared.cgroup?.cleanup();
+  prepared.installed.cleanup();
 }
 
-/** Stamp a pass's round at spawn. */
-type RunMeta = {
+type Meta = {
   round: number;
-  pending?: PendingPass;
-  locks?: readonly DriveLock[];
+  pending?: pp.PendingPass | undefined;
+  locks?: readonly DriveLock[] | undefined;
 };
+function trackPass({ pending: p, locks: l }: Meta, cg: PassScope) {
+  if (!p) return null;
+  let pid: number | undefined;
+  let stop: (() => void) | undefined;
+  const lb = pp.passStartLowerBound();
+  const rem = ppr.rememberPendingPass;
+  const save = () => Boolean(l?.length && rem(l, p, undefined, true));
+  p.start ??= lb;
+  if (cg) {
+    p.ownedCgroup = cg.init();
+    p.syncOwnedCgroup = () => cg.sync(p, pid, false);
+  }
+  if (l?.length && !save())
+    fail(1, "drive.ts: cannot record the pass on disk; refusing to start.");
+  return {
+    spawn(n: number | undefined) {
+      pid = n;
+      p.start ??= lb;
+      save();
+      stop = cg?.watch(p, pid, save);
+    },
+    end(failed?: boolean) {
+      stop?.();
+      if (l?.length && !pid) ppr.forgetPendingPass(l);
+      if (cg && pid && !failed) cg.sync(p, pid, true);
+      delete p.syncOwnedCgroup;
+    },
+  };
+}
+/** Stamp a pass's round at spawn. */
 export async function runRoundPass(
   prepared: PreparedRoundPass,
-  { round, pending, locks }: RunMeta,
+  { round, pending, locks }: Meta,
   options: RunOptions,
 ): Promise<RoundPassResult> {
   if (!prepared.ok) return prepared.result;
   let startedAt: string | null = null;
-  let spawnedPid: number | undefined;
-  let unwatch: (() => void) | undefined;
   const output = observePassOutput(prepared.harness, options);
-  // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
   const cg = pending ? prepared.cgroup : null;
-  if (pending && cg)
-    pending.syncOwnedCgroup = () => cg.sync(pending, spawnedPid, false);
+  let tr: ReturnType<typeof trackPass> = null;
   let result: RunResult | undefined;
   try {
+    tr = trackPass({ round, pending, locks }, cg);
     result = await runObservedPass(cg ? cg.wrapArgv(passArgv) : passArgv, {
       ...options,
       env: prepared.installed.env,
@@ -316,7 +344,6 @@ export async function runRoundPass(
       detached: true,
       ...output.options,
       onSpawn: (handle) => {
-        spawnedPid = handle.pid;
         driverRuntime.incompletePasses += 1;
         startedAt = currentIso();
         driverRuntime.activePass = handle;
@@ -324,20 +351,12 @@ export async function runRoundPass(
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
         options.onSpawn?.(handle);
-        if (pending && locks?.length) {
-          const sv = () => rememberPendingPass(locks, pending, undefined, true);
-          sv();
-          unwatch = cg?.watch(pending, spawnedPid, sv);
-        }
+        tr?.spawn(handle.pid);
       },
     });
   } finally {
-    unwatch?.();
-    if (pending && cg) {
-      if (result?.spawnFailed !== true) cg.sync(pending, spawnedPid, true);
-      cg.cleanup();
-      delete pending.syncOwnedCgroup;
-    }
+    tr?.end(result?.spawnFailed);
+    cg?.cleanup();
     prepared.installed.cleanup();
   }
   if (

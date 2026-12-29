@@ -116,10 +116,8 @@ export function readLock(
     : null;
   row.state = claimAlive(claim) ? "live" : "stale";
   row.holderGone = holderGone(claim);
-  if (
-    claim.pendingPassReason !== null &&
-    !(row.state === "live" && claim.pendingPassActive)
-  )
+  const liveActive = row.state === "live" && claim.pendingPassActive;
+  if (claim.pendingPassReason !== null && !liveActive)
     row.pendingPass = { reason: claim.pendingPassReason };
   return row;
 }
@@ -135,7 +133,7 @@ export async function recheckPendingPass(
     return { ...pending, fault: "the driver lock changed; read it again" };
   const fault =
     row.holderGone === true
-      ? await pendingPassFault(seen)
+      ? await pendingPassFault(seen, null, row.stateDir)
       : "the driver has not been witnessed gone on this host";
   return { ...pending, fault };
 }

@@ -1,8 +1,16 @@
 /** Shared fixtures and fake /proc + cgroup builders for pass-cgroup tests. */
 import { afterEach } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { pendingPassOf } from "../../../packages/harness/src/skills/drive-pr/lib/driver/pending-pass-record.ts";
+import { driveDb } from "../../../packages/harness/src/skills/drive-pr/lib/state/db.ts";
+import { readLockRow } from "../../../packages/harness/src/skills/drive-pr/lib/state/lock.ts";
+import { runDriveIn, spawnDriveIn } from "./drive-loop-harness.ts";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
+  readdirSync,
+  readFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -10,7 +18,7 @@ import {
 } from "node:fs";
 import * as net from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -404,4 +412,336 @@ export async function withEnvAsync<T>(
       else process.env[k] = v;
     }
   }
+}
+
+export const hasBwrap = linux && Bun.which("bwrap") !== null;
+
+/** Copy all regular files of `src` to `dst` (snapshot/restore dead-driver state). */
+export function copyStateFiles(src: string, dst: string): void {
+  mkdirSync(dst, { recursive: true });
+  for (const name of readdirSync(dst))
+    rmSync(join(dst, name), { recursive: true, force: true });
+  for (const name of readdirSync(src)) {
+    const p = join(src, name);
+    try {
+      copyFileSync(p, join(dst, name));
+    } catch {
+      // Skip subdirectories/sockets if any
+    }
+  }
+}
+
+/** Write a test-only preload script that pauses or fills a small mount at exact pass lifecycle steps. */
+export function writeDriverHook(dir: string): string {
+  const hook = join(dir, "driver-step-hook.ts");
+  writeFileSync(
+    hook,
+    [
+      'import { ChildProcess } from "node:child_process";',
+      'import { closeSync, existsSync, openSync, writeFileSync, writeSync } from "node:fs";',
+      'import { join } from "node:path";',
+      'import { Database } from "bun:sqlite";',
+      'if (process.argv.some((a) => a.endsWith("/drive.ts"))) {',
+      '  const pauseAt = process.env.JIG_HOOK_PAUSE ?? "";',
+      '  const fillSeq = Number(process.env.JIG_HOOK_FILL_SEQ ?? "0");',
+      '  const fillMount = process.env.JIG_HOOK_FILL_MOUNT ?? "";',
+      '  const passMatch = process.env.JIG_HOOK_PASS_MATCH ?? "";',
+      '  const readyFile = process.env.JIG_HOOK_READY ?? "";',
+      '  const waitFiles = (process.env.JIG_HOOK_WAIT_FILES ?? "").split(",").filter(Boolean);',
+      "  const sab = new Int32Array(new SharedArrayBuffer(4));",
+      "  const sleepSync = (ms: number) => Atomics.wait(sab, 0, 0, ms);",
+      "  const holdForever = () => { if (readyFile) writeFileSync(readyFile, String(process.pid)); while (true) sleepSync(200); };",
+      "  let filled = false;",
+      "  const fillDisk = () => {",
+      "    if (filled || !fillMount) return;",
+      "    filled = true;",
+      '    const fd = openSync(join(fillMount, "filler"), "w");',
+      "    const chunk = Buffer.alloc(4096, 0x58);",
+      "    const tiny = Buffer.alloc(1, 0x58);",
+      "    try { while (true) writeSync(fd, chunk); } catch {",
+      "      try { while (true) writeSync(fd, tiny); } catch {}",
+      "    } finally { try { closeSync(fd); } catch {} }",
+      '    if (readyFile) writeFileSync(readyFile, "filled");',
+      "  };",
+      "  const origSpawn = ChildProcess.prototype.spawn;",
+      "  ChildProcess.prototype.spawn = function (opts: unknown) {",
+      "    const args = (opts as { args?: string[] } | undefined)?.args ?? [];",
+      "    const isPass = Boolean(passMatch) && args.some((a) => String(a).includes(passMatch));",
+      '    if (isPass && pauseAt === "step1") holdForever();',
+      "    const res = origSpawn.call(this, opts as never);",
+      '    if (isPass && pauseAt === "step2") {',
+      "      const end = Date.now() + 15_000;",
+      "      while (Date.now() < end && !waitFiles.every((f) => existsSync(f))) sleepSync(20);",
+      "      holdForever();",
+      "    }",
+      "    return res;",
+      "  };",
+      "  const origRun = Database.prototype.run;",
+      "  Database.prototype.run = function (sql: string, ...rest: unknown[]) {",
+      '    if (typeof sql === "string") {',
+      '      if (pauseAt === "step5-forget" && sql.includes("json_remove(detail")) holdForever();',
+      '      if (sql.includes("UPDATE locks SET detail = ?")) {',
+      "        const params = Array.isArray(rest[0]) ? rest[0] : rest;",
+      "        let pp: { seq?: number; active?: boolean; ownedCgroup?: { entered?: boolean } } | undefined;",
+      '        try { pp = JSON.parse(String(params[0] ?? "{}")).pendingPass; } catch {}',
+      '        if (pauseAt === "step4" && pp?.ownedCgroup?.entered) holdForever();',
+      '        if (pauseAt === "step5-retain" && pp && !pp.active) holdForever();',
+      '        if ((fillSeq > 0 && pp?.seq === fillSeq) || (process.env.JIG_HOOK_FILL_SEQ === "retain" && pp && !pp.active)) fillDisk();',
+      "      }",
+      "    }",
+      "    return origRun.call(this, sql, ...rest);",
+      "  };",
+      "}",
+    ].join("\n"),
+  );
+  return hook;
+}
+
+/** Write a PATH wrapper for `mv` that pauses right before the witness file lands (Step 3). */
+export function writeStep3MvWrapper(
+  dir: string,
+  opts: {
+    readyFile: string;
+    goFile: string;
+    helperPidFile?: string;
+  },
+): string {
+  const realMv = Bun.which("mv") ?? "/usr/bin/mv";
+  const binDir = join(dir, "step3-bin");
+  mkdirSync(binDir, { recursive: true });
+  const mvPath = join(binDir, "mv");
+  const helperBlock = opts.helperPidFile
+    ? [
+        `  setsid env -u JIG_DRIVE_PASS_TOKEN sleep 60 </dev/null >/dev/null 2>&1 &`,
+        `  echo $! > ${JSON.stringify(opts.helperPidFile)}`,
+        `  exit 125`,
+      ]
+    : [`  exec ${JSON.stringify(realMv)} "$@"`];
+  writeFileSync(
+    mvPath,
+    [
+      "#!/bin/sh",
+      'case "$*" in',
+      "  */entered)",
+      `    echo "$$" > ${JSON.stringify(opts.readyFile)}`,
+      "    n=0",
+      `    while [ ! -e ${JSON.stringify(opts.goFile)} ] && [ $n -lt 400 ]; do sleep 0.05; n=$((n+1)); done`,
+      ...helperBlock,
+      "    ;;",
+      "esac",
+      `exec ${JSON.stringify(realMv)} "$@"`,
+    ].join("\n"),
+  );
+  chmodSync(mvPath, 0o755);
+  return binDir;
+}
+
+/**
+ * Run one real-disk-full write phase inside a private 2 MiB tmpfs mount (bwrap),
+ * verifying mount+size first and snapshotting state to hostSd so post-crash
+ * recovery runs in the host user namespace (avoiding CLONE_NEWUSER EACCES noise).
+ */
+export interface BwrapPhaseResult {
+  sd: string;
+  script: string;
+  ranFile: string;
+  relFile: string;
+  helperPid?: number;
+  cgAbs?: string;
+}
+export async function runBwrapFullDiskPhase(
+  phase: "w1" | "w2" | "w3" | "w4",
+  dir: string,
+  mnt: string,
+  tree: string,
+  extraBinDir: string,
+  cloneHash: string,
+): Promise<BwrapPhaseResult> {
+  // 1. Verify FIRST that the private mount stands and is small (<= 4 MiB tmpfs).
+  const fm = spawnSync("findmnt", ["-n", "-o", "FSTYPE,TARGET", "-T", mnt], {
+    encoding: "utf8",
+  });
+  if (fm.status !== 0 || fm.stdout.trim() !== `tmpfs ${mnt}`)
+    throw new Error(`mount check failed: ${fm.stdout} ${fm.stderr}`);
+  const df = spawnSync("df", ["-B1", "--output=size", mnt], {
+    encoding: "utf8",
+  });
+  const bytes = Number(df.stdout.trim().split(/\s+/).at(-1));
+  if (
+    df.status !== 0 ||
+    !Number.isFinite(bytes) ||
+    bytes <= 0 ||
+    bytes > 4 * 1024 * 1024
+  )
+    throw new Error(`size check failed: ${df.stdout}`);
+
+  const waitFor = async (p: string, ms = 15_000) => {
+    const e = Date.now() + ms;
+    while (!existsSync(p) && Date.now() < e) await Bun.sleep(25);
+    if (!existsSync(p)) throw new Error(`timeout waiting for ${p}`);
+  };
+  const waitDead = async (pid: number) => {
+    const e = Date.now() + 10_000;
+    while (pidAlive(pid) && Date.now() < e) await Bun.sleep(25);
+  };
+  const sd = join(mnt, phase, cloneHash);
+  mkdirSync(sd, { recursive: true });
+  const hostSd = join(dir, "host-sd", phase, cloneHash);
+  const hook = writeDriverHook(dir);
+  const baseEnv = { DRIVE_PR_ATTACH: "off" };
+  const ranFile = join(dir, `${phase}.ran`);
+  const pidFile = join(dir, `${phase}.pid`);
+  const helperFile = join(dir, `${phase}.helper`);
+  const relFile = join(dir, `${phase}.rel`);
+  const script = join(dir, `${phase}-999.ts`);
+  const withHelper = phase !== "w1";
+  const lines = [
+    'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+    ...(withHelper ? ['import { spawn } from "node:child_process";'] : []),
+    `const ran = ${JSON.stringify(ranFile)};`,
+    'const n = existsSync(ran) ? Number(readFileSync(ran, "utf8").trim()) : 0;',
+    "writeFileSync(ran, String(n + 1));",
+    ...(withHelper
+      ? [
+          "if (n === 0) {",
+          "  const e = { ...process.env }; delete e.JIG_DRIVE_PASS_TOKEN;",
+          '  const c = spawn("sleep", ["60"], { detached: true, stdio: "ignore", env: e });',
+          `  writeFileSync(${JSON.stringify(helperFile)}, String(c.pid));`,
+          "  c.unref();",
+          "}",
+        ]
+      : []),
+    `if (n === 0) { writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); const e = Date.now() + 20_000; while (!existsSync(${JSON.stringify(relFile)}) && Date.now() < e) await Bun.sleep(25); }`,
+  ];
+  writeFileSync(script, lines.join("\n"));
+  const ready = join(dir, `${phase}.filled`);
+  const args = [
+    "--no-head-sync",
+    "--max-rounds",
+    phase === "w4" ? "1" : "2",
+    "--",
+    process.execPath,
+    script,
+  ];
+
+  if (phase === "w1") {
+    const r = await runDriveIn(dir, sd, args, tree, {
+      preload: hook,
+      extraBinDir,
+      env: {
+        ...baseEnv,
+        JIG_HOOK_FILL_SEQ: "1",
+        JIG_HOOK_FILL_MOUNT: mnt,
+        JIG_HOOK_READY: ready,
+      },
+    });
+    if (!existsSync(ready))
+      throw new Error(
+        `w1 filler never fired (exit ${r.exitCode}): ${r.stderr}`,
+      );
+    expectSpawnExit({ ...r, stdout: null }, 1);
+    if (existsSync(ranFile)) throw new Error("w1 pass ran despite full disk");
+    if (
+      !r.stderr.includes(
+        "drive.ts: cannot record the pass on disk; refusing to start.",
+      )
+    )
+      throw new Error(`w1 missing refusal message: ${r.stderr}`);
+    const tmps = readdirSync(sd).filter((x) => x.endsWith(".tmp"));
+    if (tmps.length !== 0)
+      throw new Error(`w1 left tmp files: ${tmps.join(",")}`);
+    rmSync(join(mnt, "filler"), { force: true });
+    copyStateFiles(dirname(sd), dirname(hostSd));
+    copyStateFiles(sd, hostSd);
+    return { sd: hostSd, script, ranFile, relFile };
+  }
+
+  if (phase === "w2" || phase === "w3") {
+    const seq = phase === "w2" ? "2" : "3";
+    const d1 = spawnDriveIn(dir, sd, args, tree, {
+      preload: hook,
+      extraBinDir,
+      env: {
+        ...baseEnv,
+        JIG_HOOK_FILL_SEQ: seq,
+        JIG_HOOK_FILL_MOUNT: mnt,
+        JIG_HOOK_READY: ready,
+      },
+    });
+    await waitFor(ready);
+    await waitFor(pidFile);
+    await waitFor(helperFile);
+    await Bun.sleep(150);
+    d1.kill("SIGKILL");
+    await d1.exited;
+    const tmps = readdirSync(sd).filter((x) => x.endsWith(".tmp"));
+    if (tmps.length !== 0)
+      throw new Error(`${phase} left tmp files: ${tmps.join(",")}`);
+    const row = readLockRow(driveDb(sd), "pr-drive-999");
+    const pp = row ? pendingPassOf(row) : null;
+    if (!pp || pp === "unreadable" || !pp.ownedCgroup?.path)
+      throw new Error(`${phase} prior durable record lost`);
+    const cgAbs = join("/sys/fs/cgroup", pp.ownedCgroup.path.slice(1));
+    rmSync(join(mnt, "filler"), { force: true });
+    writeFileSync(relFile, "go");
+    const passPid = Number(readFileSync(pidFile, "utf8").trim());
+    const helperPid = Number(readFileSync(helperFile, "utf8").trim());
+    await waitDead(passPid);
+    if (!pidAlive(helperPid)) throw new Error(`${phase} helper died early`);
+    copyStateFiles(dirname(sd), dirname(hostSd));
+    copyStateFiles(sd, hostSd);
+    return { sd: hostSd, script, ranFile, relFile, helperPid, cgAbs };
+  }
+
+  // Write 4 (retainHeldPass post-pass): full disk keeps driver alive holding locks until space returns
+  writeFileSync(relFile, "go");
+  const d1 = spawnDriveIn(dir, sd, args, tree, {
+    preload: hook,
+    extraBinDir,
+    env: {
+      ...baseEnv,
+      JIG_HOOK_FILL_SEQ: "retain",
+      JIG_HOOK_FILL_MOUNT: mnt,
+      JIG_HOOK_READY: ready,
+    },
+  });
+  await waitFor(ready);
+  await waitFor(helperFile);
+  const helperPid = Number(readFileSync(helperFile, "utf8").trim());
+  const chunks: string[] = [];
+  const rd = d1.stderr.getReader();
+  const dec = new TextDecoder();
+  let saw = false;
+  const dl = Date.now() + 15_000;
+  while (!saw && Date.now() < dl) {
+    const res = await Promise.race([
+      rd.read(),
+      Bun.sleep(100).then(() => null),
+    ]);
+    if (res && !res.done) {
+      chunks.push(dec.decode(res.value));
+      if (chunks.join("").includes("Staying alive and keeping the locks"))
+        saw = true;
+    }
+  }
+  if (!saw) throw new Error(`w4 did not stay alive: ${chunks.join("")}`);
+  rmSync(join(mnt, "filler"), { force: true });
+  while (true) {
+    const r = await rd.read();
+    if (r.done) break;
+    chunks.push(dec.decode(r.value));
+  }
+  expectSpawnExit(
+    { exitCode: await d1.exited, stdout: null, stderr: chunks.join("") },
+    1,
+  );
+  const row = readLockRow(driveDb(sd), "pr-drive-999");
+  const pp = row ? pendingPassOf(row) : null;
+  const cgAbs =
+    pp && pp !== "unreadable" && pp.ownedCgroup?.path
+      ? join("/sys/fs/cgroup", pp.ownedCgroup.path.slice(1))
+      : "";
+  copyStateFiles(dirname(sd), dirname(hostSd));
+  copyStateFiles(sd, hostSd);
+  return { sd: hostSd, script, ranFile, relFile, helperPid, cgAbs };
 }
