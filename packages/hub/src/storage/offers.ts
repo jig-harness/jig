@@ -56,6 +56,7 @@ import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
 import { sourceItemOperations } from "./source-items.ts";
 import {
+  latestGap,
   latestWatermark,
   offerEvidenceMatches,
   pickupBlocked,
@@ -502,7 +503,8 @@ type Reoffer = Omit<CheckedHost, "nowMs"> & {
   readonly lifetimeMs: number;
 };
 
-/** In its last minute a held offer does not wait for its read. */
+/** A failed read is tried again after this long, and in its last minute a held
+ * offer does not wait for its read. */
 const LAST_READ_MS = 60_000;
 
 const explicitOffer = sql`json_type(o.payload,'$.automatic') IS NULL
@@ -719,8 +721,8 @@ export function offerOperations(
       );
     },
 
-    /** The issues whose open explicit offer only waits for their own newer list
-     * of closing pull requests, and when to read each again. */
+    /** The issues whose open explicit offer only waits for a newer read of the
+     * issue and of its closing pull requests, and when each is due. */
     heldDispatches() {
       return readQuery(() =>
         read
@@ -735,6 +737,13 @@ export function offerOperations(
                 !(onlyUnread(pull) && wentPast(read, workId, pull, offerId)),
             );
             const due = pulls.flatMap(({ issueDueAtMs }) => issueDueAtMs ?? []);
+            // A read that did not find the issue holds the offer back alone.
+            const { partition, item: target = "" } = sourceItemOf(workId) ?? {};
+            const gap = partition
+              ? latestGap(read, { partition, target })
+              : undefined;
+            if (gap?.open && pulls.length === 0)
+              due.push(gap.observedAtMs + LAST_READ_MS);
             // One that is known to be open keeps the offer back all the same.
             if (due.length === 0 || due.length < pulls.length) return [];
             const expiresAtMs = storedInteger(expires_ms, "offer expiry");

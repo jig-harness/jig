@@ -557,7 +557,8 @@ export function createHeldReads(
   return async (stopping: AbortSignal): Promise<number | null> => {
     const signal = AbortSignal.any([stopping, AbortSignal.timeout(READ_MS)]);
     const held = waiting();
-    if (held.length === 0) tries.clear();
+    const open = new Set(held.map(({ offerId }) => offerId));
+    for (const id of tries.keys()) if (!open.has(id)) tries.delete(id);
     const due = held.filter(({ dueAtMs }) => dueAtMs <= clock.wallMs());
     for (const { offerId, workId } of due.slice(0, HELD_READS)) {
       const issue = sourceItemOf(workId);

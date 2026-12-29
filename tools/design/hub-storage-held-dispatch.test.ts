@@ -12,9 +12,12 @@ import {
 } from "../packages/hub-pickups-fixture.ts";
 import { REPO_ID } from "../packages/hub-intake-fixture.ts";
 import {
+  absentIssue,
   issueAnswer,
   list,
   PULL,
+  pullAnswer,
+  REFRESHED,
   refused,
 } from "../packages/hub-read-fixture.ts";
 
@@ -85,11 +88,16 @@ function looks(on: Pickups) {
 }
 
 /** When each read of an issue began, counted from now. */
-function issueReads(on: Pickups, answer = () => issueAnswer(NONE)) {
+function issueReads(
+  on: Pickups,
+  answer = () => issueAnswer(NONE),
+  isMissing = () => false,
+) {
   const began = on.scratch.clock.now();
   const reads: number[] = [];
   on.reads.answer("JigIssue", ({ variables }) => {
     reads.push(on.scratch.clock.now() - began);
+    if (isMissing()) return absentIssue;
     const reply = answer();
     return reply.kind === "success"
       ? issueAnswer({ ...NONE, number: variables.number })
@@ -240,6 +248,35 @@ test(
     isCut = false;
     await loop.after(3 * MINUTE);
     expect(reads).toHaveLength(4);
+    expect(await offerIds(on)).toEqual([offerId]);
+  },
+  LIMIT_MS,
+);
+
+test(
+  "a read that did not find the issue does not hold the offer back for good",
+  async () => {
+    const { on, offerId } = await dispatched();
+    await using _ = on;
+    await heard(on, 7);
+    let isMissing = true;
+    const reads = issueReads(
+      on,
+      () => issueAnswer(),
+      () => isMissing,
+    );
+    await using loop = looks(on);
+    await loop.settled();
+    await loop.after(MINUTE);
+    expect(reads).toEqual([MINUTE]);
+    for (const operation of ["JigPull", "JigPullReadiness"])
+      on.reads.answer(operation, () => pullAnswer());
+    expect(await on.reads.refresher.refresh(PULL)).toEqual(REFRESHED);
+    expect(on.hub.hub.linkedPullsInTheWay(workId(12))).toEqual([]);
+    expect(await offerIds(on)).toEqual([]);
+    isMissing = false;
+    await loop.after(MINUTE);
+    expect(reads).toEqual([MINUTE, 2 * MINUTE]);
     expect(await offerIds(on)).toEqual([offerId]);
   },
   LIMIT_MS,
