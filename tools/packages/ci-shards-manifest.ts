@@ -318,6 +318,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/hub-dispatch-program.test.ts": [
             "offer one issue to the enrolled host on the installed Hub, also after a restart",
+            "a Hub killed in its first sweep reads every open pull request after its restart",
           ],
           "tools/packages/hub-shipped-routes.test.ts": [
             "the installed Hub serves the registry's routes, tools and handlers and no others",

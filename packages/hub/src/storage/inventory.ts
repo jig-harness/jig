@@ -22,6 +22,7 @@ import {
   storedInteger,
   unchanged,
 } from "./connection.ts";
+import { closingListedOpen } from "./closing-unread.ts";
 import type { ConnectorRequest, ConnectorWriter } from "./connector-write.ts";
 import { readEnrollment } from "./enrollment-records.ts";
 import { keepRepository } from "./measurement/boundary.ts";
@@ -545,6 +546,25 @@ export function inventoryOperations<Result>(
         if (!live.ok) return live;
         return receivePage(tx, live.scan, page, nowMs);
       });
+    },
+
+    /** Keep that a listing named these pulls as open, before each is read. */
+    recordListedPulls(
+      partition: string,
+      targets: readonly string[],
+      nowMs: number,
+    ): Result {
+      const p = checkSourcePartition(partition);
+      const atMs = safeInteger(nowMs, "nowMs");
+      const pulls = targets.map((target) => ({
+        partition: p,
+        target: identifier(target),
+      }));
+      return mutate(p, [], (tx) =>
+        pulls.filter((pull) => closingListedOpen(tx, pull, atMs)).length > 0
+          ? changed
+          : unchanged,
+      );
     },
 
     /** Settle the next part of the rows a complete scan missed. Answers
