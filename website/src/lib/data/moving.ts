@@ -33,7 +33,9 @@ export const LONGEST = 210;
 const INTERNAL =
   /`|\b(?:relay|dispatchers?|hosts?|hosted|harness|publisher|runners?|stations?|(?<!in )fronts?|breaker|fleet|viewer|lease|attempts?|receipts?|loop|registry|collector|bindings?|transport|GraphQL|schema)\b|\bM\d+\b|\.md\b/i;
 
-/** What is merged for the hub but switched off there; the page leaves it out until it is on. */
+/** What is merged for the hub but switched off there. The page leaves out the
+ * whole note until it is on: its entries speak of the same feature, and not
+ * each of them names it. */
 const OFF_ON_THE_HUB = /\bJira\b/;
 
 /** What the plugin carries: its folder, and the code its skills run. */

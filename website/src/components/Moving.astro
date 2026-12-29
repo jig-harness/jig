@@ -10,13 +10,15 @@ interface Props {
 }
 const { things } = Astro.props;
 
-/** The newest of each part; every entry links to its note. */
+/** The newest of each part; every entry links to its note. Where the page
+    shows fewer than there are, a link leads to all notes. */
 const SHOWN = 4;
+const ALL = `${REPO_URL}/tree/main/changes`;
 interface Group {
   title: string;
   note: string;
-  /** Where the entries that need code to say stand too. */
-  all?: { text: string; href: string };
+  /** Most of its entries need code to say, so the page has only some. */
+  some?: true;
   /** Each part with the heading it gets in its group, if any. */
   parts: readonly [Part, string?][];
 }
@@ -24,7 +26,7 @@ const GROUPS: readonly Group[] = [
   {
     title: "For the next version you can install",
     note: "These changes are merged and come with the next release.",
-    all: { text: "All change notes", href: `${REPO_URL}/tree/main/changes` },
+    some: true,
     parts: [["skills"]],
   },
   {
@@ -38,17 +40,17 @@ const GROUPS: readonly Group[] = [
     parts: [["guides"]],
   },
 ];
-const groups = GROUPS.map(({ parts, ...group }) => ({
-  ...group,
-  lists: parts
-    .map(([part, heading]) => ({ heading, list: things.filter((t) => t.part === part).slice(0, SHOWN) }))
-    .filter(({ list }) => list.length > 0),
-})).filter(({ lists }) => lists.length > 0);
+const groups = GROUPS.map(({ parts, some, ...group }) => {
+  const lists = parts
+    .map(([part, heading]) => ({ heading, list: things.filter((t) => t.part === part) }))
+    .filter(({ list }) => list.length > 0);
+  return { ...group, lists, more: some || lists.some(({ list }) => list.length > SHOWN) };
+}).filter(({ lists }) => lists.length > 0);
 /** The day and the month: everything here is a few days old. */
 const day = (date: string) => dateLabel(date).replace(/ \d{4}$/, "");
 ---
 
-{groups.map(({ title, note, all, lists }, i) => (
+{groups.map(({ title, note, lists, more }, i) => (
   <section class="part" id={i === 0 ? "recent" : undefined}>
     <h2>{title}</h2>
     <p class="note">{note}</p>
@@ -56,13 +58,13 @@ const day = (date: string) => dateLabel(date).replace(/ \d{4}$/, "");
       <>
         {heading && <h3>{heading}</h3>}
         <ul class="rows">
-          {list.map((t) => (
+          {list.slice(0, SHOWN).map((t) => (
             <li><time datetime={t.date}>{day(t.date)}</time><a href={t.href}>{t.text}</a></li>
           ))}
         </ul>
       </>
     ))}
-    {all && <p class="all"><a href={all.href}>{all.text}</a></p>}
+    {more && <p class="all"><a href={ALL}>All change notes</a></p>}
   </section>
 ))}
 
