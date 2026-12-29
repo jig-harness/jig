@@ -6,6 +6,7 @@ checkout. It needs the repository's Bun version at a root-owned path, Git, `cp -
 
 ```sh
 bun install --frozen-lockfile
+bun run generate
 mkdir -p -m 700 "$HOME/.jig-hub-install"
 bun --no-env-file tools/hub-install/main.ts --key "$HOME/.jig-hub-install/release.key"
 ```
@@ -47,6 +48,11 @@ file that only the hub's account can read, sets `authMode` to `both`, adds the
 `auth` listener on a private socket, tells the front about it, and restarts both.
 Delete your copy of the secret afterwards.
 
+With `--oidc-file` and none of the options for a repository, its tokens or an
+agent, the installer ends there with exit code 0 and says what is left. It needs
+no terminal then. On a hub that has no repository yet, run it again without
+`--oidc-file`: it asks for one, and the sign-in stays on.
+
 The option also works on an installation of the same commit that has no company
 sign-in yet: everything else in its settings stays. A later run without the
 option keeps the sign-in. Name the file again to replace the secret or to finish
@@ -69,7 +75,9 @@ should have only the front there, on one port. The check reads Serve's own
 status. It does not see a program that listens on the machine's address by
 itself.
 
-Before the first sign-in, only `groups` may say `warn`. Then let one person of
+Before the first sign-in, a `warn` at `groups` is expected. One at `people` is
+not: the sign-in is on and lets nobody in, or the running hub is older than this
+check, and the line says what to do. Then let one person of
 each group sign in, from their own device. Each must see their own repositories
 and no others, and you must still come in as before, without signing in.
 
@@ -131,6 +139,84 @@ everybody signs in anew.
 | "This Hub could not check the answer", and `client-refused` in the log | The secret was changed at the provider. `doctor` cannot see that. Run the installer with `--oidc-file` and the new secret. People stay signed in. |
 | The page still offers the sign-in after turning it off, and it leads to an error | `/etc/jig/front.json` still has `hubAuthSocketPath`. The installer does not take it out. Remove it and restart the front. |
 
+## Read issues from Jira Cloud
+
+> The Hub is not ready for this yet. Do not run `on` against a Hub that people
+> use before [#5412](https://github.com/jig-harness/jig/issues/5412) is closed.
+
+`jira.ts` sets up what [Signing in to
+Jira](../../packages/hub/README.md#signing-in-to-jira) describes, for the app
+that only reads, on a machine that this installer set up and that serves a
+GitHub repository. Make the account and the app as step 1 there says. Then write
+the settings as JSON, with the app's secret alone in a private file (`0600`):
+
+```json
+{
+  "clientId": "<the app's client ID>",
+  "clientSecretFile": "/root/jira-client-secret",
+  "cloudId": "<the site's cloud ID>",
+  "site": "https://example.atlassian.net",
+  "callsPerHour": 600,
+  "projects": { "10000": { "key": "ABC", "repositoryId": "<GitHub's number>" } }
+}
+```
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts on \
+  --jira-file /root/jira.json --person alice@example.com
+```
+
+`on` makes the folder of the sign-in with its rights and copies the secret there,
+writes `/etc/jig/jira-read.json` and the units `jig-renew-jira@read.service` and
+`.timer`, and asks for the consent. With `--person`, your name at the front, the
+browser comes back through the front; without it you paste the address. Only when
+the account was taken does it start the timer, add `sources.jira` to
+`/etc/jig/hub.json`, restart the hub and bind the projects. When the consent or
+a check is refused, the hub's settings stay as they were. Delete the file with
+the secret afterwards.
+
+Run `on` again after a stop, or, without `--jira-file`, when the consent has
+ended. It refuses settings that differ from those that stand: to change them,
+run `off`, then `on`. Run `off` first as well when a file of the sign-in may have
+been stolen.
+
+A new secret of the same app goes in with `on --jira-file` too. When it differs
+from the one that is here, `on` asks for the consent again, as the same account,
+and puts the new secret in place only once Atlassian has taken it. Until then,
+and when it is refused, the one before stays.
+
+**Another account** takes over with a command of its own. Make an app of that
+account, write its client ID and secret into the settings, and name the account
+that the hub has now:
+
+```sh
+sudo "$(bun -p process.execPath)" --no-env-file tools/hub-install/jira.ts \
+  change-account --jira-file /root/jira.json --from <account ID>
+```
+
+The hub reads on as the old account until the new one is taken, and after a
+change that was refused. After a stop, run the same command again: once the new
+account's sign-in is kept, it takes no other before that change is finished, and
+it keeps the secret that the account signed in with. It succeeds only when the
+sign-in renews. Nothing claims a Jira issue yet, so
+nothing checks here that no claim is open. A sign-in of a write app is not
+changed by this.
+
+`off` stops the renewal, deletes the folder with its secrets, ends the bindings,
+takes Jira out of the hub's settings and restarts it. It ends a binding also
+while the hub does not serve it, as after a restore that nobody has confirmed.
+With the hub down, or when the hub keeps a binding because its work is still
+open, it deletes the secrets, says what is left and fails, and the hub's settings
+keep Jira: settle that, and run it again.
+It also fails, and says so, when a folder of a `read` app that no settings name,
+or a timer that somebody made by hand, is still there; it touches neither. It
+cannot end the consent: remove the app under *Connected apps* in the Atlassian
+account. Run `off` before you go back to an older release.
+
+`doctor.ts`, as above, adds `jira` lines where Jira is set up: whether the
+settings agree, the app's secret, the sign-in and the token are private, the
+renewal runs, and how the sign-in stands, with the site, the account, since when, and the command that helps.
+
 ## Owner's chores on an installed single-machine host
 
 A fresh install joins without `--owner-eligible`. The owner role, which the
@@ -151,6 +237,9 @@ sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
   --installed /opt/jig/<commit> \
   --host-config /var/lib/jig-agents/host.json
 ```
+
+In a clone where `bun run generate` never ran, the command says so and changes
+nothing. Run that as the clone's owner, not as root.
 
 Root is needed because the host's settings, the Hub's administration socket and
 `/etc/jig` are private to other accounts. The command runs the Hub's program as

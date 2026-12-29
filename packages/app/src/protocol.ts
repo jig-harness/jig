@@ -81,6 +81,12 @@ import {
   type PushUnsubscribeReply,
   type PushUnsubscribeRequest,
 } from "@jig/protocol/web-push";
+import {
+  MAX_WORKING_SET_BYTES,
+  WORKING_SET_ROUTE,
+  type WorkingSetReply,
+  type WorkingSetRequest,
+} from "@jig/protocol/working-set";
 
 /** What the dashboard asks: the contract's browser calls, rollout, totals, and Web Push. */
 export type ViewerCalls = BrowserCalls & {
@@ -139,6 +145,10 @@ export type ViewerCalls = BrowserCalls & {
   "push.unsubscribe": {
     request: PushUnsubscribeRequest;
     reply: PushUnsubscribeReply | ErrorEnvelope;
+  };
+  "working-set": {
+    request: WorkingSetRequest;
+    reply: WorkingSetReply | ErrorEnvelope;
   };
 };
 
@@ -214,7 +224,8 @@ export type Mutation =
   | "viewer.token.issue"
   | "viewer.token.revoke"
   | "push.subscribe"
-  | "push.unsubscribe";
+  | "push.unsubscribe"
+  | "working-set";
 
 type Reply<N extends Route> = Exclude<ViewerCalls[N]["reply"], ErrorEnvelope>;
 
@@ -270,6 +281,7 @@ const limits: Record<
   "push.config": [5_000, 16_384],
   "push.subscribe": [5_000, 16_384],
   "push.unsubscribe": [5_000, 16_384],
+  "working-set": [5_000, MAX_WORKING_SET_BYTES],
 };
 
 export class ViewerError extends Error {
@@ -443,6 +455,7 @@ function withExtensions({
       "push.config": extend(PUSH_ROUTES["push.config"]),
       "push.subscribe": extend(PUSH_ROUTES["push.subscribe"]),
       "push.unsubscribe": extend(PUSH_ROUTES["push.unsubscribe"]),
+      "working-set": extend(WORKING_SET_ROUTE),
     },
   };
 }

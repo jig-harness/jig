@@ -14,7 +14,11 @@ import {
   WORK_ACCOUNTS_MAX,
   workAccountsOf,
 } from "../core/viewer/ports.ts";
-import { type GroupGrant, narrows } from "../core/viewer/group-access.ts";
+import {
+  type GroupGrant,
+  type GroupMapping,
+  narrows,
+} from "../core/viewer/group-access.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import {
   changed,
@@ -37,6 +41,7 @@ import {
 } from "./enrollment-records.ts";
 import { canonicalJson, parseStoredJson, quarantined } from "./records.ts";
 import type { RecoveryMutation } from "./recovered.ts";
+import { readTeams } from "./team-records.ts";
 import { viewerRowReads } from "./viewer-rows.ts";
 
 /** A viewer's record, as its latest `viewer` event holds it: the person's own
@@ -516,8 +521,8 @@ function endProviderSessions(tx: Queries, nowMs: number) {
 /** The people with an open session whose groups give less now. */
 function narrowedPeople(
   tx: Queries,
-  before: readonly GroupGrant[],
-  after: readonly GroupGrant[],
+  before: GroupMapping,
+  after: GroupMapping,
   nowMs: number,
 ): ReadonlySet<string> {
   const open = tx.all<{ subject: string; scope_body: string }>(
@@ -533,18 +538,22 @@ function narrowedPeople(
   );
 }
 
-/** Give each of these people a new revision. */
-function raiseNarrowed(
+/** Raise the revision of every person whose groups give less now, so that
+ * nothing prepared under the wider mapping is admitted. The caller carries the
+ * revisions to every partition before it says that the change was made. */
+export function renewNarrowed(
   tx: Queries,
-  before: readonly GroupGrant[],
-  after: readonly GroupGrant[],
+  before: GroupMapping,
+  after: GroupMapping,
+  actor: string,
   nowMs: number,
-) {
-  for (const person of narrowedPeople(tx, before, after, nowMs)) {
+): readonly string[] {
+  return [...narrowedPeople(tx, before, after, nowMs)].filter((person) => {
     const viewer = readViewer(tx, person);
-    if (viewer?.status === "active")
-      moveRecord(tx, viewer, {}, SETTINGS, nowMs);
-  }
+    if (viewer?.status !== "active") return false;
+    moveRecord(tx, viewer, {}, actor, nowMs);
+    return true;
+  });
 }
 
 function grantOperations(mutate: RecoveryMutation, clock: () => number) {
@@ -616,7 +625,7 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
         new TextEncoder().encode(canonicalJson(sorted)),
       );
       return mutate("directory", [], (tx) => {
-        const prior = latestEvent<StoredMapping>(tx, "group-grants", MAPPING);
+        const prior = readMapping(tx);
         const held = prior?.record.source;
         const source = asked && {
           issuer: asked.issuer,
@@ -646,7 +655,10 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
           nowMs,
           body,
         );
-        raiseNarrowed(tx, prior?.record.grants ?? [], sorted, nowMs);
+        const teams = readTeams(tx);
+        const before = { grants: prior?.record.grants ?? [], teams };
+        const after = { grants: sorted, teams };
+        renewNarrowed(tx, before, after, SETTINGS, nowMs);
         if (moved || !source) endProviderSessions(tx, nowMs);
         return changed;
       });
@@ -654,6 +666,9 @@ function mappingDecisions(mutate: RecoveryMutation, clock: () => number) {
   };
 }
 export const MAPPING = "oidc";
+/** The mapping that this Hub started with last. */
+export const readMapping = (tx: Queries) =>
+  latestEvent<StoredMapping>(tx, "group-grants", MAPPING);
 const EMPTY_MAPPING = digestBytes(new TextEncoder().encode(canonicalJson([])));
 
 function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {

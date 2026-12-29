@@ -11,6 +11,7 @@ import type { companySignIn } from "./company-sign-in.ts";
 import { type IdentityContext, secretHash } from "./context.ts";
 import { endViewerSessions } from "./end-sessions.ts";
 import {
+  OTHER_PERSON,
   PAGE_HEADERS,
   type RefusalPage,
   type SignInProblem,
@@ -23,11 +24,41 @@ import {
 } from "./sign-in-flows.ts";
 import type { ViewerSessions } from "./viewer-sessions.ts";
 
+/** What a provider may answer instead of a code (RFC 6749, section 4.1.2.1, and
+ * OpenID Connect Core, section 3.1.2.6), and the operator's word for it. */
+const PROVIDER_SAID = {
+  access_denied: "provider-said-access-denied",
+  consent_required: "provider-said-consent-required",
+  interaction_required: "provider-said-interaction-required",
+  invalid_request: "provider-said-invalid-request",
+  invalid_scope: "provider-said-invalid-scope",
+  login_required: "provider-said-login-required",
+  server_error: "provider-said-server-error",
+  temporarily_unavailable: "provider-said-temporarily-unavailable",
+  unauthorized_client: "provider-said-unauthorized-client",
+  unsupported_response_type: "provider-said-unsupported-response-type",
+} as const;
+const SOMETHING_ELSE = "provider-said-something-else";
+
+type ProviderRefusal =
+  | (typeof PROVIDER_SAID)[keyof typeof PROVIDER_SAID]
+  | typeof SOMETHING_ELSE;
+
+/** The word for a refusal. The browser brought it, so only listed ones count. */
+const refusalSaid = (error: string | undefined): ProviderRefusal =>
+  error !== undefined && Object.hasOwn(PROVIDER_SAID, error)
+    ? PROVIDER_SAID[error as keyof typeof PROVIDER_SAID]
+    : SOMETHING_ELSE;
+
 /** Why the provider, or its token, let nobody in. */
 export type SignInFailure =
   | OidcFailure
+  | ProviderRefusal
   | IdTokenFailure
   | "response-issuer-mismatch"
+  /** The provider did its part, and this Hub opens no session now. */
+  | "hub-quarantined"
+  | "hub-paused"
   | "too-many-sign-ins";
 
 export interface OidcSignIn {
@@ -105,7 +136,8 @@ export function signInHandlers(
   /** `GET /auth/login`: keep a new sign-in, and send the browser away with it.
    * Its place is taken before the provider is asked for anything. */
   const login: HubHandler = async ({ query, cookies, signal }) => {
-    const asked = only(new URLSearchParams(query), "return") ?? null;
+    const parameters = new URLSearchParams(query);
+    const asked = only(parameters, "return") ?? null;
     const flow = flows.start(cookies?.flow, returnPath(asked, dashboardOrigin));
     if (!flow) return withCookies(failedPage("too-many-sign-ins"));
     const { state, nonce, challenge, cookie } = flow;
@@ -126,6 +158,8 @@ export function signInHandlers(
       nonce,
       code_challenge: challenge,
       code_challenge_method: "S256",
+      // The provider asks who it is, though somebody is signed in there.
+      ...(parameters.has(OTHER_PERSON) ? { prompt: "login" } : {}),
     }))
       url.searchParams.set(name, value);
     return redirect(url.href, [cookieLine("flow", cookie, FLOW_LIFETIME_MS)]);
@@ -189,14 +223,21 @@ export function signInHandlers(
     if (query.has("iss") && only(query, "iss") !== issuer)
       return withCookies(failedPage("response-issuer-mismatch"));
     const code = only(query, "code");
-    if (query.has("error") || !code) return refused("refused");
+    if (query.has("error") || !code) {
+      onFailure(refusalSaid(only(query, "error")));
+      return refused("refused");
+    }
     try {
       return await open(code, flow, request);
     } catch (error) {
       // The Hub cannot record a session now, or the access changed meanwhile.
       if (!(error instanceof RequestRefusal)) throw error;
-      const { status } = error.failure;
-      return refused(status >= 500 ? "unavailable" : "failed");
+      const { code, status } = error.failure;
+      if (status < 500) return refused("failed");
+      onFailure(
+        code === "quarantine-active" ? "hub-quarantined" : "hub-paused",
+      );
+      return refused("unavailable");
     }
   }
 

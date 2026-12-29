@@ -1,6 +1,6 @@
 // Scope: host rows as seen by one viewer, shared by Health and host.capacity.
 import { measurementReader } from "./measurement-reader.ts";
-import { fleetAccess } from "../../core/viewer/access.ts";
+import { fleetAccess, hostAccess } from "../../core/viewer/access.ts";
 import type {
   HostCapacityEntry,
   HostCapacityRequest,
@@ -167,6 +167,20 @@ function slotsOf(
   };
 }
 
+/** Which work of a machine this viewer may be told of, by its ID. The rest is
+ * neither named nor counted. */
+export function readableWork(
+  storage: Pick<RecoveredHubStorage, "workItem">,
+  repositories: readonly BoundRepository[],
+  access: Pick<ViewerAccess, "repositories">,
+) {
+  const repoIds = repositories
+    .filter(({ repoId }) => access.repositories.includes(repoId))
+    .map(({ repositoryId }) => repositoryId);
+  return ({ work_id }: { readonly work_id: string }): boolean =>
+    storage.workItem(work_id, repoIds) !== undefined;
+}
+
 export function createHostCapacity({
   storage,
   repositories,
@@ -181,21 +195,22 @@ export function createHostCapacity({
   function hosts(viewer: ViewerAccess, after = "", limit = MAX_HOSTS) {
     const fleet = fleetAccess(viewer);
     if (!fleet) return { items: [], total: 0, rest: [] };
-    const access: ViewerAccess = fleet;
     const nowMs = now();
-    const allowed = new Set(access.visibleHostIds);
+    const allowed = new Set(fleet.visibleHostIds);
     const visible = storage
       .enrollments()
       .filter(({ hostId }) => allowed.has(hostId));
     const quarantined = storage.quarantine().active;
-    const all = access.fleetScope === "all";
-    const repoIds = repositories
-      .filter(({ repoId }) => access.repositories.includes(repoId))
-      .map(({ repositoryId }) => repositoryId);
-    const includesWork = ({ work_id }: { work_id: string }) =>
-      all || storage.workItem(work_id, repoIds) !== undefined;
 
-    function row(host: (typeof visible)[number]): HostCapacityEntry {
+    /** `access` is of the parts that show this machine, and of no other. */
+    function row(
+      host: (typeof visible)[number],
+      access: ViewerAccess,
+    ): HostCapacityEntry {
+      const all = access.fleetScope === "all";
+      const includesWork = all
+        ? () => true
+        : readableWork(storage, repositories, access);
       const { hostId, hostKind, boot } = host;
       const { label, sample, attempts, effects, ownerLeaseRepos } =
         storage.hostCapacityFacts(hostId, nowMs);
@@ -261,7 +276,10 @@ export function createHostCapacity({
     const next = visible.filter(({ hostId }) => hostId > after);
     return {
       total: visible.length,
-      items: next.slice(0, limit).map(row),
+      items: next.slice(0, limit).flatMap((host) => {
+        const access = hostAccess(fleet, host.hostId);
+        return access ? [row(host, access)] : [];
+      }),
       rest: next.slice(limit),
     };
   }

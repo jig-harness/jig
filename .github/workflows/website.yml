@@ -1,13 +1,23 @@
 # Deploys jig-harness.dev from main. The site renders the repository's
 # documents, so every push to main deploys: a static build takes about a
 # minute and a deploy that changes nothing is harmless. The Worker serves
-# only its custom domain (website/worker/index.ts). Needs the
+# only its custom domain (website/worker/index.ts). The pages about installing
+# and using Jig describe the version `stable` carries, so a finished `channels`
+# run, which is a promotion or a rollback, deploys too. When that version is
+# older than the site supports, or a check of the build fails, nothing deploys
+# and the published site stays as it is. The push to `stable`
+# cannot start this workflow itself: GitHub reads workflows from the pushed
+# commit, and that branch holds the plugin alone. Needs the
 # CLOUDFLARE_API_TOKEN secret of the `website` environment, a token limited
 # to this account's Workers scripts and the zone's routes and DNS.
 name: website
 
 on:
   push:
+    branches: [main]
+  workflow_run:
+    workflows: [channels]
+    types: [completed]
     branches: [main]
   workflow_dispatch:
 
@@ -16,6 +26,8 @@ permissions:
 
 jobs:
   reject-ref:
+    # A failed promotion moved nothing, so there is nothing to deploy.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     # GitHub expressions compare strings case-insensitively, so validate the
     # raw ref in the runner before allowing a job to use the deploy environment.
     runs-on: ubuntu-latest
@@ -43,6 +55,8 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The build reads the `stable` branch and the tag it names.
+          fetch-depth: 0
           # No later step pushes, and the job holds the deploy token, so the
           # checkout token is not kept for the build's scripts to read.
           persist-credentials: false
@@ -54,8 +68,10 @@ jobs:
       - name: Install the website's locked dependencies, scripts off
         working-directory: website
         run: bun install --frozen-lockfile --ignore-scripts
-      - name: Build the site and check its links
+      - name: Build the site for the version on stable and check it
         working-directory: website
+        env:
+          JIG_SITE_VERSION: stable
         run: bun run build
       - name: Deploy to Cloudflare
         working-directory: website

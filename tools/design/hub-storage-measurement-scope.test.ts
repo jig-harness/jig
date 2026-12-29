@@ -3,7 +3,9 @@
 // narrowing or the purge.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { copyPaced } from "../../packages/hub/src/storage/copy.ts";
 import {
   recoverHubStorage,
   repoPartition,
@@ -40,7 +42,7 @@ import {
   totals,
   usageOf,
 } from "./hub-measurement-fixture.ts";
-import { accepted, databaseAt } from "./hub-storage-fixture.ts";
+import { accepted, databaseAt, onPostgres } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
   recoveryFixture,
@@ -672,6 +674,56 @@ test("a copy from before a narrowing still denies what it removed", async () => 
   ).toEqual({ ok: false, code: "grant-stale" });
   showsOnlyAlpha(old, narrow);
 });
+
+test.skipIf(onPostgres)(
+  "a backup made after a purge does not hold the bytes of what it removed",
+  async () => {
+    using f = recoveryFixture();
+    const m = await startedHub(f);
+    using _hub = m.hub;
+    await m.readIssue(BETA, {
+      deliveryHistory: {
+        coverage: "complete",
+        events: [
+          {
+            eventId: "moved-0",
+            revision: 1,
+            occurredAtMs: NOON - 1,
+            eventKind: "workflow",
+            state: "Todo",
+          },
+        ],
+      },
+    });
+    // A longer history of the same issue, which its newest report leaves out.
+    // The Hub's own connection would write it with this setting too.
+    f.db.run("PRAGMA secure_delete=ON");
+    f.db.run("PRAGMA wal_autocheckpoint=0");
+    f.db.run(`INSERT INTO observation
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<200)
+      SELECT p,source,replace(event_id,'moved-0','PURGED-'||i),revision,binding,occurred_ms-i,
+        observed_ms,coverage,work_id,attempt_no,generation,host_id,run_id,parent_id,
+        external_actor_id,principal_id,details,boundary
+      FROM n,(SELECT * FROM observation WHERE source='tracker-history' AND event_id LIKE '%moved-0%')`);
+    /** How often a copy that is made page by page, as a backup is, names one. */
+    const named = async (name: string) => {
+      const target = join(f.dir, name);
+      await copyPaced(f.config.databasePath, target, {
+        bytesPerSecond: 1024 ** 4,
+      });
+      return readFileSync(target, "latin1").split("PURGED-").length - 1;
+    };
+    expect(await named("before.sqlite")).toBeGreaterThan(200);
+    await purge(m, 1);
+    await m.settle();
+    expect(
+      f.db
+        .query("SELECT 1 FROM observation WHERE event_id LIKE '%PURGED%'")
+        .all(),
+    ).toEqual([]);
+    expect(await named("after.sqlite")).toBe(0);
+  },
+);
 
 test("a purge ends rows, days and months, also on a copy from before it", async () => {
   using f = recoveryFixture();

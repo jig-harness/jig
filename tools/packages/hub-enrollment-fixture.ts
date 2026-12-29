@@ -3,7 +3,6 @@
 // them. Both sides share one clock, so a test can move three months.
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { SQL } from "bun";
-import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -56,6 +55,8 @@ import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -107,6 +108,7 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { databaseAt, onPostgres } from "../design/hub-storage-fixture.ts";
 import { openHostForwarder } from "./hub-program-install.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
@@ -174,6 +176,15 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** An empty store for the Hub, on the engine that these tests run on. */
+async function provisionStore(config: Parameters<typeof provision>[0]) {
+  if (!onPostgres) return provision(config);
+  const { storeUrl } = await import("./hub-postgres-engine.ts");
+  const { databasePath, instance } = config;
+  const url = storeUrl(databasePath);
+  await provisionPostgres({ url, instance, timeoutMs: 60_000 });
+}
+
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
 async function endFirstStartHold(config: {
@@ -189,7 +200,7 @@ async function endFirstStartHold(config: {
     }
     return;
   }
-  using db = new Database(config.databasePath, { readwrite: true });
+  using db = databaseAt(config.databasePath);
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -271,11 +282,10 @@ async function runCleanupStep(
 
 function throwCollected(errors: readonly unknown[], message: string): void {
   if (errors.length === 1) throw errors[0];
-  if (errors.length > 1) {
+  if (errors.length > 1)
     throw new HubFixtureError(message, {
       cause: new AggregateError(errors, message),
     });
-  }
 }
 
 export async function openHub(
@@ -368,7 +378,8 @@ export async function openHub(
     ...(options.postgres ? { postgres: options.postgres } : {}),
   };
   const database = databaseOf(config);
-  await database.provision();
+  if (config.postgres) await database.provision();
+  else await provisionStore(config);
   if (!options.quarantine) await endFirstStartHold(config);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
@@ -453,15 +464,9 @@ export async function openHub(
       if (await runCleanupStep(!open.has(key), errors, step)) open.delete(key);
     }
     if (checkDefects) await runCleanupStep(false, errors, checkDefects);
-    if (
-      await runCleanupStep(
-        !open.has("hub"),
-        errors,
-        () => target.hub && closeHubStorage(target.hub),
-      )
-    ) {
+    const closeHub = () => target.hub && closeHubStorage(target.hub);
+    if (await runCleanupStep(!open.has("hub"), errors, closeHub))
       open.delete("hub");
-    }
     return open.size === 0;
   }
 
@@ -750,24 +755,19 @@ export async function openHub(
     throwCollected(errors, "Hub stop failed");
   }
 
-  let forwarder: Awaited<ReturnType<typeof openHostForwarder>>;
-  try {
-    forwarder = await openHostForwarder();
-  } catch (error) {
+  const forwarder = await openHostForwarder().catch((error) => {
     anchor[Symbol.dispose]();
     throw error;
-  }
+  });
   const outerClosed = { forwarder: false, anchor: false };
   async function disposeAll(errors: unknown[]) {
     await runCleanupStep(!running, errors, stop);
-    outerClosed.forwarder = await runCleanupStep(
-      outerClosed.forwarder,
-      errors,
-      () => forwarder[Symbol.asyncDispose](),
-    );
-    outerClosed.anchor = await runCleanupStep(outerClosed.anchor, errors, () =>
-      anchor[Symbol.dispose](),
-    );
+    const closeFwd = () => forwarder[Symbol.asyncDispose]();
+    const closeAnchor = () => anchor[Symbol.dispose]();
+    if (await runCleanupStep(outerClosed.forwarder, errors, closeFwd))
+      outerClosed.forwarder = true;
+    if (await runCleanupStep(outerClosed.anchor, errors, closeAnchor))
+      outerClosed.anchor = true;
   }
   try {
     running = await start();
@@ -785,16 +785,13 @@ export async function openHub(
       return active().hub;
     },
     get push() {
-      const current = active();
-      const store = current.pushStore;
-      const delivery = current.pushDelivery;
-      return store && delivery
-        ? {
-            store,
-            flush: () => delivery.flush(),
-            stop: (budgetMs?: number) => delivery.stop(budgetMs),
-          }
-        : undefined;
+      const { pushStore: store, pushDelivery: delivery } = active();
+      if (!store || !delivery) return undefined;
+      return {
+        store,
+        flush: () => delivery.flush(),
+        stop: (budgetMs?: number) => delivery.stop(budgetMs),
+      };
     },
     get admin() {
       return active().identity.administration;

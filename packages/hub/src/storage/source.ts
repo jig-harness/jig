@@ -1,3 +1,4 @@
+import { closingNeverRead } from "./closing-unread.ts";
 import { epicWorkDelivery } from "./source-epic-work.ts";
 import { addInvalidation } from "./source-fence.ts";
 import {
@@ -799,6 +800,7 @@ export function sourceOperations<Result>(
           });
           for (const due of [target, ...retireJudgments(tx, partition, target)])
             addInvalidation(tx, partition, due, delta);
+          closingNeverRead(tx, { partition, target }, input.receivedAtMs);
         }
         return changed;
       });

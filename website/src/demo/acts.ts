@@ -46,6 +46,11 @@ const noUnknownWrite = (): never => {
   throw new Refusal("not-found", "No write waits for an answer.");
 };
 
+/** The page then has the menu of each list, as with a hub without this call. */
+const noChoice = (): never => {
+  throw new Refusal("not-found", "The demo keeps no choice of repositories.");
+};
+
 export function find(team: Team, workId: string): Item {
   const item = team.items.find((candidate) => workIdOf(candidate) === workId);
   if (!item) throw new Refusal("not-found", "No such work.");
@@ -250,4 +255,5 @@ export const acts: { readonly [K in Mutation]: Act<K> } = {
   "viewer.token.revoke": noAccount,
   "push.subscribe": noAccount,
   "push.unsubscribe": noAccount,
+  "working-set": noChoice,
 };

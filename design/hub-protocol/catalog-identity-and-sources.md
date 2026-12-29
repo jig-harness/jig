@@ -696,6 +696,10 @@ and disables the corresponding action. Never infer permission from a field.
   for that attempt. A host-wide status report says nothing about an individual
   attempt. Each field is omitted when unknown and is returned only to viewers
   who may see the attempt's host and send `X-Jig-Work-Attempt-Contact: 1`.
+  `agentAccount` is also omitted for a viewer whose `fleetScope` for the row's
+  repository is `team-scoped`. What a host says of an attempt reaches such a
+  viewer without the attempt's account and runner names. An agent's own words
+  are repeated as written.
 - **Holds and stops.** `holds` names up to 20 holds and stops in force that
   are aimed at the row's own work, oldest first. It is present while
   `blockerKinds` has `hold` or `stopped`, and empty when only a label or a
