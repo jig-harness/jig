@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { OLDEST } from "../src/lib/repository.ts";
-import { pagesAhead, unreadClaims, userPages } from "./check-version.ts";
+import { pagesAhead, problems, userPages } from "./check-version.ts";
 
 test("names the user's pages that ask for the standalone harness, by name or by command", () => {
   const pages = new Map([
@@ -31,11 +31,17 @@ test("a site without a page for users has nothing to check", () => {
   ]);
 });
 
-test("a version nobody has read the claims against is refused", () => {
-  expect(unreadClaims("v1.2.3", ["v1.2.2"])).toContain(
-    "against v1.2.3. Read both pages",
-  );
-  expect(unreadClaims("v1.2.3", ["v1.2.2", "v1.2.3"])).toBeUndefined();
+test("a build is refused for a version nobody has read the claims against", () => {
+  const pages = new Map([["/", "<p>Install the standalone harness.</p>"]]);
+  const read = ["v1.2.2", "v1.2.3"];
+  expect(problems("v1.2.3", true, pages, read)).toEqual([]);
+  expect(problems("v1.2.4", true, pages, read)).toEqual([
+    expect.stringContaining("against v1.2.4. Read both pages"),
+  ]);
+  expect(problems("v1.2.3", false, pages, read)).toEqual([
+    expect.stringContaining("1 page(s) ask for the standalone harness"),
+    "/",
+  ]);
   // The gates build the site for this one.
-  expect(unreadClaims(`v${OLDEST}`)).toBeUndefined();
+  expect(problems(`v${OLDEST}`, true, pages)).toEqual([]);
 });

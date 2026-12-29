@@ -1260,7 +1260,12 @@ A release goes like this:
    `tools/plugin/channel.ts`). Each run catches up, so a version a failed run
    left behind arrives with the next one.
 6. A maintainer promotes a version to `stable` once it has proven itself on
-   `latest`, and rolls `stable` back when a promoted version turns out bad:
+   `latest`, and rolls `stable` back when a promoted version turns out bad.
+   Before a promotion, read the site's pages Security and Models and learning
+   against that version, correct them, and add its tag to `READ_AT` in
+   `website/src/lib/security.ts`. That change must be on `main` first: the
+   site is built from there, and refuses to describe a version nobody has read
+   the pages against. Then:
 
    ```sh
    bun tools/plugin/channel.ts status          # each channel, and what latest has that stable lacks
@@ -1278,11 +1283,6 @@ A release goes like this:
    that would bring that version to `stable` runs. A rollback across a breaking release needs
    `-f across-breaking=true`, which applies to a rollback only. One `stable` request runs at a time; a second
    one made while another waits replaces it.
-
-   Before a promotion, read the site's pages Security and Models and learning
-   against the new version, correct them, and add its tag to `READ_AT` in
-   `website/src/lib/security.ts`: the site refuses to describe a version
-   nobody has read them against.
 
    Either run also publishes jig-harness.dev again, whose pages about
    installing and using Jig describe the version `stable` carries. When that

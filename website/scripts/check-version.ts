@@ -60,14 +60,28 @@ export const pagesAhead = (pages: ReadonlyMap<string, string>): string[] =>
     .filter((route) => asksForHarness(pages.get(route) ?? ""))
     .sort((a, b) => a.localeCompare(b));
 
-/** Why the claims about the released version cannot be published for `tag`; undefined when they were read against it. */
-export const unreadClaims = (
+/** What keeps a build that describes `tag` from being published, a line each; empty when nothing does. */
+export function problems(
   tag: string,
+  startsHarness: boolean,
+  pages: ReadonlyMap<string, string>,
   readAt: readonly string[] = READ_AT,
-): string | undefined =>
-  readAt.includes(tag)
-    ? undefined
-    : `check-version: nobody has read Security and Models and learning against ${tag}. Read both pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`;
+): string[] {
+  const ahead = startsHarness ? [] : pagesAhead(pages);
+  return [
+    ...(readAt.includes(tag)
+      ? []
+      : [
+          `check-version: nobody has read Security and Models and learning against ${tag}. Read both pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`,
+        ]),
+    ...(ahead.length === 0
+      ? []
+      : [
+          `check-version: ${ahead.length} page(s) ask for the standalone harness, which ${tag}, the version people can install, does not use`,
+          ...ahead,
+        ]),
+  ];
+}
 
 function main(): number {
   const website = fileURLToPath(new URL("..", import.meta.url));
@@ -92,17 +106,9 @@ function main(): number {
     return 0;
   }
   const { tag, root } = version;
-  const unread = unreadClaims(tag);
-  if (unread) {
-    console.error(unread);
-    return 1;
-  }
-  const ahead = existsSync(join(root, LAUNCHER)) ? [] : pagesAhead(pages);
-  if (ahead.length > 0) {
-    console.error(
-      `check-version: ${ahead.length} page(s) ask for the standalone harness, which ${tag}, the version people can install, does not use`,
-    );
-    for (const route of ahead) console.error(route);
+  const found = problems(tag, existsSync(join(root, LAUNCHER)), pages);
+  if (found.length > 0) {
+    for (const line of found) console.error(line);
     return 1;
   }
   console.log(`check-version: the user's pages describe ${tag}`);
