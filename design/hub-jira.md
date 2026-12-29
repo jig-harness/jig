@@ -155,7 +155,7 @@ two of them apart. The lease, the effect ledger and the marker do.
 
 1. **The Hub's lease is the lock.** The Hub grants one exclusive
    tracker-assignment lease per issue; the source instance joins its key.
-2. **The dispatcher reads the issue by key before it claims,** never by
+2. **The dispatcher reads the issue by its ID before it claims,** never by
    search, and refuses when the issue is in progress or assigned to
    someone else.
 3. **The dispatcher writes the claim:** it records the intent in its effect

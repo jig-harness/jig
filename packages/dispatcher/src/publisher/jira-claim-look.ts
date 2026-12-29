@@ -4,6 +4,7 @@
 // the marker's text. It reads and never writes.
 import type { JiraEvidence } from "@jig/protocol/jira-claim";
 import {
+  isReadable,
   type JiraClaimField,
   type JiraClaimIntent,
   type JiraClaimVerdict,
@@ -93,8 +94,8 @@ export function markedAtMs(
 export interface JiraClaimLook {
   readonly verdict: JiraClaimVerdict;
   readonly issue: JiraIssue;
-  /** Whether the history and the comments were read to their ends, with every
-   * comment readable. */
+  /** Whether the history and the comments were read to their ends, and all
+   * that is new in them can be understood. */
   readonly isWhole: boolean;
   /** The fields that stand as this claim needs them now: what it wrote is
    * shown as its own, and the rest is as it was before. */
@@ -138,7 +139,7 @@ export async function lookAtClaim(
         createdAtMs <= one.atMs,
     );
   const markers = found.filter((marker) => !isSettled(marker));
-  const verdict = jiraClaimVerdict({
+  const evidence = {
     intent,
     sent,
     history,
@@ -146,16 +147,14 @@ export async function lookAtClaim(
     markers: { comments: markers, complete: comments.complete },
     knownLeaseIds: facts.knownLeaseIds,
     confirmedAtMs: facts.confirmedAtMs,
-  });
+  };
+  const verdict = jiraClaimVerdict(evidence);
   const isSent = (field: JiraClaimField) =>
     sent.some((write) => write.field === field);
   return {
     verdict,
     issue,
-    isWhole:
-      history.complete &&
-      comments.complete &&
-      comments.entries.every(({ text }) => text !== null),
+    isWhole: history.complete && comments.complete && isReadable(evidence),
     stands: {
       assignee: isSent("assignee")
         ? verdict.mayTakeBack.assignee

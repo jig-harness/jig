@@ -655,6 +655,23 @@ test("a marker that the operator confirmed, or of a lease this Hub knows, is no 
   expect(await run(on)).toMatchObject(claimed);
 });
 
+test("beside a new history entry that cannot be read nothing is written", async () => {
+  await using site = openSite();
+  using on = openClaimer(site);
+  let reads = 0;
+  site.at((request) => {
+    if (nameOf(request) !== "GET changelog") return undefined;
+    reads += 1;
+    // The first read is the one that the claim begins from.
+    if (reads === 1) return undefined;
+    const items = [{ fieldId: "assignee", from: null, to: {} }];
+    const values = [{ id: "7", created: F.jiraTime(T0), author: US, items }];
+    return Response.json({ startAt: 0, total: 1, isLast: true, values });
+  });
+  expect(await run(on)).toMatchObject({ kind: "deferred", wrote: false });
+  expect(site.writes()).toEqual([]);
+});
+
 test("a marker that an edit put into an old comment is news", async () => {
   await using site = openSite();
   using on = openClaimer(site);
