@@ -13,6 +13,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -23,6 +24,7 @@ import {
   askDisk,
   CopyDamaged,
   CopyFailed,
+  hasSoundObjects,
   sharedCopy,
   shownBy,
   withRepairs,
@@ -473,9 +475,18 @@ describe("the disk is well", () => {
     return copy;
   }
 
+  /** Damage the tree, and let the branch move on without another one. Git 2.56
+   * does not read the tree for a fetch that has nothing to load. */
+  function spoilTree(host: PublisherScratch) {
+    spoilObject("main^{tree}")(host);
+    const { git } = host.remote;
+    git("commit", "--quiet", "--allow-empty", "-m", "Change nothing");
+    git("push", "--quiet", "origin", "main");
+  }
+
   test.each([
     ["commit", spoilObject("main")],
-    ["tree", spoilObject("main^{tree}")],
+    ["tree", spoilTree],
     ["pack", spoilPack],
   ])(
     "a copy whose %s is damaged after its thorough repair goes to a person",
@@ -526,6 +537,54 @@ describe("the disk is well", () => {
       expect(waits).toBeGreaterThanOrEqual(12);
     },
   );
+
+  test("the check of an object doesn't hold its content in memory", async () => {
+    const place = join(root, "big");
+    const large = join(root, "large-file");
+    writeFileSync(large, "");
+    truncateSync(large, 512 << 20);
+    const git = (...args: string[]) =>
+      assert.equal(
+        Bun.spawnSync(["git", ...args], {
+          env: {
+            PATH: process.env.PATH ?? "",
+            HOME: root,
+            GIT_DIR: place,
+            GIT_CONFIG_COUNT: "2",
+            GIT_CONFIG_KEY_0: "core.bigFileThreshold",
+            GIT_CONFIG_VALUE_0: "1g",
+            GIT_CONFIG_KEY_1: "core.compression",
+            GIT_CONFIG_VALUE_1: "1",
+          },
+        }).exitCode,
+        0,
+      );
+    git("init", "--quiet", "--bare", place);
+    git("hash-object", "-w", large);
+    const { stdout, resourceUsage } = Bun.spawnSync([
+      process.execPath,
+      "-e",
+      `import { hasSoundObjects } from ${JSON.stringify(join(import.meta.dir, "../../packages/dispatcher/src/publisher/copy.ts"))};
+       console.log(await hasSoundObjects(${JSON.stringify(place)}, async () => false, AbortSignal.timeout(20_000)));`,
+    ]);
+    expect(stdout.toString().trim()).toBe("true");
+    expect(resourceUsage.maxRSS / (1 << 20)).toBeLessThan(400);
+  }, 30_000);
+
+  test("a check of the objects that is stopped says nothing", async () => {
+    await using host = publisherScratch();
+    await damagedAgain(host, spoilObject("main"));
+    await expect(
+      hasSoundObjects(copyOf(host), async () => true, AbortSignal.abort()),
+    ).rejects.toThrow(Unanswered);
+    expect(
+      await hasSoundObjects(
+        copyOf(host),
+        async () => true,
+        AbortSignal.timeout(20_000),
+      ),
+    ).toBe(false);
+  });
 
   test("a short disk is waited for when the copy is damaged again", async () => {
     await using host = publisherScratch();

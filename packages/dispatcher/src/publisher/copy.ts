@@ -4,6 +4,7 @@
 // publication made again, a fixed number of times. Only then a person decides.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
+  createReadStream,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -12,10 +13,10 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { open, readFile, rm, statfs } from "node:fs/promises";
+import { open, rm, statfs } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { promisify } from "node:util";
-import { inflate } from "node:zlib";
+import { pipeline } from "node:stream/promises";
+import { createInflate } from "node:zlib";
 import { diskRefusal } from "../disk-refusal.ts";
 import { person, type PublicationProblem, Unanswered } from "./problem.ts";
 
@@ -225,7 +226,20 @@ export function cleanCopy(directory: string, thorough: boolean) {
     renameSync(objects, kept);
 }
 
-const inflated = promisify(inflate);
+/** The name that belongs to what is in the file of an object. It is read in
+ * parts, for its content can be larger than the memory. */
+async function objectName(path: string, signal: AbortSignal) {
+  const hash = createHash("sha1"); // NOSONAR: git names objects by SHA-1 by its repository format.
+  await pipeline(
+    createReadStream(path),
+    createInflate(),
+    async (parts: AsyncIterable<Uint8Array>) => {
+      for await (const part of parts) hash.update(part);
+    },
+    { signal },
+  );
+  return hash.digest("hex");
+}
 
 /** The objects that are files of their own, as the two parts of their names. */
 const looseObjects = (objects: string) =>
@@ -238,17 +252,18 @@ const looseObjects = (objects: string) =>
     );
 
 /** Whether each object in the copy's own folder has the content that its name
- * stands for. `kept` is left out, because a fetch does not read it. */
+ * stands for. `kept` is left out, because a fetch does not read it. Unanswered
+ * when `signal` ends it first. */
 export async function hasSoundObjects(
   directory: string,
   arePacksSound: (indexes: readonly string[]) => Promise<boolean>,
+  signal: AbortSignal,
 ): Promise<boolean> {
   const objects = join(directory, "objects");
   try {
     for (const [folder, name] of looseObjects(objects)) {
-      const file = await readFile(join(objects, folder, name));
-      const sha = createHash("sha1").update(await inflated(file));
-      if (sha.digest("hex") !== `${folder}${name}`) return false;
+      const path = join(objects, folder, name);
+      if ((await objectName(path, signal)) !== `${folder}${name}`) return false;
     }
     const indexes = readdirSync(packs(directory))
       .filter((name) => name.endsWith(".idx"))
@@ -256,6 +271,7 @@ export async function hasSoundObjects(
     return indexes.length === 0 || (await arePacksSound(indexes));
   } catch (error) {
     // Neither a short disk nor a check that did not finish says anything.
+    if (signal.aborted) throw new Unanswered("Not every object was read");
     if (diskRefusal(error) || error instanceof Unanswered) throw error;
     return false;
   }

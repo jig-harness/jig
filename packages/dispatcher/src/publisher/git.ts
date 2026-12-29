@@ -307,13 +307,16 @@ export function gitRepository(
 
   /** Whether damaged objects of this copy can be what a fetch fails for. Not
    * while the forge does not show the branch: then the forge is waited for. */
-  async function isDamaged(branch: string, signal?: AbortSignal) {
+  async function isDamaged(branch: string, stop?: AbortSignal) {
     try {
-      if ((await head(branch, signal)) === undefined) return false;
-      return !(await hasSoundObjects(directory, async (indexes) => {
+      if ((await head(branch, stop)) === undefined) return false;
+      const limit = AbortSignal.timeout(REMOTE_MS);
+      const signal = stop ? AbortSignal.any([stop, limit]) : limit;
+      const arePacksSound = async (indexes: readonly string[]) => {
         const verify = ["verify-pack", ...indexes];
         return (await git(verify, {}, REMOTE_MS, "", signal)).code === 0;
-      }));
+      };
+      return !(await hasSoundObjects(directory, arePacksSound, signal));
     } catch (error) {
       if (error instanceof Unanswered) return false;
       throw error;
