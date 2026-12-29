@@ -84,6 +84,45 @@ test("the answer for one project links nothing while another project's stored re
   expect(on.shown().text).toContain(UNCONFIRMED);
 });
 
+test("a stored issue whose key went to another issue links nothing", async () => {
+  using f = recoveryFixture();
+  let key = "PROJ-42";
+  using on = await openMerges(f, {
+    jira: (path) => {
+      if (path === PROJECT) return projectRes("PROJ");
+      if (path === "/issue/25001") return shownIssue("25001", key);
+      if (path === "/issue/PROJ-42" || path === "/issue/39001")
+        return shownIssue("39001", "PROJ-42");
+      return refused(404);
+    },
+  });
+  expect((await on.readJira("25001")).kind).toBe("refreshed");
+  key = "PROJ-99";
+  await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain(UNCONFIRMED);
+});
+
+test("the present key of a second project is learned before a merge goes on with the first one's issue", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    extraProjects: bothServe("CONFIGURED"),
+    jira: (path) => {
+      if (path === PROJECT) return projectRes("PROJ");
+      if (path === OTHER_PROJECT) return projectRes("NEW", OTHER_PROJECT_ID);
+      if (path === "/issue/PROJ-42" || path === "/issue/25042")
+        return shownIssue("25042", "PROJ-42");
+      if (path === "/issue/NEW-7" || path === "/issue/37007")
+        return shownIssue("37007", "NEW-7", { projectId: OTHER_PROJECT_ID });
+      return refused(404);
+    },
+  });
+  await on.mergePull({ title: "Fix PROJ-42 NEW-7", headRefName: "fix/both" });
+  expect(on.jiraRequests).toContain("/issue/NEW-7");
+  // Two issues, so nobody but a person says which one it follows up.
+  expect(on.issue()).toBeUndefined();
+});
+
 test("an issue proven for a key links no merge of another repository", async () => {
   using f = recoveryFixture();
   using on = await openMerges(f, {

@@ -35,6 +35,7 @@ const hasRepo = (t: TrackerIssueSource, repo: string) =>
 
 const slotOf = (organizationId: string, id: string) =>
   `${organizationId}\0${id}`;
+const lastPart = (slot: string) => slot.slice(slot.lastIndexOf("\0") + 1);
 
 const nsOf = (s: IssueSource, repo: string) =>
   trackerSources(s).flatMap((t) =>
@@ -115,13 +116,22 @@ export function createAwaitedIssues(
     againAtMs: number;
     told: boolean;
     result?: AwaitedResult | undefined;
-    noted: boolean;
   };
   const asked = new Map<string, Asked>();
   const retryKey = new Map<string, number>();
   const recalledAtMs = new Map<string, number>();
+  /** The issues that ever had a key that a merge waits for, by its project and
+   * the key. Only those keys are kept, since a site can have very many. */
+  const holders = new Map<string, Set<string>>();
+  /** The record that each waiting merge has in the store. */
+  const recorded = new Map<string, string>();
   const trackerKeys = (s: IssueSource, repo: string) =>
     trackerKeysFor(s, repo, teamKeys);
+
+  const knowsJiraPrefix = (n: Ns, prefix: string) =>
+    n.key !== undefined &&
+    (n.key === prefix ||
+      Boolean(teamKeys.get(n.slot)?.prefixes.includes(prefix)));
 
   function remember(slot: string, key: string, saidAtMs = 0) {
     const prev = teamKeys.get(slot);
@@ -165,10 +175,11 @@ export function createAwaitedIssues(
     return !after;
   }
 
-  /** Learn what the keys of each project ever began with. The whole history is
-   * read once, and later only what came since. */
-  async function recallPrefixes({ jira }: IssueSource, signal: AbortSignal) {
-    if (!jira) return;
+  /** Learn what the keys of each project ever began with, and who else had a
+   * key that a merge waits for. The whole history is read once, and later only
+   * what came since. Says whether it saw all of that. */
+  async function recall({ jira }: IssueSource, signal: AbortSignal) {
+    if (!jira) return true;
     const partition = trackerPartition(jira.organizationId);
     const atMs = nowMs();
     const last = recalledAtMs.get(partition) ?? 0;
@@ -178,14 +189,44 @@ export function createAwaitedIssues(
       partition,
       fromMs,
       signal,
-      (ns, _, key) => {
+      (ns, itemId, key) => {
         const slot = slotOf(jira.organizationId, ns);
+        holders.get(slotOf(slot, key))?.add(itemId);
         const { prefix } = keyParts(key);
         if (!teamKeys.get(slot)?.prefixes.includes(prefix))
           remember(slot, prefix);
       },
     );
     if (isWhole) recalledAtMs.set(partition, atMs);
+    return isWhole;
+  }
+
+  /** Look for these keys in the whole history, all in one pass. `recall` adds
+   * what comes later. */
+  async function findHolders(
+    s: IssueSource,
+    repo: string,
+    keys: Iterable<string>,
+    signal: AbortSignal,
+  ) {
+    const found = new Map<string, Set<string>>();
+    const sites = new Map<string, string>();
+    for (const key of keys)
+      for (const n of nsOf(s, repo)) {
+        const name = slotOf(n.slot, key);
+        if (!knowsJiraPrefix(n, keyParts(key).prefix) || holders.has(name))
+          continue;
+        found.set(name, new Set());
+        sites.set(n.p, n.t.organizationId);
+      }
+    for (const [p, site] of sites) {
+      const isWhole = await eachKeyRead(p, 0, signal, (ns, itemId, key) =>
+        found.get(slotOf(slotOf(site, ns), key))?.add(itemId),
+      );
+      if (!isWhole) return false;
+    }
+    for (const [name, ids] of found) holders.set(name, ids);
+    return true;
   }
 
   /** Ask each project for its present key. They are asked side by side, since
@@ -239,6 +280,7 @@ export function createAwaitedIssues(
   async function readJira(
     n: Ns,
     s: IssueSource,
+    repo: string,
     served: readonly Ns[],
     key: string,
     signal: AbortSignal,
@@ -247,12 +289,14 @@ export function createAwaitedIssues(
     const f = await n.t.issueNumbered?.(n.id, Number(number), signal, prefix);
     if (!f) return "unanswered";
     remember(n.slot, f.teamKey);
-    const ids = new Set(f.itemId ? [f.itemId] : []);
-    const isWhole = await eachKeyRead(n.p, 0, signal, (ns, itemId, seen) => {
-      if (ns === n.id && seen === key) ids.add(itemId);
-    });
+    const isWhole =
+      (await findHolders(s, repo, [key], signal)) && (await recall(s, signal));
     if (!isWhole) return "unanswered";
-    const [itemId, ...others] = ids;
+    const had = holders.get(slotOf(n.slot, key)) ?? [];
+    const [itemId, ...others] = new Set([
+      ...(f.itemId ? [f.itemId] : []),
+      ...had,
+    ]);
     if (others.length) return "unconfirmed";
     if (!itemId) return "absent";
     // An issue that moved links only from a project that serves the repository.
@@ -266,10 +310,6 @@ export function createAwaitedIssues(
     const isGone = r.kind === "unread" && r.reason === "not-visible";
     return isGone && !f.itemId ? "unconfirmed" : "unanswered";
   }
-
-  const knowsJiraPrefix = (n: Ns, prefix: string) =>
-    n.key === prefix ||
-    Boolean(teamKeys.get(n.slot)?.prefixes.includes(prefix));
 
   async function readIssue(
     s: IssueSource,
@@ -290,7 +330,7 @@ export function createAwaitedIssues(
       }
       if (!knowsJiraPrefix(n, prefix)) continue;
       askedJira = true;
-      const out = await readJira(n, s, served, key, signal);
+      const out = await readJira(n, s, repo, served, key, signal);
       if (typeof out === "string") res.push(out);
       else ok.push([n.slot, out]);
     }
@@ -306,25 +346,28 @@ export function createAwaitedIssues(
     awaiting: MergesToSettle["awaiting"],
     signal: AbortSignal,
   ) {
+    const last = (number: number, key: string) =>
+      asked.get(`${prefix}${number}\0${key}`) ?? {
+        times: 0,
+        againAtMs: 0,
+        told: false,
+      };
+    const due = awaiting.flatMap((m) =>
+      m.keys.filter((key) => last(m.number, key).againAtMs <= nowMs()),
+    );
+    if (due.length) await findHolders(s, repo, due, signal);
     let hasAsked = false;
     for (const m of awaiting)
       for (const key of m.keys) {
         if (signal.aborted) return hasAsked;
-        const slot = `${prefix}${m.number}\0${key}`;
-        const prev = asked.get(slot) ?? {
-          times: 0,
-          againAtMs: 0,
-          told: false,
-          noted: false,
-        };
+        const prev = last(m.number, key);
         if (prev.againAtMs > nowMs()) continue;
         const result = await readIssue(s, repo, key, m.mergedAtMs, signal);
-        asked.set(slot, {
+        asked.set(`${prefix}${m.number}\0${key}`, {
           times: prev.times + 1,
           againAtMs: nowMs() + Math.min(LONGEST_MS, FIRST_MS * 2 ** prev.times),
           told: prev.told,
           result,
-          noted: false,
         });
         hasAsked = true;
       }
@@ -337,6 +380,13 @@ export function createAwaitedIssues(
     );
     for (const slot of asked.keys())
       if (slot.startsWith(prefix) && !active.has(slot)) asked.delete(slot);
+    const wanted = new Set([...asked.keys()].map(lastPart));
+    for (const name of holders.keys())
+      if (!wanted.has(lastPart(name))) holders.delete(name);
+    const waiting = new Set(awaiting.map((m) => `${prefix}${m.number}`));
+    for (const workId of recorded.keys())
+      if (workId.startsWith(prefix) && !waiting.has(workId))
+        recorded.delete(workId);
   }
 
   function tellWaiting(workId: string, key: string, entry: Asked) {
@@ -351,7 +401,8 @@ export function createAwaitedIssues(
     );
   }
 
-  /** A key of Linear in front has no result and must not hide Jira's. */
+  /** The one key that the record of a merge tells of: the first that Jira
+   * answered for. A key of Linear in front has no result and must not hide it. */
   const answeredByJira = (workId: string, keys: readonly string[]) =>
     keys
       .map((key) => ({ key, entry: asked.get(`${workId}\0${key}`) }))
@@ -366,22 +417,25 @@ export function createAwaitedIssues(
   ) {
     pruneAsked(prefix, awaiting);
     const updates: AwaitedUpdate[] = [];
-    const noting: Asked[] = [];
+    const noting = new Map<string, string>();
     for (const { number, keys } of awaiting) {
       const workId = `${prefix}${number}`;
       const [first = ""] = keys;
       const lead = asked.get(`${workId}\0${first}`);
       if (lead) tellWaiting(workId, first, lead);
       const { key, entry } = answeredByJira(workId, keys) ?? {};
-      if (!key || !entry?.result || entry.noted) continue;
+      if (!key || !entry?.result) continue;
       const { result, againAtMs } = entry;
-      updates.push({ number, record: { key, result, againAtMs } });
-      noting.push(entry);
+      const record = { key, result, againAtMs };
+      const said = JSON.stringify(record);
+      if (recorded.get(workId) === said) continue;
+      updates.push({ number, record });
+      noting.set(workId, said);
     }
     if (!hasJira) return;
     const keep = new Set(awaiting.map((m) => m.number));
     if (await storage.syncAwaitedIssues(s.forgeId, repo, keep, updates))
-      for (const e of noting) e.noted = true;
+      for (const [workId, said] of noting) recorded.set(workId, said);
   }
 
   async function settle(
@@ -392,14 +446,20 @@ export function createAwaitedIssues(
   ) {
     const prefix = `pull:${s.forgeId}:${repo}:`;
     const hasJira = Boolean(trackerKeys(s, repo).jiraSites?.length);
-    if (hasJira) await recallPrefixes(s, signal);
+    if (hasJira) await recall(s, signal);
     if (signal.aborted) return { awaiting: [], toAdopt: [] };
-    let found = look();
-    if (hasJira && found.otherKey && (await learnProjectKeys(s, repo, signal)))
-      found = look();
+    // Before a merge goes on with one issue, any other text in it that looks like
+    // a key is held against the present keys of all projects.
+    const lookAgain = async () => {
+      const seen = look();
+      const isNews =
+        hasJira && seen.otherKey && (await learnProjectKeys(s, repo, signal));
+      return isNews ? look() : seen;
+    };
+    let found = await lookAgain();
     const hasAsked = await askMissing(s, repo, prefix, found.awaiting, signal);
     if (signal.aborted) return found;
-    if (hasAsked) found = look();
+    if (hasAsked) found = await lookAgain();
     await syncWaiting(s, repo, prefix, hasJira, found.awaiting);
     return found;
   }

@@ -222,6 +222,44 @@ test("a Jira key that waits behind a Linear key is recorded, once for each answe
   ]);
 });
 
+test("the record goes back to a key that was recorded before, once it is the first again", async () => {
+  const on = opened();
+  const source = sourceOf({ jira });
+  await on.settle(source, ["PROJ-2"]);
+  await on.settle(source, ["PROJ-1", "PROJ-2"]);
+  await on.settle(source, ["PROJ-2"]);
+  await on.settle(source, ["PROJ-2"]);
+  expect(on.updates.map(({ record }) => record.key)).toEqual([
+    "PROJ-2",
+    "PROJ-1",
+    "PROJ-2",
+  ]);
+});
+
+test("the keys that wait are looked for in the whole history once, and later only in what came since", async () => {
+  const history = [
+    { atMs: 10, project: "10001", key: "PROJ-1" },
+    { atMs: 20, project: "10001", key: "PROJ-2" },
+    { atMs: 30, project: "10001", key: "PROJ-3" },
+  ];
+  const on = opened(history);
+  const source = sourceOf({ jira });
+  const fromTheStart = () => on.begun.filter((atMs) => atMs === 0).length;
+  await on.settle(source, ["PROJ-7", "PROJ-8", "PROJ-9"]);
+  // Once for what the keys begin with, and once for all three.
+  expect(fromTheStart()).toBe(2);
+  expect(on.updates.map(({ record }) => record.result)).toEqual(["absent"]);
+  on.clock.ms += 600_001;
+  history.push({ atMs: on.clock.ms - 1, project: "10001", key: "PROJ-7" });
+  await on.settle(source, ["PROJ-7", "PROJ-8", "PROJ-9"]);
+  expect(fromTheStart()).toBe(2);
+  // The issue that had the key meanwhile is found, and read again by its ID.
+  expect(on.updates.at(-1)?.record).toMatchObject({
+    key: "PROJ-7",
+    result: "unanswered",
+  });
+});
+
 test("a merge that waited, went on and waits again is asked about at once", async () => {
   let asked = 0;
   const on = opened();
