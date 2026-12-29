@@ -53,8 +53,10 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * Unmeasured files default to
  * `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
+  "jira-awaited": 90,
   "measurement-charges": 75,
   "jira-listing": 74,
+  "jira-awaited-links": 70,
   "spend-cap": 60,
   "jira-sick-site": 59,
   "measurement-scope": 59,
