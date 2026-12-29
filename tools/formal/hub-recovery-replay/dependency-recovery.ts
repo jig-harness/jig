@@ -16,11 +16,14 @@
 // - The model replaces a live permit. The store first lets it run out, so a
 //   replacement also means that the earlier permit has expired.
 import { strict as assert } from "node:assert";
-import { mkdtempSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createScriptedClock } from "../../../packages/hub/src/core/__tests__/scripted-clock.ts";
+import { instance, onPostgres } from "../../design/hub-storage-fixture.ts";
 import { recoveryFixture } from "../../design/hub-storage-recovery-fixture.ts";
+import { memoryScratchRoot } from "../../design/memory-scratch.ts";
+import { openLocalRecoveryAnchor } from "../../packages/recovery-log/local-anchor.ts";
 import {
   mutatedText,
   type Replacement,
@@ -167,19 +170,116 @@ function shown(state: ModelState, restart: Restart) {
   };
 }
 
+export interface ReplayTemplate extends Disposable {
+  readonly dir: string;
+  readonly hubPath: string;
+  readonly partitions: readonly string[];
+}
+
+export interface ReplayOptions {
+  readonly template?: ReplayTemplate | undefined;
+}
+
+/** Build one clean SQLite Hub snapshot so repeated trace runs copy prepared
+ * files instead of running migrations and VACUUM INTO on every trace. Returns
+ * undefined on the PostgreSQL fixture (which maps databases instead of files). */
+export function prepareReplayTemplate(
+  postgres = onPostgres,
+): ReplayTemplate | undefined {
+  if (postgres) return undefined;
+  // Logical crashes only, so nothing here has to reach a disk.
+  const scratchRoot = memoryScratchRoot() ?? tmpdir();
+  const dir = mkdtempSync(join(scratchRoot, "jig-dep-recovery-template-"));
+  const hubPath = join(dir, "hub.sqlite");
+  try {
+    using f = recoveryFixture(scratchRoot);
+    const partitions = f.db
+      .query<{ p: string }, []>("SELECT p FROM partition_head")
+      .all()
+      .map(({ p }) => p);
+    f.db.query("VACUUM INTO ?").run(hubPath);
+    if (!existsSync(hubPath)) {
+      rmSync(dir, { recursive: true, force: true });
+      return undefined;
+    }
+    return {
+      dir,
+      hubPath,
+      partitions,
+      [Symbol.dispose]() {
+        rmSync(dir, { recursive: true, force: true });
+      },
+    };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+export function openTraceStore(
+  template: ReplayTemplate | undefined,
+  needBackup: boolean,
+  createFixture: typeof recoveryFixture = recoveryFixture,
+  postgres = onPostgres,
+) {
+  const scratchRoot = memoryScratchRoot() ?? tmpdir();
+  if (!template || postgres || !existsSync(template.hubPath)) {
+    const f = createFixture(scratchRoot);
+    try {
+      const backup = needBackup ? join(f.dir, "backup.sqlite") : undefined;
+      if (backup) f.db.query("VACUUM INTO ?").run(backup);
+      return {
+        fixture: f,
+        backup,
+        [Symbol.dispose]: () => f[Symbol.dispose](),
+      };
+    } catch (error) {
+      f[Symbol.dispose]();
+      throw error;
+    }
+  }
+  const dir = mkdtempSync(join(scratchRoot, "jig-dep-recovery-"));
+  const databasePath = join(dir, "hub.sqlite");
+  const anchorPath = join(dir, "anchor.sqlite");
+  const backup = needBackup ? join(dir, "backup.sqlite") : undefined;
+  try {
+    copyFileSync(template.hubPath, databasePath);
+    if (backup) copyFileSync(template.hubPath, backup);
+    const anchor = openLocalRecoveryAnchor(anchorPath, {
+      instanceId: instance.instanceId,
+      partitions: template.partitions,
+    });
+    return {
+      fixture: { config: { databasePath, instance }, anchor },
+      backup,
+      [Symbol.dispose]() {
+        try {
+          anchor[Symbol.dispose]();
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      },
+    };
+  } catch (error) {
+    rmSync(dir, { recursive: true, force: true });
+    throw error;
+  }
+}
+
 /** Run one trace. Answers the first difference, or undefined when none. */
 export async function replay(
   trace: readonly Action[],
   restart: Restart,
   driver: Driver = production,
+  options: ReplayOptions = {},
 ): Promise<Difference | undefined> {
-  using f = recoveryFixture();
+  // The backup is older than the hold and every permit, and is needed only when
+  // a restore replays a restart step.
+  const needBackup = restart === "restore" && trace.includes("restart");
+  using store = openTraceStore(options.template, needBackup);
   const clock = createScriptedClock();
-  // The backup is older than the hold and every permit.
-  const backup = join(f.dir, "backup.sqlite");
-  f.db.query("VACUUM INTO ?").run(backup);
   using owners = new DisposableStack();
-  let owner: Owner = owners.use(await driver.startOwner(f, clock));
+  let owner: Owner = owners.use(await driver.startOwner(store.fixture, clock));
   const { fence } = await owner.observe();
   const leases = new Map<
     number,
@@ -201,17 +301,20 @@ export async function replay(
         if (lease) await owner.expireLease(lease);
         return;
       }
-      case "restart":
+      case "restart": {
+        if (restart === "restore")
+          assert(store.backup, "restore requires a backup database");
         owner = owners.use(
           await driver.startOwner(
-            f,
+            store.fixture,
             clock,
-            restart === "restore"
-              ? { databasePath: backup, reason: "restore" }
+            restart === "restore" && store.backup
+              ? { databasePath: store.backup, reason: "restore" }
               : {},
           ),
         );
         return;
+      }
       case "probeSucceeds":
         // The success is a message on its way. No store knows of it yet.
         return;
