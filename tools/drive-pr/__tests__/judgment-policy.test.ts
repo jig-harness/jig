@@ -336,9 +336,12 @@ describe("JIG_OVERLAY in a drive pass", () => {
     const empty = join(tmpRoot, "linked-way-empty.yaml");
     writeFileSync(empty, "");
     symlinkSync(empty, overlay);
-    const [folder, file] = ["linked-way-folder", "linked-way-file.yaml"].map(
-      (name) => join(tmpRoot, name),
-    ) as [string, string];
+    const ways = join(tmpRoot, "ways", "of-the-host");
+    mkdirSync(ways, { recursive: true });
+    const [folder, file, circle] = ["folder", "file.yaml", "circle"].map(
+      (name) => join(ways, name),
+    ) as [string, string, string];
+    symlinkSync(circle, circle);
     symlinkSync(repo.dir, folder);
     symlinkSync(overlay, file);
     for (const named of [overlay, join(folder, "own.yaml"), file])
@@ -350,6 +353,7 @@ describe("JIG_OVERLAY in a drive pass", () => {
             JIG_OVERLAY: named,
           }),
         ).toBe("base-reviewer");
+    expect(refusal(repo, { ...env, JIG_OVERLAY: circle })).toContain(circle);
   });
 
   test("stops the drive when nothing holds the file that it names", () => {
@@ -425,6 +429,20 @@ describe("a base without the configuration file", () => {
       "lies behind a link. ",
     ],
     [
+      "a link that begins at its own folder",
+      (config) => symlinkSync("./settings", config),
+      "lies behind a link. ",
+    ],
+    [
+      "a link into a folder that git ignores",
+      (config, dir) => {
+        writeFileSync(join(dir, ".gitignore"), "node_modules\n");
+        mkdirSync(join(dir, "node_modules", "shared"), { recursive: true });
+        symlinkSync("node_modules/shared", config);
+      },
+      "lies behind a link that leads nowhere there",
+    ],
+    [
       "a link out of the repository",
       (config) => symlinkSync("../elsewhere", config),
       "lies behind a link out of the repository",
@@ -461,9 +479,16 @@ describe("a base without the configuration file", () => {
     });
 
   for (const [name, make] of [
-    ["a link to a folder without one", (c) => symlinkSync("other", c)],
+    [
+      "a link to a folder without one",
+      (config, dir) => {
+        mkdirSync(join(dir, "other"));
+        writeFileSync(join(dir, "other", "tool.json"), "{}");
+        symlinkSync("other", config);
+      },
+    ],
     ["a plain file", (config) => writeFileSync(config, "not Jig's\n")],
-  ] as [string, (config: string) => void][])
+  ] as [string, (config: string, dir: string) => void][])
     test(`takes the defaults when the folder is ${name}`, () => {
       const repo = without(`unrelated-${name.length}`, replacing(make));
       expect(refusal(repo, passEnv(repo))).toBe("accepted");
@@ -506,14 +531,22 @@ describe("a repository root below the top of the checkout", () => {
     });
 
   test("stays where the host wrote it when the pull request links it elsewhere", () => {
-    renameSync(join(repo.dir, "app"), join(repo.dir, "moved"));
-    symlinkSync("moved", join(repo.dir, "app"));
-    expect(
-      read(repo, "o.reviewerApp()", {
-        ...passEnv({ base }),
-        JIG_CONSUMER_ROOT: join(repo.dir, "app"),
-      }),
-    ).toBe("base:app/.config/jig.yaml");
+    const app = join(repo.dir, "app");
+    // Another checkout of the repository holds the base as well.
+    const sibling = `${repo.dir}-sibling`;
+    repo.git("worktree", "add", "-q", "--detach", sibling, "HEAD");
+    renameSync(app, join(repo.dir, "moved"));
+    for (const target of ["moved", sibling, join(sibling, "app")]) {
+      rmSync(app, { force: true });
+      symlinkSync(target, app);
+      repo.git("add", "-A");
+      expect(
+        read(repo, "o.reviewerApp()", {
+          ...passEnv({ base }),
+          JIG_CONSUMER_ROOT: app,
+        }),
+      ).toBe("base:app/.config/jig.yaml");
+    }
   });
 
   test("stops the drive when it lies in no repository", () => {

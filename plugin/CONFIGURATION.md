@@ -239,8 +239,9 @@ base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
 
 The drive names a setting above once if the pull request proposes another value
 in the file that the drive reads. It does not name the size budget and the
-growth settings while `JIG_OVERLAY` names another file, nor any setting while
-that file lies outside the checkout. The new value takes effect once it lands
+growth settings while `JIG_OVERLAY` names another file or `JIG_CONSUMER_ROOT` a
+folder below the top of the repository, nor any setting while the file lies
+outside the checkout. The new value takes effect once it lands
 on the branch that the drive reads. If the driver cannot read or validate the configuration of the base or,
 for a stacked pull request, of the integration branch, it stops and names the
 reason. It reads again for about 40 seconds first, so a short network failure
@@ -249,7 +250,7 @@ when its reset is near, and otherwise stops the drive until the reset.
 A base that has no configuration file yet takes the ordinary defaults and the
 host's configuration layers. The drive stops instead when `.config/jig.yaml` is
 in the checkout but git does not track it there, or when its folder on the base
-is a link or a submodule (a link to a folder of the repository that has no such
+is a link or a submodule (a link to a folder that the base holds without such a
 file is harmless). The drive would otherwise ask for no reviewer and no check.
 To drive such a repository, name a file outside it in `JIG_OVERLAY`, an empty
 one if nothing is to be set.

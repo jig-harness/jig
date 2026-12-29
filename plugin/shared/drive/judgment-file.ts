@@ -11,7 +11,7 @@ import { join, posix, resolve, win32 } from "node:path";
 import { gitIn } from "../autonomy.ts";
 import { nonEmpty, OVERLAY_RELPATH } from "../config-layers.ts";
 import { JigError } from "../errors.ts";
-import { insideTop, MOST_LINKS } from "../repository-path.ts";
+import { insideTop, linksOnTheWay, MOST_LINKS } from "../repository-path.ts";
 
 /** A file of the repository: git's name for it, below the repository's `top`. */
 export interface RepositoryFile {
@@ -32,10 +32,24 @@ function gitOutput(root: string, ...args: string[]): string {
 
 const tops = new Map<string, string>();
 
+/**
+ * Where to ask for the repository of `root`. A link on the way that a
+ * repository tracks belongs to that repository, and a pull request may lead it
+ * to another checkout; a link that nothing tracks is the host's.
+ */
+function repositoryFolder(root: string): string {
+  for (const { folder, name } of linksOnTheWay(root)) {
+    const tracked = gitIn(folder, ["ls-files", "--", name], process.env);
+    if ("out" in tracked && tracked.out !== "") return folder;
+  }
+  return root;
+}
+
 function topOf(root: string): string {
   const known = tops.get(root);
   if (known !== undefined) return known;
-  const top = gitOutput(root, "rev-parse", "--show-toplevel").replace(
+  const folder = repositoryFolder(root);
+  const top = gitOutput(folder, "rev-parse", "--show-toplevel").replace(
     /\r?\n$/,
     "",
   );
@@ -99,6 +113,8 @@ function hiddenBy(
   const rest = path.split("/");
   let at = ".";
   let links = 0;
+  // How many parts lie beyond the last link's target; none was followed yet.
+  let beyond = Number.POSITIVE_INFINITY;
   while (links <= MOST_LINKS) {
     const name = rest.shift();
     if (name === undefined) return null;
@@ -110,12 +126,17 @@ function hiddenBy(
         break;
       case "link":
         links++;
+        beyond = rest.length;
         rest.unshift(...entry.target.split("/"));
         break;
       case "elsewhere":
         return entry.by;
+      case "file":
+        return rest.length === 0 ? "a link" : null;
       default:
-        return entry.kind === "file" && rest.length === 0 ? "a link" : null;
+        // A folder that lacks the file is harmless; a link to nothing may
+        // lead to one that git ignores.
+        return rest.length >= beyond ? "a link that leads nowhere there" : null;
     }
   }
   return "links in a circle";
