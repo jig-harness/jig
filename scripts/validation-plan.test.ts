@@ -145,15 +145,18 @@ const TEST_SUFFIXES = everyMatch(TEST_FILE);
 
 // The command's own planner, warmed once for the Jig-catalog group below so
 // each test does not re-parse the repository in a fresh child process. Every
-// command outcome kind — exit 0 for multi-path docs-only, skill+generator
-// (touched and untouched) with reached tests, unmatched and untested paths
-// alone and after a covered companion, first and second readable preloads and
-// a dangling preload, broad-reach stdout budget fallback, proof-review with
-// reached tests, a non-proof lookalike, CRLF input, closure/deduplication,
-// and empty stdin, plus the exit-2 catalog cases below — still runs through
-// the real command (`run` / `printed` / `failed`) with whole-response and
-// command-shape checks, and the Jig CLI test checks byte-for-byte stdout
-// parity alongside independent assertions.
+// command outcome kind still runs through the real command (`run` / `printed`
+// / `failed`): the small-fixture table checks exit 0, empty stderr, output
+// size, `VALIDATION_PLAN_SHAPE`, and exact whole-response equality across
+// multi-path docs-only, skill+generators with reached tests, unmatched and
+// untested paths alone and after a covered companion, first and second
+// readable preloads, broad-reach stdout budget fallback, proof-review direct
+// and test-suffix (`_spec.jsx`) paths, non-proof `.fixture.ts` and bare
+// `test.ts` lookalikes, and CRLF input; the dangling-preload and routing tests
+// check exit 0, empty stderr, `VALIDATION_PLAN_SHAPE`, and their routing
+// assertions, plus exit 2, empty stdout, and a diagnostic for invalid schema,
+// graph, missing profiles, malformed YAML, and missing catalog; and the Jig
+// CLI test checks byte-for-byte stdout parity alongside independent checks.
 let planner: ReturnType<typeof validationPlanner> | undefined;
 function planned(input: string): Printed {
   planner ??= validationPlanner(root);
@@ -430,7 +433,7 @@ areas:
     workspace: []
     impliedBy: []
     deployTier: none
-    paths: ['fx-proof/**', '**/*.test.ts']
+    paths: ['fx-proof/**', '**/*{.test,.spec,_test,_spec}.{js,cjs,mjs,ts,cts,mts,jsx,tsx}']
     review: {skills: [proof-review]}
     validation: {profile: area, ownTests: "bun run test ./fx-proof/tests/"}
   uncovered:
@@ -468,10 +471,12 @@ areas:
       "export const p2 = 2;\n",
     );
     writeFileSync(join(dir, "fx-lib/plain-mod.ts"), "export const q = 1;\n");
+    writeFileSync(join(dir, "fx-lib/example_spec.jsx"), "export {};\n");
     writeFileSync(
       join(dir, "fx-lib/sample.fixture.ts"),
       "export const f = 1;\n",
     );
+    writeFileSync(join(dir, "fx-lib/test.ts"), "export const t = 1;\n");
     writeFileSync(
       join(dir, "fx-lib/tests/lib.test.ts"),
       'import "../plain-mod.ts";\n',
@@ -710,10 +715,47 @@ areas:
         }),
       },
       {
+        name: "test-file suffix requiring proof review",
+        input: "fx-lib/example_spec.jsx\n",
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/example_spec.jsx"],
+          seedAreas: ["lib", "proof"],
+          review: [{ area: "proof", skills: ["proof-review"] }],
+          reviewSkills: ["proof-review"],
+          profiles: ["area"],
+          localChecks: [
+            "make quick",
+            "bun run test ./fx-lib/tests/",
+            "bun run test ./fx-proof/tests/",
+            "bun run test ./fx-lib/example_spec.jsx",
+          ],
+          verificationChecks: [
+            "make quick-verify",
+            "bun run test ./fx-lib/tests/",
+            "bun run test ./fx-proof/tests/",
+            "bun run test ./fx-lib/example_spec.jsx",
+          ],
+        }),
+      },
+      {
         name: "fixture lookalike that requires no proof review",
         input: "fx-lib/sample.fixture.ts\n",
         expected: expectedPlan({
           changedFiles: ["fx-lib/sample.fixture.ts"],
+          seedAreas: ["lib"],
+          profiles: ["area"],
+          localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
+          verificationChecks: [
+            "make quick-verify",
+            "bun run test ./fx-lib/tests/",
+          ],
+        }),
+      },
+      {
+        name: "bare test.ts lookalike that requires no proof review",
+        input: "fx-lib/test.ts\n",
+        expected: expectedPlan({
+          changedFiles: ["fx-lib/test.ts"],
           seedAreas: ["lib"],
           profiles: ["area"],
           localChecks: ["make quick", "bun run test ./fx-lib/tests/"],
@@ -872,6 +914,9 @@ areas:
     );
     const noProfiles = failed(dir, "core/deleted.ts\n");
     expect(noProfiles).toContain("profiles:");
+    writeFileSync(path, "areas: [\n");
+    const malformed = failed(dir, "core/deleted.ts\n");
+    expect(malformed).toContain("unexpected end of the stream");
     rmSync(path);
     const missing = failed(dir, "core/deleted.ts\n");
     expect(missing).toContain(".config/change-areas.yaml");
