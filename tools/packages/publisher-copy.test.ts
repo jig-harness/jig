@@ -565,14 +565,22 @@ describe("the disk is well", () => {
       );
     git("init", "--quiet", "--bare", place);
     git("hash-object", "-w", large);
-    const { stdout, resourceUsage } = Bun.spawnSync([
+    const check = `import { hasSoundObjects } from ${JSON.stringify(join(import.meta.dir, "../../packages/dispatcher/src/publisher/copy.ts"))};
+       console.log(await hasSoundObjects(${JSON.stringify(place)}, async () => false, AbortSignal.timeout(20_000)));`;
+    // Linux counts the memory of the process that starts another as the other's
+    // peak. This one has run many tests, so a small process starts the check.
+    const { stdout } = Bun.spawnSync([
       process.execPath,
       "-e",
-      `import { hasSoundObjects } from ${JSON.stringify(join(import.meta.dir, "../../packages/dispatcher/src/publisher/copy.ts"))};
-       console.log(await hasSoundObjects(${JSON.stringify(place)}, async () => false, AbortSignal.timeout(20_000)));`,
+      `const { stdout, resourceUsage } = Bun.spawnSync([process.execPath, "-e", ${JSON.stringify(check)}]);
+       console.log(JSON.stringify([stdout.toString().trim(), resourceUsage.maxRSS / (1 << 20)]));`,
     ]);
-    expect(stdout.toString().trim()).toBe("true");
-    expect(resourceUsage.maxRSS / (1 << 20)).toBeLessThan(400);
+    const [sound, megabytes] = JSON.parse(stdout.toString()) as [
+      string,
+      number,
+    ];
+    expect(sound).toBe("true");
+    expect(megabytes).toBeLessThan(400);
   }, 30_000);
 
   test("a check of the objects that is stopped says nothing", async () => {
