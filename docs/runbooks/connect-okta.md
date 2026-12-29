@@ -257,7 +257,8 @@ secret** must be selected:
    account; that one prints no `host name` line. Confirm `settings`, `redirect`,
    `secret`, `provider`, `issuer`, `front`, `people`, and `host name` are `ok`
    (`groups` says `warn` until the first sign-in). When `people` warns, nobody can
-   sign in: the line says what to do. Compare the `redirect` line verbatim
+   sign in, or the running Hub is of an earlier release and cannot say: the line
+   says which, and what to do. Compare the `redirect` line verbatim
    against **Sign-in redirect URIs** in Okta. `secret` says only that the file is
    private and well formed: whether Okta accepts the secret shows at the first
    sign-in.
