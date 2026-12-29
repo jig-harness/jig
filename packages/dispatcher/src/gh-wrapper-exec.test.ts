@@ -30,7 +30,8 @@ writeFileSync(
   realGh,
   [
     "#!/bin/sh",
-    `echo $$ > '${pidFile}'`,
+    `pidTmp='${pidFile}.tmp'`,
+    `echo $$ > "$pidTmp" && mv "$pidTmp" '${pidFile}'`,
     'case "$*" in *pulls*) exec sleep 120 ;; esac',
     'echo "real gh: $*"',
     "",
@@ -72,8 +73,35 @@ async function until(done: () => boolean, ms: number): Promise<boolean> {
   return done();
 }
 
+function readPositivePid(path: string): number {
+  if (!existsSync(path)) return 0;
+  const text = readFileSync(path, "utf8").trim();
+  if (!/^[1-9][0-9]*$/.test(text)) return 0;
+  const pid = Number(text);
+  return Number.isSafeInteger(pid) ? pid : 0;
+}
+
+function describeSettled(result: unknown): string {
+  if (result instanceof ToolFailed) {
+    const code = result.exit?.code ?? "unknown";
+    const stdout = (result.exit?.stdout ?? "").trim().slice(-400);
+    const outNote =
+      !result.exit?.stderr && stdout
+        ? `, stdout=${JSON.stringify(stdout)}`
+        : "";
+    return `exit=${code}, ${result.message}${outNote}`;
+  }
+  if (result instanceof Error) return result.message;
+  if (typeof result === "string") {
+    const stdout = result.trim().slice(-400);
+    return `exit=0${stdout ? `, stdout=${JSON.stringify(stdout)}` : ""}`;
+  }
+  return String(result);
+}
+
 test("an admitted call reaches the real gh through the wrapper", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const printed = await runGh(
     wrapper,
     ghCall("issueRead", { repo, item: "12" }),
@@ -84,6 +112,7 @@ test("an admitted call reaches the real gh through the wrapper", async () => {
 
 test("a refused call never starts the real gh", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const failure = await runGh(
     wrapper,
     // A vector outside the table, as a wrong release would build it.
@@ -97,18 +126,71 @@ test("a refused call never starts the real gh", async () => {
 
 test("killing a hanging call leaves no real gh running", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const stop = new AbortController();
+  let ended = false;
   const settled = runGh(
     wrapper,
     ghCall("roundPullRead", { repo, pr: "41" }),
     limits(stop.signal),
-  ).catch((error: unknown) => error);
-  expect(await until(() => existsSync(pidFile), 20_000)).toBe(true);
-  const pid = Number(readFileSync(pidFile, "utf8").trim());
-  expect(pid).toBeGreaterThan(1);
-  const stoppedAt = Date.now();
-  stop.abort();
-  await settled;
-  expect(Date.now() - stoppedAt).toBeLessThan(5_000);
-  expect(await until(() => !alive(pid), 5_000)).toBe(true);
+  )
+    .catch((error: unknown) => error)
+    .finally(() => {
+      ended = true;
+    });
+  try {
+    let pid = 0;
+    const ready = await until(() => {
+      pid = readPositivePid(pidFile);
+      return pid > 0 || ended;
+    }, 20_000);
+    if (pid === 0) pid = readPositivePid(pidFile);
+    if (ended) {
+      const pidState = existsSync(pidFile)
+        ? JSON.stringify(readFileSync(pidFile, "utf8").trim())
+        : "missing";
+      throw new Error(
+        `gh wrapper exited early before abort (${describeSettled(await settled)}; ${pidFile}=${pidState})`,
+      );
+    }
+    if (!ready || !existsSync(pidFile) || pid === 0) {
+      throw new Error(
+        existsSync(pidFile)
+          ? `pid file ${pidFile} held invalid PID ${JSON.stringify(readFileSync(pidFile, "utf8").trim())} after 20000ms`
+          : `timed out after 20000ms waiting for ${pidFile}: file was never created`,
+      );
+    }
+    expect(
+      pid,
+      `pid file ${pidFile} held invalid PID ${pid} (expected > 1)`,
+    ).toBeGreaterThan(1);
+    if (!alive(pid)) {
+      if (!ended) await Promise.race([settled, Bun.sleep(100)]);
+      if (ended) {
+        throw new Error(
+          `gh wrapper exited early after writing PID ${pid} (${describeSettled(await settled)})`,
+        );
+      }
+      throw new Error(
+        `recorded PID ${pid} in ${pidFile} is not alive (dead or wrong PID)`,
+      );
+    }
+    const stoppedAt = Date.now();
+    stop.abort();
+    await settled;
+    const elapsed = Date.now() - stoppedAt;
+    expect(
+      elapsed,
+      `aborting gh wrapper took ${elapsed}ms (limit 5000ms)`,
+    ).toBeLessThan(5_000);
+    expect(
+      await until(() => !alive(pid), 5_000),
+      `recorded PID ${pid} in ${pidFile} is still alive 5000ms after aborting gh wrapper (wrong or leaked PID)`,
+    ).toBe(true);
+  } finally {
+    if (!ended) {
+      stop.abort();
+      await settled;
+    }
+  }
 }, 40_000);
