@@ -52,7 +52,7 @@ export const MEASURES: readonly Measure[] = [
     id: "results",
     name: "Known results",
     title: "Below 30 values there is no figure",
-    text: "A result is known once the pull request is merged or closed, or when the agent finished without making one. With fewer than 30, the report says “too few” and leaves out the share. Rounds and minutes are counted on their own.",
+    text: "A result is known once the pull request is merged or closed, or the agent finished without one. A repair cut short stays unknown. Below 30, the report says “too few” and leaves out the share. Rounds and minutes count on their own.",
   },
   {
     id: "merged",
@@ -68,7 +68,7 @@ export const MEASURES: readonly Measure[] = [
     a: "a median",
     b: TOO_FEW,
     title: "How often a change was repaired",
-    text: "This is the median, the middle value, over the pull requests that were merged or closed. Those that needed no repair count as zero. It needs 30 pull requests of its own.",
+    text: "This is the median, the middle value, over the hub's pull requests that were merged or closed. Those that needed no repair count as zero. It needs 30 pull requests of its own.",
   },
   {
     id: "minutes",
