@@ -93,7 +93,13 @@ function newestWords() {
       readonly isRefused: boolean;
     }
   >();
+  const inDoubt = new Map<object, { hostId: string; boot: string }>();
   return {
+    /** A word that is being refused. It counts from inside its decision, for a
+     * claim may be decided before the hello knows that it was let in. */
+    doubt: (hello: object, hostId: string, boot: string) =>
+      inDoubt.set(hello, { hostId, boot }),
+    settled: (hello: object) => inDoubt.delete(hello),
     /** The turn of a hello, taken while it holds the directory. */
     turn: () => ++turns,
     /** Hellos can end in another order than the one they were decided in. */
@@ -103,7 +109,12 @@ function newestWords() {
     },
     isRefused(hostId: string, boot: string) {
       const word = words.get(hostId);
-      return word?.boot === boot && word.isRefused;
+      return (
+        (word?.boot === boot && word.isRefused) ||
+        [...inDoubt.values()].some(
+          (hello) => hello.hostId === hostId && hello.boot === boot,
+        )
+      );
     },
   };
 }

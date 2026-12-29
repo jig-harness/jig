@@ -171,7 +171,8 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
       identifier(boot);
       let isRefused = false;
       let turn = 0;
-      const decision = await withDispensable((dispensable) =>
+      const hello = {};
+      const decided = withDispensable((dispensable) =>
         mutate("directory", [], (tx) => {
           const nowMs = clock();
           turn = words.turn();
@@ -183,6 +184,7 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
               () => forgetHostPackages(tx, hostId, boot),
               () => {
                 isRefused = true;
+                words.doubt(hello, hostId, boot);
                 return false;
               },
             );
@@ -216,9 +218,14 @@ function incarnationOperations(mutate: RecoveryMutation, clock: () => number) {
           };
         }),
       );
-      if (packages && decision.ok)
-        words.heard(decision.enrollment.hostId, boot, turn, isRefused);
-      return decision;
+      try {
+        const decision = await decided;
+        if (packages && decision.ok)
+          words.heard(decision.enrollment.hostId, boot, turn, isRefused);
+        return decision;
+      } finally {
+        words.settled(hello);
+      }
     },
   };
 }

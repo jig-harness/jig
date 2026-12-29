@@ -666,6 +666,46 @@ test("a refused word that overlaps the kept one before it counts", async () => {
   expect(factsOf(f).packages).toBeUndefined();
 });
 
+test("a claim that waits behind a refused word names no packages", async () => {
+  using f = enrolledFixture();
+  const m = await world(f);
+  using _hub = m.hub;
+  await admit(m);
+  await m.hello(packages("1"));
+  await m.readPull(WORK);
+  await m.readIssue(WORK, { itemId: "12" });
+  const offerId = await m.offer(WORK, 1, [WORK.pull, WORK.issue]);
+  refusePackages(f, "2");
+  const claim = () =>
+    m.hub.claimWork({
+      ...runner,
+      workId: WORK.workId,
+      offerId,
+      expectedEvidenceRevision: 1,
+      evaluationGeneration: 2,
+      authorityGeneration: 1,
+      id: "behind",
+      idempotencyKey: "behind",
+      leaseId: WORK.leaseId,
+      expiresAtMs: FOREVER,
+    });
+  // The word is refused in its third decision. The claim comes while that one
+  // holds the directory, so it is decided before the hello has ended.
+  const { ms } = m.clock;
+  let decisions = 0;
+  let claimed: ReturnType<typeof claim> | undefined;
+  Object.defineProperty(m.clock, "ms", {
+    get() {
+      decisions += 1;
+      if (decisions === 3) claimed = claim();
+      return ms;
+    },
+  });
+  expect(await m.hello(packages("2"))).toMatchObject({ ok: true });
+  expect(await claimed).toMatchObject({ ok: true, changed: true });
+  expect(factsOf(f).packages).toBeUndefined();
+});
+
 test("the word that was decided last counts, whichever hello ends first", () => {
   const boots = [runner.boot, NEXT_BOOT] as const;
   for (const isLastRefused of [true, false]) {
