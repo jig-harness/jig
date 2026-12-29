@@ -531,14 +531,16 @@ describe("the README", () => {
   const opening = (body: string) => `# Jig Harness\n\n${body}${runs}`;
 
   test("opens with the headline, then what Jig is", () => {
-    expect(r.opening.headline).toBe("From issue to merge.");
+    expect(r.opening.headline).toBe(
+      "Many changes at once, from issue to merge.",
+    );
     expect(r.opening.statement).toStartWith(
-      "Jig is a plugin for Claude Code and Codex",
+      "Jig is a system for running many coding agents",
     );
   });
 
   test("refuses a README that opens in another shape", () => {
-    const good = "**Head.**\n\nJig is this.";
+    const good = "**Head.**\n\nJig is this.\n\nYou can install it.";
     expect(parseReadme(opening(good)).opening.headline).toBe("Head.");
     expect(() => parseReadme(opening("Jig is this.\n\n**Head.**"))).toThrow(
       /bold headline/,
