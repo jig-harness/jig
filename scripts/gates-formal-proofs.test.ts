@@ -114,15 +114,19 @@ const FORMAL_JOB = {
         "expected=$(tr -d '[:space:]' < formal/lean-toolchain.sha256)",
         'dir="$GITHUB_WORKSPACE/.context/lean4"',
         `if [ ! -d "$dir/lean-\${version}-linux" ]; then`,
-        'mkdir -p "$dir"',
-        "curl -fsSL --proto '=https' --proto-redir '=https' \\",
-        `"https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
-        '-o "$dir/lean.tar.zst"',
-        `printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
-        'tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
-        'rm "$dir/lean.tar.zst"',
+        '  mkdir -p "$dir"',
+        "  # Both the request and every redirect it follows must stay HTTPS:",
+        "  # a redirect to plain HTTP would fetch an archive over a channel",
+        "  # the digest check below cannot tell from the pinned one.",
+        "  curl -fsSL --proto '=https' --proto-redir '=https' \\",
+        `    "https://releases.lean-lang.org/lean4/\${tag}/lean-\${version}-linux.tar.zst" \\`,
+        '    -o "$dir/lean.tar.zst"',
+        `  printf '%s  %s\\n' "$expected" "$dir/lean.tar.zst" | sha256sum -c -`,
+        '  tar --zstd -xf "$dir/lean.tar.zst" -C "$dir"',
+        '  rm "$dir/lean.tar.zst"',
         "fi",
         `echo "$dir/lean-\${version}-linux/bin" >> "$GITHUB_PATH"`,
+        "",
       ],
     },
     {
@@ -165,7 +169,7 @@ const FORMAL_JOB = {
     {
       name: "Install the pinned Apalache",
       if: QUINT_LEGS,
-      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts"],
+      run: [...WITH_JAVA, "bun tools/formal/fetch-apalache.ts", ""],
     },
     {
       name: "Check the hosted Hub's bounded models",
@@ -176,6 +180,7 @@ const FORMAL_JOB = {
         "bun tools/formal/check-hub-models.ts",
         "bun tools/formal/generate-hub-storage-traces.ts --verify",
         "bun tools/formal/generate-hub-replay.ts --verify",
+        "",
       ],
     },
     {
@@ -185,6 +190,7 @@ const FORMAL_JOB = {
       run: [
         ...WITH_JAVA,
         "bun run test --parallel=2 tools/formal/hub-models/run",
+        "",
       ],
     },
     {
@@ -215,26 +221,44 @@ const FORMAL_JOB = {
   ],
 };
 
+const VERBATIM_SCRIPT =
+  /\r|\$\{\{|<<|\b(?:alias|shopt|caller|history|verbose)\b|LINENO|\bset\b[^\n]*-[A-Za-z]*v/;
+const BASH_ENV = Object.fromEntries(
+  Object.entries(process.env).filter(
+    ([k]) => !/^(?:SHELLOPTS|BASHOPTS|BASH_ENV|ENV)$/i.test(k),
+  ),
+);
+/** Drop `#` lines only when `bash -n` accepts the kept prefix with no stderr
+    and it does not end in `\`; scripts matching `VERBATIM_SCRIPT` stay as-is. */
+function readableScript(run: string): string[] {
+  const lines = run.split("\n");
+  const flat = run.replace(/\\\n/g, "");
+  if (VERBATIM_SCRIPT.test(run) || VERBATIM_SCRIPT.test(flat)) return lines;
+  const kept: string[] = [];
+  for (const line of lines) {
+    if (/^[ \t]*#/.test(line) && !kept.at(-1)?.endsWith("\\")) {
+      if (kept.length === 0) continue;
+      const r = Bun.spawnSync(["bash", "-n"], {
+        stdin: Buffer.from(`${kept.join("\n")}\n`),
+        stdout: "ignore",
+        stderr: "pipe",
+        env: BASH_ENV,
+      });
+      if (r.exitCode === 0 && r.stderr.length === 0) continue;
+    }
+    kept.push(line);
+  }
+  return kept;
+}
+
 /** A step without what may change on its own: an action's pinned commit, and
-    the comments and indentation of a script. A line after a backslash belongs
-    to the command before it, so it stays, also when it is a comment. */
+    top-level standalone comments of a script. */
 function readable(step: WorkflowStep) {
   const { uses, run, ...rest } = step;
   return {
     ...rest,
     ...(uses === undefined ? {} : { uses: uses.replace(/@[0-9a-f]{40}$/, "") }),
-    ...(run === undefined
-      ? {}
-      : {
-          run: run
-            .split("\n")
-            .map((line) => line.trimStart())
-            .filter(
-              (line, at, lines) =>
-                lines[at - 1]?.endsWith("\\") ||
-                (line && !line.startsWith("#")),
-            ),
-        }),
+    ...(run === undefined ? {} : { run: readableScript(run) }),
   };
 }
 
@@ -244,6 +268,281 @@ test("the formal proof job splits over one leg per check, and holds each step as
   expect({ ...formal, steps: formal?.steps?.map(readable) }).toEqual(
     FORMAL_JOB,
   );
+});
+
+type ReadableCase = {
+  name: string;
+  left: string;
+  right: string;
+  same: boolean;
+};
+
+// Every `same: true` case below was checked against bash to behave identically;
+// `same: false` covers every case where bash differs plus conservative cases
+// where the helper keeps `#` lines rather than guessing.
+const READABLE_CASES: readonly ReadableCase[] = [
+  {
+    name: "a comment alone may differ",
+    left: "# first note\nprintf '[%s]' ok",
+    right: "# second note\nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a comment after a continued line differs",
+    left: "printf '[%s]' a \\\n# comment\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued line differ from the uncommented command",
+    left: "printf '[%s]' a \\\n# first\n# second\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "two comments after a continued word where the first ends in a backslash differ",
+    left: "printf '[%s]' a\\\n# first \\\n# second\nb",
+    right: "printf '[%s]' a\\\n# first \\\nb",
+    same: false,
+  },
+  {
+    name: "a backslash at the end of a comment continues nothing",
+    left: "# comment ending in \\\n# second comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' ok",
+    same: true,
+  },
+  {
+    // Conservative: bash does not continue after \\, but the helper keeps #
+    // after any trailing backslash rather than counting backslashes by hand.
+    name: "a line ending in two backslashes is not continued",
+    left: "printf '[%s]' \\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a line ending in three backslashes is continued",
+    left: "printf '[%s]' \\\\\\\n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' \\\\\\\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a backslash followed by a space is not continued",
+    left: "printf '[%s]' a \\ \n# comment\nprintf '[%s]' ok",
+    right: "printf '[%s]' a \\ \nprintf '[%s]' ok",
+    same: true,
+  },
+  {
+    name: "a backslash followed by a space differs from a line continuation",
+    left: "printf '[%s]' a \\ \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a # inside a word stays significant",
+    left: "printf '[%s]' foo#bar",
+    right: "printf '[%s]' foo",
+    same: false,
+  },
+  {
+    name: "a # inside single-line quoted text stays significant",
+    left: "printf '[%s]' '# not a comment'",
+    right: "printf '[%s]' ''",
+    same: false,
+  },
+  {
+    name: "a # line inside single-quoted text stays significant",
+    left: "printf '[%s]' 'a\n# not a comment\nb'",
+    right: "printf '[%s]' 'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # line inside double-quoted text stays significant",
+    left: "printf '[%s]' \"a\n# not a comment\nb\"",
+    right: "printf '[%s]' \"a\nb\"",
+    same: false,
+  },
+  {
+    name: "a # line inside ANSI-C quoted text after an escaped quote stays significant",
+    left: "printf '[%s]' $'it\\'s\n# not a comment\nend'",
+    right: "printf '[%s]' $'it\\'s\nend'",
+    same: false,
+  },
+  {
+    name: "a # line inside a heredoc stays significant",
+    left: "cat <<'EOF'\na\n# not a comment\nEOF",
+    right: "cat <<'EOF'\na\nEOF",
+    same: false,
+  },
+  {
+    name: "a # line inside nested quotes in a double-quoted command substitution stays significant",
+    left: "printf '[%s]' \"$(printf '%s' \"a\n# not a comment\nb\")\"",
+    right: "printf '[%s]' \"$(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    name: "an empty line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n\nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "a whitespace-only line after a continued line breaks the continuation",
+    left: "printf '[%s]' a \\\n   \nb",
+    right: "printf '[%s]' a \\\nb",
+    same: false,
+  },
+  {
+    name: "leading whitespace after an operator continuation stays significant",
+    left: "echo err >&2 &\\\n >/dev/null; wait",
+    right: "echo err >&2 &\\\n>/dev/null; wait",
+    same: false,
+  },
+  {
+    name: "a heredoc opener split across a line continuation stays significant",
+    left: "cat <\\\n<EOF\n# data\nEOF",
+    right: "cat <\\\n<EOF\nEOF",
+    same: false,
+  },
+  {
+    name: "a # quote attached to an unquoted command substitution stays significant",
+    left: "printf '[%s]' $(echo x)#'a\n# data\nb'",
+    right: "printf '[%s]' $(echo x)#'a\nb'",
+    same: false,
+  },
+  {
+    name: "a # quote attached to a process substitution stays significant",
+    left: "printf '[%s]' <(echo a)#'x\n# data\ny'",
+    right: "printf '[%s]' <(echo a)#'x\ny'",
+    same: false,
+  },
+  {
+    name: "a complex unquoted parameter expansion with a heredoc stays significant",
+    left: `printf '[%s]' \${v:-$(cat <<EOF # }\n# data\nEOF\n)}`,
+    right: `printf '[%s]' \${v:-$(cat <<EOF # }\nEOF\n)}`,
+    same: false,
+  },
+  {
+    name: "a # line inside bare arithmetic (( ... )) stays significant",
+    left: "(( 1 +\n# comment\n2 ))",
+    right: "(( 1 +\n2 ))",
+    same: false,
+  },
+  {
+    name: "a command substitution split across a backslash inside double quotes stays significant",
+    left: "printf '[%s]' \"$\\\n(printf '%s' \"a\n# data\nb\")\"",
+    right: "printf '[%s]' \"$\\\n(printf '%s' \"a\nb\")\"",
+    same: false,
+  },
+  {
+    // Conservative: bash treats <<< as a here-string, but any script with <<
+    // stays verbatim so open here-documents never rely on bash -n warnings.
+    name: "a here-string <<< does not hide a standalone comment after it",
+    left: "cat <<< x\n# comment\nprintf '[%s]' ok",
+    right: "cat <<< x\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a # line inside a multi-line extended glob pattern stays significant",
+    left: "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\n# data\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    right:
+      "shopt -s extglob\nprintf -v v 'a\\n# data\\nb'\ncase \"$v\" in\n  @(a\nb)) printf '[%s]' yes ;;\n  *) printf '[%s]' no ;;\nesac",
+    same: false,
+  },
+  {
+    name: "a standalone comment between complete commands is dropped",
+    left: "printf '[%s]' a\n# standalone note\nprintf '[%s]' b",
+    right: "printf '[%s]' a\nprintf '[%s]' b",
+    same: true,
+  },
+  {
+    name: "a # line inside multi-line $[...] arithmetic stays significant",
+    left: "printf '%s\\n' $[1 +\n# data\n2]",
+    right: "printf '%s\\n' $[1 +\n2]",
+    same: false,
+  },
+  {
+    // Under extglob, @( spans lines so # data is pattern text; bash -n rejects @(a directly.
+    name: "a # line inside an unclosed @( extended glob stays significant",
+    left: "echo @(a\n# data\nb)",
+    right: "echo @(a\nb)",
+    same: false,
+  },
+  {
+    // Conservative: bash ignores comments inside an open if, but the prefix is
+    // incomplete for bash -n so the comment stays as text.
+    name: "a # comment inside an open if block stays as text",
+    left: "if true; then\n  # note\n  printf '[%s]' ok\nfi",
+    right: "if true; then\n  printf '[%s]' ok\nfi",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using set -v stays significant",
+    left: "set -v\n# note\nprintf '[%s]' ok",
+    right: "set -v\nprintf '[%s]' ok",
+    same: false,
+  },
+  {
+    name: "a # comment in a script using LINENO stays significant",
+    left: "# note\nprintf '[%s]' \"$LINENO\"",
+    right: "printf '[%s]' \"$LINENO\"",
+    same: false,
+  },
+  {
+    // Conservative: alias can alter parsing, so scripts naming alias stay verbatim.
+    name: "a # comment in a script using alias stays as text",
+    left: "alias greet='printf ok'\n# note\nprintf '[%s]' ok",
+    right: "alias greet='printf ok'\nprintf '[%s]' ok",
+    same: false,
+  },
+];
+
+for (const { name, left, right, same } of READABLE_CASES) {
+  test(`readable: ${name}`, () => {
+    const a = readable({ run: left });
+    const b = readable({ run: right });
+    if (same) expect(a).toEqual(b);
+    else expect(a).not.toEqual(b);
+  });
+}
+
+test("readable: a # comment carrying a GitHub Actions expression is preserved", () => {
+  // Actions evaluates `${{ ... }}` before bash sees the script, so a comment
+  // line bearing an expression is not inert.
+  expect(
+    readable({ run: `# \${{ github.ref }}\nprintf '[%s]' ok` }),
+  ).not.toEqual(readable({ run: "printf '[%s]' ok" }));
+});
+
+test("a comment placed between a backslash-continued line and the next line fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "curl -fsSL --proto '=https' --proto-redir '=https' \\\n";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return {
+      ...step,
+      run: step.run.replace(
+        target,
+        `${target}            # comment inserted inside a continued command\n`,
+      ),
+    };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
+});
+
+test("changing one word in a formal proof step fails the job comparison", async () => {
+  const formal = (await gatesJobs())["formal-proofs"];
+  const target = "--parallel=2";
+  let replaced = 0;
+  const mutated = formal?.steps?.map((step) => {
+    if (!step.run?.includes(target)) return step;
+    replaced++;
+    return { ...step, run: step.run.replace(target, "--parallel=3") };
+  });
+  expect(replaced).toBe(1);
+  expect({ ...formal, steps: mutated?.map(readable) }).not.toEqual(FORMAL_JOB);
 });
 
 test("a selected formal proof job must pass, and cannot skip its Lean requirement", async () => {

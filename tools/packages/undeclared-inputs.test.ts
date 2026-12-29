@@ -190,7 +190,7 @@ describe.skipIf(
     const manifest = JSON.parse(read("packages/app/package.json")) as {
       dependencies: Record<string, string>;
     };
-    manifest.dependencies["js-yaml"] = "4.3.2";
+    manifest.dependencies["js-yaml"] = "4.3.3";
     return JSON.stringify(manifest);
   };
 

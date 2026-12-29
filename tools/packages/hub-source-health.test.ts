@@ -411,6 +411,65 @@ test("only a dashboard that asks is told of the reads of each source", async () 
   expect(await displayed({})).not.toHaveProperty("sourceReads");
 });
 
+function trackerHealthTools(
+  hub: Awaited<ReturnType<typeof openWork>>,
+  now: () => number,
+) {
+  const health = async () => {
+    const reply = await ask(
+      hub,
+      "feed",
+      "/feed/snapshot",
+      asAlice,
+      frame("viewer.snapshot", { views: ["health"] }),
+    );
+    expect(reply.status).toBe(200);
+    return (reply.payload as unknown as { health: ViewerHealthSummary }).health;
+  };
+  const readIssue = async (
+    partition: string,
+    sourceInstanceId: string,
+    namespace: string,
+    itemId: string,
+    verifiedRepositoryId: string,
+  ) => {
+    const target = JSON.stringify([namespace, itemId]);
+    const captured = hub.hub.captureSourceTarget({ partition, target });
+    expect(
+      await hub.hub.recordTrustedRead({
+        captured,
+        coverage: "complete",
+        sourceUpdatedAtMs: now(),
+        reads: [
+          {
+            kind: "tracker",
+            verifiedRepositoryId,
+            observation: {
+              sourceInstanceId,
+              namespace,
+              itemId,
+              observedAtMs: now(),
+              state: "Todo",
+            },
+          },
+        ],
+      }),
+    ).toMatchObject({ ok: true });
+    return target;
+  };
+  const gap = async (partition: string, target: string) =>
+    expect(
+      await hub.hub.recordCoverageGap({
+        partition,
+        target,
+        reason: "budget-exhausted",
+        holdUntilAtMs: now() + MINUTE,
+        observedAtMs: now(),
+      }),
+    ).toMatchObject({ ok: true });
+  return { health, readIssue, gap };
+}
+
 test("Health names both Jira and Linear when one issue of each in the same repository cannot be read", async () => {
   using scratch = enrollmentScratch();
   const jiraInstance = "jira.site-widgets";
@@ -484,58 +543,7 @@ test("Health names both Jira and Linear when one issue of each in the same repos
     ...terms,
     capabilities: ["work.read", "health.read"],
   });
-  const health = async () => {
-    const reply = await ask(
-      hub,
-      "feed",
-      "/feed/snapshot",
-      asAlice,
-      frame("viewer.snapshot", { views: ["health"] }),
-    );
-    expect(reply.status).toBe(200);
-    return (reply.payload as unknown as { health: ViewerHealthSummary }).health;
-  };
-  const readIssue = async (
-    partition: string,
-    sourceInstanceId: string,
-    namespace: string,
-    itemId: string,
-    verifiedRepositoryId: string,
-  ) => {
-    const target = JSON.stringify([namespace, itemId]);
-    const captured = hub.hub.captureSourceTarget({ partition, target });
-    expect(
-      await hub.hub.recordTrustedRead({
-        captured,
-        coverage: "complete",
-        sourceUpdatedAtMs: scratch.clock.now(),
-        reads: [
-          {
-            kind: "tracker",
-            verifiedRepositoryId,
-            observation: {
-              sourceInstanceId,
-              namespace,
-              itemId,
-              observedAtMs: scratch.clock.now(),
-              state: "Todo",
-            },
-          },
-        ],
-      }),
-    ).toMatchObject({ ok: true });
-    return target;
-  };
-  const gap = async (partition: string, target: string) =>
-    expect(
-      await hub.hub.recordCoverageGap({
-        partition,
-        target,
-        reason: "budget-exhausted",
-        holdUntilAtMs: scratch.clock.now() + MINUTE,
-        observedAtMs: scratch.clock.now(),
-      }),
-    ).toMatchObject({ ok: true });
+  const { health, readIssue, gap } = trackerHealthTools(hub, scratch.clock.now);
 
   // Both issues were already read into the same repository, then fail to refresh.
   const linearTarget = await readIssue(
@@ -598,4 +606,173 @@ test("Health names both Jira and Linear when one issue of each in the same repos
     "jira:sample/widgets",
     "linear:sample/widgets",
   ]);
+});
+
+test("a gap of a Linear team that is read but goes to no repository any more still shows", async () => {
+  using scratch = enrollmentScratch();
+  let teamRepositories: object | undefined;
+  const registry = createRegistry([WIDGET_READS, LINEAR_READS]);
+  assert(registry.ok);
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) => (repositoryIds) =>
+      sourceHealth({
+        config: {
+          registryTokenFile: undefined,
+          github: { repositories: [repository(WIDGETS, "10")] },
+          linear: { teamRepositories },
+        } as unknown as Parameters<typeof sourceHealth>[0]["config"],
+        registry: registry.value,
+        storage: {
+          breakerRecord: storage.breakerRecord,
+          gappedSources: storage.gappedSources,
+          everScanned: () => true,
+        },
+        sources: SOURCES,
+        short: () => [],
+        perOwner: ["github-reads"],
+        linear: LINEAR_READS.key,
+      })(repositoryIds),
+  });
+  const partition = trackerPartition(LINEAR);
+  expect(await hub.hub.addPartition(partition)).toMatchObject({ ok: true });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const { health, readIssue, gap } = trackerHealthTools(hub, scratch.clock.now);
+  await gap(
+    partition,
+    await readIssue(partition, LINEAR, TEAM, "lin-1", WIDGETS.repositoryId),
+  );
+  for (const mapping of [
+    { [TEAM]: WIDGETS.repositoryId },
+    { "team-other": WIDGETS.repositoryId },
+    {},
+    undefined,
+  ]) {
+    teamRepositories = mapping;
+    expect((await health()).degradedSources).toEqual(["linear:sample/widgets"]);
+  }
+});
+
+test("degradedSources ignores open gaps from a removed Jira site, an old cloud ID, or an unconfigured project", async () => {
+  using scratch = enrollmentScratch();
+  const jiraOld = "jira.site-1";
+  const jiraNew = "jira.site-2";
+  const projActive = "10001";
+  const projRemoved = "10002";
+  const jiraReads = key(
+    "jira-reads.site-2",
+    "https://api.atlassian.com/ex/jira/site-2",
+  );
+  const registry = createRegistry([
+    WIDGET_READS,
+    SECRET_READS,
+    LINEAR_READS,
+    jiraReads,
+  ]);
+  assert(registry.ok);
+
+  let mode: "removed" | "changed-cloud" | "removed-project" = "removed";
+  const configFor = () => {
+    const base = {
+      registryTokenFile: undefined,
+      github: {
+        repositories: [repository(WIDGETS, "10"), repository(SECRETS, "20")],
+      },
+      linear: { teamRepositories: { [TEAM]: WIDGETS.repositoryId } },
+    };
+    if (mode === "removed") return base;
+    return {
+      ...base,
+      jira: {
+        projects: [
+          { projectId: projActive, repositoryId: WIDGETS.repositoryId },
+        ],
+      },
+    };
+  };
+  const sourcesFor = () =>
+    mode === "removed"
+      ? SOURCES
+      : [
+          ...SOURCES,
+          configuredSource({
+            kind: "tracker",
+            trackerInstanceId: mode === "changed-cloud" ? jiraNew : jiraOld,
+            trackerNamespace: projActive,
+          }),
+        ];
+
+  await using hub = await openWork(scratch, {
+    sourceHealth: (storage) => (repositoryIds) =>
+      sourceHealth({
+        config: configFor() as unknown as Parameters<
+          typeof sourceHealth
+        >[0]["config"],
+        registry: registry.value,
+        storage: {
+          breakerRecord: storage.breakerRecord,
+          gappedSources: storage.gappedSources,
+          everScanned: () => true,
+        },
+        sources: sourcesFor(),
+        short: () => [],
+        perOwner: ["github-reads"],
+        linear: LINEAR_READS.key,
+        ...(mode === "removed" ? {} : { jira: jiraReads.key }),
+      })(repositoryIds),
+  });
+  const linearPart = trackerPartition(LINEAR);
+  const oldJiraPart = trackerPartition(jiraOld);
+  expect(await hub.hub.addPartition(linearPart)).toMatchObject({ ok: true });
+  expect(await hub.hub.addPartition(oldJiraPart)).toMatchObject({ ok: true });
+  await hub.admin.allowViewer({
+    ...terms,
+    capabilities: ["work.read", "health.read"],
+  });
+  const { health, readIssue, gap } = trackerHealthTools(hub, scratch.clock.now);
+  const recordRead = async (
+    partition: string,
+    sourceInstanceId: string,
+    namespace: string,
+    itemId: string,
+  ) => {
+    const target = await readIssue(
+      partition,
+      sourceInstanceId,
+      namespace,
+      itemId,
+      WIDGETS.repositoryId,
+    );
+    await gap(partition, target);
+  };
+  const degraded = async () => (await health()).degradedSources;
+
+  await recordRead(oldJiraPart, jiraOld, projRemoved, "20002");
+  mode = "removed";
+  expect(await degraded()).toEqual([]);
+
+  mode = "changed-cloud";
+  expect(await degraded()).toEqual([]);
+
+  mode = "removed-project";
+  expect(await degraded()).toEqual([]);
+
+  // A removed project sharing the same repository must not hide an active project gap.
+  await recordRead(oldJiraPart, jiraOld, projActive, "20001");
+  await recordRead(oldJiraPart, jiraOld, projRemoved, "20003");
+  mode = "removed-project";
+  expect(await degraded()).toEqual(["jira:sample/widgets"]);
+  mode = "removed";
+  expect(await degraded()).toEqual([]);
+  mode = "changed-cloud";
+  expect(await degraded()).toEqual([]);
+
+  // A gap on the still-configured tracker still shows, and removing Jira never drops Linear.
+  await recordRead(linearPart, LINEAR, TEAM, "lin-1");
+  mode = "removed";
+  expect(await degraded()).toEqual(["linear:sample/widgets"]);
+  mode = "changed-cloud";
+  expect(await degraded()).toEqual(["linear:sample/widgets"]);
 });

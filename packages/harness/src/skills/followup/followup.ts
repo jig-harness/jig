@@ -96,9 +96,6 @@ import {
   ghCall,
   git,
   gitIdentityEnv,
-  run,
-  type RunOptions,
-  type RunResult,
 } from "../../../../../plugin/shared/proc.ts";
 import {
   runRepoCommand,
@@ -125,8 +122,6 @@ import {
   renderAuthority,
 } from "../../shared/followup/authority.ts";
 import {
-  areasFromPlan,
-  type ChangeAreas,
   type Facts,
   type FactsFailure,
   gatherFacts,
@@ -137,6 +132,7 @@ import {
   repositoryFromPullRequestUrl,
   type PrView,
 } from "./lib/facts.ts";
+import { changeAreasOf } from "./lib/change-areas-of.ts";
 import { trackerEpicChecker } from "./lib/epic-check.ts";
 import { guard } from "./lib/guard.ts";
 import {
@@ -173,11 +169,6 @@ import { openTracker } from "../../shared/tracker/index.ts";
 import { failureExit } from "../../shared/pickup/failure-exit.ts";
 import { trackerConfigFrom } from "../../../../../plugin/shared/tracker/config.ts";
 
-import {
-  shellArgv,
-  validationPlanCommand,
-} from "../../../../../plugin/shared/drive/overlay.ts";
-
 const USAGE = [
   "usage: jig skill followup followup facts <PR>",
   "       jig skill followup followup arms [--pr <n>] [--json]",
@@ -197,7 +188,6 @@ const USAGE = [
 const GIT_TIMEOUT_SEC = 60;
 const FETCH_TIMEOUT_SEC = 300;
 const REFERENCE_STATUS_TIMEOUT_MS = 60_000;
-const AREAS_TIMEOUT_SEC = 120;
 /** How long `status.ts` may take: it asks the forge about the release run and the tags. */
 const STATUS_TIMEOUT_SEC = 300;
 
@@ -229,46 +219,6 @@ async function viewPr(
 ): Promise<Outcome<PrView, "unreadable" | "rate-limited">> {
   const r = await ghCall(["pr", "view", String(pr), "--json", PR_VIEW_FIELDS]);
   return prViewOf(pr, ghRunFailure(r), r.stdout);
-}
-
-/** Runs the command that resolves changed files to change areas, and says what to call it. */
-async function resolvedAreas(
-  options: RunOptions,
-): Promise<{ r: RunResult; by: string }> {
-  const command = validationPlanCommand();
-  if (command !== undefined)
-    return {
-      r: await run(shellArgv(command), options),
-      by: "drive.validation_plan_command",
-    };
-  return {
-    r: await runSibling(
-      "change-areas",
-      "resolve",
-      ["--files", "-", "--format", "json", "--no-validation"],
-      options,
-    ),
-    by: "the change-areas resolver",
-  };
-}
-
-/**
- * The change areas `files` touch: from the repository's validation plan
- * command (`drive.validation_plan_command`) where it names one, as a drive
- * reads them, else from the change-areas skill's resolver.
- */
-async function changeAreasOf(
-  dir: string,
-  files: string[],
-): Promise<ChangeAreas> {
-  const { r, by } = await resolvedAreas({
-    cwd: dir,
-    stdin: `${files.join("\n")}\n`,
-    timeoutSec: AREAS_TIMEOUT_SEC,
-  });
-  if (r.code === 0) return areasFromPlan(r.stdout, by);
-  const said = (r.stderrTail || r.stderr).trim().split("\n")[0] ?? "";
-  return { known: false, reason: `${by} exited ${r.code}: ${said}` };
 }
 
 /** The follow-up's settings as one command reads them: all from one commit of the policy branch. */
@@ -416,7 +366,7 @@ async function factsCommand(args: string[]): Promise<number> {
     view: async () => viewed,
     git: local,
     fetch: gitIn(dir, FETCH_TIMEOUT_SEC),
-    areas: (files) => changeAreasOf(dir, files),
+    areas: (files) => changeAreasOf(dir, files, read.commit),
     checkEpic: trackerEpicChecker(
       read.values,
       dir,
