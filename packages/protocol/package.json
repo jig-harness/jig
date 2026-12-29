@@ -57,6 +57,7 @@
     "./bindings/worker": "./src/bindings/worker.ts",
     "./bindings/admin": "./src/bindings/admin.ts",
     "./binding-runtime": "./src/contract/binding-runtime.ts",
+    "./topics": "./src/topics.ts",
     "./owner-chores": "./src/owner-chores.ts"
   },
   "scripts": {
