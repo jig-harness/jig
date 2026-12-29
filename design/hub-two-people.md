@@ -284,10 +284,10 @@ comes with it.
 
 | Part | Today | What is missing |
 | --- | --- | --- |
-| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)) | Reading settings |
-| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)) | A scope for export |
-| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each, which `jig hub call` makes | Attempts and results in bulk |
-| Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)) | A smaller share for exports |
+| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)). `jig hub export` also reads the settings | — |
+| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)). It exports only if it was [made for that](#the-export) | — |
+| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each, which `jig hub call` makes. Attempts and results in bulk are in an [export](#the-export) | — |
+| Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)). An export has a [smaller share](#the-export) | — |
 | Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub`, the tools for the Model Context Protocol (MCP) and the description that another program reads with `api.describe` | — |
 | Teams | `team` on the server lists, sets and removes them, and so does a token that [sets up teams](#setting-up-teams) | — |
 
