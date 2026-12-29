@@ -196,9 +196,9 @@ function authority(
     if (!isDeepStrictEqual(old, current)) changed.add(path);
     else if (current.size) pending.add(path);
   }
-  // An entry added for the destination records the move of this same file.
+  // Only new destination coverage records the move for the source.
   for (const [from, to] of change.renames)
-    if (changed.has(to) && owned.some((entry) => entry.matches(to)))
+    if (changed.has(to) && !before.some((entry) => entry.matches(to)))
       pending.delete(from);
   return { pending, protectedChange: pending.size > 0 || changed.size > 0 };
 }

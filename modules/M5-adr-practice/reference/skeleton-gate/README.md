@@ -49,7 +49,9 @@ squash merge that keeps the trailer stays valid.
 For each touched file the gate compares the parsed entries covering it
 before and after the change. Adding, removing or changing one of those
 entries counts. Comments, reordering and edits to other entries do not.
-A new entry for the destination can record a rename.
+A change that covers a previously uncovered destination records the move
+for the source. Editing only the reason for an already covered destination
+leaves the source needing its own entry change or an approved record.
 
 The hook compares `HEAD` with the index. The range compares the merge base
 with `head`. If the inventory changes, the previous trailer key, record

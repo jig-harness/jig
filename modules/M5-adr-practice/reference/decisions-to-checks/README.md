@@ -30,7 +30,7 @@ refused with the could-not-check exit code, never read as a warning.
 
 Run the checker from a pinned Jig checkout. To copy just the runtime, keep
 `adr-rules-check.ts` in `modules/M5-adr-practice/reference/decisions-to-checks/`
-and copy `lib/findings.ts`, `lib/vendor/js-yaml.mjs` and
+and copy `plugin/shared/adr-rule-fields.ts`, `lib/findings.ts`, `lib/vendor/js-yaml.mjs` and
 `lib/vendor/js-yaml.LICENSE` under the same root. Include
 `lib/vendor/js-yaml.d.mts` for type checking.
 
@@ -52,7 +52,16 @@ RULES=.adr-rules.yaml xargs -0 bun "$JIG/modules/M5-adr-practice/reference/decis
 An omitted severity means `warning`. Write `exclude` as a list of globs.
 The reader uses YAML, so put regexes in single quotes. For example, `'[0-9]'`
 is text and `[0-9]` is a list. Quote patterns containing backslashes or
-literal ` #` too.
+literal ` #` too. Keep each `pattern` and exclusion on one line. A parsed
+line break, even a trailing newline from a YAML block, gives exit 2.
+
+The checker and the authoring validator share field names. Alongside the
+template fields you can keep `adr_summaries`, other `*_rules` lists such
+as `semantic_rules`, and `tier`, `implementation`, `detector` or
+`pattern_<name>` on a pattern rule. This checker enforces only
+`pattern_rules` and still needs each rule's `pattern`. Set `interpreter: yaml`
+at the top level to tell the authoring validator to skip its default
+compatibility check for older line readers.
 
 - Exit 0 reports the rules and files read. The checker validates the catalog
   even with zero files. It skips binary contents for deny-on-match rules.

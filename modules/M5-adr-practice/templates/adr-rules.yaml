@@ -14,6 +14,9 @@
 # Prefer single quotes for every pattern and follow_check. They preserve
 # backslashes, leading brackets, POSIX classes and literal comment marks.
 
+# Keep each pattern and each exclusion on one line, without a line break
+# in the parsed value. Select YAML when validating this catalog.
+interpreter: yaml
 version: 1
 generated_from: docs/adr/
 

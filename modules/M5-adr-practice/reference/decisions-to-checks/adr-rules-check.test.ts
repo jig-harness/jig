@@ -116,7 +116,7 @@ for (const [label, catalog] of Object.entries({
   "no rules": "pattern_rules: []",
   "unknown section": rule("pattern: marker") + "other: []\n",
   "unknown field": rule("patern: marker"),
-  "unknown metadata": rule("pattern: marker\n    pattern_extra: x"),
+  "unknown metadata": rule("pattern: marker\n    patterns_extra: x"),
   "missing pattern": rule("severity: critical"),
   "null pattern": rule("pattern: null # missing"),
   "unknown severity": rule("pattern: marker\n    severity: crtical"),
@@ -215,4 +215,62 @@ test("skips only Git deletions, even with relative diffs in a subdirectory", () 
   }
   mkdirSync(join(cwd, "old.ts"));
   expectSpawnExit(run(fixture, ["old.ts"], cwd), 2);
+});
+
+for (const [style, field, fields] of [
+  ["literal", "pattern", "pattern: |\n      marker"],
+  ["escaped", "pattern", 'pattern: "mark\\rer"'],
+  [
+    "literal",
+    "exclude",
+    "pattern: marker\n    exclude:\n      - |\n        src/**",
+  ],
+  ["escaped", "exclude", 'pattern: marker\n    exclude: ["src/\\n**"]'],
+] as const)
+  test(`refuses a ${style} line break in ${field}`, () => {
+    writeFileSync(rules, rule(`severity: critical\n    ${fields}`));
+    for (const files of [[target], []]) {
+      const result = run(rules, files);
+      expectSpawnExit(result, 2);
+      expect(result.stderr.toString()).toContain(`A.${field}`);
+      expect(result.stderr.toString()).toContain("single-quoted");
+    }
+  });
+
+const validator = join(
+  import.meta.dir,
+  "../../../../packages/harness/src/skills/adr/validate-rules.ts",
+);
+for (const [label, extra] of Object.entries({
+  tier: "    tier: pattern",
+  selector: "interpreter: yaml",
+  semantic: "semantic_rules:\n  - id: B\n    prompt: review",
+  summaries: "adr_summaries: {ADR-1: summary}",
+  otherList: "review_rules: []",
+  implementation: "    implementation: grep",
+  detector: "    detector: search",
+  alternate: "    pattern_extra: x",
+}))
+  test(`accepts ${label} and still enforces the pattern`, () => {
+    writeFileSync(
+      rules,
+      `${rule("severity: critical\n    pattern: marker")}${extra}\n`,
+    );
+    expectSpawnExit(Bun.spawnSync([process.execPath, validator, rules]), 0);
+    expectSpawnExit(run(rules, []), 0);
+    expectSpawnExit(run(rules, [target]), 1);
+  });
+
+test("authoring and enforcement both refuse unknown fields", () => {
+  for (const extra of [
+    "other: []",
+    "    severtiy: critical",
+    "    patterns_extra: x",
+  ]) {
+    writeFileSync(rules, `${rule("pattern: marker")}${extra}\n`);
+    const result = Bun.spawnSync([process.execPath, validator, rules]);
+    expectSpawnExit(result, 1);
+    expect(result.stdout.toString()).toContain("unknown field");
+    expectSpawnExit(run(rules, []), 2);
+  }
 });

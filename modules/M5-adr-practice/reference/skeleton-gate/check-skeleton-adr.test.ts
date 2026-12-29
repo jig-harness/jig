@@ -588,3 +588,30 @@ describe("parsing", () => {
     ]);
   });
 });
+
+for (const mode of ["hook", "range"])
+  for (const covered of [true, false])
+    test(`${mode} move to a ${covered ? "previously" : "newly"} covered directory`, () => {
+      const destination = "  - path: src/app/\n    why: application\n";
+      const dir = repo({
+        ".config/skeleton.yaml": covered ? inventory + destination : inventory,
+      });
+      git(dir, "mv", "src/contracts/api.ts", "src/app/api.ts");
+      const message = "refactor: move interface";
+      const staged = hook(
+        dir,
+        {
+          ".config/skeleton.yaml":
+            inventory + destination.replace("application", "public API"),
+        },
+        message,
+      );
+      if (mode === "range") git(dir, "commit", "-qm", message);
+      const result =
+        mode === "hook"
+          ? staged
+          : run(dir, ["--base", "HEAD^", "--head", "HEAD"]);
+      expectSpawnExit(result, covered ? 1 : 0);
+      if (covered)
+        expect(err(result)).toContain("skeleton-change-unauthorized");
+    });

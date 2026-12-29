@@ -59,9 +59,10 @@ invariant:
    accompanied by a companion). The checker fails closed (could-not-check)
    on a catalog it cannot read or that has no rules, an unknown field or
    severity, a missing or invalid pattern, or a missing file unless Git
-   confirms its deletion. A pass reports rule and file counts. The
-   rest stay as prose (or as LLM-reviewed "semantic" rules — the unproven tier,
-   left out here).
+   confirms its deletion. Keep each pattern and exclusion on one line.
+   The authoring validator and the checker share catalog and pattern-rule
+   field names. A pass reports rule and file counts. Other decisions stay
+   in prose or in a separate list of semantic rules for review.
 5. **Skeleton files** — the inventory
    ([`templates/skeleton.yaml`](templates/skeleton.yaml)) names the files
    whose change needs a decision: each entry is a literal path or directory,
@@ -74,7 +75,9 @@ invariant:
    resolves the record and reads its status. Only an approved (or amended)
    record that nothing superseded counts. An inventory edit authorizes a
    skeleton file only when that file's own parsed entry was added, removed or
-   changed. Comments, reordering and another file's entry authorize nothing.
+   changed. A move can also be recorded by extending coverage to a
+   previously uncovered destination. Comments, reordering and another
+   file's entry authorize nothing.
    Run it as a `commit-msg` hook and as the authoritative CI check on the pull
    request. Own the inventory and the
    decision-record directory with the people who own the architecture: the
@@ -144,8 +147,9 @@ What this module provides:
 
 Each reference gate has a paired self-test beside it. The
 [`/jig:adr`](../../plugin/skills/adr/SKILL.md) skill is the runnable
-form of this practice: it writes a record, extracts its checkable rules into
-the rules catalog and validates them against the interpreter's format.
+form of this practice: it writes a record and extracts its checkable
+rules into the catalog. Use `interpreter: yaml` for the current checker. The
+validator also supports older copies that read rules line by line.
 [`/jig:decide`](../../plugin/skills/decide/SKILL.md) checks a new
 question against the existing records first, and hands a ruling that clears
 its bar to `/jig:adr`.

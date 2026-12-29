@@ -3,26 +3,22 @@ import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { couldNotCheck } from "../../../../lib/findings.ts";
 import { load } from "../../../../lib/vendor/js-yaml.mjs";
+import {
+  catalogField,
+  patternField,
+} from "../../../../plugin/shared/adr-rule-fields.ts";
 
 class InvalidCatalog extends Error {}
 
-const fields = [
-  "id",
-  "adr",
-  "name",
-  "severity",
-  "pattern",
-  "follow_check",
-  "exclude",
-  "message",
-  "fix_hint",
-];
-
-function mapping(value: unknown, keys: string[], where: string) {
+function mapping(
+  value: unknown,
+  allowed: (key: string) => boolean,
+  where: string,
+) {
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new InvalidCatalog(`${where} must be a mapping`);
   for (const key of Object.keys(value))
-    if (!keys.includes(key))
+    if (!allowed(key))
       throw new InvalidCatalog(`${where}: unknown field ${key}`);
   return value as Record<string, unknown>;
 }
@@ -35,8 +31,16 @@ function text(value: unknown, field: string) {
   return value;
 }
 
+function singleLine(value: unknown, field: string) {
+  if (typeof value === "string" && /[\r\n\u0085\u2028\u2029]/.test(value))
+    throw new InvalidCatalog(
+      `${field} contains a line break. Write a single-quoted value on one line.`,
+    );
+  return text(value, field);
+}
+
 function parseRule(raw: unknown, index: number) {
-  const rule = mapping(raw, fields, `rule ${index + 1}`);
+  const rule = mapping(raw, patternField, `rule ${index + 1}`);
   const { severity = "warning", exclude = [], message = "" } = rule;
   const id = text(rule.id, "id");
   if (severity !== "critical" && severity !== "warning" && severity !== "info")
@@ -44,18 +48,20 @@ function parseRule(raw: unknown, index: number) {
       `${id}: unknown severity, expected critical, warning or info`,
     );
   if (!Array.isArray(exclude))
-    throw new InvalidCatalog(`${id}: exclude must be a list of globs`);
+    throw new InvalidCatalog(
+      `${id}.exclude must be a list of globs. Write each as a single-quoted value on one line.`,
+    );
   return {
     id,
     severity,
     message,
-    pattern: ere(text(rule.pattern, `${id}.pattern`)),
+    pattern: ere(singleLine(rule.pattern, `${id}.pattern`)),
     follow:
       rule.follow_check === undefined
         ? undefined
         : ere(text(rule.follow_check, `${id}.follow_check`)),
     exclude: exclude.map((glob: unknown) =>
-      globRegex(text(glob, `${id}.exclude`)),
+      globRegex(singleLine(glob, `${id}.exclude`)),
     ),
   };
 }
@@ -63,12 +69,12 @@ function parseRule(raw: unknown, index: number) {
 export function parseRules(source: string) {
   const { pattern_rules: rules } = mapping(
     load(source),
-    ["version", "generated_from", "pattern_rules"],
+    catalogField,
     "catalog",
   );
   if (!Array.isArray(rules) || !rules.length)
     throw new InvalidCatalog("pattern_rules must list at least one rule");
-  const parsed = rules.map(parseRule);
+  const parsed = rules.map((raw, index) => parseRule(raw, index));
   if (new Set(parsed.map((rule) => rule.id)).size !== parsed.length)
     throw new InvalidCatalog("duplicate rule id");
   return parsed;
