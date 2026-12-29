@@ -103,6 +103,7 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { openHostForwarder } from "./hub-program-install.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
@@ -589,27 +590,42 @@ export async function openHub(
     };
   }
 
-  let running = await start();
+  const forwarder = await openHostForwarder();
+  let running: Awaited<ReturnType<typeof start>> | undefined;
+  try {
+    running = await start();
+    forwarder.forwardTo(running.server.listeners.host.origin);
+  } catch (error) {
+    await forwarder[Symbol.asyncDispose]();
+    anchor[Symbol.dispose]();
+    throw error;
+  }
+  const active = () => running ?? assert.fail("the Hub is stopped");
   async function stop() {
-    if (running.pushDelivery) await running.pushDelivery.stop();
-    running.pushStore?.close();
-    running.hostOffers.stop();
-    running.feed[Symbol.dispose]();
-    await running.server.stop(1_000);
-    await running.notices[Symbol.asyncDispose]();
-    assert.deepEqual(running.defects, []);
-    if (options.recovery) await running.hub.stop();
-    else running.hub[Symbol.dispose]();
+    const current = running;
+    if (!current) return;
+    running = undefined;
+    if (current.pushDelivery) await current.pushDelivery.stop();
+    current.pushStore?.close();
+    current.hostOffers.stop();
+    current.feed[Symbol.dispose]();
+    const stopped = await current.server.stop(1_000);
+    assert(stopped.ok, JSON.stringify(stopped));
+    await current.notices[Symbol.asyncDispose]();
+    assert.deepEqual(current.defects, []);
+    if (options.recovery) await current.hub.stop();
+    else current.hub[Symbol.dispose]();
   }
   return {
     config,
     anchor,
     get hub(): RecoveredHubStorage {
-      return running.hub;
+      return active().hub;
     },
     get push() {
-      const store = running.pushStore;
-      const delivery = running.pushDelivery;
+      const current = active();
+      const store = current.pushStore;
+      const delivery = current.pushDelivery;
       return store && delivery
         ? {
             store,
@@ -619,26 +635,26 @@ export async function openHub(
         : undefined;
     },
     get admin() {
-      return running.identity.administration;
+      return active().identity.administration;
     },
     get handlers() {
-      return running.identity.handlers;
+      return active().identity.handlers;
     },
     get feed() {
-      return running.feed;
+      return active().feed;
     },
     get viewers() {
-      return running.identity.viewers;
+      return active().identity.viewers;
     },
     get signIn() {
-      return running.identity.signIn;
+      return active().identity.signIn;
     },
     get listeners() {
-      return running.server.listeners;
+      return active().server.listeners;
     },
     get pin(): HubPin {
       return {
-        hubUrl: running.server.listeners.host.origin,
+        hubUrl: forwarder.origin,
         instanceId,
         hubKeyFingerprint: keyFingerprint(
           wirePublicKey(createPublicKey(signingKey)),
@@ -651,12 +667,18 @@ export async function openHub(
       whileStopped?: () => void | Promise<void>,
     ) {
       await stop();
+      await forwarder.drain();
       await whileStopped?.();
       running = await start(port, reason);
+      forwarder.forwardTo(running.server.listeners.host.origin);
     },
     async [Symbol.asyncDispose]() {
-      await stop();
-      anchor[Symbol.dispose]();
+      try {
+        await stop();
+      } finally {
+        await forwarder[Symbol.asyncDispose]();
+        anchor[Symbol.dispose]();
+      }
     },
   };
 }

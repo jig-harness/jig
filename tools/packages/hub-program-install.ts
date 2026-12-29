@@ -170,15 +170,25 @@ export async function openHostForwarder() {
     }
     const hub = connect(Number(target.port), target.hostname);
     clients.add(client);
-    client.once("error", () => client.destroy());
-    hub.once("error", () => hub.destroy());
+    client.once("error", () => {
+      client.destroy();
+      hub.destroy();
+    });
+    hub.once("error", () => {
+      hub.destroy();
+      client.destroy();
+    });
     client.once("close", () => {
       clients.delete(client);
       hub.destroy();
     });
-    hub.once("close", () => client.destroy());
+    hub.once("close", (hadError) => {
+      if (hadError) client.destroy();
+      else client.end();
+    });
     client.pipe(hub).pipe(client);
   });
+  server.unref();
   server.listen(loopback.port, loopback.hostname);
   await once(server, "listening");
   const { port } = server.address() as AddressInfo;
@@ -188,9 +198,28 @@ export async function openHostForwarder() {
     for (const client of clients) client.destroy();
     target = host === undefined ? undefined : new URL(host);
   }
+  async function drain(timeoutMs = 500) {
+    target = undefined;
+    const pending = [...clients];
+    if (pending.length === 0) return;
+    await Promise.race([
+      Promise.all(
+        pending.map(
+          (client) =>
+            new Promise<void>((resolve) => {
+              if (client.destroyed) resolve();
+              else client.once("close", () => resolve());
+            }),
+        ),
+      ),
+      Bun.sleep(timeoutMs),
+    ]);
+    for (const client of pending) if (!client.destroyed) client.destroy();
+  }
   return {
     origin,
     forwardTo,
+    drain,
     connect(isConnected: boolean) {
       connected = isConnected;
       if (!connected) for (const client of clients) client.destroy();
@@ -483,8 +512,14 @@ Object.defineProperty(performance, "now", { value: () => {
   ): Promise<LogRow[]> {
     const before = clock.now();
     const { overrides, preload } = options;
+    const configured = { ...config, ...overrides } as {
+      readonly databasePath?: string;
+      readonly databaseUrlFile?: string;
+    };
     const primary =
-      { ...config, ...overrides }.databasePath === config.databasePath;
+      configured.databasePath === config.databasePath ||
+      (configured.databasePath === undefined &&
+        configured.databaseUrlFile !== undefined);
     const child = Bun.spawn(command("start", overrides, preload), {
       cwd,
       env: { ...env, ...options.env },

@@ -352,9 +352,7 @@ test("a Hub that restarts gives its hosts time to call again before it calls the
   await using hub = await openHub(scratch, "restarted");
   const { read } = await reportedOnce(scratch, hub);
   // Down for ten minutes: the host's last report is old when the Hub is back.
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port), undefined, () =>
-    scratch.advance(600_000),
-  );
+  await hub.restart(0, undefined, () => scratch.advance(600_000));
   expect(await read()).toMatchObject({
     payload: { items: [{ status: "online" }] },
   });

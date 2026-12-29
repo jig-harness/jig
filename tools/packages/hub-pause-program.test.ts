@@ -135,13 +135,11 @@ async function breakAndSettle(
   run("provision", overrides);
   clock.set(-360_000);
   clock.movesTimers();
-  let port = 0;
   let shown = "";
   let ended: { exitCode: unknown; stderr: string } | undefined;
   await serve(
     async ({ host, feed }) => {
       clock.set(0);
-      port = Number(new URL(host).port);
       shown = feed;
       const dispatcher = enrollment(host);
       await dispatcher.join();
@@ -214,16 +212,7 @@ async function breakAndSettle(
         grantRevision: 3,
       });
     },
-    {
-      // The dispatcher knows the Hub by its address.
-      overrides: {
-        ...overrides,
-        listeners: {
-          ...config.listeners,
-          host: { hostname: "127.0.0.1", port },
-        },
-      },
-    },
+    { overrides },
   );
 }
 

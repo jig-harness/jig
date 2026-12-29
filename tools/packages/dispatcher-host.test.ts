@@ -363,8 +363,7 @@ describe.skipIf(noIsolation)("the dispatcher's loop", () => {
       await loop.event("following");
       await world.offer();
       await agentEvent(suite, "staying");
-      const port = Number(new URL(world.hub.pin.hubUrl).port);
-      await world.hub.restart(port, "reconcile", async () => {
+      await world.hub.restart(0, "reconcile", async () => {
         signalIsolatedAgent(suite);
         await eventually("the saved proposal", () =>
           world.calls().find(({ call }) => call === "finish"),
