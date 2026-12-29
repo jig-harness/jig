@@ -87,6 +87,7 @@ const RETRY_MS = 60_000;
 const READ_MS = 20_000;
 /** The most unknown dependencies read for one evaluation. */
 const MAX_READS = 100;
+const UNREAD_BASE_CAUSE = "The Hub could not read the managed base branch.";
 
 interface Looked {
   readonly meta: Pick<PickupWork, "nowMs" | "quarantine" | "hostReady">;
@@ -418,10 +419,7 @@ export function createPickups(options: PickupOptions) {
       await persistBaseHolds(repository.repositoryId, base);
       bases.set(
         repository,
-        base.ok
-          ? base.value
-          : (base.failure.cause ??
-              "The Hub could not read the managed base branch."),
+        base.ok ? base.value : (base.failure.cause ?? UNREAD_BASE_CAUSE),
       );
       const retry = nextRetry(base, state());
       if (retry) settingsRetries.set(repository, retry);
@@ -738,7 +736,8 @@ function nextRetry(
   state: BaseState,
 ) {
   const { code, cause } = base.ok ? {} : base.failure;
-  const refusal = code === "invalid-reply" ? cause : undefined;
+  const refusal =
+    code === "invalid-reply" ? (cause ?? UNREAD_BASE_CAUSE) : undefined;
   return refusal || (base.ok && state.refreshOnly)
     ? { due: state.nowMs + RETRY_MS, refusal, state }
     : undefined;
@@ -804,20 +803,23 @@ export function startPickups(
   async function run(from: IssueSource): Promise<void> {
     let seen: number | undefined;
     let dueAtMs: number | null = null;
+    let lastNowMs = clock.wallMs();
     while (!signal.aborted) {
       try {
         await observeLoopPass("pickups", async () => {
           const decisions = storage.decisions();
+          const nowMs = clock.wallMs();
           if (
             decisions !== seen ||
-            (dueAtMs !== null && dueAtMs <= clock.wallMs())
+            (dueAtMs !== null && (dueAtMs <= nowMs || nowMs < lastNowMs))
           ) {
             // Not counted as a look, so this asks again in a second.
             if (retries?.letsFirst("pickups")) return;
             // Read before the evaluation, so one made during it counts as new.
             seen = decisions;
+            lastNowMs = nowMs;
             dueAtMs = await evaluateWaiting(from);
-          }
+          } else lastNowMs = nowMs;
         });
       } catch {
         dueAtMs = clock.wallMs() + RETRY_MS;

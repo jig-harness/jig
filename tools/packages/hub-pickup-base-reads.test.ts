@@ -795,3 +795,81 @@ test("busy pickup: pickup confirmation orders labels by code unit, not locale", 
     ),
   ).toBe(7);
 });
+
+test.each([
+  { name: "missing default branch", reply: () => baseAnswer(null) },
+  { name: "malformed base SHA", reply: () => baseAnswer("not-a-sha") },
+])(
+  "busy pickup: invalid-reply without cause ($name) throttles and keeps fallback refusal",
+  async ({ reply }) => {
+    await using on = await openPickups();
+    const { reads, scratch } = on;
+    await on.change(12);
+    reads.answer("JigBase", reply);
+    scratch.advance(1);
+    const from = reads.requests.length;
+    await using loop = steppedPickups(on);
+    await loop.settled();
+    expect(readsByOperation(on, from).JigBase).toBe(1);
+    for (let second = 1; second <= 5; second += 1) {
+      await unrelatedDecision(on, second);
+      expect(await loop.step()).toBe(1);
+    }
+    expect(readsByOperation(on, from)).toEqual({ JigBase: 1, JigIssue: 5 });
+    expect(await on.offered()).toEqual([]);
+    expect(on.reasons(12)).toEqual(["missing-base-sha"]);
+    expect(await on.workReason(12)).toContain(
+      "The Hub could not read the managed base branch.",
+    );
+
+    const sha = "e".repeat(40);
+    reads.answer("JigBase", () => baseAnswer(sha));
+    for (let second = 6; second < 60; second += 1) await loop.step();
+    expect(readsByOperation(on, from).JigBase).toBe(1);
+    expect(await loop.step()).toBe(1);
+    expect(readsByOperation(on, from).JigBase).toBe(2);
+    const offered = await on.feed.poll(null);
+    expect(offered.events).toMatchObject([
+      { payload: { workId: WORK, target: { baseSha: sha } } },
+    ]);
+    expect(await claim(on, offered)).toMatchObject({ ok: true });
+  },
+);
+
+test.each([
+  { mode: "unreadable", customHold: false },
+  { mode: CUSTOM_HOLD, customHold: true },
+])(
+  "busy pickup: backward clock jump on a quiet Hub wakes $mode retry without external decisions",
+  async ({ customHold }) => {
+    const policy = customHold ? policyBlob(CUSTOM_HOLD_POLICY) : undefined;
+    await using on = await openPickups(
+      true,
+      undefined,
+      customHold ? undefined : unreadablePolicy,
+      policy ? () => policy : undefined,
+    );
+    const { reads, scratch } = on;
+    await on.change(12, customHold ? { labels: heldLabels(CUSTOM_HOLD) } : {});
+    reads.answer("JigBase", () =>
+      customHold ? baseAnswer(BASE, policy) : invalidSettings(),
+    );
+    scratch.advance(1);
+    const from = reads.requests.length;
+    await using loop = steppedPickups(on);
+    await loop.settled();
+    expect(readsByOperation(on, from).JigBase).toBe(1);
+    // Let any initial revision-1 policy pass settle, then verify quiet Hub stays idle.
+    await loop.step();
+    expect(await loop.step()).toBe(0);
+    expect(readsByOperation(on, from).JigBase).toBe(1);
+
+    // Move wall time backward with ZERO external decisions: loop wakes on the next tick.
+    scratch.advance(-5 * MINUTE);
+    expect(await loop.step()).toBe(1);
+    expect(readsByOperation(on, from).JigBase).toBe(2);
+    // Next tick stays quiet instead of spinning on the new lower wall time.
+    expect(await loop.step()).toBe(0);
+    expect(readsByOperation(on, from).JigBase).toBe(2);
+  },
+);
