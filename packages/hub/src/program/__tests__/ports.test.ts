@@ -1,4 +1,11 @@
-import { createPrivateKey } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  randomInt,
+  randomUUID,
+} from "node:crypto";
 import {
   chmodSync,
   lstatSync,
@@ -6,7 +13,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { Server as HttpServer } from "node:http";
+import { request as httpRequest, Server as HttpServer } from "node:http";
 import {
   type AddressInfo,
   connect,
@@ -284,6 +291,171 @@ test("chmod failure after Unix listen rejects with listener-bind-failed and rele
   }
 });
 
+type TestHubListener = "host" | "webhooks" | "feed";
+const TEST_HUB_LISTENERS: readonly TestHubListener[] = [
+  "host",
+  "webhooks",
+  "feed",
+];
+
+interface TestHubIdentity {
+  readonly instanceId: string;
+  readonly publicKey: string;
+  readonly clockMs: number;
+}
+
+function matchPort(server: HttpServer | NetServer, port: number): boolean {
+  const address = server.address() as AddressInfo | string | null;
+  return (
+    address !== null && typeof address !== "string" && address.port === port
+  );
+}
+
+function isThisHubReply(
+  statusCode: number | undefined,
+  headers: Record<string, string | string[] | undefined>,
+  rawBody: string,
+  listener: TestHubListener,
+  traceId: string,
+  identity: TestHubIdentity,
+): boolean {
+  if (statusCode === undefined) return false;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(rawBody);
+  } catch {
+    return false;
+  }
+  if (typeof parsed !== "object" || parsed === null) return false;
+  const body = parsed as {
+    kind?: unknown;
+    v?: unknown;
+    meta?: { serverTimeMs?: unknown; traceId?: unknown };
+  };
+  if (
+    body.kind !== "error" ||
+    body.v !== 1 ||
+    body.meta?.traceId !== traceId ||
+    body.meta?.serverTimeMs !== identity.clockMs
+  ) {
+    return false;
+  }
+  if (listener === "host") {
+    return (
+      headers["x-jig-instance-id"] === identity.instanceId &&
+      headers["x-jig-public-key"] === identity.publicKey &&
+      typeof headers["x-jig-signature"] === "string" &&
+      headers["x-jig-signature"].length > 0
+    );
+  }
+  return true;
+}
+
+/**
+ * Probes a TCP port without binding it. Returns true only when this Hub's own
+ * listener still answers with its unique clock, trace echo, and host key.
+ */
+async function answersAsThisHub(
+  port: number,
+  listener: TestHubListener,
+  identity: TestHubIdentity,
+): Promise<boolean> {
+  const traceId = randomBytes(16).toString("hex");
+  return await new Promise<boolean>((resolve) => {
+    let settled = false;
+    let responded = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const req = httpRequest(
+      {
+        hostname: "127.0.0.1",
+        port,
+        path: "/__ports-probe__",
+        method: "GET",
+        agent: false,
+        headers: {
+          connection: "close",
+          traceparent: `00-${traceId}-0123456789abcdef-01`,
+        },
+      },
+      (res) => {
+        responded = true;
+        const chunks: Buffer[] = [];
+        let size = 0;
+        res.on("data", (chunk: Buffer | string) => {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+          size += buf.length;
+          if (size > 65_536) {
+            req.destroy();
+            finish(false);
+            return;
+          }
+          chunks.push(buf);
+        });
+        res.on("end", () => {
+          finish(
+            isThisHubReply(
+              res.statusCode,
+              res.headers,
+              Buffer.concat(chunks).toString("utf8"),
+              listener,
+              traceId,
+              identity,
+            ),
+          );
+        });
+        res.on("error", () => finish(false));
+        res.on("aborted", () => finish(false));
+        res.on("close", () => finish(false));
+      },
+    );
+    timer = setTimeout(() => {
+      req.destroy();
+      req.socket?.destroy();
+      finish(false);
+    }, 1_000);
+    req.on("error", () => finish(false));
+    req.on("close", () => {
+      if (!responded) finish(false);
+    });
+    req.end();
+  });
+}
+
+async function expectListenerOpen(
+  handle: HttpServer | NetServer,
+  port: number,
+  listener: TestHubListener,
+  identity: TestHubIdentity,
+): Promise<void> {
+  expect(handle.listening).toBe(true);
+  expect(matchPort(handle, port)).toBe(true);
+  expect(await answersAsThisHub(port, listener, identity)).toBe(true);
+}
+
+async function expectListenerClosed(
+  handle: HttpServer | NetServer,
+  port: number,
+  listener: TestHubListener,
+  identity: TestHubIdentity,
+): Promise<void> {
+  const answering = await answersAsThisHub(port, listener, identity);
+  expect({
+    listening: handle.listening,
+    address: handle.address(),
+    answering,
+  }).toEqual({
+    listening: false,
+    address: null,
+    answering: false,
+  });
+}
+
 test.each([false, true])(
   "startHub releases its TCP listener port when stopped (reserved=%s)",
   async (useReserved) => {
@@ -294,37 +466,65 @@ test.each([false, true])(
           feed: loopback(0),
         })
       : undefined;
-    let ports: { host: number; webhooks: number; feed: number };
+    let running:
+      | Awaited<ReturnType<typeof startTestHub>>["running"]
+      | undefined;
     try {
-      const running = await startTestHub(reserved);
-      ports = {
-        host: Number(running.listeners.host.port),
-        webhooks: Number(running.listeners.webhooks.port),
-        feed: Number(running.listeners.feed.port),
-      };
+      const started = await startTestHub(reserved);
+      running = started.running;
+      for (const name of TEST_HUB_LISTENERS) {
+        await expectListenerOpen(
+          started.handles[name],
+          started.ports[name],
+          name,
+          started.identity,
+        );
+      }
       const stopped = await running.stop(1_000);
       expect(stopped).toEqual({ ok: true, value: undefined });
-    } catch (error) {
+      await Promise.all(
+        TEST_HUB_LISTENERS.map((name) =>
+          expectListenerClosed(
+            started.handles[name],
+            started.ports[name],
+            name,
+            started.identity,
+          ),
+        ),
+      );
+    } finally {
+      await running?.stop(1_000);
       if (reserved) await reserved[Symbol.asyncDispose]();
-      throw error;
     }
-    await using again = await reserveListeners({
-      host: loopback(ports.host),
-      webhooks: loopback(ports.webhooks),
-      feed: loopback(ports.feed),
-    });
-    expect(again.servers.host).toBeDefined();
-    expect(again.servers.webhooks).toBeDefined();
-    expect(again.servers.feed).toBeDefined();
   },
 );
 
 async function startTestHub(
   reserved?: Awaited<ReturnType<typeof reserveListeners>>,
 ) {
+  const instanceId = `ports-test-${randomUUID()}`;
+  const signingKey = generateKeyPairSync("ed25519").privateKey;
+  const publicKey = createPublicKey(signingKey).export({ format: "jwk" }).x;
+  expect(typeof publicKey).toBe("string");
+  if (typeof publicKey !== "string") {
+    throw new Error("Could not export test Hub public key");
+  }
+  const clockMs = randomInt(100_000_000, 999_999_999);
+  const listened: HttpServer[] = [];
+  const realListen = HttpServer.prototype.listen;
+  using _listen = reserved
+    ? undefined
+    : spyOn(HttpServer.prototype, "listen").mockImplementation(function (
+        this: HttpServer,
+        ...args: unknown[]
+      ) {
+        listened.push(this);
+        return Reflect.apply(realListen, this, args) as HttpServer;
+      } as typeof HttpServer.prototype.listen);
   const started = await startHub({
-    instanceId: "hub",
+    instanceId,
     recoveryEpoch: 1,
+    now: () => clockMs,
     startup: {
       expectedManifestDigest: "a".repeat(64),
       expectedPackageDigest: "b".repeat(64),
@@ -346,14 +546,51 @@ async function startTestHub(
     ...(reserved ? { reservations: reserved.servers } : {}),
     authMode: "front",
     dashboardOrigin: "https://machine.example.ts.net:8450",
-    signingKey: createPrivateKey(
-      "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END PRIVATE KEY-----\n",
-    ),
+    signingKey,
     onDefect: () => undefined,
   });
   expect(started.ok).toBe(true);
   if (!started.ok) throw new Error(started.failure.reason);
-  return started.value;
+  const running = started.value;
+  const ports: Record<TestHubListener, number> = {
+    host: Number(running.listeners.host.port),
+    webhooks: Number(running.listeners.webhooks.port),
+    feed: Number(running.listeners.feed.port),
+  };
+  const handleFor = (name: TestHubListener): HttpServer | NetServer => {
+    const server = reserved
+      ? reserved.servers[name]
+      : listened.find((candidate) => matchPort(candidate, ports[name]));
+    expect(server).toBeDefined();
+    if (!server) throw new Error(`Missing ${name} listener handle`);
+    return server;
+  };
+  const handles: Record<TestHubListener, HttpServer | NetServer> = {
+    host: handleFor("host"),
+    webhooks: handleFor("webhooks"),
+    feed: handleFor("feed"),
+  };
+  return {
+    running,
+    ports,
+    handles,
+    identity: { instanceId, publicKey, clockMs } satisfies TestHubIdentity,
+  };
+}
+
+function forceCloseHandle(
+  handle: HttpServer | NetServer,
+  realHttpClose: typeof HttpServer.prototype.close,
+  realNetClose: typeof NetServer.prototype.close,
+): Promise<void> {
+  if (!handle.listening) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    if (handle instanceof HttpServer) {
+      realHttpClose.call(handle, () => resolve());
+    } else {
+      realNetClose.call(handle, () => resolve());
+    }
+  });
 }
 
 test.each([
@@ -373,95 +610,104 @@ test.each([
       : undefined;
     const realHttpClose = HttpServer.prototype.close;
     const realNetClose = NetServer.prototype.close;
-    let hostTarget: HttpServer | NetServer | undefined;
     const closeCalls = new Map<HttpServer | NetServer, number>();
     let remainingFailures: number = failuresBeforeClose;
-    let hostPort = 0;
+    let activeHandles: (HttpServer | NetServer)[] = [];
 
-    const matchPort = (server: HttpServer | NetServer) => {
-      const address = server.address() as AddressInfo | string | null;
-      return (
-        address !== null &&
-        typeof address !== "string" &&
-        address.port === hostPort
-      );
-    };
-
-    using _httpClose = spyOn(HttpServer.prototype, "close").mockImplementation(
-      function (this: HttpServer, callback?: (err?: Error) => void) {
-        if (!useReserved) {
-          if (!hostTarget && matchPort(this)) hostTarget = this;
-          closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
-          if (this === hostTarget && remainingFailures > 0 && callback) {
-            remainingFailures -= 1;
-            queueMicrotask(() =>
-              callback(new Error("simulated http close failure")),
-            );
-            return this;
-          }
-        }
-        return realHttpClose.call(this, callback);
-      },
-    );
-    using _netClose = spyOn(NetServer.prototype, "close").mockImplementation(
-      function (this: NetServer, callback?: (err?: Error) => void) {
-        if (useReserved) {
-          if (!hostTarget && matchPort(this)) hostTarget = this;
-          closeCalls.set(this, (closeCalls.get(this) ?? 0) + 1);
-          if (this === hostTarget && remainingFailures > 0 && callback) {
-            remainingFailures -= 1;
-            queueMicrotask(() =>
-              callback(new Error("simulated reservation close failure")),
-            );
-            return this;
-          }
-        }
-        return realNetClose.call(this, callback);
-      },
-    );
-
-    const running = await startTestHub(reserved);
-    hostPort = Number(running.listeners.host.port);
     try {
+      const { running, ports, handles, identity } =
+        await startTestHub(reserved);
+      const hostTarget = handles.host;
+      activeHandles = Object.values(handles);
+      const hubHandles = new Set<HttpServer | NetServer>(activeHandles);
+      for (const name of TEST_HUB_LISTENERS) {
+        await expectListenerOpen(handles[name], ports[name], name, identity);
+      }
+
+      const interceptClose = <T extends HttpServer | NetServer>(
+        server: T,
+        active: boolean,
+        realClose: T["close"],
+        callback: ((err?: Error) => void) | undefined,
+        message: string,
+      ): T => {
+        if (active && hubHandles.has(server)) {
+          closeCalls.set(server, (closeCalls.get(server) ?? 0) + 1);
+          if (server === hostTarget && remainingFailures > 0 && callback) {
+            remainingFailures -= 1;
+            queueMicrotask(() => callback(new Error(message)));
+            return server;
+          }
+        }
+        realClose.call(server, callback);
+        return server;
+      };
+      using _httpClose = spyOn(
+        HttpServer.prototype,
+        "close",
+      ).mockImplementation(function (
+        this: HttpServer,
+        callback?: (err?: Error) => void,
+      ) {
+        return interceptClose(
+          this,
+          !useReserved,
+          realHttpClose,
+          callback,
+          "simulated http close failure",
+        );
+      });
+      using _netClose = spyOn(NetServer.prototype, "close").mockImplementation(
+        function (this: NetServer, callback?: (err?: Error) => void) {
+          return interceptClose(
+            this,
+            useReserved,
+            realNetClose,
+            callback,
+            "simulated reservation close failure",
+          );
+        },
+      );
+
       for (let attempt = 1; attempt <= failuresBeforeClose; attempt++) {
         const failedStop = await running.stop(1_000);
         expect(failedStop).toMatchObject({
           ok: false,
           failure: { code: "listener-close-failed" },
         });
-        expect(hostTarget).toBeDefined();
-        if (hostTarget) expect(closeCalls.get(hostTarget)).toBe(attempt);
-        for (const [server, count] of closeCalls) {
-          if (server !== hostTarget) expect(count).toBe(1);
-        }
+        expect(closeCalls.get(hostTarget)).toBe(attempt);
+        expect(closeCalls.get(handles.webhooks)).toBe(1);
+        expect(closeCalls.get(handles.feed)).toBe(1);
+        await expectListenerOpen(hostTarget, ports.host, "host", identity);
         await expect(
-          reserveListeners({ host: loopback(hostPort) }),
+          reserveListeners({ host: loopback(ports.host) }),
         ).rejects.toMatchObject({ code: "listener-bind-failed" });
+        await expectListenerClosed(
+          handles.webhooks,
+          ports.webhooks,
+          "webhooks",
+          identity,
+        );
+        await expectListenerClosed(handles.feed, ports.feed, "feed", identity);
       }
 
       const finalStop = await running.stop(1_000);
       expect(finalStop).toEqual({ ok: true, value: undefined });
-      if (hostTarget) {
-        expect(closeCalls.get(hostTarget)).toBe(failuresBeforeClose + 1);
-      }
-      for (const [server, count] of closeCalls) {
-        if (server !== hostTarget) expect(count).toBe(1);
-      }
-      await using again = await reserveListeners({ host: loopback(hostPort) });
-      expect(again.servers.host).toBeDefined();
+      expect(closeCalls.get(hostTarget)).toBe(failuresBeforeClose + 1);
+      expect(closeCalls.get(handles.webhooks)).toBe(1);
+      expect(closeCalls.get(handles.feed)).toBe(1);
+      await Promise.all(
+        TEST_HUB_LISTENERS.map((name) =>
+          expectListenerClosed(handles[name], ports[name], name, identity),
+        ),
+      );
     } finally {
       remainingFailures = 0;
-      if (hostTarget?.listening) {
-        await new Promise<void>((resolve) => {
-          if (hostTarget instanceof HttpServer) {
-            realHttpClose.call(hostTarget, () => resolve());
-          } else if (hostTarget) {
-            realNetClose.call(hostTarget, () => resolve());
-          } else {
-            resolve();
-          }
-        });
-      }
+      await Promise.all(
+        activeHandles.map((handle) =>
+          forceCloseHandle(handle, realHttpClose, realNetClose),
+        ),
+      );
       if (reserved) await reserved[Symbol.asyncDispose]();
     }
   },
