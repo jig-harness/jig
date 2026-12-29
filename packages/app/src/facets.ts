@@ -510,6 +510,7 @@ export function makeFacets(
     const chosen = repository.value;
     const names =
       chosen && !visible.includes(chosen) ? [...visible, chosen] : visible;
+    repository.hidden = names.length < 2;
     const offered = [...repository.options].slice(1).map(({ value }) => value);
     if (JSON.stringify(names) === JSON.stringify(offered)) return;
     setChoices(repository, [everywhere, ...names.map((name) => choice(name))]);

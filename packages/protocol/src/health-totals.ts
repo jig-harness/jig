@@ -6,13 +6,13 @@ import {
   boundedString,
   closed,
   DIGEST_PATTERN,
+  either,
   IDENTIFIER_PATTERN,
   listOf,
   literal,
   nullable,
   type ReadShape,
   safeInt,
-  type ShapeReader,
   text,
 } from "./rolling-upgrade/shape.ts";
 
@@ -24,8 +24,8 @@ const id = text(IDENTIFIER_PATTERN);
 const digest = text(DIGEST_PATTERN);
 const repoSlug = boundedString(3, 256);
 
-const windowDays: ShapeReader<7 | 14> = (value, at) =>
-  value === 7 || value === 14 ? { ok: true, value } : { ok: false, at };
+/** How many days a read of Health covers. */
+export const windowDays = either(literal(7), literal(14));
 
 const MEASURED = closed({
   kind: literal("measured"),
@@ -48,27 +48,8 @@ const WITHDRAWN = closed({
   atMs: safeInt(0),
 });
 
-function measuredValue(
-  value: unknown,
-  at: string,
-):
-  | { readonly ok: true; readonly value: HealthMeasuredValue }
-  | { readonly ok: false; readonly at: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return { ok: false, at };
-  switch ((value as { kind?: unknown }).kind) {
-    case "measured":
-      return MEASURED(value, at);
-    case "absent":
-      return ABSENT(value, at);
-    case "withheld":
-      return WITHHELD(value, at);
-    case "withdrawn":
-      return WITHDRAWN(value, at);
-    default:
-      return { ok: false, at };
-  }
-}
+const measuredValue = either(MEASURED, ABSENT, WITHHELD, WITHDRAWN);
+export type HealthMeasuredValue = ReadShape<typeof measuredValue>;
 
 const MEASURED_MEDIAN = closed({
   kind: literal("measured"),
@@ -78,29 +59,8 @@ const MEASURED_MEDIAN = closed({
 });
 
 /** A median, or the same reasons for having none as a measured value has. */
-function medianValue(
-  value: unknown,
-  at: string,
-):
-  | { readonly ok: true; readonly value: HealthMedianValue }
-  | { readonly ok: false; readonly at: string } {
-  const median = MEASURED_MEDIAN(value, at);
-  if (median.ok) return median;
-  const other = measuredValue(value, at);
-  return other.ok && other.value.kind !== "measured"
-    ? { ok: true, value: other.value }
-    : { ok: false, at };
-}
-
-export type HealthMedianValue =
-  | ReadShape<typeof MEASURED_MEDIAN>
-  | Exclude<HealthMeasuredValue, { readonly kind: "measured" }>;
-
-export type HealthMeasuredValue =
-  | ReadShape<typeof MEASURED>
-  | ReadShape<typeof ABSENT>
-  | ReadShape<typeof WITHHELD>
-  | ReadShape<typeof WITHDRAWN>;
+const medianValue = either(MEASURED_MEDIAN, ABSENT, WITHHELD, WITHDRAWN);
+export type HealthMedianValue = ReadShape<typeof medianValue>;
 
 const DAY_TOTALS = closed({
   dayStartMs: safeInt(0),
@@ -177,7 +137,17 @@ export const HEALTH_TOTALS_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["health.read", "fleet.read"],
-  request: { kind: "health.totals", check: isHealthTotalsRequest },
-  replies: [{ kind: "health.totals", check: isHealthTotalsReply }],
+  request: {
+    kind: "health.totals",
+    check: isHealthTotalsRequest,
+    schema: HEALTH_TOTALS_REQUEST.schema,
+  },
+  replies: [
+    {
+      kind: "health.totals",
+      check: isHealthTotalsReply,
+      schema: HEALTH_TOTALS_REPLY.schema,
+    },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;

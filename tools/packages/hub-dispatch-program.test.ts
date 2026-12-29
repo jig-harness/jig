@@ -1,6 +1,7 @@
 // Scope: the way of one issue through the installed programs: an enrolled host,
 // the administrator's `dispatch` command or the pickup label, the governed reads
-// behind it and the host's own feed. The in-process suite covers each rule.
+// behind it and the host's own feed, and the sweep that finds what is open. The
+// in-process suite covers each rule.
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -15,6 +16,7 @@ import {
   issueDelivery,
   openSources,
   readHub,
+  REPO_PARTITION,
   sourcesConfig,
   until,
 } from "./hub-sources-fixture.ts";
@@ -326,4 +328,54 @@ test.skipIf(!postgres)(
     );
   },
   120_000,
+);
+
+test.skipIf(!postgres)(
+  "a Hub killed in its first sweep reads every open pull request after its restart",
+  async () => {
+    await withProgram(async ({ cwd, config, clock, run, serve }) => {
+      await using apis = await openSources(config.instanceId);
+      const { answers, state } = apis;
+      const { JigPull: answer = () => ({}) } = answers;
+      answers.JigPull = (source, variables) =>
+        answer(
+          { ...source, pull: { ...source.pull, number: variables.number } },
+          variables,
+        );
+      apis.openPulls([7, 8, 9, 10]);
+      const held = Promise.withResolvers<void>();
+      const killed = Promise.withResolvers<void>();
+      state.app = async (request) => {
+        if (request.method !== "POST") return undefined;
+        if (!/^query JigPull\b/.test(await queryOf(request))) return undefined;
+        held.resolve();
+        await killed.promise;
+        return new Response("unavailable", { status: 503 });
+      };
+      const sources = sourcesConfig(cwd, apis.registry);
+      await using anchor = await provisionAnchor(postgres ?? "");
+      writeFileSync(config.recoveryUrlFile, anchor.writer);
+      writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
+      run("provision", { sources });
+      clock.set(-HOLD_MS);
+      const start = { ...apis.start, overrides: { sources } };
+      const known = () =>
+        readHub(config.databasePath, (db) =>
+          db
+            .query<{ item: string }, [string]>(
+              "SELECT item FROM source_item WHERE p=?",
+            )
+            .all(REPO_PARTITION),
+        );
+      // The listing is kept, and no pull request on it was read yet.
+      await serve(() => held.promise, { ...start, crash: true });
+      expect(known()).toEqual([]);
+      delete state.app;
+      killed.resolve();
+      await serve(async () => {
+        await until("every open pull request", () => known().length === 4);
+      }, start);
+    });
+  },
+  90_000,
 );

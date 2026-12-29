@@ -6,6 +6,7 @@ import {
   openFirstRun,
   planChange,
   provisionHub,
+  REPO,
 } from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { agentLog } from "./harness/session.ts";
@@ -23,6 +24,24 @@ const HOLD_MS = 360_000;
 const postgres = process.env.JIG_HUB_POSTGRES_TEST_URL;
 export const isSkipped =
   !postgres || !hasUserManager || skipsIsolation("the first run");
+
+/** The programs whose host joins with `slots`, whatever its limit is. */
+const enrolling = (program: Program, slots: number): Program => ({
+  ...program,
+  enrollment(...place) {
+    const programs = program.enrollment(...place);
+    return {
+      ...programs,
+      join: () =>
+        programs.join({
+          role: "dispatcher",
+          label: "runner",
+          scope: { repositories: [REPO], queues: ["default"] },
+          slots,
+        }),
+    };
+  },
+});
 
 /** For the suite of one test file, which starts after the file is read. */
 export function firstRunOf(getSuite: () => Suite) {
@@ -46,10 +65,16 @@ export function firstRunOf(getSuite: () => Suite) {
     ) => Promise<void>,
     baseBranch?: string,
     extra?: Parameters<typeof openFirstRun>[3],
+    enrolledSlots = 1,
   ) {
     await withProgram(async (program: Program) => {
       const { clock } = program;
-      await using world = await openFirstRun(getSuite(), program, {}, extra);
+      await using world = await openFirstRun(
+        getSuite(),
+        enrolling(program, enrolledSlots),
+        {},
+        extra,
+      );
       const { sources } = world;
       if (baseBranch !== undefined)
         for (const repo of sources.github.repositories)

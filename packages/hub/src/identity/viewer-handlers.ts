@@ -6,6 +6,8 @@ import {
   repositoriesWith,
   wholeFleetAccess,
 } from "../core/viewer/access.ts";
+import type { ApiDescribeRequest } from "@jig/protocol/api-describe";
+import { apiDescription } from "@jig/protocol/api-description";
 import { cli } from "@jig/protocol/bindings/cli";
 import type { ViewerHelloRequest } from "@jig/protocol/contract";
 import {
@@ -119,6 +121,11 @@ export function viewerHandlers(
     });
   };
 
+  const serveDescription: HubHandler = ({ message }) =>
+    reply(context, message as ApiDescribeRequest, "api.describe", {
+      description: apiDescription,
+    });
+
   const serveToken: HubHandler = async (request) => {
     const message = request.message as TokenMessage;
     const payload = viewerValue(
@@ -170,5 +177,8 @@ export function viewerHandlers(
       TOKEN_OPERATIONS.map((operation) => [operation, serveToken]),
     ),
   };
-  return { feed, auth: { ...feed, "auth.session.manage": serveSession } };
+  return {
+    feed: { ...feed, "api.describe": serveDescription },
+    auth: { ...feed, "auth.session.manage": serveSession },
+  };
 }

@@ -1,7 +1,5 @@
-// Scope: Private Use Area markers and outline-preserving binary halving shared
-// by Markdown readers that recover source offsets from `Bun.markdown.render`.
-
-import type { TrimRange } from "./markdown-refs.ts";
+// Scope: Private Use Area markers and outline-preserving binary halving used
+// by `lib/markdown-links.ts` to recover source offsets from `Bun.markdown.render`.
 
 /** A Markdown file whose places cannot be marked because it holds every PUA character. */
 class UnmarkableMarkdownError extends Error {}
@@ -15,7 +13,7 @@ const MARKED_RENDERS = 64;
 const PUA_CHARS = /[\uE000-\uF8FF\u{F0000}-\u{FFFFD}\u{100000}-\u{10FFFD}]/gu;
 
 /** Encodes, reads and strips fixed-width Private Use Area markers. */
-export interface MarkerCodec {
+interface MarkerCodec {
   write: (id: number) => string;
   readStart: (text: string) => number | undefined;
   readEnd: (text: string) => number | undefined;
@@ -138,50 +136,4 @@ export function keepOutline<T>(
   };
   grow([], ids);
   return last;
-}
-
-/** Text to insert at an offset of a document. */
-export interface LabelInsertion {
-  at: number;
-  text: string;
-}
-
-/**
- * `content` between `rangeStart` and `rangeEnd` with `insertions` written at
- * their offsets and the `trims` ranges left out.
- */
-export function applyInsertionsAndTrims(
-  content: string,
-  insertions: LabelInsertion[],
-  trims: TrimRange[],
-  rangeStart = 0,
-  rangeEnd = content.length,
-): string {
-  const sortedIns = insertions
-    .filter((ins) => ins.at >= rangeStart && ins.at <= rangeEnd)
-    .sort((a, b) => a.at - b.at);
-  const sortedTrims = trims
-    .filter((t) => t.start >= rangeStart && t.end <= rangeEnd)
-    .sort((a, b) => a.start - b.start);
-  let out = "";
-  let cursor = rangeStart;
-  let iIdx = 0;
-  let tIdx = 0;
-  while (iIdx < sortedIns.length || tIdx < sortedTrims.length) {
-    const ins = sortedIns[iIdx];
-    const trim = sortedTrims[tIdx];
-    if (ins !== undefined && (trim === undefined || ins.at <= trim.start)) {
-      if (ins.at > cursor) out += content.slice(cursor, ins.at);
-      out += ins.text;
-      cursor = Math.max(cursor, ins.at);
-      iIdx += 1;
-      continue;
-    }
-    if (trim !== undefined) {
-      if (trim.start > cursor) out += content.slice(cursor, trim.start);
-      cursor = Math.max(cursor, trim.end);
-      tIdx += 1;
-    }
-  }
-  return out + content.slice(cursor, rangeEnd);
 }

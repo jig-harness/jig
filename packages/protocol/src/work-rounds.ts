@@ -33,6 +33,7 @@ import {
   boundedString,
   closed,
   DIGEST_PATTERN,
+  either,
   IDENTIFIER_PATTERN,
   listOf,
   literal,
@@ -70,33 +71,13 @@ const WITHDRAWN_COUNT = closed({
   atMs: safeInt(0),
 });
 
-function roundMeasuredCount(
-  value: unknown,
-  at: string,
-):
-  | { readonly ok: true; readonly value: RoundMeasuredCount }
-  | { readonly ok: false; readonly at: string } {
-  if (typeof value !== "object" || value === null || Array.isArray(value))
-    return { ok: false, at };
-  switch ((value as { kind?: unknown }).kind) {
-    case "measured":
-      return MEASURED_COUNT(value, at);
-    case "absent":
-      return ABSENT_COUNT(value, at);
-    case "withheld":
-      return WITHHELD_COUNT(value, at);
-    case "withdrawn":
-      return WITHDRAWN_COUNT(value, at);
-    default:
-      return { ok: false, at };
-  }
-}
-
-export type RoundMeasuredCount =
-  | ReadShape<typeof MEASURED_COUNT>
-  | ReadShape<typeof ABSENT_COUNT>
-  | ReadShape<typeof WITHHELD_COUNT>
-  | ReadShape<typeof WITHDRAWN_COUNT>;
+const roundMeasuredCount = either(
+  MEASURED_COUNT,
+  ABSENT_COUNT,
+  WITHHELD_COUNT,
+  WITHDRAWN_COUNT,
+);
+export type RoundMeasuredCount = ReadShape<typeof roundMeasuredCount>;
 
 const WORK_ROUND = closed(
   {
@@ -167,7 +148,17 @@ export const WORK_ROUNDS_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["work.read"],
-  request: { kind: "work.rounds", check: isWorkRoundsRequest },
-  replies: [{ kind: "work.rounds", check: isWorkRoundsReply }],
+  request: {
+    kind: "work.rounds",
+    check: isWorkRoundsRequest,
+    schema: WORK_ROUNDS_REQUEST.schema,
+  },
+  replies: [
+    {
+      kind: "work.rounds",
+      check: isWorkRoundsReply,
+      schema: WORK_ROUNDS_REPLY.schema,
+    },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;

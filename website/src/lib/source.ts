@@ -178,3 +178,45 @@ export function leadOf(text: string): string {
 export function moduleIds(text: string): string[] {
   return [...new Set(text.match(/\bM\d+\b/g) ?? [])];
 }
+
+/** The anchor GitHub gives a heading, so links written for the repository land. */
+export function headingId(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[`*[\]()]/g, "")
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .trim()
+    .replace(/\s/g, "-");
+}
+
+/** Every anchor a document offers: its headings', and the ids it writes out. */
+export function anchorsOf(markdown: string): Set<string> {
+  const anchors = new Set<string>();
+  const root = fromMarkdown(withoutFrontMatter(markdown));
+  for (const node of root.children) {
+    if (node.type !== "heading") continue;
+    const from = node.children[0]?.position?.start.offset;
+    const to = node.children.at(-1)?.position?.end.offset;
+    if (from === undefined || to === undefined) continue;
+    const id = headingId(markdown.slice(from, to));
+    let unique = id;
+    for (let n = 1; anchors.has(unique); n++) unique = `${id}-${n}`;
+    anchors.add(unique);
+  }
+  for (const html of htmlIn(root))
+    for (const [, id] of html.matchAll(/<a\s+id="([^"]+)"/g))
+      if (id) anchors.add(id);
+  return anchors;
+}
+
+interface MarkdownNode {
+  type: string;
+  value?: string;
+  children?: MarkdownNode[];
+}
+
+/** The HTML a document carries, comments and code aside. */
+function htmlIn({ type, value = "", children = [] }: MarkdownNode): string[] {
+  if (type === "html") return value.startsWith("<!--") ? [] : [value];
+  return children.flatMap(htmlIn);
+}

@@ -54,6 +54,8 @@ const MINUTE_MS = 60_000;
 const EVERY_RUN_MS = 10 * MINUTE_MS;
 const SLOW_MS = 170_000;
 const LONGEST_WAIT_MS = 60 * MINUTE_MS;
+/** A change of the account that takes longer was cut short, and is told. */
+const HAND_OVER_MS = 2 * MINUTE_MS;
 /** A timer's run may come a little early. */
 const EARLY_RUN_MS = 10_000;
 
@@ -251,12 +253,25 @@ async function attempt(
   }
 }
 
-/** What this run finds and does. Undefined where it only waits after a failure
- * that was told already. */
+/** Whether another account has just taken the sign-in over. This run then has
+ * the settings of the one before, until the change puts the new ones in place. */
+function isHandedOver({ clientId }: JiraSignInConfig, held: SignIn): boolean {
+  const nowMs = Temporal.Now.instant().epochMilliseconds;
+  return (
+    held.clientId !== clientId &&
+    held.earlierAccounts !== undefined &&
+    isWithin(msOf(held.consentedAt), nowMs, HAND_OVER_MS)
+  );
+}
+
+/** What this run finds and does. Undefined where it only waits: after a
+ * failure that was told already, or for a change of the account to end. */
 async function renewDue(
   config: JiraSignInConfig,
   admit: Admit,
 ): Promise<Standing | undefined> {
+  const found = readSignIn(config, { anyClient: true });
+  if (found && isHandedOver(config, found)) return undefined;
   const held = readSignIn(config);
   if (!held)
     throw new RenewalProblem(

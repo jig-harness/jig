@@ -7,6 +7,7 @@ import {
   type Registry,
   SCHEMA_DIALECT,
 } from "../../src/contract/index.ts";
+import { apiDescription } from "./api-description.ts";
 import { bindingModule, bindingPlan } from "./bindings.ts";
 import { chapter } from "./chapters.ts";
 import { contractProblems } from "./checks.ts";
@@ -153,6 +154,11 @@ export function contractOutputs(
       outputs.set(
         "contract/bindings/mcp-tools.ts",
         mcpToolModule(binding, docs),
+      );
+    if (binding.declaration.name === "cli")
+      outputs.set(
+        "contract/api-description.ts",
+        `${HEADER}export const apiDescription: Readonly<Record<string, unknown>> = ${JSON.stringify(apiDescription(binding, docs))};\n`,
       );
   }
   outputs.set(

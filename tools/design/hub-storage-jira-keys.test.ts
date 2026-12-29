@@ -1,374 +1,35 @@
 // Scope: Jira outbound breaker and hourly budget key carry-over across the
 // legacy `jira-reads` key and site-scoped `jira-reads.<cloudId>` keys on both
-// SQLite and PostgreSQL: operator hold, automatic hold, and hourly grants
-// across {old, new, both} x {same cloudId, changed cloudId, none}.
+// SQLite and PostgreSQL: which hold wins, what is left of a budget, and how a
+// hold ends. `hub-storage-jira-keys-matrix.test.ts` has every combination.
 import { expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import type { Fetch } from "../../packages/hub/src/adapters/sources/http.ts";
 import { createScriptedClock } from "../../packages/hub/src/core/__tests__/scripted-clock.ts";
-import type { BreakerRecord } from "../../packages/hub/src/core/breaker.ts";
-import { connectSources } from "../../packages/hub/src/program/sources.ts";
-import {
-  jiraBase,
-  jiraInstanceId,
-  readSources,
-  readSourceSecrets,
-  type SourcesConfig,
-} from "../../packages/hub/src/program/sources-config.ts";
-import {
-  jiraKey,
-  KEYS,
-} from "../../packages/hub/src/program/source-breakers.ts";
-import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
-import {
-  CLOUD_ID,
-  JIRA_TOKEN,
-  jiraConfig,
-  PROJECT_ID,
-} from "../packages/hub-jira-fixture.ts";
-import {
-  LINEAR_PARTITION,
-  REPO,
-  REPO_ID,
-  TEAM,
-  WORKSPACE,
-} from "../packages/hub-linear-fixture.ts";
-import { withoutRegistry } from "../packages/hub-sources-fixture.ts";
-import { initial, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
+import { KEYS } from "../../packages/hub/src/program/source-breakers.ts";
+import { PROJECT_ID } from "../packages/hub-jira-fixture.ts";
+import { REPO_ID, TEAM } from "../packages/hub-linear-fixture.ts";
+import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 import { startOutbound } from "./hub-storage-outbound-fixture.ts";
-
-const CLOUD_A = CLOUD_ID;
-const CLOUD_B = "22222222-2222-3333-4444-555555555555";
-const DEST_A = jiraBase({ cloudId: CLOUD_A });
-const DEST_B = jiraBase({ cloudId: CLOUD_B });
-const NEW_KEY_A = jiraKey({ cloudId: CLOUD_A });
-const NEW_KEY_B = jiraKey({ cloudId: CLOUD_B });
-const HOUR_MS = 3_600_000;
-const NOW_MS = 1_760_000_000_000;
-const WINDOW_START_MS = NOW_MS - (NOW_MS % HOUR_MS);
-const CALLS_PER_HOUR = 137;
-const ISSUE_ID = "20001";
-
-type StateKind = "operator" | "automatic" | "budget-spent";
-type WrittenUnder = "old" | "new" | "both";
-type ConfigCloud = "same" | "changed" | "none";
-
-const operatorRecord = (
-  key: string,
-  heldSinceAtMs = NOW_MS - 60_000,
-): BreakerRecord => ({
-  key,
-  revision: 0,
-  recoveryEpoch: 0,
-  probeGeneration: 1,
-  failures: 2,
-  state: "operator",
-  cause: "server-fault",
-  heldSinceAtMs,
-  nextProbeAtMs: null,
-  probe: null,
-});
-
-const automaticRecord = (
-  key: string,
-  heldSinceAtMs = NOW_MS - 60_000,
-  nextProbeAtMs = NOW_MS + 60_000,
-): BreakerRecord => ({
-  key,
-  revision: 0,
-  recoveryEpoch: 0,
-  probeGeneration: 1,
-  failures: 1,
-  state: "open",
-  cause: "server-fault",
-  heldSinceAtMs,
-  nextProbeAtMs,
-  probe: null,
-});
-
-const closedRecord = (key: string): BreakerRecord => ({
-  key,
-  revision: 0,
-  recoveryEpoch: 0,
-  probeGeneration: 1,
-  failures: 0,
-  state: "closed",
-  cause: null,
-  heldSinceAtMs: null,
-  nextProbeAtMs: null,
-  probe: null,
-});
-
-const readyJiraResponse = () =>
-  new Response(
-    JSON.stringify({
-      id: ISSUE_ID,
-      key: "PROJ-1",
-      fields: {
-        project: { id: PROJECT_ID, key: "PROJ" },
-        status: {
-          name: "To Do",
-          statusCategory: { key: "new" },
-        },
-        assignee: null,
-      },
-    }),
-    { status: 200, headers: { "content-type": "application/json" } },
-  );
-
-const readyLinearResponse = () =>
-  new Response(
-    JSON.stringify({
-      data: {
-        organization: { id: WORKSPACE },
-        issue: {
-          id: "issue-1",
-          team: { id: TEAM },
-          state: { type: "unstarted" },
-          assignee: null,
-        },
-      },
-    }),
-    { status: 200, headers: { "content-type": "application/json" } },
-  );
-
-function buildConfig(
-  dir: string,
-  cloud: ConfigCloud,
-  breakers?: readonly { readonly key: string; readonly safeCheck: boolean }[],
-): SourcesConfig {
-  const raw = withoutRegistry(dir);
-  const base = {
-    ...raw,
-    linear: { ...raw.linear, teamRepositories: { [TEAM]: REPO_ID } },
-  };
-  if (cloud === "none") return readSources(base);
-  const tokenFile = join(dir, "jira-token");
-  writeFileSync(tokenFile, `${JIRA_TOKEN}\n`, { mode: 0o600 });
-  const cloudId = cloud === "same" ? CLOUD_A : CLOUD_B;
-  return readSources({
-    ...base,
-    jira: {
-      ...jiraConfig(tokenFile, { callsPerHour: CALLS_PER_HOUR }),
-      cloudId,
-    },
-    ...(breakers ? { breakers } : {}),
-  });
-}
-
-async function seedOutbound(
-  hub: Awaited<ReturnType<typeof startOutbound>>["hub"],
-  state: StateKind,
-  written: WrittenUnder,
-  clock: ReturnType<typeof createScriptedClock>,
-  options: {
-    readonly bothNewClosed?: boolean;
-    readonly newTarget?: { readonly key: string; readonly destination: string };
-    readonly oldUnits?: number | undefined;
-    readonly newUnits?: number | undefined;
-  } = {},
-) {
-  const newTarget = options.newTarget ?? {
-    key: NEW_KEY_A,
-    destination: DEST_A,
-  };
-  const oldTarget = { key: KEYS.jira, destination: DEST_A };
-
-  if (state === "operator" || state === "automatic") {
-    const makeHold = state === "operator" ? operatorRecord : automaticRecord;
-    if (written === "old" || written === "both") {
-      const res = await hub.decideBreaker(oldTarget, clock.wallMs, () => ({
-        next: makeHold(oldTarget.key, NOW_MS - 120_000),
-        answer: null,
-      }));
-      expect(res.ok).toBe(true);
-    }
-    if (written === "new" || written === "both") {
-      const next =
-        written === "both" && options.bothNewClosed
-          ? closedRecord(newTarget.key)
-          : makeHold(newTarget.key, NOW_MS - 60_000);
-      const res = await hub.decideBreaker(newTarget, clock.wallMs, () => ({
-        next,
-        answer: null,
-      }));
-      expect(res.ok).toBe(true);
-    }
-    return;
-  }
-
-  // state === "budget-spent"
-  if (written === "old" || written === "both") {
-    const units =
-      options.oldUnits ??
-      (written === "both" ? Math.floor(CALLS_PER_HOUR / 2) : CALLS_PER_HOUR);
-    const res = await hub.grantOutbound({
-      ...oldTarget,
-      windowStartAtMs: WINDOW_START_MS,
-      limit: CALLS_PER_HOUR,
-      atLeast: units,
-      block: units,
-      nowMs: NOW_MS,
-    });
-    expect(res).toEqual({
-      ok: true,
-      answer: { kind: "granted", units },
-    });
-  }
-  if (written === "new" || written === "both") {
-    const units =
-      options.newUnits ??
-      (written === "both"
-        ? CALLS_PER_HOUR - Math.floor(CALLS_PER_HOUR / 2)
-        : CALLS_PER_HOUR);
-    const res = await hub.grantOutbound({
-      ...newTarget,
-      windowStartAtMs: WINDOW_START_MS,
-      limit: CALLS_PER_HOUR,
-      atLeast: units,
-      block: units,
-      nowMs: NOW_MS,
-    });
-    expect(res).toEqual({
-      ok: true,
-      answer: { kind: "granted", units },
-    });
-  }
-}
-
-async function openConnected(
-  f: ReturnType<typeof recoveryFixture>,
-  clock: ReturnType<typeof createScriptedClock>,
-  config: SourcesConfig,
-  customFetch: Fetch,
-) {
-  const process = await startOutbound(f, clock);
-  const { hub } = process;
-  if (config.jira) {
-    await hub.addPartition(trackerPartition(jiraInstanceId(config.jira)));
-  }
-  await hub.addPartition(LINEAR_PARTITION);
-  const intake = connectSources({
-    config,
-    secrets: readSourceSecrets(config),
-    instanceId: initial.instanceId,
-    storage: hub,
-    clock,
-    fetch: customFetch,
-    onDefect: () => undefined,
-  });
-  if (config.jira) await intake.bindings.bind(PROJECT_ID, "operator", REPO);
-  await intake.bindings.bind(TEAM, "operator", REPO);
-  return { process, hub, intake };
-}
-
-const STATES: readonly StateKind[] = ["operator", "automatic", "budget-spent"];
-const WRITTENS: readonly WrittenUnder[] = ["old", "new", "both"];
-const CLOUDS: readonly ConfigCloud[] = ["same", "changed", "none"];
-
-for (const state of STATES) {
-  for (const written of WRITTENS) {
-    for (const cloud of CLOUDS) {
-      test(`matrix: ${state} x ${written} x ${cloud}`, async () => {
-        using f = recoveryFixture();
-        const clock = createScriptedClock({ wallMs: NOW_MS });
-        {
-          using seedProc = await startOutbound(f, clock);
-          await seedOutbound(seedProc.hub, state, written, clock);
-        }
-
-        const breakers =
-          cloud !== "none" && state === "operator"
-            ? [{ key: KEYS.jira, safeCheck: false }]
-            : undefined;
-        const config = buildConfig(f.dir, cloud, breakers);
-        const sentUrls: string[] = [];
-        const { process, intake } = await openConnected(
-          f,
-          clock,
-          config,
-          async (url) => {
-            const href = String(url);
-            sentUrls.push(href);
-            return new URL(href).hostname === "api.atlassian.com"
-              ? readyJiraResponse()
-              : readyLinearResponse();
-          },
-        );
-        using _proc = process;
-
-        if (cloud === "none") {
-          expect(intake.issues?.jira).toBeUndefined();
-          const healthBefore = intake.sourceHealth([
-            REPO_ID,
-          ]).hubCircuitBreakers;
-          expect(healthBefore).toEqual({ complete: true, holds: [] });
-          const start = await intake.issues?.linear?.startOf?.(
-            TEAM,
-            "issue-1",
-            new AbortController().signal,
-          );
-          expect(start).toBe("ready");
-          expect(
-            sentUrls.filter((u) => new URL(u).hostname === "api.atlassian.com"),
-          ).toEqual([]);
-          expect(sentUrls).toHaveLength(1);
-          expect(intake.sourceHealth([REPO_ID]).hubCircuitBreakers).toEqual({
-            complete: true,
-            holds: [],
-          });
-          return;
-        }
-
-        const activeKey = cloud === "same" ? NEW_KEY_A : NEW_KEY_B;
-        const expectHeld = cloud === "same" && state !== "budget-spent";
-        const expectSend = cloud === "changed";
-
-        const healthBefore = intake.sourceHealth([REPO_ID]).hubCircuitBreakers;
-        expect(healthBefore.complete).toBe(true);
-        if (expectHeld) {
-          expect(healthBefore.holds).toHaveLength(1);
-          expect(healthBefore.holds[0]).toMatchObject({
-            scopeId: activeKey,
-            cause: "server-fault",
-            recovery:
-              state === "operator" ? { state: "operator" } : { state: "open" },
-          });
-        } else {
-          expect(healthBefore.holds).toEqual([]);
-        }
-
-        const start = await intake.issues?.jira?.startOf?.(
-          PROJECT_ID,
-          ISSUE_ID,
-          new AbortController().signal,
-        );
-        if (expectSend) {
-          expect(start).toBe("ready");
-          expect(sentUrls).toHaveLength(1);
-          expect(sentUrls[0]).toContain(`/ex/jira/${CLOUD_B}/`);
-        } else {
-          expect(start).toBeUndefined();
-          expect(sentUrls).toHaveLength(0);
-        }
-
-        const healthAfter = intake.sourceHealth([REPO_ID]).hubCircuitBreakers;
-        expect(healthAfter.complete).toBe(true);
-        if (expectHeld) {
-          expect(healthAfter.holds).toHaveLength(1);
-          expect(healthAfter.holds[0]).toMatchObject({
-            scopeId: activeKey,
-            recovery:
-              state === "operator" ? { state: "operator" } : { state: "open" },
-          });
-        } else {
-          expect(healthAfter.holds).toEqual([]);
-        }
-      });
-    }
-  }
-}
+import {
+  CALLS_PER_HOUR,
+  DEST_A,
+  DEST_B,
+  ISSUE_ID,
+  NEW_KEY_A,
+  NEW_KEY_B,
+  NOW_MS,
+  STATES,
+  WINDOW_START_MS,
+  automaticRecord,
+  buildConfig,
+  closedRecord,
+  jiraStartOf,
+  linearStartOf,
+  openConnected,
+  operatorRecord,
+  readyJiraResponse,
+  readyLinearResponse,
+  seedOutbound,
+} from "./hub-storage-jira-keys-fixture.ts";
 
 test("same cloudId: operator hold under old key beats a closed or automatic record under new key", async () => {
   for (const newKind of ["closed", "open"] as const) {
@@ -416,7 +77,7 @@ test("same cloudId: operator hold under old key beats a closed or automatic reco
       holds: [{ scopeId: NEW_KEY_A, recovery: { state: "operator" } }],
     });
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -455,7 +116,7 @@ test("same cloudId: operator hold under old key with default safeCheck resumes t
     holds: [{ scopeId: NEW_KEY_A, recovery: { state: "operator" } }],
   });
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -494,21 +155,21 @@ test("same cloudId: partial hourly budget under old key or both continues to the
 
     // Exactly 2 requests remain in the current hour, then the 3rd is refused without sending.
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
       ),
     ).toBe("ready");
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
       ),
     ).toBe("ready");
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -553,7 +214,7 @@ test("changed cloudId: old site under jira-reads never blocks new site, while ne
     using _proc = process;
 
     expect(
-      await intake.issues?.jira?.startOf?.(
+      await jiraStartOf(intake)(
         PROJECT_ID,
         ISSUE_ID,
         new AbortController().signal,
@@ -599,7 +260,7 @@ async function assertAutomaticHoldRecovers(
     holds: [{ scopeId: NEW_KEY_A, recovery: { state: "open" } }],
   });
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -623,7 +284,7 @@ async function assertAutomaticHoldRecovers(
 
   const beforeStart = sent;
   expect(
-    await intake.issues?.jira?.startOf?.(
+    await jiraStartOf(intake)(
       PROJECT_ID,
       ISSUE_ID,
       new AbortController().signal,
@@ -653,11 +314,7 @@ test("Jira off: Linear alone writes only linear-reads outbound rows and identica
   using _proc = process;
 
   expect(
-    await intake.issues?.linear?.startOf?.(
-      TEAM,
-      "issue-1",
-      new AbortController().signal,
-    ),
+    await linearStartOf(intake)(TEAM, "issue-1", new AbortController().signal),
   ).toBe("ready");
   expect(urls).toEqual(["https://api.linear.app/graphql"]);
   const rows = f.db

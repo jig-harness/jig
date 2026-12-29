@@ -418,7 +418,7 @@ can be added post-cutover without breaking clients:
 
 ### The API for agents
 
-Planned, not built. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
+`api.describe` is built. The rest is planned. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
 says what it is for, which rules are defaults and which scenarios prove it. This
 section says how it goes over the wire.
 
@@ -447,8 +447,10 @@ and the [common rules](#common-schema-and-wire-rules).
   covers a host's configuration and ownership (`OP-EXT-18`, `OP-EXT-19`).
   Neither includes the other.
 - **The description** is an [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1
-  document in the reply's payload, generated from the definitions in
-  `packages/protocol`. That version
+  document in the reply's payload, under `description`, generated from the
+  definitions in `packages/protocol`. Which calls a token can make is decided in
+  [`token-calls.ts`](../../packages/protocol/src/token-calls.ts), and a call that is
+  not decided there is refused to every token. That version
   uses the JSON Schema draft that the contract already uses.
 - **`export.start`** takes the collections and returns the header: schema
   version, time, instance, the classes left out, a cursor for `viewer.changes`

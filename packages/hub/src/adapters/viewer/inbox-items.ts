@@ -39,6 +39,7 @@ import {
   sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
+import { withoutNames } from "./shown-names.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
@@ -855,7 +856,8 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      found.push(...workEntries(work, repoId, access, nowMs, escalated));
+      const shown = withoutNames(work, access, repoId);
+      found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)
