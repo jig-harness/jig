@@ -1899,6 +1899,75 @@ the runner makes a missing cap or an older Hub stop its launches. Without
 configuration that has it: before you return to one, take out `spendCaps` and the
 metered runners.
 
+#### Whose accounts may pay
+
+Without a setting, every account that a host lists may run work, and may step in
+when another one is at its limit, whoever pays for it. To decide that yourself,
+name the payer of this Hub's work in the Hub configuration and restart the Hub:
+
+```json
+"payer": {
+  "name": "acme",
+  "accounts": ["acme-claude", "acme-codex"],
+  "standIns": [{ "name": "beta", "accounts": ["beta-claude"] }]
+}
+```
+
+`accounts` are the public names that the runners carry as `account.name`. The
+payer's own accounts stand in for each other. The Hub refuses the launch on every
+account that the setting does not list, and on a runner that names no account. So
+give each runner its `account` first, and take a runner that may not pay out of
+the host's file. List no person's own account: the Hub can't tell one from a
+shared account.
+
+A stand-in pays only when every own account is at its limit, is paused, may not
+do the work, or is on no machine that is up. A machine that is merely busy never
+counts. When all own machines are busy, new work waits until an agent ends.
+
+The Hub checks every known placement of each own account when it reserves a
+launch and again before it starts. Unknown means wait.
+
+| Reason | What the Hub reads | When the reason ends |
+| --- | --- | --- |
+| At its limit | The account's limit in the machine's latest report, with an end time still ahead | At that time, or when a new report clears it or the report expires |
+| Paused | The latest report says the machine is paused or draining | When the machine reports that the pause was lifted, or the report expires |
+| May not do the work | The work's repository and stage, the machine's enrollment, the repository's provider policy, and the machine's reported provider routes | When those facts allow the work or no longer prove the exclusion |
+| On no machine that is up | A machine last named the account, and the Hub can account for three minutes of silence in which the machine could have reported | When a machine that may run the account reports, asks for work, or joins and has yet to report |
+
+A machine report expires after two minutes. The Hub starts counting silence
+again after a restart, a standstill or a clock jump. An unknown account name,
+an unexplained limit on the machine, or the end of a sign-in used to read usage
+does not establish any of these reasons. Work names the account that might
+still start. If its name is wrong, correct it in the machine's file or take it
+out of the setting.
+
+A refused launch uses up no try. But a follow-up of a merge that starts no agent
+twelve times in a row goes to a person, also when the payer rule refused it each
+time: for a stand-in that has to wait, after about an hour. Once the setting is
+right, ask for one more with `jig hub work retry`. Work and the machine's card
+name the refused account or runner and the reason: only the administrator can
+end this, or the account only stands in. While a stand-in runs, Work says why. The host passes a
+refused account over for an hour, and a stand-in for five minutes, then asks
+again. So work can start up to an hour after you allowed an account, or at once
+when you restart the host's dispatcher.
+
+Give one sign-in one name, and each account its own `quotaSource`: a host reports
+each sign-in once, under the first name. Otherwise the Hub does not see that the
+own account is free there, and a stand-in may pay as soon as another machine or
+sign-in proves that account unable. Write each name exactly as the runners do:
+`cedar` is not `Cedar`. A Hub that has heard of accounts from its machines logs
+`hub.payer-account-unknown` at the start for each listed account that no machine
+reports. `entry` is its place in the setting, counted from 1.
+
+When you take a payer out, runs under way finish on its account and nothing new
+starts there. The Hub checks the account name in the host's file, not the sign-in
+behind it, and only for work that it starts itself.
+
+The rule holds for hosts of earlier releases too. An earlier Hub refuses a
+configuration that has `payer`, and lets every account pay. Before you return to
+one, take `payer` out of the Hub configuration and the runners that may not pay
+out of each host's file.
+
 ### PostgreSQL for pickup tests
 
 In the managed base branch's `.config/jig.yaml`, declare the PostgreSQL major
@@ -3161,7 +3230,7 @@ These endings came before an agent started:
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
+| `released:runner-budget-exhausted` | The agent's account had no budget left, or [may not pay](#whose-accounts-may-pay) | goes on | goes on | goes on |
 | `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
 
@@ -3732,7 +3801,8 @@ other with `linkSource` `dispatcher`. The host of an attempt, when its lease
 ends, how far its result has come, the pull request it opened and how it ended
 show only to a viewer whose scope shows that host, with `"fleetScope": "all"` or
 through a [team](#teams), and has the capability `health.read` or `fleet.read`,
-and only while the host is enrolled.
+and only while the host is enrolled. Why an account may not pay, or stands in,
+names the accounts only to a viewer of every host.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise. The

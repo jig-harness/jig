@@ -3,6 +3,7 @@
 // them. Both sides share one clock, so a test can move three months.
 import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
 import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
+import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { SQL } from "bun";
 import { strict as assert } from "node:assert";
@@ -318,6 +319,8 @@ export async function openHub(
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
+    /** The accounts whose payers the administrator allowed. */
+    readonly payingAccounts?: PayingAccounts;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -359,6 +362,9 @@ export async function openHub(
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
+    ...(options.payingAccounts
+      ? { payingAccounts: options.payingAccounts }
+      : {}),
   };
   const database = databaseOf(config);
   if (config.postgres) await database.provision();
