@@ -20,7 +20,7 @@ They leave the shipped plugin, local harness and external records intact.
   second copy on another disk. Never start the Hub from a whole-disk or
   virtual-machine snapshot.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
-- [Log shortening and off-host restore](log-shortening.md) proposes how the Hub begins a new recovery log and restores on another machine (not decided).
+- [Log shortening and off-host restore](log-shortening.md) records the decided direction for beginning a new recovery log and restoring on another machine, with the implementation design still undecided.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
 

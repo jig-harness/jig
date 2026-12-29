@@ -1,35 +1,53 @@
 # Shortening the recovery log and restoring on another machine
 
-**Proposal for [#5485](https://github.com/jig-harness/jig/issues/5485) — not decided.**
+**Direction decided for [#5485](https://github.com/jig-harness/jig/issues/5485); implementation design undecided.**
 The [measurement purge promise](README.md#counting-and-trimming) stands.
-How should the Hub replace the log? What may leave the machine, and how
-much work may be lost if the machine fails?
+Nothing is built or switched on by this text, and nothing leaves a computer
+until an owner sets it up.
+
+## Decided direction
+
+- **Starting a new log** — A new log starts by stopping the Hub once and
+  replacing both copies after a checked backup; older backups cannot be used
+  after that. The planned stop of half a minute to four minutes stays an
+  unmeasured estimate. Deleting single entries in place and switching pieces
+  while running were considered and not chosen (reasons in the table below).
+- **Off-host protection** — For a single computer, the first protection is an
+  encrypted backup kept elsewhere every hour; the loss on failure is everything
+  since the last verified backup. A second server that confirms every write is
+  a later choice for teams that may lose nothing.
+- **Scope and open work** — Nothing is built or switched on by this text, and
+  nothing leaves a computer until an owner sets it up. Everything else on this
+  page stays undecided.
 
 ## Why start a fresh log?
 
 One installation reported 11.16 gigabytes in a week ([#5485](https://github.com/jig-harness/jig/issues/5485)).
-Upkeep deletes measurements after a purge or the 28-day window. Recovery
-payloads can still contain the original and deleted rows. The separate
-evidence purge leaves them intact. Database backups omit the log.
+When upkeep removes eligible measurements after a purge or during the 28-day
+clean-up, their old row images can remain in recovery payloads. Some evidence
+stays longer because later facts still need it. Daily and monthly totals have
+separate lifetimes. The separate evidence purge leaves those recovery payloads
+intact. Database backups omit the log.
 
 Sources below are relative to `packages/hub/src`. See
-`storage/measurement/index.ts:147-193`, `storage/measurement/periods.ts:5-6,31-34`,
-`storage/measurement/retention.ts:69-89,292-308`,
+`storage/measurement/index.ts:147-193`, `storage/measurement/periods.ts:5-7,31-34`,
+`storage/measurement/retention.ts:1-4,69-89,144-158,289-326`,
 `storage/row-changes.ts:479-492`, `storage/postgres/functions.ts:317-333`,
 `storage/recovered.ts:330-376`, `recovery-log/sqlite.ts:316-336`,
 `recovery-log/postgres.sql:200-205`, `storage/backup.ts:83-116` and
 `program/provision.ts:19-34`.
 
-| Approach | What it costs |
-| --- | --- |
-| **Replace both copies while stopped (recommended)** | One planned stop (estimated half a minute to four minutes, unmeasured for rotation), room for both sets and a new oldest backup. Keeps ordinary writes append-only. |
-| Delete the prefix in place | Special deletion powers, tracking shared payloads and reclaiming space on both copies. See `recovery-log/sqlite.sql:14-25`, `recovery-log/payload.sql:1-6` and `../README.md:6019-6038`. |
-| Seal segments while serving | Shorter pauses are the aim. Every read, copy and rebuild must prove the order and completeness of the segments. |
+| Approach | Outcome | Reason and cost |
+| --- | --- | --- |
+| **Replace both copies while stopped** | **Chosen** | Starts a new log by stopping the Hub once and replacing both copies after a checked backup; older backups cannot be used after that. Costs one planned stop (estimated at half a minute to four minutes, unmeasured for rotation) and room for both sets, while keeping ordinary writes append-only. |
+| Delete single entries in place (log prefix) | Considered, not chosen | Breaks append-only ordinary writes and requires special deletion powers, tracking shared payloads and reclaiming space on both copies. See `recovery-log/sqlite.sql:14-25`, `recovery-log/payload.sql:1-6` and `../README.md:6019-6038`. |
+| Switch pieces while running (seal segments while serving) | Considered, not chosen | Shorter pauses are the aim, but every read, copy and rebuild must prove the order and completeness of the segments. |
 
 ## Proof before replacing anything
 
-The proposed `rotate-log` must refuse retirement if any proof fails.
-References show what the implementation would extend.
+**Proposed implementation — undecided.** Under the proposal, `rotate-log` must
+refuse retirement if any proof fails. References show what the implementation
+would extend.
 
 | Condition | Required proof |
 | --- | --- |
@@ -42,7 +60,8 @@ References show what the implementation would extend.
 
 ## A stop at any point
 
-Keep one authoritative rotation record outside the replaceable stores.
+**Proposed implementation — undecided.** Under the proposal, keep one
+authoritative rotation record outside the replaceable stores.
 Atomically persist each phase with the instance, log IDs, paths, fences,
 proofs and cleanup list. Keep it outside the machine for off-host restore.
 All commands must lock and check it. Block older
@@ -79,8 +98,9 @@ sequence per log. Today's checks assume the prefix exists
 
 ## Where removed rows go
 
-Seed only the base, heads, coordinator, stopped run, authority advances,
-spent IDs, purge markers and verified unpurged evidence. Require empty
+**Proposed implementation — undecided.** Under the proposal, seed only the
+base, heads, coordinator, stopped run, authority advances, spent IDs, purge
+markers and verified unpurged evidence. Require empty
 `recovery_entry` and `recovery_payload` on both copies. Rebuild only from a
 verified replica of the active log ID (`recovery-log/anchor.sql:2-20`, `recovery-log/payload.sql:1-31`).
 
@@ -101,9 +121,16 @@ can go undetected (`../README.md:228-233,6128-6130`).
 
 ## Restore on another machine
 
-**Advice** — For zero loss, keep the PostgreSQL log and synchronous standby
-in separate failure domains away from the Hub. Offer archive recovery only
-with an agreed loss limit. Require permission before exporting logs or evidence.
+**Direction decided; implementation design undecided.** For a single computer,
+the first protection is an encrypted backup kept elsewhere every hour; the loss
+on failure is everything since the last verified backup. A second server that
+confirms every write is a later choice for teams that may lose nothing. Nothing
+leaves a computer until an owner sets it up.
+
+The procedure, matrix and safeguards below are an undecided proposal for
+implementing those off-host models (for zero loss, keeping a PostgreSQL
+recovery log and synchronous standby in separate failure domains away from the
+Hub).
 
 1. Permanently exclude the previous writer. Recover the approved package,
    configuration, instance identity, keys and current rotation record from
@@ -148,6 +175,6 @@ before acknowledging changes. Apply these safeguards before serving.
 Refuse on any gap. A stale archive alone cannot prove them
 (`recovery-log/payload.sql:8-31`, `storage/recover.ts:237-260,578-609`).
 Advance beyond all prior generations and epochs. Save and verify the chosen
-set at rotation and often enough to meet the agreed limit. Stop writes
-when the last verified recovery point reaches that age. Otherwise the loss
-has no fixed bound.
+set at rotation and on the hourly schedule. Stopping writes when the last
+verified recovery point reaches an age cap is an undecided option for a hard
+bound; without that cap, the loss is everything since the last verified backup.
