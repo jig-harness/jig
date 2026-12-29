@@ -1231,6 +1231,40 @@ After a dispatcher restart, resuming a pickup requires the Hub to have already
 recorded its proposal. The saved files remain available in either case if the
 attempt ends before publication.
 
+When the disk refuses a write that a finished attempt needs, because it is full,
+read only or failing, the dispatcher keeps the attempt, its workspace and its
+lease, and makes the same write again, at most 30 seconds later each time. It logs
+`waiting-for-disk` with the attempt and the disk's error code, and
+`disk-takes-writes` when it goes on. Meanwhile the other agents work on, the host
+takes no new work, and its card in Health says that the disk refuses writes and
+which results wait for it. It names a result only to a viewer who may read that
+work. A hold, a stop or a lost lease counts as at any other
+time. Free some space, and the result is published without a second run. Until
+then, do not restart the dispatcher: a result that the disk never took is known
+to this process alone. After a restart its attempt is spent, what the agent left
+stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
+that directory in `files-kept`. One write is the exception: when the disk
+refuses the note that a push, or the opening of a pull request, was handed over,
+nobody can know whether it happened. A person then decides, and nothing is sent
+twice.
+
+Git does not always say that a disk is full. So when a git command fails on the
+publisher's own copy of a repository, the dispatcher asks the disk itself: less
+than 64 megabytes of free space (more for a large repository), fewer than 1,000 free
+file entries or a refused trial write count as a disk that refuses writes, and
+the result waits. When the disk is well, the dispatcher logs
+`repairing-repository-copy`, repairs the copy and prepares the result again, at
+most twice. Only then does it ask a person. The second repair moves the copy's
+objects to `kept` inside it, because results that wait for approval have their
+commits there. Do not delete that directory while such a result waits. The
+objects are moved aside only once. When they are damaged again after that, and
+the forge can be reached, two repairs are made and a person is asked. The reason
+names the copy's directory: delete it once no result of that repository waits
+for approval or is being published, and the next publication makes the copy
+anew. The patch is kept meanwhile. A host that always has less than 64 megabytes
+of free space takes no new work after a git command failed there, even if the
+patch itself is at fault, until there is room.
+
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs

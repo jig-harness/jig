@@ -731,7 +731,13 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
               state: "open",
               opensUntilAtMs: NOW + 5 * minute,
             },
+            {
+              dependency: "disk:issue-12",
+              state: "open",
+              opensUntilAtMs: null,
+            },
           ],
+          limitedBy: "disk",
         },
       ],
     },
@@ -739,6 +745,10 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
   try {
     await view.settled();
     expect(view.text()).toContain("tracker-a: Held. Next check in 5m");
+    expect(view.text()).toContain(
+      "The disk refuses to keep the result of issue-12: Held. The machine keeps trying",
+    );
+    expect(fact(view.fleet.root, "Limited by")).toBe("Disk refuses writes");
     expect(view.text()).not.toContain("Held for");
     expect(fact(view.fleet.root, "Median attempt")).toBe("No attempts");
   } finally {

@@ -37,6 +37,7 @@ import {
 } from "../../packages/dispatcher/src/publisher/settings.ts";
 import { isWorkerSnapshotFile } from "../../packages/protocol/src/worker-files.ts";
 import { sourceItemOf } from "../../packages/hub/src/storage/work-id.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   DEFAULT_STATES,
   LINEAR_WRITE_KEY_A,
@@ -599,17 +600,18 @@ describe("Linear end-to-end host lifecycle", () => {
     let claimedRefused = 0;
     const rawHostCfg = JSON.parse(readFileSync(world.hostConfigFile, "utf8"));
     const probeState = mkdtempSync(join(tmpdir(), "jig-linear-probe-"));
+    const probeConfig = {
+      ...rawHostCfg,
+      state: probeState,
+      publisherFile: join(world.stateDir, "publisher.json"),
+      attempts: join(probeState, "attempts"),
+      unpublished: join(probeState, "unpublished"),
+      pauseFile: join(probeState, "paused"),
+      registries: {},
+      isPaused: () => false,
+    };
     const effects = hostEffects(
-      {
-        ...rawHostCfg,
-        state: probeState,
-        publisherFile: join(world.stateDir, "publisher.json"),
-        attempts: join(probeState, "attempts"),
-        unpublished: join(probeState, "unpublished"),
-        pauseFile: join(probeState, "paused"),
-        registries: {},
-        isPaused: () => false,
-      },
+      probeConfig,
       "a".repeat(32),
       {
         client: {} as never,
@@ -624,16 +626,10 @@ describe("Linear end-to-end host lifecycle", () => {
     const refusalHost = hostAttempts(
       {
         ...effects,
+        disk: openDisk(),
         config: {
-          ...rawHostCfg,
-          state: probeState,
+          ...probeConfig,
           repositories: { [REPO]: probeState, [OTHER_REPO]: probeState },
-          registries: {},
-          attempts: join(probeState, "attempts"),
-          unpublished: join(probeState, "unpublished"),
-          publisherFile: join(world.stateDir, "publisher.json"),
-          pauseFile: join(probeState, "paused"),
-          isPaused: () => false,
         },
         hub: {
           claim: async () => {
