@@ -178,12 +178,16 @@ two of them apart. The lease, the effect ledger and the marker do.
      app, an automation rule or an author that Jira does not name: this issue
      ends, and the project goes on. So it does when the customer's workflow
      changed one of them inside the entry of our own transition, when our
-     write landed on a value that somebody else had set, and when a person
-     copied a claim marker.
+     write landed on a value that somebody else had set, and when a marker
+     names a lease this Hub never gave out but neither the Hub's account nor
+     an app wrote it, as when a person copies one from another project.
    - **The Hub's own account made a change that no write explains,** or that
      account or an app wrote a marker with a lease this Hub never gave out:
      the project stops until the operator confirms again that nothing else
-     serves it. A marker of an earlier lease of this Hub is only an old try.
+     serves it. A marker of an earlier lease of this Hub is only an old try,
+     and a copy of a marker with a lease of this Hub says nothing new: neither
+     stops anything, and only the one that the Hub's account wrote for the
+     present lease is proof.
 
    If several apply, the strongest stop wins. Another server that works with
    a person's credential and writes no marker looks like that person's own
@@ -196,7 +200,12 @@ two of them apart. The lease, the effect ledger and the marker do.
    its value, and puts back a replaced assignee on the same condition. Anything
    it cannot undo safely it leaves as it is and raises as a need for a
    person. Jira has no conditional write, so an undo could otherwise
-   overwrite a newer change.
+   overwrite a newer change. A small gap stays: a change made between the last
+   read, which comes right before the undo, and the undo itself is overwritten.
+   The history then shows it, as an undo that started from another value than
+   ours. The dispatcher reads the history again after each undo, and raises
+   such a case as a need for a person with the value that was lost; it does
+   not write a third time.
 6. **A lost answer is settled from history** on the next pass, so an
    uncertain write is not made twice. An issue in progress with the marker
    of the Hub's own live lease is the dispatcher's, not someone else's.

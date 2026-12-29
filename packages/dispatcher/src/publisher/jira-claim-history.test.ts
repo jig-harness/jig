@@ -257,6 +257,11 @@ test("marker: an earlier lease of this Hub is an old try", () => {
 test("marker: a copy of ours by anybody else is not ours", () => {
   expect(withMarkers(marker("901", person, "lease-2")).kind).toBe("not-shown");
   expect(withMarkers(marker("901", app, "lease-2")).kind).toBe("not-shown");
+  // Beside ours it says nothing new: its lease is one that this Hub gave out.
+  expect(withMarkers(marker("900", person, "lease-2"), ours)).toMatchObject({
+    kind: "claimed",
+    mayTakeBack: BOTH,
+  });
 });
 
 test("marker: an unknown lease by our account or an app stops the project, by anybody else this issue", () => {
