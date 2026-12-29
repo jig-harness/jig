@@ -38,11 +38,14 @@ const OFF_ON_THE_HUB = /\bJira\b/;
 
 /** What the plugin carries: its folder, and the code its skills run. */
 const PLUGIN = /^(?:plugin|packages\/harness\/src\/(?:skills|shared))\//;
-/** The first that holds a file is the file's part. */
+/** No two hold the same file. Of two with as many files, the first counts. */
 const FOLDERS: readonly [Part, RegExp][] = [
   ["dashboard", /^packages\/app\/src\//],
+  [
+    "hub",
+    /^packages\/(?:hub|dispatcher|front|protocol|harness(?!\/src\/(?:skills|shared)\/))\//,
+  ],
   ["skills", PLUGIN],
-  ["hub", /^packages\/(?:hub|dispatcher|front|protocol|harness)\//],
   ["guides", /^(?:modules|adoption|profiles|principles|docs)\//],
 ];
 const TOOLS =
@@ -53,12 +56,14 @@ const DASHBOARD =
 
 /** By the folder most of its files lie in; the text only sorts what is the hub's. */
 function partOf(text: string, files: readonly string[]): Part | undefined {
-  const counts = new Map<Part, number>();
-  for (const file of files) {
-    const at = FOLDERS.find(([, folder]) => folder.test(file))?.[0];
-    if (at && !/test/.test(file)) counts.set(at, (counts.get(at) ?? 0) + 1);
-  }
-  const part = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const counted = FOLDERS.map(
+    ([part, folder]) =>
+      [
+        part,
+        files.filter((f) => folder.test(f) && !/test/.test(f)).length,
+      ] as const,
+  ).filter(([, n]) => n > 0);
+  const part = counted.sort((a, b) => b[1] - a[1])[0]?.[0];
   if (part !== "hub" && part !== "dashboard") return part;
   if (TOOLS.test(text)) return "tools";
   return DASHBOARD.test(text) ? "dashboard" : part;

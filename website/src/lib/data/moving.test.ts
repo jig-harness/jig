@@ -178,6 +178,25 @@ describe("what changed in each part", () => {
     ]);
   });
 
+  test("a document beside a file of code leaves the note with the code", () => {
+    const root = repository(
+      ["2026-01-01", { "a.txt": "a" }],
+      [
+        "2026-02-01",
+        {
+          "changes/a.md": note(PLAIN),
+          "docs/a.md": "",
+          "packages/hub/a.ts": "",
+        },
+      ],
+      [
+        "2026-02-02",
+        { "changes/b.md": note(LATER), "docs/b.md": "", "plugin/b.ts": "" },
+      ],
+    );
+    expect(newThings(root).map((t) => t.part)).toEqual(["skills", "hub"]);
+  });
+
   test("shows a corrected note's newest text, on the day it came", () => {
     const root = repository(
       ["2026-01-01", { "a.txt": "a" }],
