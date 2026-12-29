@@ -265,7 +265,7 @@ export interface HubSourceRunner {
   readonly waitForReady?: (feedSocket: string, waitMs: number) => Promise<void>;
 }
 
-function hubCommand(options: HubSourceRunner, args: readonly string[]) {
+export function hubCommand(options: HubSourceRunner, args: readonly string[]) {
   return [
     options.bun,
     "--no-env-file",
@@ -301,22 +301,31 @@ export function listHubBindings(
   return parseBindingList(ran.stdout);
 }
 
-export function bindHubSource(
+/** Have the running hub serve a source of its settings, or serve it no more. */
+export function changeHubBinding(
   options: HubSourceRunner,
-  repository: GithubRepositoryIdentity,
+  action: "bind" | "remove",
+  source: string,
 ): void {
   mustRun(
     options.runner,
     hubCommand(options, [
       "bind-source",
       options.paths.hubConfig,
-      "bind",
-      `${repository.owner}/${repository.name}`,
+      action,
+      source,
     ]),
-    `Binding ${repository.owner}/${repository.name} to the hub`,
+    action === "bind"
+      ? `Binding ${source} to the hub`
+      : `Removing the hub's binding of ${source}`,
     hubOptions(options),
   );
 }
+
+export const bindHubSource = (
+  options: HubSourceRunner,
+  { owner, name }: GithubRepositoryIdentity,
+): void => changeHubBinding(options, "bind", `${owner}/${name}`);
 
 export function restartHub(options: HubSourceRunner): void {
   mustRun(
@@ -351,6 +360,22 @@ async function restartAndAwaitHub(
   else if (options.runner === runCommand)
     await waitForHubReady(options.paths.feedSocket, waitMs);
   rmSync(marker, { force: true });
+}
+
+/** Have the hub run with this document, also where a stop came in between. */
+export async function replaceHubConfig(
+  options: HubSourceRunner,
+  document: Record<string, unknown>,
+  waitMs: number,
+): Promise<void> {
+  const { hubConfig } = options.paths;
+  const marker = restartMarkerPath(hubConfig);
+  if (!isDeepStrictEqual(readJson(hubConfig), document)) {
+    writeRestartMarker(marker);
+    writeConfigFile(hubConfig, document);
+  }
+  if (lstatSync(marker, { throwIfNoEntry: false }) !== undefined)
+    await restartAndAwaitHub(options, marker, waitMs);
 }
 
 function bindAndVerify(

@@ -26,7 +26,8 @@ export interface Finding {
     | "front"
     | "people"
     | "groups"
-    | "host name";
+    | "host name"
+    | "jira";
   readonly text: string;
 }
 

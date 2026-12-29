@@ -40,6 +40,7 @@ import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
+import { JIRA_CALLBACK_PATH } from "./jira-callback-path.ts";
 import type { HubListener, HubPrincipal, WebhookSource } from "./types.ts";
 import { WEBHOOK_SOURCES } from "./webhook-events.ts";
 import { object } from "./wire.ts";
@@ -165,9 +166,6 @@ const SIGN_IN_ROUTES = new Map([
   ["/auth/callback", "auth.login.callback"],
 ]);
 
-/** Where Atlassian sends the browser after a consent, on this Hub's own
- * origin. Only the front brings it here. */
-export const JIRA_CALLBACK_PATH = "/sources/jira/callback";
 export const JIRA_CALLBACK_ROUTE = "jira.consent.callback";
 
 /** The routes whose query the Hub reads, beside those of the hosts. */
