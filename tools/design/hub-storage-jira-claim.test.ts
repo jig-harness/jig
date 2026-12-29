@@ -93,15 +93,19 @@ async function world(
     expectedEvidenceRevision: 1,
   };
 
-  async function read(sourceRevision: number, facts: object = {}) {
+  async function read(
+    sourceRevision: number,
+    facts: object = {},
+    { project = PROJECT, item = ITEM } = {},
+  ) {
     expect(
       await hub.recordSourceObservation({
         ...trusted,
         kind: "tracker",
         observation: {
           sourceInstanceId: site,
-          namespace: PROJECT,
-          itemId: ITEM,
+          namespace: project,
+          itemId: item,
           sourceRevision,
           observedAtMs: 220,
           title: "An issue",
@@ -161,6 +165,20 @@ async function world(
 
   let count = 0;
   let pulls = 0;
+  /** Offer the issue again on this read of it. */
+  const offer = (at: typeof position, offerId: string) =>
+    hub.recordWorkOffer({
+      ...runner,
+      workId,
+      offerId,
+      target: JSON.stringify([partition, JSON.stringify([PROJECT, ITEM])]),
+      evidenceRevision: 1,
+      evaluation: 2,
+      remaining: 1,
+      expiresAtMs: 5_000_000,
+      targets: [{ ...branch, ref: `refs/heads/${offerId}` }],
+      inputs: [at],
+    });
   /** Give back what nobody handed over, so that the next question is new. */
   function giveBack() {
     f.db.run("UPDATE exclusive_target SET reservation=NULL");
@@ -245,25 +263,32 @@ async function world(
     make,
     giveBack,
     onIssue,
+    offer,
+    current: () =>
+      hub.readUpToDate({
+        partition,
+        target: JSON.stringify([PROJECT, ITEM]),
+      }),
     async claimIssue() {
       await make(ASSIGN, 110);
       await make(MOVE, 120);
       await make(MARKER, 130);
     },
     /** The pull request of this attempt, in the state its effect is in. */
-    openPull(status: string, attempt = 1) {
+    openPull(status: string, attempt = 1, evidence = {}) {
       if (attempt !== 1) endedAttempt(f, workId, attempt);
       pulls += 1;
       f.db.run(
         `INSERT INTO effect(p,reservation,work_id,attempt_no,invocation,effect_kind,
           target_body,digest,expires_ms,status,evidence,consumed_ms)
-          VALUES ('work',?,?,?,?,'forge.write','{"action":"pr-open"}','digest',900,?,'{}',?)`,
+          VALUES ('work',?,?,?,?,'forge.write','{"action":"pr-open"}','digest',900,?,?,?)`,
         [
           `pull-${pulls}`,
           workId,
           attempt,
           status === "reserved" ? null : String(pulls).repeat(32),
           status,
+          JSON.stringify(evidence),
           status === "reserved" ? null : 220,
         ],
       );
@@ -366,8 +391,25 @@ test("a name of the publication waits for the opened pull request of its attempt
   }
   w.openPull("confirmed-applied", 2);
   await waits();
+  // The owner settled a lost answer by hand: nothing was opened.
+  w.openPull("operator-resolved", 1, {
+    operatorDecision: { decision: "absent" },
+  });
+  await waits();
   w.openPull("confirmed-applied");
   expect(await w.ask(REVIEW)).toMatchObject({ ok: true });
+});
+
+test("a pull request that its owner settled as opened opens the publication's names", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  w.openPull("operator-resolved", 1, {
+    operatorDecision: { decision: "applied" },
+  });
+  expect(await w.ask(ASSIGN)).toEqual(FORBIDDEN);
+  expect(await w.ask(REVIEW)).toMatchObject({ ok: true });
+  w.giveBack();
+  expect(await w.ask(LINK)).toMatchObject({ ok: true });
 });
 
 test.each([`issue:${SITE}::${ITEM}`, `issue:${SITE}:${PROJECT}:${ITEM}:1`])(
@@ -580,6 +622,135 @@ test.each([
     );
   },
 );
+
+// The status keeps its time, so only the assignee's own time can refuse.
+test("an issue that came back is held to the time of the assignment alone", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  await w.make(MOVE, 105);
+  await w.make(ASSIGN, 120);
+  await w.release();
+  const reads = [
+    [119, CLAIMED],
+    [120, CLAIMED],
+  ] as const;
+  expect(await answers(w, reads, async () => w.standing())).toEqual([
+    { dispatched: true, ownClaimStands: undefined },
+    { dispatched: true, ownClaimStands: true },
+  ]);
+});
+
+const ELSEWHERE = { project: "20000" };
+
+test.each([
+  // Jira can date a person's change before our entry.
+  [SITE, 108, DANA, undefined],
+  [SITE, 110, DANA, undefined],
+  [SITE, 119, { ...CLAIMED, state: "Blocked" }, undefined],
+  // What the issue had at the admission, and the first of the two writes.
+  [SITE, 108, {}, true],
+  [SITE, 112, { ...CLAIMED, state: "To Do" }, true],
+  ["0a1b2c3d", 108, DANA, true],
+])(
+  "an issue of %s that came back and at %d showed %j",
+  async (site, at, facts, ownClaimStands) => {
+    using f = recoveryFixture();
+    using w = await world(f, site);
+    await w.make(ASSIGN, 110);
+    await w.make(MOVE, 120);
+    await w.release();
+    await w.read(at, facts);
+    await w.read(130, CLAIMED);
+    expect(w.standing()).toEqual({ dispatched: true, ownClaimStands });
+  },
+);
+
+test("an issue that came back after both statuses is still ours", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  await w.claimIssue();
+  w.openPull("confirmed-applied");
+  await w.make(REVIEW, 140);
+  await w.release();
+  await w.read(135, CLAIMED);
+  await w.read(150, REVIEWED);
+  expect(w.standing()).toEqual({ dispatched: true, ownClaimStands: true });
+});
+
+test("an issue read in another project ends the old project's attempt", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  await w.make(ASSIGN, 110);
+  const all = async () => {
+    const { ok } = await w.ask(MOVE);
+    w.giveBack();
+    return [ok, await w.start(), await w.publish(), w.current()];
+  };
+  const goesOn = [true, "starts", "publishes", true];
+  const ours = { assignee: "Our account", assigneeId: OURS };
+  await w.read(120, ours);
+  expect(await all()).toEqual(goesOn);
+  // Other issues of the other project say nothing about this one.
+  await w.read(130, {}, { ...ELSEWHERE, item: "10043" });
+  await w.read(130, {}, { ...ELSEWHERE, item: "1004" });
+  expect(await all()).toEqual(goesOn);
+  await w.read(130, ours, ELSEWHERE);
+  const refused = [false, STALE.code, STALE.code];
+  expect(await all()).toEqual([...refused, false]);
+  // Moved back: the copy is current again, and the attempt stays ended.
+  const back = await w.read(140, ours);
+  expect(await all()).toEqual([...refused, true]);
+  expect(back.watermark).toBe(3);
+});
+
+test("the publication's writes end too when the issue was moved", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  await w.claimIssue();
+  w.openPull("confirmed-applied");
+  // A second project before and one after it, by name.
+  await w.read(140, CLAIMED, { project: "1" });
+  expect(await w.ask(REVIEW)).toEqual(STALE);
+  expect(await w.ask(LINK)).toEqual(STALE);
+});
+
+test("only a read of the other project at the admission or later counts", async () => {
+  for (const [revision, starts] of [
+    [99, "starts"],
+    [100, STALE.code],
+  ] as const) {
+    using f = recoveryFixture();
+    using w = await world(f);
+    await w.read(revision, {}, ELSEWHERE);
+    expect([await w.start(), w.current()]).toEqual([
+      starts,
+      starts === "starts",
+    ]);
+  }
+});
+
+test("the old project's copy of a moved issue is not offered", async () => {
+  using f = recoveryFixture();
+  using w = await world(f);
+  await w.release();
+  const old = await w.read(110);
+  await w.read(120, {}, ELSEWHERE);
+  expect(await w.offer(old, "offer-old")).toEqual(STALE);
+  const back = await w.read(130);
+  expect(await w.offer(back, "offer-back")).toMatchObject({ ok: true });
+});
+
+test("another source's item of the same ID in another project changes nothing", async () => {
+  using f = recoveryFixture();
+  using w = await world(f, "0a1b2c3d");
+  await w.make(ASSIGN, 110);
+  await w.read(130, {}, ELSEWHERE);
+  expect([await w.start(), await w.publish(), w.current()]).toEqual([
+    "starts",
+    "publishes",
+    true,
+  ]);
+});
 
 const linearRow = (action: string, more: string) =>
   `{"action":"${action}",${more}"bindingAuthorityGeneration":1,"bodyDigest":"${DIGEST}","itemId":"${ITEM}","sourceInstanceId":"0a1b2c3d"`;

@@ -184,6 +184,13 @@ again when it reads the issue. A read that Jira dates before a write's history
 entry counts as older than the write, so if it shows the write's value it ends
 the claim without an agent.
 
+**A moved issue.** Its ID stays and its project changes, so in the new project
+it is other work. Once the Hub has read it there, the old project's copy no
+longer counts as current: no offer is made on it, and the old attempt gets no
+write, no agent and no push, also after the issue was moved back. The Hub sees
+only the projects it serves. For any other project, the dispatcher compares the
+issue's project before each write.
+
 ### Writing back
 
 On publication the dispatcher moves the issue through the team's configured

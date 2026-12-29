@@ -468,11 +468,45 @@ export function newerTrustedWatermark(tx: Queries, input: SourcePosition) {
     : undefined;
 }
 
+/**
+ * Whether the Hub read this Jira issue in another project at or after the read
+ * at this position. The issue's ID stays when a person moves it, and its work
+ * belongs to the project. So the old project's copy, which nobody reads again,
+ * no longer counts, also for an attempt whose issue was moved back since.
+ * It seeks the key once per project of the site.
+ */
+function readInOtherProject(
+  tx: Queries,
+  { partition, target, watermark }: SourcePosition,
+): boolean {
+  if (!partition.startsWith(trackerPartition("jira."))) return false;
+  return !!first(
+    tx,
+    sql`WITH RECURSIVE known(target) AS (
+      SELECT min(target) FROM source_fence WHERE p=${partition}
+      UNION ALL SELECT (SELECT min(target) FROM source_fence WHERE p=${partition}
+        AND target>json_array(json_extract(known.target,'$[0]'))) FROM known
+      WHERE known.target IS NOT NULL
+    ) SELECT 1 FROM known JOIN observation AS o ON o.p=${partition} AND o.source='tracker'
+      AND o.event_id='trusted:' || json_array(
+        json_extract(known.target,'$[0]'),json_extract(${target},'$[1]'))
+    WHERE known.target IS NOT NULL AND o.binding<>${target}
+      AND o.revision>=(SELECT CAST(json_extract(delta,'$.sourceRevision') AS INTEGER)
+        FROM invalidation
+        WHERE p=${partition} AND target=${target} AND watermark=${watermark}) LIMIT 1`,
+  );
+}
+
+/** Whether this read of the item is the latest, and in the item's own project. */
+export const currentReadMatches = (tx: Queries, input: SourcePosition) =>
+  sourceEvidenceMatches(tx, input) && !readInOtherProject(tx, input);
+
 export function matchesTrackerEvidence(
   tx: Queries,
   input: SourcePosition,
   compare: (admitted: string, current: number) => boolean,
 ): boolean {
+  if (readInOtherProject(tx, input)) return false;
   if (sourceEvidenceMatches(tx, input)) return true;
   const current = newerTrustedWatermark(tx, input);
   if (current === undefined) return false;

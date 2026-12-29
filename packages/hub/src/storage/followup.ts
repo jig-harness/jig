@@ -1,4 +1,8 @@
-import { issueSourceKind, sourceKindOf } from "@jig/protocol/source-kind";
+import {
+  issueSourceKind,
+  JIRA_PUBLICATION,
+  sourceKindOf,
+} from "@jig/protocol/source-kind";
 import type { GitHubParking } from "../../../../plugin/shared/tracker/github/parking.ts";
 // Scope: the one follow-up that a merge of a pull request of this Hub is owed:
 // whether it is due, whether an offered or a running one still stands, and what
@@ -700,7 +704,7 @@ const openedPull = (tx: Queries, workId: string, attempt: number): boolean =>
 /** What a pickup may write on its own Jira issue. An attempt makes a write of
  * one name once, and a Jira one moves the status and comments twice. So the
  * claim uses `assign`, `state-transition` and `comment`, and the publication,
- * after the pull request was opened, `park-issue` and `operator-comment`. */
+ * after the pull request was opened, the names of `JIRA_PUBLICATION`. */
 function withinJiraPickup(
   tx: Queries,
   workId: string,
@@ -727,13 +731,13 @@ function withinJiraPickup(
       );
     case "comment":
       return !openedPull(tx, workId, attempt);
-    case "park-issue":
+    case JIRA_PUBLICATION.status:
       return (
         !!target.targetState.trim() &&
         !target.removeLabels.length &&
         openedPull(tx, workId, attempt)
       );
-    case "operator-comment":
+    case JIRA_PUBLICATION.link:
       return openedPull(tx, workId, attempt);
     case "label-set":
     case "create-followup":
