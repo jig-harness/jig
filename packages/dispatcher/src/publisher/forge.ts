@@ -113,6 +113,7 @@ export function githubApi(api: string, repo: string, token: () => string) {
     try {
       const response = await fetch(`${api}/repos/${repo}${path}`, {
         method,
+        keepalive: method.toUpperCase() === "GET",
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: bearer,
