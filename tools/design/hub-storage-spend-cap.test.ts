@@ -75,6 +75,12 @@ async function cappedHub(
     ...(spendCaps ? { spendCaps } : {}),
   };
   let hub = await open({ ...f, config }, { now: () => clock.ms });
+  let owned = false;
+  using _unwind = {
+    [Symbol.dispose]() {
+      if (!owned) hub[Symbol.dispose]();
+    },
+  };
   for (const { hostId } of hosts) {
     expect(
       await hub.recordDirectoryGrant({
@@ -202,6 +208,7 @@ async function cappedHub(
     expect(settled).toMatchObject({ ok: true });
   };
 
+  owned = true;
   return {
     get hub() {
       return hub;
@@ -332,6 +339,9 @@ async function cappedHub(
       });
       expect(reply).toMatchObject({ ok: true });
     },
+    [Symbol.dispose]() {
+      hub[Symbol.dispose]();
+    },
   };
 }
 
@@ -343,7 +353,7 @@ const admitted = { ok: true, changed: true };
 
 test("two hosts share one daily total, and runs under way go on", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f);
+  using m = await cappedHub(f);
   const running = [];
   for (const host of [runner, other, runner, other])
     running.push(await m.start(host));
@@ -360,7 +370,7 @@ test("two hosts share one daily total, and runs under way go on", async () => {
 
 test("a whole price replaces the ceiling of its run and makes room", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(5.3));
+  using m = await cappedHub(f, capsOf(5.3));
   const first = await m.start();
   await m.start(other);
   expect((await m.ask()).reply).toEqual(reached(600_000));
@@ -391,7 +401,7 @@ test("usage that is partial or has no price counts at the ceiling or above it", 
     [{ input: 3_000_000 }, { coverage: "partial" }, reached(12 * HOUR)],
   ] as const) {
     using f = recoveryFixture();
-    const m = await cappedHub(f, capsOf(5));
+    using m = await cappedHub(f, capsOf(5));
     const run = await m.start();
     await m.report(run, tokens, options);
     await m.exit(run);
@@ -403,7 +413,7 @@ test("usage that is partial or has no price counts at the ceiling or above it", 
 
 test("a repeated, smaller or later report never adds to a run or takes from it", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(4.9));
+  using m = await cappedHub(f, capsOf(4.9));
   const run = await m.start();
   await m.report(run, { input: 2_400_000 }, { key: "one" });
   await m.report(run, { input: 2_400_000 }, { key: "two" });
@@ -426,7 +436,7 @@ test("a report of tokens that the complete one lacks leaves the run at its ceili
   ] as const)
     for (const isFirst of [true, false]) {
       using f = recoveryFixture();
-      const m = await cappedHub(f, capsOf(4.9));
+      using m = await cappedHub(f, capsOf(4.9));
       const run = await m.start();
       const whole = () => m.report(run, { input: 100_000 }, { key: "whole" });
       if (!isFirst) await whole();
@@ -439,7 +449,7 @@ test("a report of tokens that the complete one lacks leaves the run at its ceili
 
 test("a launch that nothing settled counts however old it is", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(2.5));
+  using m = await cappedHub(f, capsOf(2.5));
   const run = await m.start();
   m.clock.ms += 30 * DAY;
   expect((await m.ask()).reply).toEqual(reached(600_000));
@@ -456,7 +466,7 @@ test("a cap that is set while agents run counts them", async () => {
   const cap = caps.get("Cedar");
   assert(cap);
   caps.clear();
-  const m = await cappedHub(f, caps);
+  using m = await cappedHub(f, caps);
   const plain = { runner: "sample", account: "Cedar" };
   const [reported, ended, running] = [
     await m.start(runner, plain),
@@ -477,7 +487,7 @@ test("a cap that is set while agents run counts them", async () => {
 
 test("reports that each know another kind of tokens add up", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(17.4));
+  using m = await cappedHub(f, capsOf(17.4));
   const run = await m.start();
   const partial = { coverage: "partial" } as const;
   await m.report(run, { input: 3_000_000 }, { ...partial, key: "one" });
@@ -489,7 +499,7 @@ test("reports that each know another kind of tokens add up", async () => {
 
 test("reports of two starts of one run add up", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(7.4));
+  using m = await cappedHub(f, capsOf(7.4));
   const run = await m.start();
   await m.report(run, { input: 2_500_000 }, { key: "one" });
   await m.report(run, { input: 2_500_000 }, { key: "two", startedAtMs: 1 });
@@ -504,7 +514,7 @@ test("a launch that a fence or the operator ended counts on that day", async () 
     ["operator-resolved", "operatorDecision", "resolvedAtMs"],
   ] as const) {
     using f = recoveryFixture();
-    const m = await cappedHub(f, capsOf(2.5));
+    using m = await cappedHub(f, capsOf(2.5));
     const run = await m.start();
     m.clock.ms += 2 * DAY;
     f.db.query("UPDATE effect SET status=?,evidence=? WHERE reservation=?").run(
@@ -530,7 +540,7 @@ test("a cap that is set after a run of many days ended today counts it", async (
   const cap = caps.get("Cedar");
   assert(cap);
   caps.clear();
-  const m = await cappedHub(f, caps);
+  using m = await cappedHub(f, caps);
   const run = await m.start(runner, { runner: "sample", account: "Cedar" });
   m.clock.ms += 3 * DAY;
   await m.exit(run);
@@ -541,7 +551,7 @@ test("a cap that is set after a run of many days ended today counts it", async (
 test("an overrun counts in full and waits for the account's next day", async () => {
   using f = recoveryFixture();
   // 12:00 UTC is 13:00 in Amsterdam, whose day ends an hour before UTC's.
-  const m = await cappedHub(f, capsOf(10, 2.5, "Europe/Amsterdam"));
+  using m = await cappedHub(f, capsOf(10, 2.5, "Europe/Amsterdam"));
   const run = await m.start();
   await m.report(run, { input: 9_000_000 });
   await m.exit(run);
@@ -554,7 +564,7 @@ test("an overrun counts in full and waits for the account's next day", async () 
 
 test("a run that goes on past midnight counts on both days", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(2.5));
+  using m = await cappedHub(f, capsOf(2.5));
   const run = await m.start();
   m.clock.ms += DAY;
   expect((await m.ask()).reply).toEqual(reached(600_000));
@@ -566,7 +576,7 @@ test("a run that goes on past midnight counts on both days", async () => {
 
 test("a launch that never started gives its ceiling back", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(2.5));
+  using m = await cappedHub(f, capsOf(2.5));
   const { reply } = await m.ask();
   expect(reply).toMatchObject(admitted);
   expect((await m.ask(other)).reply).toEqual(reached(600_000));
@@ -577,7 +587,7 @@ test("a launch that never started gives its ceiling back", async () => {
 
 test("the same request again takes no second share of the day", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(5));
+  using m = await cappedHub(f, capsOf(5));
   const { request, reply } = await m.ask();
   expect(reply).toMatchObject(admitted);
   expect(await m.hub.reserveEffect(request)).toMatchObject({
@@ -589,7 +599,7 @@ test("the same request again takes no second share of the day", async () => {
 
 test("a metered launch needs a cap for its account and a price for its model", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f);
+  using m = await cappedHub(f);
   const noCap = refused(
     "The Hub has no spend cap for this metered account",
     HOUR,
@@ -606,7 +616,7 @@ test("a metered launch needs a cap for its account and a price for its model", a
 
 test("a Hub without caps, or an account paid by plan, launches as before", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, new Map());
+  using m = await cappedHub(f, new Map());
   for (const route of [
     null,
     { runner: "sample" },
@@ -620,7 +630,7 @@ test("a Hub without caps, or an account paid by plan, launches as before", async
 
 test("a pickup that the cap kept from starting gets its try back", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(2.5));
+  using m = await cappedHub(f, capsOf(2.5));
   await m.start();
   const { base, reply } = await m.ask(other);
   expect(reply).toEqual(reached(600_000));
@@ -640,7 +650,7 @@ test("a pickup that the cap kept from starting gets its try back", async () => {
 
 test("an old backup neither forgets nor repeats what the day already spent", async () => {
   using f = recoveryFixture();
-  const m = await cappedHub(f, capsOf(10));
+  using m = await cappedHub(f, capsOf(10));
   // Two copies of one moment, since the first restore writes to its own.
   const [backup, sameBackup] = ["first", "second"].map((name) => {
     const path = join(f.dir, `backup-${name}.sqlite`);

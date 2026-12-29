@@ -11,6 +11,7 @@ import { join } from "node:path";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import {
   dealt,
+  isSkipped,
   runFiles,
   secondsOf,
   slowWarnings,
@@ -391,3 +392,26 @@ test("ok", () => expect(1).toBe(1));
     rmSync(dir, { recursive: true, force: true });
   }
 }, 60_000);
+
+test.skipIf(isSkipped)(
+  "a storage file that leaves more than four PostgreSQL handles open fails",
+  async () => {
+    const dir = mkdtempSync(join(tmpdir(), "jig-storage-leak-"));
+    try {
+      const file = join(dir, "leaks.test.ts");
+      const src = `import { test } from "bun:test";
+import { fixture } from ${JSON.stringify(join(design, "hub-storage-fixture.ts"))};
+test("leaks", () => { for (let i = 0; i < 5; i++) fixture(${JSON.stringify(dir)}); });`;
+      writeFileSync(file, src);
+      const { problems } = await runFiles(
+        [file],
+        new AbortController().signal,
+        1,
+      );
+      expect(problems).toContain("5 PostgreSQL handles left open");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
