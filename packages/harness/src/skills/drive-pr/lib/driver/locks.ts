@@ -296,15 +296,11 @@ export function acquireObservedLock(
 /** Renew this acquisition's heartbeat; `false` when the lock is no longer this acquisition's. */
 export function renewLock(lock: DriveLock, diag?: ClaimDiag): boolean {
   if (lock.nonce === undefined) return true;
-  const cur = diag ? readLockRow(driveDb(lock.stateDir), lock.name) : null;
-  const pp = cur?.token === lock.nonce ? pendingPassOf(cur) : null;
-  const d =
-    diag && pp && pp !== "unreadable" ? { ...diag, pendingPass: pp } : diag;
   return renewLockRow(
     driveDb(lock.stateDir),
     lock.name,
     lock.nonce,
-    d === undefined ? undefined : JSON.stringify(d),
+    diag === undefined ? undefined : JSON.stringify(diag),
   );
 }
 

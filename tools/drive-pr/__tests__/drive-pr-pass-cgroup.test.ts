@@ -74,6 +74,55 @@ async function waitForFile(path: string, timeoutMs = 20_000): Promise<boolean> {
 describe.skipIf(!linux)(
   "Linux per-pass systemd scope isolation (jig#2988 part 1)",
   () => {
+    const driveArgs = (cmd: string[], maxRounds = "1") => [
+      "--no-head-sync",
+      "--max-rounds",
+      maxRounds,
+      "--",
+      ...cmd,
+    ];
+    const okSh = () => driveArgs(["sh", "-c", ": pass for 999; exit 0"]);
+    const waitDead = async (pid: number, ms = 10_000) => {
+      const end = Date.now() + ms;
+      while (pidAlive(pid) && Date.now() < end) await Bun.sleep(25);
+    };
+    const writeSigkillScript = (
+      dir: string,
+      name: string,
+      opts: {
+        ranFile: string;
+        passPidFile: string;
+        releaseFile: string;
+        helperPidFile?: string;
+      },
+    ) => {
+      const script = join(dir, `${name}-999.ts`);
+      const helperLines = opts.helperPidFile
+        ? [
+            'import { spawn } from "node:child_process";',
+            `  const env = { ...process.env }; delete env.${PASS_TOKEN_VARIABLE};`,
+            `  const c = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', ${JSON.stringify(opts.helperPidFile)}], { detached: true, env, stdio: "ignore" });`,
+            "  c.unref();",
+            `  while (!existsSync(${JSON.stringify(opts.helperPidFile)})) await Bun.sleep(20);`,
+          ]
+        : [];
+      writeFileSync(
+        script,
+        [
+          ...(helperLines.length ? [helperLines[0]] : []),
+          'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
+          `const ran = existsSync(${JSON.stringify(opts.ranFile)}) ? Number(readFileSync(${JSON.stringify(opts.ranFile)}, "utf8")) + 1 : 1;`,
+          `writeFileSync(${JSON.stringify(opts.ranFile)}, String(ran));`,
+          "if (ran === 1) {",
+          ...helperLines.slice(1),
+          `  writeFileSync(${JSON.stringify(opts.passPidFile)}, String(process.pid));`,
+          "  const end = Date.now() + 60_000;",
+          `  while (!existsSync(${JSON.stringify(opts.releaseFile)}) && Date.now() < end) await Bun.sleep(25);`,
+          "}",
+        ].join("\n"),
+      );
+      return script;
+    };
     it.skipIf(!liveRealProcScope)(
       "retains locks when a helper detaches and drops JIG_DRIVE_PASS_TOKEN, without killing it",
       async () => {
@@ -84,14 +133,7 @@ describe.skipIf(!linux)(
         const r = await runDriveIn(
           dir,
           stateDir,
-          [
-            "--no-head-sync",
-            "--max-rounds",
-            "1",
-            "--",
-            process.execPath,
-            script,
-          ],
+          driveArgs([process.execPath, script]),
           tree,
         );
         expect(existsSync(pidFile)).toBe(true);
@@ -115,14 +157,7 @@ describe.skipIf(!linux)(
         const { script, pidFile, ranFile } = detachedUnmarkedPassScript(name);
         const tree = trackedTree(name);
         const { dir, stateDir } = writeFixture(work, tree);
-        const args = [
-          "--no-head-sync",
-          "--max-rounds",
-          "2",
-          "--",
-          process.execPath,
-          script,
-        ];
+        const args = driveArgs([process.execPath, script], "2");
 
         const agent1 = await runDriveIn(dir, stateDir, args, tree);
         expect(existsSync(pidFile)).toBe(true);
@@ -146,9 +181,7 @@ describe.skipIf(!linux)(
         expect(pidAlive(helperPid)).toBe(true);
 
         process.kill(helperPid, "SIGKILL");
-        const deadline = Date.now() + 5_000;
-        while (pidAlive(helperPid) && Date.now() < deadline)
-          await Bun.sleep(25);
+        await waitDead(helperPid, 5_000);
         expect(pidAlive(helperPid)).toBe(false);
 
         const agent2After = await runDriveIn(
@@ -170,20 +203,9 @@ describe.skipIf(!linux)(
         const procRoot = initFakeProc(name);
         addForeignDockerContainer(procRoot);
         const tree = trackedTree(name);
-        const r = await runDrive(
-          work,
-          [
-            "--no-head-sync",
-            "--max-rounds",
-            "1",
-            "--",
-            "sh",
-            "-c",
-            ": pass for 999; exit 0",
-          ],
-          tree,
-          { env: { DRIVE_PR_PROC_ROOT: procRoot } },
-        );
+        const r = await runDrive(work, okSh(), tree, {
+          env: { DRIVE_PR_PROC_ROOT: procRoot },
+        });
         expectSpawnExit({ ...r, stdout: null }, 6);
         expect(r.stderr).not.toContain("LIVENESS_READ_FAILED");
         expect(r.stderr).not.toContain("docker-worker");
@@ -217,20 +239,9 @@ describe.skipIf(!linux)(
         const procRoot = initFakeProc(name);
         addTailscaleSshHelper(procRoot, { daemonPid: process.pid });
         const tree = trackedTree(name);
-        const r = await runDrive(
-          work,
-          [
-            "--no-head-sync",
-            "--max-rounds",
-            "1",
-            "--",
-            "sh",
-            "-c",
-            ": pass for 999; exit 0",
-          ],
-          tree,
-          { env: { DRIVE_PR_PROC_ROOT: procRoot } },
-        );
+        const r = await runDrive(work, okSh(), tree, {
+          env: { DRIVE_PR_PROC_ROOT: procRoot },
+        });
         expectSpawnExit({ ...r, stdout: null }, 6);
         expect(r.stderr).not.toContain("LIVENESS_READ_FAILED");
         expect(r.stderr).not.toContain("tailscaled");
@@ -284,21 +295,9 @@ describe.skipIf(!linux)(
         addUserServiceUnreadable(procRoot);
         const tree = trackedTree(name);
         const { dir, stateDir } = writeFixture(work, tree);
-        const r = await runDriveIn(
-          dir,
-          stateDir,
-          [
-            "--no-head-sync",
-            "--max-rounds",
-            "1",
-            "--",
-            "sh",
-            "-c",
-            ": pass for 999; exit 0",
-          ],
-          tree,
-          { env: { DRIVE_PR_PROC_ROOT: procRoot } },
-        );
+        const r = await runDriveIn(dir, stateDir, okSh(), tree, {
+          env: { DRIVE_PR_PROC_ROOT: procRoot },
+        });
         expectSpawnExit({ ...r, stdout: null }, 1);
         expect(r.stderr).toContain("user-scoped-helper");
         expect(r.stderr).toContain("NOT releasing this drive's locks");
@@ -529,29 +528,12 @@ describe.skipIf(!linux)(
         const passPidFile = join(dir, "pass.pid");
         const releaseFile = join(dir, "release");
         const ranFile = join(dir, "ran.count");
-        const passScript = join(dir, `${name}-999.ts`);
-        writeFileSync(
-          passScript,
-          [
-            'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
-            `const ran = existsSync(${JSON.stringify(ranFile)}) ? Number(readFileSync(${JSON.stringify(ranFile)}, "utf8")) + 1 : 1;`,
-            `writeFileSync(${JSON.stringify(ranFile)}, String(ran));`,
-            "if (ran === 1) {",
-            `  writeFileSync(${JSON.stringify(passPidFile)}, String(process.pid));`,
-            `  const end = Date.now() + 60_000;`,
-            `  while (!existsSync(${JSON.stringify(releaseFile)}) && Date.now() < end) await Bun.sleep(25);`,
-            "}",
-          ].join("\n"),
-        );
-
-        const args = [
-          "--no-head-sync",
-          "--max-rounds",
-          "2",
-          "--",
-          process.execPath,
-          passScript,
-        ];
+        const passScript = writeSigkillScript(dir, name, {
+          ranFile,
+          passPidFile,
+          releaseFile,
+        });
+        const args = driveArgs([process.execPath, passScript], "2");
         const driver1 = spawnDriveIn(dir, stateDir, args, tree);
         expect(await waitForFile(passPidFile)).toBe(true);
         const passPid = Number(readFileSync(passPidFile, "utf8").trim());
@@ -583,8 +565,7 @@ describe.skipIf(!linux)(
 
         // Let pass 1 finish cleanly -> real --take-over now succeeds.
         writeFileSync(releaseFile, "go");
-        const end = Date.now() + 10_000;
-        while (pidAlive(passPid) && Date.now() < end) await Bun.sleep(25);
+        await waitDead(passPid);
         expect(pidAlive(passPid)).toBe(false);
 
         const takeoverAfter = await runDriveIn(
@@ -607,34 +588,13 @@ describe.skipIf(!linux)(
           const helperPidFile = join(dir, "helper.pid");
           const releasePassFile = join(dir, "release-pass");
           const ranFile = join(dir, "ran.count");
-          const passScript = join(dir, `${name}-999.ts`);
-          writeFileSync(
-            passScript,
-            [
-              'import { spawn } from "node:child_process";',
-              'import { existsSync, readFileSync, writeFileSync } from "node:fs";',
-              `const ran = existsSync(${JSON.stringify(ranFile)}) ? Number(readFileSync(${JSON.stringify(ranFile)}, "utf8")) + 1 : 1;`,
-              `writeFileSync(${JSON.stringify(ranFile)}, String(ran));`,
-              "if (ran === 1) {",
-              `  const env = { ...process.env }; delete env.${PASS_TOKEN_VARIABLE};`,
-              `  const c = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', ${JSON.stringify(helperPidFile)}], { detached: true, env, stdio: "ignore" });`,
-              "  c.unref();",
-              `  while (!existsSync(${JSON.stringify(helperPidFile)})) await Bun.sleep(20);`,
-              `  writeFileSync(${JSON.stringify(passPidFile)}, String(process.pid));`,
-              `  const end = Date.now() + 60_000;`,
-              `  while (!existsSync(${JSON.stringify(releasePassFile)}) && Date.now() < end) await Bun.sleep(25);`,
-              "}",
-            ].join("\n"),
-          );
-
-          const args = [
-            "--no-head-sync",
-            "--max-rounds",
-            "2",
-            "--",
-            process.execPath,
-            passScript,
-          ];
+          const passScript = writeSigkillScript(dir, name, {
+            ranFile,
+            passPidFile,
+            releaseFile: releasePassFile,
+            helperPidFile,
+          });
+          const args = driveArgs([process.execPath, passScript], "2");
           const driver1 = spawnDriveIn(dir, stateDir, args, tree);
           expect(await waitForFile(passPidFile)).toBe(true);
           const passPid = Number(readFileSync(passPidFile, "utf8").trim());
@@ -664,8 +624,7 @@ describe.skipIf(!linux)(
           driver1.kill("SIGKILL");
           await driver1.exited;
           writeFileSync(releasePassFile, "go");
-          const passEnd = Date.now() + 10_000;
-          while (pidAlive(passPid) && Date.now() < passEnd) await Bun.sleep(25);
+          await waitDead(passPid);
           expect(pidAlive(passPid)).toBe(false);
           expect(pidAlive(helperPid)).toBe(true);
 
