@@ -10,12 +10,20 @@ import {
   rmSync,
   statSync,
   truncateSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { Refusal } from "../../../packages/hub/src/program/failure.ts";
+import {
+  createSqliteRecoveryLog,
+  openSqliteRecoveryLog,
+  rebuildSqliteRecoveryLog,
+  RecoveryLogFault,
+} from "../../../packages/hub/src/recovery-log/sqlite.ts";
 import { withProgram } from "../hub-program-install.ts";
-import type { Beside, FailedFlush } from "./failed-flush-process.ts";
+import type { Beside, FailedCall } from "./failed-flush-process.ts";
 import type { Making, Mode, Outcome } from "./full-disk-process.ts";
 
 // The full disk replaces functions of the C library, and finds the name of an
@@ -105,8 +113,9 @@ withFullDisk.each([
 ] as const)(
   "a start of a log with %s that meets one failed flush never calls it damaged, and the next one serves",
   async (_, beside: Beside) => {
-    const starts = await outcomeOf<FailedFlush[]>(
+    const starts = await outcomeOf<FailedCall[]>(
       "failed-flush-process.ts",
+      "flush",
       beside,
     );
     expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
@@ -124,6 +133,112 @@ withFullDisk.each([
   },
   110_000,
 );
+
+/** What a refusal says when a read that failed once could be its only reason. */
+const SAYS_ONCE_MORE =
+  /Error: log-(unavailable: .*Check the disk.* run this again|[a-z-]+: \S+: one failed read of the disk can look the same as a damaged file.* First check the disk, and run this once more\. Only if it says the same again, go on with this: )/;
+
+withFullDisk.each([
+  ["no copy", "nothing", 20],
+  ["a synchronous copy", "copy", 100],
+  ["a copy that misses a change", "older-copy", 100],
+] as const)(
+  "a start of a log with %s that meets one failed read says to run it once more, and the next one serves",
+  async (_, beside: Beside, places) => {
+    const starts = await outcomeOf<FailedCall[]>(
+      "failed-flush-process.ts",
+      "read",
+      beside,
+    );
+    expect(starts.filter(({ next }) => next !== undefined)).toEqual([]);
+    // As long as the disk goes on refusing, the start after it is refused too.
+    const lasting = starts.flatMap(({ always }) => (always ? [always] : []));
+    expect(lasting.length).toBeGreaterThan(0);
+    expect(lasting.filter(([, again]) => !again)).toEqual([]);
+    const ofLog = starts
+      .flatMap(({ refused, always }) => [refused, ...(always ?? [])])
+      .filter((refusal) => /\blog-[a-z]/.test(refusal ?? ""));
+    expect(ofLog.filter((says) => !SAYS_ONCE_MORE.test(says ?? ""))).toEqual(
+      [],
+    );
+    expect(ofLog.length).toBeGreaterThan(places);
+  },
+  110_000,
+);
+
+withFullDisk.each([
+  ["log beside an older copy", "log", "older-copy", "only the log holds"],
+  ["copy of a whole log", "copy", "copy", "make the copy again"],
+] as const)(
+  "a damaged %s stays refused when a read fails too, and no step is named without a second look",
+  async (_, damaged, beside: Beside, step) => {
+    const starts = await outcomeOf<FailedCall[]>(
+      "failed-flush-process.ts",
+      `read-bad-${damaged}`,
+      beside,
+    );
+    expect(starts.length).toBeGreaterThan(50);
+    for (const { refused, always, next } of starts) {
+      expect(refused).toMatch(SAYS_ONCE_MORE);
+      for (const says of always ?? []) expect(says).toMatch(SAYS_ONCE_MORE);
+      expect(next).toContain(step);
+    }
+  },
+  110_000,
+);
+
+test("a refusal names damage plainly where no failed read can be its reason", () => {
+  const path = join(directory, "damaged.sqlite");
+  const refusalAfter = (damage: (file: Buffer) => void) => {
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(path + suffix, { force: true });
+    createSqliteRecoveryLog(path, "hub", ["work"]);
+    const file = readFileSync(path);
+    damage(file);
+    writeFileSync(path, file);
+    try {
+      openSqliteRecoveryLog(path)[Symbol.dispose]();
+    } catch (error) {
+      if (error instanceof RecoveryLogFault) return error;
+    }
+    throw new Error("the damaged log was not refused");
+  };
+  const noDatabase = refusalAfter((file) => file.fill("text"));
+  expect(noDatabase.code).toBe("log-invalid");
+  expect(Refusal.log(noDatabase).message).not.toContain("run this once more");
+  // SQLite says the same of these pages as of a read that failed.
+  const badPages = refusalAfter((file) => file.fill(0x5a, 4096));
+  expect(badPages.code).toBe("log-invalid");
+  // `rehearse-restore` names the original of the copy that it read.
+  const original = new RecoveryLogFault(badPages.code, "original", badPages);
+  for (const fault of [badPages, original])
+    expect(Refusal.log(fault).message).toContain("run this once more");
+});
+
+test("rebuild-log names a copy that is certainly no log plainly", async () => {
+  const lost = join(directory, "lost.sqlite");
+  const copy = join(directory, "only-copy.sqlite");
+  const refusalOf = async (damage: (file: Buffer) => void) => {
+    for (const suffix of ["", "-wal", "-shm", "-note"])
+      rmSync(copy + suffix, { force: true });
+    createSqliteRecoveryLog(copy, "hub", ["work"]);
+    const file = readFileSync(copy);
+    damage(file);
+    writeFileSync(copy, file);
+    const fault = await rebuildSqliteRecoveryLog(lost, copy, "hub").then(
+      () => undefined,
+      (error) => error,
+    );
+    if (fault instanceof RecoveryLogFault) return Refusal.rebuild(fault);
+    throw new Error("the damaged copy was not refused");
+  };
+  const noDatabase = await refusalOf((file) => file.fill("text"));
+  expect(noDatabase.message).toContain("log-invalid");
+  expect(noDatabase.message).not.toContain("run this once more");
+  // These pages can also be a read that failed.
+  const badPages = await refusalOf((file) => file.fill(0x5a, 4096));
+  expect(badPages.message).toContain("run this once more");
+});
 
 withFullDisk(
   "the installed Hub starts after a provision that a full disk ended was run again",
