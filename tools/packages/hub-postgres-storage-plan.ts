@@ -47,8 +47,8 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * (11 to 20 hosted observations per file, 2026-12-28 to 2026-12-29), normalized
  * to a 1.0x median runner. Split files share their parent's time by the hosted
  * ratio observed on run 52381043399 (`measurement-portions` 50/50;
- * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from its
- * hosted run (24.7 s, rounded to 25 s). Unmeasured files default to
+ * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
+ * completed hosted runs (2026-12-28 to 2026-12-29). Unmeasured files default to
  * `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-charges": 75,
@@ -67,13 +67,13 @@ export const SECONDS: Readonly<Record<string, number>> = {
   result: 44,
   "measurement-lineage": 42,
   clock: 32,
+  "closing-unread": 31,
   "merged-hold-inbox": 31,
   quarantine: 31,
   "measurement-old-work": 30,
   "standing-waits": 29,
   "jira-keys": 28,
   recovery: 28,
-  "closing-unread": 25,
   admission: 21,
   "prelaunch-base-move": 21,
   "run-out": 21,
