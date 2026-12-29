@@ -9,7 +9,7 @@ import {
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { parseSync } from "oxc-parser";
+import { type Expression, type ObjectExpression, parseSync } from "oxc-parser";
 import { repoFiles } from "../../lib/files.ts";
 import { githubApi } from "../../packages/dispatcher/src/publisher/forge.ts";
 import { Unanswered } from "../../packages/dispatcher/src/publisher/problem.ts";
@@ -556,53 +556,90 @@ describe("keepalive only for GET prevents Bun fetch PUT/DELETE resends", () => {
     });
   });
 
-  // Guardrail: every Bun fetch init with PUT, DELETE, or a dynamic method must set keepalive.
-  test("every Bun fetch transport accepting PUT, DELETE, or dynamic method sets keepalive", () => {
+  // Checks packages/ (non-app) & plugin/ files naming fetch/RequestInit/new Request for PUT/DELETE
+  // (incl. string keys, new Request, allowlisted dynamic files), dynamic methods, & 2nd-arg spread inits
+  // without keepalive: false or <expr> === "GET"; excludes cross-file wrappers, helper vars & 5 allowlisted dynamic files.
+  test("guardrail catches unguarded PUT/DELETE, alias, inverted/var keepalive, string key, spread & skipped-file PUT", () => {
     const root = resolve(import.meta.dir, "../..");
-    const src = /^(?:packages\/(?!app\/)[^/]+\/src\/|plugin\/)/;
-    const skip =
-      /(?:__tests__|fixtures)\/|\.(?:test|d)\.ts$|\/(?:hub\/client|sources\/http|gh-direct-fetch)\.ts$/;
-    const initKeys = ["headers", "signal", "redirect"];
-    const readProps = (
-      props: Array<{
-        key?: { name?: string };
-        value?: { type?: string; value?: unknown };
-      }>,
-    ) =>
-      Object.fromEntries(
-        props.flatMap((prop) =>
-          prop.key?.name && prop.value ? [[prop.key.name, prop.value]] : [],
-        ),
-      );
-    const unguarded = (n: {
-      type?: string;
-      properties?: Parameters<typeof readProps>[0];
-    }): boolean => {
-      if (n.type !== "ObjectExpression" || !Array.isArray(n.properties))
-        return false;
-      const o = readProps(n.properties);
-      const m = o.method;
-      const lit = m?.type === "Literal" ? String(m.value) : null;
-      if (!m || (lit !== null && /^(?:GET|POST|PATCH)$/i.test(lit)))
-        return false;
-      const isInit =
-        initKeys.some((k) => k in o) ||
-        (lit !== null && /^(?:PUT|DELETE)$/i.test(lit));
-      return isInit && (!o.keepalive || o.keepalive.value === true);
-    };
+    const srcRe = /^(?:packages\/(?!app\/)[^/]+\/src\/|plugin\/).*\.ts$/;
+    const skipRe = /(?:__tests__|fixtures)\/|\.(?:test|d)\.ts$/;
+    const dynRe =
+      /\/(?:hub\/client|sources\/http|gh-direct-fetch|local\/github|jira-atlassian)\.ts$/;
     const hits = repoFiles(root).filter((f) => {
-      if (!f.endsWith(".ts") || !src.test(f) || skip.test(f)) return false;
-      const text = readFileSync(join(root, f), "utf8");
-      if (!/(?:fetch(?:Impl)?|sendFetch)\(|RequestInit/.test(text))
-        return false;
-      let bad = false;
-      JSON.stringify(parseSync(f, text).program, (_, n) => {
-        if (typeof n === "bigint") return 0;
-        if (n && typeof n === "object" && unguarded(n)) bad = true;
-        return n;
-      });
-      return bad;
+      if (!srcRe.test(f) || skipRe.test(f)) return false;
+      return guardFetch(f, readFileSync(join(root, f), "utf8"), dynRe.test(f));
     });
     expect(hits).toEqual([]);
+    for (const c of [
+      'const s = globalThis.fetch; s(u, { method: "DELETE", headers: {} })',
+      'const s = globalThis.fetch; s(new Request(u, { method: "DELETE" }))',
+      "fetch(u, { ...init, headers: {} })",
+      'fetch(u, { method, keepalive: method !== "GET", headers: {} })',
+      'const k = true; fetch(u, { method: "PUT", keepalive: k, headers: {} })',
+      'fetch(u, { "method": "DELETE", headers: {} })',
+      'fetch(u, { method, keepalive: "GET" === "GET", headers: {} })',
+    ])
+      expect(guardFetch("p.ts", c), c).toBe(true);
+    expect(guardFetch("p.ts", 'fetch(u, { method: "PUT" })', true)).toBe(true);
+    for (const c of [
+      'fetch(u, { method: "PUT", keepalive: false })',
+      'fetch(u, { method, keepalive: method.toUpperCase() === "GET", headers: {} })',
+    ])
+      expect(guardFetch("p.ts", c), c).toBe(false);
   });
 });
+
+const FETCH_RE =
+  /(?<![-\w])(?:fetch(?:Impl)?|sendFetch|RequestInit)\b|new Request\(/;
+const INIT_KEYS = ["headers", "signal", "redirect"];
+const isGet = (n: Expression) =>
+  n.type === "Literal" && String(n.value).toUpperCase() === "GET";
+function isSafeKa(k: Expression | undefined, l: boolean) {
+  if (k?.type === "Literal") return k.value === false;
+  if (l || k?.type !== "BinaryExpression" || k.operator !== "===") return false;
+  const s = [k.left, k.right];
+  return s.some(isGet) && s.some((x) => x.type !== "Literal");
+}
+function objInfo(obj: ObjectExpression) {
+  const o: Record<string, Expression> = {};
+  let spread = false;
+  for (const p of obj.properties) {
+    if (p.type === "SpreadElement")
+      spread ||= !/^(?:Conditional|Object)Expression$/.test(p.argument.type);
+    else if (p.key.type === "Literal") o[String(p.key.value)] = p.value;
+    else if (!p.computed && p.key.type === "Identifier")
+      o[p.key.name] = p.value;
+  }
+  return { o, spread };
+}
+function callInit(v: { type?: string; arguments?: Expression[] }) {
+  if (!/^(?:Call|New)Expression$/.test(v.type ?? "")) return null;
+  let a = v.arguments?.[1];
+  if (a?.type === "TSAsExpression" || a?.type === "TSSatisfiesExpression")
+    a = a.expression;
+  return a?.type === "ObjectExpression" ? a : null;
+}
+function badObj(obj: ObjectExpression, allowDyn: boolean, inits: Set<object>) {
+  const { o, spread } = objInfo(obj);
+  const m = o.method;
+  const lit = m?.type === "Literal" ? String(m.value) : null;
+  if (lit !== null && !/^(?:PUT|DELETE)$/i.test(lit)) return false;
+  const isLit = lit !== null;
+  const sp = spread && inits.has(obj) && ("headers" in o || "redirect" in o);
+  const dyn = m ? INIT_KEYS.some((k) => k in o) : sp;
+  return (isLit || (!allowDyn && dyn)) && !isSafeKa(o.keepalive, isLit);
+}
+function guardFetch(file: string, text: string, allowDyn = false) {
+  if (!FETCH_RE.test(text)) return false;
+  const inits = new Set<object>();
+  let bad = false;
+  JSON.stringify(parseSync(file, text).program, (_, v) => {
+    if (typeof v === "bigint") return 0;
+    if (!v || typeof v !== "object") return v;
+    const init = callInit(v);
+    if (init) inits.add(init);
+    bad ||= v.type === "ObjectExpression" && badObj(v, allowDyn, inits);
+    return v;
+  });
+  return bad;
+}
