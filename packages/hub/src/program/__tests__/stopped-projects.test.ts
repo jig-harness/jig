@@ -6,6 +6,8 @@ import { stoppedProjectCards, stoppedProjects } from "../stopped-projects.ts";
 const CLOUD = "0a1b2c3d-1111-4222-8333-444455556666";
 const COMMAND = `main.js bind-source <configuration> confirm jira.${CLOUD}`;
 const AT = 1_798_000_000_000;
+const NOT_LISTED =
+  "More evidence than these 50 pieces came. The rest is not listed, and the confirmation covers it too.";
 
 interface World {
   readonly keys?: readonly string[];
@@ -19,6 +21,10 @@ interface World {
   /** How many pieces of evidence each has, every other one of the other
    * reason, each about an issue of its own. */
   readonly pieces?: number;
+  /** More came than these pieces. */
+  readonly hasUnlisted?: boolean;
+  /** The ID of the first issue. */
+  readonly itemId?: number;
 }
 
 function projects({
@@ -30,6 +36,8 @@ function projects({
   stopped = ["PROJ"],
   cloudId = CLOUD,
   pieces = 1,
+  hasUnlisted = false,
+  itemId = 501,
 }: World = {}) {
   const jira = {
     cloudId,
@@ -48,12 +56,13 @@ function projects({
               reason: n % 2 ? "unexplained-change" : reason,
               id: String(BigInt(id) - BigInt(n)),
               atMs,
-              itemId: String(501 + n),
+              itemId: String(itemId + n),
             })),
+            ...(hasUnlisted ? { hasUnlisted } : {}),
           }
         : { confirmed: true },
     sourceItem: (_: string, item: string) => {
-      const n = Number(JSON.parse(item)[1]) - 501;
+      const n = Number(JSON.parse(item)[1]) - itemId;
       if (issueKey === null) return undefined;
       return { issueKey: n ? `PROJ-${1 + n}` : issueKey };
     },
@@ -84,7 +93,7 @@ test("the hint names the project, the evidence and the command", () => {
   );
 });
 
-test("the hint names every piece that one word settles, and says when there may be more", () => {
+test("the hint names every piece that one word settles, and says when more came than is listed", () => {
   const [three] = projects({ pieces: 3 });
   expect(three?.hint).toStartWith(
     "The Jira project PROJ is stopped: a claim marker of another server in PROJ-1 (comment 77001, 2026-12-23T04:26:40Z), PROJ-3 (comment 76999, 2026-12-23T04:26:40Z); a change by the Hub's own Jira account that no write of this Hub explains in PROJ-2 (history entry 77000, 2026-12-23T04:26:40Z). Another server, a person or an automation rule uses that account. Nothing new starts there",
@@ -95,15 +104,18 @@ test("the hint names every piece that one word settles, and says when there may 
     ["PROJ-3", "76999"],
   ]);
   expect(three?.card).toContain("(comment 77001) and 2 more (see doctor).");
-  const [almost, full] = [49, 50].map((pieces) => projects({ pieces })[0]);
-  expect(almost).toMatchObject({ isFull: false });
-  expect(almost?.hint).not.toContain("may be more");
-  expect(almost?.card).toContain(" and 48 more");
-  expect(full).toMatchObject({ isFull: true, evidence: { length: 50 } });
-  expect(full?.hint).toContain(
-    "The Hub keeps no more than 50 of these, so there may be more.",
+  // A full list alone says nothing of more, because nobody knows of any.
+  const [full] = projects({ pieces: 50 });
+  expect(full?.evidence).toHaveLength(50);
+  expect(full).not.toHaveProperty("notListed");
+  expect(full?.hint).not.toMatch(/not listed|may be more/);
+  expect(full?.card).toContain(" and 49 more (see doctor). Nothing new");
+  const [marked] = projects({ pieces: 50, hasUnlisted: true });
+  expect(marked?.notListed).toBe(NOT_LISTED);
+  expect(marked?.hint).toContain(` ${NOT_LISTED} Nothing new starts there`);
+  expect(marked?.card).toContain(
+    " and 49 more (see doctor). More came that is not listed. The confirmation covers it too. ",
   );
-  expect(full?.card).toContain(" and at least 49 more");
 });
 
 test("the hint names what else one word would start again", () => {
@@ -138,6 +150,11 @@ test("Health shows a card to those who see the repository, and it always fits", 
     { ...long, issueKey: "K".repeat(256) },
     { ...long, issueKey: "K".repeat(256), pieces: 50 },
     { ...long, pieces: 50, reason: "unexplained-change", issueKey: null },
+    { ...long, pieces: 50, hasUnlisted: true, issueKey: "K".repeat(256) },
+    {
+      ...{ ...long, pieces: 50, hasUnlisted: true, issueKey: null },
+      ...{ reason: "unexplained-change", itemId: 10 ** 15 },
+    },
   ] satisfies World[]) {
     const [card] = stoppedProjectCards(
       projects(world),
@@ -145,14 +162,23 @@ test("Health shows a card to those who see the repository, and it always fits", 
     );
     expect(card?.reason?.length).toBeLessThanOrEqual(256);
     expect(card?.name.length).toBeLessThanOrEqual(256);
-    const { cloudId = CLOUD, id = "77001", reason, pieces } = world as World;
+    const {
+      cloudId = CLOUD,
+      id = "77001",
+      reason,
+      pieces,
+      hasUnlisted,
+    } = world as World;
     // Also the shortest form says why, and that there is more.
     expect(card?.reason).toMatch(
       reason === "unexplained-change"
         ? /unexplained history entry|by the Hub's own account/
         : /another server/,
     );
-    if (pieces) expect(card?.reason).toContain("at least 49 more (see doctor)");
+    if (pieces) expect(card?.reason).toContain(" 49 more (see doctor)");
+    if (hasUnlisted)
+      expect(card?.reason).toMatch(/plus unlisted ones\. To confirm all:/);
+    else expect(card?.reason).not.toMatch(/listed/);
     expect(card?.reason).toContain(` ${id}`);
     expect(card?.reason).toEndWith(`confirm jira.${cloudId}`);
   }

@@ -13,8 +13,8 @@ import { sourceItemOf } from "./work-id.ts";
 /** How far this Hub's clock may run ahead of Jira's before evidence that was
  * written after a confirmation counts as older than it. */
 const JIRA_CLOCK_MARGIN_MS = 300_000;
-/** The most evidence kept for one project. Any beyond it is not kept, and stops
- * the project after the confirmation when a dispatcher reports it again. */
+/** The most evidence kept for one project. Of any beyond it the stop only says
+ * that it came. */
 export const MAX_KEPT = 50;
 
 /** Evidence, and the issue that shows it. */
@@ -133,105 +133,103 @@ export function withEvidence(
   return kept.length >= MAX_KEPT ? kept : [...kept, found];
 }
 
-/** What the owner's record says of its Jira projects after a confirmation. */
-export interface AfterWord {
-  /** By project, what the confirmation covers although its time does not say so. */
-  readonly settled?: EvidenceBySource;
-  /** By project, an earlier time than the confirmation, from which on evidence
-   * still counts there. */
-  readonly earlier?: Readonly<Record<string, number>>;
-  /** What stays stopped. */
-  readonly otherHubs?: {
-    readonly sinceMs: number;
-    readonly seen: Readonly<Record<string, string>>;
-    readonly evidence: EvidenceBySource;
-  };
+/** Whether the list has this comment or entry, at whatever time. */
+export const isListed = (
+  kept: readonly FoundEvidence[],
+  found: JiraEvidence,
+): boolean => kept.some((one) => isSame(one, found));
+
+/** What stops an owner's sources. */
+export interface KeptStops {
+  readonly sinceMs: number;
+  readonly seen: Readonly<Record<string, string>>;
+  readonly evidence?: EvidenceBySource;
+  /** The projects of which more evidence came than their list has room for. */
+  readonly unlisted?: Readonly<Record<string, true>>;
 }
 
+/** What stops one Jira project. */
+export interface KeptStop {
+  readonly evidence?: readonly FoundEvidence[];
+  /** More came than the list has room for, and nobody can say what. */
+  readonly hasUnlisted?: true;
+}
+
+export const stopOf = (
+  stops: KeptStops | undefined,
+  key: string,
+): KeptStop | undefined => {
+  const evidence = stops?.evidence?.[key];
+  return (
+    evidence && {
+      evidence,
+      ...(stops?.unlisted?.[key] ? { hasUnlisted: true } : {}),
+    }
+  );
+};
+
 /** The evidence that is known by its ID after a confirmation: what was just read
- * comes first. The rest is older than `from`. No evidence is settled beyond the
+ * comes first. The rest is older by its time. No evidence is settled beyond the
  * confirmation, whatever time a dispatcher gave it: what Jira dates later under
  * the same ID is news. */
 const settledOf = (
   read: readonly FoundEvidence[],
   known: readonly FoundEvidence[],
-  from: number,
   confirmedAtMs: number,
 ): readonly FoundEvidence[] =>
   [...read, ...known]
-    .filter(({ atMs }) => atMs >= newsFrom(from))
+    .filter(({ atMs }) => atMs >= newsFrom(confirmedAtMs))
     .map((one) => ({ ...one, atMs: Math.min(one.atMs, confirmedAtMs) }))
     .filter(
       (one, at, all) => all.findIndex((other) => isSame(one, other)) === at,
     )
     .slice(0, MAX_KEPT);
 
-/** What it said before. */
-export type BeforeWord = Pick<AfterWord, "settled" | "earlier"> & {
-  readonly otherHubs?: Pick<
-    Partial<NonNullable<AfterWord["otherHubs"]>>,
-    "seen" | "evidence"
-  >;
-};
-
-/** From when on evidence counts in a project after a confirmation that does not
- * cover it in full: one that stays stopped, one whose list was full, and one
- * whose list was full before and that was not stopped again. */
-function earlierTime(
-  kept: readonly FoundEvidence[],
-  isLeft: boolean,
-  before: number | undefined,
-  lastMs: number,
-): number | undefined {
-  if (isLeft || kept.length >= MAX_KEPT) return before ?? lastMs;
-  return kept.length ? undefined : before;
-}
-
 const unlessEmpty = <Kept extends object>(kept: Kept): Kept | undefined =>
   Object.keys(kept).length ? kept : undefined;
 
-/** What a confirmation at `confirmedAtMs` leaves of these projects. It speaks for
- * the configured ones, because the operator was shown no other: a stopped project
- * that is not configured stays as it is. One whose list was full keeps its
- * earlier time, at first `lastMs`, so that evidence beyond the list can still
- * stop it, until a confirmation covers a list that was not full. */
+/** What the owner's record says after a confirmation at `confirmedAtMs`. It
+ * speaks for the configured projects, because the operator was shown no other: a
+ * stopped project that is not configured stays stopped, with what is kept of it.
+ * `settled` is what the confirmation covers although its time does not say so. */
 export function afterWord(
-  { settled = {}, earlier = {}, otherHubs }: BeforeWord,
+  {
+    settled = {},
+    otherHubs,
+  }: { readonly settled?: EvidenceBySource; readonly otherHubs?: KeptStops },
   confirmedAtMs: number,
-  lastMs: number,
   isConfigured: (key: string) => boolean,
-): AfterWord {
-  const { seen = {}, evidence = {} } = otherHubs ?? {};
+): { readonly settled?: EvidenceBySource; readonly otherHubs?: KeptStops } {
+  const { seen = {}, evidence = {}, unlisted = {} } = otherHubs ?? {};
   const left = Object.keys(evidence).filter((key) => !isConfigured(key));
-  const known: Record<string, readonly FoundEvidence[]> = {};
-  const times: Record<string, number> = {};
-  for (const key of new Set(
-    [evidence, settled, earlier].flatMap(Object.keys),
-  )) {
-    const isLeft = left.includes(key);
-    const kept = evidence[key] ?? [];
-    const from = earlierTime(kept, isLeft, earlier[key], lastMs);
-    if (from !== undefined) times[key] = from;
-    const covered = settledOf(
-      isLeft ? [] : kept,
-      settled[key] ?? [],
-      from ?? confirmedAtMs,
-      confirmedAtMs,
-    );
-    if (covered.length) known[key] = covered;
-  }
   const only = <Value>(values: Readonly<Record<string, Value>>) =>
     Object.fromEntries(
       Object.entries(values).filter(([key]) => left.includes(key)),
     );
+  const known = unlessEmpty(
+    Object.fromEntries(
+      [...new Set([evidence, settled].flatMap(Object.keys))]
+        .map((key) => {
+          const read = left.includes(key) ? [] : (evidence[key] ?? []);
+          return [
+            key,
+            settledOf(read, settled[key] ?? [], confirmedAtMs),
+          ] as const;
+        })
+        .filter(([, covered]) => covered.length),
+    ),
+  );
   const still = unlessEmpty(only(evidence));
-  const settledNow = unlessEmpty(known);
-  const earlierNow = unlessEmpty(times);
+  const stillUnlisted = unlessEmpty(only(unlisted));
   return {
-    ...(settledNow && { settled: settledNow }),
-    ...(earlierNow && { earlier: earlierNow }),
+    ...(known && { settled: known }),
     ...(still && {
-      otherHubs: { sinceMs: confirmedAtMs, seen: only(seen), evidence: still },
+      otherHubs: {
+        sinceMs: confirmedAtMs,
+        seen: only(seen),
+        evidence: still,
+        ...(stillUnlisted && { unlisted: stillUnlisted }),
+      },
     }),
   };
 }

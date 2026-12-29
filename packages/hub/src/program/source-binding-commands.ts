@@ -133,10 +133,10 @@ export const unconfirmedOwners = (
 ];
 
 /** A stopped Jira project with every piece of evidence that is kept of it. */
-const shownStop = ({ projectKey, evidence, isFull }: StoppedProject) => ({
+const shownStop = ({ projectKey, evidence, notListed }: StoppedProject) => ({
   project: projectKey,
   evidence,
-  ...(isFull ? { mayBeMore: true } : {}),
+  ...(notListed ? { notListed } : {}),
 });
 
 /** What the running Hub knows of one source's binding. */

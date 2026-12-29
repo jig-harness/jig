@@ -61,12 +61,16 @@ import {
   type EvidenceBySource,
   afterWord,
   type FoundEvidence,
+  isListed,
   isNews,
   jiraIssueOf,
   type JiraReporter,
+  type KeptStop,
+  type KeptStops,
   leasesGivenOut,
   newsFrom,
   reportedIssue,
+  stopOf,
   withEvidence,
 } from "./jira-evidence.ts";
 
@@ -93,17 +97,10 @@ interface StoredOwner {
   /** By source, the other Hub that was seen at work there since `sinceMs`, when
    * the operator last spoke for the owner. Of a Jira project it names the reason
    * instead, and `evidence` has what shows it. */
-  readonly otherHubs?: {
-    readonly sinceMs: number;
-    readonly seen: Readonly<Record<string, string>>;
-    readonly evidence?: EvidenceBySource;
-  };
+  readonly otherHubs?: KeptStops;
   /** The evidence that the operator's last word covers although its time does
    * not say so. */
   readonly settled?: EvidenceBySource;
-  /** By Jira project, an earlier time than that word, from which on evidence
-   * still counts there. */
-  readonly earlier?: Readonly<Record<string, number>>;
 }
 
 /** What the store says of a source whose owner has its bindings here. */
@@ -119,16 +116,16 @@ export interface StoredSource {
   readonly otherHub?: string;
   /** What stopped a Jira project, the first one first. */
   readonly evidence?: readonly FoundEvidence[];
+  /** More evidence came than these pieces, and is not kept. */
+  readonly hasUnlisted?: true;
   /** The operator gives the source back to another dispatcher, or has. */
   readonly giveBack?: GiveBackState;
   /** Which give-back that is. */
   readonly handoff?: number;
 }
 
-/** The evidence that keeps a Jira project stopped. */
-export type EvidenceOf = (
-  subject: SourceSubject,
-) => readonly FoundEvidence[] | undefined;
+/** What keeps a Jira project stopped. */
+export type EvidenceOf = (subject: SourceSubject) => KeptStop | undefined;
 
 interface SourceBindingChange {
   readonly subject: SourceSubject;
@@ -393,19 +390,10 @@ interface KeptOwner {
   readonly occurredAtMs: number;
 }
 
-/** When the operator last spoke for the owner. */
-const wordOf = ({ record, occurredAtMs }: KeptOwner): number =>
-  record.otherHubs?.sinceMs ?? occurredAtMs;
-
-/** When the operator last spoke for the source: for its owner, or by binding it.
- * A Jira project that the last word did not cover in full has an earlier time. */
-const confirmedAt = (
-  owner: KeptOwner,
-  subject: SourceSubject,
-  binding: ModeRecord,
-): number =>
+/** When the operator last spoke for the source: for its owner, or by binding it. */
+const confirmedAt = (owner: KeptOwner, binding: ModeRecord): number =>
   Math.max(
-    owner.record.earlier?.[subjectKey(subject)] ?? wordOf(owner),
+    owner.record.otherHubs?.sinceMs ?? owner.occurredAtMs,
     binding.updatedAtMs,
   );
 
@@ -425,20 +413,27 @@ function stoppedBy(
   key: string,
   found: FoundEvidence,
   confirmedAtMs: number,
-): Pick<StoredOwner, "otherHubs" | "settled" | "earlier"> | undefined {
-  const { settled, earlier, otherHubs } = record;
-  const { sinceMs = occurredAtMs, seen, evidence } = otherHubs ?? {};
+): Pick<StoredOwner, "otherHubs" | "settled"> | undefined {
+  const { settled, otherHubs } = record;
+  const { sinceMs = occurredAtMs, seen, evidence, unlisted } = otherHubs ?? {};
   const kept = evidence?.[key];
   const all = withEvidence(kept, found);
-  if (all === kept || !isNews(found, confirmedAtMs, settled?.[key]))
+  // The mark alone is news, once: it does not say how much more there was.
+  const isBeyond = !!kept && all === kept && !isListed(kept, found);
+  if (
+    (all === kept && (!isBeyond || unlisted?.[key])) ||
+    !isNews(found, confirmedAtMs, settled?.[key])
+  )
     return undefined;
   return {
     ...(settled ? { settled } : {}),
-    ...(earlier ? { earlier } : {}),
     otherHubs: {
       sinceMs,
       seen: { [key]: found.reason, ...seen },
       evidence: { ...evidence, [key]: all },
+      ...(unlisted || isBeyond
+        ? { unlisted: { ...unlisted, ...(isBeyond && { [key]: true }) } }
+        : {}),
     },
   };
 }
@@ -493,7 +488,7 @@ export function sourceBindingReads(
         return {
           ok: true,
           value: {
-            confirmedAtMs: newsFrom(confirmedAt(owner, subject, binding)),
+            confirmedAtMs: newsFrom(confirmedAt(owner, binding)),
             settled: settled.map(({ reason, id, atMs }) => ({
               reason,
               id,
@@ -511,8 +506,7 @@ export function sourceBindingReads(
       readQuery(() => {
         const owner = readOwner(read, ownerOf(subject));
         const otherHub = otherHubAt(owner?.record, subject);
-        const evidence =
-          owner?.record.otherHubs?.evidence?.[subjectKey(subject)];
+        const stop = stopOf(owner?.record.otherHubs, subjectKey(subject));
         const record = readBinding(read, subject);
         const giveBack = currentGiveBack(read, subject, record);
         return (
@@ -524,7 +518,7 @@ export function sourceBindingReads(
               : {}),
             ...(owner.record.inRegistry ? { inRegistry: true } : {}),
             ...(otherHub ? { otherHub } : {}),
-            ...(evidence ? { evidence } : {}),
+            ...stop,
           }
         );
       }),
@@ -743,8 +737,7 @@ function sourceBindingOperations(
         if (!answersFor(owner.record, subject, epoch)) return unchanged;
         const { sinceMs = owner.occurredAtMs, seen = {} } =
           owner.record.otherHubs ?? {};
-        if (openedAtMs <= confirmedAt(owner, subject, binding))
-          return unchanged;
+        if (openedAtMs <= confirmedAt(owner, binding)) return unchanged;
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         keepOwner(db, subject, owner.record.actor, nowMs, {
           otherHubs: {
@@ -779,7 +772,7 @@ function sourceBindingOperations(
           owner,
           subjectKey(subject),
           { reason, id, atMs, itemId },
-          confirmedAt(owner, subject, binding),
+          confirmedAt(owner, binding),
         );
         if (!more) return unchanged;
         // After a restore the owner stays unconfirmed, and the operator reads
@@ -805,15 +798,15 @@ function sourceBindingOperations(
         if (owner.record.inRegistry) return refuse("person-required");
         const { nowMs } = decidedNow({ nowMs: 0 }, now);
         const { otherHubs } = owner.record;
-        const left = afterWord(owner.record, nowMs, wordOf(owner), (key) =>
+        const left = afterWord(owner.record, nowMs, (key) =>
           configuredKeys.has(key),
         );
         keepOwner(db, subject, actor, nowMs, left);
         settles?.((source) => {
           const key = subjectKey(source);
-          return left.otherHubs?.evidence[key]
+          return stopOf(left.otherHubs, key)
             ? undefined
-            : otherHubs?.evidence?.[key];
+            : stopOf(otherHubs, key);
         });
         return changed;
       });

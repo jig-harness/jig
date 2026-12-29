@@ -158,7 +158,7 @@ test("a report over the wire stops one project until the operator confirms", asy
     project: "PROJ",
     evidence: [{ issue: "PROJ-1", reason: "foreign-marker", id: "77001" }],
   });
-  expect(rows[0]).not.toHaveProperty("mayBeMore");
+  expect(rows[0]).not.toHaveProperty("notListed");
   expect(rows[1]).toMatchObject({ state: "served" });
   const { hint } = rows[0] as unknown as { hint: string };
   for (const said of ["PROJ-1", "comment 77001", COMMAND])
@@ -401,4 +401,57 @@ test("the Hub ends a claimed attempt whose project was stopped before its launch
     await world.intake.bindings.confirm(JIRA_INSTANCE, "operator");
     expect(await on.offered()).toEqual([`${PROJECT_ID}/20001`]);
   }
+});
+
+test("a person reads before and after the word that more evidence came than is listed", async () => {
+  await using world = await openJiraHub();
+  const { bindings } = world.intake;
+  const on = await claimed(world);
+  await using _running = on.running;
+  const atMs = on.now();
+  const tell = async (from: number, to: number) => {
+    for (let n = from; n <= to; n += 1)
+      expect(
+        await on.hub.tell(on.issue, {
+          reason: "foreign-marker",
+          id: String(77_000 + n),
+          atMs,
+        }),
+      ).toBe(true);
+  };
+  const said = async () => {
+    const [row] = jiraRows(await bindings.list());
+    const [card] =
+      world.intake
+        .sourceHealth([String(REPO_ID)])
+        .sourceReads?.filter(({ name }) =>
+          name.startsWith("stopped-project"),
+        ) ?? [];
+    const refused = await bindings.bind(PROJECT_ID, "operator").catch(String);
+    return { row, texts: [JSON.stringify(row), card?.reason, String(refused)] };
+  };
+  await tell(1, 50);
+  const full = await said();
+  expect(full.row).toMatchObject({ evidence: { length: 50 } });
+  for (const text of full.texts) expect(text).not.toMatch(/not listed|may be/);
+  await tell(51, 52);
+  const marked = await said();
+  const notListed = expect.stringContaining("The rest is not listed");
+  expect(marked.row).toMatchObject({
+    evidence: { length: 50 },
+    notListed,
+    hint: notListed,
+  });
+  for (const text of marked.texts) {
+    expect(text).toMatch(/not listed/);
+    expect(text).toContain("confirmation covers it too");
+  }
+  await together(world, 6 * MINUTE);
+  expect(await bindings.confirm(JIRA_INSTANCE, "operator")).toMatchObject({
+    settled: [{ project: "PROJ", evidence: { length: 50 }, notListed }],
+  });
+  // The word helps at once, also against what was never listed.
+  await tell(1, 52);
+  expect(on.stops.at(-1)).toBe(false);
+  expect(jiraRows(await bindings.list())).toMatchObject([{ state: "served" }]);
 });

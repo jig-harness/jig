@@ -2,6 +2,7 @@
 // stopped: what `bind-source list`, `bind`, `doctor` and Health say of it,
 // through a restart, until the operator confirms.
 import { Database } from "bun:sqlite";
+import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -138,6 +139,13 @@ test("the list, doctor and Health name a stopped project until the operator conf
       reason: expect.stringContaining(COMMAND),
     };
 
+    const now = () => Temporal.Now.instant().epochMilliseconds;
+    const claimHub = (host: Enrollment) =>
+      jiraClaimHub(createHubClient(host, { now }, host.recoveryEpoch), () =>
+        signerOf(host),
+      );
+    let enrolled: Enrollment | undefined;
+
     clock.set(-HOLD_MS);
     await serve(async ({ host, feed }) => {
       clock.set(0);
@@ -152,15 +160,10 @@ test("the list, doctor and Health name a stopped project until the operator conf
 
       const programs = enrollment(host);
       await programs.join();
-      const enrolled: Enrollment = await Bun.file(
-        programs.enrollmentFile,
-      ).json();
-      lease(config.databasePath, enrolled);
-      const now = () => Temporal.Now.instant().epochMilliseconds;
-      const hub = jiraClaimHub(
-        createHubClient(enrolled, { now }, enrolled.recoveryEpoch),
-        () => signerOf(enrolled),
-      );
+      const joined: Enrollment = await Bun.file(programs.enrollmentFile).json();
+      enrolled = joined;
+      lease(config.databasePath, joined);
+      const hub = claimHub(joined);
       expect(await hub.facts(issue, [issue.leaseId, "other"])).toMatchObject({
         settled: [],
         knownLeaseIds: [issue.leaseId],
@@ -191,10 +194,22 @@ test("the list, doctor and Health name a stopped project until the operator conf
       const { administer, list, cards } = looks(host, feed);
       expect(await list()).toEqual(stopped);
       expect(await cards()).toEqual([card]);
+      // More comes than the Hub keeps, which `doctor` says before the word.
+      assert(enrolled);
+      const hub = claimHub(enrolled);
+      const notListed = expect.stringContaining("The rest is not listed");
+      expect((await doctor()).join()).not.toContain("not listed");
+      for (let n = 1; n <= 49; n += 1)
+        await hub.tell(issue, {
+          reason: "foreign-marker",
+          id: String(99_000 + n),
+          atMs: now(),
+        });
+      expect(await doctor()).toEqual([notListed]);
       expect(
         await administer(["bind-source", "confirm", JIRA_INSTANCE]),
       ).toMatchObject({
-        settled: [{ project: "PROJ", evidence: stopped[0]?.evidence }],
+        settled: [{ project: "PROJ", evidence: { length: 50 }, notListed }],
       });
       expect(await list()).toEqual([
         { source: PROJECT_ID, state: "served", bindings: "hub" },

@@ -296,29 +296,31 @@ or history entry and one of two reasons: a claim marker of another server, or a
 change by the Hub's own account that no write in the ledger explains. The Hub
 then offers and claims nothing new in that project, and admits no launch of an
 attempt that had claimed an issue there and not launched yet: that attempt ends
-without an agent and costs the issue no try. What was launched goes on, and so
-do the site's other projects.
+without an agent. That costs the issue no try, unless it is the third such end
+in a row. What was launched goes on, and so do the site's other projects.
 
 - **What a report can do.** It names no project: the Hub takes the project from
   the issue that the dispatcher holds, or held last, a lease of. So whatever
   somebody writes into Jira stops one project at most, and no report starts one.
+  A report names no server, so nobody can say from it how many others there are.
 - **What a person sees.** `bind-source list` and `doctor` name the project, the
   command that confirms, and every piece of evidence the Hub keeps: its reason,
-  its issue, its ID and its time. A confirmation settles exactly these pieces,
-  and its answer names them again, also one that came in at the last moment.
-  The Hub keeps 50 for a project. From then on `list` and `doctor` say that
-  there may be more. The Hub knows nothing of those, so after a confirmation of a
-  full list the time from which on evidence counts stays the earlier one. The 50
-  are known by their IDs, and any other stops the project when a dispatcher
-  reports it. That ends with the first confirmation of a list that was not full. Health has room for the first
-  piece and the number of the others, and refers to `doctor`. A report names no
-  server, so nobody can say from it how many other servers there are.
+  its issue, its ID and its time. The answer to a confirmation names them again,
+  also one that came in at the last moment. Health has room for the first piece
+  and the number of the others, and refers to `doctor`.
+- **When more came than is listed.** The Hub keeps 50 pieces for a project. Of a
+  51st it keeps only the mark that more came. It does not count them, because the
+  same piece may be told again. `list`, `doctor`, Health and the answer to the
+  confirmation then say that the rest is not listed and that the confirmation
+  covers it too. Without the mark none of them speaks of more. So one word helps
+  however much came. If it covered only the 50, the others would stop the project
+  again after each word.
 - **What a confirmation covers.** One word of the operator speaks for all
   configured projects of the site, so `list` and `doctor` name the other stopped
   ones before it. They cannot show a project that is not configured, so the word
-  does not cover it: if it is stopped, it stays so with its evidence and its
-  earlier time. Once it is configured again it is shown, and needs a word. From
-  then on, evidence from more than five minutes before the confirmation is old. The
+  does not cover it: if it is stopped, it stays so with its evidence. Once it is
+  configured again it is shown, and needs a word. After a confirmation, evidence
+  from more than five minutes before it is old, in every project of the site. The
   margin is there because the Hub's clock may run ahead of Jira's: without it a
   new marker could look old. Evidence within the margin that had stopped the
   project is known by its ID. Newer evidence stops the project again, and so does

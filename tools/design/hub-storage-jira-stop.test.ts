@@ -292,18 +292,8 @@ for (const reason of ["foreign-marker", "unexplained-change"] as const)
         leases: [{ workId, attempt, leaseId }],
       }),
     ).toMatchObject({ ok: true, value: [{ leaseId, status: "renewed" }] });
-    const launch = { effectKind: "launch", workId, attempt, target } as const;
-    const reservation = {
-      ...lease,
-      ...launch,
-      expectedEvidenceRevision: 1,
-      id: "reserve",
-      idempotencyKey: "reserve",
-      reservationId,
-      effectDigest: effectDigest(launch),
-      evidenceDeadlineAtMs: LATER,
-    };
-    expect(await on.hub.reserveEffect(reservation)).toMatchObject({ ok: true });
+    // This reserves an effect, and expects the Hub to take it.
+    await on.launch(lease);
   });
 
 test("only the host of an issue's latest attempt can stop its project", async () => {
@@ -581,13 +571,13 @@ test("the Hub names the leases it gave out, of those it is asked for", async () 
   });
 });
 
-test("what is kept of one project is bounded, and the rest stops it again", async () => {
+test("what is kept of one project is bounded", async () => {
   using f = recoveryFixture();
   using on = await site(f);
   const lease = await on.held("10001", "501");
   for (let n = 1; n <= 52; n += 1)
     expect(await on.report(lease, marker(`${9_000 + n}`, START + n))).toEqual(
-      n <= 50 ? accepted : unchanged,
+      n <= 51 ? accepted : unchanged,
     );
   expect(on.stored("10001")?.evidence).toHaveLength(50);
   // An edited comment takes its own place, also in a full list.
@@ -664,7 +654,10 @@ test("the operator's word names all that it settles, of both projects", async ()
       settled.push(evidenceOf(project("10001")), evidenceOf(project("10002"))),
   );
   expect(await word).toEqual(accepted);
-  expect(settled).toMatchObject([[{ id: "77001" }, change], undefined]);
+  expect(settled).toMatchObject([
+    { evidence: [{ id: "77001" }, change] },
+    undefined,
+  ]);
 
   // A report that comes in before the word is named by it as well.
   on.clock.nowMs += MINUTE;
@@ -676,7 +669,9 @@ test("the operator's word names all that it settles, of both projects", async ()
     (evidenceOf) => settled.push(evidenceOf(project("10002"))),
   );
   expect(await Promise.all([late, next])).toEqual([accepted, accepted]);
-  expect(settled).toMatchObject([[{ id: "77003", itemId: "601" }]]);
+  expect(settled).toMatchObject([
+    { evidence: [{ id: "77003", itemId: "601" }] },
+  ]);
 });
 
 test("a stop of one project hides no older evidence about another", async () => {
@@ -767,7 +762,8 @@ test("the operator's word says nothing about a stopped project that is not confi
       covered.push(evidenceOf(project("10001")), evidenceOf(project("10002"))),
     );
   expect(await word()).toEqual(accepted);
-  expect(covered).toMatchObject([[old], undefined]);
+  expect(covered).toMatchObject([{ evidence: [old] }, undefined]);
+  expect(ownerRows(f).at(-1)).not.toHaveProperty("settled");
   // Nor does a second word, or a restore and the word after it.
   on.clock.nowMs += 60 * MINUTE;
   expect(await word()).toEqual(accepted);
@@ -780,73 +776,168 @@ test("the operator's word says nothing about a stopped project that is not confi
   const joined = { authorityGeneration: 2 };
   expect(await on.report(first, missed, joined)).toEqual(unchanged);
 
-  // Configured again, it is shown, and what the words did not cover is news.
+  // Configured again, it is shown and needs a word. Nothing of it was settled.
   on.configure(["10001", "10002"]);
   await on.reopen();
   expect(on.isStopped("10002")).toBe(true);
   expect(on.stored("10002")).toMatchObject(kept);
   expect(on.hub.jiraClaimFacts({ ...second, ...joined }, [])).toMatchObject({
-    value: { confirmedAtMs: START - 5 * MINUTE, settled: [] },
+    value: { confirmedAtMs: START + 115 * MINUTE, settled: [] },
   });
-  expect(await on.report(second, missed, joined)).toEqual(accepted);
   expect(await on.confirm()).toEqual(accepted);
   expect(on.isStopped("10002")).toBe(false);
   for (const known of [hidden, missed])
     expect(await on.report(second, known, joined)).toEqual(unchanged);
-  expect(ownerRows(f).at(-1)).not.toHaveProperty("earlier");
 });
 
-test("evidence beyond a full list stops the project also long after the word", async () => {
+/** The nth piece of a list, all dated within a minute. */
+const nth = (n: number) => marker(`${9_000 + n}`, START + n);
+
+test("a piece beyond a full list is not kept, but the stop says that more came", async () => {
   using f = recoveryFixture();
   using on = await site(f);
   const lease = await on.held("10001", "501");
   const other = await on.held("10002", "601");
-  const nth = (n: number) => marker(`${9_000 + n}`, START + n);
-  for (let n = 1; n <= 52; n += 1)
-    expect(await on.report(lease, nth(n))).toEqual(
-      n <= 50 ? accepted : unchanged,
-    );
-  const facts = () => {
-    const found = on.hub.jiraClaimFacts(lease, []);
-    assert(found.ok);
-    return found.value;
+  for (let n = 1; n <= 50; n += 1)
+    expect(await on.report(lease, nth(n))).toEqual(accepted);
+  // Neither a known piece nor an edit of one is more than the list holds.
+  expect(await on.report(lease, nth(50))).toEqual(unchanged);
+  expect(await on.report(lease, marker("9001", START + 60))).toEqual(accepted);
+  expect(on.stored("10001")).not.toHaveProperty("hasUnlisted");
+  // Nor is one that is old.
+  const old = marker("7001", START - 6 * MINUTE);
+  expect(await on.report(lease, old)).toEqual(unchanged);
+  expect(on.stored("10001")).not.toHaveProperty("hasUnlisted");
+
+  expect(await on.report(lease, nth(51))).toEqual(accepted);
+  const marked = () => {
+    const stored = on.stored("10001");
+    expect(stored).toMatchObject({ hasUnlisted: true });
+    expect(stored?.evidence).toHaveLength(50);
+    expect(stored?.evidence?.map(({ id }) => id)).not.toContain("9051");
   };
-  on.clock.nowMs = START + 60 * MINUTE;
-  expect(await on.confirm()).toEqual(accepted);
-  expect(on.isStopped("10001")).toBe(false);
-  expect(facts().settled).toHaveLength(50);
-  expect(facts().confirmedAtMs).toBe(START - 5 * MINUTE);
-  // A word that is about the other project does not cover it either.
-  const elsewhere = marker("77001", START + 60 * MINUTE);
-  expect(await on.report(other, elsewhere)).toEqual(accepted);
+  marked();
+  // It is said once, whoever tells more and however often.
+  const rows = ownerRows(f).length;
+  for (const n of [51, 52, 53, 51])
+    expect(await on.report(lease, nth(n))).toEqual(unchanged);
+  expect(ownerRows(f)).toHaveLength(rows);
+  // An edit of a kept piece, a stop of the other project, a restart and a
+  // restore leave the mark.
+  expect(await on.report(lease, marker("9002", START + 61))).toEqual(accepted);
+  expect(await on.report(other, marker("77001", START + 1))).toEqual(accepted);
+  marked();
+  expect(on.stored("10002")).not.toHaveProperty("hasUnlisted");
+  await on.reopen();
+  marked();
+  await on.reopen("restore");
+  marked();
+
+  // The word is told of it in its own decision, and ends it.
+  const covered: unknown[] = [];
+  on.clock.nowMs += 60 * MINUTE;
+  expect(
+    await on.hub.confirmSourceOwner(
+      project("10001"),
+      "operator",
+      (evidenceOf) =>
+        covered.push(
+          evidenceOf(project("10001")),
+          evidenceOf(project("10002")),
+        ),
+    ),
+  ).toEqual(accepted);
+  expect(covered).toMatchObject([
+    { evidence: { length: 50 }, hasUnlisted: true },
+    { evidence: [{ id: "77001" }] },
+  ]);
+  expect(covered[1]).not.toHaveProperty("hasUnlisted");
+  const joined = { authorityGeneration: 2 };
+  expect(
+    await on.report(lease, marker("8001", on.clock.nowMs), joined),
+  ).toEqual(accepted);
+  expect(on.stored("10001")).not.toHaveProperty("hasUnlisted");
+  expect(on.stored("10001")?.evidence).toHaveLength(1);
+});
+
+test("a stopped project that is not configured keeps the mark over the operator's word", async () => {
+  using f = recoveryFixture();
+  using on = await site(f);
+  const lease = await on.held("10001", "501");
+  const other = await on.held("10002", "601");
+  for (const from of [other, lease])
+    for (let n = 1; n <= 51; n += 1)
+      expect(await on.report(from, nth(n))).toEqual(accepted);
+  on.configure(["10001"]);
+  await on.reopen();
   on.clock.nowMs += 60 * MINUTE;
   expect(await on.confirm()).toEqual(accepted);
-  expect(await on.report(other, marker("77002", START + 1))).toEqual(unchanged);
-  for (const n of [1, 50])
-    expect(await on.report(lease, nth(n))).toEqual(unchanged);
-  expect(await on.report(lease, nth(51))).toEqual(accepted);
-  expect(on.stored("10001")?.evidence).toMatchObject([nth(51)]);
-
-  // The list is full once more: what was read last is known, and no more.
-  const next = (n: number) => marker(`${8_000 + n}`, START + n);
-  for (let n = 1; n <= 49; n += 1)
-    expect(await on.report(lease, next(n))).toEqual(accepted);
+  const kept = { evidence: { length: 50 }, hasUnlisted: true };
+  expect(on.stored("10002")).toMatchObject(kept);
+  // The word ended the other one's mark, also for its next stop.
+  const next = marker("77001", on.clock.nowMs);
+  expect(await on.report(lease, next)).toEqual(accepted);
+  expect(on.stored("10001")).toMatchObject({ evidence: [next] });
+  expect(on.stored("10001")).not.toHaveProperty("hasUnlisted");
+  on.configure(["10001", "10002"]);
+  await on.reopen();
+  expect(on.stored("10002")).toMatchObject(kept);
   expect(await on.confirm()).toEqual(accepted);
-  expect(facts().settled).toHaveLength(MAX_SETTLED);
-  for (const known of [nth(51), next(1), next(49)])
-    expect(await on.report(lease, known)).toEqual(unchanged);
-
-  // A list that was not full is covered in full.
-  expect(await on.report(lease, nth(52))).toEqual(accepted);
-  expect(await on.confirm()).toEqual(accepted);
-  expect(facts()).toMatchObject({
-    confirmedAtMs: on.clock.nowMs - 5 * MINUTE,
-    settled: [],
-  });
-  for (const n of [1, 51, 52, 60])
-    expect(await on.report(lease, nth(n))).toEqual(unchanged);
-  expect(on.isStopped("10001")).toBe(false);
+  expect(on.stored("10002")).not.toHaveProperty("hasUnlisted");
+  expect(on.isStopped("10002")).toBe(false);
 });
+
+for (const [pieces, words] of [
+  [50, 2],
+  [51, 2],
+  [100, 8],
+  [400, 2],
+] as const)
+  test(`one word helps with ${pieces} pieces, and so does each of ${words} an hour apart`, async () => {
+    using f = recoveryFixture();
+    using on = await site(f);
+    const lease = await on.held("10001", "501");
+    /** How many of the pieces the Hub takes for news. */
+    async function told() {
+      let news = 0;
+      for (let n = 1; n <= pieces; n += 1) {
+        const answer = await on.report(lease, nth(n));
+        assert(answer.ok);
+        if (answer.changed) news += 1;
+      }
+      return news;
+    }
+    expect(await told()).toBe(Math.min(pieces, 51));
+    for (let word = 1; word <= words; word += 1) {
+      on.clock.nowMs += 60 * MINUTE;
+      let isTold: boolean | undefined;
+      const said = await on.hub.confirmSourceOwner(
+        project("10001"),
+        "operator",
+        (evidenceOf) => {
+          isTold = evidenceOf(project("10001"))?.hasUnlisted;
+        },
+      );
+      // Only the first word covers what was not listed, and is told so.
+      expect([said, isTold ?? false]).toEqual([
+        accepted,
+        word === 1 && pieces > 50,
+      ]);
+      expect([word, await told(), on.isStopped("10001")]).toEqual([
+        word,
+        0,
+        false,
+      ]);
+      const facts = on.hub.jiraClaimFacts(lease, []);
+      expect(facts).toMatchObject({
+        value: { confirmedAtMs: on.clock.nowMs - 5 * MINUTE, settled: [] },
+      });
+      // What Jira dates later stops the project again, until the next word.
+      const later = marker("9001", on.clock.nowMs);
+      expect(await on.report(lease, later)).toEqual(accepted);
+      expect(on.isStopped("10001")).toBe(true);
+    }
+  });
 
 for (const [what, name, at, isStopped] of [
   ["a Jira issue of the stopped project", "10001", SITE, true],

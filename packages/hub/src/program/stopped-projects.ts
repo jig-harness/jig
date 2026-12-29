@@ -22,10 +22,10 @@ export interface StoppedProject {
   readonly projectId: string;
   readonly projectKey: string;
   readonly repositoryId: string;
-  /** All that the Hub keeps, and so all that a confirmation settles. */
+  /** All that the Hub keeps. */
   readonly evidence: readonly ShownEvidence[];
-  /** The Hub keeps no more, so there may have been more. */
-  readonly isFull: boolean;
+  /** Says that more came than the Hub keeps, and that a confirmation covers it. */
+  readonly notListed?: string;
   /** Everything that a person has to know before they confirm. */
   readonly hint: string;
   /** The first piece and how many more there are, as short as Health takes it. */
@@ -75,21 +75,29 @@ function shownBy(evidence: readonly ShownEvidence[]) {
   return `${said.join("; ")}.${reasons.map((of) => WHY[of].so).join("")}`;
 }
 
+const NOT_LISTED = `More evidence than these ${MAX_KEPT} pieces came. The rest is not listed, and the confirmation covers it too.`;
+
 /** The first piece and how many more there are, with all that a person needs to
  * find and confirm it. A long key leaves less room, and the last form always
  * fits. */
 function cardOf(
   { itemId, id, reason }: FoundEvidence,
   issue: string,
-  rest: string,
+  { more, hasUnlisted }: { more: number; hasUnlisted: boolean },
   command: string,
 ) {
   const { what, short, brief } = WHY[reason];
-  const last = `Issue ID ${itemId}, ${brief} ${id}${rest}. To confirm: ${command}`;
+  const rest = more ? ` and ${more} more (see doctor)` : "";
+  const unlisted = hasUnlisted
+    ? " More came that is not listed. The confirmation covers it too."
+    : "";
+  const last = hasUnlisted
+    ? `Issue ID ${itemId}, ${brief} ${id}${rest}, plus unlisted ones. To confirm all: ${command}`
+    : `Issue ID ${itemId}, ${brief} ${id}${rest}. To confirm: ${command}`;
   return (
     [
-      `${issue} shows ${short} (${what} ${id})${rest}. Nothing new starts. To confirm: ${command}`,
-      `${issue}, ${brief} ${id}${rest}. To confirm: ${command}`,
+      `${issue} shows ${short} (${what} ${id})${rest}.${unlisted} Nothing new starts. To confirm: ${command}`,
+      `${issue}, ${brief} ${id}${rest}.${unlisted} To confirm: ${command}`,
     ].find((text) => text.length <= CARD_LENGTH) ?? last
   );
 }
@@ -106,22 +114,23 @@ export function stoppedProjects(
   { jira }: Pick<SourcesConfig, "jira">,
   storage: Pick<RecoveredHubStorage, "storedSource" | "sourceItem" | "fence">,
   evidenceOf: EvidenceOf = (subject) =>
-    storage.storedSource(subject, storage.fence.recoveryEpoch)?.evidence,
+    storage.storedSource(subject, storage.fence.recoveryEpoch),
 ): readonly StoppedProject[] {
   if (!jira) return [];
   const site = jiraInstanceId(jira);
   const stopped = jira.projects.flatMap((project) => {
-    const kept = evidenceOf({
-      kind: "tracker",
-      trackerInstanceId: site,
-      trackerNamespace: project.projectId,
-    });
+    const { evidence: kept, hasUnlisted = false } =
+      evidenceOf({
+        kind: "tracker",
+        trackerInstanceId: site,
+        trackerNamespace: project.projectId,
+      }) ?? {};
     const [first] = kept ?? [];
-    return kept && first ? [{ project, kept, first }] : [];
+    return kept && first ? [{ project, kept, first, hasUnlisted }] : [];
   });
   const keys = stopped.map(({ project }) => project.key);
   const command = `main.js bind-source <configuration> confirm ${site}`;
-  return stopped.map(({ project, kept, first }) => {
+  return stopped.map(({ project, kept, first, hasUnlisted }) => {
     const issueOf = (item: string) =>
       storage.sourceItem(
         trackerPartition(site),
@@ -134,22 +143,20 @@ export function stoppedProjects(
       atMs,
     });
     const evidence = kept.map(shown);
-    const isFull = kept.length >= MAX_KEPT;
     const more = kept.length - 1;
-    const rest = more
-      ? ` and ${isFull ? "at least " : ""}${more} more (see doctor)`
-      : "";
-    const unkept = isFull
-      ? ` The Hub keeps no more than ${MAX_KEPT} of these, so there may be more.`
-      : "";
     return {
       projectId: project.projectId,
       projectKey: project.key,
       repositoryId: project.repositoryId,
       evidence,
-      isFull,
-      hint: `The Jira project ${project.key} is stopped: ${shownBy(evidence)}${unkept} Nothing new starts there, and work under way goes on.${alsoStopped(keys.filter((key) => key !== project.key))} Once nothing else serves the project, run: ${command}`,
-      card: cardOf(first, issueOf(first.itemId), rest, command),
+      ...(hasUnlisted ? { notListed: NOT_LISTED } : {}),
+      hint: `The Jira project ${project.key} is stopped: ${shownBy(evidence)}${hasUnlisted ? ` ${NOT_LISTED}` : ""} Nothing new starts there, and work under way goes on.${alsoStopped(keys.filter((key) => key !== project.key))} Once nothing else serves the project, run: ${command}`,
+      card: cardOf(
+        first,
+        issueOf(first.itemId),
+        { more, hasUnlisted },
+        command,
+      ),
     };
   });
 }
