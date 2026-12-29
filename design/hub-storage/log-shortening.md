@@ -1,166 +1,153 @@
-# Shortening the recovery log and off-host restore
+# Shortening the recovery log and restoring on another machine
 
-**Status: Proposal — not decided.** This page prepares the design decisions for
-[#5485](https://github.com/jig-harness/jig/issues/5485). The measurement-purge
-promise in [Counting and trimming](README.md#counting-and-trimming) is already
-decided; the shortening design and off-host restore model below await a
-decision before code is written.
+**Proposal for [#5485](https://github.com/jig-harness/jig/issues/5485) — not decided.**
+The [measurement purge promise](README.md#counting-and-trimming) stands.
+How should the Hub replace the log? What may leave the machine, and how
+much work may be lost if the machine fails?
 
-## Why the log only grows today
+## Why start a fresh log?
 
-On one busy installation the recovery log reached 11.16 GiB in seven days
-(about 1.7 GiB a day, measured in
-[#5485](https://github.com/jig-harness/jig/issues/5485)). Current code blocks
-truncation and off-host restore in five places:
+One installation reported 11.16 gigabytes in a week ([#5485](https://github.com/jig-harness/jig/issues/5485)).
+Upkeep deletes measurements after a purge or the 28-day window. Recovery
+payloads can still contain the original and deleted rows. The separate
+evidence purge leaves them intact. Database backups omit the log.
 
-- **Append-only enforcement.** SQLite triggers block `UPDATE` and `DELETE` on
-  `recovery_entry`, `recovery_payload` and `authority_advance`
-  (`packages/hub/src/recovery-log/sqlite.sql:14-25`). PostgreSQL grants
-  `hub_writer` and `recovery_operator` only `SELECT` and routine `EXECUTE`
-  (`packages/hub/README.md:6019-6039`), with a foreign key from
-  `recovery_entry` to `recovery_payload`
-  (`packages/hub/src/recovery-log/postgres.sql:4-5`).
-- **Chain checks from sequence zero.** `verifiedTail`
-  (`packages/hub/src/recovery-log/sqlite.ts:184-209`), `tailVerifier`
-  (`packages/hub/src/recovery-log/integrity.ts:317-368`), `isWhole` /
-  `validCopySuffix` (`packages/hub/src/recovery-log/sqlite-whole.ts:97-109`,
-  `packages/hub/src/recovery-log/sqlite-entries.ts:78-109`) and
-  `verifyRetainedChain` (`packages/hub/src/recovery-log/postgres-chain.ts:107-132`)
-  walk every entry from `EMPTY_RECOVERY_CHECKPOINT` (`seq = 0`,
-  `packages/hub/src/recovery-log/port.ts:6-10`); any missing prefix returns
-  `history-gap` (`packages/hub/src/recovery-log/integrity.ts:273-275`).
-- **Database and copy coupling.** `verifyPosition` requires
-  `sum(partition_head.applied_seq) === recovery_position.serial`
-  (`packages/hub/src/storage/recover.ts:380-390`), `verifyLocalEntry` reads
-  each partition's current entry from the log (`recover.ts:393-406`), and
-  `holdsHistoryOf` checks that the newer file holds every `anchor_head` and
-  `recovery_entry` of the older one
-  (`packages/hub/src/recovery-log/sqlite-history.ts:44-133`).
-- **Purged rows stay in payloads.** Every decision stores `before_row` and
-  `after_row` of `RECORDED_TABLES` (`packages/hub/src/storage/row-changes.ts:27-75`)
-  in `recovery_payload`. `purgeMeasurements` writes a `measurement:`
-  `purge_marker` (`packages/hub/src/storage/measurement/index.ts:177-193`) via
-  `purgeEvidence`, which deletes only `recovery_evidence`
-  (`packages/hub/src/recovery-log/sqlite.ts:316-338`,
-  `packages/hub/src/recovery-log/postgres.sql:184`). Upkeep deletions
-  (`packages/hub/src/storage/measurement/retention.ts:69-89`) then append the
-  deleted rows' images into `recovery_payload`.
-- **No off-host restore without the log.** `writeBackup` copies only the
-  database (`packages/hub/src/storage/backup.ts:83-116`, rehearsed at
-  `packages/hub/src/program/recovery-commands.ts:78-80`). Without a log,
-  `openLogFile` refuses with `log-missing`
-  (`packages/hub/src/recovery-log/sqlite-place.ts:177-180`) and `provision`
-  refuses to create a log for a used database
-  (`packages/hub/src/program/provision.ts:27-29`).
+Sources below are relative to `packages/hub/src`. See
+`storage/measurement/index.ts:147-193`, `storage/measurement/periods.ts:5-6,31-34`,
+`storage/measurement/retention.ts:69-89,292-308`,
+`storage/row-changes.ts:479-492`, `storage/postgres/functions.ts:317-333`,
+`storage/recovered.ts:330-376`, `recovery-log/sqlite.ts:316-336`,
+`recovery-log/postgres.sql:200-205`, `storage/backup.ts:83-116` and
+`program/provision.ts:19-34`.
 
-## Three ways to shorten the log
-
-| Way | Mechanism | Cost and trade-offs | Advice |
-| --- | --- | --- | --- |
-| **1. Stopped-Hub cutover to a new log (`log_base`)** | Stop the Hub cleanly, verify a baseline backup, build a fresh log and copy anchored at the database's `(seq, digest, serial)` with zero old entries, switch atomically, and remove the retired log and copy. | One planned stop, estimated 0.5–4 minutes (measured reference: a 5 GiB SQLite backup with `integrity_check` and rehearsal took ~2.5 minutes at 100 MiB/s or ~1 minute full speed, `packages/hub/README.md:508-509`). Space frees as soon as retired files or database drop. | **Recommended.** Fits the accepted standstill cost, keeps append-only triggers and grants intact, physically clears purged bytes on both engines, and reuses existing draft-and-link code. |
-| **2. In-place prefix deletion** | Advance a `log_base` row in place and delete `recovery_entry` (`seq <= base_seq`) plus unreferenced `recovery_payload` rows. | Still needs `VACUUM` (SQLite) or `VACUUM FULL` (PostgreSQL) to shrink files and clear heap pages: estimated 1–5 minute exclusive lock and 2x temporary disk room. | **Not recommended.** Weakens append-only triggers (`sqlite.sql:14-21`) and PostgreSQL grants (`postgres.sql:292-300`), complicates shared payload collection (`payload.sql:1-6`), and leaves dead tuples in PostgreSQL write-ahead archives. |
-| **3. Online rolling log segments** | Split the log into numbered SQLite files or PostgreSQL range partitions, each with its own payloads; seal online and drop old segments after a verified backup. | Estimated under 1 second standstill per rotation; drops whole files or partitions without `VACUUM`. | **Defer.** Multiplies file-identity, note, copy, rehearsal and rebuild complexity across N segments. Way 1's `log_base` schema can evolve into Way 3 later if a planned stop ever becomes unacceptable. |
-
-Under **Way 1**, add `log_base(instance_id, p, base_seq, base_digest, base_serial, base_op_id, log_id)`
-to the log and record `log_id` in `coordinator` and `recovery_position`
-(`packages/hub/src/storage/migrations/0003_recovery.sql:2-9`). Sequence numbers
-stay monotonic: `tailVerifier` (`integrity.ts:317-368`), `verifyRetainedChain`
-(`postgres-chain.ts:107-132`) and `validCopySuffix` (`sqlite-entries.ts:78-109`)
-start from `(base_seq, base_digest)` instead of sequence zero, and
-`verifyLocalEntry` (`recover.ts:393-406`) accepts `localHead.seq === base_seq`
-when digest and `op_id` match while refusing `localHead.seq < base_seq`. Health
-and status commands report the log's size and oldest kept sequence (`base_seq`).
-
-## When the Hub begins a new log: conditions and proofs
-
-A proposed `rotate-log <configuration> <backup-path>` command begins a new log
-only after proving every condition below:
-
-| Condition | Proof |
+| Approach | What it costs |
 | --- | --- |
-| Clean stop and fence | `recovery_run.stopped_commits` matches `coordinator.coordinator_fence_token` and `database_origin` (`packages/hub/src/program/transfer.ts:86-92`, `packages/hub/src/storage/origin.ts:28-63`), then `advanceFence` fences the old log. |
-| Whole log, copy and database match | `isWhole` (`sqlite-whole.ts:97-109`) or `verifyRetainedChain` (`postgres-chain.ts:107-132`), plus `rehearseRestore` confirming zero unapplied entries against every `anchor_head` (`packages/hub/src/program/recovery.ts:297-315`). |
-| No unfinished measurement purge | `pendingPurge` (`packages/hub/src/storage/measurement/purge.ts:51-62`) returns none: every `measurement:` row in `applied_purge` has `measurement_erasure.position IS NULL` and `through_ms = through_rev`. |
-| Verified baseline backup | SQLite: clean copy (`VACUUM INTO` or `secure_delete`, `packages/hub/README.md:531-552`), `PRAGMA integrity_check(1)` = `ok` (`backup.ts:32-37`), `verifyStored`, `fsync`, and read-back matching `partition_head` and `recovery_position`. PostgreSQL: verified dump or base backup matching `databaseProof` (`packages/hub/src/storage/transfer.ts:167-168`). |
-| Replay horizons and independent state carried | Durable authority (`replay`, `spent_admission`, `owner_lease`, `effect`, `applied_purge`, `erased_tracker_event`, `trimmed_evidence`) lives in the baseline database. The new log copies `purge_marker`, latest `authority_advance` and live unpurged `recovery_evidence`. |
-| Disk room | `requireRoomFor` (`packages/hub/src/storage/database.ts:57-59`) proves space for the baseline backup, new log, new copy and rehearsal copy. |
+| **Replace both copies while stopped (recommended)** | One planned stop (estimated half a minute to four minutes, unmeasured for rotation), room for both sets and a new oldest backup. Keeps ordinary writes append-only. |
+| Delete the prefix in place | Special deletion powers, tracking shared payloads and reclaiming space on both copies. See `recovery-log/sqlite.sql:14-25`, `recovery-log/payload.sql:1-6` and `../README.md:6019-6038`. |
+| Seal segments while serving | Shorter pauses are the aim. Every read, copy and rebuild must prove the order and completeness of the segments. |
 
-## Stop at any point and what stays refused
+## Proof before replacing anything
 
-| Kill or power cut point | State on disk | `start` behaviour and recovery |
-| --- | --- | --- |
-| 1. Before fencing old log | Unchanged. | Starts on old log; re-run `rotate-log`. |
-| 2. After fencing old log, during backup or drafts | Old log fenced (`F+1`); unfinished backup folder (`backup.ts:51-79`) or `-draft-*` (`sqlite-draft.ts:79-82`). | Normal `reconcile` starts on old log with zero loss; re-run `rotate-log`. |
-| 3. After placing new primary log, before placing new copy | Primary log has new `log_id`, `epoch E+1`, `log_base`; copy still at `epoch E`. | `start` refuses with `cutover-incomplete`; re-run `rotate-log` to finish placing the copy. |
-| 4. After placing both new log and copy, before updating database `recovery_position` | New log and copy hold `log_base` (`epoch E+1`); database still at `epoch E`; old files at `.retired-*`. | `start` refuses (`cutover-incomplete` / `restore-required`); re-run `rotate-log` to commit `recovery_position` and delete `.retired-*`. |
-| 5. After database commit, before deleting `.retired-*` | Hub can serve on new log; retired files remain. | `start` succeeds on new log; re-run cleanup to unlink `.retired-*`. Purged rows are promised gone only after exit 0. |
+The proposed `rotate-log` must refuse retirement if any proof fails.
+References show what the implementation would extend.
 
-**What stays refused:** any backup older than `log_base` (`localHead.seq < base_seq`
-or older `log_id` / `epoch`, `recover.ts:380-406`); an empty freshly provisioned
-database (`seq = 0`) against a shortened log (`integrity.ts:273-275`); a retired
-log or mixed old/new pair; moved, copied, tampered, network-mounted or
-world-readable logs (`sqlite-place.ts:177-191`, `sqlite-file.ts:348`);
-whole-disk or virtual-machine snapshots (`packages/hub/README.md:228-233`);
-rotating while serving, with an unfinished purge or without a verified backup;
-and silent archive-only restore on ordinary `start` or `restore`
-(`provision.ts:27-29`).
+| Condition | Required proof |
+| --- | --- |
+| Exclusive clean stop | Block restarts, writers and competing maintenance. Require numeric `recovery_run.stopped_commits`. Check that the run, coordinator and database origin fences match, `isLastRuns` passes and `database_origin.commits = stopped_commits`. The existing last-run check also allows a missing final empty commit when the run file corroborates it. Recheck under lock before fencing (`program/transfer.ts:86-104`, `storage/origin.ts:151-172`, `storage/postgres/database.ts:79-87,128-129`). |
+| Space | Reserve peak simultaneous space per filesystem and quota, sized from the stopped data. Sum backup, compacted output, rehearsal, new log and copy, temporary files, journals and standby wherever they share storage. Keep the old set on short writes. Startup's `requireRoomFor` tests only the write-ahead log plus 8 MiB per path (`storage/room.ts:14-43`). |
+| Same history | Verify every entry and payload. Require the exact partition set, sequences and digests, matching serial and last operation, current epoch and generation, and a rehearsal with `replayed = 0`. Rehearsal alone permits replay and added partitions (`storage/rehearsal.ts:113-130`, `storage/recover.ts:367-456,485-515`). Require a synchronous copy. Check both SQLite files with `isWhole` and compare all logical state including evidence, fences and markers. For PostgreSQL require a synchronous standby and verify replay through the fenced primary's position (`recovery-log/sqlite-whole.ts:97-109`, `recovery-log/sqlite-copy.ts:434-461`, `recovery-log/postgres.ts:393-428`, `../README.md:5982-5987`). |
+| Finished purges | Match log markers to `applied_purge` by object and boundary. For each measurement marker in every work, repo and tracker partition require a `measurement_erasure` row with `through_ms = through_rev` and null position (`storage/measurement/purge.ts:51-62`). |
+| Restorable baseline | Stamp the baseline with the new log ID. For SQLite require `VACUUM INTO` from a finished backup, then check integrity, backup mark and `verifyStored`. `secure_delete` cannot clear older remnants (`../README.md:531-552`, `storage/backup.ts:95-112`). For PostgreSQL restore a logical dump into an empty database. Flush and read back the final artifacts. Compare table counts and digests against the stopped state, accounting only for declared rotation metadata (`storage/transfer.ts:35-57,147-168`). Rehearse a restore against isolated copies of both new replicas. |
+| Replay obligations | Preserve every [replay horizon](README.md#replay-horizons), including retries without expiry, spent identities, leases, unsettled effects, handoffs, erasure digests and trimming records. Verify their rows in the baseline and carry forward any still needed independent proof. If any obligation still needs an old entry, stop (`storage/row-changes.ts:27-75`, `storage/measurement/erased.ts:16-35`). |
 
-## How purged rows leave SQLite and PostgreSQL
+## A stop at any point
 
-- **SQLite:** Build the new log and copy as fresh files with
-  `PRAGMA secure_delete=ON` (`packages/hub/src/recovery-log/sqlite-copy.ts:861`),
-  containing `log_base`, `anchor_head`, `purge_marker`, `authority_advance` and
-  live `recovery_evidence`, and zero `recovery_entry` or `recovery_payload`
-  rows. Unlinking the retired log and copy (with `-wal`, `-shm`, `-note`)
-  removes every purged and 28-day-trimmed row image from both disks;
-  `rebuild-log` (`sqlite-copy.ts:894-972`) copies only from the new log.
-- **PostgreSQL:** Provision a fresh log database (or schema keeping `hub_writer`
-  free of `DELETE`, `packages/hub/README.md:6019-6039`), seed the same metadata
-  and `log_base` in one transaction, mark the old coordinator retired, switch
-  `recoveryUrlFile` / `recoveryOperatorUrlFile`, and `DROP DATABASE` (or
-  `DROP SCHEMA ... CASCADE`) the retired log. PostgreSQL's own write-ahead
-  archives and server base backups retain old pages until archive retention
-  expires (`packages/hub/README.md:6129-6135`).
-- **Kept on purpose:** current `source_item` titles, authors and reviewers, plus
-  `purge_marker` (`anchor.sql:17-20`) and `erased_tracker_event` digests
-  (`purge.ts:14`) so later reads cannot re-introduce purged measurements.
+Keep one authoritative rotation record outside the replaceable stores.
+Atomically persist each phase with the instance, log IDs, paths, fences,
+proofs and cleanup list. Keep it outside the machine for off-host restore.
+All commands must lock and check it. Block older
+clients and refuse missing or inconsistent state. Repeat interrupted steps
+by ID, checking durable results before retrying.
 
-## Restore on another machine and largest possible loss
+| Last durable state | What happens after a stop |
+| --- | --- |
+| Old log active, no intent | Restart on the old set or repeat the checks. |
+| Intent recorded, including during fencing or staging | Refuse ordinary opens with `cutover-incomplete` until cleanup and activation. Resume under lock, check which fence actually committed, finish synchronizing the old pair and rebuild incomplete drafts. Preserve the old set. |
+| New set verified, switch recorded | Finish forward only. Install any missing primary, copy and configuration, commit the database's new ID and position once, then reread all of them. A mixed set stays blocked. |
+| Database committed, even halfway through retirement | Recheck the new set, resume removal of each recorded old artifact and verify absence before activation. A failed removal keeps the Hub stopped. |
+| Active record committed | Only now does the Hub begin the new log. A lost success response needs no second rotation. Start only with the verified new set. |
 
-- **Model A (Archive-only disaster restore — no log leaves the machine).** Only
-  encrypted database backups leave the host (`packages/hub/README.md:499-500`).
-  On a new machine, an explicit command (proposed:
-  `seed-log-from-backup <configuration> --authority-generation <N>`) verifies
-  the archive and builds a fresh log and copy seeded at the archive's
-  `partition_head`, `applied_purge` and `recovery_position` under a higher epoch
-  and operator-supplied generation, after which `restore` and `start` run the
-  six-minute quarantine (`recover.ts:822`) and source-binding confirmation
-  (`packages/hub/README.md:683-728`). A `log-missing` refusal names this path
-  and warns that the old Hub must be permanently stopped first.
-- **Model B (Off-host recovery log).** Either **(B1)** run the PostgreSQL
-  recovery log and synchronous standby in another failure domain (already
-  supported, `packages/hub/README.md:5963-5987`) for zero-loss `restore`, or
-  **(B2)** ship periodic encrypted copies of `recoveryCopyPath` off-host and
-  delete older copies after each `rotate-log`.
+After recording intent, advance the fence and copy that fence to the new coordinator.
+Keep the prior run and database origin together. Change the log ID in both
+the coordinator and `recovery_position`. Preserve epoch and generation.
+Restore advances both (`recovery-log/sqlite.ts:385-410`,
+`recovery-log/postgres.sql:259-288`, `program/recovery.ts:152-172`).
 
-| What survives | Recovery path | Largest possible loss |
-| --- | --- | --- |
-| Archive + log + copy | Put back archive, `restore`, `start`. | Zero acknowledged decisions. |
-| Archive + copy (primary disk lost) | `rebuild-log`, put back archive, `restore`, `start`. | Zero acknowledged decisions. |
-| Archive + log (copy disk lost) | Move copy away, `provision`, `restore`, `start`. | Zero acknowledged decisions. |
-| Log + copy only (no archive) | `provision` + `restore` only while `base_seq = 0`; refused once shortened. | Zero if unshortened; unrecoverable once shortened without an archive at or after `log_base`. |
-| Archive only (machine and copy lost) | **Model A:** stop old host, `seed-log-from-backup`, `restore`, `start`. **Model B1:** `restore` against remote PostgreSQL log. | **Model A:** decisions and purges since the last off-host archive (up to one backup interval). **Model B1:** zero acknowledged decisions. |
-| Archive + off-host log copy (Model B2) | Explicit disaster restore from archive and latest off-host log copy. | Decisions and purges since the last off-host log copy. |
+Bind each partition's `log_base` to the log ID, sequence, digest, operation
+ID and that operation's global serial. New partitions start at zero.
+Keep continuous numbering and the global serial equal to the sum of sequences.
+Verify a head at the base against this proof, later heads against
+entries, and reject earlier ones. Check the first append against the base.
+Preserve duplicate-operation checks with a separate index of spent IDs.
+Count `head.seq - base.seq` entries and use the same base for reading,
+copy comparison, synchronization and rebuild. Report size and oldest required
+sequence per log. Today's checks assume the prefix exists
+(`recovery-log/integrity.ts:313-368`, `recovery-log/postgres-chain.ts:105-132`,
+`recovery-log/postgres.sql:75-104`, `recovery-log/sqlite.ts:145-156`,
+`recovery-log/sqlite-entries.ts:78-108`, `recovery-log/sqlite-copy.ts:165-217,462-503`,
+`recovery-log/sqlite-history.ts:79-112`).
 
-**Advice:** Adopt **Way 1** for log shortening (together with #5531), keep
-**Model B1** (remote PostgreSQL log) for zero-loss off-host recovery, and add
-**Model A** (explicit archive-only disaster restore) so single-machine SQLite
-hosts can recover on a new machine without exporting recovery logs.
+## Where removed rows go
 
-## Decisions needed from the owner
+Seed only the base, heads, coordinator, stopped run, authority advances,
+spent IDs, purge markers and verified unpurged evidence. Require empty
+`recovery_entry` and `recovery_payload` on both copies. Rebuild only from a
+verified replica of the active log ID (`recovery-log/anchor.sql:2-20`, `recovery-log/payload.sql:1-31`).
 
-1. **Shortening:** Adopt Way 1 (stopped-Hub cutover with `log_base`), or prefer
-   Way 2 or Way 3?
-2. **Off-host restore:** Adopt Model A (archive-only disaster restore, accepting
-   up to one backup interval of loss on full-machine loss) alongside Model B1,
-   or also permit off-host copies of the file recovery log (Model B2)?
+- **SQLite** — Create fresh private files on separate disks with their own
+  identities and notes. Close old handles, unlink retired files, drafts,
+  notes and side files including `-wal` and `-shm`, and sync their directories
+  (`recovery-log/sqlite-copy.ts:848-871`, `recovery-log/sqlite-place.ts:225-237`).
+- **PostgreSQL** — Seed a dedicated new log database and verify standby replay.
+  Switch both connection settings, disable access to the retired database,
+  drop it and confirm the drop on the standby. Keep administrative rights
+  separate (`../README.md:5965-5987,6012-6038`).
+
+The promise covers row images in the log and copy. Removing a name
+does not overwrite storage. Bar old backups, snapshots and write-ahead
+archives from restore, restrict access, expire them and sanitize retired
+media before reuse. Never boot a whole-machine snapshot. Joint rollback
+can go undetected (`../README.md:228-233,6128-6130`).
+
+## Restore on another machine
+
+**Advice** — For zero loss, keep the PostgreSQL log and synchronous standby
+in separate failure domains away from the Hub. Offer archive recovery only
+with an agreed loss limit. Require permission before exporting logs or evidence.
+
+1. Permanently exclude the previous writer. Recover the approved package,
+   configuration, instance identity, keys and current rotation record from
+   independent storage. Finish any interrupted rotation first.
+2. Verify the encrypted off-host baseline at or after `log_base`, with the
+   same log ID. If a log survives, verify the backup lies on its chain.
+   For zero loss require an unbroken chain and proof the replica was current
+   through the last acknowledgement. File integrity alone cannot prove this.
+   Reject older log IDs
+   even at equal sequences. A rebuild may have advanced the epoch within
+   one ID (`recovery-log/sqlite.ts:417-425`).
+3. Use the table below. On another machine require an explicit verified
+   import into fresh SQLite files. Ordinary opens still check local storage,
+   permissions, path, identity and note (`recovery-log/sqlite-place.ts:177-191`,
+   `recovery-log/sqlite-file.ts:187-204`). On `log-missing` name the applicable
+   recovery path. Never silently seed a log.
+4. Put back the database, repair the pair and rehearse. On `tail-limit-exceeded`
+   stop and provide enough replay capacity. Run `restore`, then `start`.
+   Require binding checks during restore, at least six minutes of quarantine
+   and confirmation for waiting owners once other Hubs are excluded (`../README.md:554-571,5470-5472`,
+   `program/recovery-commands.ts:134-192`, `storage/recover.ts:798-831`).
+
+| What survives after shortening | Action and largest possible loss |
+| --- | --- |
+| Compatible archive and both current replicas | Restore against the verified pair. No acknowledged decisions lost. |
+| Archive and current primary only | Recreate the copy (SQLite `provision`) or replace the standby. No acknowledged decisions lost. |
+| Archive and current synchronous copy only | SQLite `rebuild-log` or promote a proven current standby and replace its standby. No acknowledged decisions lost. See `../README.md:187-224,355-363,5982-5987`. |
+| Neither database nor compatible archive, regardless of replicas | Refuse even a freshly provisioned database. The whole history may be lost. |
+| Archive without either log replica | Ordinary restore refuses. With the independent safeguards below, lose decisions since the verified archive. Without them, the whole history may be lost. |
+| Archive plus periodic export only | Lose decisions since the last verified matching export. Refuse an incompatible pair. |
+
+For **archive recovery**, explicitly seed fresh logs from verified database
+heads and separately protected recovery state. For **periodic export**,
+ship a consistent encrypted log copy with a compatible database. For every
+off-host plan, verify the new off-host baseline and rehearse the pair
+(database and surviving or recreated log) before deleting the prior set.
+Retire old exports before activation.
+
+For either lossy option, preserve purges, revocations, spent identities,
+unsettled effects, generation, epoch and required live evidence independently
+before acknowledging changes. Apply these safeguards before serving.
+Refuse on any gap. A stale archive alone cannot prove them
+(`recovery-log/payload.sql:8-31`, `storage/recover.ts:237-260,578-609`).
+Advance beyond all prior generations and epochs. Save and verify the chosen
+set at rotation and often enough to meet the agreed limit. Stop writes
+when the last verified recovery point reaches that age. Otherwise the loss
+has no fixed bound.
