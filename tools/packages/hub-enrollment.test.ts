@@ -94,7 +94,7 @@ test("attemptOnHub asks no second join once the Hub enrolled its host too late",
     },
     (error: unknown) => String(error),
   );
-  expect(outcome).toMatch(/enrolled \w+ but answered too late/);
+  expect(outcome).toMatch(/may have enrolled this computer as host \w+/);
 }, 60_000);
 
 test("a host joins, inspects its status and leaves", async () => {

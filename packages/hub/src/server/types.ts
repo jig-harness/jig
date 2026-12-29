@@ -127,6 +127,8 @@ export interface HubRequestDeadline {
   /** Absolute deadline in epoch milliseconds for the whole request. */
   readonly deadlineAtMs: number;
   readonly signal: AbortSignal;
+  /** Also tells what `signal` cannot yet, because the thread was held up. */
+  readonly passed: () => boolean;
 }
 
 export interface HubRateLimitRequest extends HubRequestDeadline {

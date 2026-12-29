@@ -528,16 +528,16 @@ function coordinatorWriter(
 
   /** The independent log creates the partition first. If this process stops
    * before its own commit, the next recovery copies the partition. */
-  function addPartition(partition: string): Promise<Decision> {
-    return write(async (_position, beginDurableWrite) => {
+  function addPartition(partition: string, isLate = () => false) {
+    return write<Decision>(async (_position, beginDurableWrite) => {
+      if (isLate()) return refuse("deadline-passed");
       if (!addedPartitionKind(partition))
         throw new HubStorageError(
           "invalid-input",
           "expected a Hub host, repository or tracker partition",
         );
       if (readHead(db, partition)) return unchanged;
-      // The partition's empty head, before its first entry.
-      const entry = { partition, seq: 0 };
+      const entry = { partition, seq: 0 }; // The head before any entry.
       beginDurableWrite(entry);
       const added = await options.log.addPartition(fence, partition);
       if (!added.ok) return pause(added.code, entry);

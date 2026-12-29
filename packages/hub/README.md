@@ -893,6 +893,11 @@ approved without `--owner-eligible`, as
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
+While the Hub is too busy, `join` tries four times before it ends and asks you
+to join again. `join-uncertain` means that the Hub may have enrolled the host,
+but the host has no credential: revoke the host that the message names if
+`hosts` lists it as active, then join again.
+
 | On the server | What it does |
 | --- | --- |
 | `joins hub.json` | Lists the joins that wait for an answer. |

@@ -67,6 +67,8 @@ export interface RedeemJoin {
   readonly boot: string;
   readonly credentialId: string;
   readonly credentialHash: string;
+  /** A request that waited past its deadline leaves the approval unspent. */
+  readonly isLate?: () => boolean;
 }
 
 function subset<T>(
@@ -336,6 +338,7 @@ export function joinOperations(
       const { joinId, boot, credentialId, credentialHash } = input;
       identifier(boot);
       return mutate("directory", [], (tx) => {
+        if (input.isLate?.()) return refuse("deadline-passed");
         const nowMs = clock();
         const open = redeemable(tx, joinId, recoveryEpoch, nowMs);
         if (!open) return refuse("not-found");

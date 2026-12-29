@@ -5,6 +5,7 @@ import {
   createPublicKey,
   generateKeyPairSync,
   type KeyObject,
+  randomInt,
   sign,
 } from "node:crypto";
 import {
@@ -120,7 +121,7 @@ async function awaitApproval(
     try {
       status = await poll(message, challenge);
     } catch (error) {
-      if (waitsItOut(error)) continue;
+      if (unanswered(error)) continue;
       throw error;
     }
     if (status.status === "approved") return status;
@@ -151,6 +152,32 @@ export const waitsItOut = (error: unknown): boolean =>
     ["hub-busy", "recovery-paused", "deadline-passed", "rate-limited"].includes(
       error.code,
     ));
+
+/** A hub that proved its key before may have done what it left unanswered. */
+const unanswered = (error: unknown): boolean =>
+  waitsItOut(error) ||
+  (error instanceof EnrollmentFailure && error.code === "unverified-reply") ||
+  (error instanceof HubRefusal && error.code === "internal-defect");
+
+/** The hub takes ten joins an hour from one address. */
+const TRIES = 4;
+
+/** Start over while the hub is too busy: nobody has seen a code yet. */
+async function untilStarted<T>(clock: HostClock, start: () => Promise<T>) {
+  for (let tried = 1; ; tried += 1)
+    try {
+      return await start();
+    } catch (error) {
+      const { code } = error as HubRefusal;
+      if (!waitsItOut(error) || code === "rate-limited") throw error;
+      if (tried === TRIES) {
+        (error as Error).message +=
+          ". Nothing was enrolled. Join again in a few minutes";
+        throw error;
+      }
+      await clock.sleep(randomInt(500, 1_000 * 2 ** tried));
+    }
+}
 
 /** The approved terms, if the pinned hub signed them for these keys. */
 function checkGrant(
@@ -200,104 +227,132 @@ export async function joinHub(
       "This host already joined that hub. Leave it first",
     );
   const client = createHubClient(pin, clock);
-  const { recoveryEpoch } = await client.fetchEpoch();
-  const keys = freshKeys();
   const { role, scope, ...terms } = request;
-  const fingerprints = {
-    keyFingerprint: keyFingerprint(keys.publicKey),
-    encryptionKeyFingerprint: keyFingerprint(keys.encryptionPublicKey),
-  };
-  const challenge = randomToken();
-  const started = await client.challenged(
-    "/v1/join",
-    {
-      kind: "join.start",
-      v: 1,
-      id: randomId(),
-      payload: {
-        ...terms,
-        ...fingerprints,
-        role,
-        hostMode: role,
-        requestedScope: scope,
-        publicKey: keys.publicKey,
-        encryptionPublicKey: keys.encryptionPublicKey,
-        challenge,
-      },
-    } as { id: string },
-    challenge,
-    isJoinStartedReply,
-  );
+  const join = await untilStarted(clock, async () => {
+    const { recoveryEpoch } = await client.fetchEpoch();
+    const keys = freshKeys();
+    const fingerprints = {
+      keyFingerprint: keyFingerprint(keys.publicKey),
+      encryptionKeyFingerprint: keyFingerprint(keys.encryptionPublicKey),
+    };
+    const challenge = randomToken();
+    const started = await client.challenged(
+      "/v1/join",
+      {
+        kind: "join.start",
+        v: 1,
+        id: randomId(),
+        payload: {
+          ...terms,
+          ...fingerprints,
+          role,
+          hostMode: role,
+          requestedScope: scope,
+          publicKey: keys.publicKey,
+          encryptionPublicKey: keys.encryptionPublicKey,
+          challenge,
+        },
+      } as { id: string },
+      challenge,
+      isJoinStartedReply,
+    );
+    return { recoveryEpoch, keys, fingerprints, started };
+  });
+  const { recoveryEpoch, keys, fingerprints, started } = join;
   const { userCode, expiresAtMs, joinId } = started.payload;
   notify({ userCode, ...fingerprints, expiresAtMs });
-  const { joinGrantToken, redeemChallenge } = await awaitApproval(
-    client,
-    started.payload,
-    clock,
-  );
-  const grant = checkGrant(joinGrantToken, client.hubKey(), pin, keys, {
-    joinId,
-    role,
-    recoveryEpoch,
-    redeemChallenge,
-  });
-  const initialIncarnation = randomId();
-  const redemption = {
-    joinGrantToken,
-    redeemChallenge,
-    initialIncarnation,
-    hostKeyFingerprint: fingerprints.keyFingerprint,
-    encryptionKeyFingerprint: fingerprints.encryptionKeyFingerprint,
-  };
-  const { payload: enrolled } = await client.challenged(
-    "/v1/join-redeem",
-    {
-      kind: "join.redeem",
-      v: 1,
-      id: randomId(),
-      payload: {
-        ...redemption,
+  /** The host that the hub may have enrolled without this computer knowing. */
+  let sentFor = "";
+  try {
+    for (let tried = 1; ; tried += 1) {
+      const { joinGrantToken, redeemChallenge } = await awaitApproval(
+        client,
+        started.payload,
+        clock,
+      );
+      const grant = checkGrant(joinGrantToken, client.hubKey(), pin, keys, {
+        joinId,
+        role,
+        recoveryEpoch,
+        redeemChallenge,
+      });
+      const initialIncarnation = randomId();
+      const redemption = {
+        joinGrantToken,
+        redeemChallenge,
+        initialIncarnation,
+        hostKeyFingerprint: fingerprints.keyFingerprint,
+        encryptionKeyFingerprint: fingerprints.encryptionKeyFingerprint,
+      };
+      const reply = await client
+        .challenged(
+          "/v1/join-redeem",
+          {
+            kind: "join.redeem",
+            v: 1,
+            id: randomId(),
+            payload: {
+              ...redemption,
+              hubKeyFingerprint: pin.hubKeyFingerprint,
+              hostProofSignature: sign(
+                null,
+                joinRedemptionBytes({
+                  ...redemption,
+                  instanceId: pin.instanceId,
+                  recoveryEpoch,
+                }),
+                keys.signing,
+              ).toString("base64url"),
+            },
+          } as { id: string },
+          redeemChallenge,
+          isJoinRedeemedReply,
+        )
+        .catch((error: unknown) => {
+          if (!unanswered(error)) throw error;
+          sentFor = grant.hostId;
+          if (tried === TRIES) throw error;
+        });
+      // An approval that the hub still shows as open was not redeemed.
+      if (!reply) continue;
+      sentFor = grant.hostId;
+      const { payload: enrolled } = reply;
+      const credentialSecret = unsealed(enrolled, keys.encryption, pin);
+      if (
+        enrolled.hostId !== grant.hostId ||
+        enrolled.instanceId !== pin.instanceId ||
+        enrolled.activeIncarnation !== initialIncarnation
+      )
+        throw new EnrollmentFailure(
+          "unverified-reply",
+          "The credential is not for this host",
+        );
+      return state.write({
+        version: 1,
+        hubUrl: pin.hubUrl,
+        instanceId: pin.instanceId,
         hubKeyFingerprint: pin.hubKeyFingerprint,
-        hostProofSignature: sign(
-          null,
-          joinRedemptionBytes({
-            ...redemption,
-            instanceId: pin.instanceId,
-            recoveryEpoch,
-          }),
-          keys.signing,
-        ).toString("base64url"),
-      },
-    } as { id: string },
-    redeemChallenge,
-    isJoinRedeemedReply,
-  );
-  const credentialSecret = unsealed(enrolled, keys.encryption, pin);
-  if (
-    enrolled.hostId !== grant.hostId ||
-    enrolled.instanceId !== pin.instanceId ||
-    enrolled.activeIncarnation !== initialIncarnation
-  )
+        recoveryEpoch,
+        hostId: enrolled.hostId,
+        role,
+        credentialId: enrolled.credentialId,
+        credentialSecret,
+        privateKey: exportKey(keys.signing),
+        incarnation: initialIncarnation,
+        // The hub tells its generation in its first hello.
+        authorityGeneration: 1,
+        grantRevision: enrolled.grantRevision,
+        grantExpiresAtMs: enrolled.grantExpiresAtMs,
+        scope: enrolled.scope,
+      });
+    }
+  } catch (error) {
+    const { code } = error as EnrollmentFailure;
+    if (!sentFor || code === "join-denied") throw error;
     throw new EnrollmentFailure(
-      "unverified-reply",
-      "The credential is not for this host",
+      "join-uncertain",
+      `The hub may have enrolled this computer as host ${sentFor}, but its credential is not here. Ask the hub's administrator to revoke host ${sentFor} if it is listed as active, then join again`,
+      error,
     );
-  return state.write({
-    version: 1,
-    hubUrl: pin.hubUrl,
-    instanceId: pin.instanceId,
-    hubKeyFingerprint: pin.hubKeyFingerprint,
-    recoveryEpoch,
-    hostId: enrolled.hostId,
-    role,
-    credentialId: enrolled.credentialId,
-    credentialSecret,
-    privateKey: exportKey(keys.signing),
-    incarnation: initialIncarnation,
-    // The hub tells its generation in its first hello.
-    authorityGeneration: 1,
-    grantRevision: enrolled.grantRevision,
-    grantExpiresAtMs: enrolled.grantExpiresAtMs,
-    scope: enrolled.scope,
-  });
+  }
 }

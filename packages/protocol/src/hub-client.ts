@@ -225,6 +225,9 @@ export function createHubClient(
       { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
       limits,
     );
+    // Past its deadline before it read the request, a hub cannot name it.
+    if (response.status >= 500 && response.headers.get("x-jig-nonce") === "")
+      throw new EnrollmentFailure("hub-unreachable", "The hub had no time");
     return answer(verified(response, bytes, challenge), isReply);
   }
 
