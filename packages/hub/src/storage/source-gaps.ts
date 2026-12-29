@@ -92,7 +92,7 @@ export function sourceGapOperations(db: Queries) {
         return last == null ? undefined : storedInteger(last, "scan end");
       }),
 
-    /** Each source with an open gap, once per tracker instance and repository or namespace. */
+    /** Each source with an open gap, once per tracker instance, repository and namespace. */
     gappedSources: (forgeId: string): GappedSource[] =>
       readQuery(() => {
         const rows = db.all<{ p: string; item: string; repo: string | null }>(
@@ -109,7 +109,8 @@ export function sourceGapOperations(db: Queries) {
             JSON.stringify([
               entry.source,
               entry.trackerInstanceId,
-              entry.repositoryId ?? [entry.namespace],
+              entry.repositoryId,
+              entry.namespace,
             ]),
             entry,
           );

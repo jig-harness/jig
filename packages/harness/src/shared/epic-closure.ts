@@ -51,6 +51,10 @@ const VERDICT_MARKER =
   /^<!--\s*epic-acceptance-verdict:\s*(ACCEPT-WITH-FOLLOWUPS|ACCEPT|REJECT)\s*-->$/;
 
 export const EPIC_WAIVER_MARKER = "<!-- jig:epic-waiver -->";
+
+/** The marker of each comment the sweep writes to close an epic: its confirmation's digest, then what else tells the comment apart. */
+export const epicClosingMarker = (...names: string[]) =>
+  `<!-- jig:epic-closing ${names.join(" ")} -->`;
 export const EPIC_ACCEPTANCE_META_MARKER = "jig-epic-acceptance";
 export const EPIC_ACCEPT_CLAIM_MARKER = "jig-epic-accept-claim";
 export const EPIC_ACCEPT_REQUEST_MARKER = "jig-epic-accept-request";

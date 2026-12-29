@@ -269,7 +269,7 @@ export function readinessFacts(
     : undefined;
 }
 
-function recordedVerdict(
+export function recordedVerdict(
   db: Queries,
   item: SourceItemView,
   nowMs: number,

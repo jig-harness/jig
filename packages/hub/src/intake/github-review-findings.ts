@@ -222,9 +222,10 @@ function inJigFormat(
   }));
   const all = [...listed, ...kept];
   const bullets = withoutThread(listed, all, anchors.posted);
-  if (parseDeclaredUnanchored(body) > bullets.length)
-    throw new Unreadable("The summary counts findings that it does not list");
+  // A finding listed twice is one finding, so it fills one place of the count.
   const fresh = new Set(bullets.map(({ fingerprint }) => fingerprint));
+  if (parseDeclaredUnanchored(body) > fresh.size)
+    throw new Unreadable("The summary counts findings that it does not list");
   const held = withoutThread(kept, all, anchors.open);
   return [
     ...bullets.map(({ path, line, fingerprint, text: written }) => {

@@ -791,9 +791,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
     },
     async followupThreads(repositoryId, number, mergeSha, signal) {
       const repository = byId.get(repositoryId);
-      if (!repository) return undefined;
+      if (!repository) return unread("outside-scope");
+      // A launch or a finished result waits on this read.
       const answer = await seek(
-        open(repository, signal),
+        open(repository, signal, undefined, true),
         {
           operation: "JigFollowupThreads",
           query: FOLLOWUP_THREADS_QUERY,
@@ -801,9 +802,15 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
         },
         { field: "pullRequest", id: "number", value: number },
       );
-      return answer.ok && answer.value.kind === "item" && !answer.value.partial
-        ? followupThreadsOf(answer.value.item, mergeSha)
-        : undefined;
+      if (!answer.ok) return answer;
+      const { value } = answer;
+      if (value.kind !== "item") return unread("not-visible");
+      const threads = followupThreadsOf(value.item, mergeSha);
+      if (value.partial || !threads) return unread("invalid-reply");
+      return {
+        ...answer,
+        value: threads === "left-out" ? undefined : threads,
+      };
     },
     subjectOf(partition, namespace) {
       const repository = repositoryOf(partition, namespace);

@@ -43,6 +43,11 @@ interface Wait {
 
 const startOf = ({ since, countedFrom }: Wait) => countedFrom ?? since;
 
+const waitMergeable = ({ mergeable, earlierComparison }: PullReadinessFacts) =>
+  mergeable === "UNKNOWN"
+    ? (earlierComparison?.mergeable ?? "UNKNOWN")
+    : mergeable;
+
 /** Repeated reads of the same state and changes to check order are no progress.
  * Keep the runs and review points that can change the next round. */
 function evidenceOf(pull: Pull, facts: PullReadinessFacts, complete: boolean) {
@@ -54,7 +59,7 @@ function evidenceOf(pull: Pull, facts: PullReadinessFacts, complete: boolean) {
   const evidence = canonicalJson([
     complete,
     pull.approvalEvidence?.baseRef ?? null,
-    facts.mergeable,
+    waitMergeable(facts),
     facts.threadsComplete,
     facts.reviewedHead,
     facts.reviewerWitnessComplete ?? null,

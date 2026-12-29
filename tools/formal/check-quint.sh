@@ -10,7 +10,7 @@ cd -- "$scratch"
 
 verify() {
   bunx --package @informalsystems/quint@0.35.0 quint verify "$model" \
-    --backend=apalache --apalache-version=0.62.4 --max-steps=8 --verbosity=0 "$@"
+    --backend=apalache --apalache-version=0.63.0 --max-steps=8 --verbosity=0 "$@"
 }
 
 counterexample() {

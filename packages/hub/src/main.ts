@@ -3,6 +3,7 @@ import { administer, isAdministration } from "./program/administration-cli.ts";
 import { runDoctor } from "./program/doctor.ts";
 import { runBindSource } from "./program/bind-source.ts";
 import { guardHubExit } from "./program/fatal-exit.ts";
+import { consentJira } from "./program/jira-consent.ts";
 import { runPushInit } from "./program/push-cli.ts";
 import { run } from "./program/run.ts";
 import {
@@ -182,6 +183,7 @@ if (import.meta.main) {
   else if (steps === "sign-release") signRelease(process.argv.slice(3));
   else if (steps === "renew-tokens") await renewTokens(process.argv.slice(3));
   else if (steps === "doctor") await runDoctor(process.argv.slice(3));
+  else if (steps === "consent-jira") await consentJira(process.argv.slice(3));
   else if (steps === "push-init") runPushInit(process.argv.slice(3));
   else if (isAdministration(steps))
     await administer(steps, process.argv.slice(3));

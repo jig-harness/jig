@@ -99,7 +99,10 @@ test("an attempt released before its agent started says so and why, apart from o
     ["runner-budget-exhausted", "its agent's account had no budget left"],
     ["runner-tool-unavailable", "the tool its agent needs was missing"],
     ["refused-before-launch", "its machine refused to start it"],
-    ["tracker-rate-limited", "the tracker's request limit was reached"],
+    [
+      "tracker-rate-limited",
+      "the tracker's request limit was reached, or its evidence could not be read",
+    ],
     ["source-ineligible", "its machine found it held or closed at its source"],
     ["host-shutdown", "its machine shut down"],
     ["lease-lapsed", "its lease ended"],
