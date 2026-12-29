@@ -201,9 +201,9 @@ removes nothing by age yet.
   each reading. Repeated reads of a version count once. Mark base changes,
   missing readings and any limit on the history.
 - **What came of it.** Merge or other end, returns (from step 14), check failures
-  and instability (from step 13), and distinct review threads with latest answers by source
-  kind and first observed version. The kind is a
-  person, automatic or not known, and never a name.
+  and instability (from step 13), and distinct review findings with their latest
+  answers by source kind and first observed version. The kind is a person,
+  automatic or not known, and never a name.
 - **What is unknown.** Keep a gap for every missing fact.
 
 Neither row holds a title, a text, a path, or a name or account of a person. The
@@ -286,7 +286,7 @@ report or an unobserved part cannot supply a zero. Give no forecast.
 | Billed by use, estimated | The part of the use on accounts that a provider bills by use, at list prices, and how much of it went into given-up changes | sum, money |
 | Findings acted on | Of the comments raised automatically, the share answered as fixed and with a commit, and for how many an answer is known. No reviewer is named or ranked | share |
 | Review comments | Count each observed opening finding once: by its thread, or for a finding in a summary by the finding's own identity. Group by first observed version and opener kind, person, automatic or unknown. A version can have several responding runs or none. Count distinct responding runs separately | findings, runs |
-| Latest answer | Accepted requires the agent’s fixed answer and a commit. Answered means a reply without a change. Deferred, rejected and for a person require the corresponding explicit answers. Open needs evidence that the thread still awaits an answer. Missing evidence is unknown. An agent’s answer is its own report | findings |
+| Latest answer | Accepted requires the agent’s fixed answer and a commit. Answered means a reply without a change. Deferred, rejected and for a person require the corresponding explicit answers. Open needs evidence that the finding still awaits an answer. The latest answer is kept and counted by thread, or for a finding in a summary by the finding's own identity. Missing evidence is unknown. An agent’s answer is its own report | findings |
 | Unsteady checks | Runs that failed and then passed on the same commit and the same base. This shows that the check gave two answers, not which one was wrong | runs |
 | Came back | Merged changes that were reverted, or that a later fix names as its cause, within 28 days | share |
 | Waited for people | Hours in which only a person was waited for, and how many changes needed one. [Off until it is turned on](#waiting-for-people) | hours, changes |
@@ -612,7 +612,7 @@ Rights are applied before anything is read, joined, counted or sorted.
 | --- | --- |
 | May read work in a repository (`work.read`) | Its changes, times, rounds, findings, what came back, and the model |
 | May also read its costs (a new right, `costs.read`, for each repository) | Tokens, money, the month, and trials that are decided by use |
-| May see the whole fleet, by a grant that itself covers every repository of the hub | Also accounts, fees and caps, in Health as today |
+| May see the whole fleet (`health.read` or `fleet.read` for the whole fleet) | Also accounts, fees and caps, in Health as today. The use of a whole host is shown only when those whole-fleet grants together cover every configured repository without doubt |
 | May export (`hub.export`, planned) | The rows of what they may read, as a file |
 
 ### Costs
@@ -843,8 +843,8 @@ Each step is one pull request. S is under 200 lines of product code, M under
 | 1 | **The row of a run** in the decision storing its report, preserving reported model and all separate token fields with gaps | — | M | — |
 | 2 | **Facts at a start** including the parent reference and whether it qualified as an epic, with the existing package and item facts | — | M | — |
 | 3 | **The end of a wait** | — | S | — |
-| 4 | **Review answers** by thread, opening version, source kind and responding attempt. Add explicit rejection. Preserve compatibility and count the latest answer once | — | M | — |
-| 5 | **Removal after 180 days, and purge** of one repository and of one pull request, with the command that an administrator starts it by: rows of runs, facts of starts, closed waits and answers, in the database, in answers kept in memory and after a restore. What stays elsewhere is named under [The kept row](#the-kept-row). Tested with a change and an epic still open on the day, and by trying to match what is left with the launches | — | M | 1, 2, 3, 4 |
+| 4 | **Review answers** by thread or, for a finding in a summary, by its own identity, with opening version, source kind and responding attempt. Add explicit rejection. Preserve compatibility and count the latest answer once | — | M | — |
+| 5 | **Removal after 180 days, and purge** of one repository and of one pull request, with the command that an administrator starts it by: rows of runs, facts of starts, closed waits and answers, in the database, in answers kept in memory and after a restore. What the hub keeps elsewhere is named under [The kept row](#the-kept-row); exports already sent can also survive. Tested with a change and an epic still open on the day, and by trying to match what is left with the launches | — | M | 1, 2, 3, 4 |
 | 6 | **The right to costs**, on what Health shows today too | — | M | — |
 | 7 | **First reader**. Join offer and launch to the run. Show assignments, coding tool, model, checks, result and permitted links. Gate tokens on the right to costs | Which changes took most? (1, 2) | M | 1, 5, 6 |
 | 8 | **The row of a change**, merged ones first. Keep touched area sets, catalogue revision, size at each observed version and the qualifying epic. Use the same removal rules for these additions | — | M | 1, 2, 5 |
@@ -957,11 +957,13 @@ He also said yes to recording now, with nothing shown to anybody:
   rejected, and whether a person or an automatic reviewer raised it. No text and
   no name.
 
-After 180 days a run no longer leads to a single pull request, and purging a
-repository removes all of it, from the hub's database and from Results. What
-the hub keeps for its own work, its recovery log, older backups and exports
-that were already sent can still identify the work: see
-[The kept row](#the-kept-row). The owner accepts that scope, or not, before the
+After 180 days the detail of a run leaves Results, and no run there leads to a
+single pull request. Purging a repository hides its analytics at once, cached
+answers included; upkeep then deletes these rows, and a restored hub applies
+the purge before it serves. What the hub keeps for its own work (launches,
+offers, publications, spend for the daily caps, tracker data and full
+pull-request reads), its recovery log, older backups and exports that were
+already sent can still identify the work: see [The kept row](#the-kept-row). The owner accepts that scope, or not, before the
 first of these pieces is merged. Each piece is a pull request of its own, which the
 owner sees before it is merged.
 
