@@ -21,8 +21,19 @@ const proseDir =
 const tempRoot = fs.mkdtempSync(join(tmpdir(), "jig-bounded-md-"));
 afterAll(() => fs.rmSync(tempRoot, { recursive: true, force: true }));
 
+const LINK_UNSUPPORTED = new Set([
+  "EACCES",
+  "EMLINK",
+  "ENOSYS",
+  "ENOTSUP",
+  "EOPNOTSUPP",
+  "EPERM",
+  "EXDEV",
+]);
+
 function writeDocs(dir: string, docs: Docs): string[] {
-  // Hard-link repeated bodies so many-file fixtures cost one file on disk.
+  // Hard-link repeated bodies so many-file fixtures cost one file on disk;
+  // fall back to copying when the filesystem does not allow hard links.
   const written = new Map<string, string>();
   for (const [rel, body] of Object.entries(docs)) {
     const full = join(dir, rel);
@@ -30,7 +41,14 @@ function writeDocs(dir: string, docs: Docs): string[] {
     const existing = written.get(body);
     if (existing !== undefined && existing !== full) {
       fs.rmSync(full, { force: true });
-      fs.linkSync(existing, full);
+      try {
+        fs.linkSync(existing, full);
+      } catch (e) {
+        if (!LINK_UNSUPPORTED.has((e as NodeJS.ErrnoException)?.code ?? "")) {
+          throw e;
+        }
+        fs.copyFileSync(existing, full);
+      }
     } else {
       fs.writeFileSync(full, body);
       written.set(body, full);
@@ -226,6 +244,14 @@ const MANY_MIN_LIMIT_MS = 1_000;
 const MANY_MAX_LIMIT_MS = 8_000;
 const MANY_OVERHEAD_MS = 9_000;
 const MANY_MIN_MARGIN = 6;
+const MANY_CAL_TIMEOUT_MS =
+  MANY_TEST_TIMEOUT_MS - MANY_OVERHEAD_MS - 2 * MANY_MIN_LIMIT_MS;
+// 256 MiB in 60 ms requires >4.2 GiB/s of Markdown parsing (multi-pass reads
+// and writes hit single-core DRAM bandwidth ~20-40 GB/s), so a real parser
+// cannot finish in 60 ms; stop here so a broken parser never exhausts host RAM.
+const MANY_MAX_CAL_MIB = 256;
+const MANY_MAX_CAL_BYTES = MANY_MAX_CAL_MIB * 1024 * 1024;
+const MANY_CAL_UNJUDGED = `no file of up to ${MANY_MAX_CAL_MIB} MiB reached 60 ms: the parser answers without reading, or this machine cannot be judged`;
 
 // Calibrate in a plain `bun` subprocess (not `bun test`, which runs ~2x slower
 // than the spawned script) with wide margins on both sides so a >5x speed swing
@@ -239,10 +265,12 @@ function calibrateSmall(kind: "code" | "links") {
     ),
   ).href;
   const fnName = kind === "code" ? "blankCode" : "markdownLinks";
+  const maxN = Math.floor((MANY_MAX_CAL_BYTES - tail.length) / 2);
   const script = `import { ${fnName} as fn } from ${JSON.stringify(mod)};
 const tail = ${JSON.stringify(tail)};
 fn("- ".repeat(256) + tail);
-for (let n = 256; ; n = Math.round(n * Math.SQRT2)) {
+let found = false;
+for (let n = 256; n <= ${maxN}; n = n === ${maxN} ? ${maxN} + 1 : Math.min(${maxN}, Math.round(n * Math.SQRT2))) {
   const content = "- ".repeat(n) + tail;
   const t = [0, 1, 2].map(() => {
     const s = performance.now();
@@ -252,17 +280,34 @@ for (let n = 256; ; n = Math.round(n * Math.SQRT2)) {
   const ms = t.sort((a, b) => a - b)[1] ?? 0;
   if (ms >= 60) {
     console.log(JSON.stringify({ n, ms }));
+    found = true;
     break;
   }
+}
+if (!found) {
+  console.error(${JSON.stringify(MANY_CAL_UNJUDGED)});
+  process.exitCode = 1;
 }`;
   const calStart = performance.now();
   const proc = Bun.spawnSync([process.execPath, "-e", script], {
     stdout: "pipe",
     stderr: "pipe",
+    timeout: MANY_CAL_TIMEOUT_MS,
   });
   const calMs = performance.now() - calStart;
-  if (proc.exitCode !== 0)
-    throw new Error(`calibrateSmall failed: ${proc.stderr.toString()}`);
+  if (proc.exitedDueToTimeout) {
+    throw new Error(
+      `${MANY_CAL_UNJUDGED} (calibration timed out after ${MANY_CAL_TIMEOUT_MS / 1_000} s)`,
+    );
+  }
+  if (proc.exitCode !== 0) {
+    const detail = proc.stderr.toString().trim();
+    throw new Error(
+      detail === MANY_CAL_UNJUDGED
+        ? MANY_CAL_UNJUDGED
+        : `calibrateSmall failed: ${detail || `signal ${proc.signalCode}`}`,
+    );
+  }
   const { n, ms } = JSON.parse(proc.stdout.toString()) as {
     n: number;
     ms: number;
