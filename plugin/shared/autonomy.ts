@@ -678,11 +678,16 @@ export function readSnapshotAt(
     };
   const listed = gitIn(
     root,
-    ["ls-tree", "--full-tree", "--name-only", commit, "--", OVERLAY_RELPATH],
+    ["ls-tree", "--full-tree", `${commit}^{commit}`, "--", OVERLAY_RELPATH],
     env,
   );
   if ("error" in listed) return { from: "unreadable", reason: listed.error };
   if (listed.out.trim() === "") return { from: "base", commit, values: {} };
+  if (!/^100(?:644|755) blob /.test(listed.out))
+    return {
+      from: "unreadable",
+      reason: `${OVERLAY_RELPATH} at ${short(commit)} must be a regular file`,
+    };
   const text = gitIn(
     root,
     ["cat-file", "blob", `${commit}:${OVERLAY_RELPATH}`],

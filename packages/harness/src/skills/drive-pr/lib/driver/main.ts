@@ -16,10 +16,7 @@ import {
   UNSUPPORTED_CLI_EXIT,
 } from "./settings.ts";
 
-import {
-  type MarkReady,
-  prPolicy,
-} from "../../../../../../../plugin/shared/drive/pr-policy.ts";
+import { driveMarkReadySetting } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
 
 import {
   resolvePr,
@@ -278,17 +275,6 @@ async function drive(ctx: DriveContext): Promise<number> {
   const deadlineRetryBudget = resolvePassDeadlineRetries();
   const transportRetryBudget = resolvePassTransportRetries();
 
-  // When a draft is marked Ready: `--keep-draft` wins, else the repository's
-  // `pull_requests.mark_ready`. Read once, up front: an unreadable policy
-  // stops the drive rather than guessing when to summon more reviewers.
-  let markReadyPolicy: MarkReady = 1;
-  try {
-    markReadyPolicy = prPolicy().markReady;
-  } catch (e) {
-    fail(1, `drive.ts: ${e instanceof Error ? e.message : String(e)}`);
-  }
-  if (markReadyPolicy === "never") keepDraft = true;
-
   applyPassTimeout(passTimeout);
 
   handoffAt = resolveHandoffAt(handoffAt);
@@ -510,9 +496,10 @@ async function drive(ctx: DriveContext): Promise<number> {
   // to any later check (`context-ignore.ts`): the attach made sure of it
   // before it moved the tree, and the branch it left may ignore less.
   await ignoreDriveContext(diag.worktree, dryRun);
-  // The base-branch commit the autonomy policy is read from, before
-  // anything below reads the level (the re-arm does); every round refreshes it.
+  // Resolve the drive policy before reading limits or deciding when to mark Ready.
   await announcePolicyBase(pr);
+  const markReadyPolicy = driveMarkReadySetting();
+  if (markReadyPolicy === "never") keepDraft = true;
   const registry = createDriverRegistry(held);
   await startDriverObservation(
     stateDir,

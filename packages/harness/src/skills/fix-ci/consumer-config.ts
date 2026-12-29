@@ -28,6 +28,10 @@ import {
   overlayPath,
   readConfig,
 } from "../../../../../plugin/shared/consumer.ts";
+import {
+  gatesCommand,
+  validationPlanCommand,
+} from "../../../../../plugin/shared/drive/overlay.ts";
 import { detectPackageManager } from "../../shared/detect.ts";
 
 function section(
@@ -44,16 +48,6 @@ function section(
   return value as Record<string, unknown>;
 }
 
-function optionalText(value: unknown, field: string): string | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "string" || value.trim() === "")
-    fail(
-      2,
-      `consumer-config: ${field} must be a nonempty string (${configSource(field)})`,
-    );
-  return value;
-}
-
 interface FixCiConfig {
   configuration: string | null;
   gatesCommand: string | undefined;
@@ -65,8 +59,12 @@ interface FixCiConfig {
 /** Read the values from every configuration layer; an unset value has its default. */
 function fixCiConfig(): FixCiConfig {
   let overlay: Record<string, unknown>;
+  let gates: string | undefined;
+  let plan: string | undefined;
   try {
     overlay = readConfig();
+    gates = gatesCommand();
+    plan = validationPlanCommand();
   } catch (err) {
     fail(2, `consumer-config: ${err instanceof Error ? err.message : err}`);
   }
@@ -85,14 +83,8 @@ function fixCiConfig(): FixCiConfig {
   if (!ci.ok) fail(2, `consumer-config: ${ci.failure.reason}`);
   return {
     configuration: hasRepositoryConfig() ? overlayPath() : null,
-    gatesCommand: optionalText(
-      section(overlay, "gates").command,
-      "gates.command",
-    ),
-    validationPlanCommand: optionalText(
-      section(overlay, "drive").validation_plan_command,
-      "drive.validation_plan_command",
-    ),
+    gatesCommand: gates,
+    validationPlanCommand: plan,
     regenerateCommands: (regenerate as string[] | undefined | null) ?? [],
     logCommand: ci.value.logCommand,
   };

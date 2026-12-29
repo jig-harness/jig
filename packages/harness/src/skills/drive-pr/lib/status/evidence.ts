@@ -16,12 +16,11 @@ import {
   isReviewerLogin,
   reviewedShaMarker,
   reviewerApp,
-  reviewerCheckPattern,
   reviewerExpected,
   skipNoticeMarker,
   stickyMarker,
 } from "../../../../../../../plugin/shared/drive/overlay.ts";
-import { checkPattern } from "../merge-ready.ts";
+import { reviewerCheck } from "../judgment-policy.ts";
 import {
   listingCutShort,
   type ListingCutShort,
@@ -67,44 +66,6 @@ import {
   isAbortedStatus,
   isFailingStatus,
 } from "../../../../shared/ci-status.ts";
-
-// ── Reviewer identity ────────────────────────────────────────────────────────
-// Identify the posting reviewer by its GitHub APP SLUG, not by check-run name.
-// The name is decoration and there are decoys: this repo carries a permanently
-// dormant `AI review` arm owned by github-actions (its `if:` gate is off, so it
-// reports SKIPPED forever) whose name matches every reasonable reviewer-name
-// pattern. The app slug distinguishes the identity that actually posts findings
-// from every reviewer-SHAPED check that does not.
-//
-// The slug is the consumer's value (`review.reviewer_app`, or the
-// `DRIVE_PR_REVIEWER_APP` override; see `shared/drive/overlay.ts`). A repository that
-// names none falls back to the check name alone, and to `review.bots` for the
-// sticky comment's author: weaker, because a decoy arm with a reviewer-shaped
-// name is then indistinguishable, which is why naming the app is recommended.
-
-// Which of that app's checks is the finding-posting one. The app slug alone is
-// not an identity: an app may publish several checks on a SHA, and a sibling's
-// verdict must not stand in for the reviewer's. Matched as a case-insensitive
-// regex so a parenthesised arm suffix such as "(shadow)" is tolerated.
-//
-// ANCHORED, and the tolerated suffix is only a parenthesised arm. Unanchored,
-// the pattern is a substring match: a sibling named "AI review telemetry" from
-// the same app matches, and since the reduction below takes the newest matching
-// run, that sibling's success can attest a review the posting check never
-// performed. The whole point of binding (app, name) is lost if the name half
-// matches the siblings it exists to exclude.
-const REVIEWER_CHECK_RAW = reviewerCheckPattern();
-
-export const REVIEWER_CHECK = checkPattern(REVIEWER_CHECK_RAW);
-
-// The reviewer stamps the SHA it reviewed into its own sticky comment. That is
-// a second, independent witness to the check-run: measured live, the marker
-// still named the PREVIOUS commit while the aggregate checks view read settled.
-export const SHA_MARKER = reviewedShaMarker();
-// Which of the reviewer's comments is the sticky. The reviewer also posts
-// inline comments and may post auxiliary ones; any of those quoting or carrying
-// a SHA marker would otherwise override the real witness.
-const STICKY_MARKER = stickyMarker();
 
 export type { CommitStatus, FailingStatus };
 
@@ -222,7 +183,7 @@ export function hasNonReviewerCi(
 ): boolean {
   return (
     statuses.some(
-      (status) => !reviewerExpected() || !REVIEWER_CHECK.test(status.context),
+      (status) => !reviewerExpected() || !reviewerCheck().test(status.context),
     ) || runs.some((run) => !isReviewerCheck(run))
   );
 }
@@ -345,7 +306,7 @@ async function statusesByPublisher(
 export function isReviewerCheck(run: CheckRun): boolean {
   if (!reviewerExpected()) return false;
   const app = reviewerApp();
-  return (app === "" || run.app === app) && REVIEWER_CHECK.test(run.name);
+  return (app === "" || run.app === app) && reviewerCheck().test(run.name);
 }
 
 /**
@@ -891,8 +852,8 @@ export async function reviewerStickyMarkers(
   return reviewerStickyIn(
     comments,
     isReviewerLogin,
-    STICKY_MARKER,
-    SHA_MARKER,
+    stickyMarker(),
+    reviewedShaMarker(),
     skipNoticeMarker(),
   );
 }

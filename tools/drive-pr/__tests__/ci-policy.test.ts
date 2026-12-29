@@ -9,6 +9,8 @@ import {
   protectionContexts,
   rulesetContexts,
 } from "../../../plugin/shared/drive/ci-policy.ts";
+import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { scratchPolicyCommit } from "./scratch-policy-commit.ts";
 import { stateDirIdentityToken } from "../../../packages/harness/src/skills/drive-pr/lib/state/lease.ts";
 import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
@@ -167,13 +169,6 @@ describe("required checks from branch protection", () => {
   });
 });
 
-/**
- * A repository without a hold label. Its pull request targets `release`,
- * whose protection requires `gate-passed` through classic protection and
- * `lint` through a ruleset; the repository's own base branch, `main`, would
- * require something else. The fake `gh` refuses label edits and timeline
- * reads: neither may happen without a hold.
- */
 const STACKED_ON_MAIN = JSON.stringify([
   {
     number: 998,
@@ -184,6 +179,7 @@ const STACKED_ON_MAIN = JSON.stringify([
   },
 ]);
 
+/** A scratch PR whose base, release, requires gate-passed and lint. */
 function noHoldRepo(opts: {
   overlay: string;
   runs: object[];
@@ -508,6 +504,34 @@ describe("required checks judged as branch protection judges them", () => {
     expect(run(withBoth.env, ["final-ready", "--require-success"]).code).toBe(
       0,
     );
+  });
+
+  it("does not let a drive's checkout shorten the stack protection walk", async () => {
+    const fixture = noHoldRepo({
+      overlay: "repository:\n  base_branch: release\n",
+      runs: [
+        checkRun("gate-passed", "success", 3),
+        checkRun("lint", "success", 2),
+      ],
+      pulls: STACKED_ON_MAIN,
+    });
+    const clone = mkdtempSync(join(tmpdir(), "drive-pr-ci-policy-clone-"));
+    roots.push(clone);
+    const initialized = Bun.spawnSync(["git", "init", "-q", clone]);
+    expectSpawnExit(initialized, 0);
+    const base = scratchPolicyCommit(clone, fixture.env, "ci: {}\n");
+    const result = run(
+      {
+        ...fixture.env,
+        DRIVE_PR_TARGET: "999",
+        DRIVE_PR_POLICY_BASE: base,
+        DRIVE_PR_POLICY_INTEGRATION_BRANCH: "main",
+      },
+      ["final-ready", "--require-success"],
+      clone,
+    );
+    expectSpawnExit({ ...result, exitCode: result.code }, 4);
+    expect(await Bun.file(fixture.log).text()).toContain("branches/main");
   });
 
   it("fails closed when the integration branch a stack walk stops at is unknown", async () => {

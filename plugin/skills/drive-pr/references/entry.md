@@ -469,10 +469,10 @@ the line ends `policy from the base branch at <commit>`. For a stacked layer
 the integration branch's policy, at `$DRIVE_PR_POLICY_BOUND`, bounds the layer
 below: the lower ceiling and the union of the park classes apply. What this pull
 request changes in `max_level` or `park_classes` does not apply to its own
-drive. When the line says the base branch's policy cannot be read, run at
-`attended` and park new decisions on the table below under
-`human-decision` (§ 4), naming in the record that the policy could not be
-read. Carry out an already-decided deferral through its protocol.
+drive. The driver also reads its [reviewer, CI requirements, limits and
+validation settings](../../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch)
+from the pull request's base. It prints a reason and stops if that
+configuration is unreadable or invalid.
 Never set `$DRIVE_PR_POLICY_BASE` or `$DRIVE_PR_POLICY_BOUND` yourself.
 
 | Decision | `attended` | `unattended` | `wide` |

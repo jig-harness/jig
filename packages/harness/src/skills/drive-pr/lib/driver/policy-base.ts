@@ -22,6 +22,12 @@
  * it is the `repository.base_branch` the repository's default branch commits
  * (reviewed policy), else that default branch itself.
  */
+import { fail } from "../../../../../../../plugin/shared/cli.ts";
+import {
+  changedDriveJudgmentFields,
+  POLICY_INTEGRATION_BRANCH,
+} from "../../../../../../../plugin/shared/drive/judgment-policy.ts";
+import { validateDriveJudgmentPolicy } from "../judgment-policy.ts";
 import {
   POLICY_BASE_VARIABLE,
   POLICY_BOUND_VARIABLE,
@@ -155,7 +161,7 @@ export async function resolvePolicyBase(
  * commit, or the reason it could not be resolved, for the caller to print
  * beside the autonomy line.
  */
-export async function exportPolicyBase(
+async function exportPolicyBase(
   pr: string,
   root: string = consumerRoot(),
 ): Promise<{ commit: string } | { error: string }> {
@@ -164,6 +170,10 @@ export async function exportPolicyBase(
   process.env[POLICY_BASE_VARIABLE] = failed ? "" : result.commit;
   if (failed) process.env.DRIVE_PR_POLICY_BASE_UNREADABLE = "1";
   else delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;
+  if (failed) delete process.env[POLICY_INTEGRATION_BRANCH];
+  else
+    process.env[POLICY_INTEGRATION_BRANCH] =
+      result.boundBranch ?? result.branch;
   if (!failed && result.bound !== undefined)
     process.env[POLICY_BOUND_VARIABLE] = result.bound;
   else delete process.env[POLICY_BOUND_VARIABLE];
@@ -247,7 +257,7 @@ async function declaredIntegrationBranch(
 }
 
 /** The line that says why the policy fails closed, or `null` when it reads. */
-export function policyBaseNotice(
+function policyBaseNotice(
   resolved: { commit: string } | { error: string },
 ): string | null {
   return "error" in resolved
@@ -255,21 +265,42 @@ export function policyBaseNotice(
     : null;
 }
 
-/** `exportPolicyBase`, printing why the policy fails closed when it does. */
+const announcedFields = new Set<string>();
+
+/** Refresh the driver policy before making decisions or arming another pass. */
 export async function announcePolicyBase(pr: string): Promise<void> {
-  const notice = policyBaseNotice(await exportPolicyBase(pr));
-  if (notice !== null) console.error(notice);
+  const resolved = await exportPolicyBase(pr);
+  if ("error" in resolved)
+    fail(
+      1,
+      `drive policy cannot read the base configuration: ${resolved.error}`,
+    );
+  validateDriveJudgmentPolicy();
+  const changed = changedDriveJudgmentFields().filter(
+    (field) => !announcedFields.has(field),
+  );
+  if (changed.length > 0) {
+    for (const field of changed) announcedFields.add(field);
+    console.error(
+      `drive policy: using base values for settings changed by this pull request: ${changed.join(", ")}`,
+    );
+  }
 }
 
 /**
- * `announcePolicyBase` outside the driver pass for `pr`: a pass whose driver
- * exported the commit already inherits it in `$DRIVE_PR_TARGET`, and every
- * other caller — a person's status gate, a standalone announcement or a
- * standalone summary enumeration — resolves `pr`'s base itself, so readers
- * requiring the base-branch policy read it rather than failing closed on a
- * missing `$DRIVE_PR_POLICY_BASE`.
+ * Standalone announcements and summary enumeration resolve the pull request's
+ * base for readers such as draft-skipping reviewers. A driver pass already
+ * inherits that commit.
  */
 export async function announcePolicyBaseForCaller(pr: string): Promise<void> {
-  if ((process.env.DRIVE_PR_TARGET ?? "").trim() === pr) return;
-  await announcePolicyBase(pr);
+  const target = process.env.DRIVE_PR_TARGET?.trim();
+  if (target === pr) return;
+  const resolved = await exportPolicyBase(pr);
+  if (target && "error" in resolved)
+    fail(
+      1,
+      `drive policy cannot read the base configuration: ${resolved.error}`,
+    );
+  const notice = policyBaseNotice(resolved);
+  if (notice !== null) console.error(notice);
 }

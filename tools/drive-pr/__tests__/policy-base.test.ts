@@ -11,7 +11,6 @@ import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   gitCleanEnv,
-  REPO_ROOT,
   SCRIPTS,
   tmpRoot,
   useDrivePrSuite,
@@ -96,7 +95,7 @@ function clone(
 }
 
 /**
- * `exportPolicyBase("999")` in `dir`, then the autonomy line a driver pass
+ * Resolve policy in `dir`, then print the autonomy line a driver pass
  * there reads; the exported variable starts out stale.
  */
 async function exportIn(dir: string): Promise<{
@@ -121,10 +120,9 @@ exec "${realGitForShell()}" "$@"
       process.execPath,
       "-e",
       `const p = await import(process.env.PB_MODULE);
-       const notice = p.policyBaseNotice(
-         await p.exportPolicyBase("999", process.env.PB_DIR),
-       );
-       if (notice !== null) process.stderr.write(notice + "\\n");
+       delete process.env.DRIVE_PR_TARGET;
+       await p.announcePolicyBaseForCaller("999");
+       process.env.DRIVE_PR_TARGET = "999";
        const a = await import(process.env.PB_AUTONOMY);
        process.stdout.write(JSON.stringify({
          exported: process.env.DRIVE_PR_POLICY_BASE,
@@ -132,13 +130,12 @@ exec "${realGitForShell()}" "$@"
        }));`,
     ],
     {
-      cwd: REPO_ROOT,
+      cwd: dir,
       env: {
         ...gitCleanEnv(),
         PATH: `${bin}${delimiter}${prBaseGh()}${delimiter}${process.env.PATH}`,
         PB_MODULE: join(SCRIPTS, "lib", "driver", "policy-base.ts"),
         PB_AUTONOMY: join(SCRIPTS, "../../../../../plugin/shared/autonomy.ts"),
-        PB_DIR: dir,
         JIG_CONSUMER_ROOT: dir,
         JIG_USER_LAYER: "off",
         // The suite points JIG_OVERLAY at its fixture; this probe reads the
