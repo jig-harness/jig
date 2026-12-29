@@ -30,15 +30,21 @@ const status = (from: string, to: string): Item => ({
 });
 const entry = (
   id: string,
-  author: JiraAuthor,
+  author: JiraAuthor | null,
   ...items: Item[]
 ): JiraHistoryEntry => ({ id, createdAtMs: Number(id), author, items });
 const marker = (
   id: string,
-  author: JiraAuthor,
+  author: JiraAuthor | null,
   leaseId: string,
   hubId = "hub-1",
-): JiraMarkerComment => ({ id, author, leaseId, hubId });
+): JiraMarkerComment => ({
+  id,
+  createdAtMs: Number(id),
+  author,
+  leaseId,
+  hubId,
+});
 
 const took = entry("101", hub, assignee(null, US));
 const moved = entry("102", hub, status(TODO, PROGRESS));
@@ -62,6 +68,7 @@ const evidence: JiraClaimEvidence = {
   issue: { assigneeId: US, statusId: PROGRESS },
   markers: { comments: [ours], complete: true },
   knownLeaseIds: ["lease-1", "lease-2"],
+  confirmedAtMs: null,
 };
 const withEntries = (
   entries: readonly JiraHistoryEntry[],
@@ -140,7 +147,11 @@ test("late history: a read that did not reach its end proves nothing and takes n
     mayTakeBack: NONE,
   });
   const markers = { ...evidence.markers, complete: false };
-  expect(jiraClaimVerdict({ ...evidence, markers }).kind).toBe("not-shown");
+  // The page that is missing may hold another server's marker.
+  expect(jiraClaimVerdict({ ...evidence, markers })).toMatchObject({
+    kind: "not-shown",
+    mayTakeBack: NONE,
+  });
 });
 
 test("late history: an issue that shows another value than ours is not claimed", () => {
@@ -219,13 +230,19 @@ test("our own account: a change that no sent write explains stops the project", 
   expect(withEntries([took, moved, unexplained])).toMatchObject({
     kind: "project-stops",
     restsOn: inHistory("103"),
-    mayTakeBack: ONLY_ASSIGNEE,
+    mayTakeBack: NONE,
   });
   // One write explains one change, not a second one like it.
   expect(
     withEntries([took, moved, entry("103", hub, status(TODO, PROGRESS))]),
-  ).toMatchObject({ kind: "project-stops", mayTakeBack: ONLY_ASSIGNEE });
+  ).toMatchObject({ kind: "project-stops", mayTakeBack: NONE });
   expect(withEntries([took, moved], { sent: [] }).kind).toBe("project-stops");
+  // Jira refused our transition, so an equal one is another server's.
+  expect(withEntries([took, moved], { sent: [sentAssignee] })).toMatchObject({
+    kind: "project-stops",
+    restsOn: inHistory("102"),
+    mayTakeBack: NONE,
+  });
   // Beside our assignment there is no workflow that could have done it.
   const beside = entry("101", hub, assignee(null, US), status(TODO, REVIEW));
   expect(withEntries([beside]).kind).toBe("project-stops");
@@ -264,23 +281,92 @@ test("marker: a copy of ours by anybody else is not ours", () => {
   });
 });
 
-test("marker: an unknown lease by our account or an app stops the project, by anybody else this issue", () => {
-  const foreign = (author: JiraAuthor, hubId = "hub-1") =>
-    withMarkers(ours, marker("902", author, "lease-9", hubId));
+test("marker: another Hub's ID stops the project, whoever wrote it", () => {
+  for (const author of [hub, app, person, nobody, unknownKind, null])
+    for (const lease of ["lease-9", "lease-1", "lease-2"]) {
+      const verdict = withMarkers(ours, marker("902", author, lease, "hub-2"));
+      expect(verdict).toMatchObject({
+        kind: "project-stops",
+        restsOn: inComments("902"),
+        mayTakeBack: NONE,
+      });
+      expect(verdict.reason).toContain("names another Hub");
+    }
+});
+
+test("marker: our Hub's ID with an unknown lease stops the project if our account or an app wrote it", () => {
+  const foreign = (author: JiraAuthor | null) =>
+    withMarkers(ours, marker("902", author, "lease-9"));
   for (const author of [hub, app])
     expect(foreign(author)).toMatchObject({
       kind: "project-stops",
       restsOn: inComments("902"),
+      mayTakeBack: NONE,
     });
-  for (const author of [person, nobody, unknownKind])
+  for (const author of [person, nobody, unknownKind, null])
     expect(foreign(author)).toMatchObject({
       kind: "issue-ends",
       restsOn: inComments("902"),
+      mayTakeBack: NONE,
     });
-  // Another Hub's lease is unknown here also when its ID is one of ours.
-  expect(withMarkers(ours, marker("902", hub, "lease-1", "hub-2")).kind).toBe(
-    "project-stops",
-  );
+});
+
+test("marker: the present lease is known, also when the list does not have it", () => {
+  const knownLeaseIds = ["lease-1"];
+  expect(jiraClaimVerdict({ ...evidence, knownLeaseIds }).kind).toBe("claimed");
+});
+
+test("marker: the operator's confirmation makes older foreign markers no news", () => {
+  const confirmed = (
+    confirmedAtMs: number | null,
+    ...more: JiraMarkerComment[]
+  ) =>
+    jiraClaimVerdict({
+      ...evidence,
+      markers: { comments: [ours, ...more], complete: true },
+      confirmedAtMs,
+    });
+  const foreign = [
+    marker("902", person, "lease-9", "hub-2"),
+    marker("902", hub, "lease-9"),
+    marker("902", person, "lease-9"),
+  ];
+  for (const one of foreign) {
+    expect(confirmed(903, one)).toMatchObject({
+      kind: "claimed",
+      mayTakeBack: BOTH,
+    });
+    // Written at that time, after it, or with no confirmation: it counts.
+    for (const at of [902, 901, null])
+      expect(confirmed(at, one)).toMatchObject({
+        restsOn: inComments("902"),
+        mayTakeBack: NONE,
+      });
+    // So does one whose time, or the confirmation's, cannot be read.
+    const undated = { ...one, createdAtMs: null as unknown as number };
+    expect(confirmed(903, undated).restsOn).toEqual(inComments("902"));
+    const text = "903" as unknown as number;
+    expect(confirmed(text, one).restsOn).toEqual(inComments("902"));
+  }
+  expect(
+    confirmed(903, ...foreign, marker("904", app, "lease-9")),
+  ).toMatchObject({ kind: "project-stops", restsOn: inComments("904") });
+  // It confirms markers, not changes: a new entry still counts.
+  const unexplained = entry("103", hub, status(PROGRESS, REVIEW));
+  expect(
+    withEntries([took, moved, unexplained], { confirmedAtMs: 9e15 }).kind,
+  ).toBe("project-stops");
+});
+
+test("the same entry ID with other content or another author is a change of its own", () => {
+  const other = entry("102", hub, status(PROGRESS, REVIEW));
+  const theirs = entry("102", person, status(TODO, PROGRESS));
+  for (const turn of [false, true]) {
+    const order = (list: JiraHistoryEntry[]) =>
+      turn ? list.toReversed() : list;
+    expect(withEntries(order([took, moved, other])).kind).toBe("project-stops");
+    expect(withEntries(order([took, moved, theirs])).kind).toBe("issue-ends");
+  }
 });
 
 test("several at once: the strongest stop wins, in every order", () => {
@@ -356,6 +442,125 @@ test("a sent change that is not the claim's ends this issue", () => {
       issue: { assigneeId: US, statusId: REVIEW },
     }),
   ).toMatchObject({ kind: "issue-ends", mayTakeBack: ONLY_ASSIGNEE });
+});
+
+/** The evidence with values that the types do not allow, each at its path. */
+function broken(...changes: readonly [path: string, value: unknown][]) {
+  const copy = structuredClone(evidence);
+  for (const [path, value] of changes) {
+    const names = path.split(".");
+    const last = names.pop() ?? "";
+    const at = names.reduce<object>(
+      (one, name) => Reflect.get(one, name),
+      copy,
+    );
+    Reflect.set(at, last, value);
+  }
+  return jiraClaimVerdict(copy);
+}
+const UNPROVEN = {
+  kind: "not-shown",
+  restsOn: null,
+  mayTakeBack: NONE,
+} as const;
+
+test("malformed: a missing ID on both sides is not the same ID", () => {
+  for (const none of [undefined, null, ""]) {
+    const author = { accountId: none, accountType: "atlassian" };
+    expect(
+      broken(
+        ["intent.accountId", none],
+        ["sent.0.to", none],
+        ["history.entries.0.author", author],
+        ["history.entries.0.items.0.to", none],
+        ["history.entries.1.author", author],
+        ["issue.assigneeId", none],
+        ["markers.comments.0.author", author],
+      ),
+    ).toMatchObject(UNPROVEN);
+    expect(
+      broken(
+        ["intent.targetStatusId", none],
+        ["sent.1.to", none],
+        ["history.entries.1.items.0.to", none],
+        ["issue.statusId", none],
+      ),
+    ).toMatchObject(UNPROVEN);
+    for (const name of ["hubId", "leaseId"])
+      expect(
+        broken([`intent.${name}`, none], [`markers.comments.0.${name}`, none]),
+      ).toMatchObject(UNPROVEN);
+  }
+});
+
+test.each([
+  ["intent", undefined],
+  ["intent.statusId", 10],
+  ["intent.assigneeId", undefined],
+  ["intent.seenEntryIds", undefined],
+  ["intent.seenEntryIds", [1, 2]],
+  ["knownLeaseIds", undefined],
+  ["knownLeaseIds", [1]],
+  ["sent", undefined],
+  ["sent.0", null],
+  ["sent.0.from", undefined],
+  ["sent.1.to", 20],
+  ["sent.1.field", "Status"],
+  ["history", undefined],
+  ["history.entries", undefined],
+  ["markers", undefined],
+  ["markers.comments", undefined],
+  ["issue", undefined],
+] as const)("malformed: %s as %p proves nothing", (path, value) => {
+  expect(broken([path, value])).toMatchObject(UNPROVEN);
+});
+
+test("malformed: only `true` says that a read reached its end", () => {
+  for (const complete of ["false", "true", 1, undefined, null])
+    for (const part of ["history", "markers"])
+      expect(broken([`${part}.complete`, complete])).toMatchObject(UNPROVEN);
+});
+
+test("malformed: an entry, item or marker that cannot be understood proves nothing, and hides no stop", () => {
+  const theirs = { id: "103", createdAtMs: 103, author: person };
+  const items = [
+    null,
+    { field: "assignee", from: US, to: "acc-p" },
+    { fieldId: "", from: null, to: null },
+    { fieldId: "status", from: 20, to: 30 },
+    { fieldId: "status", to: REVIEW },
+  ];
+  const entries = [null, theirs, { ...theirs, id: 103, items: [] }];
+  const comments = [
+    null,
+    { ...ours, id: undefined },
+    { ...ours, hubId: undefined },
+    { ...ours, leaseId: "" },
+  ];
+  const parts: [string, unknown][] = [
+    ...items.map((item): [string, unknown] => [
+      "history.entries.2",
+      { ...theirs, items: [item] },
+    ]),
+    ...entries.map((one): [string, unknown] => ["history.entries.2", one]),
+    ...comments.map((one): [string, unknown] => ["markers.comments.1", one]),
+  ];
+  const foreign = marker("902", person, "lease-9", "hub-2");
+  for (const part of parts) {
+    expect(broken(part)).toMatchObject(UNPROVEN);
+    expect(broken(part, ["markers.comments.2", foreign]).kind).toBe(
+      "project-stops",
+    );
+  }
+});
+
+test("a missing author is somebody else, not a fault", () => {
+  const theirs = entry("103", null, status(PROGRESS, REVIEW));
+  for (const author of [null, undefined])
+    expect(broken(["history.entries.2", { ...theirs, author }])).toMatchObject({
+      kind: "issue-ends",
+      restsOn: inHistory("103"),
+    });
 });
 
 /** A repeatable source of numbers below 1 (mulberry32). */
@@ -445,7 +650,7 @@ test("random histories: where another account touched a field, nothing is claime
     const verdict = jiraClaimVerdict(read);
     met[verdict.kind] += 1;
     const others = read.history.entries.filter(
-      ({ author }) => author.accountId !== US,
+      ({ author }) => author?.accountId !== US,
     );
     for (const field of ["assignee", "status"] as const) {
       if (!others.some((one) => touched(one, field))) continue;
@@ -457,7 +662,10 @@ test("random histories: where another account touched a field, nothing is claime
         back: false,
       });
     }
-    if (read.history.complete) continue;
+    const foreign = read.markers.comments.some(
+      ({ leaseId }) => leaseId === "lease-9",
+    );
+    if (read.history.complete && !foreign) continue;
     expect(verdict.kind).not.toBe("claimed");
     expect(verdict.mayTakeBack).toEqual(NONE);
   }

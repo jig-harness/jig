@@ -97,7 +97,10 @@ The Hub and dispatcher packages still bundle only `plugin/shared`
   of an issue that is being claimed, no agent starts on it, the page shows the
   reason, and the project's other issues go on. The project stops only for
   another server's claim marker, or for a change by the Hub's own account that
-  no write in the effect ledger explains.
+  no write in the effect ledger explains. The second also happens when a
+  customer's automation rule acts as the Hub's account, because the history
+  cannot tell that from another server. So setup forbids such a rule
+  ([The account](#first-a-3lo-app)).
 - **The code stays on GitHub.** Every pull request the Hub publishes goes to
   a GitHub repository, so each served Jira project maps to one.
 
@@ -178,34 +181,48 @@ two of them apart. The lease, the effect ledger and the marker do.
      app, an automation rule or an author that Jira does not name: this issue
      ends, and the project goes on. So it does when the customer's workflow
      changed one of them inside the entry of our own transition, when our
-     write landed on a value that somebody else had set, and when a marker
-     names a lease this Hub never gave out but neither the Hub's account nor
-     an app wrote it, as when a person copies one from another project.
-   - **The Hub's own account made a change that no write explains,** or that
-     account or an app wrote a marker with a lease this Hub never gave out:
-     the project stops until the operator confirms again that nothing else
-     serves it. A marker of an earlier lease of this Hub is only an old try,
-     and a copy of a marker with a lease of this Hub says nothing new: neither
-     stops anything, and only the one that the Hub's account wrote for the
-     present lease is proof.
+     write landed on a value that somebody else had set, and when a marker has
+     this Hub's ID and a lease it never gave out but neither the Hub's account
+     nor an app wrote it: that is a person's copy.
+   - **The Hub's own account made a change that no write explains,** or there
+     is a marker with another Hub's ID, whoever wrote it, or one with this
+     Hub's ID and a lease it never gave out that the Hub's account or an app
+     wrote: the project stops until the operator confirms again that nothing
+     else serves it. Another Hub's account can look like a person's, so its
+     marker counts whoever the author is. The first case may be a customer's
+     automation rule that acts as the Hub's account; the history cannot tell
+     it from another server, so it stops the project too.
+
+   A write explains a change only if Jira applied it or its answer was lost,
+   never if Jira refused it. A marker whose lease this Hub knows is no news,
+   whoever wrote it: a copy can neither prove nor stop anything, and only the
+   marker that the Hub's own account wrote for the present lease is proof. The
+   Hub knows every lease it ever gave out, not only this issue's, because an
+   app that clones an issue takes its markers along. A foreign marker from
+   before the operator's last confirmation is no news either, so an old one
+   does not block its issue for ever. What the dispatcher cannot understand in
+   Jira's answer proves nothing.
 
    If several apply, the strongest stop wins. Another server that works with
    a person's credential and writes no marker looks like that person's own
    edit; against it only the operator's confirmation guards.
-5. **A failed claim takes back only what is still its own.** Each write
-   (assignee, status, marker) is an entry in the effect ledger. When the
-   proof fails or Jira refuses the transition, the dispatcher undoes each
-   write only while the issue's history, read to its end, shows that write as
-   the only change to that field since the intent and the issue still shows
-   its value, and puts back a replaced assignee on the same condition. Anything
-   it cannot undo safely it leaves as it is and raises as a need for a
-   person. Jira has no conditional write, so an undo could otherwise
-   overwrite a newer change. A small gap stays: a change made between the last
-   read, which comes right before the undo, and the undo itself is overwritten.
-   The history then shows it, as an undo that started from another value than
-   ours. The dispatcher reads the history again after each undo, and raises
-   such a case as a need for a person with the value that was lost; it does
-   not write a third time.
+5. **A failed claim takes back only what still looks like its own.** Each
+   write (assignee, status, marker) is an entry in the effect ledger. When the
+   proof fails or Jira refuses the transition, the dispatcher undoes a write
+   only while the issue's history and comments, both read to their end, show
+   one change to that field since the intent, by the Hub's account and just
+   like that write, and the issue still shows its value. It puts back a
+   replaced assignee on the same condition. After a foreign marker or an
+   unexplained change by the Hub's own account it undoes nothing, because the
+   change may then be another server's. Anything it cannot undo safely it
+   leaves as it is and raises as a need for a person.
+
+   One race remains. Jira has no conditional write, so a change that somebody
+   makes between the last read and the undo can be lost. The dispatcher reads
+   right before the undo to keep that time short, and reads the history again
+   after it. An undo that started from another value than ours shows that a
+   change was lost, and the dispatcher raises a need for a person with the lost
+   value; it does not write a third time.
 6. **A lost answer is settled from history** on the next pass, so an
    uncertain write is not made twice. An issue in progress with the marker
    of the Hub's own live lease is the dispatcher's, not someone else's.
@@ -241,7 +258,10 @@ on the served projects only. It is an ordinary user account, so expect it to
 take a Jira seat. A service account cannot do this part: it
 "[cannot be used for interactive login](https://support.atlassian.com/user-management/docs/manage-api-tokens-for-service-accounts/)".
 Nobody works in Jira as this account, because the claim rules read every
-change it makes as the Hub's.
+change it makes as the Hub's. No automation rule may act as it either: a
+[rule's actor can be any account](https://support.atlassian.com/cloud-automation/docs/run-jira-rules-as-another-user/),
+and the history then names that account. Such a change stops the whole project,
+so setup asks the operator to confirm that no rule does this.
 
 **The apps.** Signed in as that account, the team creates these apps in
 Atlassian's developer console, each with the resource-level grant, whose

@@ -22,7 +22,9 @@ export interface JiraClaimIntent {
   readonly leaseId: string;
 }
 
-/** One write that left for Jira, also one whose answer was lost. */
+/** One write that Jira applied, or whose answer is unknown. Never one that Jira
+ * definitely refused (400, 409): another server's equal change would then pass
+ * for ours. */
 export interface JiraSentWrite {
   readonly field: JiraClaimField;
   readonly from: string | null;
@@ -38,7 +40,8 @@ export interface JiraAuthor {
 export interface JiraHistoryEntry {
   readonly id: string;
   readonly createdAtMs: number;
-  readonly author: JiraAuthor;
+  /** Null where Jira names no author. */
+  readonly author: JiraAuthor | null;
   readonly items: readonly {
     readonly fieldId: string;
     readonly from: string | null;
@@ -49,14 +52,16 @@ export interface JiraHistoryEntry {
 /** A comment that holds a Jig claim marker. */
 export interface JiraMarkerComment {
   readonly id: string;
-  readonly author: JiraAuthor;
+  /** By Jira's clock. */
+  readonly createdAtMs: number;
+  readonly author: JiraAuthor | null;
   readonly hubId: string;
   readonly leaseId: string;
 }
 
 export interface JiraClaimEvidence {
   readonly intent: JiraClaimIntent;
-  /** Every write of this claim, an undo too. */
+  /** Every such write of this claim, an undo too. */
   readonly sent: readonly JiraSentWrite[];
   /** `complete` only when the read reached the last page. */
   readonly history: {
@@ -72,8 +77,12 @@ export interface JiraClaimEvidence {
     readonly comments: readonly JiraMarkerComment[];
     readonly complete: boolean;
   };
-  /** The leases this Hub gave out for this issue, earlier ones too. */
+  /** Every lease this Hub ever gave out, not only this issue's: an app that
+   * clones an issue takes its markers along. */
   readonly knownLeaseIds: readonly string[];
+  /** When the operator last confirmed that nothing else serves the project, by
+   * Jira's clock; null for never. Foreign markers from before it are no news. */
+  readonly confirmedAtMs: number | null;
 }
 
 /** - `claimed`: the agent may start.
@@ -110,10 +119,48 @@ type Item = JiraSentWrite;
 
 const FIELDS: readonly JiraClaimField[] = ["assignee", "status"];
 
+const isId = (value: unknown) => typeof value === "string" && value !== "";
+const isValue = (value: unknown) => value === null || isId(value);
+const isItem = (item: JiraHistoryEntry["items"][number]) =>
+  isId(item?.fieldId) && isValue(item.from) && isValue(item.to);
+const isEntry = (entry: JiraHistoryEntry) =>
+  isId(entry?.id) && Array.isArray(entry.items);
+const isMarker = (marker: JiraMarkerComment) =>
+  [marker?.id, marker?.hubId, marker?.leaseId].every(isId);
+
+/** Whether there is something to compare: all that this Hub saved, and a
+ * history and comments. The types do not hold for stored or fetched data, and
+ * two missing IDs would be equal. */
+function isUsable(evidence: JiraClaimEvidence) {
+  const { intent, sent, history, markers } = evidence;
+  if (!intent) return false;
+  const { accountId, statusId, targetStatusId, hubId, leaseId } = intent;
+  const ids = [accountId, statusId, targetStatusId, hubId, leaseId];
+  const lists = [ids, intent.seenEntryIds, evidence.knownLeaseIds];
+  return (
+    lists.every((list) => Array.isArray(list) && list.every(isId)) &&
+    [sent, history?.entries, markers?.comments].every(Array.isArray) &&
+    isValue(intent.assigneeId) &&
+    sent.every(
+      (write) =>
+        FIELDS.includes(write?.field) &&
+        isValue(write.from) &&
+        isValue(write.to),
+    )
+  );
+}
+
+/** Whether everything that was read from Jira can be understood.
+ * What cannot be is left out below, so a stop still shows beside it. */
+const isWhole = ({ history, markers }: JiraClaimEvidence) =>
+  history.entries.every(
+    (entry) => isEntry(entry) && entry.items.every(isItem),
+  ) && markers.comments.every(isMarker);
+
 const itemsOf = (entry: JiraHistoryEntry): Item[] =>
   FIELDS.flatMap((field) =>
     entry.items
-      .filter((item) => item.fieldId === field)
+      .filter((item) => isItem(item) && item.fieldId === field)
       .map(({ from, to }) => ({ field, from, to })),
   );
 
@@ -125,13 +172,13 @@ function newEntries({ intent, history }: JiraClaimEvidence) {
   const seen = new Set(intent.seenEntryIds);
   const byContent = new Map(
     history.entries
-      .filter(({ id }) => !seen.has(id))
+      .filter((entry) => isEntry(entry) && !seen.has(entry.id))
       .map((entry) => {
         const items = itemsOf(entry).toSorted((a, b) =>
           compare(JSON.stringify(a), JSON.stringify(b)),
         );
         const { id, author } = entry;
-        const key = [id, author.accountId, author.accountType, items];
+        const key = [id, author?.accountId, author?.accountType, items];
         return [JSON.stringify(key), { entry, items }] as const;
       }),
   );
@@ -175,7 +222,7 @@ function changesOf(evidence: JiraClaimEvidence): Change[] {
   const { intent, sent } = evidence;
   const entries = newEntries(evidence);
   const own = entries.filter(
-    ({ entry }) => entry.author.accountId === intent.accountId,
+    ({ entry }) => entry.author?.accountId === intent.accountId,
   );
   const transitions = explain(own, sent, "status");
   // The assignee is a request of its own, so its entry is never a transition's.
@@ -199,10 +246,10 @@ function changesOf(evidence: JiraClaimEvidence): Change[] {
   );
 }
 
-const nameOf = ({ accountId, accountType }: JiraAuthor) => {
-  if (accountId === null) return "An account that Jira does not name";
-  if (accountType === "app") return "An app or an automation rule";
-  if (accountType === "atlassian") return "A person";
+const nameOf = (author: JiraAuthor | null) => {
+  if (!author?.accountId) return "An account that Jira does not name";
+  if (author.accountType === "app") return "An app or an automation rule";
+  if (author.accountType === "atlassian") return "A person";
   return "An account of an unknown kind";
 };
 
@@ -241,32 +288,64 @@ const isOwnMarker = (
   { intent }: JiraClaimEvidence,
   { author, hubId, leaseId }: JiraMarkerComment,
 ) =>
-  author.accountId === intent.accountId &&
+  author?.accountId === intent.accountId &&
   hubId === intent.hubId &&
   leaseId === intent.leaseId;
 
-function markerFindings({
-  intent,
-  markers,
-  knownLeaseIds,
-}: JiraClaimEvidence): Finding[] {
-  const known = new Set([...knownLeaseIds, intent.leaseId]);
+/** Whether the operator confirmed the project after this marker was written.
+ * Without both times it still counts. */
+const isConfirmed = (
+  { confirmedAtMs }: JiraClaimEvidence,
+  { createdAtMs }: JiraMarkerComment,
+) =>
+  confirmedAtMs !== null &&
+  Number.isFinite(confirmedAtMs) &&
+  Number.isFinite(createdAtMs) &&
+  createdAtMs < confirmedAtMs;
+
+/** What a marker says that this Hub never gave out: another Hub's ID is another
+ * server, whoever wrote it, since that Hub's account may look like a person's.
+ * This Hub's own ID is one only if our account or an app wrote it. */
+function foreignFinding(
+  { accountId, hubId }: JiraClaimIntent,
+  marker: JiraMarkerComment,
+): Finding {
+  const { author } = marker;
+  const restsOn = { in: "comments", id: marker.id } as const;
+  if (marker.hubId !== hubId)
+    return {
+      kind: "project-stops",
+      reason:
+        "A claim marker names another Hub: another server serves this project.",
+      restsOn,
+    };
+  if (author?.accountId === accountId || author?.accountType === "app")
+    return {
+      kind: "project-stops",
+      reason:
+        "A claim marker names a lease that this Hub never gave out: another server serves this project.",
+      restsOn,
+    };
+  return {
+    kind: "issue-ends",
+    reason: `${nameOf(author)} wrote a claim marker with a lease that this Hub never gave out.`,
+    restsOn,
+  };
+}
+
+/** A marker whose lease this Hub knows is no news, whoever wrote it. */
+function markerFindings(evidence: JiraClaimEvidence): Finding[] {
+  const { intent, markers } = evidence;
+  const known = new Set([...evidence.knownLeaseIds, intent.leaseId]);
   return markers.comments
     .filter(
-      ({ hubId, leaseId }) => hubId !== intent.hubId || !known.has(leaseId),
+      (marker) =>
+        isMarker(marker) &&
+        (marker.hubId !== intent.hubId || !known.has(marker.leaseId)) &&
+        !isConfirmed(evidence, marker),
     )
     .toSorted((a, b) => compare(a.id, b.id))
-    .map(({ id, author }) => {
-      const server =
-        author.accountId === intent.accountId || author.accountType === "app";
-      return {
-        kind: server ? "project-stops" : "issue-ends",
-        reason: server
-          ? "A claim marker names a lease that this Hub never gave out: another server serves this project."
-          : `${nameOf(author)} wrote a claim marker with a lease that this Hub never gave out.`,
-        restsOn: { in: "comments", id },
-      };
-    });
+    .map((marker) => foreignFinding(intent, marker));
 }
 
 /** The write that a claim makes on each field. */
@@ -315,8 +394,8 @@ function ownFindings(evidence: JiraClaimEvidence): Finding[] {
 }
 
 const showsOurs = ({ intent, issue }: JiraClaimEvidence) => ({
-  assignee: issue.assigneeId === intent.accountId,
-  status: issue.statusId === intent.targetStatusId,
+  assignee: issue?.assigneeId === intent.accountId,
+  status: issue?.statusId === intent.targetStatusId,
 });
 
 /** The first thing that is still missing for the proof, if any is. */
@@ -325,8 +404,11 @@ function missing(
   changes: readonly Change[],
 ): string | null {
   const { history, markers } = evidence;
-  if (!history.complete) return "The issue's history was not read to its end.";
-  if (!markers.complete)
+  if (!isWhole(evidence))
+    return "A part of what Jira sent about the issue cannot be understood.";
+  if (history.complete !== true)
+    return "The issue's history was not read to its end.";
+  if (markers.complete !== true)
     return "The issue's comments were not read to the end.";
   const field = FIELDS.find(
     (name) => !changes.some((change) => change.field === name),
@@ -342,19 +424,31 @@ function missing(
     : null;
 }
 
-/** Whether `field` may be put back: the history is whole, its only change since
- * the intent is this claim's own write, no other write to it was sent, and the
+/** Whether nothing hints at another server on our account and nothing that could
+ * is unread. Otherwise the history does not say whose change an entry is. */
+const isAlone = (
+  evidence: JiraClaimEvidence,
+  changes: readonly Change[],
+  foreign: readonly Finding[],
+) =>
+  isWhole(evidence) &&
+  evidence.history.complete === true &&
+  evidence.markers.complete === true &&
+  foreign.length === 0 &&
+  !changes.some(({ by }) => by === "unexplained");
+
+/** Whether `field`, if we are alone, may be put back: its only change since the
+ * intent is this claim's own write, no other write to it was sent, and the
  * issue still shows our value. */
 function mayTakeBack(
   evidence: JiraClaimEvidence,
   changes: readonly Change[],
   field: JiraClaimField,
 ): boolean {
-  const { intent, history } = evidence;
+  const { intent } = evidence;
   const writes = sentFor(evidence, field);
   const touched = changes.filter((change) => change.field === field);
   return (
-    history.complete &&
     writes.length === 1 &&
     writes.every((write) => isClaimWrite(intent, write)) &&
     touched.length === 1 &&
@@ -366,10 +460,11 @@ function mayTakeBack(
 function decide(
   evidence: JiraClaimEvidence,
   changes: readonly Change[],
+  foreign: readonly Finding[],
 ): Finding {
   const findings = [
     ...changes.map(changeFinding).filter((finding) => finding !== null),
-    ...markerFindings(evidence),
+    ...foreign,
     ...ownFindings(evidence),
   ];
   const strongest =
@@ -388,16 +483,26 @@ function decide(
 
 /** What Jira shows of a claim since its intent. Only entries that the saved
  * read did not have count, by ID and never by time. A stop needs only what is
- * visible; `claimed` and `mayTakeBack` need a history read to its end. */
+ * visible; `claimed` and `mayTakeBack` need all of it, read to its end. What is
+ * malformed is never taken for ours. */
 export function jiraClaimVerdict(
   evidence: JiraClaimEvidence,
 ): JiraClaimVerdict {
+  if (!isUsable(evidence))
+    return {
+      kind: "not-shown",
+      reason: "What Jig saved or read about its own claim is incomplete.",
+      restsOn: null,
+      mayTakeBack: { assignee: false, status: false },
+    };
   const changes = changesOf(evidence);
+  const foreign = markerFindings(evidence);
+  const alone = isAlone(evidence, changes, foreign);
   return {
-    ...decide(evidence, changes),
+    ...decide(evidence, changes, foreign),
     mayTakeBack: {
-      assignee: mayTakeBack(evidence, changes, "assignee"),
-      status: mayTakeBack(evidence, changes, "status"),
+      assignee: alone && mayTakeBack(evidence, changes, "assignee"),
+      status: alone && mayTakeBack(evidence, changes, "status"),
     },
   };
 }
