@@ -161,8 +161,8 @@ criteria:
       and the head of the triggering run are untrusted, while a workflow that
       checks out only the base passes.
     observe:
-      - "a safety lint runs in CI over the workflows for pull_request_target, issue_comment and workflow_run"
-      - "no workflow trips it (head and fork code are treated as data under privileged triggers; base-only checkouts pass)"
+      - "a safety lint runs in CI over the workflows for pull_request_target, issue_comment and workflow_run and no workflow trips it on its supported checkout-and-execution patterns (base-only checkouts pass)"
+      - "privileged jobs keep untrusted head and fork code as data across checkout, shell fetches and third-party actions (including paths outside the lint's static patterns)"
 
   - id: human-ready-and-merge-enforced
     level: strict

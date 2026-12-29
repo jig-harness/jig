@@ -92,11 +92,27 @@ export function readYaml(path: string): YamlFile | { error: string } {
     return { error: `cannot parse ${path} as YAML: ${String(e)}` };
   }
 }
-/** A parsed workflow's jobs, each read on its own: a job runs on its own
- * runner with its own secrets. A document without a `jobs:` mapping is one. */
-export function workflowJobs(doc: unknown): unknown[] {
+export interface WorkflowJob {
+  id: string;
+  job: unknown;
+  needs: string[];
+}
+/** A parsed workflow's jobs with lowercased ids and `needs:` dependencies.
+ * A document without a `jobs:` mapping is returned as one unnamed job. */
+export function workflowJobs(doc: unknown): WorkflowJob[] {
   const jobs = (doc as { jobs?: unknown } | null)?.jobs;
-  return jobs && typeof jobs === "object" ? Object.values(jobs) : [doc];
+  if (!jobs || typeof jobs !== "object" || Array.isArray(jobs))
+    return [{ id: "", job: doc, needs: [] }];
+  return Object.entries(jobs).map(([id, job]) => {
+    const rawNeeds = (job as { needs?: unknown } | null)?.needs;
+    const needs =
+      typeof rawNeeds === "string"
+        ? [rawNeeds.toLowerCase()]
+        : Array.isArray(rawNeeds)
+          ? rawNeeds.map((n) => String(n).toLowerCase())
+          : [];
+    return { id: id.toLowerCase(), job, needs };
+  });
 }
 /** The events a parsed workflow's `on:` names, in scalar, list or map form. */
 export function workflowEvents(doc: unknown): string[] {
@@ -104,4 +120,22 @@ export function workflowEvents(doc: unknown): string[] {
   if (typeof on === "string") return [on];
   if (Array.isArray(on)) return on.map(String);
   return on && typeof on === "object" ? Object.keys(on) : [];
+}
+/** Whether any job satisfying `sink` is (itself or transitively via `needs:`)
+ * reachable from a job satisfying `source`. */
+export function anyJobReaches(
+  jobs: WorkflowJob[],
+  source: (job: WorkflowJob) => boolean,
+  sink: (job: WorkflowJob) => boolean,
+): boolean {
+  const byId = new Map(jobs.map((j) => [j.id, j]));
+  const src = new Map(jobs.map((j) => [j.id, source(j)]));
+  const reaches = (id: string, seen: Set<string>): boolean => {
+    if (seen.has(id)) return false;
+    seen.add(id);
+    if (src.get(id)) return true;
+    const job = byId.get(id);
+    return !!job && job.needs.some((dep) => reaches(dep, seen));
+  };
+  return jobs.some((job) => sink(job) && reaches(job.id, new Set()));
 }

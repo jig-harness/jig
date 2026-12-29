@@ -48,7 +48,11 @@ squash merge that keeps the trailer stays valid.
 
 An edit of the inventory counts as authority only for a skeleton file whose
 own parsed entry was added, removed or changed. Comments, the order of entries
-and edits to another file's entry authorize nothing.
+and edits to another file's entry authorize nothing. When an existing
+inventory is edited, coverage includes both the previous and current entries
+(so named decision records are still validated when an entry is removed or
+narrowed) and trailer authority (`trailer`, `decision_records`,
+`approved_statuses`) is evaluated under the previous inventory's policy.
 
 Exit codes follow [M1](../../../M1-gates-enforcement-ladder/README.md)'s three
 outcomes: `0` passed, `1` violations (each names the rule, the problem and the

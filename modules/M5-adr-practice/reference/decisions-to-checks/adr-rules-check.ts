@@ -2,7 +2,7 @@
 // Interpret the small pattern_rules catalog without YAML scalar coercion.
 // Fails closed on a catalog it cannot read or that has no usable rules, and on
 // a named file that does not exist unless the change deletes it.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { couldNotCheck } from "../../../../lib/findings.ts";
 
@@ -73,17 +73,67 @@ function finishRule(state: ParseState): void {
   state.rule = undefined;
 }
 
+const REGEX_FIELDS = new Set(["pattern", "follow_check"]);
+const isBlockScalar = (raw: string) =>
+  /^[|>](?:[+-]?\d*|\d*[+-]?)(?:\s+#.*)?$/.test(raw);
+
+/** Whether an unquoted regex-field value is a YAML flow sequence (`[]`,
+ * `[x, y]`, `['x']`) rather than an unquoted regex character class such as
+ * `[[:space:]]foo`, `[A-Z]+` or `[a-z]`. */
+function isFlowSequence(raw: string): boolean {
+  if (!raw.startsWith("[") || !raw.endsWith("]")) return false;
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return true;
+  if (/^["']/.test(inner) && /["']$/.test(inner)) return true;
+  return inner.includes(",") && !inner.includes("][");
+}
+
+/** Validate and normalize a one-line YAML flow list for `exclude`. */
+function parseExclude(raw: string, number: number): string {
+  if (!/^\[[\s\S]*\]$/.test(raw))
+    throw new Unreadable(
+      `field \`exclude\` at line ${number} must be a one-line flow list such as ['**/*.test.*'], not \`${raw}\``,
+    );
+  const inner = raw.slice(1, -1).trim();
+  if (!inner) return "";
+  const items: string[] = [];
+  for (const part of inner.split(",")) {
+    const item = part.trim();
+    if (!item)
+      throw new Unreadable(
+        `field \`exclude\` at line ${number} has an empty entry`,
+      );
+    const quoted = item.match(/^(["'])(.*)\1$/);
+    if (quoted) {
+      const value = (quoted[2] ?? "").trim();
+      if (!value)
+        throw new Unreadable(
+          `field \`exclude\` at line ${number} has an empty entry`,
+        );
+      items.push(value.replace(/\s/g, ""));
+      continue;
+    }
+    if (/^[[{|\]>]|["'\s]/.test(item))
+      throw new Unreadable(
+        `field \`exclude\` at line ${number} has an unreadable entry \`${item}\``,
+      );
+    items.push(item);
+  }
+  return items.join(",");
+}
+
 /** A value the line checker reads must be a one-line scalar: an unquoted
  * flow collection or block-scalar marker would mean something else to YAML.
- * `exclude` alone is a one-line flow list. */
+ * `exclude` alone is a one-line flow list; regex fields allow unquoted
+ * character classes starting with `[`. */
 function fieldValue(key: string, line: string, number: number): string {
   const raw = rawValue(line);
-  if (key === "exclude")
-    return raw
-      .replace(/^\[/, "")
-      .replace(/\]$/, "")
-      .replace(/[\s"']/g, "");
-  if (/^[[{|>]/.test(raw))
+  if (key === "exclude") return parseExclude(raw, number);
+  if (isBlockScalar(raw) || raw.startsWith("{"))
+    throw new Unreadable(
+      `field \`${key}\` at line ${number} must be a one-line value, not \`${raw}\``,
+    );
+  if (REGEX_FIELDS.has(key) ? isFlowSequence(raw) : raw.startsWith("["))
     throw new Unreadable(
       `field \`${key}\` at line ${number} must be a one-line value, not \`${raw}\``,
     );
@@ -92,7 +142,7 @@ function fieldValue(key: string, line: string, number: number): string {
 
 function openRule(state: ParseState, line: string, number: number): void {
   finishRule(state);
-  const id = stripQuote(line);
+  const id = fieldValue("id", line, number).trim();
   if (!id)
     throw new Unreadable(
       `pattern_rules entry at line ${number} has an empty id`,
@@ -131,6 +181,10 @@ function ruleField(state: ParseState, line: string, number: number): void {
   state.seen.add(key);
   if (READ_FIELDS.has(key))
     rule[key as Exclude<keyof Rule, "id">] = fieldValue(key, line, number);
+  else if (isBlockScalar(rawValue(line)))
+    throw new Unreadable(
+      `field \`${key}\` at line ${number} must be a one-line value, not \`${rawValue(line)}\``,
+    );
 }
 
 function sectionHeader(state: ParseState, line: string, number: number) {
@@ -208,35 +262,39 @@ function readCatalog(catalog: string): Rule[] {
 
 /** Whether git shows the path deleted in the current change (staged or unstaged). */
 function deletedInChange(file: string): boolean {
-  const result = Bun.spawnSync(
-    [
-      "git",
-      "diff",
-      "HEAD",
-      "--name-only",
-      "--diff-filter=D",
-      "--no-renames",
-      "-z",
-      "--",
-      `:(literal)${file}`,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  );
-  if (result.exitCode !== 0) return false;
-  // git prints names relative to the repository root, whatever the current
-  // directory, so both sides are resolved from there.
-  const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  if (top.exitCode !== 0) return false;
-  const root = top.stdout.toString().replace(/\n$/, "");
-  const target = resolve(file);
-  return result.stdout
-    .toString()
-    .split("\0")
-    .filter(Boolean)
-    .some((path) => resolve(root, path) === target);
+  try {
+    const result = Bun.spawnSync(
+      [
+        "git",
+        "diff",
+        "HEAD",
+        "--name-only",
+        "--diff-filter=D",
+        "--no-renames",
+        "-z",
+        "--",
+        `:(literal)${file}`,
+      ],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    if (result.exitCode !== 0) return false;
+    const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (top.exitCode !== 0) return false;
+    const root = top.stdout.toString().replace(/\n$/, "");
+    const target = resolve(file);
+    return result.stdout
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+      .some((path) => resolve(root, path) === target);
+  } catch (error) {
+    throw new Unreadable(
+      `named file does not exist (${file}), and git could not be run: ${error instanceof Error ? error.message : error}`,
+    );
+  }
 }
 
 // JavaScript accepts the common ERE constructs used by this catalog; translate
@@ -297,20 +355,24 @@ function compileRules(rules: Rule[]): Compiled[] {
   });
 }
 /** The checked files among the named ones; a path the change deletes is
- * skipped and any other missing path is refused. */
+ * skipped and any other missing or non-file path is refused. */
 function namedFiles(args: string[]): string[] {
   const files: string[] = [];
   for (const file of args) {
-    if (existsSync(file) && statSync(file).isFile()) {
+    let stats: ReturnType<typeof statSync> | undefined;
+    try {
+      stats = statSync(file);
+    } catch {
+      stats = undefined;
+    }
+    if (stats) {
+      if (!stats.isFile())
+        throw new Unreadable(`named path is not a file: ${file}`);
       files.push(file);
       continue;
     }
     if (deletedInChange(file)) continue;
-    throw new Unreadable(
-      existsSync(file)
-        ? `named path is not a file: ${file}`
-        : `named file does not exist: ${file}`,
-    );
+    throw new Unreadable(`named file does not exist: ${file}`);
   }
   return files;
 }
@@ -351,7 +413,13 @@ export function checkAdrRules(
       if (globs.some((glob) => globMatches(file, glob))) continue;
       let text = texts.get(file);
       if (text === undefined) {
-        text = readFileSync(file, "utf8");
+        try {
+          text = readFileSync(file, "utf8");
+        } catch (error) {
+          throw new Unreadable(
+            `cannot read named file ${file}: ${error instanceof Error ? error.message : error}`,
+          );
+        }
         texts.set(file, text);
       }
       readFiles.add(file);

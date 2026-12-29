@@ -26,6 +26,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { dirname, join, isAbsolute } from "node:path";
 import {
+  anyJobReaches,
   readYaml,
   workflowFiles as listWorkflows,
   workflowEvents,
@@ -528,19 +529,18 @@ export function roundConverged(args: string[], env: Environment): Result {
     `Round ${round} settled with all ${expected} named reviewers reported and no open threads — the loop may stop.`,
   );
 }
-/** Expression contexts that name the base side of a pull request. Under
- * `pull_request_target` a `ref:`/`repository:` value is trusted only when every
- * expression in it is one of these. Anything else (the head, an `env.` or step
- * output indirection, bracket access, an operator) counts as untrusted, and so
- * does a `pull/` ref, so a spelling the lint does not know over-flags rather
- * than passes. */
-const BASE_CONTEXT =
-  /^github\.(?:base_ref|sha|ref|ref_name|repository|repository_owner|event\.repository\.(?:full_name|default_branch)|event\.pull_request\.base\.(?:sha|ref|repo\.full_name))$/;
-const untrustedRef = (value: string) =>
+const REPO_BASE_CONTEXT =
+  /^github\.(?:sha|ref|ref_name|repository|repository_owner|event\.repository\.(?:full_name|default_branch))$/;
+const PR_BASE_CONTEXT =
+  /^github\.(?:base_ref|event\.pull_request\.base\.(?:sha|ref|repo\.full_name))$/;
+const untrustedRef = (value: string, prBase: boolean) =>
   /(?:^|\/)pull\//.test(value) ||
   value
-    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, body: string) =>
-      BASE_CONTEXT.test(body.trim()) ? "" : "${{",
+    .replace(/\$\{\{([\s\S]*?)\}\}/g, (_, b: string) =>
+      REPO_BASE_CONTEXT.test(b.trim()) ||
+      (prBase && PR_BASE_CONTEXT.test(b.trim()))
+        ? ""
+        : "${{",
     )
     .includes("${{");
 interface WorkflowShape {
@@ -548,42 +548,43 @@ interface WorkflowShape {
   executes: boolean;
 }
 const SCRIPT_TYPES = new Set(["string", "number", "boolean"]);
-/** Whether a `with:` map (a step's or a reusable-workflow call's inputs)
- * selects an untrusted `ref` or `repository`. GitHub matches input names
- * without regard to case, so `REF` counts as `ref`. */
-function untrustedInputs(inputs: unknown): boolean {
+const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
+function untrustedInputs(inputs: unknown, prBase: boolean): boolean {
   if (!inputs || typeof inputs !== "object" || Array.isArray(inputs))
     return false;
   return Object.entries(inputs).some(
     ([key, value]) =>
       ["ref", "repository"].includes(key.toLowerCase()) &&
       value != null &&
-      untrustedRef(String(value)),
+      untrustedRef(String(value), prBase),
   );
 }
-/** Record what one mapping of a parsed workflow contributes: inputs under its
- * `with:` that select untrusted code, or one of the two ways a job runs
- * checked-out code, a `run:` script and a local `uses: ./` action. Only `with:`
- * inputs are read, so an `env:` value named `ref` is data, not a checkout. */
-function mappingShape(map: Record<string, unknown>, shape: WorkflowShape) {
+function mappingShape(
+  map: Record<string, unknown>,
+  shape: WorkflowShape,
+  prBase: boolean,
+) {
   for (const [key, value] of Object.entries(map))
-    if (key.toLowerCase() === "with" && untrustedInputs(value))
+    if (key.toLowerCase() === "with" && untrustedInputs(value, prBase))
       shape.untrusted = true;
-  const local =
-    typeof map.uses === "string" && map.uses.trim().startsWith("./");
-  if (local || SCRIPT_TYPES.has(typeof map.run)) shape.executes = true;
+  if (
+    (typeof map.uses === "string" && map.uses.trim().startsWith("./")) ||
+    SCRIPT_TYPES.has(typeof map.run)
+  )
+    shape.executes = true;
 }
-const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
 function workflowShape(
   node: unknown,
   shape: WorkflowShape,
   seen: Set<object>,
+  prBase: boolean,
 ): void {
   if (!node || typeof node !== "object" || seen.has(node)) return;
   seen.add(node);
   if (!Array.isArray(node))
-    mappingShape(node as Record<string, unknown>, shape);
-  for (const child of Object.values(node)) workflowShape(child, shape, seen);
+    mappingShape(node as Record<string, unknown>, shape, prBase);
+  for (const child of Object.values(node))
+    workflowShape(child, shape, seen, prBase);
 }
 /** The workflow files under `dir`; a missing folder holds none, and one that
  * cannot be read is an error result. */
@@ -599,28 +600,26 @@ function workflowFiles(dir: string): string[] | Result {
     );
   return listing.files;
 }
-/** Whether one workflow is fork-unsafe, or an error result when it cannot be
- * read as YAML. js-yaml rejects a repeated key, which a parser keeping the
- * last copy would let hide an unsafe step. */
+/** Whether one workflow is fork-unsafe (js-yaml rejects duplicate keys). */
 function unsafeWorkflow(path: string): boolean | Result {
   const read = readYaml(path);
   if ("error" in read) return error(read.error);
-  const { raw, doc } = read;
-  // The raw text also counts, so a trigger spelling the parsed check does not
-  // know over-flags rather than passes.
-  const privileged = PRIVILEGED.some(
-    (t) => workflowEvents(doc).includes(t) || raw.includes(t),
+  const privileged = PRIVILEGED.filter((t) =>
+    workflowEvents(read.doc).includes(t),
   );
-  // A checkout and an execution path count together only inside one job; a
-  // job that calls a reusable workflow with an untrusted input executes it.
-  return (
-    privileged &&
-    workflowJobs(doc).some((job) => {
-      const shape = { untrusted: false, executes: false };
-      workflowShape(job, shape, new Set());
-      const call = typeof (job as { uses?: unknown } | null)?.uses === "string";
-      return shape.untrusted && (shape.executes || call);
-    })
+  if (!privileged.length) return false;
+  const prBase = privileged.every((t) => t === "pull_request_target");
+  const shapeOf = (job: unknown) => {
+    const s = { untrusted: false, executes: false };
+    workflowShape(job, s, new Set(), prBase);
+    return s;
+  };
+  return anyJobReaches(
+    workflowJobs(read.doc),
+    ({ job }) => shapeOf(job).untrusted,
+    ({ job }) =>
+      shapeOf(job).executes ||
+      typeof (job as { uses?: unknown } | null)?.uses === "string",
   );
 }
 export function prTargetSafety(args: string[], env: Environment): Result {

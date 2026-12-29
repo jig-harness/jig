@@ -178,21 +178,25 @@ const entriesFor = (owned: Owned[], path: string): string[] =>
   owned
     .filter((entry) => entry.matches(path))
     .map((entry) => JSON.stringify([entry.path, entry.glob, entry.why]))
-    .sort();
+    .sort((a, b) => a.localeCompare(b));
 
-/** The previous inventory's entries: none when it did not exist, undefined
- * when there is no previous tree to read. */
-function previousEntries(
+/** Previous inventory state when the inventory was edited. */
+function priorState(
+  edited: boolean,
   previous: Source | undefined,
   inventoryPath: string,
-): Owned[] | undefined {
-  if (previous === undefined) return undefined;
+): { prior?: Inventory; previousOwned?: Owned[] } {
+  if (!edited || previous === undefined) return {};
   const oldText = previous.read(inventoryPath);
-  if (oldText === undefined) return [];
-  return parseInventory(oldText).entries.map((entry) => ({
-    ...entry,
-    matches: matcher(entry),
-  }));
+  if (oldText === undefined) return { previousOwned: [] };
+  const prior = parseInventory(oldText);
+  return {
+    prior,
+    previousOwned: prior.entries.map((entry) => ({
+      ...entry,
+      matches: matcher(entry),
+    })),
+  };
 }
 
 /** Whether the inventory edit authorizes a path: the entries covering it, or
@@ -262,20 +266,27 @@ export function check(
     });
   }
 
+  const { prior, previousOwned } = priorState(
+    touched.has(repoRelative(inventoryPath)),
+    previous,
+    inventoryPath,
+  );
+  const covered = previousOwned ? [...owned, ...previousOwned] : owned;
   const skeleton = [...touched].filter((path) =>
-    owned.some((entry) => entry.matches(path)),
+    covered.some((entry) => entry.matches(path)),
   );
   if (!skeleton.length) return findings;
 
+  // Evaluate trailer authority under the baseline policy when an existing
+  // inventory was edited, so policy edits cannot authorize untouched entries.
+  const policy = prior ?? inventory;
   const authorizedByInventory = inventoryAuthority(
     owned,
-    touched.has(repoRelative(inventoryPath))
-      ? previousEntries(previous, inventoryPath)
-      : undefined,
+    previousOwned,
     change,
   );
   const named = change.messages.flatMap((message) =>
-    namedRecords(message, inventory.trailer),
+    namedRecords(message, policy.trailer),
   );
   findings.push(...movedOut(owned, change, inventoryPath));
   const unauthorized = skeleton.filter(
@@ -285,18 +296,18 @@ export function check(
     findings.push({
       rule: "skeleton-change-unauthorized",
       problem: `changes skeleton file(s) ${unauthorized.join(", ")} without recorded authority`,
-      remedy: `Change the inventory entry (${inventoryPath}) that covers the file, in this change, or add a \`${inventory.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
+      remedy: `Change the inventory entry (${inventoryPath}) that covers the file, in this change, or add a \`${policy.trailer}: ADR-NNNN\` trailer naming an approved decision record. Agents: skeleton files are read-only, so stop and ask a person.`,
     });
     return findings;
   }
   if (!named.length) return findings;
   for (const id of new Set(named)) {
-    const reason = unapproved(id, inventory, source, present);
+    const reason = unapproved(id, policy, source, present);
     if (reason)
       findings.push({
         rule: "skeleton-record-not-approved",
-        problem: `\`${inventory.trailer}: ${id}\` ${reason}`,
-        remedy: `Name a record under ${inventory.decisionRecords}/ whose status is ${inventory.approvedStatuses.join(" or ")}; a draft or deprecated record authorizes nothing.`,
+        problem: `\`${policy.trailer}: ${id}\` ${reason}`,
+        remedy: `Name a record under ${policy.decisionRecords}/ whose status is ${policy.approvedStatuses.join(" or ")}; a draft or deprecated record authorizes nothing.`,
       });
   }
   return findings;
@@ -339,11 +350,21 @@ function unapproved(
   return undefined;
 }
 
+function spawnGit(args: string[]) {
+  try {
+    return Bun.spawnSync(["git", ...args], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+  } catch (error) {
+    throw new Unreadable(
+      `git ${args[0]} failed: ${error instanceof Error ? error.message : error}`,
+    );
+  }
+}
+
 function git(args: string[]): string {
-  const result = Bun.spawnSync(["git", ...args], {
-    stdout: "pipe",
-    stderr: "pipe",
-  });
+  const result = spawnGit(args);
   // A git killed by a signal has a null exit code: only an explicit 0 is a
   // complete answer, or a truncated diff would read as "nothing changed".
   if (result.exitCode !== 0)
@@ -351,6 +372,22 @@ function git(args: string[]): string {
       `git ${args[0]} failed: ${result.stderr.toString().trim()}`,
     );
   return result.stdout.toString();
+}
+
+/** Resolve HEAD for the staged comparison: `"HEAD"` when a commit exists,
+ * `undefined` only for a confirmed unborn branch, and `Unreadable` on any
+ * git error or signal termination. */
+function headRef(): string | undefined {
+  const result = spawnGit(["rev-parse", "-q", "--verify", "HEAD"]);
+  if (result.exitCode === 0) return "HEAD";
+  if (result.exitCode === null)
+    throw new Unreadable("git rev-parse HEAD terminated by signal");
+  const status = git(["status", "--porcelain=v2", "--branch"]);
+  if (status.split(/\r?\n/).includes("# branch.oid (initial)"))
+    return undefined;
+  throw new Unreadable(
+    `cannot resolve HEAD: ${result.stderr.toString().trim() || `exit ${result.exitCode}`}`,
+  );
 }
 
 const names = (out: string) => out.split("\0").filter(Boolean);
@@ -409,9 +446,7 @@ function stagedChange(messageFile: string): [Change, Source, Source] {
   const touched = names(
     git(["diff", "--cached", "--name-only", "--no-renames", "-z"]),
   );
-  const headExists =
-    Bun.spawnSync(["git", "rev-parse", "-q", "--verify", "HEAD"]).exitCode ===
-    0;
+  const baseline = headRef();
   return [
     {
       touched,
@@ -428,7 +463,7 @@ function stagedChange(messageFile: string): [Change, Source, Source] {
       messages: [message],
     },
     listedSource(() => names(git(["ls-files", "-z"])), ":"),
-    treeSource(headExists ? "HEAD" : undefined),
+    treeSource(baseline),
   ];
 }
 
@@ -465,6 +500,13 @@ function rangeChange(base: string, head: string): [Change, Source, Source] {
   ];
 }
 
+function mergeInProgress(): boolean {
+  const mergeHead = spawnGit(["rev-parse", "-q", "--verify", "MERGE_HEAD"]);
+  if (mergeHead.exitCode === null)
+    throw new Unreadable("git rev-parse MERGE_HEAD terminated by signal");
+  return mergeHead.exitCode === 0;
+}
+
 export function main(argv = process.argv.slice(2)): number {
   const { values, positionals } = strictOptions(
     {
@@ -486,15 +528,10 @@ export function main(argv = process.argv.slice(2)): number {
   )
     throw new Error(USAGE);
   const inventoryPath = repoRelative(values.inventory);
-  // A merge brings in changes already checked on the branch they came from;
-  // the range form reads them from the merge-base, so the hook leaves it be.
-  if (
-    !range &&
-    Bun.spawnSync(["git", "rev-parse", "-q", "--verify", "MERGE_HEAD"])
-      .exitCode === 0
-  )
-    return 0;
   try {
+    // A merge brings in changes already checked on the branch they came from;
+    // the range form reads them from the merge-base, so the hook leaves it be.
+    if (!range && mergeInProgress()) return 0;
     const [change, source, previous] = range
       ? rangeChange(values.base as string, values.head as string)
       : stagedChange(positionals[0] as string);

@@ -9,8 +9,10 @@ to **run**.
 An automated reviewer needs secrets (a model key, a bot token) to do its job,
 so its workflow runs on a privileged trigger — `pull_request_target`,
 `issue_comment` or `workflow_run` — which, unlike plain `pull_request`,
-executes in the **base** repository's privileged context (secrets + a write
-token) *even for pull requests opened from forks or heads named by another run*. That is
+executes in the **base** repository's privileged context (where repository
+secrets and write permissions can be granted, depending on configured
+`permissions` and repository settings) *even for pull requests opened from
+forks or heads named by another run*. That is
 exactly what you want for *posting* a review. It becomes dangerous the moment
 the same job also **checks out the untrusted fork code and runs it** (a `run:`
 step, or an `npm install` that fires package lifecycle scripts): the fork's own
@@ -27,29 +29,33 @@ results back via artifacts.
 
 The lint flags a workflow only when **all three** hold:
 
-1. it is triggered by a flexible privileged trigger — `pull_request_target`,
+1. its parsed `on:` declares a privileged trigger — `pull_request_target`,
    `issue_comment` or `workflow_run`; and
 2. it checks out a ref it cannot show to be the base: a `ref:` or
    `repository:` input (under a `with:`, in any letter case) naming a
    `pull/` ref, or holding any `${{ }}`
-   expression other than the base side of the pull request or repository
-   (`github.event.pull_request.base.sha`, `.base.ref`, `.base.repo.full_name`,
-   `github.base_ref`, `github.sha`, `github.ref`, `github.ref_name`,
-   `github.repository`, `github.repository_owner`,
-   `github.event.repository.full_name` or `.default_branch`). Under
-   `issue_comment` that makes `refs/pull/…` untrusted, and under
-   `workflow_run` it makes the head of the triggering run (its `head_sha`,
-   `head_branch` or `head_repository`) untrusted; and
-3. the same job has an execution path: a `run:` step, a local action
-   (`uses: ./…`) loaded from the checkout, or a call to a reusable workflow
-   with that `ref` or `repository` input. Each job runs on its own runner, so
-   a head checkout in a `pull_request`-only job and a `run:` step in another
-   job do not combine.
+   expression other than the repository's base side (`github.sha`,
+   `github.ref`, `github.ref_name`, `github.repository`,
+   `github.repository_owner`, `github.event.repository.full_name` or
+   `.default_branch`, plus `github.base_ref` and
+   `github.event.pull_request.base.{sha,ref,repo.full_name}` when
+   `pull_request_target` is the privileged trigger). Under `issue_comment`
+   that makes `refs/pull/…` untrusted, and under `workflow_run` it makes the
+   head of the triggering run (`head_sha`, `head_branch` or
+   `head_repository`) untrusted; and
+3. that job, or any downstream job connected through `needs:` (transitively,
+   covering cross-job artifact or cache transfers), has an execution path — a
+   `run:` step, a local action (`uses: ./…`) loaded from the checkout, or a
+   reusable-workflow call (`uses:`). Unconnected jobs with no `needs:` edge
+   (such as a data-only `pull_request` job beside an unrelated base-only
+   `workflow_run` job) do not combine.
 
 Omit any one and it passes: a workflow on any of these triggers that checks out
-only the base is safe; running fork code on plain `pull_request` is safe; a
-privileged job with neither a `run:` step nor a local action has no execution
-path. It is
+only the base passes; plain `pull_request` workflows (which by default withhold
+secrets and grant a read-only token for forks, depending on repository
+settings) are not flagged; a privileged workflow with no `run:` step, no local
+action and no untrusted reusable-workflow call has no detected execution path.
+It is
 deliberately **high-recall** — a false positive costs a two-line review; a
 false negative costs a leaked secret. That is why point 2 lists what is safe
 rather than what is not: the head reaches a checkout through many spellings
@@ -60,7 +66,7 @@ The lint reads each workflow through Jig's shared workflow reader
 ([`lib/workflows.ts`](../../../../lib/workflows.ts), with a vendored js-yaml),
 so a value is judged as GitHub sees it, whether it is written folded, quoted,
 escaped, in a flow mapping or through an anchor; the trigger is read from the
-parsed `on:` as well as the raw text. A file that does not parse, or repeats a
+parsed `on:` declaration. A file that does not parse, or repeats a
 key, fails the lint with exit 2.
 
 A literal `ref:` or `repository:` passes: under these triggers the workflow
@@ -98,9 +104,10 @@ It parses the workflow but does not evaluate it. What it does not see:
 - untrusted code a `run:` script fetches itself (`git fetch` of a pull
   request ref, `gh pr checkout`), or a third-party action that executes the
   checkout with no `run:` step and no local action;
-- the trigger's context: the text `pull_request_target`, `issue_comment` or
-  `workflow_run` anywhere in the file counts as "triggered by it," beside the
-  parsed `on:`.
+- whether a downstream `needs:` job actually executes what an upstream job
+  checked out (any `needs:` chain from an untrusted checkout to an executing
+  job is flagged conservatively, so cross-job artifact transfers cannot slip
+  past).
 
 The last one over-flags, which is the right direction for a security gate; the
 first is a gap to close by review. The lint also runs from the tree it checks,

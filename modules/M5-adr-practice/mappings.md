@@ -126,7 +126,14 @@ adr-rules:
     - git -C "$jig" checkout -q --detach <jig-commit-sha>
     - (cd "$jig" && bun test modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
     - bunfig="$(mktemp)" && rules="$(mktemp)" && changed="$(mktemp)"
-    - git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:.adr-rules.yaml" > "$rules"
+    - |
+      if [ -n "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-}" ]; then
+        rules_ref="$CI_MERGE_REQUEST_TARGET_BRANCH_SHA"
+      else
+        git fetch -q origin -- "refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        rules_ref=FETCH_HEAD
+      fi
+      git show "$rules_ref:.adr-rules.yaml" > "$rules"
     - git diff --name-only -z --no-renames --diff-filter=ACMT "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD > "$changed"
     - RULES="$rules" xargs -0 bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$changed"
 
@@ -143,11 +150,13 @@ skeleton:
     - bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/skeleton-gate/check-skeleton-adr.ts" --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
 ```
 
-The `adr-rules` job compares the checked tree, `HEAD`, with the target
-branch's commit when GitLab sets `CI_MERGE_REQUEST_TARGET_BRANCH_SHA`: in a
-merged-results or merge-train pipeline `HEAD` is the synthetic merge, and a
-comparison with the merge base would list the target side's changes too.
-Otherwise `HEAD` is the source head, and the merge base is the right base.
+The `adr-rules` job loads `.adr-rules.yaml` from the current target branch
+commit (`CI_MERGE_REQUEST_TARGET_BRANCH_SHA` in a merged-results or
+merge-train pipeline, or by fetching `refs/heads/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME`
+in an ordinary merge-request pipeline) rather than from the older diff base, so
+rules merged after the branch diverged are enforced. It compares the checked
+tree, `HEAD`, with `CI_MERGE_REQUEST_TARGET_BRANCH_SHA` when set (where `HEAD`
+is the synthetic merge) and with the merge base otherwise.
 
 All three jobs read `CI_MERGE_REQUEST_DIFF_BASE_SHA`, which exists only in a
 merge-request pipeline, and a job without `rules` is left out of those

@@ -118,6 +118,58 @@ function hook(
 }
 
 const err = (result: { stderr: Buffer }) => result.stderr.toString();
+/** Verify that global policy edits cannot weaken trailer authority while a
+ * standalone policy transition touching no skeleton file still passes. */
+function expectPolicyIsolated(
+  target: string,
+  apply: (
+    files: Record<string, string>,
+    message: string,
+  ) => ReturnType<typeof run>,
+) {
+  const draftStatus = apply(
+    {
+      [target]: "new\n",
+      ".config/skeleton.yaml": `approved_statuses: [approved, amended, draft]\n${inventory}`,
+    },
+    "docs: edit\n\nDecision-Record: ADR-0002\n",
+  );
+  expectSpawnExit(draftStatus, 1);
+  expect(err(draftStatus)).toContain("skeleton-record-not-approved");
+
+  const fakeDir = apply(
+    {
+      [target]: "new\n",
+      "fake-adr/ADR-0099-fake.md": adr("approved"),
+      ".config/skeleton.yaml": inventory.replace(
+        "decision_records: docs/adr",
+        "decision_records: fake-adr",
+      ),
+    },
+    "docs: edit\n\nDecision-Record: ADR-0099\n",
+  );
+  expectSpawnExit(fakeDir, 1);
+  expect(err(fakeDir)).toContain("skeleton-record-not-approved");
+
+  const customTrailer = apply(
+    {
+      [target]: "new\n",
+      ".config/skeleton.yaml": `trailer: Custom-Record\n${inventory}`,
+    },
+    "docs: edit\n\nCustom-Record: ADR-0001\n",
+  );
+  expectSpawnExit(customTrailer, 1);
+  expect(err(customTrailer)).toContain("skeleton-change-unauthorized");
+
+  const standalone = apply(
+    {
+      ".config/skeleton.yaml": `approved_statuses: [approved, amended, draft]\n${inventory}`,
+    },
+    "chore: policy\n",
+  );
+  expectSpawnExit(standalone, 0);
+  expect(err(standalone)).toBe("");
+}
 
 describe("commit-msg form", () => {
   test("tissue passes without any record", () => {
@@ -270,7 +322,49 @@ describe("commit-msg form", () => {
       "feat: contract\n",
     );
     expectSpawnExit(result, 0);
+    expect(err(result)).toBe("");
   });
+
+  test("removing or narrowing a skeleton entry still validates named records and prior inventory", () => {
+    const withoutLayering = `# Skeleton files.\ndecision_records: docs/adr\nskeleton:\n  - path: src/contracts/\n    why: the published interfaces\n  - glob: "schema/*.sql"\n    why: the schema contract\n`;
+    const draft = hook(
+      repo(),
+      {
+        "docs/architecture/layering.md": "new\n",
+        ".config/skeleton.yaml": withoutLayering,
+      },
+      "docs: drop contract\n\nDecision-Record: ADR-0002\n",
+    );
+    expectSpawnExit(draft, 1);
+    expect(err(draft)).toContain("skeleton-record-not-approved");
+    const clean = hook(
+      repo(),
+      {
+        "docs/architecture/layering.md": "new\n",
+        ".config/skeleton.yaml": withoutLayering,
+      },
+      "docs: drop contract\n",
+    );
+    expectSpawnExit(clean, 0);
+    expect(err(clean)).toBe("");
+    const badBase = hook(
+      repo({ ".config/skeleton.yaml": "skeleton: [\n" }),
+      {
+        "docs/architecture/layering.md": "new\n",
+        ".config/skeleton.yaml": withoutLayering,
+      },
+      "docs: fix inventory\n",
+    );
+    expectSpawnExit(badBase, 2);
+    expect(err(badBase)).toContain("could not check");
+  }, 30_000);
+
+  test("global policy edits cannot weaken trailer authority in the same change", () => {
+    expectPolicyIsolated("docs/architecture/layering.md", (files, message) =>
+      hook(repo(), files, message),
+    );
+    expect(inventory).toContain("decision_records: docs/adr");
+  }, 30_000);
 
   test("a rename with only a trailer fails: the inventory is stale", () => {
     const dir = repo();
@@ -472,6 +566,70 @@ describe("could not check", () => {
     });
     expectSpawnExit(result, 2);
   });
+
+  test.skipIf(
+    skipsOnWindows(
+      "process-lifecycle",
+      "the stand-in git is a /bin/sh script that simulates failure and signal termination",
+    ),
+  )(
+    "a failing or killed HEAD probe does not masquerade as an unborn branch",
+    () => {
+      const realGit = unshimmedGit();
+      if (!realGit) throw new Error("git is not on PATH");
+      for (const [label, body] of [
+        ["exit 128", "exit 128"],
+        ["signal", "kill -9 $$"],
+      ] as const) {
+        const bin = join(scratch, `bin-head-${counter++}`);
+        mkdirSync(bin);
+        writeFileSync(
+          join(bin, "git"),
+          `#!/bin/sh\nif [ "$1" = rev-parse ] && [ "$4" = HEAD ]; then ${body}; fi\nexec "${realGit}" "$@"\n`,
+          { mode: 0o755 },
+        );
+        const dir = repo();
+        put(dir, {
+          "docs/architecture/layering.md": "new\n",
+          ".config/skeleton.yaml": `${inventory}# comment\n`,
+        });
+        git(dir, "add", "-A");
+        writeFileSync(join(dir, "MSG"), "docs: bypass\n");
+        const result = Bun.spawnSync([process.execPath, gate, "MSG"], {
+          cwd: dir,
+          env: { ...env, GITHUB_ACTIONS: "", PATH: `${bin}:${env.PATH ?? ""}` },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect([label, result.exitCode]).toEqual([label, 2]);
+        expect(err(result)).toContain("could not check");
+      }
+      // Genuine unborn branch (initial commit) still passes when adding inventory + files.
+      const unborn = join(scratch, `unborn-${counter++}`);
+      mkdirSync(unborn);
+      git(unborn, "init", "-q", "-b", "main");
+      put(unborn, baseFiles);
+      git(unborn, "add", "-A");
+      writeFileSync(join(unborn, "MSG"), "chore: initial\n");
+      const unbornRes = run(unborn, ["MSG"]);
+      expectSpawnExit(unbornRes, 0);
+      expect(err(unbornRes)).toBe("");
+      // Absent git binary fails closed (exit 2).
+      const emptyBin = join(scratch, `empty-bin-${counter++}`);
+      mkdirSync(emptyBin);
+      const dir = repo();
+      writeFileSync(join(dir, "MSG"), "chore: x\n");
+      const noGit = Bun.spawnSync([process.execPath, gate, "MSG"], {
+        cwd: dir,
+        env: { ...env, GITHUB_ACTIONS: "", PATH: emptyBin },
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      expectSpawnExit(noGit, 2);
+      expect(err(noGit)).toContain("could not check");
+    },
+    30_000,
+  );
 });
 
 describe("range form", () => {
@@ -595,6 +753,39 @@ describe("range form", () => {
     expect(err(result)).toContain("skeleton-file-moved-out");
     expect(err(result)).toContain("src/app/api.ts");
   });
+
+  test("removing a skeleton entry in a range still validates named records", () => {
+    const withoutContracts = `# Skeleton files.\ndecision_records: docs/adr\nskeleton:\n  - path: docs/architecture/layering.md\n    why: the layer rules every package follows\n  - glob: "schema/*.sql"\n    why: the schema contract\n`;
+    const draft = branch(repo(), [
+      [
+        {
+          "src/contracts/api.ts": "2\n",
+          ".config/skeleton.yaml": withoutContracts,
+        },
+        "feat: drop\n\nDecision-Record: ADR-0002",
+      ],
+    ]);
+    expectSpawnExit(draft, 1);
+    expect(err(draft)).toContain("skeleton-record-not-approved");
+    const clean = branch(repo(), [
+      [
+        {
+          "src/contracts/api.ts": "2\n",
+          ".config/skeleton.yaml": withoutContracts,
+        },
+        "feat: drop",
+      ],
+    ]);
+    expectSpawnExit(clean, 0);
+    expect(err(clean)).toBe("");
+  });
+
+  test("global policy edits in a range cannot weaken trailer authority in the same change", () => {
+    expectPolicyIsolated("src/contracts/api.ts", (files, message) =>
+      branch(repo(), [[files, message]]),
+    );
+    expect(inventory).toContain("decision_records: docs/adr");
+  }, 30_000);
 });
 
 describe("parsing", () => {

@@ -158,10 +158,11 @@ per-forge, per-bot wiring lives in [mappings.md](mappings.md).
    forks. The safe pattern extracts and analyzes the base-branch tooling while
    treating fork code as *data*, never executing it in the privileged context.
    The [PR-target safety lint](reference/pr-target-safety/) fails a workflow
-   on a privileged trigger (`pull_request_target`, `issue_comment` or
-   `workflow_run`) that checks out and runs an untrusted head — a `pull/` ref
-   or the head of the triggering run — in a secret-bearing job; a workflow on
-   any of these triggers that checks out only the base passes.
+   on any privileged trigger (pull-request-target, comment-triggered or
+   follow-up workflow triggers; concrete forge event names and untrusted head
+   refs live in [mappings.md](mappings.md) and the lint reference) that pairs
+   an untrusted PR or triggering-run head checkout with an execution path; a
+   workflow on any of these triggers that checks out only the base passes.
 10. **Explicit HITL boundaries** — the human-only decision classes (promote a
    reviewer to blocking, expand scope, override a human thread,
    pick the next item from the computed ranking, reopen on a rejecting

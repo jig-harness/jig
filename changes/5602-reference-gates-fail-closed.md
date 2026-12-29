@@ -18,8 +18,8 @@ release: minor
   red. M7's `check-pr-target-safety` treats `issue_comment` and `workflow_run`
   as privileged triggers, with pull refs and the triggering run's head
   untrusted, while a base-only checkout still passes; a copied workflow that
-  checked out such a head now fails; it pairs a checkout with an execution
-  path only inside one job. **Consumer action:** required at configuration,
+  checked out such a head now fails. **Consumer action:** required at
+  configuration,
   instructions. Teams that copied these gates take the updated gate files,
   fix copied rules catalogs that `adr-rules-check` now refuses (an omitted
   severity still means `warning`), and run it in CI as M5's mappings show:

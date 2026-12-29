@@ -62,7 +62,9 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           path: base
       - name: Reviewer wiring is fork-safe (blocking)
-        # scan the PR's workflow files as data; run the trusted, base-owned gate
+        # scan the PR's workflow files as data for pull_request_target,
+        # issue_comment and workflow_run (refs/pull/... and triggering-run
+        # heads untrusted; base-only checkouts pass); run the base-owned gate
         run: WORKFLOWS_DIR=pr/.github/workflows bun "$M7"/reference/pr-target-safety/check-pr-target-safety.ts
       - name: Gate self-tests (blocking)
         run: |

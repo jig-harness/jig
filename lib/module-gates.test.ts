@@ -494,27 +494,77 @@ test("workflow lint recognizes escaped and mapped issue_comment and workflow_run
     expect([on, prTargetSafety([path], {}).code]).toEqual([on, 1]);
   }
 });
-test("workflow lint pairs a checkout with an execution path inside one job", () => {
+test("workflow lint flags cross-job untrusted transfers and reusable workflow calls", () => {
   const head = `\${{ github.event.pull_request.head.sha }}`;
-  const lint = (jobs: string) =>
-    prTargetSafety(
-      [
-        written(
-          "jobs.yml",
-          `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n${jobs}`,
-        ),
-      ],
-      {},
-    ).code;
-  const checkHead = `  check:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: org/tool@v1\n`;
-  const runBase = `  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`;
-  expect(lint(checkHead + runBase)).toBe(0);
-  expect(lint(`${checkHead}      - run: make test\n${runBase}`)).toBe(1);
-  expect(
-    lint(
-      `  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: { ref: '${head}' }\n`,
-    ),
-  ).toBe(1);
+  for (const on of ["pull_request_target", "issue_comment", "workflow_run"]) {
+    const crossJob = written(
+      "cross-job.yml",
+      `on: ${on}\njobs:\n  fetch:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: actions/upload-artifact@v4\n  exec:\n    needs: fetch\n    steps:\n      - uses: actions/download-artifact@v4\n      - run: make test\n`,
+    );
+    expect([on, prTargetSafety([crossJob], {}).code]).toEqual([on, 1]);
+  }
+  const callUnsafe = written(
+    "call-unsafe.yml",
+    `on: workflow_run\njobs:\n  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: { ref: '${head}' }\n`,
+  );
+  expect(prTargetSafety([callUnsafe], {}).code).toBe(1);
+  // Transitive 3-hop and case-insensitive needs: chains propagate untrusted checkouts.
+  const transitive = written(
+    "transitive.yml",
+    `on: workflow_run\njobs:\n  fetch:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: actions/upload-artifact@v4\n  mid:\n    needs: [FETCH]\n    steps:\n      - uses: actions/setup-node@v4\n  exec:\n    needs: mid\n    steps:\n      - uses: actions/download-artifact@v4\n      - run: make test\n`,
+  );
+  expect(prTargetSafety([transitive], {}).code).toBe(1);
+  // Independent jobs with no needs: edge (e.g. pull_request check beside a
+  // base-only workflow_run job) do not combine.
+  const independent = written(
+    "independent.yml",
+    `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n  check:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: org/tool@v1\n  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`,
+  );
+  expect(prTargetSafety([independent], {}).code).toBe(0);
+  const callSafe = written(
+    "call-safe.yml",
+    `on: workflow_run\njobs:\n  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: { ref: main }\n`,
+  );
+  expect(prTargetSafety([callSafe], {}).code).toBe(0);
+});
+test("workflow lint uses parsed triggers, scopes PR base contexts and refuses unreadable workflow files", () => {
+  const head = `\${{ github.event.pull_request.head.sha }}`;
+  // A plain pull_request workflow mentioning workflow_run or issue_comment in
+  // comments or jq expressions must not false-positive.
+  const commentMention = written(
+    "comment-mention.yml",
+    `# Not issue_comment or workflow_run\non: pull_request\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - run: echo '.workflow_runs[]'\n`,
+  );
+  expect(prTargetSafety([commentMention], {}).code).toBe(0);
+  // PR-only base contexts are trusted under pull_request_target, not under
+  // issue_comment or workflow_run (which carry no PR base).
+  for (const on of ["issue_comment", "workflow_run"]) {
+    for (const expr of [
+      "github.base_ref",
+      "github.event.pull_request.base.sha",
+      "github.event.pull_request.base.ref",
+    ]) {
+      const wf = written(
+        "event-ctx.yml",
+        `on: ${on}\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '\${{ ${expr} }}' }\n      - run: make test\n`,
+      );
+      expect([on, expr, prTargetSafety([wf], {}).code]).toEqual([on, expr, 1]);
+    }
+  }
+  const prBase = written(
+    "pr-base.yml",
+    `on: pull_request_target\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '\${{ github.base_ref }}' }\n      - run: make test\n`,
+  );
+  expect(prTargetSafety([prBase], {}).code).toBe(0);
+  if (process.getuid?.() !== 0 && process.platform !== "win32") {
+    const locked = written("locked.yml", "on: pull_request\njobs: {}\n");
+    chmodSync(locked, 0);
+    try {
+      expect(prTargetSafety([locked], {}).code).toBe(2);
+    } finally {
+      chmodSync(locked, 0o644);
+    }
+  }
 });
 test("review heading needs a boundary after Review", () => {
   const artifact = (heading: string) =>
