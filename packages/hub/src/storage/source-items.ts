@@ -60,7 +60,7 @@ const toMark = (r?: MarkRow): KeyMark =>
   r
     ? { rowid: storedInteger(r.rowid, "observation.rowid", 1), mark: r.mark }
     : { rowid: 0, mark: "" };
-const TOP_OBSERVATION = sql`SELECT rowid,json_array(rowid,p,source,event_id,revision) AS mark FROM observation NOT INDEXED ORDER BY rowid DESC LIMIT 1`;
+const TOP_OBSERVATION = sql`SELECT rowid,json_array(rowid,p,source,event_id,revision) AS mark FROM observation NOT INDEXED ORDER BY rowid DESC NULLS FIRST LIMIT 1`;
 const topMark = (db: Queries) => toMark(first<MarkRow>(db, TOP_OBSERVATION));
 
 function addedKeys(db: Queries, p: string, { after, until }: AddedPlace) {
@@ -70,7 +70,7 @@ function addedKeys(db: Queries, p: string, { after, until }: AddedPlace) {
         AND json_valid(o.details) THEN json_extract(o.details,'$.observation.issueKey') END AS key
     FROM observation AS o NOT INDEXED
     WHERE o.rowid>=${after.rowid || 1} ${until == null ? sql`` : sql`AND o.rowid<=${Math.max(after.rowid, until)}`}
-    ORDER BY o.rowid LIMIT ${KEYS_PER_STEP + Number(after.rowid > 0)}`);
+    ORDER BY o.rowid NULLS LAST LIMIT ${KEYS_PER_STEP + Number(after.rowid > 0)}`);
   if (after.rowid > 0 && rows[0]?.mark !== after.mark)
     return { keys: [], reset: true as const };
   const added = after.rowid > 0 ? rows.slice(1) : rows;
@@ -501,7 +501,7 @@ export function sourceItemOperations(db: Queries) {
             FROM observation AS o
             WHERE o.p=${p} AND o.source='tracker' AND o.event_id<${TRUSTED_END}
               AND (o.event_id,o.revision)>(${place.eventId || TRUSTED},${place.revision})
-            ORDER BY o.event_id,o.revision LIMIT ${KEYS_PER_STEP}`,
+            ORDER BY o.event_id NULLS LAST,o.revision NULLS LAST LIMIT ${KEYS_PER_STEP}`,
         );
         const last = rows.length === KEYS_PER_STEP ? rows.at(-1) : undefined;
         return {
