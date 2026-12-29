@@ -669,38 +669,53 @@ test.each([
   },
 );
 
+async function runBackwardClockJump(customHold: boolean, quiet: boolean) {
+  const policy = customHold ? policyBlob(CUSTOM_HOLD_POLICY) : undefined;
+  await using on = await openPickups(
+    true,
+    undefined,
+    customHold ? undefined : unreadablePolicy,
+    policy ? () => policy : undefined,
+  );
+  const { reads, scratch } = on;
+  await on.change(12, customHold ? { labels: heldLabels(CUSTOM_HOLD) } : {});
+  reads.answer("JigBase", () =>
+    customHold ? baseAnswer(BASE, policy) : invalidSettings(),
+  );
+  scratch.advance(1);
+  const from = reads.requests.length;
+  await using loop = steppedPickups(on);
+  await loop.settled();
+  expect(readsByOperation(on, from).JigBase).toBe(1);
+  if (quiet) {
+    // Let any initial revision-1 policy pass settle, then verify quiet Hub stays idle.
+    await loop.step();
+    expect(await loop.step()).toBe(0);
+  } else {
+    await unrelatedDecision(on, 1);
+    expect(await loop.step()).toBe(1);
+  }
+  expect(readsByOperation(on, from).JigBase).toBe(1);
+
+  // Move wall time backward past the retry window: must wake and retry without stalling.
+  scratch.advance(-5 * MINUTE);
+  if (!quiet) await unrelatedDecision(on, 2);
+  expect(await loop.step()).toBe(1);
+  expect(readsByOperation(on, from).JigBase).toBe(2);
+  if (quiet) {
+    // Next tick stays quiet instead of spinning on the new lower wall time.
+    expect(await loop.step()).toBe(0);
+    expect(readsByOperation(on, from).JigBase).toBe(2);
+  }
+}
+
 test.each([
   { mode: "unreadable", customHold: false },
   { mode: CUSTOM_HOLD, customHold: true },
 ])(
   "busy pickup: backward clock jump retries $mode without stalling",
   async ({ customHold }) => {
-    const policy = customHold ? policyBlob(CUSTOM_HOLD_POLICY) : undefined;
-    await using on = await openPickups(
-      true,
-      undefined,
-      customHold ? undefined : unreadablePolicy,
-      policy ? () => policy : undefined,
-    );
-    const { reads, scratch } = on;
-    await on.change(12, customHold ? { labels: heldLabels(CUSTOM_HOLD) } : {});
-    reads.answer("JigBase", () =>
-      customHold ? baseAnswer(BASE, policy) : invalidSettings(),
-    );
-    scratch.advance(1);
-    const from = reads.requests.length;
-    await using loop = steppedPickups(on);
-    await loop.settled();
-    expect(readsByOperation(on, from).JigBase).toBe(1);
-    await unrelatedDecision(on, 1);
-    expect(await loop.step()).toBe(1);
-    expect(readsByOperation(on, from).JigBase).toBe(1);
-
-    // Jump wall time backward past the retry window: must not stall past RETRY_MS.
-    scratch.advance(-5 * MINUTE);
-    await unrelatedDecision(on, 2);
-    expect(await loop.step()).toBe(1);
-    expect(readsByOperation(on, from).JigBase).toBe(2);
+    await runBackwardClockJump(customHold, false);
   },
 );
 
@@ -842,34 +857,6 @@ test.each([
 ])(
   "busy pickup: backward clock jump on a quiet Hub wakes $mode retry without external decisions",
   async ({ customHold }) => {
-    const policy = customHold ? policyBlob(CUSTOM_HOLD_POLICY) : undefined;
-    await using on = await openPickups(
-      true,
-      undefined,
-      customHold ? undefined : unreadablePolicy,
-      policy ? () => policy : undefined,
-    );
-    const { reads, scratch } = on;
-    await on.change(12, customHold ? { labels: heldLabels(CUSTOM_HOLD) } : {});
-    reads.answer("JigBase", () =>
-      customHold ? baseAnswer(BASE, policy) : invalidSettings(),
-    );
-    scratch.advance(1);
-    const from = reads.requests.length;
-    await using loop = steppedPickups(on);
-    await loop.settled();
-    expect(readsByOperation(on, from).JigBase).toBe(1);
-    // Let any initial revision-1 policy pass settle, then verify quiet Hub stays idle.
-    await loop.step();
-    expect(await loop.step()).toBe(0);
-    expect(readsByOperation(on, from).JigBase).toBe(1);
-
-    // Move wall time backward with ZERO external decisions: loop wakes on the next tick.
-    scratch.advance(-5 * MINUTE);
-    expect(await loop.step()).toBe(1);
-    expect(readsByOperation(on, from).JigBase).toBe(2);
-    // Next tick stays quiet instead of spinning on the new lower wall time.
-    expect(await loop.step()).toBe(0);
-    expect(readsByOperation(on, from).JigBase).toBe(2);
+    await runBackwardClockJump(customHold, true);
   },
 );
