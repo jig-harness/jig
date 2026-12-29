@@ -48,6 +48,11 @@ file that only the hub's account can read, sets `authMode` to `both`, adds the
 `auth` listener on a private socket, tells the front about it, and restarts both.
 Delete your copy of the secret afterwards.
 
+With `--oidc-file` and none of the options for a repository, its tokens or an
+agent, the installer ends there with exit code 0 and says what is left. It needs
+no terminal then. On a hub that has no repository yet, run it again without
+`--oidc-file`: it asks for one, and the sign-in stays on.
+
 The option also works on an installation of the same commit that has no company
 sign-in yet: everything else in its settings stays. A later run without the
 option keeps the sign-in. Name the file again to replace the secret or to finish
@@ -70,7 +75,9 @@ should have only the front there, on one port. The check reads Serve's own
 status. It does not see a program that listens on the machine's address by
 itself.
 
-Before the first sign-in, only `groups` may say `warn`. Then let one person of
+Before the first sign-in, a `warn` at `groups` is expected. One at `people` is
+not: the sign-in is on and lets nobody in, or the running hub is older than this
+check, and the line says what to do. Then let one person of
 each group sign in, from their own device. Each must see their own repositories
 and no others, and you must still come in as before, without signing in.
 
@@ -152,6 +159,9 @@ sudo env HOME=/var/lib/jig-agents "$(bun -p process.execPath)" --no-env-file \
   --installed /opt/jig/<commit> \
   --host-config /var/lib/jig-agents/host.json
 ```
+
+In a clone where `bun run generate` never ran, the command says so and changes
+nothing. Run that as the clone's owner, not as root.
 
 Root is needed because the host's settings, the Hub's administration socket and
 `/etc/jig` are private to other accounts. The command runs the Hub's program as

@@ -237,9 +237,9 @@ secret** must be selected:
    `/var/lib/jig-hub/oidc-client-secret` (mode `0600`, owned by `jig-hub`), sets
    `"authMode": "both"`, adds `listeners.auth` on a private Unix socket, sets
    `hubAuthSocketPath` in `/etc/jig/front.json`, and restarts both services.
-   Company sign-in is on from then. The installer still goes on to its next step
-   and asks for a repository and its tokens; without a terminal it stops there
-   with `The repository is needed` and exit code 2. That does not undo sign-in.
+   Company sign-in is on from then, and the installer ends by saying what is
+   left. On a Hub that has no repository yet, run it again without `--oidc-file`
+   to connect one; company sign-in stays on.
 4. Delete the temporary secret file (`$HOME/.jig-hub-install/oidc-client-secret`)
    immediately afterwards, and the copy in the password manager or vault that
    you used to hand it over.
@@ -253,8 +253,9 @@ secret** must be selected:
    On a non-installer layout, run
    `bun --no-env-file --no-install main.js doctor hub.json` as the Hub's
    account; that one prints no `host name` line. Confirm `settings`, `redirect`,
-   `secret`, `provider`, `issuer`, `front`, and `host name` are `ok` (`groups`
-   says `warn` until the first sign-in). Compare the `redirect` line verbatim
+   `secret`, `provider`, `issuer`, `front`, `people`, and `host name` are `ok`
+   (`groups` says `warn` until the first sign-in). When `people` warns, nobody can
+   sign in: the line says what to do. Compare the `redirect` line verbatim
    against **Sign-in redirect URIs** in Okta. `secret` says only that the file is
    private and well formed: whether Okta accepts the secret shows at the first
    sign-in.
@@ -405,8 +406,8 @@ in `jig-readers` — who can reach the Hub's private network *(end-to-end steps
 against a live Okta tenant: not verified live)*:
 
 1. **Check `doctor` before signing in.** Run `doctor` on the Hub host and
-   confirm `settings`, `redirect`, `secret`, `provider`, `issuer`, `front`, and
-   `host name` pass (`groups` warns until the first sign-in).
+   confirm `settings`, `redirect`, `secret`, `provider`, `issuer`, `front`,
+   `people`, and `host name` pass (`groups` warns until the first sign-in).
 2. **Sign in as the broader user (`jig-admins`).** Open the dashboard at
    `<dashboardOrigin>` (if this person is also the gateway owner, open the
    Account page). Select **Sign in with your company**, sign in at Okta, and

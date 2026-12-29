@@ -24,6 +24,7 @@ export interface Finding {
     | "hub"
     | "issuer"
     | "front"
+    | "people"
     | "groups"
     | "host name";
   readonly text: string;

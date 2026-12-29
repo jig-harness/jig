@@ -22,7 +22,7 @@ interface PrivilegedOutput {
   readonly dashboardOrigin?: string;
 }
 
-interface MainOptions {
+export interface MainOptions {
   readonly key?: string;
   readonly "oidc-file"?: string;
   readonly repository?: string;
@@ -154,6 +154,37 @@ async function runAgentsPhase(
   }
 }
 
+/** The options that say what the agents work on, and with what. */
+const AGENT_OPTIONS = [
+  "repository",
+  "hub-token-file",
+  "dispatcher-token-file",
+  "publish-token-file",
+  "agent",
+  "agent-token-file",
+] as const satisfies readonly (keyof MainOptions)[];
+
+const signInIsOn = (installed: string) => `Company sign-in is on. What is left:
+  1. Delete your copy of the client secret. The hub has its own.
+  2. Check the result, in this clone:
+     sudo ${process.execPath} --no-env-file tools/hub-install/doctor.ts --installed ${installed}
+  3. A new hub lets nobody sign in during its first six minutes.
+  4. If this hub has no repository yet, run the installer again without --oidc-file. It asks for one, and company sign-in stays on.`;
+
+/** What follows once the programs, accounts and services are there. Whoever
+ * names only the sign-in's file came for that, and it is on already. */
+export async function finishInstall(
+  installed: string,
+  values: MainOptions,
+  agentsPhase = runAgentsPhase,
+): Promise<void> {
+  const isForSignIn =
+    values["oidc-file"] !== undefined &&
+    AGENT_OPTIONS.every((name) => values[name] === undefined);
+  if (isForSignIn) console.log(signInIsOn(installed));
+  else await agentsPhase(installed, values);
+}
+
 async function main(): Promise<number> {
   const { values } = strictOptions(
     {
@@ -171,6 +202,9 @@ async function main(): Promise<number> {
     USAGE,
   );
   if (!values.key) throw new HubInstallError(USAGE);
+  // Else the end would say that company sign-in is on, and nothing turned it on.
+  if (values["oidc-file"] === "")
+    throw new HubInstallError("--oidc-file names no file");
   if (process.platform !== "linux")
     throw new HubInstallError("The hub installer requires Linux");
   if (process.getuid?.() === 0)
@@ -211,7 +245,7 @@ async function main(): Promise<number> {
   console.log(
     `Programs: ${dir}\nHarness trust key: ${join(dir, "harness/release.pub")}`,
   );
-  await runAgentsPhase(dir, values);
+  await finishInstall(dir, values);
   return 0;
 }
 
