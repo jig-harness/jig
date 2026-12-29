@@ -678,3 +678,77 @@ test("incremental scan pages across more than 1,000 newly added observations", a
   await on.mergePull({ title: "Fix BURST-42", headRefName: "fix/burst-42" });
   expect(on.issue()).toBe(jiraWork("25042"));
 });
+
+for (const { title, before, now } of [
+  // The Hub read the old issue with this key itself, so Jira's answer is not
+  // enough and the merge waits.
+  {
+    title: "that had it at the first merge",
+    before: "PROJ-42",
+    now: undefined,
+  },
+  { title: "that had left it by then", before: "PROJ-97", now: "39001" },
+])
+  test(`a key that Jira gave to another issue links no later merge to the issue ${title}`, async () => {
+    using f = recoveryFixture();
+    let isReused = false;
+    using on = await openMerges(f, {
+      jira: (path) => {
+        if (path === `/project/${PROJECT_ID}`) return projectRes("PROJ");
+        if (path === "/issue/25042")
+          return shownIssue("25042", isReused ? "PROJ-97" : before);
+        if (path === "/issue/39001" || (isReused && path === "/issue/PROJ-42"))
+          return shownIssue("39001", "PROJ-42", { held: true });
+        return path === "/issue/PROJ-42"
+          ? shownIssue("25042", before)
+          : refused(404);
+      },
+    });
+    const merge = (number: number) =>
+      on.mergePull({
+        title: "Fix PROJ-42",
+        headRefName: `fix/proj-42-${number}`,
+        number,
+      });
+    await merge(7);
+    expect(on.issue(7)).toBe(jiraWork("25042"));
+    isReused = true;
+    await on.clock.advance(DAY_MS);
+    const asked = on.jiraRequests.length;
+    await merge(8);
+    await on.clock.advance(HOUR_MS);
+    await on.look();
+    expect(on.jiraRequests.slice(asked)).toContain("/issue/PROJ-42");
+    expect(on.issue(8)).toBe(now && jiraWork(now));
+    expect(on.followups()).not.toContain(`pull:${FORGE}:${REPO_ID}:8`);
+    if (!now) expect(on.shown(8).text).toContain("PROJ-42");
+    expect(on.issue(7)).toBe(jiraWork("25042"));
+  });
+
+test("each merge that names a moved key asks Jira for it once, and no look asks again", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    jira: (path) => {
+      if (path === `/project/${PROJECT_ID}`) return projectRes("PROJ");
+      return ["/issue/PROJ-42", "/issue/25042"].includes(path)
+        ? shownIssue("25042", "PROJ-97")
+        : refused(404);
+    },
+  });
+  const numbers = [7, 8, 9];
+  for (const number of numbers) {
+    await on.mergePull({
+      title: "Fix PROJ-42",
+      headRefName: `fix/proj-42-${number}`,
+      number,
+    });
+    expect(on.issue(number)).toBe(jiraWork("25042"));
+  }
+  for (let i = 0; i < 5; i += 1) {
+    await on.clock.advance(HOUR_MS);
+    await on.look();
+  }
+  expect(on.jiraRequests.filter((p) => p === "/issue/PROJ-42")).toHaveLength(
+    numbers.length,
+  );
+});

@@ -107,7 +107,7 @@ export type TakeoverAnswer =
  * its title or its branch carries. */
 function issuesStated(
   db: Queries,
-  { partition, item, title }: SourceItemView,
+  { partition, item, title, prNumber: pull }: SourceItemView,
   branch: string,
   {
     forgeId,
@@ -135,7 +135,7 @@ function issuesStated(
         title,
         branch,
         tk ? (p) => hasKeyPrefix(db, repositoryId, p, tk) : undefined,
-      ).flatMap((k) => issuesNamed(db, repositoryId, k, tk)),
+      ).flatMap((k) => issuesNamed(db, repositoryId, k, tk, pull)),
     ]),
   ];
 }

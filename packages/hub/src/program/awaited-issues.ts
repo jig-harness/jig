@@ -315,7 +315,7 @@ export function createAwaitedIssues(
     s: IssueSource,
     repo: string,
     key: string,
-    mergedAtMs: number | null,
+    { number: pull, mergedAtMs }: MergesToSettle["awaiting"][number],
     signal: AbortSignal,
   ): Promise<AwaitedResult | undefined> {
     const { prefix, number } = keyParts(key);
@@ -335,7 +335,7 @@ export function createAwaitedIssues(
       else ok.push([n.slot, out]);
     }
     if (!res.includes("unconfirmed"))
-      for (const [slot, ref] of ok) rememberAlias(slot, key, ref);
+      for (const [slot, ref] of ok) rememberAlias(slot, `${pull}\0${key}`, ref);
     return askedJira ? summarizeJira(res, ok.length) : undefined;
   }
 
@@ -362,7 +362,7 @@ export function createAwaitedIssues(
         if (signal.aborted) return hasAsked;
         const prev = last(m.number, key);
         if (prev.againAtMs > nowMs()) continue;
-        const result = await readIssue(s, repo, key, m.mergedAtMs, signal);
+        const result = await readIssue(s, repo, key, m, signal);
         asked.set(`${prefix}${m.number}\0${key}`, {
           times: prev.times + 1,
           againAtMs: nowMs() + Math.min(LONGEST_MS, FIRST_MS * 2 ** prev.times),
