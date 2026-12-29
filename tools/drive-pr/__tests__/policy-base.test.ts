@@ -6,97 +6,18 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import {
-  gitCleanEnv,
-  REPO_ROOT,
-  SCRIPTS,
-  tmpRoot,
-  useDrivePrSuite,
-} from "./drive-pr-harness.ts";
-import { prBaseGh, realGitForShell } from "./round-plan-fixtures.ts";
-import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { gitCleanEnv, SCRIPTS, useDrivePrSuite } from "./drive-pr-harness.ts";
+import { clone, forgeRemoteGit } from "./policy-base-fixture.ts";
+import { prBaseGh } from "./round-plan-fixtures.ts";
 
 useDrivePrSuite();
 
 const STALE = "f".repeat(40);
 
 /**
- * A clone whose pull request #999 targets `develop`: the base commit holds
- * `base` as its `.config/jig.yaml`, and the working tree holds `head`. With
- * `withBase` false, `origin/develop` is missing from the clone.
- */
-function clone(
-  base: string,
-  head: string,
-  withBase = true,
-  reachable = true,
-  integration?: string,
-): string {
-  const dir = mkdtempSync(join(tmpRoot, "policy-base-"));
-  const env = gitCleanEnv();
-  const git = (...args: string[]) => {
-    const r = Bun.spawnSync(["git", ...args], {
-      cwd: dir,
-      env,
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    expectSpawnExit(
-      {
-        exitCode: r.exitCode,
-        stdout: r.stdout.toString(),
-        stderr: r.stderr.toString(),
-      },
-      0,
-      `git ${args.join(" ")}`,
-    );
-    return r.stdout.toString().trim();
-  };
-  git("init", "-q", "-b", "main");
-  git("config", "user.email", "probe@example.invalid");
-  git("config", "user.name", "drive-pr probe");
-  git("config", "commit.gpgsign", "false");
-  git("config", "core.hooksPath", "/dev/null");
-  mkdirSync(join(dir, ".config"));
-  writeFileSync(join(dir, ".config", "jig.yaml"), base);
-  git("add", "-A");
-  git("commit", "-qm", "base", "--no-verify");
-  const baseCommit = git("rev-parse", "HEAD");
-  if (withBase) git("update-ref", "refs/remotes/origin/develop", baseCommit);
-  if (integration !== undefined) {
-    writeFileSync(join(dir, ".config", "jig.yaml"), integration);
-    git("commit", "-qam", "integration", "--no-verify");
-  }
-  const integrationCommit = git("rev-parse", "HEAD");
-  git("update-ref", "refs/remotes/origin/main", integrationCommit);
-  git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
-  writeFileSync(join(dir, ".config", "jig.yaml"), head);
-  git("commit", "-qam", "head", "--no-verify");
-  // The remote is a local repository whose path ends in the pull request's
-  // `acme/widgets`; the export's fetch reads the base from it, or finds
-  // nothing there.
-  const remote = join(
-    dir,
-    "..",
-    `${dir.split("/").pop()}-remote`,
-    "acme",
-    "widgets.git",
-  );
-  if (reachable) {
-    mkdirSync(remote, { recursive: true });
-    git("init", "-q", "--bare", remote);
-    git("push", "-q", remote, `${baseCommit}:refs/heads/develop`);
-    git("push", "-q", remote, `${integrationCommit}:refs/heads/main`);
-  }
-  git("remote", "add", "origin", remote);
-  return dir;
-}
-
-/**
- * `exportPolicyBase("999")` in `dir`, then the autonomy line a driver pass
+ * Resolve policy in `dir`, then print the autonomy line a driver pass
  * there reads; the exported variable starts out stale.
  */
 async function exportIn(dir: string): Promise<{
@@ -104,27 +25,15 @@ async function exportIn(dir: string): Promise<{
   line: string;
   stderr: string;
 }> {
-  const bin = join(dir, "bin");
-  mkdirSync(bin, { recursive: true });
-  writeFakeProgram(
-    join(bin, "git"),
-    `#!/usr/bin/env sh
-if [ "\${*#*remote get-url }" = "origin" ]; then
-  echo https://github.com/acme/widgets.git
-  exit 0
-fi
-exec "${realGitForShell()}" "$@"
-`,
-  );
+  const bin = forgeRemoteGit(dir);
   const proc = Bun.spawn(
     [
       process.execPath,
       "-e",
       `const p = await import(process.env.PB_MODULE);
-       const notice = p.policyBaseNotice(
-         await p.exportPolicyBase("999", process.env.PB_DIR),
-       );
-       if (notice !== null) process.stderr.write(notice + "\\n");
+       delete process.env.DRIVE_PR_TARGET;
+       await p.announcePolicyBaseForCaller("999");
+       process.env.DRIVE_PR_TARGET = "999";
        const a = await import(process.env.PB_AUTONOMY);
        process.stdout.write(JSON.stringify({
          exported: process.env.DRIVE_PR_POLICY_BASE,
@@ -132,13 +41,12 @@ exec "${realGitForShell()}" "$@"
        }));`,
     ],
     {
-      cwd: REPO_ROOT,
+      cwd: dir,
       env: {
         ...gitCleanEnv(),
         PATH: `${bin}${delimiter}${prBaseGh()}${delimiter}${process.env.PATH}`,
         PB_MODULE: join(SCRIPTS, "lib", "driver", "policy-base.ts"),
         PB_AUTONOMY: join(SCRIPTS, "../../../../../plugin/shared/autonomy.ts"),
-        PB_DIR: dir,
         JIG_CONSUMER_ROOT: dir,
         JIG_USER_LAYER: "off",
         // The suite points JIG_OVERLAY at its fixture; this probe reads the

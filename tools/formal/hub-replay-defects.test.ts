@@ -100,11 +100,13 @@ test("storage that keeps the exclusive target after a burn settlement fails the 
     (module) =>
       runGate({
         root,
+        cases: [caseNamed("lost_reply_crash_recover")],
         storage: module,
-        skip: ["evidence", "contract-cases", "faults", "archive"],
+        stages: ["cases", "storage-replay"],
       }),
   );
   expect(report.ok).toBe(false);
+  expect(report.stages.map((s) => s.name)).toEqual(["cases", "storage-replay"]);
   const failures = report.stages.flatMap((s) => s.failures);
   expect(failures.join("\n")).toMatch(
     /lost_reply_crash_recover step 11 .*durable.*"targetHeldBy":null.*observed.*"targetHeldBy":0/,
@@ -366,9 +368,10 @@ test("cases without the faulty controls fail the gate", async () => {
     root,
     cases: cases.filter((c) => c.fault === "none"),
     writing: true,
-    skip: ["evidence", "contract-cases"],
+    stages: ["cases", "faults"],
   });
   expect(report.ok).toBe(false);
+  expect(report.stages.map((s) => s.name)).toEqual(["cases", "faults"]);
   expect(formatReport(report)).toContain(
     "the cases hold no control that shows bareReadSettles",
   );

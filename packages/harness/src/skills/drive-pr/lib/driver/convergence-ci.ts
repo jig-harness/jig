@@ -39,7 +39,7 @@ import { span } from "../../../../../../../plugin/shared/trace.ts";
 
 import { ciPolicy } from "../../../../../../../plugin/shared/drive/ci-policy.ts";
 
-import { announcePolicyBase } from "./policy-base.ts";
+import { announcePolicyBase } from "./policy-refresh.ts";
 
 import type { FailingChecks } from "./infra-recovery.ts";
 

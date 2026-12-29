@@ -34,6 +34,8 @@ import type { Measured } from "../host/usage.ts";
 export interface Reported {
   /** What the attempt used. */
   readonly measured?: Measured | undefined;
+  /** Told each time the disk took a note of what the publication waits for. */
+  readonly noted?: (() => void) | undefined;
 }
 
 /** What an attempt did to the pull request that its result names. A question

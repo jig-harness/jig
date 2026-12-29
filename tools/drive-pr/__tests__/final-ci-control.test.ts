@@ -12,6 +12,6 @@ it("honors a local stop before waiting on any remote CI or control observation",
       return 18;
     },
   } as unknown as DriveRoundContext;
-  expect(await runRoundIteration(context, [], [], 2, 1)).toBe(18);
+  expect(await runRoundIteration(context, [], [], 2)).toBe(18);
   expect(checked).toBe(true);
 });

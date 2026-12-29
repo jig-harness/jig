@@ -12,7 +12,7 @@ import {
 type Header = readonly [name: string, value: string];
 export interface WireRequest {
   path: string;
-  method?: "GET" | "POST" | "HEAD";
+  method?: "GET" | "POST" | "PUT" | "HEAD";
   headers?: readonly Header[];
   body?: string | Uint8Array;
   deadlineMs?: number;

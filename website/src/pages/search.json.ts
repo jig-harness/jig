@@ -8,6 +8,7 @@ import {
   glossary,
   moduleDoc,
   modules,
+  readme,
   skills,
 } from "../lib/data/index.ts";
 import {
@@ -40,7 +41,7 @@ const JOB_LABEL: Record<string, string> = {
 
 const PAGES: [string, string, string][] = [
   [
-    "From issue to merge",
+    readme().opening.headline.replace(/\.$/, ""),
     "/",
     "home jig overview start issue build check repair review merge in your session with a hub steps",
   ],
@@ -123,6 +124,11 @@ const PAGES: [string, string, string][] = [
     "The line",
     "/factory/line/",
     "line execution work item pull request loop pick up build open drive repair merge follow up stations rails",
+  ],
+  [
+    "Safeguards: where an agent's mistake is caught",
+    "/factory/safeguards/",
+    "safeguards guardrails trust confidence mistake risk control predictable consistent refuse check review person merge limit rounds conflict unattended required tests policy practice module audit",
   ],
   [
     "With a hub: work that starts by itself",

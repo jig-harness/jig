@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { hostLifecycle } from "../../packages/dispatcher/src/enrollment/lifecycle.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
+import { diskWaits } from "../../packages/dispatcher/src/host/disk-waits.ts";
 import { hostAttempts } from "../../packages/dispatcher/src/host/attempt.ts";
 import { readHostConfig } from "../../packages/dispatcher/src/host/config.ts";
 import { hostHub } from "../../packages/dispatcher/src/host/hub.ts";
@@ -158,6 +159,7 @@ export function openAttempts(
     ...effects,
     config,
     hub,
+    disk: diskWaits(log, () => undefined, shutdown.signal),
     slots: openSlots(
       join(config.state, `${config.instance}.attempts`),
       join(config.state, `${config.instance}.attempt.json`),

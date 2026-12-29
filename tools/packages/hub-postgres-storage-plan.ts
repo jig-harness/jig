@@ -53,8 +53,10 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * Unmeasured files default to
  * `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
+  "jira-awaited": 90,
   "measurement-charges": 75,
   "jira-listing": 74,
+  "jira-awaited-links": 70,
   "spend-cap": 60,
   "jira-sick-site": 59,
   "measurement-scope": 59,
@@ -88,6 +90,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "owner-duty": 15,
   "stop-follows": 15,
   "viewer-groups": 15,
+  "hub-export-usage": 13,
   "older-base-rounds": 12,
   shutdown: 12,
   "gathered-reads": 11,
@@ -264,8 +267,9 @@ export function estimatedPartWallSeconds(
 export const storageParts: readonly (readonly string[])[] = dealt(
   [
     ...filesOf("tools/design/hub-storage*.test.ts"),
-    // A whole Hub on PostgreSQL, over its real listeners.
+    // Whole Hubs on PostgreSQL, over their real listeners.
     "tools/packages/hub-working-set.test.ts",
+    "tools/packages/hub-export-usage.test.ts",
   ],
   storagePartFiles.length,
 );

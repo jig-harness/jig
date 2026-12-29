@@ -1,6 +1,6 @@
 import { observedQueries } from "./observed-queries.ts";
 import { countLoopRead, measureLoopWork } from "../adapters/loop-stalls.ts";
-import { setImmediate } from "node:timers/promises";
+import { setImmediate, setTimeout } from "node:timers/promises";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, readQuery, storageFailure } from "./connection.ts";
 import { feedOperations } from "./feed.ts";
@@ -22,12 +22,16 @@ import {
   type EndedOutcome,
   readEndedWork,
 } from "./measurement/host-metrics.ts";
+import {
+  attemptRecords,
+  type AttemptRecordsRead,
+} from "./measurement/attempt-records.ts";
 import { prepareFrom } from "./prepare-items.ts";
 import { workItemOperations, type WorkItems } from "./work-items.ts";
 import { sliceWorkRead, type WorkReadRows } from "./work-read-rows.ts";
 
 type KeepDerived = Parameters<typeof feedOperations>[1];
-type ReadStorage = ReturnType<typeof workItemOperations> &
+export type ReadStorage = ReturnType<typeof workItemOperations> &
   Omit<ReturnType<typeof feedOperations>, "keepSnapshot"> &
   Omit<ReturnType<typeof operatorOperations>, "resolveEffect"> & {
     /** Review rounds at the same SQLite snapshot as the rows that name them. */
@@ -50,18 +54,22 @@ type ReadStorage = ReturnType<typeof workItemOperations> &
       reader: MeasurementReader,
       query: CycleQuery,
     ) => ReturnType<typeof readHealthTotals>;
+    /** Every attempt of the work that the reader may see. */
+    readonly attemptRecords: (reader: MeasurementReader) => AttemptRecordsRead;
   };
+
+/** How long a read may keep the thread before others get a turn. */
+const SLICE_MS = 8;
 
 /** Leave time for listeners between groups of synchronous SQLite operations. */
 function readTurn(nextTurn: () => Promise<void>, signal?: AbortSignal) {
-  const sliceMs = 8;
-  let deadline = performance.now() + sliceMs;
+  let deadline = performance.now() + SLICE_MS;
   return async (force = false) => {
     signal?.throwIfAborted();
     if (!force && performance.now() < deadline) return;
     await nextTurn();
     signal?.throwIfAborted();
-    deadline = performance.now() + sliceMs;
+    deadline = performance.now() + SLICE_MS;
   };
 }
 export type ReadTurn = ReturnType<typeof readTurn>;
@@ -123,7 +131,8 @@ export function viewerRead(
     at: number | (() => number),
     run: (storage: ReadStorage, turn: ReadTurn) => Promise<T>,
     given?: AbortSignal,
-    /** Read only while nobody else asks: the next reader ends this one. */
+    /** Read only while nobody else asks: the next reader ends this one, and it
+     * leaves the thread for as long as it has it. */
     givesWay = false,
   ): Promise<T> => {
     const yielding = givesWay ? new AbortController() : undefined;
@@ -167,6 +176,8 @@ export function viewerRead(
         readDeliveredUsage(db, reader, days, nowMs);
       const healthTotals = (reader: MeasurementReader, query: CycleQuery) =>
         readHealthTotals(db, reader, query, nowMs, openings);
+      const recordsFor = (reader: MeasurementReader) =>
+        attemptRecords(db, reader, nowMs);
       const { keepSnapshot: _keep, ...feed } = feedOperations(
         db,
         keep,
@@ -177,7 +188,10 @@ export function viewerRead(
         db,
         now,
       );
-      const turn = readTurn(setImmediate, signal);
+      const turn = readTurn(
+        givesWay ? () => setTimeout(SLICE_MS) : setImmediate,
+        signal,
+      );
       await turn(true);
       return await run(
         {
@@ -188,6 +202,7 @@ export function viewerRead(
           endedWork,
           deliveredUsage,
           healthTotals,
+          attemptRecords: recordsFor,
         },
         turn,
       );

@@ -21,7 +21,7 @@ import {
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
-import { RateLimited } from "../publisher/problem.ts";
+import { RATE_LIMITS, RateLimited } from "../publisher/problem.ts";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
@@ -177,7 +177,6 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-const RATE_LIMITS = new Set(["Linear rate limit", "GitHub rate limit"]);
 const RATE_REFUSALS = {
   "tracker.write": "tracker-http-rejected",
   "forge.write": "forge-http-rejected",
@@ -951,11 +950,11 @@ export function effectLedger(options: LedgerOptions) {
     ) =>
       inTurn(async () => {
         const last = journal.tries(workId, attempt, "launch").at(-1);
-        if (last?.step !== "running")
-          throw new EffectJournalError("out-of-order", "No launch runs");
-        if (!endsRun(last, proof))
-          throw new EffectJournalError("out-of-order", "Another worker runs");
-        return outcome(await close(applied(last, proof)));
+        if (!last || !endsRun(last, proof))
+          throw new EffectJournalError("out-of-order", "That run is unknown");
+        // It is said again when the disk refused what followed.
+        const isNew = last.step === "running";
+        return outcome(await close(isNew ? applied(last, proof) : last));
       }),
 
     /** After a start, and from time to time while it returns any effect: look

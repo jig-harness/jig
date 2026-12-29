@@ -12,6 +12,7 @@
     "check-figures": "bun scripts/check-figures.ts",
     "dashboard-stills": "bun scripts/dashboard-stills.ts",
     "check-dashboard-stills": "bun scripts/stills.ts",
+    "preview-picture": "bun run build && bun scripts/preview-picture.ts",
     "deploy": "JIG_SITE_VERSION=stable bun run build && bunx --bun wrangler deploy"
   },
   "dependencies": {

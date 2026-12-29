@@ -380,6 +380,7 @@ function observeHold(
 function requestInit(request: HttpRequest, signal: AbortSignal): RequestInit {
   return {
     method: request.method ?? "POST",
+    keepalive: request.method === "GET",
     headers: request.headers ?? {},
     body: request.body ?? null,
     redirect: "manual",

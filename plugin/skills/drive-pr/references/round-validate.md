@@ -138,6 +138,9 @@ Then resolve the plan over the tree you just settled:
 bun --no-env-file --config="<skill-dir>/../../runtime/bunfig.toml" "<skill-dir>/../../runtime/standalone-harness.ts" -- skill drive-pr round-plan [PR]
 ```
 
+In a driver pass the script reads the repository's local validation settings
+from [the base branch's configuration](../../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch).
+
 It resolves the validation plan for the PR's **whole** diff against the PR's
 own base (`<remote>/<base>`: for a stacked layer, the layer below; [README.md §
 Consumer configuration](../README.md#consumer-configuration) says when it uses

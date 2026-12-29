@@ -95,9 +95,10 @@ const WEEKLY_LIMIT_NOTICE_RE = new RegExp(
 
 /**
  * The furthest a weekly notice's reset may lie after its record: a week and
- * a day. A reset further out means the clause was not what it seemed (a date
- * resolved into the wrong year), and the wall is then read as one whose reset
- * is unknown rather than walling an account for months.
+ * a day. A reset further out — or already past — means the clause was not what
+ * it seemed (a date resolved into the wrong year), and the wall is then read
+ * as one whose reset is unknown rather than walling an account for months or
+ * treating an active wall as already reopened.
  */
 const WEEKLY_RESET_MAX_MS = 8 * 24 * 60 * 60 * 1000;
 
@@ -107,6 +108,19 @@ interface Notice {
   label: string;
   reset: Temporal.Instant | null;
   clause: string | null;
+}
+
+/** Whether a parsed weekly reset falls within the plausible window from `at`. */
+function isPlausibleWeeklyReset(
+  reset: Temporal.Instant | null,
+  at: Temporal.Instant,
+): reset is Temporal.Instant {
+  const floor = Math.floor(at.epochMilliseconds / 60_000) * 60_000;
+  return (
+    reset !== null &&
+    reset.epochMilliseconds >= floor &&
+    reset.epochMilliseconds - at.epochMilliseconds <= WEEKLY_RESET_MAX_MS
+  );
 }
 
 /** The notice one text block is, end to end, or `null` when it is none. */
@@ -120,9 +134,7 @@ function noticeOf(block: string, at: Temporal.Instant): Notice | null {
     };
   if (!WEEKLY_LIMIT_NOTICE_RE.test(block)) return null;
   const reset = parseDatedResetClause(block, at)?.at ?? null;
-  const plausible =
-    reset !== null &&
-    reset.epochMilliseconds - at.epochMilliseconds <= WEEKLY_RESET_MAX_MS;
+  const plausible = isPlausibleWeeklyReset(reset, at);
   return {
     window: plausible ? "weekly" : "unknown",
     label: "weekly limit",

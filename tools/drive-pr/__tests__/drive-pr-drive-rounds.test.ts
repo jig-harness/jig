@@ -4,6 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { afterEach, describe, expect, it } from "bun:test";
 import {
   existsSync,
@@ -49,7 +50,6 @@ import {
   spawnDriveIn,
   skipLongDriveFixture,
 } from "./drive-loop-harness.ts";
-import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
   lockRow,
@@ -141,7 +141,7 @@ describe("drive.ts loop control", () => {
       const passRelease = join(dir, "pass-release");
       await appendDirective(mailboxDir, "999", "test", "pause");
       const proc = Bun.spawn(
-        scriptArgv(
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--no-head-sync",
@@ -202,7 +202,7 @@ describe("drive.ts loop control", () => {
       // A competing invocation against the SAME PR must still be refused —
       // a pause holds the lock, it does not release it.
       const competitor = Bun.spawn(
-        scriptArgv(
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--no-head-sync",
@@ -571,7 +571,7 @@ describe("drive.ts loop control", () => {
       const { dir, stateDir } = writeFixture({ threads: [] });
       writeState(stateDir, "999", "not usable state");
       const proc = Bun.spawn(
-        scriptArgv(
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--no-head-sync",
@@ -625,7 +625,7 @@ describe("drive.ts loop control", () => {
     });
     await park(stateDir, "PRRT_parked", "thread");
     const proc = Bun.spawn(
-      scriptArgv(
+      scratchPolicyArgv(
         join(SCRIPTS, "drive.ts"),
         "999",
         "--no-head-sync",
@@ -821,7 +821,7 @@ describe("drive.ts loop control", () => {
       };
       const once = async () => {
         const p = Bun.spawn(
-          scriptArgv(
+          scratchPolicyArgv(
             join(SCRIPTS, "drive.ts"),
             "999",
             "--no-head-sync",

@@ -25,7 +25,8 @@ import { companySignIn } from "./company-sign-in.ts";
 import { type HubIdentityOptions, identityContext } from "./context.ts";
 import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
-import { teamAdministration } from "./team-administration.ts";
+import { teamAdministration, teamChanges } from "./team-administration.ts";
+import { teamHandlers } from "./team-handlers.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { signInHandlers } from "./sign-in.ts";
@@ -59,6 +60,7 @@ export async function createHubIdentity({
   const context = identityContext(options);
   const viewers = await viewerSessions(context);
   const { feed, auth } = viewerHandlers(context, viewers);
+  const changeTeam = teamChanges(context, viewers);
   const tally = groupTally();
   const signIn = companySignIn(context, viewers, tally.count);
   const controls: Readonly<Record<string, HubHandler>> = controlHandlers(
@@ -105,12 +107,17 @@ export async function createHubIdentity({
         ...merges,
         ...signInHandlers(context, viewers, signIn),
       },
-      feed: { ...feed, ...controls, ...merges },
+      feed: {
+        ...feed,
+        ...controls,
+        ...merges,
+        ...teamHandlers(context, viewers, changeTeam),
+      },
     },
     administration: {
       ...administration(context),
       ...viewerAdministration(context, viewers),
-      ...teamAdministration(context, viewers),
+      ...teamAdministration(context, changeTeam),
       ...effectAdministration(context),
       ...signInReport(context, tally),
     },

@@ -27,7 +27,11 @@ import type { Offer } from "../../packages/dispatcher/src/host/slot.ts";
 import { cleanupIdentity } from "../../packages/dispatcher/src/host/workspace-cleanup.ts";
 import { git } from "../plugin/artifact.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
-import { makeLoopConfig, makeLoopHarness } from "./dispatcher-loop-fixture.ts";
+import {
+  makeLoopConfig,
+  makeLoopHarness,
+  openDisk,
+} from "./dispatcher-loop-fixture.ts";
 
 const REPO = "sample/app";
 const WORK = "issue:github.com:repo:12";
@@ -143,6 +147,7 @@ function fixture(root: string) {
     const input = {
       ...ports,
       config: { ...config, git: gitProgram },
+      disk: openDisk(),
       hub,
       log: (event: string) => {
         log.push(event);
@@ -189,7 +194,13 @@ function fixture(root: string) {
     slot,
     lapse: (remove: () => Promise<void>) =>
       attemptRelease(
-        { ...ports, config, hub, log: (event) => void log.push(event) },
+        {
+          ...ports,
+          config,
+          disk: openDisk(),
+          hub,
+          log: (event) => void log.push(event),
+        },
         () => ({ remove }),
         shutdown,
       ).leaveToLapse(slot, offer, grant)(),

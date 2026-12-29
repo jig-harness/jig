@@ -237,6 +237,7 @@ export function createBindGitHubApi(options: {
     try {
       const response = await sendFetch(url, {
         method: init.method,
+        keepalive: init.method.toUpperCase() === "GET",
         headers: {
           Accept: "application/vnd.github+json",
           Authorization: `Bearer ${bearer}`,

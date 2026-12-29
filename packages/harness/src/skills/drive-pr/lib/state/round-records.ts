@@ -25,6 +25,10 @@
  * was damaged, is left out and its rounds are marked lost (`roundRecordsLost`):
  * it never makes the state or the ledger around it unusable.
  */
+import {
+  isSevereFindingGrounds,
+  type SevereFindingGrounds,
+} from "../../../../../../../plugin/shared/drive/finding-grounds.ts";
 import { swallow } from "../../../../../../../plugin/shared/errors.ts";
 import { isRecord } from "../../../../../../../plugin/shared/guards.ts";
 import { parseMs } from "../../../../../../../plugin/shared/time.ts";
@@ -67,6 +71,13 @@ export interface RoundRecord {
   gaps: Partial<Record<RoundFact, RoundGap>>;
   /** The highest comment id seen up to this round, `0` for none; `null` when it is not known, which `gaps` does not explain: it is no fact a person reads. */
   seenComment: number | null;
+  /**
+   * The grounds reading for every severe finding the round enumerated
+   * (`finding-grounds.ts`), beside the severity it read. Absent on an older
+   * record or a round that did not read them; a recorded observation only,
+   * which no outcome, ladder verdict, brake or exit code reads.
+   */
+  grounds?: SevereFindingGrounds[];
 }
 
 /** One gate's reading, before it is placed in the drive's history. */
@@ -80,6 +91,8 @@ export interface RoundObservation {
   buildFailed: boolean | null;
   conflict: boolean | null;
   gaps: Partial<Record<RoundFact, RoundGap>>;
+  /** The grounds reading for each severe finding; absent when the gate did not read them. */
+  grounds?: SevereFindingGrounds[];
 }
 
 const isCount = (v: unknown): v is number =>
@@ -111,17 +124,31 @@ const explained = (v: Record<string, unknown>): boolean =>
 const isTime = (v: unknown): boolean =>
   typeof v === "string" && Number.isFinite(parseMs(v));
 
+const isOptionalGrounds = (v: unknown): boolean =>
+  v === undefined || (Array.isArray(v) && v.every(isSevereFindingGrounds));
+
+/** The counts a round may leave unread: `newComments`, `unresolved`, `seenComment`. */
+const optionalCounts = (v: Record<string, unknown>): boolean =>
+  [v.newComments, v.unresolved, v.seenComment].every(nullOr(isCount));
+
+/** The booleans a round may leave unread: `buildFailed`, `conflict`. */
+const optionalFlags = (v: Record<string, unknown>): boolean =>
+  [v.buildFailed, v.conflict].every(nullOr(isFlag));
+
+/** The counted identity and time of a retained observation. */
+function hasRoundIdentity(v: Record<string, unknown>): boolean {
+  return isCount(v.round) && v.round >= 1 && isHead(v.head) && isTime(v.at);
+}
+
 function isRoundRecord(v: unknown): v is RoundRecord {
   return (
     isRecord(v) &&
-    isCount(v.round) &&
-    v.round >= 1 &&
-    isHead(v.head) &&
-    isTime(v.at) &&
-    [v.newComments, v.unresolved, v.seenComment].every(nullOr(isCount)) &&
-    [v.buildFailed, v.conflict].every(nullOr(isFlag)) &&
+    hasRoundIdentity(v) &&
+    optionalCounts(v) &&
+    optionalFlags(v) &&
     isGaps(v.gaps) &&
-    explained(v)
+    explained(v) &&
+    isOptionalGrounds(v.grounds)
   );
 }
 
@@ -190,7 +217,8 @@ export function observationProblem(value: unknown): string | null {
     nullOr(isFlag)(facts.buildFailed) &&
     nullOr(isFlag)(facts.conflict) &&
     isGaps(value.gaps) &&
-    explained({ ...facts, gaps: value.gaps })
+    explained({ ...facts, gaps: value.gaps }) &&
+    (value.grounds === undefined || isOptionalGrounds(value.grounds))
     ? null
     : "evidence must give each of its facts or name why it is null";
 }
@@ -262,6 +290,7 @@ export function withRoundRecord(
       buildFailed: observed.buildFailed,
       conflict: observed.conflict,
       gaps: { ...gaps, ...(gap === undefined ? {} : { newComments: gap }) },
+      ...(observed.grounds === undefined ? {} : { grounds: observed.grounds }),
     },
   ].slice(-ROUND_RECORDS_WINDOW);
 }

@@ -20,6 +20,7 @@ They leave the shipped plugin, local harness and external records intact.
   second copy on another disk. Never start the Hub from a whole-disk or
   virtual-machine snapshot.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
+- [Log shortening and off-host restore](log-shortening.md) records the decided direction for beginning a new recovery log and restoring on another machine, with the implementation design still undecided.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
 
@@ -189,6 +190,7 @@ table leaves out.
 | `publisher-base-move` | Repository | Repository | The `ref` retired in the work partition, and the repository's `through` cursor after it applies the event | `OP-EFF-10`, `OP-SRC-03` | `OP-SRC-03` |
 | `pull-readiness` | Pull, in its repository partition | The pull | The comparison’s check and policy `facts`, its `verdict`, and the `evidenceRevision` and `expiresAtMs` that bind it. `roundWait` keeps the start and evidence of a wait on this head | `OP-SRC-03` | The Hub in Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`, `OP-VIEW-04`, `OP-VIEW-05`) |
 | `repair-place-wait` | Taken-over pull, in its repository partition | The pull | The current wait `reason` and its first observation time. The Hub removes this record when the wait ends | The Hub when it checks repair places | The Hub for automatic takeovers and Work (`OP-VIEW-02`, `OP-VIEW-03`) |
+| `awaited-issue` | Merged pull, in its repository partition | The pull | The `key` of a known Jira issue that the merge names and Jira has not proven, the last `result` (`absent`, `unanswered`, `unconfirmed` or `elsewhere`) and `againAtMs`, null once seven days are over and a person follows up. Only the newest record is kept, and the Hub removes it once the merge no longer waits | The Hub when it looks for the issues that merges name | Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `round-standing-wait` | Managed pull, in its repository partition | The pull | What only a change from outside ends: the `reason` (`base-red`, `unrelated-check` or `comparison-refused`), the `headSha`, `baseSha` and `baseBranch` it counts for, and in `waits` each run of a check with its start and, for a red base, the start that the pulls waiting for it share. The Hub removes this record when the wait ends | `OP-SRC-03` | The Hub in Work and the Inbox (`OP-VIEW-02`, `OP-VIEW-03`) |
 | `reviewer-health` | Managed base, in its repository partition | The managed base | `health` holds reviewer activity, waiting heads and the recovery or start of an incident. `policyObservedAtMs` records when the latest policy read began | `OP-SRC-03` | The Hub when offering, claiming and reporting Health (`OP-HOST-01`, `OP-HOST-04`, `OP-VIEW-02`, `OP-VIEW-03`) |
 | `pull-settlement` | Pull that an attempt opened or an owner handed over, in its repository partition, with one revision for each change of its end | The pull | The `outcome` (`merged`, `closed` or `reopened`) and, for a merge, the `mergeSha` GitHub names. A merge is final | `OP-SRC-03` | The Hub, to offer the one follow-up of a merge (`OP-HOST-01`, `OP-HOST-04`), and Work and Merge reads (`OP-VIEW-02`, `OP-VIEW-03`) |
@@ -877,8 +879,17 @@ erase and records their identity digests too. The Hub uses those digests to
 reject the same events on later source reads, including in the new repository.
 Every total with a part in the repository is withdrawn, months included.
 A day that is not stored yet gets its withdrawn totals before the
-first row goes, or it would look whole afterwards. The recovery log keeps the
-images of the removed rows until its own retention ends.
+first row goes, or it would look whole afterwards.
+
+Rows removed by a purge of a repository's measurements, and by the clean-up
+after 28 days, are gone from the recovery log and its copy once the Hub begins a
+new log. That is built together with shortening the recovery log
+([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
+no release has a command, route or page that starts such a purge. The accepted
+cost is that the Hub stands still once, estimated at half a minute to four
+minutes, and no older backup can be used after that. It does not erase a person:
+titles, authors and reviewers of current issues and pull requests stay on
+purpose.
 
 ## Restore and transfer
 

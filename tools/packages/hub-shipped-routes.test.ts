@@ -50,8 +50,15 @@ const BESIDE = new Map<string, string>([
   ["auth POST /auth/logout-all", "auth.session.manage"],
   // The registry gives this one to the feed listener alone.
   ["auth POST /feed/inbox", "inbox.post"],
-  // Only a token asks for it.
+  // Only a token asks for these.
   ["feed POST /feed/api", "api.describe"],
+  ["feed POST /feed/teams/list", "teams.list"],
+  ["feed POST /feed/teams/history", "teams.history"],
+  ["feed POST /feed/teams", "teams.create"],
+  ["feed PUT /feed/teams", "teams.replace"],
+  ["feed POST /feed/teams/remove", "teams.remove"],
+  ["feed POST /feed/export/start", "export.start"],
+  ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],
   // The front brings the browser here after a consent at Atlassian.
   ["feed GET /sources/jira/callback", "jira.consent.callback"],
@@ -266,11 +273,11 @@ test.skipIf(!postgres)(
         const served: string[] = [];
         for (const listener of Object.keys(listeners))
           for (const path of paths)
-            for (const method of ["GET", "POST"] as const) {
+            for (const method of ["GET", "POST", "PUT"] as const) {
               const { status, text } = await send(listener, {
                 method,
                 path: path.replaceAll(":", ""),
-                ...(method === "POST" ? { body: "{}" } : {}),
+                ...(method === "GET" ? {} : { body: "{}" }),
               });
               if (status === 404) expect(text).toContain('"not-found"');
               else if (status !== 405)

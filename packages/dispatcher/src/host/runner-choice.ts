@@ -1,6 +1,7 @@
 // The runner's kind of work, tier and share are independent of its sign-in.
 import type { AllowedProviders } from "@jig/protocol/contract";
 import { dispatchProvider } from "./dispatch-provider.ts";
+import { writeIfTaken } from "../disk-refusal.ts";
 import { readPrivate, writePrivate } from "../private-file.ts";
 import type { Runner, RunnerStage, RunnerTier } from "./config.ts";
 import { clip } from "./issue.ts";
@@ -122,7 +123,10 @@ export function runnerTurn(file?: string) {
           runner.name,
           credit(runner) + weight(runner) - (runner === chosen ? total : 0),
         );
-      if (file) writePrivate(file, JSON.stringify(Object.fromEntries(credits)));
+      if (file)
+        writeIfTaken(() =>
+          writePrivate(file, JSON.stringify(Object.fromEntries(credits))),
+        );
     },
     choose(eligible: readonly Runner[]) {
       const total = totalOf(eligible);

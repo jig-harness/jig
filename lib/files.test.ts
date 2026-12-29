@@ -642,6 +642,11 @@ test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fenc
   ]);
 });
 
+function median(samples: number[]): number {
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] as number;
+}
+
 function medianMs(fn: () => void, reps = 3): number {
   fn();
   const samples: number[] = [];
@@ -650,20 +655,54 @@ function medianMs(fn: () => void, reps = 3): number {
     fn();
     samples.push(performance.now() - t0);
   }
-  samples.sort((a, b) => a - b);
-  return samples[Math.floor(samples.length / 2)] as number;
+  return median(samples);
+}
+
+function cpuMs(fn: () => void): number {
+  const start = process.cpuUsage();
+  fn();
+  const delta = process.cpuUsage(start);
+  return (delta.user + delta.system) / 1000;
+}
+
+function scalingRatio(
+  smallFn: () => void,
+  largeFn: () => void,
+  floorMs: number,
+  rounds = 5,
+): number {
+  // Warm up both sizes so JIT compilation does not skew the first round, then
+  // interleave clean-heap CPU measurements and take the median ratio across
+  // rounds so sibling runner load or carried-over GC does not skew one side
+  // while a regression affecting most runs still fails.
+  smallFn();
+  largeFn();
+  const ratios: number[] = [];
+  for (let i = 0; i < rounds; i++) {
+    Bun.gc(true);
+    const small = cpuMs(smallFn);
+    Bun.gc(true);
+    const large = cpuMs(largeFn);
+    ratios.push(large / Math.max(small, floorMs));
+  }
+  return median(ratios);
 }
 
 test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
   const fenceDoc = (n: number): string =>
     `${"~".repeat(n)}${"a".repeat(n)}\u2028z\nx\n`;
-  const small = medianMs(() => {
-    for (let i = 0; i < 4; i++) blankCode(fenceDoc(1024));
-  });
-  const large = medianMs(() => {
-    for (let i = 0; i < 4; i++) blankCode(fenceDoc(8192));
-  });
-  expect(large / Math.max(small, 0.05)).toBeLessThan(24);
+  const smallDoc = fenceDoc(1024);
+  const largeDoc = fenceDoc(8192);
+  const ratio = scalingRatio(
+    () => {
+      for (let i = 0; i < 4; i++) blankCode(smallDoc);
+    },
+    () => {
+      for (let i = 0; i < 4; i++) blankCode(largeDoc);
+    },
+    0.05,
+  );
+  expect(ratio).toBeLessThan(24);
 });
 
 test("blankCode scales near-linearly with many code-bearing definitions and inline code paragraphs", () => {
@@ -672,10 +711,19 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
     const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
     return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
   };
-  const small = medianMs(() => blankCode(defDoc(1000)));
-  const large = medianMs(() => blankCode(defDoc(4000)));
-  expect(large / Math.max(small, 0.1)).toBeLessThan(7);
-}, 15_000);
+  const smallDoc = defDoc(2000);
+  const largeDoc = defDoc(8000);
+  const ratio = scalingRatio(
+    () => {
+      blankCode(smallDoc);
+    },
+    () => {
+      blankCode(largeDoc);
+    },
+    0.1,
+  );
+  expect(ratio).toBeLessThan(7);
+}, 30_000);
 
 test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
   const chunk = [
