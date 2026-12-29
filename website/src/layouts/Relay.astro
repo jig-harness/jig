@@ -4,6 +4,7 @@ import "../styles/motion.css";
 import FirstPaint from "../components/FirstPaint.astro";
 import Header from "../components/Header.astro";
 import Logo from "../components/Logo.astro";
+import { readme } from "../lib/data/index.ts";
 import { SITE_ORIGIN } from "../lib/origin.ts";
 import { PREVIEW } from "../lib/preview.ts";
 import { REPO_URL } from "../lib/routes.ts";
@@ -16,9 +17,13 @@ interface Props {
 
 const {
   title,
-  description = "Delivery practices for teams that build and maintain software with AI coding agents.",
+  description = "A system for running many coding agents on a team's repositories, from issue to merge.",
 } = Astro.props;
-const pageTitle = title === "Jig" ? "Jig Harness: many changes at once, from issue to merge" : `${title} · Jig Harness`;
+const headline = readme().opening.headline.replace(/\.$/, "");
+const pageTitle =
+  title === "Jig" ? `Jig Harness: ${headline[0]?.toLowerCase()}${headline.slice(1)}` : `${title} · Jig Harness`;
+/** The page for an address nobody has; it has no address of its own to share. */
+const lost = Astro.url.pathname.startsWith("/404");
 ---
 
 <!doctype html>
@@ -31,7 +36,7 @@ const pageTitle = title === "Jig" ? "Jig Harness: many changes at once, from iss
     <meta property="og:site_name" content="Jig Harness" />
     <meta property="og:title" content={pageTitle} />
     <meta property="og:description" content={description} />
-    <meta property="og:url" content={new URL(Astro.url.pathname, SITE_ORIGIN).href} />
+    {lost || <meta property="og:url" content={new URL(Astro.url.pathname, SITE_ORIGIN).href} />}
     <meta property="og:image" content={`${SITE_ORIGIN}${PREVIEW.path}`} />
     <meta property="og:image:width" content={String(PREVIEW.width)} />
     <meta property="og:image:height" content={String(PREVIEW.height)} />

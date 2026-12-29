@@ -36,8 +36,11 @@ gates ask for a note only where `plugin/` changes.
 ## Writing one
 
 The website's [What's new](https://jig-harness.dev/whats-new/) shows the first
-sentence of each entry under Added, unless it holds code or a name only Jig's
-own code uses. Let that sentence say what a person can now do, in plain words.
+sentence of entries under Added, for 14 days and the newest of each part of Jig
+only. Let that sentence say what a person can now do, in plain words and in 40
+to 210 characters. The page leaves out a sentence that starts in bold, holds
+code or has a name only Jig's own code uses. It follows a later correction of
+the note, and drops a note that is deleted without a release.
 
 ```markdown
 ---

@@ -135,8 +135,9 @@ function normalRoute(path: string): string {
  * finds it. They are matched on any element, not on a list of elements, so an
  * element that carries one of these attributes is checked without being named
  * here: SVG's `<image href>` and `<use href>` as well as HTML's `<a href>`.
- * Only `data` means a URL on one element alone (`<object>`). The value is one
- * URL, or for a `srcset` kind a list of candidates.
+ * `data` means a URL on one element alone (`<object>`), and `content` on the
+ * address and picture of a link's preview. The value is one URL, or for a
+ * `srcset` kind a list of candidates.
  */
 const URL_ATTRIBUTES: { selector: string; name: string; srcset?: true }[] = [
   { selector: "[href]", name: "href" },
@@ -148,6 +149,8 @@ const URL_ATTRIBUTES: { selector: string; name: string; srcset?: true }[] = [
   { selector: "[action]", name: "action" },
   { selector: "[formaction]", name: "formaction" },
   { selector: "object[data]", name: "data" },
+  { selector: 'meta[property="og:url"]', name: "content" },
+  { selector: 'meta[property="og:image"]', name: "content" },
 ];
 
 /**

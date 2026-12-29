@@ -1,12 +1,12 @@
 /**
  * What changed in each part of Jig, from the change notes pull requests
- * bring. A note's date and part come from the commit that added it, so the
- * list goes on across releases, which delete the notes. A note reaches the
- * page when the first sentence of an entry under Added reads without code or
- * the names only Jig's own code uses.
+ * bring. A note's date and part come from the commit that added it, its text
+ * from the newest one that wrote it. A release deletes the notes it takes, and
+ * they stay on the list; one deleted without a release is withdrawn. A note
+ * reaches the page when the first sentence of an entry under Added reads
+ * without code or the names only Jig's own code uses. changes/README.md tells
+ * authors so.
  */
-import { existsSync } from "node:fs";
-import { join } from "node:path";
 import { ChannelError, git } from "../../../../tools/plugin/artifact.ts";
 import { plain } from "./modules.ts";
 import { REPO_URL } from "../routes.ts";
@@ -19,17 +19,19 @@ export interface NewThing {
   date: string;
   part: Part;
   text: string;
-  /** The note as its commit brought it. */
+  /** The note as the newest commit that wrote it has it. */
   href: string;
 }
 
 /** How far back the page looks, from the commit it is built from. */
-const DAYS = 14;
-const LONGEST = 210;
+export const DAYS = 14;
+/** The length of a sentence the page shows, in characters. */
+export const SHORTEST = 40;
+export const LONGEST = 210;
 
 /** Words of the code and the operator's guide; users read Jig, the hub and machine (ADR-0037). */
 const INTERNAL =
-  /`|\b(?:relay|dispatchers?|hosted|harness|publisher|runners?|breaker|fleet|viewer|lease|attempts?|receipts?|loop|registry|collector|bindings?|transport|GraphQL|schema)\b|\bM\d+\b|\.md\b/i;
+  /`|\b(?:relay|dispatchers?|hosts?|hosted|harness|publisher|runners?|stations?|fronts?|breaker|fleet|viewer|lease|attempts?|receipts?|loop|registry|collector|bindings?|transport|GraphQL|schema)\b|\bM\d+\b|\.md\b/i;
 
 /** What is merged for the hub but switched off there; the page leaves it out until it is on. */
 const OFF_ON_THE_HUB = /\bJira\b/;
@@ -42,13 +44,12 @@ const FOLDERS: readonly [Part, RegExp][] = [
 ];
 const TOOLS =
   /\b(?:Linear|Jira|GitHub Issues|Claude|Codex|OpenCode|Antigravity)\b/;
-const HUB = /^packages\/(?:hub|dispatcher)\//;
+const PACKAGES = /^packages\//;
 const DASHBOARD =
   /\b(?:dashboard|Inbox|Health|Merge page)\b|\bWork (?:shows|details)\b|\b(?:in|from) Work\b|^(?:Work|Merge|Queue) /;
 
+/** By the folder most of its files lie in; the text only sorts what is the hub's. */
 function partOf(text: string, files: readonly string[]): Part | undefined {
-  if (TOOLS.test(text)) return "tools";
-  if (DASHBOARD.test(text)) return "dashboard";
   const counted = FOLDERS.map(
     ([part, folder]) =>
       [
@@ -56,7 +57,10 @@ function partOf(text: string, files: readonly string[]): Part | undefined {
         files.filter((f) => folder.test(f) && !/test/.test(f)).length,
       ] as const,
   ).filter(([, n]) => n > 0);
-  return counted.sort((a, b) => b[1] - a[1])[0]?.[0];
+  const part = counted.sort((a, b) => b[1] - a[1])[0]?.[0];
+  if (part !== "hub" && part !== "dashboard") return part;
+  if (TOOLS.test(text)) return "tools";
+  return DASHBOARD.test(text) ? "dashboard" : part;
 }
 
 /** The first sentence of each entry under Added that a visitor can read. */
@@ -69,7 +73,10 @@ export function readable(note: string): string[] {
     .slice(1)
     .map((entry) => entry.replace(/\s+/g, " ").trim())
     .map(
-      (entry) => /^.*?[.!](?=\*{0,2}(?:\s|$))\*{0,2}/.exec(entry)?.[0] ?? entry,
+      (entry) =>
+        /^.*?(?<!\b(?:e\.g|i\.e|vs))[.!](?=\*{0,2}(?:\s|$))\*{0,2}/.exec(
+          entry,
+        )?.[0] ?? entry,
     )
     .filter(
       (s) =>
@@ -80,7 +87,7 @@ export function readable(note: string): string[] {
         .replace(/\bHub\b/g, "hub")
         .replace(/^[a-z]/, (c) => c.toUpperCase()),
     )
-    .filter((s) => s.length >= 40 && s.length <= LONGEST);
+    .filter((s) => s.length >= SHORTEST && s.length <= LONGEST);
 }
 
 /** A clone cut off inside the days the page covers names every older file as new. */
@@ -108,6 +115,9 @@ export function newThings(root: string): NewThing[] {
     "--format=@%H %cs",
     `--since=${since}`,
   ]);
+  // Newest first, so a note's last text and its end are known at its start.
+  const texts = new Map<string, string>();
+  const ends = new Map<string, "released" | "withdrawn">();
   return log
     .split(/^@/m)
     .slice(1)
@@ -116,23 +126,33 @@ export function newThings(root: string): NewThing[] {
       const [commit = "", date = ""] = head.split(" ");
       const files = lines.filter(Boolean).map((l) => l.split("\t"));
       const paths = files.map(([, path = ""]) => path);
-      const forTheHub = paths.some((path) => HUB.test(path));
-      return files
-        .filter(
-          ([kind, path = ""]) =>
-            kind === "A" && /^changes\/(?!README).+\.md$/.test(path),
-        )
-        .flatMap(([, path = ""]) => {
-          const note = git(root, ["show", `${commit}:${path}`]);
-          if (forTheHub && OFF_ON_THE_HUB.test(note)) return [];
-          return readable(note).flatMap((text) => {
-            const part = partOf(text, paths);
-            // A skill's note that a release has taken stands in that release.
-            if (!part || (part === "skills" && !existsSync(join(root, path))))
-              return [];
-            const href = `${REPO_URL}/blob/${commit}/${path}`;
-            return [{ date, part, text, href }];
-          });
-        });
+      const things: NewThing[] = [];
+      for (const [kind, path = ""] of files) {
+        if (!/^changes\/(?!README).+\.md$/.test(path)) continue;
+        if (kind === "D") {
+          const end = paths.includes("CHANGELOG.md") ? "released" : "withdrawn";
+          ends.set(path, end);
+          texts.delete(path);
+          continue;
+        }
+        if (!texts.has(path)) texts.set(path, commit);
+        if (kind !== "A") continue;
+        const at = texts.get(path);
+        const end = ends.get(path);
+        texts.delete(path);
+        ends.delete(path);
+        if (end === "withdrawn") continue;
+        const note = git(root, ["show", `${at}:${path}`]);
+        if (paths.some((p) => PACKAGES.test(p)) && OFF_ON_THE_HUB.test(note))
+          continue;
+        for (const text of readable(note)) {
+          const part = partOf(text, paths);
+          // A skill's note that a release has taken stands in that release.
+          if (!part || (part === "skills" && end === "released")) continue;
+          const href = `${REPO_URL}/blob/${at}/${path}`;
+          things.push({ date, part, text, href });
+        }
+      }
+      return things;
     });
 }

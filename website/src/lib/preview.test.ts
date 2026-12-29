@@ -14,8 +14,12 @@ const record = JSON.parse(
 test("the preview picture shows the README's opening", () => {
   const readme = readFileSync(join(import.meta.dir, "../../../README.md"));
   const picture = readFileSync(join(publicDir, PREVIEW.path));
+  const opening = readmeOpening(readme.toString());
+  expect(PREVIEW.alt.toLowerCase()).toContain(
+    opening.headline.toLowerCase().replace(/\.$/, ""),
+  );
   expect(record, TAKE).toEqual({
-    ...readmeOpening(readme.toString()),
+    ...opening,
     width: PREVIEW.width,
     height: PREVIEW.height,
     sha256: createHash("sha256").update(picture).digest("hex"),
