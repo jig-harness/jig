@@ -112,7 +112,9 @@ test("the hint names what else one word would start again", () => {
     both.map(({ hint }) => /stopped there: (.*?)\. /.exec(hint)?.[1]),
   ).toEqual(["ELSE", "PROJ"]);
   for (const { hint } of both)
-    expect(hint).toContain("This confirms the whole site. Look first at");
+    expect(hint).toContain(
+      "This confirms every configured project of the site. Look first at",
+    );
   const keys = Array.from({ length: 9 }, (_, n) => `KEY${n}`);
   expect(projects({ keys, stopped: keys })[0]?.hint).toContain(
     `${keys.slice(1).join(", ")}.`,

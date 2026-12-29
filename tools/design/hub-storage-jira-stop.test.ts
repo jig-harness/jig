@@ -4,7 +4,10 @@
 // evidence is no news.
 import { strict as assert } from "node:assert";
 import { expect, setDefaultTimeout, test } from "bun:test";
-import { effectDigest } from "../../packages/protocol/src/effect-journal.ts";
+import {
+  effectDigest,
+  journalGenesis,
+} from "../../packages/protocol/src/effect-journal.ts";
 import {
   type JiraEvidence,
   MAX_SETTLED,
@@ -27,6 +30,8 @@ import {
   recoveryFixture,
   reservationId,
   runner,
+  chainLink,
+  journal,
   target,
 } from "./hub-storage-recovery-fixture.ts";
 
@@ -66,7 +71,7 @@ async function site(
 ) {
   const clock = { nowMs: START };
   const now = () => clock.nowMs;
-  const config = {
+  let config = {
     ...f.config,
     ...(projects
       ? { jiraProjects: projects.map((name) => idOf(name)) }
@@ -174,7 +179,6 @@ async function site(
     hub.storedSource(project(name), hub.fence.recoveryEpoch);
   return {
     clock,
-    config,
     start,
     claim,
     held,
@@ -188,6 +192,41 @@ async function site(
       more: object = {},
     ) => hub.noteJiraEvidence({ ...lease, ...more, evidence }),
     confirm: () => hub.confirmSourceOwner(project("10001"), "operator"),
+    /** From the next opening on the configuration has these projects. */
+    configure(names: readonly string[]) {
+      config = { ...config, jiraProjects: names.map((name) => idOf(name)) };
+    },
+    /** Whether the Hub admits the launch of this lease's attempt. */
+    async launch(lease: Awaited<ReturnType<typeof held>>) {
+      const { workId, attempt } = lease;
+      const launch = { effectKind: "launch", workId, attempt, target } as const;
+      expect(
+        await hub.reserveEffect({
+          ...lease,
+          ...launch,
+          expectedEvidenceRevision: 1,
+          id: "reserve",
+          idempotencyKey: "reserve",
+          reservationId,
+          effectDigest: effectDigest(launch),
+          evidenceDeadlineAtMs: LATER,
+        }),
+      ).toMatchObject({ ok: true });
+      const link = chainLink(1, journalGenesis(journal), "consume-pending");
+      const { invocationId } = link;
+      const consume = {
+        ...lease,
+        id: "consume",
+        idempotencyKey: "consume",
+        expectedEvidenceRevision: 1,
+        reservationId,
+        invocationId,
+        journalTipSeq: link.seq,
+        journalTipDigest: link.entryDigest,
+        anchorExtension: [link],
+      };
+      return () => hub.consumeEffect(consume);
+    },
     /** Whether the Hub starts nothing new in the project. */
     isStopped: (name: string) =>
       hub.jiraProjectStopped(
@@ -707,4 +746,158 @@ test("the rows of an owner that no dispatcher stopped are as they were", async (
     expect(Object.keys(row).filter((key) => !kept.includes(key))).toEqual([]);
   expect(JSON.stringify(ownerRows(f))).not.toContain("evidence");
   expect(JSON.stringify(ownerRows(f))).not.toContain("settled");
+});
+
+test("the operator's word says nothing about a stopped project that is not configured", async () => {
+  using f = recoveryFixture();
+  using on = await site(f);
+  const first = await on.held("10001", "501");
+  const second = await on.held("10002", "601");
+  on.clock.nowMs = START + 60 * MINUTE;
+  const old = marker("77001", START + 10 * MINUTE);
+  const missed = marker("77003", START + 20 * MINUTE);
+  const hidden = marker("77002", START + 59 * MINUTE);
+  expect(await on.report(first, old)).toEqual(accepted);
+  expect(await on.report(second, hidden)).toEqual(accepted);
+  on.configure(["10001"]);
+  await on.reopen();
+  const covered: unknown[] = [];
+  const word = () =>
+    on.hub.confirmSourceOwner(project("10001"), "operator", (evidenceOf) =>
+      covered.push(evidenceOf(project("10001")), evidenceOf(project("10002"))),
+    );
+  expect(await word()).toEqual(accepted);
+  expect(covered).toMatchObject([[old], undefined]);
+  // Nor does a second word, or a restore and the word after it.
+  on.clock.nowMs += 60 * MINUTE;
+  expect(await word()).toEqual(accepted);
+  await on.reopen("restore");
+  expect(await on.confirm()).toEqual(accepted);
+  expect([on.isStopped("10001"), on.isStopped("10002")]).toEqual([false, true]);
+  const kept = { otherHub: "foreign-marker", evidence: [hidden] };
+  expect(on.stored("10002")).toMatchObject(kept);
+  // For the other project the word counts from its own time on.
+  const joined = { authorityGeneration: 2 };
+  expect(await on.report(first, missed, joined)).toEqual(unchanged);
+
+  // Configured again, it is shown, and what the words did not cover is news.
+  on.configure(["10001", "10002"]);
+  await on.reopen();
+  expect(on.isStopped("10002")).toBe(true);
+  expect(on.stored("10002")).toMatchObject(kept);
+  expect(on.hub.jiraClaimFacts({ ...second, ...joined }, [])).toMatchObject({
+    value: { confirmedAtMs: START - 5 * MINUTE, settled: [] },
+  });
+  expect(await on.report(second, missed, joined)).toEqual(accepted);
+  expect(await on.confirm()).toEqual(accepted);
+  expect(on.isStopped("10002")).toBe(false);
+  for (const known of [hidden, missed])
+    expect(await on.report(second, known, joined)).toEqual(unchanged);
+  expect(ownerRows(f).at(-1)).not.toHaveProperty("earlier");
+});
+
+test("evidence beyond a full list stops the project also long after the word", async () => {
+  using f = recoveryFixture();
+  using on = await site(f);
+  const lease = await on.held("10001", "501");
+  const other = await on.held("10002", "601");
+  const nth = (n: number) => marker(`${9_000 + n}`, START + n);
+  for (let n = 1; n <= 52; n += 1)
+    expect(await on.report(lease, nth(n))).toEqual(
+      n <= 50 ? accepted : unchanged,
+    );
+  const facts = () => {
+    const found = on.hub.jiraClaimFacts(lease, []);
+    assert(found.ok);
+    return found.value;
+  };
+  on.clock.nowMs = START + 60 * MINUTE;
+  expect(await on.confirm()).toEqual(accepted);
+  expect(on.isStopped("10001")).toBe(false);
+  expect(facts().settled).toHaveLength(50);
+  expect(facts().confirmedAtMs).toBe(START - 5 * MINUTE);
+  // A word that is about the other project does not cover it either.
+  const elsewhere = marker("77001", START + 60 * MINUTE);
+  expect(await on.report(other, elsewhere)).toEqual(accepted);
+  on.clock.nowMs += 60 * MINUTE;
+  expect(await on.confirm()).toEqual(accepted);
+  expect(await on.report(other, marker("77002", START + 1))).toEqual(unchanged);
+  for (const n of [1, 50])
+    expect(await on.report(lease, nth(n))).toEqual(unchanged);
+  expect(await on.report(lease, nth(51))).toEqual(accepted);
+  expect(on.stored("10001")?.evidence).toMatchObject([nth(51)]);
+
+  // The list is full once more: what was read last is known, and no more.
+  const next = (n: number) => marker(`${8_000 + n}`, START + n);
+  for (let n = 1; n <= 49; n += 1)
+    expect(await on.report(lease, next(n))).toEqual(accepted);
+  expect(await on.confirm()).toEqual(accepted);
+  expect(facts().settled).toHaveLength(MAX_SETTLED);
+  for (const known of [nth(51), next(1), next(49)])
+    expect(await on.report(lease, known)).toEqual(unchanged);
+
+  // A list that was not full is covered in full.
+  expect(await on.report(lease, nth(52))).toEqual(accepted);
+  expect(await on.confirm()).toEqual(accepted);
+  expect(facts()).toMatchObject({
+    confirmedAtMs: on.clock.nowMs - 5 * MINUTE,
+    settled: [],
+  });
+  for (const n of [1, 51, 52, 60])
+    expect(await on.report(lease, nth(n))).toEqual(unchanged);
+  expect(on.isStopped("10001")).toBe(false);
+});
+
+for (const [what, name, at, isStopped] of [
+  ["a Jira issue of the stopped project", "10001", SITE, true],
+  ["a Jira issue of another project", "10002", SITE, false],
+  ["a Linear issue", "10001", "linear", false],
+] as const)
+  test(`after the stop the Hub ${isStopped ? "refuses" : "admits"} the launch of ${what}`, async () => {
+    using f = recoveryFixture();
+    using on = await site(f);
+    const reporter = await on.held("10001", "501");
+    const lease = await on.held(name, "701", at);
+    const consume = await on.launch(lease);
+    expect(await on.report(reporter, marker("77001", START + 1))).toEqual(
+      accepted,
+    );
+    const refused = { ok: false, code: "stale-evidence" };
+    expect(await consume()).toMatchObject(isStopped ? refused : { ok: true });
+    if (!isStopped) return;
+    // It is refused for the stop alone, or while the site waits for the word
+    // that a restore asks for.
+    expect(await on.confirm()).toEqual(accepted);
+    const inEpoch = (by: number) =>
+      f.db.run(
+        `UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',
+          json_extract(body,'$.recoveryEpoch')+${by}) WHERE family='source-owner'`,
+      );
+    inEpoch(-1);
+    expect(await consume()).toMatchObject(refused);
+    inEpoch(1);
+    expect(await consume()).toMatchObject({ ok: true });
+  });
+
+test("what was launched before the stop goes on", async () => {
+  using f = recoveryFixture();
+  using on = await site(f);
+  const lease = await on.held("10001", "501");
+  const consume = await on.launch(lease);
+  expect(await consume()).toMatchObject({ ok: true });
+  expect(await on.report(lease, marker("77001", START + 1))).toEqual(accepted);
+  // The Hub knows the launch, and does not judge it again.
+  expect(await consume()).toMatchObject({
+    ok: false,
+    code: "already-consumed",
+  });
+  const { workId, attempt, leaseId } = lease;
+  expect(
+    await on.hub.renewLeases({
+      ...runner,
+      authorityGeneration: 1,
+      nowMs: on.clock.nowMs,
+      leases: [{ workId, attempt, leaseId }],
+    }),
+  ).toMatchObject({ value: [{ status: "renewed" }] });
 });
