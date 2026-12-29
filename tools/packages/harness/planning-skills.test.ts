@@ -154,6 +154,11 @@ describe.skipIf(
       { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
     );
     expectSpawnExit(archive, 0, "archiving the captured release");
+    // The audit criteria grow between releases. Both programs read the current
+    // catalogue, so every count and line they print is still compared.
+    const criteria = join("plugin", "skills", "audit", "criteria");
+    rmSync(join(frozen, criteria), { recursive: true });
+    cpSync(join(ROOT, criteria), join(frozen, criteria), { recursive: true });
   }, 600_000);
   afterAll(() => {
     suite?.stop();
@@ -414,24 +419,7 @@ docs: {root: docs}
     return after;
   }
 
-  /** The audit criteria a plugin tree holds, as `<module file>/<id>`. */
-  const criterionIds = (plugin: string): Set<string> =>
-    new Set(
-      globSync("skills/audit/criteria/*.yaml", { cwd: plugin }).flatMap(
-        (file) =>
-          [
-            ...readFileSync(join(plugin, file), "utf8").matchAll(
-              /^ {2}- id: (\S+)$/gm,
-            ),
-          ].map((m) => `${basename(file, ".yaml")}/${m[1]}`),
-      ),
-    );
-
   test("audit drafts a record, checks it and the configuration, with its criteria inside the program", async () => {
-    const was = criterionIds(join(frozen, "plugin"));
-    const added = [...criterionIds(join(ROOT, "plugin"))].filter(
-      (id) => !was.has(id),
-    ).length;
     const ran = await same(
       { "README.md": "# App\n" },
       [
@@ -453,13 +441,6 @@ docs: {root: docs}
         [["audit", "scratch", "--directory", ".context/jig-audit"]],
       ],
       CONFIG,
-      // A criterion added since the captured release is one more left not
-      // examined in a repository holding only a README.
-      (text) =>
-        text.replace(
-          /(\d+)( left not examined| criteria not examined)/g,
-          (_, n: string, rest: string) => `${Number(n) + added}${rest}`,
-        ),
     );
     expect(ran[0]?.stdout + String(ran[0]?.stderr)).toContain("draft.yaml");
     expect(ran[3]?.stdout).toContain("findings");

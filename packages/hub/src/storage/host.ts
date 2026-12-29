@@ -17,7 +17,6 @@ import {
   unchanged,
 } from "./connection.ts";
 import { lastReports } from "./host-reports.ts";
-import { payerWalls } from "./launch-payer.ts";
 import {
   canonicalJson,
   type CheckedHost,
@@ -99,8 +98,6 @@ export interface SkippedRunner {
   readonly name: string;
   /** When its account's limit ends, or null while its sign-in fails. */
   readonly untilMs: number | null;
-  /** Why its account may not pay, when that is the cause and no time ends it. */
-  readonly payerRefusal?: string;
 }
 
 /** What a host says of an offered work now, by its newest word: the runners it
@@ -120,21 +117,15 @@ export function hostWord(
   const { payload } = parseStoredJson(row.details) as {
     payload: HostStatusRequest["payload"];
   };
-  const walls = payload.accountWalls ?? [];
-  const barred = payerWalls(db, hostId, walls, nowMs);
-  const skipped = walls
+  const skipped = (payload.accountWalls ?? [])
     .filter(
       ({ state, resetsAtMs }) =>
         state === "exhausted" && (resetsAtMs === null || resetsAtMs > nowMs),
     )
-    .map(({ provider, resetsAtMs }) => {
-      const refused = barred.get(provider);
-      return {
-        name: provider,
-        untilMs: resetsAtMs,
-        ...(refused ? { payerRefusal: refused.reason } : {}),
-      };
-    });
+    .map(({ provider, resetsAtMs }) => ({
+      name: provider,
+      untilMs: resetsAtMs,
+    }));
   const unplaced = payload.unplacedWork?.find(
     ({ workId }) => workId === offered,
   )?.reason;

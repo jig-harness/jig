@@ -24,6 +24,7 @@ import {
   PULL,
   pullAnswer,
   REFRESHED,
+  refused,
   REPOSITORY,
 } from "./hub-read-fixture.ts";
 import {
@@ -602,4 +603,58 @@ test("a dashboard dispatch names the pull request in the way and reads a changed
     idempotencyKey: "dispatch-pull-closed",
   });
   expect(await freed.json()).toMatchObject({ kind: "request.recorded" });
+});
+
+test("a dashboard dispatch says which pull request could not be read whole, also when it is repeated", async () => {
+  await using env = await openDirectDispatch();
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
+  expect((await env.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  env.reads.answer("JigPull", () => refused("access-missing"));
+  await env.hub.hub.recordWebhookDelivery({
+    ...PULL,
+    authenticatedIdentity: "pull-opened",
+    bodyDigest: DIGEST,
+    receivedAtMs: env.scratch.clock.now(),
+  });
+  await env.reads.refresher.refresh(PULL);
+  env.scratch.advance(1);
+  const expectedEvidenceRevision = await env.seedIssue(12, {
+    closedByPullRequestsReferences: list([null]),
+  });
+  const asked = { expectedEvidenceRevision, idempotencyKey: "past-unread" };
+  for (const _time of ["first", "repeated"]) {
+    const response = await env.dispatchRequest(asked);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-jig-unread-pulls")).toContain(`${REPO}#7`);
+  }
+  const served = await env.feed.poll(null);
+  expect(served.events).toHaveLength(1);
+  expect(await claim(env, served)).toMatchObject({ ok: true });
+});
+
+test("a dashboard dispatch past an unread pull request is refused when its own read finds the issue changed", async () => {
+  await using env = await openDirectDispatch();
+  expect((await env.reads.github.base(REPOSITORY)).ok).toBe(true);
+  expect((await env.hub.hub.addPartition(PULL.partition)).ok).toBe(true);
+  env.reads.answer("JigPull", () => refused("access-missing"));
+  await env.reads.refresher.refresh(PULL);
+  env.scratch.advance(1);
+  const own = { closedByPullRequestsReferences: list([null]) };
+  const expectedEvidenceRevision = await env.seedIssue(12, own);
+  env.reads.answer("JigIssue", () =>
+    issueAnswer({
+      ...own,
+      title: "Another task",
+      updatedAt: "2026-12-16T12:00:00Z",
+    }),
+  );
+  const response = await env.dispatchRequest({
+    expectedEvidenceRevision,
+    idempotencyKey: "changed-meanwhile",
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({
+    payload: { code: "stale-revision" },
+  });
+  expect((await env.feed.poll(null)).events).toEqual([]);
 });

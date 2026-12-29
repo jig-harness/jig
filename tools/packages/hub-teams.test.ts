@@ -383,6 +383,108 @@ test("the machine of one team says nothing of its work for the other team's repo
   expect(shared).toMatchObject({ activeAttemptCount: 2 });
 });
 
+test("a machine with a full disk names a held result only by the groups that show this machine", async () => {
+  using scratch = enrollmentScratch();
+  const fleet = {
+    ...teamGroup("fleet-of-widgets", { fleetScope: "all" }),
+    repositories: [WIDGETS.repoId],
+  };
+  const watchers = {
+    ...fleet,
+    group: "watchers",
+    capabilities: ["health.read"] as const,
+  };
+  const readers = {
+    ...fleet,
+    group: "readers",
+    capabilities: ["work.read"] as const,
+    fleetScope: "none" as const,
+  };
+  await using scene = await openTeams(scratch, {
+    grants: [
+      fleet,
+      watchers,
+      readers,
+      { ...SOUTH, repositories: [SECRETS.repoId] },
+    ],
+  });
+  const { hub, ids, machines } = scene;
+  // The northern machine holds a result of each repository.
+  await scene.propose("north");
+  await scene.run("north");
+  const widgets = WAITING.north;
+  const secrets = `issue:${FORGE}:${SECRETS.repositoryId}:41`;
+  const { hostId, boot } = machines.north;
+  const now = scratch.clock.now();
+  expect(
+    await hub.hub.recordHostStatus(
+      { hostId, boot, grantRevision: 1, nowMs: now },
+      {
+        kind: "host.status",
+        v: 1,
+        id: "full-disk",
+        payload: {
+          hostSampleSeq: 1,
+          sampledAtMs: now,
+          totalSlots: 2,
+          availableSlots: 0,
+          activeAttempts: 2,
+          degraded: true,
+          limitedBy: "disk",
+          unplacedWork: [widgets, secrets].map((workId) => ({
+            workId,
+            reason: "The disk refuses to keep its result (ENOSPC)",
+          })),
+        },
+      },
+    ),
+  ).toMatchObject({ ok: true });
+
+  /** What the list of machines names on the northern machine, and Health too. */
+  async function named(sub: string, ...groups: string[]) {
+    const person = await signedIn(hub, sub, groups);
+    const namesIn = (rows: HostCapacityReply["payload"]["items"]) =>
+      rows
+        .find((row) => row.hostId === ids.north)
+        ?.circuitBreakerStates.map(({ dependency }) => dependency)
+        .toSorted();
+    const listed = namesIn(await hostsOf(person));
+    const { status, payload } = await person.read(
+      "/feed/snapshot",
+      "viewer.snapshot",
+      { views: ["health"] },
+    );
+    // Only somebody who reads some work gets a snapshot.
+    const isReader = groups.some((group) => group !== watchers.group);
+    expect(status).toBe(isReader ? 200 : 403);
+    if (isReader) {
+      const { health } = payload as unknown as {
+        health: { hosts: HostCapacityReply["payload"]["items"] };
+      };
+      expect({ names: namesIn(health.hosts) }).toEqual({ names: listed });
+    }
+    return listed;
+  }
+  expect(await named("ada", fleet.group)).toEqual([`disk:${widgets}`]);
+  expect(await named("wes", watchers.group)).toEqual([]);
+  expect(await named("rea", watchers.group, readers.group)).toEqual([
+    `disk:${widgets}`,
+  ]);
+  // The southern team reads the other work, and shows only its own machine.
+  expect(await named("sue", SOUTH.group)).toBeUndefined();
+  expect(await named("amy", fleet.group, SOUTH.group)).toEqual([
+    `disk:${widgets}`,
+  ]);
+  expect(await named("wim", watchers.group, SOUTH.group)).toEqual([]);
+  // Once the team has this machine too, both results are its people's to see.
+  await scene.setTeam("south", [SOUTH.group], ["north", "south"]);
+  expect(await named("sue", SOUTH.group)).toEqual([]);
+  expect(await named("amy", fleet.group, SOUTH.group)).toEqual([
+    `disk:${widgets}`,
+    `disk:${secrets}`,
+  ]);
+});
+
 test("somebody taken out of the group sees no machine from their next sign-in, and at the end of an old session", async () => {
   using scratch = enrollmentScratch();
   await using scene = await openTeams(scratch);

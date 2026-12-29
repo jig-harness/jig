@@ -17,6 +17,7 @@ import {
 } from "@jig/protocol/hub-client";
 import { renderParkedDecision } from "../../../../plugin/shared/decisions/park.ts";
 import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { NO_CONFLICT } from "./git.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import type {
   Asked,
@@ -33,6 +34,8 @@ import type { Measured } from "../host/usage.ts";
 export interface Reported {
   /** What the attempt used. */
   readonly measured?: Measured | undefined;
+  /** Told each time the disk took a note of what the publication waits for. */
+  readonly noted?: (() => void) | undefined;
 }
 
 /** What an attempt did to the pull request that its result names. A question
@@ -72,6 +75,9 @@ export function terminalResult(
     outcome: OUTCOMES[end.state],
     ...(claim.round && end.state === "failed" && comparisonMoved(end.reason)
       ? { roundComparisonMoved: true as const }
+      : {}),
+    ...(claim.round && end.state === "failed" && end.reason === NO_CONFLICT
+      ? { roundConflictGone: true as const }
       : {}),
     evidenceRevision: claim.evidenceRevision,
     ...(executionMeta ? { executionMeta } : {}),
@@ -240,6 +246,11 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
 function olderForms(
   payload: WorkResultRequest["payload"],
 ): WorkResultRequest["payload"][] {
+  if ("roundConflictGone" in payload && payload.roundConflictGone) {
+    const { roundConflictGone: _, ...rest } = payload;
+    const moved = { ...rest, roundComparisonMoved: true as const };
+    return [moved, ...countsAndPlace(moved)];
+  }
   if (!("unrelatedChecks" in payload) || !payload.unrelatedChecks)
     return countsAndPlace(payload);
   const { unrelatedChecks: _, ...known } = payload;

@@ -42,8 +42,6 @@ import {
   sameTrackerWrite,
   withinFollowup,
 } from "./followup.ts";
-import { toldRefusal } from "./launch-payer.ts";
-import type { AskPayer } from "./stand-in.ts";
 import { reserveSpend, type SpendCaps } from "./launch-spend.ts";
 import { madeEffect } from "./publication.ts";
 import { checkDutyLease } from "./owner-leases.ts";
@@ -564,7 +562,6 @@ function newEffectRefusal(
   request: EffectReservation,
   successor: boolean,
   spendCaps: SpendCaps,
-  askPayer: AskPayer | undefined,
 ) {
   if (
     alreadyAsked(tx, request, successor) ||
@@ -573,10 +570,7 @@ function newEffectRefusal(
     !hasDraftPush(tx, request)
   )
     return conflict("effect-forbidden");
-  return (
-    askPayer?.(tx, request.target, request) ??
-    reserveSpend(tx, spendCaps, request)
-  );
+  return reserveSpend(tx, spendCaps, request);
 }
 
 type SignUnderFence = <T>(
@@ -592,7 +586,6 @@ export function effectOperations(
   now: () => number,
   pickupLabels: readonly string[] = [],
   spendCaps: SpendCaps = new Map(),
-  askPayer?: AskPayer,
 ) {
   const ready = (tx: Queries, input: EffectAttempt, target: EffectTarget) =>
     readyAttempt(tx, input, target, pickupLabels);
@@ -729,7 +722,6 @@ export function effectOperations(
             { ...request, nowMs },
             current.attempt.offer_boot !== input.boot,
             spendCaps,
-            askPayer,
           );
           if (refused) return refused;
           bindPublisherLease(tx, input, current.attempt.boot);
@@ -749,7 +741,7 @@ export function effectOperations(
           return { ...changed, value };
         },
         { retryKey: identity.key },
-      ).then(toldRefusal);
+      );
     },
     async consumeEffect(
       request: ConsumeEffect,
@@ -773,7 +765,7 @@ export function effectOperations(
         hostId,
         incarnation: boot,
       };
-      const decided = await mutate("work", ["directory"], (tx, opId) => {
+      const result = await mutate("work", ["directory"], (tx, opId) => {
         const input = decidedNow(request, now);
         const { nowMs } = input;
         const refusal = workAdmissionRefusal(tx, input, "continue");
@@ -784,9 +776,6 @@ export function effectOperations(
         const target = parseStoredJson(effect.target_body) as EffectTarget;
         const current = ready(tx, input, target);
         if (!current.ok) return current;
-        // The setting, or who can start, may have changed since the reservation.
-        const unpaid = askPayer?.(tx, target, input);
-        if (unpaid) return unpaid;
         const targetRefusal = checkAdmissionTarget(
           tx,
           input,
@@ -836,7 +825,6 @@ export function effectOperations(
         });
         return { ...changed, value };
       });
-      const result = toldRefusal(decided);
       if (result.ok) issuable.add(result.value);
       return result;
     },

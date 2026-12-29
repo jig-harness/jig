@@ -87,7 +87,6 @@ import {
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
-import { payerCheck } from "./stand-in.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -125,7 +124,7 @@ import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
-import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { fenceOnly, repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
@@ -191,6 +190,7 @@ function coordinatorWriter(
   const { db, store, fence, capture } = connection;
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
+  let quietCount = 0;
   let keysOf = options.pushTransitionKeys;
   const turns = writerTurns();
   let pending = 0;
@@ -378,12 +378,13 @@ function coordinatorWriter(
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
         return file.commitServing(() => {
+          quietCount += Number(outcome === fenceOnly);
           cycles.committed(written);
           openings.committed(written, BigInt(serial));
           recorded = entry;
         });
       });
-      for (const decided of listeners) inNoHurry(decided);
+      if (outcome !== fenceOnly) listeners.forEach(inNoHurry);
       return outcome;
     }, harmless);
 
@@ -608,13 +609,6 @@ function coordinatorWriter(
     });
   }
 
-  /** Hear of every committed decision until the returned function is called. A
-   * listener only notes it: it runs while the decision's caller still waits. */
-  function onDecision(decided: () => void): () => void {
-    listeners.add(decided);
-    return () => listeners.delete(decided);
-  }
-
   /** End the run after the decisions ahead of it. One more commit and its
    * number in the independent log then tell this database from every copy that
    * was made while the run served. A failure leaves what a crash leaves. */
@@ -667,7 +661,11 @@ function coordinatorWriter(
     openings,
     withPushSeedBoundary,
     clearPushSeedBoundary,
-    onDecision,
+    quietCount: () => quietCount,
+    onDecision(decided: () => void): () => void {
+      listeners.add(decided);
+      return () => listeners.delete(decided);
+    },
     /** Until the storage closes, keep what this finds after each decision. */
     keepPushTransitions(inspect: PushTransitionKeys) {
       keysOf = inspect;
@@ -840,6 +838,7 @@ export async function recoverStorage(
           writer.serving,
         ),
         onDecision: writer.onDecision,
+        decisions: () => decisions.decisions() - writer.quietCount(),
         withPushSeedBoundary: (
           capture: (
             reads: ReturnType<typeof pushTransitionReads>,
@@ -879,7 +878,6 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
-        payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),
@@ -897,11 +895,13 @@ export async function recoverStorage(
       ),
       Object.assign(
         requestReasonOperations(
+          writer.mutate,
           read,
           options.log,
           fence,
           writer.purge,
           writer.serving,
+          now,
           (db, requestId) => storedViewerRequest(db, requestId, now()),
         ),
         inboxMessageOperations(

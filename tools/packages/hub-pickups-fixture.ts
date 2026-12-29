@@ -5,8 +5,10 @@ import { randomBytes } from "node:crypto";
 import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
+import { createRecoveredWorkProjection } from "../../packages/hub/src/adapters/viewer/recovered-work-projection.ts";
+import type { ViewerReadContext } from "../../packages/hub/src/core/viewer/ports.ts";
 import { FORGE, REPO_ID } from "./hub-intake-fixture.ts";
-import { openOffers, PARTITION } from "./hub-offers-fixture.ts";
+import { ISSUE, openOffers, PARTITION } from "./hub-offers-fixture.ts";
 import { issueAnswer, list } from "./hub-read-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 
@@ -27,8 +29,10 @@ export const blockedBy = (...numbers: number[]) =>
 type Fields = Record<string, unknown>;
 
 /** A Hub whose issues a test sets. Each change has a later update time. */
-export async function openPickups(join = true) {
-  const offers = await openOffers();
+export async function openPickups(join = true, readCapacity?: number) {
+  const offers = await openOffers(
+    readCapacity === undefined ? {} : { readCapacity },
+  );
   const { hub, reads, scratch, source, inTurn } = offers;
   if (join) await offers.join();
   const issues = new Map<number, Fields>();
@@ -95,6 +99,20 @@ export async function openPickups(join = true) {
         .issues.find((found) => found.workId === workId(number));
       if (!issue) throw new HubFixtureError("the issue is not marked");
       return issue;
+    },
+    /** Why Work says that an issue is where it is. */
+    async workReason(number: number) {
+      const reads = createRecoveredWorkProjection({
+        storage: hub.hub,
+        repositories: [{ repositoryId: String(REPO_ID), repoId: ISSUE.repo }],
+        now: scratch.clock.now,
+      });
+      const shown = await reads["work.show"]({ workId: workId(number) }, {
+        access: { repositories: [ISSUE.repo], visibleHostIds: [] },
+        signal,
+      } as unknown as ViewerReadContext);
+      if (!shown.ok) throw new HubFixtureError("the issue has no row");
+      return shown.value.row.reason ?? "";
     },
     reasons(number: number) {
       return this.stored(number).record.waiting?.reasons.map(

@@ -164,7 +164,7 @@ a revoked host, decided by the owner.
 Until then the Hub refuses admissions with `quarantine-active`, including a
 host's join, so enroll hosts after it ends. The server's `approve`, `grant`,
 `allow` and `token` commands are refused too, and so is a viewer who issues or
-refreshes a token. No browser session opens either. Lists, `revoke` and signing
+refreshes a token. No browser session opens either. Lists, `revoke`, `reason` and signing
 out still work.
 
 ### The recovery log in a file
@@ -250,6 +250,13 @@ Keep these rules, because no database server enforces them:
 A refused log ends the command with one line: the cause, the file and the next
 step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
+SQLite reports most reads that the disk refuses exactly like damage, so the Hub
+cannot always tell the two apart. Its line then says so. Check the disk, for
+example with `journalctl -k` for its read errors, and run the command once more.
+A refused start serves nothing, and starting again loses nothing. Only if it says
+the same again, take the step that the line names. If it names another cause,
+follow that one.
+
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
 code it came from. `hub.fatal` is the last line of a Hub that ended by an exit
@@ -261,9 +268,9 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. One failed read of the disk can look the same. |
 | `log-moved` | The log was made at another path. |
-| `log-replaced` | The file is not as the Hub left it. |
+| `log-replaced` | The file is not as the Hub left it. One failed read of the disk can look the same. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
@@ -496,6 +503,53 @@ The backup does not contain the recovery log, and cannot be restored without it.
 ```sh
 bun --no-env-file --no-install main.js backup hub.json /srv/backups/hub.sqlite
 ```
+
+A backup writes at most 100 MiB a second, so that the Hub's own writes on the
+same disk do not wait long behind it. With its checks and the rehearsal, a backup
+of 5 GiB took about 2.5 minutes in a trial, instead of 1 at full speed. Set
+another whole number, from 1 to 10,000, in the Hub's configuration:
+
+```json
+"backupMiBPerSecond": 100
+```
+
+Take this line out before you return to a release from before the setting. With
+the line still there, that release's `start` prints only `invalid-configuration`
+and does not name it, and its `doctor` says that the settings are ok.
+
+The Hub cannot shorten the file that ends in `-wal` while the copy is made, so a
+slower backup lets that file grow for longer.
+
+The disk of the backup needs room for the database twice, since the rehearsal
+works on a copy of its own, and 256 MiB that stay free. With less, `backup`
+refuses as `storage-unavailable`, names the folder and leaves nothing there. A
+backup that is killed never leaves an unfinished file under the name you gave.
+Its folder, whose name begins with `hub-backup-unfinished-`, stays until the next
+backup to the same place removes it. One killed in its first or last moments can
+leave such a folder without a copy in it; delete that yourself.
+
+The copy is made page by page, so it is as large as the database file, and it
+holds what stands in the unused parts of that file. The Hub overwrites each row
+that it deletes, also after a [purge](#reading-measurements) or at the end of its
+retention. Three things can stay readable in the file and in its backups, for a
+program that looks for them, until the Hub uses their place again:
+
+- rows that a release from before this rule deleted;
+- old copies of rows that an upgrade of the database moved to a new table;
+- in rare cases a single index entry, such as the identifier of an event.
+
+For a small copy without any of them, let SQLite write one from the finished
+backup:
+
+```sh
+umask 077
+sqlite3 -readonly /srv/backups/hub.sqlite \
+  "VACUUM INTO '/mnt/other/hub-small.sqlite'"
+```
+
+`restore` takes the small file like the first one. Write it to another disk than
+the Hub's, because this command keeps to no rate. Then delete the first file.
+The Hub's own database stays as it is.
 
 To restore it:
 
@@ -869,6 +923,81 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Change a host's enrolled slots
+
+The slot count approved at enrollment cannot be changed with `grant`, and `join`
+refuses a host while its enrollment file is still on disk (`already-enrolled`).
+To raise or lower a host's enrolled slots, leave and join again:
+
+1. **Drain and stop the host.** Pause new claims with
+   `main.js pause --config host.json`, wait for running agents to finish and
+   publish or stop every waiting result (check `proposals` on the host — pass
+   `proposals --state "$state_dir"` when the host uses a state directory other
+   than `~/.jig/dispatcher/` — and Work on the Hub). Then stop the dispatcher
+   (`systemctl --user stop jig-dispatcher`). Note the host's ID, scope and
+   `ownerEligible` from `hosts hub.json` on the server; on the host,
+   `status --instance "$hub_instance_id"` (passing the Hub's instance ID, plus
+   `--state "$state_dir"` for a custom state directory) also prints the host's
+   ID.
+2. **Leave the Hub.** On the host, run (using the Hub's instance ID):
+
+   ```sh
+   bun --no-env-file --no-install main.js leave --instance "$hub_instance_id"
+   ```
+
+   Append `--state "$state_dir"` when the host uses a state directory other than
+   `~/.jig/dispatcher/`. This ends the enrollment on the Hub, releases its owner
+   leases and deletes the local enrollment file. If any effects from the earlier
+   enrollment were left open, run
+   `bun --no-env-file --no-install main.js revoke hub.json host "$host_id"` on
+   the server now — **after** `leave` and **before** approving a new enrollment
+   with the same `--host "$host_id"` — then
+   [decide them](#decide-an-effect-that-nothing-settles).
+3. **Join again with the new slot count.** Start `main.js join` on the host with
+   the same Hub address, Hub instance ID, Hub key fingerprint, scope file, label
+   (and `--state`, `--kind` or `--role` if used) and the new `--slots` count.
+   Approve it in step 4 while `join` waits, and wait for `join` to finish before
+   starting the dispatcher.
+4. **Approve on the server.** Compare the two fingerprints printed by `join`
+   with the corresponding entry in `joins hub.json`, and approve the join while
+   `join` waits:
+
+   ```sh
+   bun --no-env-file --no-install main.js approve hub.json "<code>" \
+     --key-fingerprint "sha256:<signing key>" \
+     --encryption-key-fingerprint "sha256:<encryption key>" \
+     --host "$host_id"
+   ```
+
+   Pass `--owner-eligible` if `hosts` showed `ownerEligible: true`, and
+   `--scope "$scope_file"` if the approved scope is narrower than the file the
+   host sent. Passing `--host "$host_id"` keeps the host's ID, so
+   `dashboardApprovalHosts` in `hub.json` stays valid without restarting the
+   Hub. Without `--host`, the Hub assigns a new host ID: if the host joins as an
+   active dispatcher and `hub.json` lists `dashboardApprovalHosts`, add the new
+   ID and restart the Hub, or dashboard approvals and agent questions are
+   refused for every host (other active enrollments whose role is not
+   `dispatcher` are skipped).
+5. **Start and resume the host.** Once `join` finishes, start the dispatcher
+   (`systemctl --user start jig-dispatcher`) and run
+   `main.js resume --config host.json`.
+
+Do not leave while work is still running or waiting. Leaving revokes the host's
+credentials: a running dispatcher loses its leases, stops its agents and exits.
+Neither a new host ID nor continuing the same ID with `--host` can renew or
+publish attempts from before `leave`. A running attempt whose lease was not
+released becomes eligible to lapse after its five-minute lease and one minute of
+grace, whereas an unpublished proposal does not lapse on its own: it holds its
+work until a person stops the work in Work and releases the stop (its patch and
+text stay in `unpublished/<lease>` on the host). `leave` also does not escalate
+open effects, and the rejoined host cannot settle effects from its earlier
+enrollment. After `leave`, if effects remain, run
+`revoke hub.json host "$host_id"` **before** approving a new enrollment with
+that ID, then [decide them](#decide-an-effect-that-nothing-settles); running
+`revoke` after approving the same ID revokes the new enrollment
+(`credential-revoked`), leaving its local enrollment file on disk so the host
+must `leave` and join again.
+
 ### Owner's chores on an installed single-machine host
 
 A fresh single-machine install joins without `--owner-eligible`, the grant to
@@ -953,8 +1082,17 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `not-found`, `closed`, `held`, `work-held` | The issue does not exist or is not open, has the label `jig:hold`, or was held or stopped in the Hub. |
 | `already-offered`, `already-claimed` | A host can still claim an earlier offer, or works on the issue. |
 | `work-completed`, `already-published`, `attempts-exhausted` | An attempt completed or published the work, or the issue has spent its attempt budget. After a merge, a person may [resume the rest](#after-the-merge). |
-| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. |
+| `pull-open` | A pull request that GitHub says closes the issue is open or a draft, or changed since the Hub read it. The Hub reads up to four changed ones again first, so the rest, and any that could not be read, still hold the issue back. The refusal names them, as many as fit, and counts the others. It also stands while the Hub could not read [every issue that a pull request closes](#reading-the-sources) and the issue itself names that pull request, or an earlier read showed that it closes the issue. If that pull request only may close the issue, the dispatch goes ahead, as described below this table. |
 | `source-unread`, `stale-evidence` | GitHub gave no usable answer, or the issue changed during each of three reads. |
+
+Sometimes GitHub completes neither the list of issues that a pull request closes
+nor the issue's own list of pull requests. Work that starts by itself then waits.
+A person's own dispatch, by this command or from Work, reads both once more and
+then goes ahead. The answer names the pull requests that could not be read, as
+`unreadPulls` here and as a line under "Dispatched by Jig" in Work. The host can
+claim that offer unless one of them turns out to be open and to close the issue,
+or another pull request that may close it is announced before the claim.
+If the host declines the offer, the Hub's own next one waits again.
 
 A Linear issue is named by the key that Linear shows:
 
@@ -1057,8 +1195,8 @@ process reports for that stage, less the attempts it holds for that stage, the
 attempts it holds (one whose result waits for its owner too) and the offers it
 may still claim. A host whose process does not report room by stage keeps its
 reported total room for every stage. These slots
-are the most attempts the Hub gives such a host at once; a host that should
-take more joins again with more. A host that has not asked for its feed in the
+are the most attempts the Hub gives such a host at once; to raise them,
+[leave and join the host again](#change-a-hosts-enrolled-slots). A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
 away. A single host whose process does not report its room is offered every
 issue and claims each as it can; a single host that reports its room needs a
@@ -1093,6 +1231,40 @@ After a dispatcher restart, resuming a pickup requires the Hub to have already
 recorded its proposal. The saved files remain available in either case if the
 attempt ends before publication.
 
+When the disk refuses a write that a finished attempt needs, because it is full,
+read only or failing, the dispatcher keeps the attempt, its workspace and its
+lease, and makes the same write again, at most 30 seconds later each time. It logs
+`waiting-for-disk` with the attempt and the disk's error code, and
+`disk-takes-writes` when it goes on. Meanwhile the other agents work on, the host
+takes no new work, and its card in Health says that the disk refuses writes and
+which results wait for it. It names a result only to a viewer who may read that
+work. A hold, a stop or a lost lease counts as at any other
+time. Free some space, and the result is published without a second run. Until
+then, do not restart the dispatcher: a result that the disk never took is known
+to this process alone. After a restart its attempt is spent, what the agent left
+stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
+that directory in `files-kept`. One write is the exception: when the disk
+refuses the note that a push, or the opening of a pull request, was handed over,
+nobody can know whether it happened. A person then decides, and nothing is sent
+twice.
+
+Git does not always say that a disk is full. So when a git command fails on the
+publisher's own copy of a repository, the dispatcher asks the disk itself: less
+than 64 megabytes of free space (more for a large repository), fewer than 1,000 free
+file entries or a refused trial write count as a disk that refuses writes, and
+the result waits. When the disk is well, the dispatcher logs
+`repairing-repository-copy`, repairs the copy and prepares the result again, at
+most twice. Only then does it ask a person. The second repair moves the copy's
+objects to `kept` inside it, because results that wait for approval have their
+commits there. Do not delete that directory while such a result waits. The
+objects are moved aside only once. When they are damaged again after that, and
+the forge can be reached, two repairs are made and a person is asked. The reason
+names the copy's directory: delete it once no result of that repository waits
+for approval or is being published, and the next publication makes the copy
+anew. The patch is kept meanwhile. A host that always has less than 64 megabytes
+of free space takes no new work after a git command failed there, even if the
+patch itself is at fault, until there is room.
+
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
 waiting for its owner, as `released:lease-lapsed`, and logs
@@ -1114,6 +1286,16 @@ ends the dispatch, also when somebody reopens the issue later. A returned Linear
 issue has to be unassigned and in the queue or backlog before the Hub
 offers it again, unless it still shows what the claim of that dispatch wrote, as
 after a host went away.
+
+An issue can lose its place among the pickups with a try left: its pickup label
+was taken off, or the offer of its dispatch ran out and no host had declined it.
+It then gets no offer. Work says that Jig does not start it by itself and that
+Dispatch does, but only where the Hub's own records let a dispatch through. It
+stays silent behind a hold, a stop, an open blocker, an open pull request that
+closes the issue, a retry somebody asked for, or a person who has taken a
+tracker's issue. It is silent too for a tracker's issue in the backlog, because
+the Hub cannot tell that from Triage, and for one that was never up for pickup.
+The pickup label starts the issue as well, where one is configured.
 
 After an explicit release, an unsettled launch still holds its targets until
 the host settles it.
@@ -1162,8 +1344,10 @@ the first host too are approved on the host. A dashboard merge with
 `"identity": "publisher"` stops once a second host is enrolled; it needs the
 App. The [two-host suite](../../tools/packages/hub-several-hosts.test.ts)
 covers the choice, a host killed mid-attempt and the follow-ups. The
-[outage walkthroughs](../../tools/packages/host-outage.test.ts) take the network
-of one host, or the Hub, away for ten minutes and count the pull requests.
+outage walkthroughs take the network of
+[one host](../../tools/packages/host-outage.test.ts), or
+[the Hub](../../tools/packages/host-outage-kept.test.ts), away for ten minutes
+and count the pull requests.
 
 ### Rolling upgrades
 
@@ -1429,8 +1613,40 @@ The unit is the last guard against an agent that cannot be stopped. `systemctl
 --user stop` asks the dispatcher to end its attempts in order, and after that,
 or after a minute, systemd kills every process that is left in the unit,
 whatever group or session it moved to. The same happens when the dispatcher is
-killed or stops because it could not account for a process, and only then does
+killed or ends in any other way that nobody asked for, and only then does
 systemd start it again. Without that guard `run` refuses to start.
+
+Systemd starts the dispatcher again five seconds after every end, however often
+it ends and also when it ends with success. Only `systemctl --user stop` and a
+dispatcher that was replaced (exit code 3) end the unit, so stop it with
+`systemctl` and not with `kill`.
+
+When `main.js` or `bun` is missing, empty or not open to the user, another start
+can't help, so one start waits for it and looks every five seconds. Once both
+files are there, after an update, a repair, or a disk that was mounted late, the
+dispatcher runs within about ten seconds, and nobody has to start it. Systemd
+read `agent.env` before the wait, so the start that waited ends with an error,
+and a new one reads the file again. In that moment the journal shows the line
+`program-back`, systemd's lines about a start that failed with status 1, and five
+seconds later the new start. That is as intended.
+
+During the wait the unit is `active`, although no dispatcher runs, and
+the host is silent on the Hub. `systemctl --user status jig-dispatcher` shows
+the line `program-unusable` with the path, which comes again every five minutes.
+Install the dispatcher again. If the path of `main.js` or `bun` changed, print
+and install the unit again too. A file that is damaged but not empty is started
+every five seconds until it is repaired.
+
+Only the program is waited for. When it is there and `agent.env` is not, the
+dispatcher starts without that sign-in. Restart the unit after you write or
+change `agent.env`.
+
+An upgrade doesn't change a unit that is already installed. A unit from before
+this behavior starts a missing program again every five seconds without end. A
+dispatcher that runs in such a unit writes `unit-outdated` to its journal at
+each start. Print and install the unit again as above, run
+`systemctl --user daemon-reload`, and restart the dispatcher. The new unit also
+runs an older dispatcher, so a way back needs no other unit.
 
 Within the unit each attempt has a control group of its own, the kernel's list of
 its processes, which the line
@@ -1501,7 +1717,7 @@ agent, with a number of slots:
 | `stageCaps` | Maximum occupied slots for each named stage, for example `{"repair": 2}`. Other stages can use the runner's remaining slots. |
 | `repositories` | Repositories this runner serves, each one of the host's `repositories`. Leave out to serve every one. It takes no pickup, repair round, review response or follow-up of another repository, even when it is the only free runner. |
 | `repositoryStages` | Kinds of work this runner serves in a repository, in place of `stages` there, for example `{"owner/name": ["repair"]}`. Each repository is one of the host's and of the runner's `repositories`. |
-| `limit` | How many attempts the host holds at once, all runners together. Without it, the sum of the slots. |
+| `limit` | How many attempts the host works on at once, all runners together. One whose agent has ended and whose result the Hub has, such as a proposal that waits, does not count. Without it, the sum of the slots. |
 | `preparations` | How many workspaces the host [prepares](#the-workspace-of-an-attempt) at once. Without it, one. |
 | `preparationMiBPerSecond` | About how fast all of the host's preparations together may write, from 10 to 100,000 MiB each second. Without it, [as fast as the disk takes it](#how-fast-a-preparation-writes). Git has five minutes for a checkout: at 10, two checkouts of 2 GiB at once both run out of time. At 60, the advised rate, about 17 GiB fit, all preparations together. |
 
@@ -1599,9 +1815,13 @@ for approval and how long finished work took. A pull request shows the time of
 its newest repair round, or of the attempt that opened it.
 
 An agent keeps its slot until nothing of it runs any more. An attempt whose
-proposal [waits for your approval](#publish-what-an-attempt-made) therefore
-keeps no slot, but it counts toward `limit`. Set `limit` above the sum of the
-slots, or a few waiting proposals keep the host from starting new work.
+proposal [waits for your approval](#publish-what-an-attempt-made), or for a hold
+to end, therefore keeps no slot. Once the Hub has the proposal, it does not count
+toward `limit` either, also after the dispatcher starts again. It still counts
+toward the slots approved at the host's enrollment, so enroll a host with more
+slots than `limit`, or a few waiting proposals keep the Hub from offering it new
+work. To raise the slots of a host that is already enrolled,
+[leave and join it again](#change-a-hosts-enrolled-slots).
 
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
@@ -1712,82 +1932,6 @@ the runner makes a missing cap or an older Hub stop its launches. Without
 `spendCaps` nothing changes. A release from before this setting refuses a
 configuration that has it: before you return to one, take out `spendCaps` and the
 metered runners.
-
-#### Whose accounts may pay
-
-Without a setting, every account that a host lists may run work, and may step in
-when another one is at its limit, whoever pays for it. To decide that yourself,
-name the payer of this Hub's work in the Hub configuration and restart the Hub:
-
-```json
-"payer": {
-  "name": "acme",
-  "accounts": ["acme-claude", "acme-codex"],
-  "standIns": [{ "name": "beta", "accounts": ["beta-claude"] }]
-}
-```
-
-`accounts` are the public names that the runners carry as `account.name`. The
-payer's own accounts stand in for each other. The Hub refuses the launch on every
-account that the setting does not list, and on a runner that names no account. So
-give each runner its `account` first, and take a runner that may not pay out of
-the host's file. List no person's own account: the Hub can't tell one from a
-shared account.
-
-An account under `standIns` runs work only when none of the payer's own accounts
-can start it. The Hub decides that at each launch, whatever the order in the
-host's file. It needs a proof for each own account, from the newest reports of the
-hosts. An own account can't start work when it is:
-
-- at its limit;
-- only on machines that can start no more work: agents take every slot, the
-  machine is paused, or every runner there is at its limit or signed out;
-- of a provider that may not do this work;
-- on no machine that is up, and a machine that is enrolled and gone named it in
-  its last report. A machine is gone when it was silent for three minutes in
-  which it could have reported. The Hub counts them from the first request of a
-  host after its start, and anew after it stood still or its clock jumped.
-
-Everything else counts as an account that could start, and the stand-in waits:
-
-- The Hub can't tell that an own account's runner is busy on a machine that still
-  has a free slot, nor which models a piece of work may use.
-- A report can't prove that one account is signed out while another runner on that
-  machine works. So on a single machine a stand-in helps with a limit, and not
-  with a busy runner or an ended sign-in.
-- An own account that no machine names may only have a wrong name. Work names the
-  account: correct its name in the host's file, or take it out of the setting.
-- An own runner that is held out with `"weight": 0` counts as free. Take it out of
-  the host's file, or the stand-in waits as long as another runner there works. If
-  the held-out runner is the only one of its provider there, the stand-in may start.
-
-A refused launch uses up no try. But a follow-up of a merge that starts no agent
-twelve times in a row goes to a person, also when the payer rule refused it each
-time: for a stand-in that has to wait, after about an hour. Once the setting is
-right, ask for one more with `jig hub work retry`. Work and the machine's card
-name the refused account or runner and the reason: only the administrator can
-end this, or the account only stands in. While a stand-in runs, Work says why. The host passes a
-refused account over for an hour, and a stand-in for five minutes, then asks
-again. So work can start up to an hour after you allowed an account, or at once
-when you restart the host's dispatcher. Do that when you just allowed an own
-account, or a stand-in may pay for up to an hour.
-
-Give one sign-in one name, and each account its own `quotaSource`: a host reports
-each sign-in once, under the first name. Otherwise the Hub does not see that the
-own account is free there, and a stand-in may pay as soon as another machine or
-sign-in proves that account unable. Write each name exactly as the runners do:
-`cedar` is not `Cedar`. A Hub that has heard of accounts from its machines logs
-`hub.payer-account-unknown` at the start for each listed account that no machine
-reports. `entry` is its place in the setting, counted from 1.
-
-When you take a payer out, runs under way finish on its account and nothing new
-starts there. The Hub checks the account name in the host's file, not the sign-in
-behind it, and only for work that it starts itself.
-
-The rule holds for hosts of earlier releases too. An earlier Hub refuses a
-configuration that has `payer`, and lets every account pay. Before you return to
-one, take `payer` out of the Hub configuration and the runners that may not pay
-out of each host's file.
 
 ### PostgreSQL for pickup tests
 
@@ -2306,8 +2450,12 @@ computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still
 goes through the host's `approve` command.
 
-While an attempt waits, the host keeps its lease, and the attempt counts toward
-[the host's limit](#several-agents-at-once):
+While an attempt waits, a running dispatcher keeps its lease. Once the agent has ended and
+the Hub has its result, the attempt no longer counts toward
+[the host's `limit`](#several-agents-at-once). A `hub` or `forge` wait before
+the Hub has the result still counts toward `limit`. Until the attempt ends, any
+waiting attempt still counts toward the slots approved at the host's enrollment
+([change a host's enrolled slots](#change-a-hosts-enrolled-slots)):
 
 | It waits for | Until |
 | --- | --- |
@@ -2650,7 +2798,9 @@ it. Remove the field before you go back.
 The [takeover suite](../../tools/packages/hub-takeover.test.ts) covers the
 refusals, repeated and simultaneous commands, and a Hub that dies on either side
 of the record. The [program suite](../../tools/packages/hub-takeover-program.test.ts)
-runs the installed Hub and host from the takeover to the follow-up.
+runs the installed Hub and host from the takeover to the follow-up, and
+[another](../../tools/packages/hub-takeover-rivals-program.test.ts) with someone
+else who writes to the pull request.
 
 ## Repair the pull request
 
@@ -3005,9 +3155,12 @@ record and terminal result show which writes landed and link to them. To undo
 a close, reopen the issue in its tracker. The Hub records the close against
 the merge and will leave the reopened issue open for that merge.
 
-The [installed walkthrough](../../tools/packages/after-merge.test.ts) covers a
-squashed merge while the Hub is down, a merge that is seen again, a host that
-dies, a stop, a revert and a pull request closed without a merge.
+The installed walkthroughs cover a
+[squashed merge while the Hub is down](../../tools/packages/after-merge.test.ts)
+and a merge that is seen again, a
+[host that dies](../../tools/packages/after-merge-kills.test.ts), a
+[stop and a revert](../../tools/packages/after-merge-stops.test.ts), and a
+[pull request closed without a merge](../../tools/packages/after-merge-stops.test.ts).
 
 ## When work stops
 
@@ -3042,7 +3195,7 @@ These endings came before an agent started:
 | `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:runner-budget-exhausted` | The agent's account had no budget left, or [may not pay](#whose-accounts-may-pay) | goes on | goes on | goes on |
+| `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
 | `released:runner-tool-unavailable` | A tool that the agent needs was missing | a person | 3 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 3 tries, then a person | 3 tries, then a person |
 
@@ -3096,14 +3249,16 @@ the work and releases the stop.
 | `base-red` | The check passes on the base branch, or the head changes | an hour, then a person |
 | `unrelated-check` | The check runs again, or the head changes | an hour, then a person |
 | `comparison-refused` | The head or the base changes | an hour, then a person |
+| `conflict-gone` | The head or the base changes | an hour, then a person |
 | `round-limit` | A person takes over after five rounds of a kind | a person |
 | `no-progress` | A person takes over, or somebody pushes a commit | a person |
 | `refused-at-source` | A person takes over, or somebody pushes a commit | a person |
 | `wait-expired` | A person takes over, or a read shows that something changed | a person |
 
-For `base-red`, `unrelated-check` and `comparison-refused` the hour counts for
-one head, one base commit and one run of the check, and a change of any of them
-ends the wait and its card. A check that is red on a base branch gets one card,
+For `base-red` and `unrelated-check` the hour counts for one head, one base
+commit and one run of the check. For `comparison-refused` and `conflict-gone` it
+counts for one head and one base commit. A change of any of them ends the wait
+and its card. A check that is red on a base branch gets one card,
 however many pull requests of the repository wait for it.
 The card says what waits and what ends the wait, and that nothing is wrong with
 the pull request itself as far as the Hub knows.
@@ -3271,6 +3426,8 @@ and answers any valid token. `jig hub api` prints it.
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
+| `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
+| `reason hub.json remove <request ID>` | Permanently removes the free-text reason from the independent store (even after a restore), records who removed it and when without the text, and leaves the control in force. |
 
 | How a viewer proves itself | Where |
 | --- | --- |
@@ -3455,7 +3612,7 @@ of its machines, which `hosts` lists. The Hub keeps the teams, and the
 administrator sets them on the server:
 
 ```sh
-bun main.js team hub.json set north --group engineering --machine <host ID>
+bun main.js team hub.json set north --group engineering --machine '<host ID>'
 bun main.js team hub.json list
 bun main.js team hub.json remove north
 ```
@@ -3482,8 +3639,14 @@ A team shows its members nothing by itself. The entry of the group in
 - The names of the machines' runners stay with them too. In Work and in the
   Inbox a member reads no account of an attempt and not which runner was chosen
   for it. A runner that a machine passes over is "an agent", and "[name not
-  shown]" stands where the machine named either in the reason it gave. The model
-  that ran is shown, and an agent's own words are repeated as written.
+  shown]" stands where the machine named either in the reason it gave. Only
+  runner and account names recorded for a launch of this attempt are matched.
+  Case does not matter. A match cannot touch a letter, digit, underscore or
+  hyphen on either side. The model that ran is shown. An agent's own words are
+  repeated as written, except in a refusal, an attempt's decline, a refused
+  question or a follow-up's summary kept with the attempt, where these names are
+  replaced too. Open Inbox questions and proposed pull-request text keep the
+  agent's words as written.
 - Whoever may read a work record still reads on which shared machine it ran, in
   a team or not.
 - Known limit: a token made for fewer repositories still lists every machine that
@@ -3569,8 +3732,7 @@ other with `linkSource` `dispatcher`. The host of an attempt, when its lease
 ends, how far its result has come, the pull request it opened and how it ended
 show only to a viewer whose scope shows that host, with `"fleetScope": "all"` or
 through a [team](#teams), and has the capability `health.read` or `fleet.read`,
-and only while the host is enrolled. Why an account may not pay, or stands in,
-names the accounts only to a viewer of every host.
+and only while the host is enrolled.
 A fact the source never stated is left out of the row. A history that was not
 delivered in full says so: in `approvalHistory.coverage` for a pull request
 whose approval is known, and in the `reason` of `work.show` otherwise. The
@@ -4863,12 +5025,17 @@ once Atlassian has taken it. When it is refused, the old one stays.
 Put the new account's app into a new configuration, and its secret beside the old
 one as `new-client-secret`. Then
 `change-jira-account <new configuration> --from <the present account's ID>` takes
-the same options as `consent-jira`, makes the same checks and refuses the present
+the options of `consent-jira` except `--new-secret`, makes the same checks and refuses the present
 account. For a write app, `--account` names the account that the Hub reads as by
 then. The old sign-in stays until the new one is on disk. `sign-in.json` keeps the
 IDs of the earlier accounts. Put the new configuration in place of the old one
 within two minutes: a renewal with the old one says nothing until then, and
-`refused` after that. After a stop, run the command again.
+`refused` after that, when the new app has another client ID on the same site
+and app role. With the same client ID, the renewal goes on with the new sign-in
+if the old configuration still matches the site, app role and served projects.
+After a stop, run the command again and put the new configuration in place. If
+the old token is still on disk, the next successful renewal replaces it. The
+timer runs every minute.
 
 **When a file was stolen,** or may have been: signed in as the account made for
 the Hub, remove the app under *Connected apps* in the Atlassian account. That
@@ -5030,10 +5197,26 @@ An answer is kept as the source gave it. A value the source left out or
 failed to give stays absent, which differs from an empty list and from a
 confirmed "none". A list that was cut short or partly hidden makes the read
 partial. It never takes back a known label, reviewer, blocker or link: such a
-list is left out. The last known value then stays, and its coverage becomes
+list is left out, except that the issues a pull request is seen to close are
+always kept. The last known value then stays, and its coverage becomes
 `unknown` until a read sees the whole list again. The forge's review decision
 is recorded beside the reviews, never computed from them, and it holds for ten
 minutes after the read.
+
+When a pull request closes more issues than its first page shows, the reader
+asks for the other pages. If the Hub still does not know every issue that an
+open pull request closes, it treats none as proven free. When the Hub reads one
+issue by itself, not in a listing, the answer also names the open pull requests
+that close it, and that list decides: the issue waits while it names the pull request, is older than the failed read, or
+is cut short itself. No other issue waits. The Hub reads a pull request with a
+cut list again after one minute, then after two, four and so on up to an hour,
+and a whole list ends the wait at once. It reads an issue that it would
+otherwise start again after the same growing times, to get a newer list. So a
+closed pull request frees the issue even if the Hub can no longer read the
+pull request's repository, also when an earlier read had shown the issue. The
+issue's newer list also decides once a later read of a cut list no longer shows
+the issue.
+
 Linear links a pull request by its web address, so give `createLinearReader`
 the forge and the stable IDs of its repositories. If it cannot name every pull
 request an issue links to, it records none of these links.
@@ -5742,7 +5925,19 @@ the host.
 
 `purgeMeasurements` ends every measurement of one repository up to now. The
 purge stands in the recovery log, so a backup from before it denies the same
-facts once it is restored.
+facts once it is restored. The removed rows are overwritten in the database file,
+with [few exceptions](#back-up-and-restore). A backup from before the purge still
+holds them, so delete it when they must be gone.
+
+Rows removed by a purge of a repository's measurements, and by the clean-up
+after 28 days, are gone from the recovery log and its copy once the Hub begins a
+new log. That is built together with shortening the recovery log
+([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
+no release has a command, route or page that starts such a purge. The accepted
+cost is that the Hub stands still once, estimated at half a minute to four
+minutes, and no older backup can be used after that. It does not erase a person:
+titles, authors and reviewers of current issues and pull requests stay on
+purpose.
 
 ### Limits of the measurements
 
@@ -5774,8 +5969,10 @@ facts once it is restored.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. The recovery log keeps the
-  images of the removed rows until its own retention ends.
+- A purge withdraws the whole day it falls in. Until shortening the recovery
+  log ([#5485](https://github.com/jig-harness/jig/issues/5485)) is built, the
+  log and its copy still hold the images of removed rows, and no command,
+  route or page starts such a purge.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The
@@ -6081,10 +6278,14 @@ outside the Hub backup set. The recovered storage reaches it by request ID:
   effect stay.
 
 These operations do not check access, so the caller must decide who may read or
-remove a reason. No viewer route serves them and no administrator command calls
-them yet, so a removal needs a program that opens the recovered storage. The
-PostgreSQL server can keep deleted bytes in its own write-ahead archives and
-base backups until they expire. Bound how long it retains them.
+remove a reason. No viewer route serves them; on the server, the Hub's account
+uses `reason hub.json show <request ID>` and `reason hub.json remove <request ID>`
+over the running Hub's administration socket, and `remove` records who removed
+what and when without the text. The Hub's log then has `hub.administration` with
+the action, the account, the request ID and whether the text was already gone.
+The PostgreSQL server can keep deleted bytes in
+its own write-ahead archives and base backups until they expire. Bound how long
+it retains them.
 
 A digest is not the text, but it can confirm a guess. Someone who holds the log
 or the Hub database can hash a likely short reason and compare. The payload

@@ -291,6 +291,9 @@ export interface HubReply {
   };
   /** Result of the pickup label step after a Linear dispatch. */
   readonly linearPickupLabel?: "confirmed" | "unconfirmed";
+  /** The pull requests that a dispatch went past without knowing whether they
+   * close the issue, in words. */
+  readonly unreadPulls?: string;
   /** Tell the browser to drop its session cookie. */
   readonly clearSession?: true;
   /** A page or a redirect for the browser, sent as it is and in place of the

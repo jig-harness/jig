@@ -481,6 +481,8 @@ export function frameReply(
     frame.headers.set("X-Jig-View-Position", reply.viewPosition);
   if (reply.linearPickupLabel)
     frame.headers.set("X-Jig-Linear-Pickup-Label", reply.linearPickupLabel);
+  if (reply.unreadPulls)
+    frame.headers.set("X-Jig-Unread-Pulls", reply.unreadPulls);
   if (reply.clearSession)
     frame.headers.set(
       "Set-Cookie",

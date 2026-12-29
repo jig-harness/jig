@@ -75,6 +75,8 @@ const orderFacts = (eligibility: unknown) => {
     String(eligibility ?? "null"),
   ) as PickupRecord | null;
   return JSON.stringify([
+    // Work says of an issue without a record that only a person starts it.
+    !value || Object.keys(value).length === 0,
     value?.waitingStage,
     value?.pickupPosition,
     value?.baseRefusal,

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { accountWaits } from "../../packages/dispatcher/src/host/account-waits.ts";
+import { claudeAccountRefusal } from "../../packages/harness/src/claude-refusal.ts";
 import {
   parseHostConfig,
   type Runner,
@@ -919,5 +920,26 @@ describe("dispatcher account waits", () => {
     const restarted = accountWaits(config);
     expect(restarted.get(key).wait).toBeUndefined();
     expect(restarted.get(otherKey).wait?.untilMs).toBe(reset);
+  });
+
+  test("waits until the weekly reset when a Claude refusal notice names the year", () => {
+    const atMs = Date.parse("2026-12-29T11:30:00Z");
+    const expectedMs = Date.parse("2027-01-03T09:00:00Z");
+    const stdout = `${JSON.stringify({
+      type: "result",
+      is_error: true,
+      result:
+        "You've hit your weekly limit · resets Jan 3, 2027, 10am (Europe/Amsterdam)",
+    })}\n`;
+    const refused = claudeAccountRefusal(stdout, atMs);
+    expect(refused).toEqual({ kind: "limit", resetsAtMs: expectedMs });
+    const waits = accountWaits();
+    const wait = waits.refusal(
+      "claude-year",
+      atMs,
+      refused?.kind === "limit" ? refused.resetsAtMs : undefined,
+      quotaWindows(claude),
+    );
+    expect(wait.untilMs).toBe(expectedMs);
   });
 });

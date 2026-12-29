@@ -1944,6 +1944,25 @@ make, use the entry's term instead.
   an acceptance into a decline, never the reverse, and the bar lives only in the
   repository's `.config/review-triage.yaml`
   ([triage rubric](plugin/skills/resolve-review-comments/references/triage-rubric.md#the-decline-ladder)).
+<a id="finding-grounds"></a>
+- **Finding grounds** — the four things a finding must show to be treated as
+  blocking: **where** (a concrete location), **what** (the code or text
+  quoted), **when** (the input, state or sequence that triggers it) and **so
+  what** (the consequence a user or operator would see). A finding that cannot
+  say what breaks and how is a question, not a blocking disposition. The
+  triaging pass records whether the four grounds are present, absent or
+  unreadable for every `high` or `blocker` finding, beside the severity it
+  read; the round record holds the reading, and the loop-economy report prints
+  the grounded share per reviewer with denominators and the simulated effect on
+  the ladder. Recording changes no triage outcome,
+  ladder verdict, park or exit code, and an unreadable or missing ground never
+  lowers a severity silently
+  ([M7](modules/M7-pr-lifecycle-review/README.md#core-pieces)).
+<a id="one-way-door"></a>
+- **One-way door** — a choice that is hard or impossible to reverse once
+  shipped: a published interface, a stored format or a migration. A design or
+  maintainability concern is advisory unless it concerns a one-way door
+  ([finding grounds](#finding-grounds)).
 - **Severity format** — how one automated reviewer writes a finding's
   severity: its login, the shape of the field (a bold word, a priority badge,
   one field of a pipe-delimited header) and how its words map onto Jig's
@@ -2498,6 +2517,10 @@ make, use the entry's term instead.
   reviewer analyzes the change. The *drive* handles the findings alongside
   feedback from other reviewers.
   See [managed review](design/hub-managed-review.md).
+- <a id="sarif"></a>**SARIF (Static Analysis Results Interchange
+  Format)** — a published JSON format in which analysis tools report what
+  they found and where.
+  See [managed review](design/hub-managed-review.md#what-a-reviewer-hands-over).
 - **Reference reviewer** — the reviewer Jig plans to ship to implement the
   *reviewer-evidence contract*, so a team with no AI reviewer of its own has
   one to drive against. It is ai-review, planned as `jig-harness/ai-review`
@@ -4437,6 +4460,11 @@ make, use the entry's term instead.
   workspaces, paths, receipts). A viewer whose grant lists repositories reads
   their public facts only, and counts made from those
   ([configuration](https://github.com/jig-harness/jig/blob/b3a8d39b8e4076dc4fb07c5ab69764d478a64eaa/plugin/CONFIGURATION.md#the-hubs-settings-file)).
+- **Team** (Hub) — groups of the identity provider and shared *machines* that
+  their members see in the *hub*. A group's entry in `groupGrants` turns this
+  view on with `"fleetScope": "team-scoped"` and `health.read` or `fleet.read`,
+  showing those machines' slots and work on that group's repositories while
+  hiding accounts and runner names ([Teams](packages/hub/README.md#teams)).
 - **Views API** — the protocol between the *dispatch dashboard*'s page and the server that
   serves it: a `hello` that names the protocol version, the viewer and each
   source's state; the reads that draw each view, Needs you and Running

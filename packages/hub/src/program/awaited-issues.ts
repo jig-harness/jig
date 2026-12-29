@@ -12,7 +12,7 @@ import {
   type SourceItemRef,
   trackerPartition,
 } from "../storage/index.ts";
-import type { KeyPlace } from "../storage/source-items.ts";
+import type { KeyMark, KeyPlace } from "../storage/source-items.ts";
 import type { MergesToSettle } from "../storage/take-over-pull.ts";
 import { RefusedCommand } from "./administration-input.ts";
 import {
@@ -24,9 +24,7 @@ import {
 
 const FIRST_MS = 600_000;
 const LONGEST_MS = 86_400_000;
-/** A read is stored a while after its own time, so each look at the new ones
- * begins this long before the last look. */
-const STORED_LATE_MS = 120_000;
+const FULL_PASS: KeyPlace = { eventId: "", revision: 0 };
 const ORDER: readonly AwaitedResult[] = ["unanswered", "elsewhere", "absent"];
 const hasRepo = (t: TrackerIssueSource, repo: string) =>
   t.teams.filter((m) =>
@@ -119,7 +117,7 @@ export function createAwaitedIssues(
   };
   const asked = new Map<string, Asked>();
   const retryKey = new Map<string, number>();
-  const recalledAtMs = new Map<string, number>();
+  const recalled = new Map<string, KeyMark>();
   /** The issues that ever had a key that a merge waits for, by its project and
    * the key. Only those keys are kept, since a site can have very many. */
   const holders = new Map<string, Set<string>>();
@@ -149,30 +147,29 @@ export function createAwaitedIssues(
     });
   }
 
-  /** Go through the keys that the reads of a site gave since a time. Between
+  /** Go through the keys that a site's reads gave from `start`. Between
    * two steps the Hub does its other work. Says whether it saw them all. */
   async function eachKeyRead(
     partition: string,
-    fromMs: number,
+    start: KeyPlace,
     signal: AbortSignal,
     see: (namespace: string, itemId: string, key: string) => void,
   ) {
-    let after: KeyPlace | undefined = {
-      atMs: fromMs,
-      eventId: "",
-      revision: 0,
-    };
+    let after: KeyPlace | undefined = start;
+    let mark: KeyMark | undefined;
     while (after && !signal.aborted) {
       const step = storage.issueKeysRead(partition, after);
+      if (step.reset) return { ok: false, reset: true as const };
       for (const { item, key } of step.keys) {
         const of = parseTarget({ partition, target: item });
         if (of?.kind === "issue" && of.namespace !== null)
           see(of.namespace, of.itemId, key);
       }
+      mark = step.mark ?? mark;
       after = step.next;
       if (after) await setImmediate();
     }
-    return !after;
+    return { ok: !after, mark };
   }
 
   /** Learn what the keys of each project ever began with, and who else had a
@@ -181,24 +178,27 @@ export function createAwaitedIssues(
   async function recall({ jira }: IssueSource, signal: AbortSignal) {
     if (!jira) return true;
     const partition = trackerPartition(jira.organizationId);
-    const atMs = nowMs();
-    const last = recalledAtMs.get(partition) ?? 0;
-    // A clock that was set back gives new reads an earlier time.
-    const fromMs = atMs < last ? 0 : Math.max(0, last - STORED_LATE_MS);
-    const isWhole = await eachKeyRead(
-      partition,
-      fromMs,
-      signal,
-      (ns, itemId, key) => {
+    const scan = (start: KeyPlace) =>
+      eachKeyRead(partition, start, signal, (ns, itemId, key) => {
         const slot = slotOf(jira.organizationId, ns);
         holders.get(slotOf(slot, key))?.add(itemId);
         const { prefix } = keyParts(key);
         if (!teamKeys.get(slot)?.prefixes.includes(prefix))
           remember(slot, prefix);
-      },
-    );
-    if (isWhole) recalledAtMs.set(partition, atMs);
-    return isWhole;
+      });
+    const saved = recalled.get(partition);
+    const inc = saved && (await scan({ after: saved }));
+    if (inc?.ok) {
+      if (inc.mark) recalled.set(partition, inc.mark);
+      return true;
+    }
+    if (inc && !inc.reset) return false;
+    recalled.delete(partition);
+    const full = await scan(FULL_PASS);
+    if (!full.ok || !full.mark) return full.ok;
+    const caught = await scan({ after: full.mark });
+    if (caught.ok) recalled.set(partition, caught.mark ?? full.mark);
+    return caught.ok;
   }
 
   /** Look for these keys in the whole history, all in one pass. `recall` adds
@@ -220,10 +220,10 @@ export function createAwaitedIssues(
         sites.set(n.p, n.t.organizationId);
       }
     for (const [p, site] of sites) {
-      const isWhole = await eachKeyRead(p, 0, signal, (ns, itemId, key) =>
+      const full = await eachKeyRead(p, FULL_PASS, signal, (ns, itemId, key) =>
         found.get(slotOf(slotOf(site, ns), key))?.add(itemId),
       );
-      if (!isWhole) return false;
+      if (!full.ok) return false;
     }
     for (const [name, ids] of found) holders.set(name, ids);
     return true;
@@ -446,8 +446,8 @@ export function createAwaitedIssues(
   ) {
     const prefix = `pull:${s.forgeId}:${repo}:`;
     const hasJira = Boolean(trackerKeys(s, repo).jiraSites?.length);
-    if (hasJira) await recall(s, signal);
-    if (signal.aborted) return { awaiting: [], toAdopt: [] };
+    if ((hasJira && !(await recall(s, signal))) || signal.aborted)
+      return { awaiting: [], toAdopt: [] };
     // Before a merge goes on with one issue, any other text in it that looks like
     // a key is held against the present keys of all projects.
     const lookAgain = async () => {

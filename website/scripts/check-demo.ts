@@ -2,7 +2,8 @@
  * Uses the live dashboard of the built site in Chromium (JIG_CHROMIUM or
  * Chrome on PATH) and presses its controls one by one, on the page and in both
  * frames, at a desktop's and a phone's width. It fails when
- *  - anything but a file of the built site is asked for;
+ *  - anything but a file of the built site is asked for, or the browser
+ *    reports an error, such as something the security policy blocks;
  *  - a press moves the page: its height, scroll position, headline, address
  *    or history;
  *  - an answer, a lifted hold or a merge cannot be asked for;
@@ -49,6 +50,9 @@ async function onlyOwnFiles(context: BrowserContext, origin: string) {
     if (own) return route.continue();
     problems.add(`asked for ${request.method()} ${url.href}`);
     return route.abort();
+  });
+  context.on("console", (message) => {
+    if (message.type() === "error") problems.add(message.text());
   });
   context.on("response", (response) => {
     if (response.status() >= 400)

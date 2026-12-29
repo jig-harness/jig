@@ -1,11 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -15,6 +9,7 @@ import {
   parseGroups,
   RENDERED,
 } from "./check-roadmap.ts";
+import { siteRoute } from "../website/src/lib/routes.ts";
 
 const root = join(import.meta.dir, "..");
 
@@ -50,34 +45,6 @@ const roadmap = `# Roadmap
 
 - **Jira store.** Short.
 `;
-
-/**
- * The string literals of the content loader's `pattern: [...]` array. Throws
- * on anything else in the array (a spread, a variable) or a non-array value,
- * so a list this cannot read fails the test instead of shrinking it.
- */
-function loaderPatterns(source: string): string[] {
-  const start = /\bpattern\s*:\s*\[/.exec(source);
-  if (!start) throw new Error("no `pattern: [` array in the loader");
-  const literal = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'|`([^`$\\]*)`/y;
-  const skip = /(?:\s|,|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/y;
-  const patterns: string[] = [];
-  let at = start.index + start[0].length;
-  for (;;) {
-    skip.lastIndex = at;
-    skip.exec(source);
-    at = skip.lastIndex;
-    if (source[at] === "]") return patterns;
-    literal.lastIndex = at;
-    const match = literal.exec(source);
-    if (!match)
-      throw new Error(
-        `the loader's pattern list holds something other than a string literal at offset ${at}`,
-      );
-    patterns.push(match[1] ?? match[2] ?? match[3] ?? "");
-    at = literal.lastIndex;
-  }
-}
 
 const problems = (
   r: string,
@@ -315,28 +282,17 @@ describe("roadmap-plan", () => {
     }
   });
 
-  test("reads the loader's patterns in any valid formatting", () => {
-    expect(
-      loaderPatterns(
-        `glob({ pattern: [\n  "a.md", // rendered\n  'b/*.md',\n  /* c */ \`c.md\`, ], base: "..", })`,
-      ),
-    ).toEqual(["a.md", "b/*.md", "c.md"]);
-    expect(() =>
-      loaderPatterns(`glob({ pattern: [...EXTRA, "a.md"] })`),
-    ).toThrow();
-    expect(() => loaderPatterns(`glob({ pattern: PATTERNS })`)).toThrow();
-  });
-
-  test("checks the documents the site renders", () => {
-    const config = readFileSync(
-      join(root, "website/src/content.config.ts"),
-      "utf8",
+  test("checks the documents the site has a page for", () => {
+    const own = ["ROADMAP.md", "CHANGELOG.md"];
+    const paged = [...new Bun.Glob("**/*.md").scanSync({ cwd: root })].filter(
+      (file) => !file.includes("node_modules/") && siteRoute(file) !== null,
     );
-    expect(
-      loaderPatterns(config).filter(
-        (p) => p !== "ROADMAP.md" && p !== "CHANGELOG.md",
-      ),
-    ).toEqual(RENDERED);
+    const checked = RENDERED.flatMap((pattern) => [
+      ...new Bun.Glob(pattern).scanSync({ cwd: root }),
+    ]);
+    expect(paged.filter((file) => !own.includes(file)).sort()).toEqual(
+      checked.sort(),
+    );
   });
 
   test("the repository's roadmap and plan agree", () => {

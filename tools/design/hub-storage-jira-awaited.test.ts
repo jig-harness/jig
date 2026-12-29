@@ -163,31 +163,35 @@ test("Row 6: ordinary or unserved text beside a served key never holds it back",
 });
 
 test("Row 7: underscore project key matches MY_PROJ-42 while ordinary fix_PROJ-42 extracts PROJ-42", async () => {
-  using f = recoveryFixture();
-  using on = await openMerges(f, {
-    configuredKey: "MY_PROJ",
-    jira: (path) =>
-      path === "/issue/MY_PROJ-42" || path === "/issue/25042"
-        ? shownIssue("25042", "MY_PROJ-42")
-        : refused(404),
-  });
-  await on.mergePull({
-    title: "Implement feature",
-    headRefName: "feat_my_proj-42",
-  });
-  expect(on.issue()).toBe(jiraWork("25042"));
-  expect(on.jiraRequests).toContain("/issue/MY_PROJ-42");
-  using f2 = recoveryFixture();
-  using on2 = await openMerges(f2, {
-    configuredKey: "PROJ",
-    jira: (path) =>
-      path === "/issue/PROJ-42" || path === "/issue/25042"
-        ? shownIssue("25042", "PROJ-42")
-        : refused(404),
-  });
-  await on2.mergePull({ title: "Bugfix", headRefName: "fix_proj-42" });
-  expect(on2.issue()).toBe(jiraWork("25042"));
-  expect(on2.jiraRequests).toContain("/issue/PROJ-42");
+  {
+    using f = recoveryFixture();
+    using on = await openMerges(f, {
+      configuredKey: "MY_PROJ",
+      jira: (path) =>
+        path === "/issue/MY_PROJ-42" || path === "/issue/25042"
+          ? shownIssue("25042", "MY_PROJ-42")
+          : refused(404),
+    });
+    await on.mergePull({
+      title: "Implement feature",
+      headRefName: "feat_my_proj-42",
+    });
+    expect(on.issue()).toBe(jiraWork("25042"));
+    expect(on.jiraRequests).toContain("/issue/MY_PROJ-42");
+  }
+  {
+    using f2 = recoveryFixture();
+    using on2 = await openMerges(f2, {
+      configuredKey: "PROJ",
+      jira: (path) =>
+        path === "/issue/PROJ-42" || path === "/issue/25042"
+          ? shownIssue("25042", "PROJ-42")
+          : refused(404),
+    });
+    await on2.mergePull({ title: "Bugfix", headRefName: "fix_proj-42" });
+    expect(on2.issue()).toBe(jiraWork("25042"));
+    expect(on2.jiraRequests).toContain("/issue/PROJ-42");
+  }
 });
 
 for (const held of [false, true])
@@ -310,6 +314,22 @@ for (const [label, conflictProject, conflictKey] of [
     expect(after.shown().cards[0]).toContain("OLD-42");
   });
 
+async function expectWaitingCard(
+  on: Awaited<ReturnType<typeof openMerges>>,
+  key: string,
+  headRefName: string,
+  message: string,
+) {
+  await on.mergePull({ title: `Fix ${key}`, headRefName });
+  expect(on.issue()).toBeUndefined();
+  expect(on.shown().text).toContain(key);
+  expect(on.shown().text).toContain(message);
+  await on.clock.advance(7 * DAY_MS + HOUR_MS);
+  await on.look();
+  expect(on.shown().cards).toHaveLength(1);
+  expect(on.shown().cards[0]).toContain(key);
+}
+
 test("Row 11 (deleted): stored OLD-42 deleted in Jira waits visibly with 7d Inbox card", async () => {
   using f = recoveryFixture();
   const clock = createScriptedClock({ wallMs: NOW_MS });
@@ -328,16 +348,12 @@ test("Row 11 (deleted): stored OLD-42 deleted in Jira waits visibly with 7d Inbo
   on.setJira((path) =>
     path === `/project/${PROJECT_ID}` ? projectRes("OLD") : refused(404),
   );
-  await on.mergePull({ title: "Fix OLD-42", headRefName: "fix/old-42" });
-  expect(on.issue()).toBeUndefined();
-  expect(on.shown().text).toContain("OLD-42");
-  expect(on.shown().text).toContain(
+  await expectWaitingCard(
+    on,
+    "OLD-42",
+    "fix/old-42",
     "Jira did not confirm the issue that once had this key.",
   );
-  await on.clock.advance(7 * DAY_MS + HOUR_MS);
-  await on.look();
-  expect(on.shown().cards).toHaveLength(1);
-  expect(on.shown().cards[0]).toContain("OLD-42");
 });
 
 test("Row 12: never-read former key ANCIENT-42 does not wait", async () => {
@@ -388,16 +404,12 @@ test("Row 14: known key PROJ-42 moved to another project waits with elsewhere re
       return refused(404);
     },
   });
-  await on.mergePull({ title: "Fix PROJ-42", headRefName: "fix/proj-42" });
-  expect(on.issue()).toBeUndefined();
-  expect(on.shown().text).toContain("PROJ-42");
-  expect(on.shown().text).toContain(
+  await expectWaitingCard(
+    on,
+    "PROJ-42",
+    "fix/proj-42",
     "Jira has it, but not for this repository.",
   );
-  await on.clock.advance(7 * DAY_MS + HOUR_MS);
-  await on.look();
-  expect(on.shown().cards).toHaveLength(1);
-  expect(on.shown().cards[0]).toContain("PROJ-42");
 });
 
 test("Row 15: Linear and Jira both serving the repo handle UTF-8, single-tracker, shared prefix, and dual keys", async () => {

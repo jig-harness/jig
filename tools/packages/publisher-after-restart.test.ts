@@ -1,6 +1,6 @@
 // Scope: what a later process of a host does with the kept result of a repair
 // round or a follow-up. The installed programs are killed in
-// repair-base.test.ts and after-merge.test.ts.
+// repair-base-kills*.test.ts and after-merge-kills.test.ts.
 import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import {
@@ -31,6 +31,7 @@ import {
   EnrollmentFailure,
   HubRefusal,
 } from "../../packages/protocol/src/enrollment-failure.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   BRANCH,
   Killed,
@@ -476,7 +477,11 @@ test("a result is kept with what is known of its run before the agent's exit is 
   const { offer, grant } = heldFollowup(request);
   await expect(
     finishExecution(
-      { config, ...effects },
+      {
+        config,
+        disk: openDisk(),
+        ...effects,
+      },
       {
         offer,
         grant,
