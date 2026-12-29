@@ -185,3 +185,40 @@ test("another expired wait keeps its sentence when a second wait has no room", (
   expect(reason).toStartWith("The checks did not finish in time, ");
   expect(reason.length).toBeLessThanOrEqual(256);
 });
+
+const BY_HAND = "Jig does not start it by itself. Choose Dispatch to start it.";
+const idleIssue = (more: Partial<WorkItem>) =>
+  rows.rowOf(
+    {
+      ...holder({ startsByHand: true, ...more }),
+      workId: "issue:forge:1:7",
+      item: {
+        ...holder({}).item,
+        kind: "issue",
+        partition: "tracker:forge",
+        prNumber: null,
+      },
+      repair: undefined,
+    } as unknown as WorkItem,
+    access,
+    1,
+  )?.reason;
+
+test("an issue with a rest or an asked retry has one sentence about what starts it", () => {
+  expect(idleIssue({})).toContain(BY_HAND);
+  expect(
+    idleIssue({
+      askedRetry: { askedAtMs: 0, linked: [], covering: [] } as never,
+    }),
+  ).not.toContain(BY_HAND);
+  const rest = idleIssue({
+    settled: {
+      prNumber: 8,
+      settlement: { outcome: "merged", mergeSha: "a".repeat(40) },
+      followup: "done",
+      restWanted: true,
+    } as never,
+  });
+  expect(rest).toContain("Choose Dispatch to start it.");
+  expect(rest).not.toContain(BY_HAND);
+});

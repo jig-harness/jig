@@ -49,7 +49,12 @@ import { retryPublicationObstacle, retrySlotObstacle } from "./retry.ts";
 import { settlementOf } from "./pull-settlement.ts";
 import { takeoverInTheWay } from "./merged-rest.ts";
 import { closedSinceDispatch } from "./source.ts";
-import { offerEvidenceMatches, pickupBlocked } from "./source-reads.ts";
+import { sourceItemOperations } from "./source-items.ts";
+import {
+  latestWatermark,
+  offerEvidenceMatches,
+  pickupBlocked,
+} from "./source-reads.ts";
 import { targetHeld, targetKey } from "./exclusive-target.ts";
 import {
   blockingControls,
@@ -66,6 +71,7 @@ import { questionsForOffer } from "./questions.ts";
 import { sourceItemOf } from "./work-id.ts";
 import {
   checkIssueReady,
+  issueRefusal,
   viewerDispatchOperations,
 } from "./viewer-dispatch.ts";
 
@@ -79,8 +85,11 @@ export interface PickupRecord {
   readonly wait?: OverlapWait;
   readonly baseRefusal?: string;
   readonly dispatchBaseRefusal?: string;
-  /** The open offer, if the evaluator made it and not a person's command. */
+  /** The open offer, if the evaluator made it and not a person's command. It
+   * stays while the attempt that claimed it runs. */
   readonly offerId?: string;
+  /** The issue is up for pickup, and its last offer was refused. */
+  readonly offerRefused?: true;
   /** Work could be offered except that no serving host could take it. */
   readonly waitingForHost?: true;
   /** The stage no serving host had room for. */
@@ -262,6 +271,45 @@ function obstacle(
   return pending.some((offer) => claimable(tx, offer, nowMs))
     ? refuse("already-offered")
     : unchanged;
+}
+
+/** Whether a person's dispatch of this issue would be accepted, as far as the
+ * Hub's own records tell. These are the rules of the dispatch itself, without
+ * those about its caller, its machine and what it reads anew. */
+export function dispatchAccepted(
+  tx: Queries,
+  workId: string,
+  nowMs: number,
+): boolean {
+  const ref = workId.startsWith("issue:") ? sourceItemOf(workId) : undefined;
+  const item =
+    ref && sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
+  if (!ref || !item || quarantined(tx, nowMs)) return false;
+  const [, sourceInstanceId = "", workspaceId = "", itemId = ""] =
+    workId.split(":");
+  const work = {
+    workId,
+    target: canonicalJson([ref.partition, ref.item]),
+    targets: [
+      { kind: "tracker-assignment", sourceInstanceId, workspaceId, itemId },
+    ],
+  } as const;
+  if (!obstacle(tx, work, nowMs).ok) return false;
+  const source = { partition: ref.partition, target: ref.item };
+  const watermark = latestWatermark(tx, source);
+  // An open issue of the forge states no workflow. A tracker's states one, and
+  // its Triage reads as a backlog here, which only the tracker can tell apart.
+  const { workflow } = item;
+  return (
+    watermark > 0 &&
+    workflow !== "backlogged" &&
+    !issueRefusal(
+      tx,
+      { workId, inputs: [{ ...source, watermark }] },
+      item,
+      workflow !== null,
+    )
+  );
 }
 
 /** The generation of this offer. The evaluator's answer holds only for the
