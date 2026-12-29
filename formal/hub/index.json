@@ -2166,11 +2166,12 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "dd3861d1e51c2ad05fb8cfff394c9a1066236eacd2961920d2c41f18ef5af2c1",
+      "specSha256": "358d419d212dc363b867e397398091e4c2ed2863db49230ecd6c021307046a00",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers this operation. The text now bounds how often a host starts over with new keys and a fresh challenge; what the Hub decides for one request is unchanged."
     },
     {
       "id": "OP-ID-03",
@@ -2202,11 +2203,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "6ef2659100e21471590be5b318853d9a32a5bb1b7e04d48cff6fda32bc6ba4e9",
+      "specSha256": "a7ce5b18dc60c52d2bbfe5a3c58b12a6b4a0c6471851b861886ff6a36e56e956",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
-      "issue": "#3690"
+      "issue": "#3690",
+      "unchangedReason": "No model covers this operation. The Hub now refuses a redemption whose request deadline has passed, so it only refuses more; one approval still gives at most one enrollment, and a host redeems again only after the Hub shows the approval as open."
     },
     {
       "id": "OP-ID-06",
