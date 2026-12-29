@@ -193,10 +193,15 @@ for (const title of ["Fix ENG-999 and PROJ-999", "Fix PROJ-999 and ENG-999"])
     expect([
       ...(on.hub.changedWorkSince(serial, 10)?.work.keys() ?? []),
     ]).toContain(PULL_WORK);
+    // Linear has no result to show, so its key must not hide what Jira said.
+    expect(on.shown().text).toContain("waits for PROJ-999");
+    expect(on.shown().text).toContain("Jira showed no such issue.");
     await on.clock.advance(7 * DAY_MS + HOUR_MS);
     await on.look();
     expect(on.shown().cards).toHaveLength(1);
-    expect(on.shown().cards[0]).toContain("PROJ-999");
+    expect(on.shown().cards[0]).toContain(
+      "PROJ-999 is not known (Jira showed no such issue)",
+    );
   });
 
 test("a new wait record alone changes the row of its merge", async () => {

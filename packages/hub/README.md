@@ -2577,7 +2577,9 @@ key, or by a single stored issue ID that a fresh read confirms; when Jira's
 answer and stored reads name different issues, the merge waits. It also waits
 when Jira finds the issue in a project that does not serve the repository; an
 issue that moved to another project of the repository is linked there. Each key
-is judged by itself so ordinary text beside a proven key never delays it. Work
+is judged by itself so ordinary text beside a proven key never delays it. If a
+Linear team and a Jira project of one repository share a prefix, an issue that
+the Hub already read from one of them counts, and the other is not asked. Work
 shows the awaited key, the last Jira result, and the next retry time; after
 seven days without proof, the merge gets an Inbox card with the key and last
 result that survives restarts until Stop clears it.

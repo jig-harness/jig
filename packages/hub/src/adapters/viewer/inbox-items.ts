@@ -24,6 +24,7 @@ import {
 } from "../../storage/work-id.ts";
 import {
   attemptDeclineOf,
+  AWAITED_RESULTS,
   awaitsApproval,
   isFollowup,
   isPublished,
@@ -394,7 +395,10 @@ function unprovenEntry(work: WorkItem, repoId: string): RankedItem | undefined {
   const { workId, followupAwaits: a, changedAtMs, controls } = work;
   if (a?.againAtMs !== null || controls.includes("stop")) return undefined;
   const inboxId = inboxSubjectId("followup-manual", workId);
-  const msg = `Follow-up needs a person, ${a.key} is not known: ${itemName(work)}`;
+  const said = a.result
+    ? ` (${AWAITED_RESULTS[a.result].replace(/\.$/, "")})`
+    : "";
+  const msg = `Follow-up needs a person, ${a.key} is not known${said}: ${itemName(work)}`;
   return {
     rank: 2,
     item: {

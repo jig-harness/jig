@@ -86,7 +86,7 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
 }
 
 /** Why nobody follows up the merge of a listed author yet. */
-const AWAITED_RESULTS: Record<AwaitedResult, string> = {
+export const AWAITED_RESULTS: Record<AwaitedResult, string> = {
   absent: "Jira showed no such issue.",
   unanswered: "Jira gave no usable answer.",
   unconfirmed: "Jira did not confirm the issue that once had this key.",

@@ -230,7 +230,9 @@ function liveAwaited(
     facts.managedBase !== item.approval?.baseRef
   )
     return undefined;
-  const [key] = awaitedKeys(db, item, facts.headBranch?.name ?? "", repo, tk);
+  const keys = awaitedKeys(db, item, facts.headBranch?.name ?? "", repo, tk);
+  // A key of Linear in front has no result and must not hide the recorded one.
+  const key = keys.find((k) => k === rec?.key) ?? keys[0];
   if (key === undefined) return undefined;
   const last = rec?.key === key ? rec : { key };
   return hasKeyPrefix(db, repo, keyParts(key).prefix, tk)
