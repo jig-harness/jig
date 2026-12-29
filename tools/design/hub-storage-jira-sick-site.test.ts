@@ -89,8 +89,9 @@ const isQuotaMode = (mode: AnswerMode) =>
 const isOutageMode = (mode: AnswerMode) =>
   mode === "500" || mode === "timeout" || mode === "connection-refused";
 
+/** A 401 refuses the token for the whole site, so the reader asks no more. */
 const isAccessCheckOnPoll = (mode: AnswerMode) =>
-  mode === "401" || mode === "403" || mode === "404";
+  mode === "403" || mode === "404";
 
 function json(
   body: unknown,
@@ -378,12 +379,7 @@ async function runMatrixRow(
   const expectsQuota =
     isQuotaMode(issueMode) || (siteChecked && isQuotaMode(siteMode));
   const expectsRefused =
-    (issueMode === "401" && !siteChecked) ||
-    (siteChecked && siteMode === "401") ||
-    (issueMode === "401" &&
-      siteChecked &&
-      siteMode !== "200" &&
-      siteMode !== "bad-body-shape");
+    issueMode === "401" || (siteChecked && siteMode === "401");
 
   let ownedFixture: ReturnType<typeof recoveryFixture> | undefined;
   let ownedProcess: Awaited<ReturnType<typeof startOutbound>> | undefined;

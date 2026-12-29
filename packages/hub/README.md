@@ -249,6 +249,13 @@ Keep these rules, because no database server enforces them:
 A refused log ends the command with one line: the cause, the file and the next
 step. A Hub that already serves [pauses](#when-the-hub-pauses) instead.
 
+SQLite reports most reads that the disk refuses exactly like damage, so the Hub
+cannot always tell the two apart. Its line then says so. Check the disk, for
+example with `journalctl -k` for its read errors, and run the command once more.
+A refused start serves nothing, and starting again loses nothing. Only if it says
+the same again, take the step that the line names. If it names another cause,
+follow that one.
+
 An error in background work that nothing waits for does not end a serving Hub.
 Its log has `hub.stray-error` with the kind of the error and the places in the
 code it came from. `hub.fatal` is the last line of a Hub that ended by an exit
@@ -260,9 +267,9 @@ start.
 | `log-missing` | There is no log, or the database was used with another one. |
 | `log-leftovers` | A log that is gone left files at this path. If a kill or a power failure just ended the command that was making the log or its copy, and the file ending in `-note` is the only one there, move it away and run the command again. |
 | `log-exists` | Another `provision` was faster. For `rebuild-log`: there is a log already, which an earlier `rebuild-log` may have made before a full disk ended it. |
-| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. |
+| `log-invalid` | The file is not a recovery log, or it is damaged. The line names the synchronous copy when it fails its check and the log passes its own. One failed read of the disk can look the same. |
 | `log-moved` | The log was made at another path. |
-| `log-replaced` | The file is not as the Hub left it. |
+| `log-replaced` | The file is not as the Hub left it. One failed read of the disk can look the same. |
 | `log-older` | The log misses runs of this database. `restore` refuses it too. |
 | `log-foreign` | The log belongs to another Hub. |
 | `log-insecure` | Another account owns the log, can open it, or can write in its directory. |
@@ -1863,8 +1870,9 @@ turn, with its lease kept, and its agent starts that much later. A repair round
 goes before other work that waits. An attempt asks GitHub what it needs, such as
 a missing commit, before it waits for its turn, so a slow answer there holds up
 only other fetches of the same clone. A pickup that waits when the dispatcher is
-stopped gets its try back, once across stops and lapsed leases; a follow-up
-spends one of its three. On a host whose disk keeps up, allow more at once with
+stopped gets its try back, once across stops and lapsed leases; for a follow-up,
+the first such end in a row is free, and each later one spends one of its three
+tries. On a host whose disk keeps up, allow more at once with
 `"preparations": 2` in the host's configuration (at most 200).
 
 When a command fails, the agent is not started and the attempt is spent. The
@@ -2471,7 +2479,8 @@ pull request that this Hub did not write also keeps it from being offered.
 Right before the offer, and again before the host starts its agent, the Hub
 reads the pull request and its issue once more. If it cannot read them, or
 cannot see all their labels, it offers and starts nothing until a later read
-succeeds.
+succeeds. After a read that failed, such as for a spent request budget, it asks
+again by itself once the wait is over, also when an attempt has failed by then.
 
 The title or the branch of such a merge can name a Linear issue, such as
 `ENG-42`, that the Hub has not read as an issue of the repository. This counts
@@ -2862,9 +2871,31 @@ and the comment says why. The publisher looks again just before it closes. A
 revert that comes after the comment shows in the result of the attempt.
 
 A hold or a stop on the pull request or on its issue, or the issue's label
-`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails or its host ends, the Hub offers
+`jig:hold`, keeps the follow-up from starting or writing. When an attempt fails, the Hub offers
 another one, three in all. Then a person takes over, or asks for one more with
 `jig hub work retry pull:<forge>:<repository ID>:<number> --expected-revision <revision> --key <key>`.
+
+An attempt that something outside cut off costs no try: its host stopped or
+died, its lease lapsed, or its evidence could not be read before its deadline.
+Only the first of such ends in a row is free, and each later one costs a try, so
+the last try is offered once more and not for ever. Six attempts are the most
+that one merge gets by itself with an agent. Twelve attempts in a row that end
+before an agent starts also bring a person.
+
+A finished follow-up waits while its evidence cannot be read, for example
+because the request budget is spent. Each single look stays unchanged: the same
+reads in the same order, four seconds for each call and five seconds for the
+worker's wait. When a look ends unread—a call over four seconds, a spent
+budget, an unreachable Hub, unreadable threads, or no answer within five
+seconds—the worker keeps its finished result, drops any late answer by its
+question's ID, and asks again up to ten times across the time left before the
+attempt's deadline, keeping its place on the host meanwhile. The Hub then
+writes the result once. Evidence that did change (stale revision, hold, or
+close) is still refused and never asked again. When the evidence stays unread
+until the deadline or after ten looks—including a source that stays slower than
+five seconds in all for the rest of the run—the result is lost and the
+follow-up is offered again after the wait. Update the Hub and its hosts for all
+of this: with an older one on either side a finished result can still be lost.
 
 When a request limit of Linear or GitHub keeps the agent from starting, the
 host gives the attempt back at once and names the time when the limit ends. The
@@ -2898,7 +2929,10 @@ has one of these recoveries:
   Then the Inbox tells a person. Other endings can count toward the same N: on
   an issue, a lapse and a shutdown share one returned try, and on a repair
   round any two rounds whose agents started on one head reach a person,
-  however each ended.
+  however each ended. On a follow-up, the first of the endings in a row that
+  something outside caused is free: a lapse, a shutdown, or evidence that could
+  not be read. A follow-up that goes on also reaches a person after twelve
+  attempts in a row that started no agent.
 - **a person**: the Inbox tells a person at once.
 - **Work only**: Work says why it waits, and nobody is told.
 
@@ -2913,8 +2947,8 @@ These endings came before an agent started:
 | Ending | What happened | An issue | A repair round | A follow-up |
 | --- | --- | --- | --- | --- |
 | `released:refused-before-launch` | Its machine refused to start it | a person | 3 tries, then a person | 3 tries, then a person |
-| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
-| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 3 tries, then a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 3 tries, then a person | 4 tries, then a person |
 | `released:tracker-rate-limited` | A request limit kept it from starting | goes on | 3 tries, then a person | goes on |
 | `released:source-ineligible` | Its machine found the item held or closed | 3 tries, then a person | 3 tries, then a person | 3 tries, then a person |
 | `released:runner-budget-exhausted` | The agent's account had no budget left | goes on | goes on | goes on |
@@ -2929,8 +2963,9 @@ These came after its launch was recorded:
 | `aborted` | The attempt was broken off | a person | 2 tries, then a person | 3 tries, then a person |
 | `refused` | The machine refused to publish the result | a person | a person | a person |
 | `asked` | The agent asked a question; one on a repair round cannot | a person | 2 tries, then a person | a person |
-| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
-| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 3 tries, then a person |
+| `released:host-shutdown` | Its machine shut down | 2 tries, then a person | 2 tries, then a person | 4 tries, then a person |
+| `released:lease-lapsed` | Its machine went away | 2 tries, then a person | 2 tries, then a person | 4 tries, then a person |
+| `released:tracker-rate-limited` | Its evidence could not be read before its deadline | a person | 2 tries, then a person | 4 tries, then a person |
 | `released:runner-budget-exhausted` | The runner found no budget on its account | goes on | 2 tries, then a person | 3 tries, then a person |
 | `released:runner-tool-unavailable` | The runner missed a tool | goes on | 2 tries, then a person | 3 tries, then a person |
 | `released:stopped` | Its machine was told to stop | a person | 2 tries, then a person | 3 tries, then a person |
@@ -3140,9 +3175,10 @@ new grant has a higher revision.
 ### People of the company's identity provider
 
 People can sign in with one [OpenID Connect](../../GLOSSARY.md#oidc) provider,
-and the Hub decides what each of them may do. The settings need
-`"authMode": "both"` and a `dashboardOrigin` with HTTPS, and every one of them
-is required:
+and the Hub decides what each of them may do. For Okta, hand
+[Connect Okta](../../docs/runbooks/connect-okta.md) to the Okta administrator.
+The settings need `"authMode": "both"` and a `dashboardOrigin` with HTTPS, and
+every one of them is required:
 
 ```json
 "oidc": {
@@ -3247,10 +3283,39 @@ what it gives.
 - Somebody with neither gets a page that says so, and the Hub keeps nothing
   about them.
 - A changed mapping counts when the Hub starts with it. A changed `issuer` or
-  `groupClaim` also ends every session that was opened by signing in.
+  `groupClaim` also ends every session that was opened by signing in, and the
+  tokens made in them. Tokens that you made on the server go on, and so does
+  whoever comes in through the front.
 - `POST /auth/logout-all` ends all of a person's sessions and the tokens made
   from them. The provider's own session goes on, so signing in again may ask
   for no password.
+
+#### Turn company sign-in off
+
+On a machine that the installer set up, follow
+[its own steps](../../tools/hub-install/README.md#turn-company-sign-in-off).
+Anywhere else, change both files and then restart the Hub and the front:
+
+1. In `hub.json`, take out `oidc` and the `auth` listener, and set `authMode` to
+   `"front"`.
+2. In `front.json`, take out `hubAuthSocketPath`.
+3. Once both run again, delete the file that `clientSecretFile` named. A Hub that
+   still has `oidc` does not start without it.
+
+A Hub that starts without `oidc` ends every session that signing in opened and
+the tokens made in them, and forgets those people's devices for notices. Turning
+it on again brings none of them back: everybody signs in anew. Until the Hub has
+started again, the old settings count, whatever `hub.json` and `doctor` say.
+
+- **Who still gets in:** the front's own viewers, as before. A token that you
+  made on the server with `token` for one of the company's people also goes on,
+  and so does one that they renewed from it, for at most 24 hours.
+  `viewers hub.json` lists it, and `revoke hub.json token <token ID>` ends it.
+- **What stays:** each person's name, what `allow` gave them, and each
+  revocation. They count again when it is turned on with the same `issuer`. With
+  another one everybody has a new name, and neither counts.
+- **At the provider,** remove the application or its secret yourself. The Hub
+  tells the provider nothing.
 
 ### Follow the work
 
@@ -3758,7 +3823,8 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
 
 - **The token file** has the form of the Hub's other token files: an OAuth
   access token on the first line and, when it ends by itself, its end on the
-  second. Only its owner may read it (mode `600`). The Hub sends it as `Bearer`
+  second. [Signing in to Jira](#signing-in-to-jira) keeps such a file. Only its
+  owner may read it (mode `600`). The Hub sends it as `Bearer`
   to `https://api.atlassian.com/ex/jira/<cloudId>` and nowhere else, and reads
   the file again for each request, so a new token needs no restart. The token
   needs the scopes `read:jira-work` and `read:jira-user`.
@@ -3769,8 +3835,9 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   the read of the token's profile. Only answers that the Hub can use count, to
   reads that began after the last refusal, with the token that the file holds
   now. An answer for a single issue is not enough. The Hub's next search for
-  changes asks both, at most five minutes later. A new token waits for that too,
-  also when the one before it worked. During this wait Health can show Jira as
+  changes asks both, at most five minutes later. A new token needs that too,
+  also when the one before it worked, so the Hub looks at the file every ten
+  seconds and searches as soon as it holds another token. During this wait Health can show Jira as
   ok. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
@@ -3806,7 +3873,10 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly. A single issue that Jira cannot read does not open the site's
+  directly. An issue counts as changed when its time or one of the facts that the
+  Hub keeps of it is another one than in the search, such as its key after a
+  rename of the project, or a blocker that closed in a project the Hub does not
+  serve. Jira does not have to move the issue's own time for these. A single issue that Jira cannot read does not open the site's
   circuit breaker or stop the listing: the other issues go on, Health stays
   `ok` and names how many issues could not be read, and after a direct issue
   failure the Hub checks the site itself so a real outage still opens
@@ -4376,11 +4446,267 @@ and owner) and once when it ends (`state: answered`). The refusal is kept in
 memory. After a restart an alarm raised before it neither clears nor repeats
 until GitHub answers again.
 
+The Jira sign-ins that this machine keeps have an alarm of their own
+([Signing in to Jira](#signing-in-to-jira)), logged with `source: jira-sign-in`
+and `action: read-sign-in-status`. A renewal that works does not end the alarm
+for a token that Jira refuses, nor the other way round.
+
 The key of a tracker beside GitHub, such as Linear, is told the same way: in the
 log, as `refused` under [Source reads](#source-reads) with what to do, and with
 one alarm and one all-clear through Web Push. They reach viewers with
 `health.read` for a repository that one of the tracker's teams goes to, or for
 any repository when a team goes to none.
+
+### Signing in to Jira
+
+The Hub is to read Jira Cloud through a [3LO app](../../GLOSSARY.md#3lo-app)
+([design](../../design/hub-jira.md#signing-in)). `sources.jira`
+([Reading issues from Jira Cloud](#reading-issues-from-jira-cloud)) reads the
+token that this sign-in keeps: its `tokenFile` is
+`/var/lib/jig-jira/<cloudId>-read/token`. Its `projects` and the `projects` of
+the sign-in below name the same ones; after a project's key was renamed, change
+both and consent again.
+
+An access token ends after about an hour. A new one costs the refresh token,
+which Atlassian replaces at every use. `renew-tokens` alone uses it. The Hub or
+dispatcher gets a file with the access token and its end, as
+[for GitHub](#renewing-the-github-tokens), and never sees the refresh token or
+the app's secret.
+
+Everything lies in one folder for each site and app,
+`/var/lib/jig-jira/<cloudId>-read` or `-write`. No setting changes that place.
+
+| File | Holds | Who reads it |
+| --- | --- | --- |
+| `client-secret` | the app's secret | root |
+| `sign-in.json` | the refresh token and what the consent was checked against | root |
+| `status.json` | how the sign-in stands, without a secret | root |
+| `token` | the access token and its end | the one account that `reader` names |
+
+Set it up as root on the machine that keeps the sign-in: the Hub's for the
+`read` app, the dispatcher's own for its `write` app. The program is the copy in
+`/usr/local/lib/jig-renew-tokens` from the section above.
+
+1. **The app.** Signed in to Atlassian as the account made for the Hub, create
+   an OAuth 2.0 (3LO) app with the resource-level grant and the scopes
+   `read:jira-work` and `read:jira-user`; a write app also needs
+   `write:jira-work`. Its callback is
+   `<dashboardOrigin>/sources/jira/callback`. That account gets a role on the
+   served projects only, and administers nothing. For a write app the role must
+   not allow deleting issues, or other people's comments, attachments or
+   worklogs: Jira cannot take that out of `write:jira-work`, which covers
+   creating, editing and deleting alike, so the account's role is what forbids
+   it. An account that may do one of these anywhere is refused.
+2. **The folder and the secret.** `cloudId` is the site's, which
+   `https://<site>.atlassian.net/_edge/tenant_info` names. The folder and every
+   directory above it belong to root, are no links, and nobody else may write
+   there, or nothing is read, sent or written:
+
+   ```sh
+   install -d -m 755 -o root -g root /var/lib/jig-jira
+   install -d -m 711 -o root -g root /var/lib/jig-jira/<cloudId>-read
+   install -m 600 -o root -g root <file with the secret> /var/lib/jig-jira/<cloudId>-read/client-secret
+   ```
+
+   Then delete the file it came from. Leave `/var/lib/jig-jira` out of copies and
+   backups: two machines that renew one sign-in end it for both, and a refresh
+   token from a copy that is older than ten minutes ends it too. After a restore
+   of the whole disk, run `consent-jira` again. The Hub's own backup does not
+   hold this folder.
+3. **The configuration**, in `/etc/jig/jira-read.json`. `projects` are the keys
+   of the served projects, and `reader` is the number of the account that the
+   Hub (for a write app, the dispatcher) runs as: `id -u <account>`:
+
+   ```json
+   {
+     "jira": {
+       "app": "read",
+       "cloudId": "<the site's cloud ID>",
+       "clientId": "<the app's client ID>",
+       "callback": "https://hub.example.com/sources/jira/callback",
+       "projects": ["ABC"],
+       "reader": 998,
+       "hub": "<the Hub's configuration>"
+     }
+   }
+   ```
+
+   `hub` is for the machine of a running Hub that has `sources`. The Hub then
+   shows when the sign-in needs you and, once it has `sources.jira`, each
+   renewal takes its requests from its hourly budget for Jira sign-ins, 240. Leave it out on another
+   machine: the status file and the journal say it there.
+4. **The consent:**
+   `bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js consent-jira /etc/jig/jira-read.json`
+   prints Atlassian's address. Open it in a private window, sign in as the
+   account made for the Hub and accept. Copy the address the browser is then
+   sent to and paste it into the command within ten minutes; its page need not
+   load.
+
+   On the machine of a running Hub, add `--hub <the Hub's configuration>` and
+   `--person <your name at the front>`, such as `alice@example.com`. The
+   command then goes on by itself when the browser comes back through the
+   [front](../front/README.md): the Hub hands the code to the command that made
+   the `state` in that address, once and within ten minutes. It keeps the code
+   in memory only, and could not use it without the app's secret. Only the
+   browser of the person you named finishes or refuses this consent. That person
+   must be on the private network and one whom this Hub
+   [lets in](#let-a-viewer-in), and the Hub must trust a front (`authMode`
+   `front` or `both`). Wherever that does not work, pasting the address does.
+
+   Before it keeps anything, the command checks that the token reaches exactly
+   this site with exactly these scopes, that the account does not administer the
+   site, that a write app's account may neither delete nor administer in any
+   project, and that it reaches the named projects and no other. It asks you to
+   confirm the account. From then on only that account may consent on this
+   machine. A write app's first consent needs `--account <account ID>`, the one
+   that the read app's consent showed.
+5. **The unit and its timer,** one instance for each configuration, and one
+   configuration for each site and app. The unit of the GitHub tokens cannot
+   write to `/var/lib/jig-jira`, and `renew-tokens` refuses a GitHub token there:
+
+   ```ini
+   # /etc/systemd/system/jig-renew-jira@.service
+   [Unit]
+   Description=Keep the Jira sign-in of the %i app
+   Wants=network-online.target
+   After=network-online.target
+
+   [Service]
+   Type=oneshot
+   ExecStart=/usr/local/bin/bun --no-env-file --no-install /usr/local/lib/jig-renew-tokens/main.js renew-tokens /etc/jig/jira-%i.json
+   TimeoutStartSec=3min
+   CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE
+   NoNewPrivileges=yes
+   PrivateTmp=yes
+   ProtectSystem=strict
+   ReadWritePaths=/var/lib/jig-jira
+   ```
+
+   ```ini
+   # /etc/systemd/system/jig-renew-jira@.timer
+   [Unit]
+   Description=Look after the Jira sign-in of the %i app every minute
+
+   [Timer]
+   OnCalendar=minutely
+   AccuracySec=1s
+   Persistent=true
+
+   [Install]
+   WantedBy=timers.target
+   ```
+
+   `systemctl daemon-reload`, then
+   `systemctl enable --now jig-renew-jira@read.timer`.
+
+A run renews once half of the token's life is over, and otherwise sends nothing.
+Atlassian takes a used refresh token again for ten minutes, so keep the timer at
+one minute: a run that was cut short, or whose answer was lost, is repeated by
+the next one. During an outage the runs slow to one request in about three
+minutes after the first ten, and never stop.
+
+Every new token passes the checks of the consent before the reader gets it: the
+site, the scopes, the account, its rights and the served projects. When one does
+not pass, or Atlassian refuses the renewal, that is written into `sign-in.json`
+and the reader's token is removed. A run that is stopped between the two is
+finished by the next one, without asking Atlassian. The next try comes after one minute, then after two, four and so on up to
+an hour. Once the cause is gone, a try brings a token again. An answer that says
+nothing about the sign-in, such as a 503, leaves the token that passed. A
+changed `projects` list needs `consent-jira` again. A token that Atlassian gave
+out before still follows the account's rights in Jira until it ends, so take a
+right away in Jira first.
+
+A renewal takes five requests to Atlassian, or more with many projects. When the
+Hub's budget is spent, nothing is sent until the next hour. A Hub that does not
+answer or cannot count now holds no renewal back. When the Hub could not be
+asked, the journal says `jira-hub-not-asked` with a `code`
+(`invalid-configuration` for a `hub` that cannot be used, or `hub-unreachable`)
+and the `problem` behind it, such as `timeout` for an answer that took longer
+than three seconds.
+
+Of the Hub's configuration, the renewal and `consent-jira --hub` use only
+`instanceId` and `databasePath`, or `statePath` for a database in PostgreSQL.
+They open none of the files that it names, so `databaseUrlFile` stays readable
+by the Hub's own account alone.
+
+`status.json` holds the site, the account, the last renewal and a state:
+
+| State | Meaning | What to do |
+| --- | --- | --- |
+| `signed-in` | The token is good. | Nothing. |
+| `waiting` | No renewal comes through, since when and why. | Nothing: it passes by itself. |
+| `refused` | Atlassian or a check refuses, or a file is not as it must be. | Correct what the reason names. |
+| `ended` | Atlassian ended the consent. | Consent again. |
+
+With `hub` set, `refused` and `ended` also show under
+[Source reads](#source-reads) as "Needs a person" and send one alarm through Web
+Push, and one all-clear when it is over. They reach viewers with `health.read`
+for any repository, so they say only that a Jira sign-in needs a person; the
+reason is in `status.json` and the journal. Every run tells the Hub how all the sign-ins
+below `/var/lib/jig-jira` stand, so a Hub that has just started sends no
+all-clear for one that still needs somebody. A sign-in without its `token`, or
+whose status cannot be read or written, as on a full disk, needs somebody too:
+its `status.json` is then empty, and the journal has the reason. Remove the
+folder of a sign-in that you gave up, or its last state goes on counting.
+
+A folder that others may change and a lock that does not end leave the status as
+it was; the run then fails and its journal names the reason. A damaged
+`sign-in.json` cannot be mended: remove it and run `consent-jira` with
+`--account` and the ID of the account made for the Hub, so that no other account
+can take its place.
+Atlassian ends the consent when the password changes, somebody revokes it, or
+nothing renews for 90 days. The reader's token is then removed, the runs send
+nothing more, and the journal says `jira-sign-in-ended` once. Run `consent-jira`
+again with the same account.
+
+**When a file was stolen,** or may have been: signed in as the account made for
+the Hub, remove the app under *Connected apps* in the Atlassian account. That
+ends the refresh token and every copy of it; an access token that is already out
+may work for up to an hour more, so take the account's role in the projects away
+for that time if it matters. Then make a new client secret in the developer
+console and put it into `client-secret` as in step 2: assume that the old one
+is known, whichever file it was. Remove `sign-in.json` and `token`, and
+run `consent-jira` with `--account` and the ID of the account.
+
+**Going back to a release before this one.** Before the older Hub starts, take an
+entry with the key `jira-sign-in` out of `sources.breakers`: the older Hub refuses
+to start with a key that it does not know. If you also put the older program into
+`/usr/local/lib/jig-renew-tokens`, disable the timer first: that program refuses
+the configuration of a Jira sign-in, and the token ends within the hour.
+
+**What this does not protect against:**
+
+- **Root on this machine,** and whoever reads its disk: the files are not
+  encrypted. The token is also in the memory of the programs that use it.
+- **A token that is already out.** Removing the file does not end it at
+  Atlassian: a reader that kept a copy can use it until its end, within the
+  account's rights in Jira.
+- **A stop between Atlassian's refusal and the note of it,** or, on a full disk
+  that takes no note, before the token is removed. The next run finds the
+  refusal only by asking again; until Atlassian can be asked, the reader keeps
+  the token that passed before, at most until its end in about an hour.
+- **The person at the browser.** The callback proves whose browser came back, not
+  that they wanted to: a link made with this consent's `state` can end it, and
+  it is started again. A pasted address proves nobody. At the first consent the
+  operator's `yes`, and for a write app `--account`, say which account is right.
+  The address with the used code stays in the browser's history; a private window
+  forgets it. Refusing a new consent leaves an earlier one as it is.
+- **Accounts that may use the Hub's administration socket.** They can spend the
+  hour's requests, or say that a sign-in is well until the next run.
+- **A wrong `hub`,** or a Hub that is not there. The renewals then go on without
+  its budget and without an alarm.
+- **An answer lost just before the budget ends.** If the next hour begins more
+  than ten minutes later, Atlassian may refuse the used refresh token, and
+  somebody has to consent again.
+- **A clock that is set back.** It ends the waits after a refusal early, and the
+  Hub's budget may grant nothing until the clock has caught up.
+- **Two runs in the same moment.** While one sign-in is just being refused,
+  another one's run can tell the Hub that all is well. The next run corrects it,
+  with a second alarm.
+- **A timer that stopped.** Nothing tells the Hub: watch the unit as you watch
+  others on this machine. A Hub with no repository has nobody to alarm.
+- **A second machine with a copy of the files.** Both renew, and Atlassian ends
+  the sign-in for both. A copy of the Hub's database holds none of these files.
 
 ### Source reads
 

@@ -12,7 +12,12 @@ import {
   refuse,
   storedInteger,
 } from "./connection.ts";
-import { FOLLOWUP_ARMS, followupOfAttempt, followupState } from "./followup.ts";
+import {
+  failedReadDue,
+  FOLLOWUP_ARMS,
+  followupOfAttempt,
+  followupState,
+} from "./followup.ts";
 import { announce } from "./offers.ts";
 import {
   managedNumbers,
@@ -156,7 +161,8 @@ export function followupOfferOperations(
       });
     },
 
-    /** The merged pull requests of a repository whose follow-up can be offered. */
+    /** The merged pull requests of a repository whose follow-up can be offered,
+     * also after the merge or its issue is read again. */
     followupsToOffer(forgeId: string, repositoryId: string): readonly string[] {
       return readQuery(() => {
         const nowMs = now();
@@ -168,13 +174,16 @@ export function followupOfferOperations(
         return read
           .all<{ number: string }>(managedNumbers(forgeId, repositoryId))
           .map(({ number }) => `pull:${forgeId}:${repositoryId}:${number}`)
-          .filter(
-            (workId) =>
-              followupState(read, workId, nowMs, {
-                openings: () => openings(workId),
-                dueOnly: true,
-              })?.kind === "due" && !isPullOffered(read, workId, nowMs),
-          );
+          .filter((workId) => {
+            const state = followupState(read, workId, nowMs, {
+              openings: () => openings(workId),
+              dueOnly: true,
+            })?.kind;
+            const isWanted =
+              state === "due" ||
+              (state === "held" && failedReadDue(read, workId, nowMs));
+            return isWanted && !isPullOffered(read, workId, nowMs);
+          });
       });
     },
 
