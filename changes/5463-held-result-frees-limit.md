@@ -8,5 +8,6 @@
   its result. The result is published once when the hold ends, and `limit` still
   bounds the agents that run. **Consumer action:** advised at machine.
   Waiting results still count toward the slots approved at a host's enrollment.
-  If a host is enrolled with no more slots than its `limit`, join it again with
-  more, so that it gets new work while results wait.
+  If a host is enrolled with no more slots than its `limit`, drain it, leave and
+  join it again with more slots
+  ([steps](../packages/hub/README.md#change-a-hosts-enrolled-slots)).

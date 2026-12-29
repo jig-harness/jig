@@ -923,6 +923,81 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Change a host's enrolled slots
+
+The slot count approved at enrollment cannot be changed with `grant`, and `join`
+refuses a host while its enrollment file is still on disk (`already-enrolled`).
+To raise or lower a host's enrolled slots, leave and join again:
+
+1. **Drain and stop the host.** Pause new claims with
+   `main.js pause --config host.json`, wait for running agents to finish and
+   publish or stop every waiting result (check `proposals` on the host — pass
+   `proposals --state "$state_dir"` when the host uses a state directory other
+   than `~/.jig/dispatcher/` — and Work on the Hub). Then stop the dispatcher
+   (`systemctl --user stop jig-dispatcher`). Note the host's ID, scope and
+   `ownerEligible` from `hosts hub.json` on the server; on the host,
+   `status --instance "$hub_instance_id"` (passing the Hub's instance ID, plus
+   `--state "$state_dir"` for a custom state directory) also prints the host's
+   ID.
+2. **Leave the Hub.** On the host, run (using the Hub's instance ID):
+
+   ```sh
+   bun --no-env-file --no-install main.js leave --instance "$hub_instance_id"
+   ```
+
+   Append `--state "$state_dir"` when the host uses a state directory other than
+   `~/.jig/dispatcher/`. This ends the enrollment on the Hub, releases its owner
+   leases and deletes the local enrollment file. If any effects from the earlier
+   enrollment were left open, run
+   `bun --no-env-file --no-install main.js revoke hub.json host "$host_id"` on
+   the server now — **after** `leave` and **before** approving a new enrollment
+   with the same `--host "$host_id"` — then
+   [decide them](#decide-an-effect-that-nothing-settles).
+3. **Join again with the new slot count.** Start `main.js join` on the host with
+   the same Hub address, Hub instance ID, Hub key fingerprint, scope file, label
+   (and `--state`, `--kind` or `--role` if used) and the new `--slots` count.
+   Approve it in step 4 while `join` waits, and wait for `join` to finish before
+   starting the dispatcher.
+4. **Approve on the server.** Compare the two fingerprints printed by `join`
+   with the corresponding entry in `joins hub.json`, and approve the join while
+   `join` waits:
+
+   ```sh
+   bun --no-env-file --no-install main.js approve hub.json "<code>" \
+     --key-fingerprint "sha256:<signing key>" \
+     --encryption-key-fingerprint "sha256:<encryption key>" \
+     --host "$host_id"
+   ```
+
+   Pass `--owner-eligible` if `hosts` showed `ownerEligible: true`, and
+   `--scope "$scope_file"` if the approved scope is narrower than the file the
+   host sent. Passing `--host "$host_id"` keeps the host's ID, so
+   `dashboardApprovalHosts` in `hub.json` stays valid without restarting the
+   Hub. Without `--host`, the Hub assigns a new host ID: if the host joins as an
+   active dispatcher and `hub.json` lists `dashboardApprovalHosts`, add the new
+   ID and restart the Hub, or dashboard approvals and agent questions are
+   refused for every host (other active enrollments whose role is not
+   `dispatcher` are skipped).
+5. **Start and resume the host.** Once `join` finishes, start the dispatcher
+   (`systemctl --user start jig-dispatcher`) and run
+   `main.js resume --config host.json`.
+
+Do not leave while work is still running or waiting. Leaving revokes the host's
+credentials: a running dispatcher loses its leases, stops its agents and exits.
+Neither a new host ID nor continuing the same ID with `--host` can renew or
+publish attempts from before `leave`. A running attempt whose lease was not
+released becomes eligible to lapse after its five-minute lease and one minute of
+grace, whereas an unpublished proposal does not lapse on its own: it holds its
+work until a person stops the work in Work and releases the stop (its patch and
+text stay in `unpublished/<lease>` on the host). `leave` also does not escalate
+open effects, and the rejoined host cannot settle effects from its earlier
+enrollment. After `leave`, if effects remain, run
+`revoke hub.json host "$host_id"` **before** approving a new enrollment with
+that ID, then [decide them](#decide-an-effect-that-nothing-settles); running
+`revoke` after approving the same ID revokes the new enrollment
+(`credential-revoked`), leaving its local enrollment file on disk so the host
+must `leave` and join again.
+
 ### Owner's chores on an installed single-machine host
 
 A fresh single-machine install joins without `--owner-eligible`, the grant to
@@ -1120,8 +1195,8 @@ process reports for that stage, less the attempts it holds for that stage, the
 attempts it holds (one whose result waits for its owner too) and the offers it
 may still claim. A host whose process does not report room by stage keeps its
 reported total room for every stage. These slots
-are the most attempts the Hub gives such a host at once; a host that should
-take more joins again with more. A host that has not asked for its feed in the
+are the most attempts the Hub gives such a host at once; to raise them,
+[leave and join the host again](#change-a-hosts-enrolled-slots). A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
 away. A single host whose process does not report its room is offered every
 issue and claims each as it can; a single host that reports its room needs a
@@ -1711,7 +1786,8 @@ to end, therefore keeps no slot. Once the Hub has the proposal, it does not coun
 toward `limit` either, also after the dispatcher starts again. It still counts
 toward the slots approved at the host's enrollment, so enroll a host with more
 slots than `limit`, or a few waiting proposals keep the Hub from offering it new
-work.
+work. To raise the slots of a host that is already enrolled,
+[leave and join it again](#change-a-hosts-enrolled-slots).
 
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
@@ -1825,9 +1901,8 @@ metered runners.
 
 #### Whose accounts may pay
 
-Without a setting, every account that a host lists may run work, and may step in
-when another one is at its limit, whoever pays for it. To decide that yourself,
-name the payer of this Hub's work in the Hub configuration and restart the Hub:
+Without `payer`, any account a machine lists may run work, including when
+another reaches its limit. To choose who pays, set `payer` and restart the Hub.
 
 ```json
 "payer": {
@@ -1837,67 +1912,55 @@ name the payer of this Hub's work in the Hub configuration and restart the Hub:
 }
 ```
 
-`accounts` are the public names that the runners carry as `account.name`. The
-payer's own accounts stand in for each other. The Hub refuses the launch on every
-account that the setting does not list, and on a runner that names no account. So
-give each runner its `account` first, and take a runner that may not pay out of
-the host's file. List no person's own account: the Hub can't tell one from a
-shared account.
+List each payer's public runner `account.name` values in `accounts`. The payer's
+own accounts can stand in for each other. Name each runner's account and remove
+runners that may not pay. List only shared accounts.
 
-An account under `standIns` runs work only when none of the payer's own accounts
-can start it. The Hub decides that at each launch, whatever the order in the
-host's file. It needs a proof for each own account, from the newest reports of the
-hosts. An own account can't start work when it is:
+A stand-in pays only when every own account is at its limit, is paused, may not
+do the work, or is on no machine that is up. A machine that is merely busy never
+counts. When all own machines are busy, new work waits until an agent ends.
 
-- at its limit;
-- only on machines that can start no more work: agents take every slot, the
-  machine is paused, or every runner there is at its limit or signed out;
-- of a provider that may not do this work;
-- on no machine that is up, and a machine that is enrolled and gone named it in
-  its last report. A machine is gone when it was silent for three minutes in
-  which it could have reported. The Hub counts them from the first request of a
-  host after its start, and anew after it stood still or its clock jumped.
+The Hub checks every known placement of each own account when it reserves a
+launch and again before it starts. Unknown means wait.
 
-Everything else counts as an account that could start, and the stand-in waits:
+| Reason | What the Hub reads | When the reason ends |
+| --- | --- | --- |
+| At its limit | The account's limit in the machine's latest report, with an end time still ahead | At that time, or when a new report clears it or the report expires |
+| Paused | The latest report says the machine is paused or draining | When the machine reports that the pause was lifted, or the report expires |
+| May not do the work | The work's repository and stage, the machine's enrollment, the repository's provider policy, and the machine's reported provider routes | When those facts allow the work or no longer prove the exclusion |
+| On no machine that is up | A machine last named the account, and the Hub can account for three minutes of silence in which the machine could have reported | When a machine that may run the account reports, asks for work, or joins and has yet to report |
 
-- The Hub can't tell that an own account's runner is busy on a machine that still
-  has a free slot, nor which models a piece of work may use.
-- A report can't prove that one account is signed out while another runner on that
-  machine works. So on a single machine a stand-in helps with a limit, and not
-  with a busy runner or an ended sign-in.
-- An own account that no machine names may only have a wrong name. Work names the
-  account: correct its name in the host's file, or take it out of the setting.
-- An own runner that is held out with `"weight": 0` counts as free. Take it out of
-  the host's file, or the stand-in waits as long as another runner there works. If
-  the held-out runner is the only one of its provider there, the stand-in may start.
+The machine decides how long its account counts as limited. After a refusal it
+holds the account back for 1, 15, 30 or 60 minutes, longer when several agents
+were refused, even when the provider's own limit ends sooner. Then one agent
+tries the account while the others still wait. A reserve that you set for the
+account counts as its limit too. In all that time a stand-in may pay.
 
-A refused launch uses up no try. But a follow-up of a merge that starts no agent
-twelve times in a row goes to a person, also when the payer rule refused it each
-time: for a stand-in that has to wait, after about an hour. Once the setting is
-right, ask for one more with `jig hub work retry`. Work and the machine's card
-name the refused account or runner and the reason: only the administrator can
-end this, or the account only stands in. While a stand-in runs, Work says why. The host passes a
-refused account over for an hour, and a stand-in for five minutes, then asks
-again. So work can start up to an hour after you allowed an account, or at once
-when you restart the host's dispatcher. Do that when you just allowed an own
-account, or a stand-in may pay for up to an hour.
+A report expires after two minutes. A restart, standstill or clock jump resets the
+silence count. An unexplained machine limit or an expired usage sign-in leaves
+the decision unknown. Find the account name in Work and correct it in the machine's file or `payer`.
 
-Give one sign-in one name, and each account its own `quotaSource`: a host reports
-each sign-in once, under the first name. Otherwise the Hub does not see that the
-own account is free there, and a stand-in may pay as soon as another machine or
-sign-in proves that account unable. Write each name exactly as the runners do:
-`cedar` is not `Cedar`. A Hub that has heard of accounts from its machines logs
-`hub.payer-account-unknown` at the start for each listed account that no machine
-reports. `entry` is its place in the setting, counted from 1.
+A refusal uses up no try. A merge follow-up that starts no agent twelve times
+in a row goes to a person. For a waiting stand-in that takes about an hour.
+Once the setting is right, ask again with `jig hub work retry`. Work and the
+machine's card name the refused account or runner and the reason. Work also
+says why a stand-in runs. The dispatcher waits an hour to retry an account the
+administrator has held back, or five minutes for a stand-in. Restart it to
+apply a newly allowed account immediately.
+
+Give each sign-in one name and each account its own `quotaSource` so the Hub
+sees every placement. Each machine reports a sign-in once, under its first
+name. Match the runner's name exactly, including case. At startup a Hub that has
+heard of accounts logs `hub.payer-account-unknown` for each unreported account.
+`entry` is its place in the setting, counted from 1.
 
 When you take a payer out, runs under way finish on its account and nothing new
 starts there. The Hub checks the account name in the host's file, not the sign-in
 behind it, and only for work that it starts itself.
 
-The rule holds for hosts of earlier releases too. An earlier Hub refuses a
-configuration that has `payer`, and lets every account pay. Before you return to
-one, take `payer` out of the Hub configuration and the runners that may not pay
-out of each host's file.
+The rule supports older dispatchers. Before returning to an older Hub that
+lets every account pay, remove `payer` from its configuration and remove
+runners that may not pay from each machine's file.
 
 ### PostgreSQL for pickup tests
 
@@ -2416,8 +2479,12 @@ computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still
 goes through the host's `approve` command.
 
-While an attempt waits, the host keeps its lease, and the attempt counts toward
-[the host's limit](#several-agents-at-once):
+While an attempt waits, a running dispatcher keeps its lease. Once the agent has ended and
+the Hub has its result, the attempt no longer counts toward
+[the host's `limit`](#several-agents-at-once). A `hub` or `forge` wait before
+the Hub has the result still counts toward `limit`. Until the attempt ends, any
+waiting attempt still counts toward the slots approved at the host's enrollment
+([change a host's enrolled slots](#change-a-hosts-enrolled-slots)):
 
 | It waits for | Until |
 | --- | --- |
@@ -2676,6 +2743,27 @@ merge, for example because it was deleted, a person follows the merge up. Text
 such as `UTF-8` that is no key of the repository's teams stops nothing, once
 Linear has told the Hub the keys of those teams. The Hub asks for them again
 when a later merge has such text, so it notices a team whose key changed.
+
+For a repository that a Jira project serves (`jira.projects`), text counts as a
+key only when its prefix is already known for a served project: the configured
+key, the project's present key, or the prefix of a key that a trusted read has
+stored. All other text, including `UTF-8`, ordinary branch words, unserved
+project keys, and never-read former keys, is ordinary text and never makes a
+merge wait. A known key links a merge only by Jira's answer for exactly that
+key, or by a single stored issue ID that a fresh read confirms; when Jira's
+answer and stored reads name different issues, the merge waits. It also waits
+when Jira finds the issue in a project that does not serve the repository; an
+issue that moved to another project of the repository is linked there. Each key
+is judged by itself so ordinary text beside a proven key never delays it. If a
+Linear team and a Jira project of one repository share a prefix, an issue that
+the Hub already read from one of them counts, and the other is not asked. Work
+shows the awaited key, the last Jira result, and the next retry time; after
+seven days without proof, the merge gets an Inbox card with the key and last
+result that survives restarts until Stop clears it.
+When Jira is disabled, its archived issues and wait records are ignored. The Hub
+forgets a project's former key once it has removed the last read that names it
+(a read that a newer one replaced goes after 28 days) and has started again;
+such text is ordinary then.
 
 Two Hubs on one repository [are not supported](#binding-a-source). When both list
 the author of a merge with a linked issue, both can follow it up: the report of
@@ -3342,7 +3430,9 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes.
+token gets everything the viewer has, except what no token takes and
+`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
+and is only in a token that names it.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3358,11 +3448,45 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+#### An export
+
+A token made with `--capability hub.export` can copy what its viewer may read,
+with [`jig hub export`](../harness/README.md). Neither the viewer's grant nor a
+token gets that right unless you name it. This one copies work, attempts and
+results:
+
+```sh
+token hub.json front:carol@example.com --class human-cli \
+  --capability work.read --capability fleet.read --capability hub.export
+```
+
+`usage`, which has the tokens and the cost, and `health` also need
+`--capability health.read`. Without it, the first and the last line of the copy
+say that usage was withheld. `settings` and `teams` need `teams.configure`
+with `fleet.read` or `health.read`, on a token of a viewer with the whole fleet.
+
+[What an export holds and leaves out](../../design/hub-two-people.md#the-export)
+is decided field by field. A repository is in it only while its viewer may both
+read and export it, also with a token from before the grant was cut. Every start
+stays in the Hub's history. The Hub needs no new schema for this.
+
+If an earlier attempt of an item is damaged, the export goes on. The copy names
+it as left out, and the log has `hub.export-left-out` with the work item and the
+attempt. Damage of an item itself or of its newest attempt still ends the export
+with an error, as it does the Work page.
+
+**Before you go back to an earlier release,** take `hub.export` and
+`teams.configure` out of every grant with `allow`, and revoke the tokens that have
+them, while this release still runs. That release does not know the two rights: a
+person who still has one gets an error at every sign-in, and everybody else can
+work. It leaves the history of exports where it is.
+
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens, each with what was stored with it. A `fleet.admin` in an earlier token still shows there and no longer counts. |
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
+| `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
@@ -3489,8 +3613,8 @@ Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
 `"repositories": "all"` is every repository the Hub serves. `fleetScope` is
 `none` for no machine, `all` for every machine, or `team-scoped` for the
-machines of the group's [teams](#teams). `work.merge` and
-`fleet.admin` are refused there: give them per person, with `allow`.
+machines of the group's [teams](#teams). `work.merge`, `fleet.admin` and
+`teams.configure` are refused there: give them per person, with `allow`.
 
 - A person has what each of their groups gives and what `allow` gave them, side
   by side. Two of these never add up: reading one repository and operating
@@ -3551,7 +3675,7 @@ of its machines, which `hosts` lists. The Hub keeps the teams, and the
 administrator sets them on the server:
 
 ```sh
-bun main.js team hub.json set north --group engineering --machine <host ID>
+bun main.js team hub.json set north --group engineering --machine '<host ID>'
 bun main.js team hub.json list
 bun main.js team hub.json remove north
 ```
@@ -3559,6 +3683,11 @@ bun main.js team hub.json remove north
 `set` replaces the whole team, so name every group and every machine each time:
 `--group` and `--machine` may both be repeated. A team may have no machine yet.
 A personal machine and one that is not enrolled are refused.
+
+An administrator's agent can do the same without the server: see
+[Set up teams with an agent](../../docs/runbooks/teams-with-an-agent.md). Both ways
+make the same change, keep the same limits and leave it in the same history. A
+write names no person, no repository and no capability.
 
 A team shows its members nothing by itself. The entry of the group in
 `groupGrants` must say `"fleetScope": "team-scoped"`, with `health.read` or
@@ -3573,8 +3702,14 @@ A team shows its members nothing by itself. The entry of the group in
 - The names of the machines' runners stay with them too. In Work and in the
   Inbox a member reads no account of an attempt and not which runner was chosen
   for it. A runner that a machine passes over is "an agent", and "[name not
-  shown]" stands where the machine named either in the reason it gave. The model
-  that ran is shown, and an agent's own words are repeated as written.
+  shown]" stands where the machine named either in the reason it gave. Only
+  runner and account names recorded for a launch of this attempt are matched.
+  Case does not matter. A match cannot touch a letter, digit, underscore or
+  hyphen on either side. The model that ran is shown. An agent's own words are
+  repeated as written, except in a refusal, an attempt's decline, a refused
+  question or a follow-up's summary kept with the attempt, where these names are
+  replaced too. Open Inbox questions and proposed pull-request text keep the
+  agent's words as written.
 - Whoever may read a work record still reads on which shared machine it ran, in
   a team or not.
 - Known limit: a token made for fewer repositories still lists every machine that
@@ -3595,7 +3730,10 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update.
+after the next update. If somebody holds `teams.configure`, also `allow` them
+again without it first, while this release still runs: the earlier one does not
+know it, and that person's dashboard gets an error at every sign-in. Their other
+tokens go on working, and their token for teams is of no use there.
 
 ### Follow the work
 
@@ -4951,12 +5089,17 @@ once Atlassian has taken it. When it is refused, the old one stays.
 Put the new account's app into a new configuration, and its secret beside the old
 one as `new-client-secret`. Then
 `change-jira-account <new configuration> --from <the present account's ID>` takes
-the same options as `consent-jira`, makes the same checks and refuses the present
+the options of `consent-jira` except `--new-secret`, makes the same checks and refuses the present
 account. For a write app, `--account` names the account that the Hub reads as by
 then. The old sign-in stays until the new one is on disk. `sign-in.json` keeps the
 IDs of the earlier accounts. Put the new configuration in place of the old one
 within two minutes: a renewal with the old one says nothing until then, and
-`refused` after that. After a stop, run the command again.
+`refused` after that, when the new app has another client ID on the same site
+and app role. With the same client ID, the renewal goes on with the new sign-in
+if the old configuration still matches the site, app role and served projects.
+After a stop, run the command again and put the new configuration in place. If
+the old token is still on disk, the next successful renewal replaces it. The
+timer runs every minute.
 
 **When a file was stolen,** or may have been: signed in as the account made for
 the Hub, remove the app under *Connected apps* in the Atlassian account. That

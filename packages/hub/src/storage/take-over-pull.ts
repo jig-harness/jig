@@ -15,11 +15,17 @@ import {
   unchanged,
 } from "./connection.ts";
 import {
-  awaitedKey,
+  AWAITED_ISSUE,
+  awaitedKeys,
+  awaitedRecord,
+  type AwaitedUpdate,
+  hasKeyPrefix,
+  hasUnknownKey,
   issuesNamed,
   mergedByListed,
   namedKeys,
   type TrackerKeys,
+  writeAwaitedRecord,
 } from "./awaited-issue.ts";
 import { adoptedMergeWhole, followupMayLaunch } from "./followup.ts";
 import { newestConfirmation } from "./source-events.ts";
@@ -60,6 +66,7 @@ import { targetKey } from "./exclusive-target.ts";
 import { sourceItemOf, workIdOf } from "./work-id.ts";
 
 export interface TakeoverTerms {
+  readonly trackerKeys?: TrackerKeys | undefined;
   readonly forgeId: string;
   readonly repositoryId: string;
   readonly number: number;
@@ -102,7 +109,11 @@ function issuesStated(
   db: Queries,
   { partition, item, title }: SourceItemView,
   branch: string,
-  { forgeId, repositoryId }: Pick<TakeoverTerms, "forgeId" | "repositoryId">,
+  {
+    forgeId,
+    repositoryId,
+    trackerKeys: tk,
+  }: Pick<TakeoverTerms, "forgeId" | "repositoryId" | "trackerKeys">,
 ): readonly string[] {
   // The ID names the repository, so the Hub need not have read the issue yet.
   const closed = itemLinks(db, partition, item)
@@ -120,9 +131,11 @@ function issuesStated(
   return [
     ...new Set([
       ...closed,
-      ...namedKeys(title, branch).flatMap((key) =>
-        issuesNamed(db, repositoryId, key),
-      ),
+      ...namedKeys(
+        title,
+        branch,
+        tk ? (p) => hasKeyPrefix(db, repositoryId, p, tk) : undefined,
+      ).flatMap((k) => issuesNamed(db, repositoryId, k, tk)),
     ]),
   ];
 }
@@ -132,15 +145,18 @@ function issueBehind(
   db: Queries,
   item: SourceItemView,
   branch: string,
-  terms: Pick<TakeoverTerms, "forgeId" | "repositoryId" | "number" | "issue">,
+  terms: Pick<
+    TakeoverTerms,
+    "forgeId" | "repositoryId" | "number" | "issue" | "trackerKeys"
+  >,
   taken: Takeover | undefined,
 ): Extract<TakeoverAnswer, { refused: unknown }> | { readonly issue: string } {
-  const { forgeId, repositoryId, number, issue: named } = terms;
+  const { forgeId, repositoryId, number, issue: named, trackerKeys } = terms;
   if (named === undefined && taken) return { issue: taken.issue };
   const issues =
     named === undefined
       ? issuesStated(db, item, branch, terms)
-      : issuesNamed(db, repositoryId, named);
+      : issuesNamed(db, repositoryId, named, trackerKeys);
   if (issues.length > 1) return { refused: "several-issues", issues };
   const [issue] = issues;
   if (issue !== undefined) return { issue };
@@ -345,8 +361,12 @@ function mergeStanding(
 ):
   | "later"
   | "never"
-  | { readonly awaits: string; readonly mergedAtMs: number | null }
-  | { readonly issue: string; readonly branch: string } {
+  | { readonly keys: readonly string[]; readonly mergedAtMs: number | null }
+  | {
+      readonly issue: string;
+      readonly branch: string;
+      readonly title: string | null;
+    } {
   const { forgeId, repositoryId, number, trackerKeys } = terms;
   const workId = `pull:${forgeId}:${repositoryId}:${number}`;
   // A pinned reader knows every opening already, so most merges end here.
@@ -366,15 +386,15 @@ function mergeStanding(
   // A deleted head repository does not prevent settling the merge. The head
   // name still identifies tracker keys when no closing link was reported.
   const branch = facts.headBranch?.name ?? "";
-  const awaits = awaitedKey(tx, item, branch, repositoryId, trackerKeys);
-  if (awaits !== undefined) return { awaits, mergedAtMs: item.closedAtMs };
+  const keys = awaitedKeys(tx, item, branch, repositoryId, trackerKeys);
+  if (keys.length) return { keys, mergedAtMs: item.closedAtMs };
   if (mayBeOlder === "to-wait" && !readinessFacts(tx, item, nowMs))
     return "later";
   const behind = issueBehind(tx, item, branch, terms, undefined);
   if ("refused" in behind) return "never";
   const { issue } = behind;
   if (busy(tx, [workId, issue], branch, terms)) return "later";
-  return { issue, branch };
+  return { issue, branch, title: item.title };
 }
 
 /** The recent merges of listed authors that no follow-up was decided for. */
@@ -505,13 +525,34 @@ function repairPlaceReads(
 export interface MergesToSettle {
   readonly awaiting: readonly {
     readonly number: number;
-    readonly key: string;
+    readonly keys: readonly string[];
     readonly mergedAtMs: number | null;
   }[];
   readonly toAdopt: readonly {
     readonly number: number;
     readonly issue: string;
   }[];
+  readonly otherKey?: true;
+}
+
+/** A merge that waits no longer loses its record. After seven days it keeps
+ * the record, without a next question, until a person has followed up. */
+function settleAwaitedRow(
+  tx: Queries,
+  ref: SourceItemRef,
+  closedAtMs: number,
+  nowMs: number,
+) {
+  const last =
+    closedAtMs < nowMs - MERGE_LOOKBACK_MS && !takeoverOf(tx, ref)
+      ? awaitedRecord(tx, ref)
+      : undefined;
+  writeAwaitedRecord(
+    tx,
+    ref,
+    last ? { ...last, againAtMs: null } : null,
+    nowMs,
+  );
 }
 
 export function takeOverOperations(
@@ -523,6 +564,46 @@ export function takeOverOperations(
 ) {
   const policy = mergeAuthorPolicyOperations(mutate, read, now);
   return {
+    async syncAwaitedIssues(
+      forgeId: string,
+      repositoryId: string,
+      keep: ReadonlySet<number>,
+      updates: readonly AwaitedUpdate[],
+    ) {
+      const p = repoPartition(forgeId, repositoryId);
+      const due = (db: Queries, at: number) =>
+        db
+          .all<{ item: string; pr_number: bigint; closed_ms: bigint }>(
+            sql`SELECT DISTINCT e.entity AS item,i.pr_number,i.closed_ms FROM event_record AS e JOIN source_item AS i ON i.p=e.p AND i.item=e.entity WHERE e.p=${p} AND e.family=${AWAITED_ISSUE} AND json_extract(e.body,'$.againAtMs') IS NOT NULL AND i.source_state='merged' ORDER BY e.entity`,
+          )
+          .filter(
+            (r) =>
+              Number(r.closed_ms) < at - MERGE_LOOKBACK_MS ||
+              !keep.has(Number(r.pr_number)),
+          );
+      if (!updates.length && !readQuery(() => due(read, now())).length)
+        return true;
+      const res = await mutate(p, ["directory", "work"], (tx) => {
+        const at = safeInteger(now(), "Hub clock");
+        const rows = due(tx, at);
+        for (const row of rows)
+          settleAwaitedRow(
+            tx,
+            { partition: p, item: row.item },
+            Number(row.closed_ms),
+            at,
+          );
+        for (const u of updates)
+          writeAwaitedRecord(
+            tx,
+            { partition: p, item: pullItem(u.number) },
+            u.record,
+            at,
+          );
+        return rows.length || updates.length ? changed : unchanged;
+      });
+      return res.ok;
+    },
     configureMergeAuthors: policy.configureMergeAuthors,
     mergeAuthors: policy.mergeAuthors,
 
@@ -672,21 +753,34 @@ export function takeOverOperations(
         const db: Queries = { ...read, pinned: new Map() };
         const awaiting: MergesToSettle["awaiting"][number][] = [];
         const toAdopt: MergesToSettle["toAdopt"][number][] = [];
+        let otherKey = false;
         for (const number of recentMerges(db, partition, nowMs)) {
-          const standing = mergeStanding(
+          const s = mergeStanding(
             db,
             { partition, item: pullItem(number) },
             { forgeId, repositoryId, number, baseBranch, trackerKeys },
             nowMs,
             "to-wait",
           );
-          if (typeof standing !== "object") continue;
-          if ("awaits" in standing) {
-            const { awaits: key, mergedAtMs } = standing;
-            awaiting.push({ number, key, mergedAtMs });
-          } else toAdopt.push({ number, issue: standing.issue });
+          if (typeof s !== "object") continue;
+          if ("keys" in s) awaiting.push({ number, ...s });
+          else {
+            const { issue, branch, title } = s;
+            toAdopt.push({ number, issue });
+            otherKey ||= hasUnknownKey(
+              db,
+              title,
+              branch,
+              repositoryId,
+              trackerKeys,
+            );
+          }
         }
-        return { awaiting, toAdopt };
+        return {
+          awaiting,
+          toAdopt,
+          ...(otherKey ? { otherKey: true as const } : {}),
+        };
       });
     },
 
@@ -707,10 +801,12 @@ export function takeOverOperations(
         )
           return unchanged;
         const { repo, baseBranch } = terms;
+        const { issue, branch } = candidate;
+        writeAwaitedRecord(tx, ref, null);
         recordTakeover(
           tx,
           ref,
-          { repo, baseBranch, ...candidate, actor: CONFIGURED_MERGE_ACTOR },
+          { repo, baseBranch, issue, branch, actor: CONFIGURED_MERGE_ACTOR },
           nowMs,
         );
         return changed;

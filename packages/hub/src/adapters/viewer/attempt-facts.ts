@@ -5,6 +5,7 @@
 import type { ViewerRowUpdate } from "@jig/protocol/contract";
 import type { WeightedLane } from "../../core/eligibility/index.ts";
 import type { WorkItem } from "../../storage/index.ts";
+import type { AwaitedResult } from "../../storage/awaited-issue.ts";
 import {
   MAX_ROUNDS,
   type RepairPlace,
@@ -85,13 +86,30 @@ export function settledText({ settled, attempt }: WorkItem): string[] {
 }
 
 /** Why nobody follows up the merge of a listed author yet. */
+export const AWAITED_RESULTS: Record<AwaitedResult, string> = {
+  absent: "Jira showed no such issue.",
+  unanswered: "Jira gave no usable answer.",
+  unconfirmed: "Jira did not confirm the issue that once had this key.",
+  elsewhere: "Jira has it, but not for this repository.",
+};
+
 export function awaitedIssueText({ followupAwaits }: WorkItem): string[] {
   if (!followupAwaits) return [];
-  const { key, unsure } = followupAwaits;
+  const { key, unsure, result, againAtMs } = followupAwaits;
+  const last = result === undefined ? [] : [AWAITED_RESULTS[result]];
+  if (againAtMs === null)
+    return [
+      `It names ${key}, and Jig could not tell in seven days which issue that is, so a person follows up.`,
+      ...last,
+    ];
   return [
     unsure
       ? `It names ${key}, which Jig has not read. If that is an issue of this repository, its follow-up waits for it.`
       : `Its follow-up waits for ${key}, which Jig has not read as an issue of this repository.`,
+    ...last,
+    ...(againAtMs === undefined
+      ? []
+      : [`It asks again after ${time(againAtMs)}.`]),
     "Unless Jig reads it within seven days of the merge, a person follows up.",
   ];
 }

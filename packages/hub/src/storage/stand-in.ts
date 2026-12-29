@@ -8,7 +8,7 @@ import type {
   EffectTarget,
 } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
-import { first, type Queries, storedInteger } from "./connection.ts";
+import { first, type Queries } from "./connection.ts";
 import { accountReport } from "./account-budgets.ts";
 import {
   latestEvent,
@@ -32,7 +32,7 @@ export const STAND_IN = "launch-stand-in";
 
 const CANNOT = {
   limit: "is at its limit",
-  busy: "is on a machine that can start no more work",
+  pause: "is paused",
   job: "may not do this work",
   absent: "is on no machine that is up",
 } as const;
@@ -102,27 +102,6 @@ function barredFromJob(
   return route !== undefined && !route[job.stage].includes(provider);
 }
 
-/** Whether agents take every slot that the host can use. It can use none while
- * it is paused, or while every runner is at its limit or signed out. An attempt
- * that has no launch yet, or whose agent has ended or never started, may still
- * start one on the payer's own account, or give its slot back. A launch that
- * nobody knows the end of proves no agent. */
-function isFull(
-  tx: Queries,
-  { hostId, totalSlots }: StoredEnrollment,
-  { usableSlots = totalSlots }: Status,
-): boolean {
-  const row = first<{ agents: bigint }>(
-    tx,
-    sql`SELECT count(*) AS agents FROM attempt AS a
-      WHERE a.p='work' AND a.host_id=${hostId} AND a.terminal IS NULL AND a.proposal IS NULL
-        AND EXISTS (SELECT 1 FROM effect AS e WHERE e.p=a.p AND e.work_id=a.work_id
-          AND e.attempt_no=a.attempt_no AND e.effect_kind='launch' AND e.status IN ('possibly-started','running'))`,
-  );
-  const agents = storedInteger(row?.agents, "running agents");
-  return Math.min(totalSlots, usableSlots) <= agents;
-}
-
 /** What is asked of every account of every host. */
 interface Question extends PayerAsked {
   readonly tx: Queries;
@@ -136,12 +115,12 @@ function whyNot(
   { tx, job, nowMs }: Question,
   host: StoredEnrollment,
   status: Status,
-  full: boolean,
   { limitUntilMs, provider }: AccountBudget,
 ): Why | null {
   if (limitUntilMs !== null && limitUntilMs > nowMs) return "limit";
-  if (barredFromJob(tx, host, status, provider, job)) return "job";
-  return full ? "busy" : null;
+  if (status.limitedBy === "paused" || status.limitedBy === "draining")
+    return "pause";
+  return barredFromJob(tx, host, status, provider, job) ? "job" : null;
 }
 
 /** `whyNot` by the name of each account that the host reports. Undefined when
@@ -164,14 +143,12 @@ function accountsOn(
   // A report from later than now is one from before the clock went back.
   if (!status || !budgets || ageMs < 0 || ageMs >= PRESENT_MS) return undefined;
   const { payload } = status;
-  // The asking host's slot is taken by the very work that asks.
-  const full = hostId !== askingHost && isFull(tx, host, payload);
   const reported = accountReport(tx, hostId, boot, nowMs)?.accounts ?? [];
   const accounts = new Map<string, Why | null>();
   // Two sign-ins may carry one name: either of them could start.
   for (const budget of reported)
     if (accounts.get(budget.name) !== null)
-      accounts.set(budget.name, whyNot(question, host, payload, full, budget));
+      accounts.set(budget.name, whyNot(question, host, payload, budget));
   return accounts;
 }
 

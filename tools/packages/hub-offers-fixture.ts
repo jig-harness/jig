@@ -113,6 +113,7 @@ export function feedOf(
 export async function openOffers({
   partition = true,
   withoutDeclines = false,
+  readCapacity,
   checkProviderPolicy = false,
   rollout,
   wrapLog,
@@ -128,6 +129,8 @@ export async function openOffers({
   repositories = [{ repositoryId: String(REPO_ID), repoId: REPO }],
   scope = SCOPE,
 }: {
+  /** The call budget of the fixture forge. */
+  readCapacity?: number;
   /** The dashboard's files, where a test opens the page. */
   relay?: NonNullable<Parameters<typeof openHub>[2]>["relay"];
   /** Optional GitHub pickup label protected from follow-up label removals. */
@@ -173,7 +176,7 @@ export async function openOffers({
     ...(dashboardApprovalHosts ? { dashboardApprovalHosts } : {}),
     ...(agentQuestions ? { agentQuestions } : {}),
     sourceInstanceClaimKeys,
-    ...(payingAccounts ? { payingAccounts } : {}),
+    payingAccounts,
     withoutDeclines,
     ...(checkProviderPolicy
       ? {
@@ -202,6 +205,7 @@ export async function openOffers({
       get: (_, key) => Reflect.get(hub.hub, key, hub.hub),
     }),
     nowMs: scratch.clock.now,
+    ...(readCapacity === undefined ? {} : { capacity: readCapacity }),
     forgeId,
     ...(teamRepositories ? { teamRepositories } : {}),
     ...(takeOverAuthors ? { takeOverAuthors } : {}),

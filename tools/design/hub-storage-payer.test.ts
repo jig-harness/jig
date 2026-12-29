@@ -352,6 +352,11 @@ const waitsFor = (own: string) =>
     `Account Birch only stands in, and Jig can't rule out that account ${own} can start this work`,
     5 * MINUTE,
   );
+const paused = {
+  usableSlots: 0,
+  availableSlots: 0,
+  limitedBy: "paused",
+} as const;
 const standsIn = (causes: string) => [
   `Account Birch stands in, as none of the payer's own accounts can start this work: ${causes}`,
 ];
@@ -369,22 +374,20 @@ test("a stand-in never runs beside an own account that is free on another host",
   }
 });
 
-test("a stand-in runs when each own account is spent, on a stopped machine or on none that is up", async () => {
+test("a stand-in runs when each own account is at its limit, paused or on no machine that is up", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);
   const spent = account("Cedar", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(other, [account("Oak")]);
   await m.says(runner, [account("Birch"), spent]);
   expect((await m.ask()).reply).toEqual(waitsFor("Oak"));
-  // No runner there can work, as when the only one is signed out.
-  const signedOut = account("Oak", { noReading: "sign-in-ended" });
-  await m.says(other, [signedOut, spent], { usableSlots: 0 });
+  await m.says(other, [account("Oak"), spent], { usableSlots: 0 });
+  expect((await m.ask()).reply).toEqual(waitsFor("Oak"));
+  await m.says(other, [account("Oak"), spent], paused);
   const stopped = await m.ask();
   expect(stopped.reply).toMatchObject(admitted);
   expect(m.whyOf(stopped)).toEqual(
-    standsIn(
-      "Cedar is at its limit, Oak is on a machine that can start no more work",
-    ),
+    standsIn("Cedar is at its limit, Oak is paused"),
   );
   m.passes(3, runner);
   await m.says(runner, [account("Birch"), spent]);
@@ -441,7 +444,7 @@ test("an own account that is free again before the launch stops the stand-in", a
   await m.says(runner, [
     account("Cedar", { limitUntilMs: m.clock.ms + MINUTE / 2 }),
   ]);
-  await m.says(other, [account("Oak")], { usableSlots: 0 });
+  await m.says(other, [account("Oak")], paused);
   const launch = await m.ask();
   expect(launch.reply).toMatchObject(admitted);
   // No newer report: the limit ends by the clock.
@@ -496,14 +499,13 @@ test("a machine is gone only after a time in which it could have asked", async (
 test("a report without accounts, or from before the clock went back, leaves all open", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);
-  const full = { usableSlots: 0 };
   await m.says(runner, SPENT);
-  await m.says(other, OWN, full);
+  await m.says(other, OWN, paused);
   expect((await m.ask()).reply).toMatchObject(admitted);
   // A fresh report shows that its host is up, also when it asks for no work.
-  await m.says(other, undefined, full);
+  await m.says(other, undefined, paused);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
-  await m.says(other, OWN, full);
+  await m.says(other, OWN, paused);
   m.clock.ms -= MINUTE;
   await m.says(runner, SPENT);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
@@ -563,7 +565,7 @@ test("a machine that asks for a launch is up, whatever it reported", async () =>
 test("a machine that is not enrolled gets no stand-in", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f, [other]);
-  await m.says(other, OWN, { usableSlots: 0 });
+  await m.says(other, OWN, paused);
   await m.says(runner, []);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
 });
@@ -591,7 +593,7 @@ test("a machine whose grant has ended still names its accounts, and holds nothin
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 
-test("a machine is full by the agents that run there, not by who asks", async () => {
+test("a busy machine and an earlier handover leave a stand-in waiting", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
@@ -602,34 +604,66 @@ test("a machine is full by the agents that run there, not by who asks", async ()
   expect(asking.reply).toMatchObject(admitted);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
   expect(await m.consume(asking)).toMatchObject({ ok: true });
-  const launch = await m.ask();
-  expect(launch.reply).toMatchObject(admitted);
-  expect(m.whyOf(launch)).toEqual(
-    standsIn(
-      "Cedar is on a machine that can start no more work, Oak is at its limit",
-    ),
-  );
-  // The Hub knows no slots of one account on the machine that asks.
+  await m.says(other, [account("Cedar")], {
+    usableSlots: 1,
+    availableSlots: 0,
+    activeAttempts: 1,
+  });
+  const reply = await m.ask();
+  expect(reply.reply).toEqual(waitsFor("Cedar"));
+  expect(m.whyOf(reply)).toEqual([]);
   expect((await m.ask(other)).reply).toEqual(waitsFor("Cedar"));
-  await m.says(other, [account("Cedar")], { usableSlots: 0 });
+  // The earlier handover still has no outcome when the machine reports again.
+  m.clock.ms += 1;
+  await m.says(other, [account("Cedar")]);
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+  await m.says(other, [account("Cedar")], { ...paused, limitedBy: "draining" });
+  expect((await m.ask()).reply).toMatchObject(admitted);
+  await m.says(other, [account("Cedar")]);
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+});
+
+test("only a pause stops a whole machine: no other cause of zero slots counts", async () => {
+  using f = recoveryFixture();
+  const m = await standInHub(f);
+  await m.says(runner, SPENT.slice(1));
+  const causes = ["load", "accounts", "coding-tools", "a-later-word"];
+  for (const limitedBy of causes) {
+    await m.says(other, OWN.slice(0, 1), { ...paused, limitedBy });
+    expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+  }
+  await m.says(other, OWN.slice(0, 1), paused);
   expect((await m.ask()).reply).toMatchObject(admitted);
 });
 
-test("an agent that has ended, or never started, takes no slot of its machine", async () => {
+test("a paused machine says nothing of the same account on another one", async () => {
+  using f = recoveryFixture();
+  const m = await standInHub(f);
+  for (const stopped of hosts) {
+    const free = stopped === runner ? other : runner;
+    await m.says(stopped, OWN, paused);
+    await m.says(free, [...OWN.slice(0, 1), ...SPENT.slice(1)]);
+    expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
+    await m.says(free, SPENT);
+    expect((await m.ask()).reply).toMatchObject(admitted);
+  }
+});
+
+test("a stand-in waits for an own account with a running, ended or failed launch", async () => {
   using f = recoveryFixture();
   const m = await standInHub(f);
   const spent = account("Oak", { limitUntilMs: m.clock.ms + HOUR });
   await m.says(runner, [spent]);
   await m.says(other, [account("Cedar")]);
   const running = await m.start(other, on("Cedar"));
-  expect((await m.ask()).reply).toMatchObject(admitted);
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
   // Its attempt goes on, and may start the next agent on the free account.
   await m.exit(running);
   expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
 
   const failed = await m.ask(other, "Cedar");
   expect(await m.consume(failed)).toMatchObject({ ok: true });
-  expect((await m.ask()).reply).toMatchObject(admitted);
+  expect((await m.ask()).reply).toEqual(waitsFor("Cedar"));
   expect(
     await m.hub.settleEffect(
       {
