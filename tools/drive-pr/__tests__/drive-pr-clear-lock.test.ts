@@ -6,6 +6,7 @@
 import { describe, expect, it } from "bun:test";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   readFileSync,
   readlinkSync,
@@ -67,6 +68,30 @@ useDrivePrSuite();
 usePassCgroupCleanup();
 
 const isoAgo = (ms: number) => isoFromMs(currentMs() - ms);
+const passRec = (token: string, extra: Record<string, unknown> = {}) => ({
+  token,
+  reason: "active",
+  start: 100,
+  uptimeSec: 1000,
+  limitSec: 5400,
+  active: true,
+  seq: 1,
+  ...extra,
+});
+const diagJson = (
+  pr: string,
+  worktree: string,
+  started: string,
+  pendingPass?: Record<string, unknown>,
+) =>
+  JSON.stringify({
+    pr,
+    worktree,
+    log: "/tmp/l",
+    started,
+    account: { account: null, vendor: null, provenance: "t", reason: "t" },
+    ...(pendingPass ? { pendingPass } : {}),
+  });
 const pidNs = linux ? readlinkSync("/proc/self/ns/pid") : "pid:[1]";
 const cgNs = linux ? readlinkSync("/proc/self/ns/cgroup") : "cgroup:[1]";
 const STORE_PATH = join(
@@ -103,18 +128,7 @@ function plantRow(
     boot_id: me.bootId,
     start: "1",
     platform: process.platform,
-    detail: JSON.stringify({
-      pr: "999",
-      worktree: "/tmp/wt",
-      log: "/tmp/log",
-      started: isoAgo(180 * 60_000),
-      account: {
-        account: null,
-        vendor: null,
-        provenance: "test",
-        reason: "test",
-      },
-    }),
+    detail: diagJson("999", "/tmp/wt", isoAgo(180 * 60_000)),
     acquired_at: isoAgo(180 * 60_000),
     renewed_at: isoAgo(10 * 60_000),
     ...fields,
@@ -142,6 +156,13 @@ function plantRow(
   return row;
 }
 
+const cliEnv = (stateDir: string, extra: Record<string, string> = {}) => ({
+  ...gitCleanEnv(),
+  PATH: `${binDir}:${process.env.PATH}`,
+  DRIVE_PR_STATE_DIR: stateDir,
+  ...DRIVE_PACING_ENV,
+  ...extra,
+});
 function runDrivesCli(
   args: string[],
   cwd: string,
@@ -152,13 +173,7 @@ function runDrivesCli(
     cwd,
     encoding: "utf8",
     timeout: 30_000,
-    env: {
-      ...gitCleanEnv(),
-      PATH: `${binDir}:${process.env.PATH}`,
-      DRIVE_PR_STATE_DIR: stateDir,
-      ...DRIVE_PACING_ENV,
-      ...extraEnv,
-    },
+    env: cliEnv(stateDir, extraEnv),
   });
   return {
     code: p.status ?? 1,
@@ -166,7 +181,6 @@ function runDrivesCli(
     stderr: p.stderr ?? "",
   };
 }
-
 function spawnDrivesCli(
   args: string[],
   cwd: string,
@@ -178,13 +192,7 @@ function spawnDrivesCli(
     stdin: "ignore",
     stdout: "pipe",
     stderr: "pipe",
-    env: {
-      ...gitCleanEnv(),
-      PATH: `${binDir}:${process.env.PATH}`,
-      DRIVE_PR_STATE_DIR: stateDir,
-      ...DRIVE_PACING_ENV,
-      ...extraEnv,
-    },
+    env: cliEnv(stateDir, extraEnv),
   });
   return Promise.all([
     new Response(p.stdout).text(),
@@ -197,12 +205,6 @@ describe("Old-record renewed_at expiry and non-expiring foreign records", () => 
   it("counts an old record without uptimeSec from renewed_at, falling back to acquired_at only when missing", async () => {
     const stateDir = makeScratch("jig-old-rec-");
     const me = lockIdentity();
-    const oldPass = {
-      token: "old-pass-tok",
-      reason: "a pass was running when its driver stopped",
-      start: 100,
-      namespace: "pid:[4026539999]",
-    };
     const baseRow: LockRow = {
       name: "pr-drive-999",
       label: "drive.ts",
@@ -215,45 +217,35 @@ describe("Old-record renewed_at expiry and non-expiring foreign records", () => 
       platform: process.platform,
       acquired_at: isoAgo(180 * 60_000),
       renewed_at: isoAgo(2 * 60_000),
-      detail: JSON.stringify({ pendingPass: oldPass }),
+      detail: JSON.stringify({
+        pendingPass: {
+          token: "old-pass-tok",
+          reason: "a pass was running when its driver stopped",
+          start: 100,
+          namespace: "pid:[4026539999]",
+        },
+      }),
     };
     const freshRenew = await pendingPassFault(baseRow, null, stateDir);
     expect(freshRenew).not.toBeNull();
     expect(freshRenew).toContain("clears automatically at ");
 
+    const chk = (f: Partial<LockRow>) =>
+      pendingPassFault({ ...baseRow, ...f }, null, stateDir);
+    expect(await chk({ renewed_at: isoAgo(105 * 60_000) })).toBeNull();
+    expect(await chk({ renewed_at: "" })).toBeNull();
     expect(
-      await pendingPassFault(
-        { ...baseRow, renewed_at: isoAgo(105 * 60_000) },
-        null,
-        stateDir,
-      ),
-    ).toBeNull();
-
-    expect(
-      await pendingPassFault({ ...baseRow, renewed_at: "" }, null, stateDir),
-    ).toBeNull();
-    expect(
-      await pendingPassFault(
-        { ...baseRow, renewed_at: "", acquired_at: isoAgo(10 * 60_000) },
-        null,
-        stateDir,
-      ),
+      await chk({ renewed_at: "", acquired_at: isoAgo(10 * 60_000) }),
     ).not.toBeNull();
   });
 
   it("never expires a foreign host/PID-namespace record and prints --clear-lock", async () => {
     const stateDir = makeScratch("jig-foreign-noexp-");
     const me = lockIdentity();
-    const pass = {
-      token: "foreign-pass-tok",
-      reason: "a pass was running when its driver stopped",
-      start: 100,
+    const pass = passRec("foreign-pass-tok", {
       namespace: "pid:[4026539999]",
-      uptimeSec: 1000,
       limitSec: 60,
-      active: true,
-      seq: 1,
-    };
+    });
     for (const bootId of [me.bootId, "00000000-0000-4000-8000-000000000099"]) {
       const foreignRow: LockRow = {
         name: "pr-drive-999",
@@ -386,23 +378,21 @@ describe("rememberPendingPass lost lock vs true DB error", () => {
       drive.clone,
       l1.name,
     ]);
-    let threwCode: number | null = null;
-    try {
-      await runRoundPass(
-        prepared,
-        {
-          round: 1,
-          pending: { token: "tok-nospawn", pgid: undefined, start: undefined },
-          locks: [l1, l2],
-        },
-        { cwd: tree },
-      );
-    } catch (error: unknown) {
-      threwCode =
-        typeof error === "object" && error !== null && "code" in error
-          ? Number((error as { code: unknown }).code)
-          : -1;
-    }
+    const threwCode = await runRoundPass(
+      prepared,
+      {
+        round: 1,
+        pending: { token: "tok-nospawn", pgid: undefined, start: undefined },
+        locks: [l1, l2],
+      },
+      { cwd: tree },
+    ).then(
+      () => null,
+      (e: unknown) =>
+        typeof e === "object" && e !== null && "code" in e
+          ? Number((e as { code: unknown }).code)
+          : -1,
+    );
     expect(threwCode).toBe(11);
     expect(existsSync(ran)).toBe(false);
     expect(driverRuntime.compromised).toBe("PR");
@@ -416,21 +406,15 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
   it("validates CLI arguments and mutual exclusion", () => {
     const tree = trackedTree("cl-args");
     const { stateDir } = writeFixture(work, tree);
-    expect(runDrivesCli(["--clear-lock"], tree, stateDir).code).toBe(2);
-    expect(runDrivesCli(["--clear-lock", "abc"], tree, stateDir).code).toBe(2);
-    expect(
-      runDrivesCli(["--clear-lock", "999", "--stop", "999"], tree, stateDir)
-        .code,
-    ).toBe(2);
-    expect(
-      runDrivesCli(["--clear-lock", "999", "--json"], tree, stateDir).code,
-    ).toBe(2);
-    expect(
-      runDrivesCli(["--clear-lock", "999", "--here"], tree, stateDir).code,
-    ).toBe(2);
-    expect(
-      runDrivesCli(["--clear-lock", "999", "--doctor"], tree, stateDir).code,
-    ).toBe(2);
+    for (const bad of [
+      ["--clear-lock"],
+      ["--clear-lock", "abc"],
+      ["--clear-lock", "999", "--stop", "999"],
+      ["--clear-lock", "999", "--json"],
+      ["--clear-lock", "999", "--here"],
+      ["--clear-lock", "999", "--doctor"],
+    ])
+      expect(runDrivesCli(bad, tree, stateDir).code).toBe(2);
     const empty = runDrivesCli(["--clear-lock", "999"], tree, stateDir);
     expect(empty.code).toBe(0);
     expect(empty.stdout).toContain("no drive lock for PR #999");
@@ -471,15 +455,12 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
         "tok-sleep-1",
       );
     } finally {
-      try {
-        process.kill(sleeper.pid, "SIGCONT");
-      } catch {
-        // already exited
-      }
-      try {
-        sleeper.kill("SIGKILL");
-      } catch {
-        // already exited
+      for (const sig of ["SIGCONT", "SIGKILL"] as const) {
+        try {
+          process.kill(sleeper.pid, sig);
+        } catch {
+          // already exited
+        }
       }
       await sleeper.exited;
     }
@@ -512,24 +493,16 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
       cgroup: `/user.slice/user-${OUR_UID}.slice/session-c1.scope`,
     });
     plantRow(stateDir, "pr-drive-999", "tok-pass-live", {
-      detail: JSON.stringify({
-        pr: "999",
-        worktree: tree,
-        log: "/tmp/l",
-        started: isoAgo(60_000),
-        account: { account: null, vendor: null, provenance: "t", reason: "t" },
-        pendingPass: {
-          token: "tok-running-pass",
-          reason: "active",
-          start: 100,
+      detail: diagJson(
+        "999",
+        tree,
+        isoAgo(60_000),
+        passRec("tok-running-pass", {
           namespace: pidNs,
           cgroupNamespace: cgNs,
-          uptimeSec: 1000,
           limitSec: 0,
-          active: true,
-          seq: 1,
-        },
-      }),
+        }),
+      ),
     });
     const rPassLive = runDrivesCli(["--clear-lock", "999"], tree, stateDir, {
       DRIVE_PR_PROC_ROOT: procRoot,
@@ -549,25 +522,17 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
       host_id: "foreign-a",
       boot_id: me.bootId,
       renewed_at: isoAgo(48 * 3600_000),
-      detail: JSON.stringify({
-        pr: "999",
-        worktree: tree,
-        log: "/tmp/l",
-        started: isoAgo(48 * 3600_000),
-        account: { account: null, vendor: null, provenance: "t", reason: "t" },
-        pendingPass: {
-          token: "tok-scope-helper",
-          reason: "active",
-          start: 100,
+      detail: diagJson(
+        "999",
+        tree,
+        isoAgo(48 * 3600_000),
+        passRec("tok-scope-helper", {
           namespace: "pid:[4026539999]",
           cgroupNamespace: cgNs,
           ownedCgroup: { mode: "scope", entered: true, path: scopeRel },
-          uptimeSec: 1000,
           limitSec: 0,
-          active: true,
-          seq: 1,
-        },
-      }),
+        }),
+      ),
     });
     const rScopeLive = runDrivesCli(["--clear-lock", "999"], tree, stateDir, {
       DRIVE_PR_PROC_ROOT: procRoot,
@@ -585,35 +550,30 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     const { stateDir } = writeFixture(work, tree);
     const treeWt = worktreeLockFor(tree);
 
+    // Distinct PR drives carry distinct holder identities, so matching unreadable worktree locks by holder keeps PR 888's rows separate from PR 999's.
     plantRow(stateDir, "pr-drive-888", "tok-888", {
+      pid: 888_001,
+      start: "888",
       host: "computer-a",
       host_id: "foreign-a",
       renewed_at: isoAgo(48 * 3600_000),
-      detail: JSON.stringify({
-        pr: "888",
-        worktree: "/tmp/other-wt",
-        log: "/tmp/l",
-        started: isoAgo(48 * 3600_000),
-        account: { account: null, vendor: null, provenance: "t", reason: "t" },
-      }),
+      detail: diagJson("888", "/tmp/other-wt", isoAgo(48 * 3600_000)),
     });
     plantRow(stateDir, "pr-drive-worktree-aaaaaaaaaaaaaaaa", "tok-wt-888", {
+      pid: 888_001,
+      start: "888",
       host: "computer-a",
       host_id: "foreign-a",
       renewed_at: isoAgo(48 * 3600_000),
-      detail: JSON.stringify({
-        pr: "888",
-        worktree: "/tmp/other-wt",
-        log: "/tmp/l",
-        started: isoAgo(48 * 3600_000),
-        account: { account: null, vendor: null, provenance: "t", reason: "t" },
-      }),
+      detail: diagJson("888", "/tmp/other-wt", isoAgo(48 * 3600_000)),
     });
     plantRow(
       stateDir,
       "pr-drive-worktree-bbbbbbbbbbbbbbbb",
       "tok-wt-other-bad",
       {
+        pid: 777_001,
+        start: "777",
         host: "computer-a",
         host_id: "foreign-a",
         renewed_at: isoAgo(48 * 3600_000),
@@ -657,13 +617,12 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     expect(readLockRow(drive, treeWt)).toBeNull();
     expect(existsSync(fbPr)).toBe(false);
     expect(existsSync(fbWt)).toBe(false);
-    expect(readLockRow(drive, "pr-drive-888")?.token).toBe("tok-888");
-    expect(
-      readLockRow(drive, "pr-drive-worktree-aaaaaaaaaaaaaaaa")?.token,
-    ).toBe("tok-wt-888");
-    expect(
-      readLockRow(drive, "pr-drive-worktree-bbbbbbbbbbbbbbbb")?.token,
-    ).toBe("tok-wt-other-bad");
+    for (const [n, tok] of [
+      ["pr-drive-888", "tok-888"],
+      ["pr-drive-worktree-aaaaaaaaaaaaaaaa", "tok-wt-888"],
+      ["pr-drive-worktree-bbbbbbbbbbbbbbbb", "tok-wt-other-bad"],
+    ] as const)
+      expect(readLockRow(drive, n)?.token).toBe(tok);
   });
 
   it("handles two --clear-lock at once and lets exactly ONE new drive start after clearing", async () => {
@@ -709,6 +668,7 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     expect(refused.stderr).toContain("computer-a");
     expect(refused.stderr).toContain("since ");
     expect(refused.stderr).toContain("drives.ts --clear-lock 999");
+    expect(refused.stderr).toContain("(same directory)");
     expect(refused.stderr).toContain(
       "only when that driver has ended or that computer is off",
     );
@@ -746,23 +706,12 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     const tree = trackedTree("cl-lim0");
     const { dir, stateDir } = writeFixture(work, tree);
     const treeWt = worktreeLockFor(tree);
-    const detail = JSON.stringify({
-      pr: "999",
-      worktree: tree,
-      log: "/tmp/l",
-      started: isoAgo(30 * 60_000),
-      account: { account: null, vendor: null, provenance: "t", reason: "t" },
-      pendingPass: {
-        token: "tok-lim0",
-        reason: "a pass was running when its driver stopped",
-        start: 100,
-        namespace: "pid:[4026539999]",
-        uptimeSec: 1000,
-        limitSec: 0,
-        active: true,
-        seq: 1,
-      },
-    });
+    const detail = diagJson(
+      "999",
+      tree,
+      isoAgo(30 * 60_000),
+      passRec("tok-lim0", { namespace: "pid:[4026539999]", limitSec: 0 }),
+    );
     plantRow(stateDir, "pr-drive-999", "tok-lim0-pr", { detail });
     plantRow(stateDir, treeWt, "tok-lim0-wt", { detail });
 
@@ -786,6 +735,16 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     );
     expect(existsSync(ran)).toBe(false);
 
+    const listed = runDrivesCli([], tree, stateDir);
+    expect(listed.code).toBe(0);
+    expect(listed.stdout).not.toContain("the next drive recovers it");
+    // Another PID namespace's fresh heartbeat may belong to a live driver, so --clear-lock refuses until that heartbeat goes stale.
+    const stillFresh = runDrivesCli(["--clear-lock", "999"], tree, stateDir);
+    expect(stillFresh.code).toBe(1);
+    expect(stillFresh.stderr).toMatch(/fresh .* until \d{4}-/);
+
+    const stale = isoAgo(heartbeatStaleMs() + 60_000);
+    driveDb(stateDir).db.run("UPDATE locks SET renewed_at = ?", [stale]);
     const cleared = runDrivesCli(["--clear-lock", "999"], tree, stateDir);
     expect(cleared.code).toBe(0);
     expect(cleared.stdout).toContain("pr-drive-999");
@@ -793,4 +752,245 @@ describe.skipIf(!linux)("drives.ts --clear-lock and start refusals", () => {
     expectSpawnExitNot({ ...after, stdout: null }, 11);
     expect(existsSync(ran)).toBe(true);
   }, 60_000);
+
+  it("refuses cut fallback beside a good DB record with a full scope, then clears once empty", () => {
+    const tree = trackedTree("cl-cut-fb");
+    const { stateDir } = writeFixture(work, tree);
+    const procRoot = initFakeProc("cl-cut-proc");
+    const { cgRoot, scopeRel, scopeAbs } = initFakeCgroupTree("cl-cut-cg", {
+      createScope: true,
+    });
+    writeFileSync(join(scopeAbs, "cgroup.events"), "populated 1\n");
+    writeFileSync(join(scopeAbs, "cgroup.procs"), "46021\n");
+    plantRow(stateDir, "pr-drive-999", "tok-cut-fb", {
+      detail: diagJson(
+        "999",
+        tree,
+        isoAgo(60_000),
+        passRec("tok-cut-pass", {
+          namespace: pidNs,
+          cgroupNamespace: cgNs,
+          ownedCgroup: { mode: "scope", entered: true, path: scopeRel },
+          limitSec: 0,
+        }),
+      ),
+    });
+    const fb = join(stateDir, "pending-pass-tok-cut-fb.json");
+    writeFileSync(fb, '{"token":"cut');
+    const env = { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot };
+    const r = runDrivesCli(["--clear-lock", "999"], tree, stateDir, env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("not empty");
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+      "tok-cut-fb",
+    );
+    expect(existsSync(fb)).toBe(true);
+    writeFileSync(join(scopeAbs, "cgroup.events"), "populated 0\n");
+    writeFileSync(join(scopeAbs, "cgroup.procs"), "");
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir, env).code,
+    ).toBe(0);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")).toBeNull();
+    expect(existsSync(fb)).toBe(false);
+  });
+
+  it("refuses another PID namespace driver while heartbeat is fresh (DB, fallback-only, and unreadable row)", () => {
+    const tree = trackedTree("cl-other-ns");
+    const { stateDir } = writeFixture(work, tree);
+    const otherPass = passRec("tok-ons", { namespace: "pid:[4026539999]" });
+    const fresh = isoAgo(60_000);
+    plantRow(stateDir, "pr-drive-999", "tok-ons-db", {
+      renewed_at: fresh,
+      detail: diagJson("999", tree, fresh, otherPass),
+    });
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir).stderr,
+    ).toMatch(/fresh .* until \d{4}-/);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+      "tok-ons-db",
+    );
+
+    plantRow(stateDir, "pr-drive-999", "tok-ons-fb", { renewed_at: fresh });
+    const fb = join(stateDir, "pending-pass-tok-ons-fb.json");
+    writeFileSync(fb, JSON.stringify(otherPass));
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir).stderr,
+    ).toMatch(/fresh .* until \d{4}-/);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+      "tok-ons-fb",
+    );
+    rmSync(fb, { force: true });
+
+    plantRow(stateDir, "pr-drive-999", "tok-ons-bad", {
+      renewed_at: fresh,
+      detail: "{corrupt",
+    });
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir).stderr,
+    ).toMatch(/fresh .* until \d{4}-/);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+      "tok-ons-bad",
+    );
+
+    driveDb(stateDir).db.run("UPDATE locks SET renewed_at = ?", [
+      isoAgo(heartbeatStaleMs() + 60_000),
+    ]);
+    expect(runDrivesCli(["--clear-lock", "999"], tree, stateDir).code).toBe(0);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")).toBeNull();
+  });
+
+  it("refuses a stale foreign lock whose pass is visible in /proc even beside an unreadable process", () => {
+    const tree = trackedTree("cl-for-vis");
+    const { stateDir } = writeFixture(work, tree);
+    const procRoot = initFakeProc("cl-fv-proc");
+    const cg = `/user.slice/user-${OUR_UID}.slice/session-c1.scope`;
+    addProcEntry(procRoot, 46031, {
+      parent: 1,
+      pgrp: 46031,
+      ticks: 200,
+      uid: OUR_UID,
+      comm: "foreign-agent",
+      environ: `${PASS_TOKEN_VARIABLE}=tok-for-vis\0`,
+      cgroup: cg,
+    });
+    addProcEntry(procRoot, 46032, {
+      parent: 1,
+      pgrp: 46032,
+      ticks: 200,
+      uid: OUR_UID,
+      comm: "ssh-agent",
+      environ: "HOME=/tmp\0",
+      cgroup: cg,
+    });
+    chmodSync(join(procRoot, "46032", "environ"), 0o000);
+    try {
+      plantRow(stateDir, "pr-drive-999", "tok-fv-lock", {
+        host: "computer-a",
+        host_id: "foreign-a",
+        renewed_at: isoAgo(48 * 3600_000),
+        detail: diagJson(
+          "999",
+          tree,
+          isoAgo(48 * 3600_000),
+          passRec("tok-for-vis", { namespace: "pid:[4026539999]" }),
+        ),
+      });
+      const env = { DRIVE_PR_PROC_ROOT: procRoot };
+      const rLive = runDrivesCli(["--clear-lock", "999"], tree, stateDir, env);
+      expect(rLive.code).toBe(1);
+      expect(rLive.stderr).toContain("46031");
+      expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+        "tok-fv-lock",
+      );
+      rmSync(join(procRoot, "46031"), { recursive: true, force: true });
+      expect(
+        runDrivesCli(["--clear-lock", "999"], tree, stateDir, env).code,
+      ).toBe(0);
+      expect(readLockRow(driveDb(stateDir), "pr-drive-999")).toBeNull();
+    } finally {
+      chmodSync(join(procRoot, "46032", "environ"), 0o600);
+    }
+  });
+
+  it("spares an unreadable worktree row of another PR's drive and prints the real PR on start refusal", async () => {
+    const tree = trackedTree("cl-oth-wt");
+    const { dir, stateDir } = writeFixture(work, tree);
+    const treeWt = worktreeLockFor(tree);
+    const stale = isoAgo(48 * 3600_000);
+    const f = {
+      pid: 888_111,
+      start: "888",
+      host: "computer-a",
+      host_id: "foreign-a",
+      renewed_at: stale,
+    };
+    plantRow(stateDir, "pr-drive-888", "tok-888-pr", {
+      ...f,
+      detail: diagJson("888", tree, stale),
+    });
+    plantRow(stateDir, treeWt, "tok-888-wt", { ...f, detail: "{" });
+    const r999 = runDrivesCli(["--clear-lock", "999"], tree, stateDir);
+    expect(r999.code).toBe(0);
+    expect(r999.stdout).toContain("no drive lock for PR #999");
+    expect(readLockRow(driveDb(stateDir), treeWt)?.token).toBe("tok-888-wt");
+    expect(readLockRow(driveDb(stateDir), "pr-drive-888")?.token).toBe(
+      "tok-888-pr",
+    );
+
+    plantRow(stateDir, treeWt, "tok-local-wt", { detail: "{" });
+    const refused = await runDriveIn(
+      dir,
+      stateDir,
+      ["--no-head-sync", "--max-rounds", "1", "--", "sh", "-c", ": 999"],
+      tree,
+    );
+    expectSpawnExit({ ...refused, stdout: null }, 11);
+    expect(refused.stderr).toContain("drives.ts --clear-lock 999");
+    expect(refused.stderr).not.toContain("<PR>");
+  }, 60_000);
+
+  it("refuses when a scope on this boot or /proc is unreadable, names recovery, and clears once readable or off-boot", () => {
+    const tree = trackedTree("cl-unrd-sc");
+    const { stateDir } = writeFixture(work, tree);
+    const procRoot = initFakeProc("cl-us-proc");
+    const { cgRoot, scopeRel, scopeAbs } = initFakeCgroupTree("cl-us-cg", {
+      createScope: true,
+    });
+    const ev = join(scopeAbs, "cgroup.events");
+    writeFileSync(ev, "populated 0\n");
+    writeFileSync(join(scopeAbs, "cgroup.procs"), "");
+    const makeDetail = (cgroupNamespace: string) =>
+      diagJson(
+        "999",
+        tree,
+        isoAgo(48 * 3600_000),
+        passRec("tok-unrd-sc", {
+          namespace: pidNs,
+          cgroupNamespace,
+          ownedCgroup: { mode: "scope", entered: true, path: scopeRel },
+          limitSec: 0,
+        }),
+      );
+    plantRow(stateDir, "pr-drive-999", "tok-us-1", {
+      renewed_at: isoAgo(48 * 3600_000),
+      detail: makeDetail(cgNs),
+    });
+    const env = { DRIVE_PR_PROC_ROOT: procRoot, DRIVE_PR_CGROUP_ROOT: cgRoot };
+    chmodSync(ev, 0o000);
+    try {
+      const rUnrd = runDrivesCli(["--clear-lock", "999"], tree, stateDir, env);
+      expect(rUnrd.code).toBe(1);
+      expect(rUnrd.stderr).toContain(scopeRel);
+      expect(rUnrd.stderr).toContain("drives.ts --clear-lock 999");
+      expect(rUnrd.stderr).toContain("restart the host");
+      expect(readLockRow(driveDb(stateDir), "pr-drive-999")?.token).toBe(
+        "tok-us-1",
+      );
+    } finally {
+      chmodSync(ev, 0o600);
+    }
+    const rNoProc = runDrivesCli(["--clear-lock", "999"], tree, stateDir, {
+      DRIVE_PR_PROC_ROOT: join(stateDir, "missing-proc"),
+      DRIVE_PR_CGROUP_ROOT: cgRoot,
+    });
+    expect(rNoProc.code).toBe(1);
+    expect(rNoProc.stderr).toContain("/proc");
+    expect(rNoProc.stderr).toContain("drives.ts --clear-lock 999");
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir, env).code,
+    ).toBe(0);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")).toBeNull();
+
+    plantRow(stateDir, "pr-drive-999", "tok-us-offboot", {
+      host: "computer-a",
+      host_id: "foreign-a",
+      boot_id: "00000000-0000-4000-8000-00000000000b",
+      renewed_at: isoAgo(48 * 3600_000),
+      detail: makeDetail("cgroup:[4026539999]"),
+    });
+    expect(
+      runDrivesCli(["--clear-lock", "999"], tree, stateDir, env).code,
+    ).toBe(0);
+    expect(readLockRow(driveDb(stateDir), "pr-drive-999")).toBeNull();
+  });
 });

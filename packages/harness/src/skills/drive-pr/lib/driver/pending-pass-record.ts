@@ -230,15 +230,25 @@ export function forgetPendingPass(held: readonly DriveLock[]): void {
   }
 }
 
-type Ctx = { row: LockRow; up: number; s: boolean; log: boolean; clr: boolean };
+type Ctx = {
+  row: LockRow;
+  up: number;
+  s: boolean;
+  boot: boolean;
+  log: boolean;
+  clr: boolean;
+  pr: string;
+};
 const noted = new Set<string>();
 const fbOf = (r: LockRow, d?: string) =>
   d ? fallbackPendingPass({ stateDir: d, nonce: r.token }) : null;
 const placeOf = (r: LockRow, f: boolean, d = "") =>
   f ? fallbackPath(d, r.token) : `${r.name}${d && ` in ${dbPathFor(d)}`}`;
 export const clearCmd = (pr: string) =>
-  `run drives.ts --clear-lock ${pr} only when that driver has ended or that computer is off`;
-export const clearHint = (r: LockRow, s: boolean, fb = "<PR>") =>
+  pr
+    ? `run drives.ts --clear-lock ${pr} (same directory) only when that driver has ended or that computer is off`
+    : "run drives.ts --clear-lock with the PR number (same directory) only when that driver has ended or that computer is off";
+export const clearHint = (r: LockRow, s: boolean, fb = "") =>
   `pid ${r.pid} on ${r.host || (s ? "this host" : "another host")} since ${r.acquired_at}; ${clearCmd(/^pr-drive-(\d+)$/.exec(r.name)?.[1] ?? parseDiagText(r.detail ?? "")?.pr ?? fb)}`;
 function resolvePasses(row: LockRow, fb: Fb = null) {
   const db = pendingPassOf(row);
@@ -254,7 +264,7 @@ function expireOf(c: Ctx, p: PendingPassRecord, at: string, why: string) {
   const [lim, u, b] = [p.limitSec ?? 5400, p.uptimeSec, lockIdentity().bootId];
   if (u !== undefined && !(b && c.row.boot_id === b) && c.up < u) return null;
   if (lim === 0)
-    return `${why} (record: ${at}; pass deadline disabled; ${clearHint(c.row, true)}, or restart the host)`;
+    return `${why} (record: ${at}; pass deadline disabled; ${clearHint(c.row, true, c.pr)}, or restart the host)`;
   const [win, now] = [lim + 600, tm.currentMs()];
   const ms = tm.parseMs(c.row.renewed_at) || tm.parseMs(c.row.acquired_at);
   const el = Number.isFinite(ms) ? Math.max(0, (now - ms) / 1000) : 0;
@@ -273,21 +283,49 @@ const hostRebooted = (row: LockRow, bootId: string) =>
   process.platform === "win32"
     ? windowsRestartedSince(tm.parseMs(row.renewed_at))
     : bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id;
-const badPass = (all: string, at0: string, row: LockRow, s: boolean) =>
-  `${BAD_PASS} in ${at0}; check that no pass process is running and ${all === "fb" ? `remove ${at0} or ` : ""}${clearHint(row, s)}${s ? ", or restart the host" : ""}`;
-function scopeBusy(p: PendingPassRecord) {
+const badPass = (
+  all: string,
+  at0: string,
+  row: LockRow,
+  s: boolean,
+  pr: string,
+) =>
+  `${BAD_PASS} in ${at0}; check that no pass process is running and ${all === "fb" ? `remove ${at0} or ` : ""}${clearHint(row, s, pr)}${s ? ", or restart the host" : ""}`;
+const sameNs = (p: Fb) =>
+  !p || p === "unreadable" || p.namespace === linuxPidNamespace();
+export function sameLockNs(row: LockRow, dir?: string): boolean {
+  if (process.platform !== "linux") return true;
+  const { bootId } = lockIdentity();
+  if (bootId !== "" && row.boot_id !== "" && bootId !== row.boot_id)
+    return true;
+  const db = pendingPassOf(row);
+  const fb = fbOf(row, dir);
+  const known = [db, fb].filter((x): x is PendingPassRecord =>
+    Boolean(x && x !== "unreadable"),
+  );
+  if (known.some((x) => !sameNs(x))) return false;
+  if (!known.length && (db === "unreadable" || fb === "unreadable"))
+    return false;
+  return true;
+}
+function scopeBusy(p: PendingPassRecord, sameBoot: boolean, pr: string) {
   if (process.platform !== "linux") return null;
   const { ownedCgroup: g, cgroupNamespace: n } = p;
   const o = inspectOwnedCgroup(g, n, pp.currentCgroupNamespace());
   if ("pids" in o && o.pids.size) return `scope ${o.path} is not empty`;
-  if (o.kind === "unknown" && o.reason.includes("populated")) return o.reason;
-  return null;
+  if (o.kind !== "unknown") return null;
+  if (o.reason.includes("populated")) return o.reason;
+  if (!sameBoot) return null;
+  const where = g?.path ? `scope ${g.path}` : "pass scope";
+  const retry = pr ? `drives.ts --clear-lock ${pr}` : "drives.ts --clear-lock";
+  return `${where} cannot be read (${o.reason}); inspect it from a host or namespace that can read it and re-run ${retry}, or restart the host`;
 }
 export async function pendingPassFault(
   row: LockRow,
   fb: Fb = null,
   dir?: string,
   opt?: number | boolean | "clear",
+  pr = "",
 ): Promise<string | null> {
   const rfb = fb ?? fbOf(row, dir);
   const all = resolvePasses(row, rfb);
@@ -297,39 +335,73 @@ export async function pendingPassFault(
   const { bootId } = lockIdentity();
   if (s && (await hostRebooted(row, bootId))) return null;
   const at0 = placeOf(row, all === "fb", dir);
-  if (typeof all === "string")
-    return opt === "clear" ? null : badPass(all, at0, row, s);
+  if (typeof all === "string" && opt !== "clear")
+    return badPass(all, at0, row, s, pr);
+  const known = [pendingPassOf(row), rfb].filter((x): x is PendingPassRecord =>
+    Boolean(x && x !== "unreadable"),
+  );
   const up = typeof opt === "number" ? opt : bootUptime();
-  const c = { row, up, s, log: opt === true, clr: opt === "clear" };
-  for (const x of all) {
+  const boot = s || !bootId || !row.boot_id || row.boot_id === bootId;
+  const c: Ctx = {
+    row,
+    up,
+    s,
+    boot,
+    log: opt === true,
+    clr: opt === "clear",
+    pr,
+  };
+  for (const x of typeof all === "string" ? known : all) {
     const f = await faultOne(c, x, placeOf(row, x === rfb, dir));
     if (f !== null) return f;
   }
   return null;
 }
+const clearRetry = (pr: string) =>
+  pr ? `drives.ts --clear-lock ${pr}` : "drives.ts --clear-lock";
+function clearForeign(c: Ctx, pass: PendingPassRecord) {
+  if (process.platform !== "linux") return null;
+  const seen = pp.visibleTokenTasks(pass.token);
+  if ("unknown" in seen)
+    return `${seen.unknown}; run ${clearRetry(c.pr)} where /proc is readable, or restart the host`;
+  if (!seen.tasks.length) return null;
+  const ts = pp.describeTasks(seen.tasks).map((l) => l.trim());
+  return `its processes run here: ${ts.join("; ")}`;
+}
+function scanFault(
+  c: Ctx,
+  pass: PendingPassRecord,
+  scan: pp.PendingScan,
+  exp: (why: string) => string | null,
+) {
+  if ("unknown" in scan) {
+    if (
+      c.clr &&
+      scan.uninspectable &&
+      (process.platform === "linux" || pass.pgid !== undefined)
+    )
+      return `${scan.unknown}; inspect the pass processes and re-run ${clearRetry(c.pr)} once readable, or restart the host`;
+    return scan.uninspectable ? exp(scan.unknown) : scan.unknown;
+  }
+  if (!scan.tasks.length) return null;
+  const ts = pp.describeTasks(scan.tasks).map((l) => l.trim());
+  return `the old pass still has processes: ${ts.join("; ")}`;
+}
 async function faultOne(c: Ctx, pass: PendingPassRecord, at: string) {
   const exp = (why: string) => expireOf(c, pass, at, why);
-  const sb = c.clr ? scopeBusy(pass) : null;
+  const sb = c.clr ? scopeBusy(pass, c.boot, c.pr) : null;
   if (sb) return sb;
-  if (!c.s && c.clr) return null;
+  if (c.clr && !(c.s && sameNs(pass))) return clearForeign(c, pass);
   if (!c.s)
-    return `retained pass belongs to another host or platform (record: ${at}; ${clearHint(c.row, false)})`;
+    return `retained pass belongs to another host or platform (record: ${at}; ${clearHint(c.row, false, c.pr)})`;
   if (process.platform === "win32") return exp(W);
-  if (
-    process.platform === "linux" &&
-    (pass.namespace === undefined || pass.namespace !== linuxPidNamespace())
-  )
-    return exp(NS);
+  if (process.platform === "linux" && !sameNs(pass)) return exp(NS);
   const scan = await pp.pendingTasks({
     ...pass,
     pgid: pass.pgid,
     start: pass.start,
   });
-  if ("unknown" in scan)
-    return scan.uninspectable ? exp(scan.unknown) : scan.unknown;
-  if (!scan.tasks.length) return null;
-  const ts = pp.describeTasks(scan.tasks).map((l) => l.trim());
-  return `the old pass still has processes: ${ts.join("; ")}`;
+  return scanFault(c, pass, scan, exp);
 }
 
 export function pendingPassMeta(r: LockRow, dir?: string) {

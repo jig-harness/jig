@@ -478,6 +478,37 @@ async function retryUnknown(
   return latest;
 }
 
+/** Live non-zombie Linux processes carrying `token`, or why `/proc` could not be read. */
+export function visibleTokenTasks(token: string): PendingScan {
+  if (process.platform !== "linux" || token === "") return { tasks: [] };
+  let entries: string[];
+  try {
+    entries = readdirSync(procRoot());
+  } catch (err) {
+    swallow(err, "the process list could not be read from /proc");
+    return un("/proc cannot be listed to check for detached pass processes");
+  }
+  const entry = `${PASS_TOKEN_VARIABLE}=${token}`;
+  const tasks: PendingTask[] = [];
+  for (const n of entries) {
+    if (!/^\d+$/.test(n)) continue;
+    const pid = Number(n);
+    if (pid === process.pid) continue;
+    const dir = `${procRoot()}/${pid}`;
+    const st = candidateStat(dir);
+    if (!st || typeof st === "string" || st.state === "Z") continue;
+    const env = environOf(dir);
+    if (typeof env === "string" && env.split("\0").includes(entry))
+      tasks.push({
+        pid,
+        command: procCommand(dir),
+        pgrp: st.pgrp,
+        start: st.start,
+      });
+  }
+  return { tasks };
+}
+
 export async function pendingTasks(pass: PendingPass): Promise<PendingScan> {
   return retryUnknown(pass, await scanPendingTasks(pass));
 }

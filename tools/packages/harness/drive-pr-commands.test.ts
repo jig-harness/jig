@@ -62,10 +62,15 @@ const DIFFERENCES: Readonly<Record<string, (told: Told) => Told>> = {
       )
       .replace("[--pass-model M]", "[--detach] [--local] [--pass-model M]"),
   }),
-  // The report of finished drives went with the dispatcher.
+  // The report of finished drives went with the dispatcher, and --clear-lock was added.
   drives: (told) => ({
     ...told,
-    stderr: told.stderr.replace(" | [--report [--since <time>] [--json]]", ""),
+    stderr: told.stderr
+      .replace(" | [--report [--since <time>] [--json]]", "")
+      .replace(
+        " | [--doctor [--json]]",
+        " | [--clear-lock <PR>] | [--doctor [--json]]",
+      ),
   }),
   // The release ended a usage error with an uncaught exception.
   "recover-ledger": (told) => ({

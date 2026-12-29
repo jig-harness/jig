@@ -256,7 +256,13 @@ export async function acquireAfterPendingPass(
       11,
       `drive.ts: ${lock.what} lock retains an unwitnessed pass (${ppr.clearHint(row, true, pr)}).`,
     );
-  const fault = await ppr.pendingPassFault(row, fallback, lock.stateDir, true);
+  const fault = await ppr.pendingPassFault(
+    row,
+    fallback,
+    lock.stateDir,
+    true,
+    pr,
+  );
   if (fault !== null)
     fail(
       11,
@@ -313,26 +319,51 @@ export function release(lock: DriveLock): void {
 }
 
 const deny = (m: string): never => fail(1, `drives.ts --clear-lock: ${m}`);
+const sameHolder = (a: lk.LockRow, b: lk.LockRow) =>
+  a.pid === b.pid &&
+  a.start === b.start &&
+  a.host_id === b.host_id &&
+  a.boot_id === b.boot_id &&
+  a.host === b.host &&
+  a.platform === b.platform;
 function assertClearable(c: lk.LockRow, dir: string) {
   const h = claimOf(c, dir);
-  const s = samePidNamespace(h);
+  const s = samePidNamespace(h) && ppr.sameLockNs(c, dir);
   if (s && claimAlive(h)) deny(`${c.name} live driver pid ${c.pid}`);
   const t = tm.parseMs(c.renewed_at || c.acquired_at) + heartbeatStaleMs();
-  const u = Number.isFinite(t) ? `${c.host} until ${tm.isoFromMs(t)}` : "";
-  if (!s && (!u || tm.currentMs() <= t)) deny(`${c.name} fresh ${u}`);
+  const u = Number.isFinite(t)
+    ? `fresh ${c.host} until ${tm.isoFromMs(t)}`
+    : `unreadable heartbeat on ${c.host || "another host"} (inspect ${c.name} in ${dbPathFor(dir)})`;
+  if (!s && (!Number.isFinite(t) || tm.currentMs() <= t))
+    deny(`${c.name} ${u}`);
 }
 
 /** Clear dead or stale-foreign drive locks for `pr` atomically. */
 export async function clearLock(dir: string, pr: string): Promise<number> {
   const [drive, wt] = [driveDb(dir), await worktreeLockName().catch(() => "")];
   const pre = "pr-drive-worktree-";
-  const rows = lk.lockRows(drive).filter((r) => {
-    const p = parseDiagText(r.detail ?? "")?.pr ?? (r.name === wt ? pr : "");
+  const every = lk.lockRows(drive);
+  const prRow = every.find((o) => o.name === prLockName(pr));
+  const rows = every.filter((r) => {
+    const twins = every.filter(
+      (o) => /^pr-drive-\d+$/.test(o.name) && sameHolder(o, r),
+    );
+    const own = twins.length === 1 ? twins[0]?.name.slice(9) : undefined;
+    const here =
+      r.name === wt && !twins.length && (!prRow || sameHolder(prRow, r))
+        ? pr
+        : "";
+    const p = parseDiagText(r.detail ?? "")?.pr ?? own ?? here;
     return r.name === prLockName(pr) || (r.name.startsWith(pre) && p === pr);
   });
   for (const r of rows) {
-    const why = await ppr.pendingPassFault(r, null, dir, "clear");
-    if (why) deny(`${r.name} has a running pass (${why})`);
+    const why = await ppr.pendingPassFault(r, null, dir, "clear", pr);
+    if (why)
+      deny(
+        why.includes("cannot be ")
+          ? `${r.name} ${why}`
+          : `${r.name} has a running pass (${why})`,
+      );
   }
   const gone: lk.LockRow[] = [];
   inTransaction(drive.db, () => {

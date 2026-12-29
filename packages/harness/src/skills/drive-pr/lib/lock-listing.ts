@@ -131,9 +131,18 @@ export async function recheckPendingPass(
   const seen = readLockRow(driveDb(row.stateDir), row.name);
   if (seen === null || seen.token !== row.nonce)
     return { ...pending, fault: "the driver lock changed; read it again" };
+  const pr = row.kind === "pr" ? row.key : (row.diag?.pr ?? "");
   const fault =
     row.holderGone === true
-      ? await pendingPassFault(seen, null, row.stateDir)
+      ? await pendingPassFault(seen, null, row.stateDir, undefined, pr)
       : "the driver has not been witnessed gone on this host";
   return { ...pending, fault };
+}
+
+/** What a stale lock row tells an operator in `drives.ts`. */
+export function staleNote(row: LockRow): string {
+  if (row.pendingPass === undefined) return "the next drive recovers it";
+  const pr = row.kind === "pr" ? row.key : row.diag?.pr;
+  const clr = pr ? `drives.ts --clear-lock ${pr}` : "drives.ts --clear-lock";
+  return `retains an unwitnessed pass (${row.pendingPass.reason}); next drive rechecks it (or clear with ${clr} once ended)`;
 }
