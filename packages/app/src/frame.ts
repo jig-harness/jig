@@ -93,7 +93,7 @@ export class Frame {
   /** A wait was read out, so its end is too. */
   #waited = false;
 
-  constructor(profile: HTMLElement, shortcut: string) {
+  constructor(profile: HTMLElement, shortcut: string, picker?: HTMLElement) {
     const brand = h("a", "brand", logo());
     brand.href = "#work";
     brand.setAttribute("aria-label", "Jig home");
@@ -123,7 +123,7 @@ export class Frame {
         "app-strip",
         brand,
         nav,
-        h("div", "app-controls", this.#phase, this.find, profile),
+        h("div", "app-controls", picker, this.#phase, this.find, profile),
       ),
     );
   }

@@ -9,7 +9,7 @@ import {
   type Queries,
   readStored,
 } from "./connection.ts";
-import { copyDatabase } from "./copy.ts";
+import { copyDatabase, copyPaced, ShortDisk } from "./copy.ts";
 import { admitAlone, inspectDatabase } from "./origin.ts";
 import {
   applyReplay,
@@ -64,12 +64,21 @@ const rehearsedSqlite =
         const directory = mkdtempSync(`${config.databasePath}-rehearsal-`);
         const databasePath = join(directory, "hub.sqlite");
         try {
-          copyDatabase(
-            config.databasePath,
-            databasePath,
-            foreignLog,
-            config.openWaitMs,
-          );
+          const { copyPace, openWaitMs } = config;
+          if (copyPace && !foreignLog)
+            await copyPaced(
+              config.databasePath,
+              databasePath,
+              copyPace,
+              openWaitMs,
+            );
+          else
+            copyDatabase(
+              config.databasePath,
+              databasePath,
+              foreignLog,
+              openWaitMs,
+            );
           admitAlone(databasePath, backup);
           const { sqlite, db } = connect({ ...config, databasePath });
           try {
@@ -120,6 +129,8 @@ export async function rehearseStore(
     else if (onRehearsed) store.read(onRehearsed);
     return success({ replayed: replay.entries.length });
   } catch (error) {
+    // It says nothing about the database or the log.
+    if (error instanceof ShortDisk) throw error;
     diagnose(options.onFailure, error, place.of(error));
     return stopped(error);
   }

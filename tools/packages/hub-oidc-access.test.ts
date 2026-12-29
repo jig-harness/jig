@@ -413,6 +413,17 @@ test("the command allows without a scope only a person of the provider", async (
     ["oidc-subject:one", { scope: null }],
   ] as const)
     expect(() => allow(viewer, more)).toThrow("invalid scope capabilities");
+  // Only a group of the provider puts anybody in a team.
+  for (const fleetScope of ["team-scoped", "owned"]) {
+    const scope = {
+      capabilities: ["fleet.read"],
+      repositories: [],
+      fleetScope,
+    };
+    expect(() => allow("oidc-subject:one", { scope })).toThrow(
+      "invalid scope fleetScope",
+    );
+  }
 });
 
 test("a name that is no digest revokes and allows nobody", async () => {

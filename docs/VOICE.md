@@ -33,8 +33,9 @@ into the site alone ([Which document wins](README.md#which-document-wins)).
 - **An agent.** A coding agent sent to the site. It reads the Markdown copy
   the site serves beside each page.
 - **The head of information security (CISO).** They decide what an agent may
-  reach. They ask what data leaves, who holds the credentials and what is
-  missing. Each point on a page for them states its own gap.
+  reach. They ask what data leaves and who holds the credentials. A limit they
+  have to act on, such as the operating system a part needs, stands inside the
+  sentence it limits.
 
 The Security page serves the head of information security. The other visitor
 pages serve the evaluator. Reference pages serve the adopter and the agent.

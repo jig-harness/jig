@@ -189,7 +189,8 @@ type Reply = Outcome<JsonObject, OidcCallFailure>;
 /** What a refusal at the token endpoint means (RFC 6749, section 5.2). */
 function refusalOf(error: unknown): OidcCallFailure {
   if (error === "invalid_grant") return "code-refused";
-  if (error === "invalid_client") return "client-refused";
+  if (error === "invalid_client" || error === "unauthorized_client")
+    return "client-refused";
   return "request-refused";
 }
 

@@ -5,6 +5,7 @@ import type { Window } from "happy-dom";
 import { chromium, type Browser, type Page, webkit } from "playwright-core";
 import { trackerPartition } from "../../packages/hub/src/storage/records.ts";
 import { loadRelay } from "../../packages/hub/src/program/artifacts.ts";
+import { WORKING_SET_PATH } from "../../packages/protocol/src/working-set.ts";
 import { buildPackage } from "./build-package.ts";
 import {
   forwardAsAlice,
@@ -417,6 +418,10 @@ test("phone Work filters share a row with full-size touch targets", async () => 
     await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
   }
   await routeAsAlice(page, hub);
+  // A Hub that keeps no choice of repositories leaves its menu in this row.
+  await page.route(`**${WORKING_SET_PATH}`, (route) =>
+    route.fallback({ url: `${ORIGIN}/feed/no-such-route` }),
+  );
   await page.goto(`${ORIGIN}/#work`);
   await radio(page, "Being worked on 1").waitFor({ timeout });
   const first = page.locator(".work-row").first();

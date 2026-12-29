@@ -7,8 +7,7 @@
  * five to six minutes, its setup included. A shard has its name from the
  * walkthroughs that lead it; the others fill it up:
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
- * - `first-run`: an issue from its offer to one draft, also after a kill, and
- *   model-performance parity on PostgreSQL
+ * - `first-run`: an issue from its offer to one draft, also after a kill
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
  *   and an agent question
  * - `repair-base`: repairs whose base changes and the owners' first run
@@ -82,8 +81,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/first-run-held.test.ts",
           "tools/packages/first-run-recovery.test.ts",
           "tools/packages/first-run-recovery-changes.test.ts",
-          "tools/packages/followup-kept-kills.test.ts",
-          "tools/packages/hub-postgres-model-performance.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
@@ -102,6 +99,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/first-run-held.test.ts": [
             "recover an approved attempt after SIGKILL with a hold",
+            "work on at the host's limit while finished results wait for a hold to end",
           ],
           "tools/packages/first-run-recovery.test.ts": [
             "recover an approved attempt after SIGKILL before the push was admitted",
@@ -115,15 +113,6 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "recover an approved attempt after SIGKILL with the branch replaced",
             "recover an approved attempt after SIGKILL with a stop",
             "recover an approved attempt after SIGKILL with an expired lease",
-          ],
-          "tools/packages/followup-kept-kills.test.ts": [
-            "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
-            "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
-          ],
-          "tools/packages/hub-postgres-model-performance.test.ts": [
-            "installed Hub and dispatcher report finished pickups, failed pickups without a pull, and finished repairs",
-            "SQLite and PostgreSQL 18 agree on finished runs, failed pickups, and legacy rows",
-            "SQLite and PostgreSQL 18 agree on an independent mixed month with open pulls, cancelled work, and pending openings",
           ],
           "tools/packages/hub-postgres-storage-1.test.ts": [
             "every storage test of part 1 passes on PostgreSQL",
@@ -320,6 +309,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
           "tools/packages/hub-merge-readiness.test.ts",
+          "tools/packages/followup-kept-kills.test.ts",
           "tools/packages/hub-postgres-storage-4.test.ts",
         ],
         requiredCases: {
@@ -354,6 +344,10 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "readiness keeps a complete pinned comparison including previous paths",
             "a Hub restart keeps the comparison and original readiness expiry",
           ],
+          "tools/packages/followup-kept-kills.test.ts": [
+            "a follow-up whose host is killed on the last try gets it once more, and not for ever (SQLite)",
+            "a stop of the host before the launch, and a budget that comes back after the run's own deadline, cost no try",
+          ],
           "tools/packages/hub-postgres-storage-4.test.ts": [
             "every storage test of part 4 passes on PostgreSQL",
           ],
@@ -376,6 +370,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/host-outage-kept.test.ts",
           "tools/packages/followup-kept-refusals.test.ts",
           "tools/packages/followup-kept-refusals-postgres.test.ts",
+          "tools/packages/hub-postgres-model-performance.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
         requiredCases: {
@@ -391,6 +386,11 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/followup-kept-refusals-postgres.test.ts": [
             "a result whose evidence changed while unread, during the look, or while the Hub is silent is refused (PostgreSQL)",
+          ],
+          "tools/packages/hub-postgres-model-performance.test.ts": [
+            "installed Hub and dispatcher report finished pickups, failed pickups without a pull, and finished repairs",
+            "SQLite and PostgreSQL 18 agree on finished runs, failed pickups, and legacy rows",
+            "SQLite and PostgreSQL 18 agree on an independent mixed month with open pulls, cancelled work, and pending openings",
           ],
           "tools/packages/hub-postgres-storage-5.test.ts": [
             "every storage test of part 5 passes on PostgreSQL",

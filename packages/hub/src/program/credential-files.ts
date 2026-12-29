@@ -58,6 +58,16 @@ export function takeTurn(file: string, waitMs: number): Disposable {
   return { [Symbol.dispose]: () => lock.close() };
 }
 
+/** What was renamed in it stays so after a power loss. */
+export function syncDirectory(path: string): void {
+  const directory = openSync(path, "r");
+  try {
+    fsyncSync(directory);
+  } finally {
+    closeSync(directory);
+  }
+}
+
 /** Put the text in place whole: a reader sees the old token or the new one,
  * and so does the next start after a crash. The file gets the owner of its
  * directory, or the reader that is named. */

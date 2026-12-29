@@ -41,7 +41,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run-kills.test.ts": 51,
   "tools/packages/first-run-waits.test.ts": 48,
   "tools/packages/first-run-outages.test.ts": 65,
-  "tools/packages/first-run-held.test.ts": 45,
+  "tools/packages/first-run-held.test.ts": 65,
   "tools/packages/first-run-recovery.test.ts": 68,
   "tools/packages/first-run-recovery-changes.test.ts": 54,
   "tools/packages/first-run-owners.test.ts": 34,

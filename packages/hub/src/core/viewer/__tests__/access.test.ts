@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   fleetAccess,
   fleetScopeOn,
+  hostAccess,
   type HeldAccess,
   holdsOn,
   hostsOn,
@@ -11,8 +12,15 @@ import {
   wholeFleetAccess,
   within,
 } from "../access.ts";
-import { groupAccess, groupsOf, narrows } from "../group-access.ts";
-import type { AccessPart } from "../ports.ts";
+import {
+  groupAccess,
+  type GroupGrant,
+  groupsOf,
+  type GroupTeam,
+  narrows,
+} from "../group-access.ts";
+import { effectiveScope } from "../authority.ts";
+import type { AccessPart, LiveViewerGrant } from "../ports.ts";
 
 const X = "sample/widgets";
 const Y = "sample/secrets";
@@ -84,6 +92,37 @@ describe("parts never add up", () => {
   });
 });
 
+test("a team is named only beside a right to read machines", async () => {
+  const team = {
+    ...part([X], ["work.read", "fleet.read"], ["host"]),
+    fleetScope: "team-scoped" as const,
+    teamIds: ["north"],
+    expiresAtMs: 2,
+  };
+  const grant: LiveViewerGrant = {
+    ...joined([team]),
+    principalId: "oidc:one",
+    principalKind: "human",
+    expiresAtMs: 2,
+    grantRevision: 1,
+    scopeDigest: "",
+    parts: [team],
+  };
+  const scopeFor = (capabilities: AccessPart["capabilities"]) =>
+    effectiveScope(
+      grant,
+      { repositories: [X], capabilities },
+      { visibleHostIds: ["host"] },
+    );
+  expect(await scopeFor(["work.read", "fleet.read"])).toMatchObject({
+    teamIds: ["north"],
+    visibleHostIds: ["host"],
+  });
+  const reading = await scopeFor(["work.read"]);
+  expect(reading).toMatchObject({ teamIds: [], visibleHostIds: [] });
+  expect(JSON.stringify(reading)).not.toContain("north");
+});
+
 describe("whether access is within another", () => {
   test("a pair or a host that is new is not", () => {
     const both = access(reads, operates);
@@ -120,16 +159,148 @@ describe("the mapping of groups", () => {
 
   test("a group that loses anything is narrower, and one that gains is not", () => {
     const wider = { ...grant, repositories: [X, Y] };
-    expect(narrows([grant], [grant], ["readers"])).toBe(false);
-    expect(narrows([grant], [wider], ["readers"])).toBe(false);
-    expect(narrows([wider], [grant], ["readers"])).toBe(true);
-    expect(narrows([grant], [], ["readers"])).toBe(true);
-    expect(narrows([], [grant], ["readers"])).toBe(false);
+    const loses = (before: GroupGrant[], after: GroupGrant[]) =>
+      narrows({ grants: before, teams: [] }, { grants: after, teams: [] }, [
+        "readers",
+      ]);
+    expect(loses([grant], [grant])).toBe(false);
+    expect(loses([grant], [wider])).toBe(false);
+    expect(loses([wider], [grant])).toBe(true);
+    expect(loses([grant], [])).toBe(true);
+    expect(loses([], [grant])).toBe(false);
   });
 
   test("a claim that isn't a list of names gives none", () => {
     expect(groupsOf({ groups: ["a", "b"] }, "groups")).toMatchObject({
       groups: ["a", "b"],
     });
+  });
+});
+
+describe("the teams of a group", () => {
+  const grant = (group: string, changed: Partial<GroupGrant> = {}) =>
+    ({
+      group,
+      repositories: [X],
+      capabilities: ["work.read", "health.read"],
+      fleetScope: "team-scoped",
+      ...changed,
+    }) satisfies GroupGrant;
+  const team = (
+    teamId: string,
+    groups: string[],
+    hostIds: string[],
+  ): GroupTeam => ({ teamId, groups, hostIds });
+  const TEAMS = [
+    team("one", ["blue"], ["a"]),
+    team("two", ["green"], ["b"]),
+    team("three", ["blue", "red"], ["c", "a"]),
+  ];
+
+  test("a group's part has the machines of the teams that name it, decided now", () => {
+    let teams = TEAMS;
+    const { partsOf } = groupAccess(
+      [
+        grant("blue"),
+        grant("green"),
+        grant("lonely"),
+        grant("plain", { fleetScope: "none" }),
+        grant("every", { fleetScope: "all" }),
+      ],
+      () => [X],
+      () => teams,
+    );
+    expect(partsOf(["blue", "green"])).toMatchObject([
+      { teamIds: ["one", "three"], teamHostIds: ["a", "c"] },
+      { teamIds: ["two"], teamHostIds: ["b"] },
+    ]);
+    expect(partsOf(["lonely"])).toMatchObject([
+      { teamIds: [], teamHostIds: [] },
+    ]);
+    // A team lends nothing to a group whose grant shows no machine of a team.
+    for (const part of partsOf(["plain", "every"]))
+      expect(part).not.toHaveProperty("teamHostIds");
+    // A team's group without a grant gives no access at all.
+    expect(partsOf(["red"])).toEqual([]);
+    teams = [];
+    expect(partsOf(["blue"])).toMatchObject([{ teamHostIds: [] }]);
+  });
+
+  test("whoever loses a machine is narrower, and nobody else is", () => {
+    const grants = [grant("blue"), grant("green")];
+    const loses = (
+      after: GroupTeam[],
+      groups: string[],
+      changed: readonly GroupGrant[] = grants,
+    ) =>
+      narrows(
+        { grants, teams: TEAMS },
+        { grants: changed, teams: after },
+        groups,
+      );
+    const [one, two, three] = TEAMS as [GroupTeam, GroupTeam, GroupTeam];
+    expect(loses(TEAMS, ["blue", "green"])).toBe(false);
+    expect(
+      loses([one, two, three, team("four", ["blue"], ["d"])], ["blue"]),
+    ).toBe(false);
+    // Another team still shows the machine.
+    expect(loses([two, three], ["blue"])).toBe(false);
+    expect(loses([one, two], ["blue"])).toBe(true);
+    expect(loses([one, two], ["green"])).toBe(false);
+    // The machine moves to a team of a group that the person has too.
+    const moved = [one, team("two", ["green"], ["b", "c"])];
+    expect(loses(moved, ["blue"])).toBe(true);
+    expect(loses(moved, ["blue", "green"])).toBe(false);
+    // Every machine is more than a team's, and none is less.
+    expect(loses([], ["blue"], [grant("blue", { fleetScope: "all" })])).toBe(
+      false,
+    );
+    expect(
+      loses(TEAMS, ["blue"], [grant("blue", { fleetScope: "none" })]),
+    ).toBe(true);
+  });
+
+  test("a change reads each group's machines once, however many rights and repositories", () => {
+    let reads = 0;
+    const counted = (teamId: string, groups: string[], hostIds: string[]) => ({
+      teamId,
+      groups,
+      get hostIds() {
+        reads++;
+        return hostIds;
+      },
+    });
+    const readsOf = (repositories: string[], hostIds: string[]) => {
+      const grants = [grant("blue", { repositories })];
+      const teams = [counted("one", ["blue"], hostIds)];
+      const after = [...teams, counted("two", ["green"], ["z"])];
+      reads = 0;
+      expect(
+        narrows({ grants, teams }, { grants, teams: after }, ["blue"]),
+      ).toBe(false);
+      return reads;
+    };
+    // Once before the change and once after it.
+    expect(readsOf([X], ["a"])).toBe(2);
+    expect(readsOf([X, Y], ["a", "b", "c", "d"])).toBe(2);
+  });
+
+  test("a machine of two groups shows the work of the group that shows it", () => {
+    const blue = {
+      ...part([X], ["health.read"], ["a", "c"]),
+      fleetScope: "team-scoped",
+    } as const;
+    const green = {
+      ...part([Y], ["health.read"], ["b", "c"]),
+      fleetScope: "team-scoped",
+    } as const;
+    const both = access(blue, green);
+    expect(hostAccess(both, "a")).toMatchObject({ repositories: [X] });
+    expect(hostAccess(both, "b")).toMatchObject({ repositories: [Y] });
+    expect(hostAccess(both, "c")).toMatchObject({ repositories: [Y, X] });
+    expect(hostAccess(both, "d")).toBeUndefined();
+    // Seeing work gives no view of the machine.
+    const reads = { ...blue, capabilities: ["work.read"] } as const;
+    expect(hostAccess(access(reads, green), "a")).toBeUndefined();
   });
 });

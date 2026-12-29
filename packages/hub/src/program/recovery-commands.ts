@@ -1,10 +1,11 @@
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { existsSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { LogInput } from "../core/log-record.ts";
 import { subjectKey } from "../core/source-bindings/subjects.ts";
 import { writeBackup } from "../storage/backup.ts";
+import { type CopyPace, ShortDisk } from "../storage/copy.ts";
 import { databaseOf } from "../storage/database.ts";
 import {
   contention,
@@ -49,9 +50,18 @@ function isBackupContention(error: unknown): boolean {
   return contention(failure) !== undefined;
 }
 
-function mapBackupFailure(error: unknown, databasePath: string): Refusal {
+/** What a backup that failed tells the operator. */
+export function mapBackupFailure(
+  error: unknown,
+  databasePath: string,
+  target: string,
+): Refusal {
   if (isBackupContention(error)) return Refusal.busy(error);
   const failure = primary(error);
+  // The rehearsal copies too, and its refusal then has the reason as its cause.
+  const inner = failure instanceof Refusal ? failure.cause : failure;
+  if (inner instanceof ShortDisk)
+    return Refusal.shortDisk(dirname(target), inner);
   if (failure instanceof DamagedDatabase)
     return Refusal.damaged(databasePath, failure);
   return failure instanceof Refusal
@@ -62,22 +72,28 @@ function mapBackupFailure(error: unknown, databasePath: string): Refusal {
 async function tryWriteBackup(
   config: Config,
   target: string,
+  copyPace: CopyPace,
 ): Promise<Refusal | undefined> {
   try {
-    await writeBackup(config.storage, target, (copy) =>
+    await writeBackup({ ...config.storage, copyPace }, target, (copy) =>
       connectRehearsal(config.recovery, copy, logger),
     );
     return undefined;
   } catch (error) {
-    const failure = mapBackupFailure(error, config.storage.databasePath);
+    const failure = mapBackupFailure(
+      error,
+      config.storage.databasePath,
+      target,
+    );
     if (failure.code !== "hub-busy") throw failure;
     return failure;
   }
 }
 
 async function writeBackupRetrying(config: Config, target: string) {
+  const copyPace = { bytesPerSecond: config.backupBytesPerSecond };
   for (let attempt = 1; attempt <= BACKUP_TRIES; attempt++) {
-    const busy = await tryWriteBackup(config, target);
+    const busy = await tryWriteBackup(config, target, copyPace);
     if (!busy) return;
     if (attempt === BACKUP_TRIES) throw busy;
     await sleep(BACKUP_RETRY_MS * attempt);

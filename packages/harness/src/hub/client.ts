@@ -1,6 +1,5 @@
+import { tokenCalls, type TokenCalls } from "@jig/protocol/bindings/token";
 import {
-  cli,
-  type CliCalls,
   isJsonObject,
   isViewerError,
   type Peer,
@@ -18,10 +17,9 @@ import {
   type ViewerHelloReply,
   WORK_TIMING_ACCEPT,
 } from "@jig/protocol/contract";
-import { cliRequest, requestProblem } from "./arguments.ts";
+import { cliRequest, requestProblem, type Route } from "./arguments.ts";
 
-type Route = keyof CliCalls;
-type Reply<R extends Route> = Exclude<CliCalls[R]["reply"], ErrorEnvelope>;
+type Reply<R extends Route> = Exclude<TokenCalls[R]["reply"], ErrorEnvelope>;
 
 export type HubCall<R extends Route> =
   | { ok: true; reply: Reply<R>; expiresAt: number }
@@ -177,7 +175,7 @@ async function decodeReply<R extends Route>(
         );
   }
   if (text === null) return unavailable(response.status);
-  const decoded = readReply(cli, route, text);
+  const decoded = readReply(tokenCalls, route, text);
   if (!decoded.ok) return unavailable(response.status);
   if (isViewerError(decoded.message))
     return decodeError(response, decoded.message, requestId, token);
@@ -214,7 +212,7 @@ export function connectHub(
   ): Promise<HubCall<R>> {
     const invalid = requestProblem(route, request);
     if (invalid) return { ok: false, error: invalid };
-    const written = writeRequest(cli, route, request, peer, {
+    const written = writeRequest(tokenCalls, route, request, peer, {
       listener: "feed",
     });
     if (!written.ok)

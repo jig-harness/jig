@@ -12,7 +12,7 @@ test("a reference-style link to the glossary is a term, resolved by its own text
   const tree = fromMarkdown(
     "[Drift][g] and [Refocus][g].\n\n[g]: GLOSSARY.md\n",
   );
-  remarkRepoLinks({ repoRoot })()(tree as never, {
+  remarkRepoLinks({ root: repoRoot })()(tree as never, {
     path: join(repoRoot, "README.md"),
   });
   const links: { url?: string; data?: unknown }[] = [];
@@ -34,7 +34,7 @@ test("every fixed page has the name a link to it by file name reads as", () => {
   const unnamed = Object.values(FIXED).filter((route) => !PAGE_NAMES[route]);
   expect(unnamed).toEqual([]);
   const tree = fromMarkdown("[FEATURES.md](../FEATURES.md)\n");
-  remarkRepoLinks({ repoRoot })()(tree as never, {
+  remarkRepoLinks({ root: repoRoot })()(tree as never, {
     path: join(repoRoot, "changes/x.md"),
   });
   const para = (tree as { children: { children: unknown[] }[] }).children[0];
@@ -49,7 +49,7 @@ test("a link to a module opens what it solves; a bare id reads as an id", () => 
   const tree = fromMarkdown(
     "[M7](modules/M7-pr-lifecycle-review/README.md), [the review loop](modules/M7-pr-lifecycle-review/README.md) and [M9](modules/M9-tasks-memory/README.md#work-item-rules).\n",
   );
-  remarkRepoLinks({ repoRoot })()(tree as never, {
+  remarkRepoLinks({ root: repoRoot })()(tree as never, {
     path: join(repoRoot, "README.md"),
   });
   const para = (
@@ -90,7 +90,7 @@ test("glossary list items keep their entry id even with a leading inline <a id>"
   const tree = fromMarkdown(
     '- <a id="model-tier"></a>**Model tier** — a cost class.\n',
   );
-  remarkRepoLinks({ repoRoot })()(tree as never, {
+  remarkRepoLinks({ root: repoRoot })()(tree as never, {
     path: join(repoRoot, "GLOSSARY.md"),
   });
   const list = (tree as { children: { children: { data?: unknown }[] }[] })
@@ -120,7 +120,7 @@ test("a bare glossary link whose text names several entries fails, naming the pa
     writeFileSync(join(root, "GLOSSARY.md"), glossary);
     const run = (markdown: string) => {
       const tree = fromMarkdown(markdown);
-      remarkRepoLinks({ repoRoot: root })()(tree as never, {
+      remarkRepoLinks({ root })()(tree as never, {
         path: join(root, "FEATURES.md"),
       });
       return tree;

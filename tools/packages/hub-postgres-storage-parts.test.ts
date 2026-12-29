@@ -33,10 +33,12 @@ import {
 } from "./hub-postgres-storage-parts.ts";
 
 const design = join(import.meta.dir, "../design");
-const storageTests = readdirSync(design)
-  .filter((name) => /^hub-storage.*\.test\.ts$/.test(name))
-  .map((name) => `tools/design/${name}`)
-  .sort();
+const storageTests = [
+  ...readdirSync(design)
+    .filter((name) => /^hub-storage.*\.test\.ts$/.test(name))
+    .map((name) => `tools/design/${name}`),
+  "tools/packages/hub-working-set.test.ts",
+].sort();
 
 test("the parts together are every storage test, each of them once", () => {
   expect(storageTests.length).toBeGreaterThan(30);
