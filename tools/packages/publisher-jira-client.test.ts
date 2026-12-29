@@ -196,7 +196,7 @@ test("a claim's reads and writes, each once, and every body is JSON", async () =
         id: "30002",
         createdAtMs: T0 + 2_000,
         author,
-        items: [{ fieldId: "status", from: "1", to: "3" }],
+        items: [{ fieldId: "status", from: "1", fromText: "To Do", to: "3" }],
       },
     ],
   });

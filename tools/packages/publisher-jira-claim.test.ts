@@ -749,7 +749,13 @@ test("a marker that the operator confirmed, or of a lease this Hub knows, is no 
   await using site = openSite();
   using on = openClaimer(site, { known });
   await ownComment(site, markerText(HUB_ID, "lease-7"));
-  expect(await run(on)).toMatchObject(claimed);
+  // What an earlier claim of this Hub left is no other server, but a person has
+  // to look at it first: an undo without an answer may still arrive.
+  const end = await run(on);
+  expect(end).toMatchObject({ kind: "needs-person", wrote: false });
+  expect("reason" in end && end.reason).toContain("delete the comment");
+  expect(on.told).toEqual([]);
+  expect(site.writes()).toEqual(["POST comment"]);
 });
 
 test("beside a new history entry that cannot be read nothing is written", async () => {

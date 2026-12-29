@@ -91,6 +91,8 @@ export function markedAtMs(
   return own && { commentId: own.id, atMs: own.createdAtMs };
 }
 
+type FieldNow = "claimed" | "old" | "others";
+
 export interface JiraClaimLook {
   readonly verdict: JiraClaimVerdict;
   readonly issue: JiraIssue;
@@ -100,10 +102,15 @@ export interface JiraClaimLook {
   /** The fields that stand as this claim needs them now: what it wrote is
    * shown as its own, and the rest is as it was before. */
   readonly stands: Readonly<Record<JiraClaimField, boolean>>;
+  /** Where the history shows what this claim wrote to a field: whether the
+   * field still has that, has its old value back, or has somebody else's. */
+  readonly now: Readonly<Partial<Record<JiraClaimField, FieldNow>>>;
   /** What the Hub has to hear when the project stops. */
   readonly evidence: JiraEvidence | undefined;
   /** Whether the Hub has stopped the project already, for whatever reason. */
   readonly isStopped: boolean;
+  /** Whether a claim of this Hub from before still has its marker here. */
+  readonly hasEarlierMarker: boolean;
   /** Every comment that holds a claim marker or may hold one, as text. */
   readonly markers: string;
 }
@@ -155,6 +162,13 @@ export async function lookAtClaim(
   const verdict = jiraClaimVerdict(evidence);
   const isSent = (field: JiraClaimField) =>
     sent.some((write) => write.field === field);
+  const nowOf = (field: JiraClaimField, value: string | null) => {
+    const own = sent.find((write) => write.field === field);
+    if (!own || writtenAtMs(history, intent, own) === undefined) return {};
+    const now: FieldNow =
+      value === own.to ? "claimed" : value === own.from ? "old" : "others";
+    return { [field]: now };
+  };
   return {
     verdict,
     issue,
@@ -167,9 +181,32 @@ export async function lookAtClaim(
         ? verdict.mayTakeBack.status
         : issue.statusId === intent.statusId,
     },
+    now: {
+      ...nowOf("assignee", issue.assigneeId),
+      ...nowOf("status", issue.statusId),
+    },
     evidence: evidenceOf(verdict, history.entries, markers, now),
     isStopped: facts.stopped,
+    hasEarlierMarker: found.some(
+      ({ author, hubId, leaseId }) =>
+        author?.accountId === intent.accountId &&
+        hubId === intent.hubId &&
+        leaseId !== intent.leaseId,
+    ),
     markers: JSON.stringify(found),
+  };
+}
+
+/** Checks the token's account at first and whenever the file holds another
+ * token than at the last check: consent that ended may come back with another
+ * account, whose writes no proof would find. */
+export function sameAccount(client: JiraClient, token: () => string) {
+  let checked: string | undefined;
+  return async (signal: AbortSignal): Promise<void> => {
+    const current = token();
+    if (current === checked) return;
+    await client.checkAccount(signal);
+    checked = current;
   };
 }
 

@@ -33,6 +33,9 @@ import { isIsolated } from "./isolation.ts";
 import { rateRefusal, throttledRefusal } from "./rate-refusal.ts";
 import { linuxRuntime, type Runtime } from "./runtime.ts";
 
+/** A write was sent, and the wait for its end failed. */
+class EndUnknown extends Error {}
+
 /** An effect that failed this often in one attempt waits for a person. */
 export const MAX_TRIES = 3;
 const MAX_PROOF_LINKS = 256;
@@ -929,7 +932,10 @@ export function effectLedger(options: LedgerOptions) {
       const [later] = sent;
       if (!later) return outcome;
       const { spent, shown } = later;
-      const end = (async () => shown())();
+      // The write was sent, so no error of the wait may say that it was not.
+      const end = (async () => shown())().catch((error: unknown) => {
+        throw new EndUnknown("The write's end is not known", { cause: error });
+      });
       await end.catch(() => undefined);
       return await inTurn(() => {
         inFlight.delete(spent.tryId);

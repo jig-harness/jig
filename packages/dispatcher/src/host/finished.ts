@@ -7,10 +7,14 @@ import type { HostConfig, Runner } from "./config.ts";
 import type { Answer, HarnessSession, Order } from "./harness.ts";
 import type { Grant, HostHub, ReleaseReason } from "./hub.ts";
 import type { KeptLease } from "./lease.ts";
-import type { ClaimRecord, ClaimUndoLease } from "./linear-claim.ts";
 import type { AttemptRunners } from "./runners.ts";
 import type { Seat } from "./seats.ts";
 import type { Offer, Refused, Slot } from "./slot.ts";
+import {
+  endAfterUndo,
+  type HeldClaim,
+  type UndoClaim,
+} from "./tracker-port.ts";
 import { type Measured, measuredIn } from "./usage.ts";
 import { OUTPUT, WORKSPACE } from "./workspace.ts";
 
@@ -112,13 +116,6 @@ export function executionDetails(
   };
 }
 
-/** Take back the attempt's Linear claim while it still has the lease.
- * A shutdown without exit proof leaves recovery to try again. */
-export type UndoClaim = (
-  ended: AbortSignal,
-  lease?: ClaimUndoLease,
-) => Promise<"worker-exit-pending" | undefined>;
-
 /** Keep a question, the result of a round or a follow-up, a pickup's runner
  * refusal, or a claimed issue's refusal on disk before anything else is done. The slot still names the process, which
  * may still run. */
@@ -127,7 +124,7 @@ function keepAnswer(
   slot: Slot,
   { offer, grant }: Pick<Finished, "offer" | "grant">,
   answer: Answer,
-  claim: ClaimRecord | undefined,
+  claim: HeldClaim | undefined,
   refused: Refused | undefined,
 ) {
   if (answer.kind === "asked") ports.asked?.({ offer, grant }, answer);
@@ -163,7 +160,7 @@ export function workerEnd(
     },
     session: HarnessSession,
     answer: Answer,
-    claim: ClaimRecord | undefined,
+    claim: HeldClaim | undefined,
   ) => {
     const runner = seat.runner();
     const saved =
@@ -215,7 +212,7 @@ export async function interruptedLaunch(
     readonly seat: Pick<Seat, "runner" | "agentEnded">;
     /** What a pickup's claim wrote, so recovery can take it back after a
      * refusal that this process did not finish. */
-    readonly claim?: ClaimRecord | undefined;
+    readonly claim?: HeldClaim | undefined;
   },
   session: HarnessSession,
   runId: string,
@@ -223,7 +220,7 @@ export async function interruptedLaunch(
   lease: KeptLease,
   undoClaim: UndoClaim | undefined,
   signal: AbortSignal,
-): Promise<"runner-budget-exhausted"> {
+): Promise<ReleaseReason | undefined> {
   const { offer, grant, slot, seat, claim } = claimed;
   const { workId, attempt } = grant;
   const held = slot.read();
@@ -247,12 +244,12 @@ export async function interruptedLaunch(
   ports.log("ended", { workId, attempt, answer: "ended", exitCode });
   lease.workerEnded();
   await reportWorkerExit(ledger, grant, runId, exitCode, ports.clock.now());
-  await undoClaim?.(signal, {
+  const undone = await undoClaim?.(signal, {
     holds: lease.live,
     live: lease.live,
     afterLaunch: "refusal",
   });
-  return "runner-budget-exhausted";
+  return undone ? endAfterUndo[undone] : "runner-budget-exhausted";
 }
 
 type Places = Pick<HostConfig, "attempts" | "unpublished">;
@@ -312,11 +309,12 @@ export async function finishExecution(
   }
   if (offer.target.targetKind === "pickup" && answer.kind === "refused") {
     // Without a worker the lease can run out here while the signal stays open.
-    await undoClaim?.(signal, {
+    const undone = await undoClaim?.(signal, {
       holds: lease.live,
       live: lease.live,
       afterLaunch: "refusal",
     });
+    if (undone) return endAfterUndo[undone];
     const reason = pickupRefusalRelease(answer);
     if (reason) return reason;
   }
@@ -341,5 +339,5 @@ export async function finishExecution(
     live: lease.live,
     afterLaunch: "shutdown",
   });
-  return undone === "worker-exit-pending" ? undefined : "host-shutdown";
+  return undone ? endAfterUndo[undone] : "host-shutdown";
 }

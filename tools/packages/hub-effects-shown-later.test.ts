@@ -200,6 +200,18 @@ test("an end that nobody can tell goes to the owner, and one that is told is kep
   }
 });
 
+test("a limit during the wait does not turn a write that was sent into a refusal", async () => {
+  await using on = await attemptOnHub();
+  using ledger = on.open();
+  await ledger.perform(on.lease, push, async () => ({ applied: pushed }));
+  const shown = () => Promise.reject(new GitHubRateLimited(429, 1_000));
+  expect(
+    await ledger.performShownLater(on.lease, pullRequest, async () => ({
+      shown,
+    })),
+  ).toMatchObject({ state: "uncertain", reported: true });
+});
+
 test("a wait that fails at its very start is settled like any other", async () => {
   await using on = await attemptOnHub();
   let looks = 0;

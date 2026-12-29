@@ -257,9 +257,10 @@ each write and before the launch, and a moved issue ends the claim.
 The dispatcher's part up to the proof is
 [`jira-claim.ts`](../packages/dispatcher/src/host/jira-claim.ts), and taking a
 failed claim back is
-[`jira-claim-undo.ts`](../packages/dispatcher/src/host/jira-claim-undo.ts). Only
-tests call them so far. Settling a claim after the host was killed is not built
-yet.
+[`jira-claim-undo.ts`](../packages/dispatcher/src/host/jira-claim-undo.ts). The
+host's attempts reach both through
+[`jira-port.ts`](../packages/dispatcher/src/host/jira-port.ts), as they reach
+Linear's claim through its port.
 
 1. **Before anything is written:** the token's account, the issue by its ID, the
    transitions that Jira offers and the whole history. The claim is refused when
@@ -268,7 +269,9 @@ yet.
    transition leads to the configured status, when that status closes an issue,
    or when the transition requires a field without a default. The reason names
    what Jira offers. It is refused as well while a write of an earlier attempt is
-   not settled.
+   not settled, and needs a person while the marker of an earlier claim of this
+   Hub still stands on the issue: that claim ended without taking everything back.
+   The account is checked again whenever the token file holds another token.
 2. **The intent goes to disk,** and only if the lease outlasts the deadline of a
    request to Jira.
 3. **Each write follows a look** at the history, the comments and the issue, in
@@ -286,7 +289,9 @@ yet.
    and writes go on in their own order, and nothing else settles this one entry.
 5. **The proof is one more look,** and the launch has to ask for it again
    directly before it is handed over, because setting up a workspace takes a
-   while.
+   while. That last look is one single look in the ledger's turn. If it shows
+   nothing certain, the launch is not handed over, and the look is repeated
+   outside the turn.
 
 **Taking it back.** When no agent starts, also because the Hub refused the
 launch, the attempt takes back the status, then the assignee, then the marker,
@@ -308,7 +313,21 @@ while it still holds the lease. Each part is done or left by itself.
 - **What stays needs a person,** who is told the part and the reason: Jira's own
   words, somebody's change, or the value that an undo replaced. Beside another
   server's marker or an unexplained change by the Hub's account everything stays,
-  and the Hub hears of it.
+  and the Hub hears of it. The issue is held then, and only a person releases it.
+  An issue that somebody took over is theirs, and needs no other word.
+
+**After a restart.** The next process never goes on with a claim. It settles each
+write from what Jira shows, waits for the history as the claim does, tells the Hub
+the evidence that it had not told, and takes the claim back while the lease lasts.
+A write that nobody can prove stays with the ledger's own question to a person and
+keeps the issue locked. That may be one that never went out: the process ended
+between the ledger's record and the write. After an ended lease nothing is written
+any more. The marker, or the assignee, then keeps the next claim off the issue.
+
+**When the consent ends** during a claim, no agent starts, what stands is told to a
+person, and nothing is written later behind their back. If the host is started
+again with the consent renewed for the same account, it takes the claim back. With
+another account it leaves everything and names the reason.
 
 After a limit at any other step the dispatcher waits as long as Jira asks, within
 the lease it was granted, looks at the issue again and takes the same step. The
@@ -429,8 +448,7 @@ came twice, the count is the one Jira names, and each page began with the entry
 that ended the one before. An entry that Jira shows late, or a deleted comment,
 moves the others while they are read.
 
-Only the claim uses this, and nothing calls the claim yet: the dispatcher still
-refuses an issue of a Jira site.
+Only the claim uses this. The dispatcher still refuses an issue of a Jira site.
 
 ### Signing in
 

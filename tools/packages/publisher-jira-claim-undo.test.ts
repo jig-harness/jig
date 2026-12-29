@@ -45,7 +45,9 @@ const reasons: string[] = [];
 afterAll(() => {
   expect(reasons.length).toBeGreaterThan(30);
   for (const reason of reasons) {
-    expect(reason).toMatch(/^Jig could not take back its [^\n]{30,}$/);
+    expect(reason).toMatch(
+      /^(Jig could not take back its|Somebody changed the) [^\n]{30,}$/,
+    );
     expect(reason).not.toMatch(/undefined|null|\[object|Error:/);
     expect(reason).not.toContain(F.JIRA_TOKEN);
   }
@@ -232,9 +234,10 @@ test("the replaced value is named", async () => {
   expect(left[0]?.reason).toContain(
     `Somebody changed the assignee to "${PERSON.accountId}" just before`,
   );
-  // It is over: nobody writes a third time.
+  // It is over: nobody writes a third time. Whoever asks is told once more,
+  // because the process may have ended before it could say so.
   const count = it.writes().length;
-  expect(await undo(it.on)).toEqual([]);
+  expect(await undo(it.on)).toEqual(left);
   expect(it.writes()).toHaveLength(count);
 });
 
@@ -766,3 +769,95 @@ test("random orders: what an undo replaced is told, nothing is sent twice, and n
   expect(met.left).toBeGreaterThan(60);
   expect(met.replaced).toBeGreaterThan(5);
 }, 60_000);
+
+test("a value that an undo replaced is told also when the process ends right after it", async () => {
+  await using it = await taken();
+  const { site, on } = it;
+  const { state } = site.jira;
+  // A workflow that allows every way from every status.
+  const ways = Object.values(state.transitions).flat();
+  state.transitions = () => ways;
+  const moved = { ...status("indeterminate"), id: "77", name: "In Review" };
+  site.at((request) => {
+    if (nameOf(request) !== "POST transitions" || it.writes().length > 1)
+      return;
+    site.jira.change(ISSUE, { status: moved }, PERSON);
+  });
+  const killed = new Error("killed");
+  await expect(
+    on.undo({
+      save() {
+        const now = structuredClone(on.record);
+        on.saved.push(now);
+        if (now.undo?.status === "done") throw killed;
+      },
+    }),
+  ).rejects.toBe(killed);
+  using next = openClaimer(site, { record: on.saved.at(-1) ?? {} });
+  const left = await undo(next);
+  expect(partsOf(left)).toEqual(["status"]);
+  // A person knows a status by its name.
+  expect(left[0]?.reason).toContain('changed the status to "In Review" just');
+});
+
+test("two undos of one claim at the same time send each write once", async () => {
+  await using it = await taken();
+  const both = await Promise.all([undo(it.on), undo(it.on)]);
+  expect(both).toEqual([[], []]);
+  expect(it.writes()).toEqual(UNDO);
+  expect(fieldsOf(it.site)).toEqual(FREE);
+});
+
+test("what a person has put back already is not called a failure", async () => {
+  await using it = await taken();
+  const { jira } = it.site;
+  jira.change(ISSUE, { assignee: null, status: status("new") }, PERSON);
+  expect(await undo(it.on)).toEqual([]);
+  expect(it.writes()).toEqual([DELETE]);
+  expect(it.on.record.undo).toEqual({
+    ...{ status: "done", assignee: "done", marker: "done" },
+  });
+});
+
+test("an attempt without its lease reads nothing and tells nothing", async () => {
+  await using it = await taken();
+  const evidence = { reason: "foreign-marker", id: "9001", atMs: 1 } as const;
+  it.on.record.untold = evidence;
+  expect(partsOf(await undo(it.on, { live: () => false }))).toEqual([...PARTS]);
+  expect(it.asked()).toEqual([]);
+  expect(it.on.told).toEqual([]);
+  // The Hub that still knows the lease hears it before anything is taken back.
+  expect(await undo(it.on)).toEqual([]);
+  expect(it.on.told).toEqual([evidence]);
+  expect(it.on.record.untold).toBeUndefined();
+});
+
+test("a lease that ends between two parts, or an agent that starts there, stops the undo", async () => {
+  await using lapsing = await taken();
+  let isHeld = true;
+  lapsing.site.at((request) => {
+    if (nameOf(request) === "POST transitions" && lapsing.writes().length)
+      isHeld = false;
+  });
+  expect(
+    partsOf(await undo(lapsing.on, { holds: () => Promise.resolve(isHeld) })),
+  ).toEqual(["assignee", "marker"]);
+  expect(lapsing.writes()).toEqual(["POST transitions"]);
+
+  await using starting = await taken();
+  const { on } = starting;
+  let isStarted = false;
+  starting.at(6, () => {
+    isStarted = true;
+  });
+  const launched = {
+    request: { effectKind: "launch" },
+    step: "running",
+  } as ReturnType<EffectLedger["history"]>[number];
+  const history: EffectLedger["history"] = (...of) => [
+    ...on.ledger.history(...of),
+    ...(isStarted ? [launched] : []),
+  ];
+  expect(partsOf(await undo(on, { ledger: { history } }))).toEqual([...PARTS]);
+  expect(starting.writes()).toEqual([]);
+});

@@ -329,7 +329,7 @@ test("settings without a Jira site are the object they were", () => {
   });
 });
 
-test("a Jira issue is refused as before, and nothing but tests reaches the claim", () => {
+test("a Jira issue is refused as before, and one port reaches the claim", () => {
   const work = `issue:${SITE}:10001:20001`;
   const words = "Unsupported source: this host has no tracker of kind jira";
   expect(unsupportedSource(work)).toBe(words);
@@ -343,16 +343,21 @@ test("a Jira issue is refused as before, and nothing but tests reaches the claim
       .filter(([, text]) => text.includes(`/${file}.ts"`))
       .map(([name]) => name)
       .toSorted();
-  // Whatever can ask or write to Jira is used by the claim and its undo alone,
-  // and nothing uses these. The settings are the one part that a host reads.
+  // Whatever can ask or write to Jira is used by the claim, its undo and the
+  // port that a host has only with settings for a site.
   const claim = ["host/jira-claim-undo.ts", "host/jira-claim.ts"];
+  const port = "host/jira-port.ts";
   const look = "publisher/jira-claim-look.ts";
-  expect(usersOf("jira-claim")).toEqual(["host/jira-claim-undo.ts"]);
-  expect(usersOf("jira-claim-undo")).toEqual([]);
+  expect(usersOf("jira-port")).toEqual(["host/publication.ts"]);
+  expect(usersOf("jira-claim-undo")).toEqual([port]);
   expect(usersOf("jira-claim-wait")).toEqual(claim);
-  expect(usersOf("jira-claim-look")).toEqual(claim);
-  expect(usersOf("jira-claim-history")).toEqual([...claim, look]);
-  expect(usersOf("jira-claim-hub")).toEqual(["host/jira-claim.ts", look]);
-  expect(usersOf("jira")).toEqual([...claim, look]);
+  expect(usersOf("jira-claim-look")).toEqual([...claim, port]);
+  expect(usersOf("jira-claim-history")).toEqual([...claim, port, look]);
+  expect(usersOf("jira")).toEqual([
+    ...claim,
+    port,
+    "publisher/description-notice.ts",
+    look,
+  ]);
   expect(usersOf("jira-rest")).toEqual([...claim, "publisher/jira.ts"]);
 });

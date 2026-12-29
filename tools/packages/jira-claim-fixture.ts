@@ -331,7 +331,7 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
       undoJiraClaim({
         ...common,
         signal: new AbortController().signal,
-        live: () => true,
+        live: (needsMs = 0) => now() + needsMs < endsAtMs,
         ...change,
       }),
     [Symbol.dispose]() {

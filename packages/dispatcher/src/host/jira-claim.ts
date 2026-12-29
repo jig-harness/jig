@@ -1,7 +1,7 @@
 // Scope: taking one Jira issue: the checks before the first write, the claim's
 // three writes through the host's effect ledger, the wait for what Jira shows
 // of them, and the proof. It takes nothing back; `wrote` says that something
-// may stand, and `jira-claim-undo.ts` takes it back. Nothing calls it yet.
+// may stand, and `jira-claim-undo.ts` takes it back.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { JiraEvidence } from "@jig/protocol/jira-claim";
 import { sourceKindOf } from "@jig/protocol/source-kind";
@@ -25,6 +25,7 @@ import {
   lookAtClaim,
   markedAtMs,
   markerText,
+  sameAccount,
   writtenAtMs,
 } from "../publisher/jira-claim-look.ts";
 import {
@@ -82,6 +83,8 @@ export interface JiraClaimRecord {
   /** What was done to take each part back. An undo that is `sent` is never
    * sent again, whatever became of it. */
   undo?: Readonly<Partial<Record<JiraClaimPart, "sent" | "done">>>;
+  /** Somebody's value that an undo replaced, saved with the undo's end. */
+  replaced?: Readonly<Partial<Record<JiraClaimField, string | null>>>;
 }
 /** One of the three things that a claim writes. */
 export type JiraClaimPart = JiraClaimField | "marker";
@@ -102,6 +105,9 @@ export type JiraClaimEnd =
       /** The whole proof once more. The launch asks for it directly before it
        * is handed over, because setting up takes a while. */
       readonly lastLook: () => Promise<JiraClaimEnd>;
+      /** The same without any wait, for a place where others wait meanwhile.
+       * `unclear` asks for `lastLook` first and for this once more. */
+      readonly glance: () => Promise<JiraClaimEnd | "unclear">;
     }
   | {
       readonly kind: NotClaimed;
@@ -159,6 +165,20 @@ export function jiraRouteOf(
       `Jira project ${projectId} maps to ${project.repositories.join(", ")}, not ${repo}`,
     );
   return { siteId, site, projectId, project, itemId };
+}
+
+/** Why no Jira pickup for this repository can run on this host. */
+export function jiraRefusal(
+  settings: PublisherSettings,
+  workId: string,
+  repo: string,
+): string | undefined {
+  try {
+    jiraRouteOf(settings, workId, repo);
+    return undefined;
+  } catch (error) {
+    return (error as Error).message;
+  }
 }
 
 const holdOn = ({ labels }: JiraIssue): string | undefined => {
@@ -291,6 +311,7 @@ export async function claimJiraIssue(
     const { accountId } = site;
     const token = tokenUse.ofJira(settings, siteId);
     const client = jiraClient(site, token);
+    const checkAccount = sameAccount(client, token);
     const place: JiraClaimPlace = {
       ...{ client, hub, claimed, projectId, itemId, now },
     };
@@ -302,7 +323,7 @@ export async function claimJiraIssue(
 
     const [intent, target] = await patiently(async () => {
       token.lasts();
-      await client.checkAccount(signal);
+      await checkAccount(signal);
       const issue = await client.readIssue(projectId, itemId, signal);
       const refusal = refusalOf(issue, accountId);
       if (refusal) throw ended(refusal);
@@ -331,6 +352,7 @@ export async function claimJiraIssue(
     save();
 
     const look = async () => {
+      await checkAccount(signal);
       const seen = await lookAtClaim(place, intent, sent(), signal);
       const { kind, reason } = seen.verdict;
       if (kind === "project-stops")
@@ -343,6 +365,12 @@ export async function claimJiraIssue(
         );
       const hold = holdOn(seen.issue);
       if (hold) throw ended(hold);
+      // Its undo may still arrive, or a person has to decide what stays.
+      if (seen.hasEarlierMarker && !wrote())
+        throw new ClaimEnded(
+          "needs-person",
+          "Jig's comment of an earlier claim still stands on the issue. Look at what that claim left there, and delete the comment",
+        );
       return seen;
     };
 
@@ -547,17 +575,36 @@ export async function claimJiraIssue(
         const { verdict } = await look();
         if (verdict.kind !== "claimed") throw new NotShown(verdict.reason);
       });
-      return { kind: "claimed", lastLook: () => settled(prove) };
+      return shown;
+    };
+    const shown: JiraClaimEnd = {
+      kind: "claimed",
+      lastLook: () => settled(prove),
+      async glance() {
+        try {
+          token.lasts();
+          const { verdict } = await look();
+          return verdict.kind === "claimed" ? shown : "unclear";
+        } catch (error) {
+          if (error instanceof Unanswered) return "unclear";
+          if (error instanceof ClaimEnded && error.evidence)
+            await tell(error.evidence, []);
+          return endOf(error);
+        }
+      },
     };
     return await prove();
   }
 
   /** Tells the Hub what stops the project. What it does not hear stays in the
    * record. */
-  async function tell(evidence: JiraEvidence): Promise<void> {
+  async function tell(
+    evidence: JiraEvidence,
+    pauses: readonly number[] = SHOWN_AFTER_MS,
+  ): Promise<void> {
     record.untold = evidence;
     save();
-    for (const ms of [...SHOWN_AFTER_MS, undefined]) {
+    for (const ms of [...pauses, undefined]) {
       if (await hub.tell(claimed, evidence, signal)) {
         delete record.untold;
         return save();

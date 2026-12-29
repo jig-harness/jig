@@ -24,7 +24,7 @@ import {
   parseLinearWorkId,
   resolveLinearState,
 } from "../publisher/linear.ts";
-import { LinearRateLimited } from "../publisher/problem.ts";
+import { JiraRateLimited, LinearRateLimited } from "../publisher/problem.ts";
 import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
@@ -67,7 +67,8 @@ type ClaimEffect = {
 };
 
 /** The trackers whose issues this build can work on. */
-const SUPPORTED = new Set(["github", "linear"]);
+export const SUPPORTED: ReadonlySet<string> = new Set(["github", "linear"]);
+type TrackerKind = "github" | "linear" | "jira";
 
 /** Why this build can't work on an issue of this source. */
 export function unsupportedSource(workId: string): string | undefined {
@@ -79,17 +80,22 @@ export function unsupportedSource(workId: string): string | undefined {
 
 /** The kind of the issue's tracker. An issue of a source this build has no
  * tracker for never reaches another tracker's path. */
-export function trackerKind(workId: string): "github" | "linear" | undefined {
+export function trackerKind(workId: string): TrackerKind | undefined {
   const unsupported = unsupportedSource(workId);
   if (unsupported) throw new ProgramFailed(unsupported);
-  return issueSourceKind(workId) as "github" | "linear" | undefined;
+  return issueSourceKind(workId) as TrackerKind | undefined;
 }
 
 /** The Linear issue that this work is, unless it is GitHub's. */
-export const linearWorkOf = (workId: string | undefined) =>
-  workId !== undefined && trackerKind(workId) === "linear"
-    ? parseLinearWorkId(workId)
-    : undefined;
+export function linearWorkOf(workId: string | undefined) {
+  const kind = workId === undefined ? undefined : trackerKind(workId);
+  if (kind === "jira") throw new ProgramFailed(NO_JIRA_FOLLOWUP);
+  return kind === "linear" ? parseLinearWorkId(workId ?? "") : undefined;
+}
+
+/** Such a merge must not read as one that settles a GitHub issue. */
+export const NO_JIRA_FOLLOWUP =
+  "This host cannot settle a Jira issue after its merge";
 
 /** Observe a pickup claim `tracker.write` directly on Linear (before any
  * publication exists on disk), so a crash right after the write settles cleanly. */
@@ -502,7 +508,8 @@ export type Holds = () => boolean | Promise<boolean>;
  * check can guard the write without leaving another wait for a human edit. */
 export interface ClaimUndoLease {
   readonly holds?: Holds;
-  readonly live: () => boolean;
+  /** Also for `needsMs` more, where a write needs that long. */
+  readonly live: (needsMs?: number) => boolean;
   readonly afterLaunch?: "refusal" | "shutdown" | undefined;
 }
 
@@ -583,7 +590,7 @@ async function waited(ms: number, signal: AbortSignal, pauseFile?: string) {
  * one that does not pass: Linear's or GitHub's request limit, and a GitHub read
  * that got no answer or a fault of GitHub's own. */
 function passingWait(error: unknown): { readonly waitMs: number } | undefined {
-  if (error instanceof LinearRateLimited)
+  if (error instanceof LinearRateLimited || error instanceof JiraRateLimited)
     return { waitMs: error.retryAfterMs ?? 0 };
   if (error instanceof GitHubLimited) return { waitMs: error.waitMs ?? 0 };
   return error instanceof GitHubUnanswered ? { waitMs: 0 } : undefined;
