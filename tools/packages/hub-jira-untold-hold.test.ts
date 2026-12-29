@@ -135,3 +135,22 @@ test("a refusal that never changes keeps no slot after the lease", async () => {
   // The marker stands, so the next claim asks a person.
   expect(world.writes()).not.toContain("unmark");
 });
+
+test("a slot that waits takes no place, and the next claim asks a person", async () => {
+  await using world = await openJiraWorld();
+  const host = await leaveAssigned(world, () => moveEvidence(world, 1));
+  expect(slotsOf(host)).toBe(1);
+  await world.lapse();
+  world.jira.change(ISSUE, { labels: ["ready-for-hub"] }, PERSON);
+  await world.offer();
+  // The same process, whose limit is one attempt.
+  await host.takeNewest();
+  const refusalHold = world.work()?.refusalHold;
+  expect(refusalHold?.attempt).toBe(2);
+  expect(world.agentRan()).toBe(false);
+  // The next process ends what waited, and writes nothing more to Jira.
+  const writes = world.writes();
+  await restart(host);
+  expect(slotsOf(host)).toBe(0);
+  expect(world.writes()).toEqual(writes);
+});
