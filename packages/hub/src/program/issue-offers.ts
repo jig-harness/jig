@@ -129,6 +129,7 @@ export interface IssueSource {
     GithubReader,
     | "base"
     | "knownBase"
+    | "knownPolicy"
     | "knownPriorities"
     | "holdLabels"
     | "holdLabelsObservedAtMs"

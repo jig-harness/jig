@@ -298,6 +298,7 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    readonly claimRules?: HubIdentityOptions["claimRules"];
     /** A private Unix socket for the `auth` listener, as behind a front. */
     readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
@@ -467,6 +468,7 @@ export async function openHub(
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
       providerRefusal: options.providerRefusal,
+      claimRules: options.claimRules,
       merge: {
         repositories,
         ...options.merge,

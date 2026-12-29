@@ -100,6 +100,7 @@ import { type JiraStanding, jiraStanding } from "./jira-standing.ts";
 import { optionalRepoIconStore } from "./source-icons.ts";
 import { sourceHealth } from "./source-health.ts";
 import { createSourceReads } from "./source-reads.ts";
+import { listedValuesBy } from "./claim-rules.ts";
 import { buildJiraSource } from "./jira-source.ts";
 import { trackerBudget, trackerShares } from "./tracker-shares.ts";
 import {
@@ -652,6 +653,7 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     scope,
     config,
     token: trackerToken,
+    listedValues: listedValuesBy(github, githubReader),
   });
   checks.push(...jira.checks);
   const readers = [

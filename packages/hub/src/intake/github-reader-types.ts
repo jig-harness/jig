@@ -1,3 +1,4 @@
+import type { ListedValues } from "../core/listed-values.ts";
 import type { configuredReviewer } from "../core/reviewer-health.ts";
 import type { Json } from "./values.ts";
 import type {
@@ -80,6 +81,13 @@ export type PickupMarks = Pick<
   "epic" | "epicTypes" | "hitl" | "manualOps"
 >;
 
+/** What the configuration on a managed base says, from the last whole read of
+ * it. A listing also reads the branch, but says none of this. */
+export interface RepositoryPolicy {
+  readonly pickupMarks: PickupMarks;
+  readonly listed: ListedValues;
+}
+
 export interface ManagedBase {
   readonly reviewerPolicy?: NonNullable<
     ReturnType<typeof configuredReviewer>
@@ -142,6 +150,8 @@ export interface GithubReader extends SourceReader {
   ): Promise<ReadOutcome<ManagedBase>>;
   /** The last verified managed or default branch observed for `repository`. */
   knownBase?(repository: GithubRepository): ManagedBase | undefined;
+  /** The configuration in the last base that was read whole. */
+  knownPolicy?(repository: GithubRepository): RepositoryPolicy | undefined;
   /** The priorities record in the last answer that carried the base. */
   knownPriorities?(repository: GithubRepository): PrioritiesFile | undefined;
   /** The last verified hold labels observed for `repositoryId`, or `null` when invalid. */
