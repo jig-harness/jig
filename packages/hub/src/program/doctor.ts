@@ -3,6 +3,7 @@
 // the Hub's own governed door, and what only the running Hub knows. It changes
 // nothing, and it names a setting that is wrong, never a secret or the value of
 // a setting that it could not read.
+import { isRecord } from "../../../../plugin/shared/guards.ts";
 import { readFileSync } from "node:fs";
 import { createSystemClock } from "../adapters/system-clock.ts";
 import type { GroupTally, SignInReport } from "../identity/sign-in-report.ts";
@@ -62,11 +63,7 @@ function readSettings(file: string): Settings | string {
   } catch {
     return "The configuration cannot be read as JSON.";
   }
-  return typeof settings === "object" &&
-    settings !== null &&
-    !Array.isArray(settings)
-    ? (settings as Settings)
-    : "The configuration is no JSON object.";
+  return isRecord(settings) ? settings : "The configuration is no JSON object.";
 }
 
 function redirectOf({ dashboardOrigin }: Settings): Finding {
@@ -161,11 +158,19 @@ async function providerOf(
   return fail("provider", PROVIDER[code] ?? `The provider's answer: ${code}.`);
 }
 
-async function runningHub(file: string): Promise<SignInAnswer> {
+export type HubAnswer = Awaited<ReturnType<typeof askHub>>;
+
+function asked(file: string, command: string): Promise<HubAnswer> {
   const config = checked("invalid-configuration", () =>
     readConfig(file, "provision"),
   );
-  const answer = await askHub(config, { command: "sign-in" });
+  return askHub(config, { command });
+}
+
+const listedSources = (file: string) => asked(file, "bind-source-list");
+
+async function runningHub(file: string): Promise<SignInAnswer> {
+  const answer = await asked(file, "sign-in");
   return answer.ok
     ? { ok: true, value: answer.value as SignInReport }
     : { ok: false, code: answer.code };
@@ -395,6 +400,33 @@ export async function signInFindings(
   ];
 }
 
+/** What stopped a project of the Jira site, if this Hub reads one. */
+export async function jiraFindings(
+  file: string,
+  list: (file: string) => Promise<HubAnswer> = listedSources,
+): Promise<readonly Finding[]> {
+  const settings = readSettings(file);
+  if (typeof settings === "string") return [];
+  const { sources } = settings;
+  if (!isRecord(sources) || sources.jira === undefined) return [];
+  const unknown = (code: string) =>
+    warn(
+      "jira",
+      `The Hub does not say whether a Jira project is stopped (${code}).`,
+    );
+  try {
+    const answer = await list(file);
+    if (!answer.ok) return [unknown(answer.code)];
+    return Object.values(Object(answer.value)).flatMap((row) =>
+      isRecord(row) && isRecord(row.evidence) && typeof row.hint === "string"
+        ? [fail("jira", row.hint)]
+        : [],
+    );
+  } catch (error) {
+    return [unknown(diagnostic(error))];
+  }
+}
+
 /** Print a line for each check. The exit code is 1 when one of them failed. */
 export async function runDoctor(args: readonly string[]): Promise<void> {
   const [file, ...rest] = args;
@@ -403,7 +435,10 @@ export async function runDoctor(args: readonly string[]): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const findings = await signInFindings(file);
+  const findings = [
+    ...(await signInFindings(file)),
+    ...(await jiraFindings(file)),
+  ];
   for (const finding of findings) console.log(findingLine(finding));
   if (findings.some(({ level }) => level === "fail")) process.exitCode = 1;
 }

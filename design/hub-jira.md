@@ -151,12 +151,13 @@ comment or issue property. So Jira cannot be the lock.
    change of assignee, from nobody to ours, made by the Hub's own account.
    For an assignment pickup: no change of assignee since the intent, and
    the newest change before it made by a person (the start rule above).
-   This is the proof the Linear claim already uses. A Jig claim marker
-   naming another lease, or a change of assignee or status made by an
-   account that is neither the Hub's own nor a person's, stops the
-   project until the operator confirms again that nothing else serves it.
-   Another server that works with a person's credential and writes no
-   marker looks like that person's own edit; against it only the
+   This is the proof the Linear claim already uses. A claim marker of
+   another server, or a change by the Hub's own account that no write in
+   the ledger explains, stops the project until the operator confirms
+   again that nothing else serves it ([below](#stopping-a-project)). A
+   change by a person, an app or an automation rule ends this claim and
+   never stops the project. So another server that works with such an
+   account and writes no marker is not noticed; against it only the
    operator's confirmation guards.
 5. **A failed claim takes back only what is still its own.** Each write
    (assignee, status, marker) is an entry in the effect ledger. When the
@@ -190,6 +191,31 @@ longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
 only the projects it serves. For any other project, the dispatcher will have to
 compare the issue's project before each write, once it takes Jira issues.
+
+#### Stopping a project
+
+The dispatcher tells the Hub what it found, by the ID and time of the comment
+or history entry and one of two reasons: a claim marker of another server, or a
+change by the Hub's own account that no write in the ledger explains. The Hub
+then offers and claims nothing new in that project. Work under way goes on, and
+so do the site's other projects.
+
+- **What a report can do.** It names no project: the Hub takes the project from
+  the issue that the dispatcher holds, or held last, a lease of. So whatever
+  somebody writes into Jira stops one project at most, and no report starts one.
+- **What a person sees.** `bind-source list`, `doctor` and Health name the
+  project, the reason, the issue and the command that confirms.
+- **What a confirmation covers.** One word of the operator speaks for the whole
+  site, so `list` and `doctor` name the other stopped projects before it. From
+  then on, evidence from more than five minutes before the confirmation is old. The
+  margin is there because the Hub's clock may run ahead of Jira's: without it a
+  new marker could look old. Evidence within the margin that had stopped the
+  project is known by its ID. Newer evidence stops the project again, and so does
+  a known comment that was edited since.
+- **What the dispatcher asks first.** From when on evidence counts, what is
+  settled, and which of the lease IDs it found in markers this Hub gave out.
+  Only those IDs are asked for. A Hub that does not know the question refuses
+  it, and the claim ends without an agent.
 
 ### Writing back
 

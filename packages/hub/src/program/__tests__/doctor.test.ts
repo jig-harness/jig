@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { SignInReport } from "../../identity/sign-in-report.ts";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import type { RawOidcResponse } from "../../oidc/transport.ts";
-import { type DoctorOptions, signInFindings } from "../doctor.ts";
+import { type DoctorOptions, jiraFindings, signInFindings } from "../doctor.ts";
 import { findingLine } from "../finding.ts";
 import { Refusal } from "../failure.ts";
 
@@ -500,4 +500,41 @@ test("a configuration that is no JSON is not quoted", async () => {
       text: "The configuration cannot be read as JSON.",
     },
   ]);
+});
+
+test("doctor names a stopped Jira project, and asks nothing where no Jira is read", async () => {
+  const file = join(directory, "jira.json");
+  const asked: string[] = [];
+  const said = async (
+    settings: object,
+    answer: Awaited<
+      ReturnType<NonNullable<Parameters<typeof jiraFindings>[1]>>
+    >,
+  ) => {
+    writeFileSync(file, JSON.stringify(settings));
+    const findings = await jiraFindings(file, async (path) => {
+      asked.push(path);
+      return answer;
+    });
+    return findings.map(findingLine);
+  };
+  const jira = { sources: { jira: {} } };
+  const rows = [
+    { source: "10001", state: "another-hub", evidence: {}, hint: "PROJ is." },
+    { source: "10002", state: "served" },
+    // Another Hub's pull request on GitHub: `list` alone tells of that.
+    { source: "a/b", state: "another-hub", otherHub: "hub-b", hint: "x" },
+  ];
+  for (const settings of [{}, { sources: {} }, { sources: null }])
+    expect(await said(settings, { ok: true, value: rows })).toEqual([]);
+  expect(asked).toEqual([]);
+  expect(await said(jira, { ok: true, value: rows })).toEqual([
+    expect.stringContaining("PROJ is."),
+  ]);
+  expect(await said(jira, { ok: true, value: [rows[1]] })).toEqual([]);
+  expect(await said(jira, { ok: false, code: "hub-unreachable" })).toEqual([
+    expect.stringContaining("(hub-unreachable)"),
+  ]);
+  writeFileSync(file, "no JSON");
+  expect(await jiraFindings(file)).toEqual([]);
 });

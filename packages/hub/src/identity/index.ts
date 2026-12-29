@@ -8,6 +8,7 @@ import {
   proofOf,
 } from "../storage/merge-publisher-proof.ts";
 import { effectHandlers } from "../effects/handlers.ts";
+import { jiraClaimHandlers } from "../effects/jira-claim.ts";
 import { administration } from "./administration.ts";
 import type { HubHandler } from "../server/types.ts";
 import { controlHandlers, type RepositoryOfWork } from "../work/controls.ts";
@@ -91,6 +92,7 @@ export async function createHubIdentity({
         ...leaseHandlers({ ...context, offeredTarget }),
         ...ownerLeaseHandlers(context),
         ...effectHandlers(context),
+        ...jiraClaimHandlers(context),
         "merge.send": mergePublisherHandler(context, mergeOptions),
         ...resultHandlers(context),
         ...hostStatusHandlers(context),

@@ -996,7 +996,7 @@ That host finds the offer in its feed. A refusal stores no offer and names the r
 | `quarantine-active` | The Hub is in its first six minutes, or recovers from a restore. |
 | `not-bound` | The configuration does not name the repository, nobody [bound it](#binding-a-source), or its registry gives it to another Hub. |
 | `restore-unconfirmed` | The Hub was restored, and [nobody confirmed the owner](#source-bindings-at-a-restore) yet. |
-| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. |
+| `another-hub` | Another Hub [opened a pull request there](#binding-a-source), so the two may be working on the same issues. A Jira project can be [stopped by a dispatcher's evidence](#a-stopped-jira-project). |
 | `registry-required` | The owner's bindings are [in a registry](#tighten-security-later) that the configuration no longer names. |
 | `binding-unverified` | The registry of the owner could not be read, or cannot be trusted now. |
 | `recovery-paused` | The repository is [being given back](#give-a-repository-back), or its binding ended meanwhile. |
@@ -4213,6 +4213,29 @@ you last confirmed the owner, counts. Stop one of the two Hubs. If this one stay
 bun main.js bind-source hub.json confirm example-owner
 ```
 
+#### A stopped Jira project
+
+A dispatcher that claims a Jira issue looks for another server at work in the
+project: a claim marker that names a lease this Hub never gave out, or a change
+by the Hub's own account that the dispatcher did not make. It reports what it
+found, and the Hub stops that one project. It offers no issue there and refuses a
+claim of an offer made before. Work that a host has already claimed goes on, and
+so do the site's other projects. A change by a person, another app or an
+automation rule stops nothing.
+
+`list` shows `another-hub` with the project's key, the evidence and a `hint`.
+`doctor` and the page's Health name the project, the reason, the issue and the
+command too. Look at the issue in Jira and stop the other server. Then:
+
+```sh
+bun main.js bind-source hub.json confirm "jira.<cloudId>"
+```
+
+This confirms every project of the site, so look first at the others that the
+hint names. The same evidence does not stop the project again. Newer evidence
+does. Evidence from up to five minutes before the confirmation that the Hub had not
+seen yet counts as newer, because the Hub's clock may run ahead of Jira's.
+
 This is a detection and no guarantee. It comes after the other Hub's first pull
 request, so both may have worked on an issue by then. It does not see a Hub that
 has opened none, one restored from a copy of this Hub, which has the same name, or
@@ -5831,6 +5854,8 @@ for them:
 | `effect.escalate` | Says that the host cannot prove the outcome. The targets stay held until it can, or until the owner decides. |
 | `effect.sent-text` | Hands over an excerpt of the reply or pull request that the host is about to escalate. |
 | `effect.status` | Returns the state of one of the host's own effects. |
+| `jira-claim.facts` | Says what the Hub knows of the claim markers that the host found on the Jira issue it holds. |
+| `jira-claim.stop` | Hands over what shows that another server serves the Jira project of that issue. The Hub [stops the project](#a-stopped-jira-project). |
 
 An effect with a proven outcome frees its targets, so one attempt can launch,
 push and then open its pull request. A reservation that expires unconsumed
