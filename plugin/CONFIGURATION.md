@@ -253,7 +253,8 @@ in the checkout but git does not track it there, or when its folder on the base
 is a link or a submodule (a link to a folder that the base holds without such a
 file is harmless). The drive would otherwise ask for no reviewer and no check.
 To drive such a repository, name a file outside it in `JIG_OVERLAY`, an empty
-one if nothing is to be set.
+one if nothing is to be set. A size budget behind such a link or submodule does
+not apply then, because the budget is only ever read from the repository.
 
 `drive.max_rounds` still supplies the checkout's default for `--max-rounds`.
 It sets the launch's budget within the base's total ceiling. Polling settings
