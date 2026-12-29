@@ -418,7 +418,7 @@ can be added post-cutover without breaking clients:
 
 ### The API for agents
 
-`api.describe` is built. The rest is planned. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
+`api.describe` and the calls about teams are built. The export is planned. [Two people on one repository](../hub-two-people.md#the-api-for-agents)
 says what it is for, which rules are defaults and which scenarios prove it. This
 section says how it goes over the wire.
 
@@ -440,9 +440,9 @@ and the [common rules](#common-schema-and-wire-rules).
 
 - **Proof.** `Authorization: Bearer` with a token of `OP-ID-13`, and nothing else:
   no session and no front, so no page can be made to send a team write.
-- **The new capabilities**, `hub.export` and `teams.configure`, join the closed
-  list of `viewer.hello`. A client that does not know a value refuses the whole
-  answer. So readers are upgraded before anybody is given one, as with
+- **The new capabilities:** `teams.configure` is in the closed list of
+  `viewer.hello`, and `hub.export` is to join it. A client that does not know a
+  value refuses the whole answer. So readers are upgraded before anybody is given one, as with
   `work.merge`. `teams.configure` is narrower than `fleet.admin`, which also
   covers a host's configuration and ownership (`OP-EXT-18`, `OP-EXT-19`).
   Neither includes the other.
@@ -462,27 +462,28 @@ and the [common rules](#common-schema-and-wire-rules).
 - **The lane for exports** has two slots for the Hub and one for a viewer, apart
   from the other viewer slots. A full lane answers `hub-busy` or `rate-limited`
   with `retryMs`.
-- **A team** is `{ teamId, name, groups[], hostIds[], teamRevision }`: at most 200
-  teams, and 20 group values and 200 hosts in each. The team writes take a body
+- **A team** is `{ teamId, groups[], hostIds[], teamRevision }`, and its `teamId` is
+  its name: at most 200 teams, and 20 group values and 200 hosts in each. The team writes take a body
   of up to 64 KiB, because 200 of the longest host IDs do not fit the 16 KiB of
   the other viewer calls. `teams.create` names no revision. `teams.replace` and
   `teams.remove` carry `expectedTeamRevision`, and a different one is
   `stale-revision`.
-- **`teams.list` and `teams.history`** return a `PagedCollection<T>` with at most 200
-  rows and 1 MiB. A page that reaches the size first ends there and has a cursor.
+- **`teams.list` and `teams.history`** return `teams[]` or `changes[]` and a
+  `nextCursor`, which is null on the last page, with at most 200 rows and 1 MiB. A page that reaches the size first ends there and has a cursor.
   The history keeps a write for 24 months, and the newest write of each team as
   long as the team exists.
 - **Order of the checks of a write:** the token and the current grant, then the
   `idempotencyKey`, then the revision, then the content. An unknown or revoked
-  host is `invalid-request`.
+  host is `invalid-request`, and its reason names the host. One person's tokens
+  make at most 60 writes of teams an hour; a further one is `rate-limited`.
 - **`dryRun: true`** runs the same checks and returns the difference. It
   uses up no key and writes no history record.
 - **The commit** goes through the directory and its recovery log, with the
   history record in the same transaction. Whoever it narrows gets a new
   `grantRevision` in every partition before the reply (`OP-EFF-07`).
 
-`jig hub api`, `jig hub export` and `jig hub teams` are clients of these calls,
-and use the definitions the description is made from.
+`jig hub api` and `jig hub teams` are clients of these calls, and use the
+definitions the description is made from. So will `jig hub export` be.
 
 ### Cutover hooks for shared scaffolding, per-model token metrics and learnings
 

@@ -2,7 +2,7 @@ import { parseArgs } from "node:util";
 import { tokenCalls, type TokenCalls } from "@jig/protocol/bindings/token";
 import {
   isJsonObject,
-  VIEWER_BODY_BYTES,
+  viewerBodyLimit,
   viewerError,
   writeRequest,
 } from "@jig/protocol/bindings/cli";
@@ -26,6 +26,8 @@ export const HUB_USAGE = `Usage: jig hub <command> [options]
   request show <requestId>
   fleet hosts
   token list | token revoke <tokenId> --key <key>
+  teams list | teams history
+  teams create | teams replace | teams remove --payload '<object>'
   api
   call <operation> [--payload '<object>']
 
@@ -145,6 +147,11 @@ const commands: Readonly<Record<string, Command>> = {
     positionals: ["tokenId"],
     flags: { key: "idempotencyKey" },
   },
+  "teams list": { route: "teams.list", flags: page },
+  "teams history": { route: "teams.history", flags: page },
+  "teams create": { route: "teams.create" },
+  "teams replace": { route: "teams.replace" },
+  "teams remove": { route: "teams.remove" },
 };
 
 interface Command {
@@ -200,10 +207,12 @@ export function requestProblem(
     listener: "feed",
   });
   if (!written.ok) return viewerError("invalid-request", written.reason);
-  if (
-    new TextEncoder().encode(written.wire.body).byteLength > VIEWER_BODY_BYTES
-  )
-    return viewerError("payload-too-large", "The Hub request exceeds 16 KiB.");
+  const limit = viewerBodyLimit(route);
+  if (new TextEncoder().encode(written.wire.body).byteLength > limit)
+    return viewerError(
+      "payload-too-large",
+      `The Hub request exceeds ${limit / 1024} KiB.`,
+    );
   return undefined;
 }
 

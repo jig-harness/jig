@@ -2402,10 +2402,10 @@
       "version": 1,
       "risk": "B",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "b5707bc9ffe151b4402c46a9ab4df2377b3c6e5fb59b086c4576e0733852c3fb",
+      "specSha256": "c431b0f69816ba9353588f89b85bd49ccb015a2e08245c597f8d81c52e1c24ba",
       "disposition": "modeled",
       "rules": ["instance-boundary"],
-      "unchangedReason": "The hello may also name, to a page that asks, the repositories where its person both reads and operates. It is read from the grant and changes nothing; the modelled transitions and guards do not name viewer rights and stay as they are"
+      "unchangedReason": "The greeting names one more capability that a grant may carry; no state, transition or guard of the modelled greeting changes."
     },
     {
       "id": "OP-VIEW-02",

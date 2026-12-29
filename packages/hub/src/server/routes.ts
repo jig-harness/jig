@@ -1,6 +1,6 @@
 import { API_DESCRIBE_PATH } from "@jig/protocol/api-describe";
 import { browser } from "@jig/protocol/bindings/browser";
-import { cli } from "@jig/protocol/bindings/cli";
+import { cli, TEAM_BODY_BYTES } from "@jig/protocol/bindings/cli";
 import { host } from "@jig/protocol/bindings/host";
 import { integration } from "@jig/protocol/bindings/integration";
 import {
@@ -37,6 +37,12 @@ import {
   TOKEN_ONLY_ROUTES,
   tokenMay,
 } from "@jig/protocol/token-calls";
+import {
+  TEAMS_HISTORY_PATH,
+  TEAMS_LIST_PATH,
+  TEAMS_PATH,
+  TEAMS_REMOVE_PATH,
+} from "@jig/protocol/teams";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import {
   MAX_WORKING_SET_BYTES,
@@ -319,10 +325,24 @@ const SHORT_HOST_PATHS: ReadonlySet<string> = new Set([
   "/v1/join-redeem",
 ]);
 
+/** What takes a name or two, a revision and a key. */
+const SMALL_PATHS: ReadonlySet<string> = new Set([
+  TEAMS_HISTORY_PATH,
+  TEAMS_LIST_PATH,
+  TEAMS_REMOVE_PATH,
+  API_DESCRIBE_PATH,
+  HEALTH_STALL_PATH,
+  "/feed/merge/withdraw",
+  "/feed/work/dispatch",
+  "/v1/epoch",
+  "/v1/join-status",
+]);
+
 export function bodyLimit(listener: HubListener, path: string): number {
   if (listener === "webhooks") return 25 * 1024 * 1024;
   if (WRITE_PATHS.has(path)) return 8 * 1024;
   if (SHORT_HOST_PATHS.has(path)) return 16 * 1024;
+  if (SMALL_PATHS.has(path)) return 4 * 1024;
   switch (path) {
     case INBOX_POST_PATH:
       return MAX_INBOX_POST_BYTES;
@@ -335,13 +355,8 @@ export function bodyLimit(listener: HubListener, path: string): number {
     case "/feed/push/subscribe":
     case "/feed/push/unsubscribe":
       return 8 * 1024;
-    case API_DESCRIBE_PATH:
-    case HEALTH_STALL_PATH:
-    case "/feed/merge/withdraw":
-    case "/feed/work/dispatch":
-    case "/v1/epoch":
-    case "/v1/join-status":
-      return 4 * 1024;
+    case TEAMS_PATH:
+      return TEAM_BODY_BYTES;
     case "/v1/join":
       return 32 * 1024;
     case "/v1/intake/ci":

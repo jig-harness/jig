@@ -48,6 +48,7 @@
     "./bindings/integration": "./src/bindings/integration.ts",
     "./bindings/cli": "./src/bindings/cli.ts",
     "./bindings/token": "./src/bindings/token.ts",
+    "./teams": "./src/teams.ts",
     "./token-calls": "./src/token-calls.ts",
     "./api-describe": "./src/api-describe.ts",
     "./api-description": "./generated/contract/api-description.ts",

@@ -224,6 +224,7 @@ const abilities: Record<Authority["capabilities"][number], string> = {
   "health.read": "see health",
   "fleet.read": "see machines",
   "fleet.admin": "manage machines",
+  "teams.configure": "set up teams",
 };
 
 const hosts: Record<Authority["fleetScope"], string> = {

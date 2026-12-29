@@ -81,6 +81,7 @@ const ALL = [
   "health.read",
   "fleet.read",
   "fleet.admin",
+  "teams.configure",
 ] as const;
 const everything = {
   ...terms,
@@ -569,28 +570,31 @@ test("a token holds what it was asked for by name, and what no token holds is re
   expect(hub.admin.viewers()[0]?.tokens).toContainEqual(
     expect.objectContaining({ tokenId: narrow.tokenId, ...holds }),
   );
-  // The last two are planned, and no right until something needs them.
+  // A right that is planned is none until something needs it.
   for (const input of [
     { capabilities: [] },
     { capabilities: ["everything"] },
     { capabilities: "work.read" },
     { capabilities: ["work.read", "hub.export"] },
-    { capabilities: ["teams.configure"] },
     { repositories: ["Not A Repository"] },
     { repositories: [] },
   ])
     expect(() => command(input)).toThrow(
       /^invalid (capabilities|repositories)$/,
     );
-  for (const right of ["hub.export", "teams.configure"])
-    expect(() =>
-      viewerCommands.allow?.(hub.admin, {
-        viewer: terms.viewer,
-        days: 1,
-        actor: "operator",
-        scope: { capabilities: ["work.read", right], repositories: [] },
-      }),
-    ).toThrow("invalid scope capabilities");
+  expect(() =>
+    viewerCommands.allow?.(hub.admin, {
+      viewer: terms.viewer,
+      days: 1,
+      actor: "operator",
+      scope: { capabilities: ["work.read", "hub.export"], repositories: [] },
+    }),
+  ).toThrow("invalid scope capabilities");
+  // Setting up teams is not in a token that was asked for nothing by name,
+  // though its person may. By name it is, beside the right to see machines.
+  expect(
+    await command({ capabilities: ["fleet.read", "teams.configure"] }),
+  ).toMatchObject({ capabilities: ["fleet.read", "teams.configure"] });
   await expect(
     command({ repositories: ["sample/secrets"] }),
   ).rejects.toMatchObject({ failure: { code: "outside-scope" } });
@@ -621,7 +625,10 @@ test("a token holds what it was asked for by name, and what no token holds is re
   storeWork(hub, (db) => {
     const { changes } = db.run(
       "UPDATE credential SET scope_body=json_set(scope_body,'$.capabilities',json(?)) WHERE credential_id=?",
-      [JSON.stringify(ALL), old.tokenId],
+      [
+        JSON.stringify([...old.capabilities, "work.merge", "fleet.admin"]),
+        old.tokenId,
+      ],
     );
     expect(changes).toBe(1);
   });
@@ -771,6 +778,7 @@ test("a token from before this was decided neither merges nor administers", asyn
   expect(await accessOf("human")).toEqual([
     "fleet.read",
     "health.read",
+    "teams.configure",
     "work.operate",
     "work.read",
   ]);

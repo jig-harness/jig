@@ -123,6 +123,11 @@ const TOLD: Readonly<Record<string, string>> = {
   "thread.get 0": UNSERVED,
   "working-set 0": "200",
   "working-set 1": "200 repository",
+  "teams.list 0": "200",
+  "teams.create 0": "403 outside-scope",
+  "teams.replace 0": "403 outside-scope",
+  "teams.remove 0": "403 outside-scope",
+  "teams.history 0": "403 outside-scope",
 };
 
 /** Where one way differs: a token starts no session and issues no token, and

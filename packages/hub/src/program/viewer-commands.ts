@@ -21,6 +21,7 @@ const CAPABILITIES: readonly string[] = [
   "work.operate",
   "fleet.admin",
   "work.merge",
+  "teams.configure",
 ] satisfies ViewerCapability[];
 const TOKEN_CLASSES = ["human-cli", "human-mcp", "service-read"] as const;
 const REPOSITORY = /^(?=.{3,200}$)[a-z0-9._-]+\/[a-z0-9._-]+$/;
