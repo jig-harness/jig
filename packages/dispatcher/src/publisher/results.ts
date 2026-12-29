@@ -8,6 +8,7 @@ import {
 } from "@jig/protocol/followup-writes";
 import {
   isWorkResultReply,
+  type WorkResultProposalPayload,
   type WorkResultRequest,
 } from "@jig/protocol/contract";
 import {
@@ -16,7 +17,7 @@ import {
   randomId,
 } from "@jig/protocol/hub-client";
 import { renderParkedDecision } from "../../../../plugin/shared/decisions/park.ts";
-import { digestOf, type PublicationClaim } from "./proposal.ts";
+import { digestOf, type Proposal, type PublicationClaim } from "./proposal.ts";
 import { NO_CONFLICT } from "./git.ts";
 import { comparisonMoved } from "./prepare-round.ts";
 import type {
@@ -148,6 +149,43 @@ export function measuredResult(
   };
 }
 
+const REVIEW_ANSWERS = {
+  fixed: "fixed",
+  replied: "answered",
+  deferred: "deferred",
+  "needs-human": "person",
+  rejected: "rejected",
+} as const;
+const THREAD_ID = /^[A-Za-z0-9._:/-]{1,128}$/;
+
+/** Review thread answers for a review round only: id and disposition, never text
+ * or logins, capped at 200. Invalid entries are skipped so a report never fails. */
+function reviewAnswersOf(
+  claim: PublicationClaim,
+  proposal: Proposal,
+): WorkResultProposalPayload["reviewAnswers"] {
+  if (!claim.round || !("threadOutcomes" in proposal)) return undefined;
+  if (!Array.isArray(proposal.threadOutcomes)) return undefined;
+  const answers: NonNullable<WorkResultProposalPayload["reviewAnswers"]> = [];
+  for (const one of proposal.threadOutcomes) {
+    if (answers.length >= 200) break;
+    if (
+      typeof one !== "object" ||
+      one === null ||
+      typeof one.threadId !== "string" ||
+      !THREAD_ID.test(one.threadId) ||
+      typeof one.disposition !== "string" ||
+      !Object.hasOwn(REVIEW_ANSWERS, one.disposition)
+    )
+      continue;
+    answers.push({
+      threadId: one.threadId,
+      answer: REVIEW_ANSWERS[one.disposition as keyof typeof REVIEW_ANSWERS],
+    });
+  }
+  return answers.length > 0 ? answers : undefined;
+}
+
 /** Build the keyed result once, so every retry sends the same payload. */
 export function proposalResult(
   request: Pick<
@@ -160,6 +198,7 @@ export function proposalResult(
 ): WorkResultRequest["payload"] {
   const { claim, proposal } = request;
   const preview = dashboardApproval && asked ? prepared.preview : undefined;
+  const reviewAnswers = reviewAnswersOf(claim, proposal);
   return {
     // The owner may turn the approval off while a proposal waits for it. That
     // is another report, and a key stands for one report.
@@ -190,6 +229,7 @@ export function proposalResult(
     ...("unrelatedChecks" in proposal && proposal.unrelatedChecks
       ? { unrelatedChecks: proposal.unrelatedChecks }
       : {}),
+    ...(reviewAnswers ? { reviewAnswers } : {}),
     summary: proposal.summary,
     completedAtMs: prepared.preparedAtMs,
   };
@@ -238,9 +278,9 @@ export function hubResults(client: HubClient, signer: () => HostSigner) {
   };
 }
 
-/** The same report for Hubs before a part of it: without the failed checks
- * found outside the change, without the newer counts, and without where the
- * run took place. */
+/** The same report for Hubs before a part of it: without review answers,
+ * without the failed checks found outside the change, without the newer counts,
+ * and without where the run took place. */
 function olderForms(
   payload: WorkResultRequest["payload"],
 ): WorkResultRequest["payload"][] {
@@ -249,7 +289,22 @@ function olderForms(
     const moved = { ...rest, roundComparisonMoved: true as const };
     return [moved, ...countsAndPlace(moved)];
   }
-  if (!("unrelatedChecks" in payload) || !payload.unrelatedChecks)
+  return withoutReviewAnswers(payload);
+}
+
+function withoutReviewAnswers(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  if (!("reviewAnswers" in payload) || payload.reviewAnswers === undefined)
+    return withoutUnrelatedChecks(payload);
+  const { reviewAnswers: _, ...known } = payload;
+  return [known, ...withoutUnrelatedChecks(known)];
+}
+
+function withoutUnrelatedChecks(
+  payload: WorkResultRequest["payload"],
+): WorkResultRequest["payload"][] {
+  if (!("unrelatedChecks" in payload) || payload.unrelatedChecks === undefined)
     return countsAndPlace(payload);
   const { unrelatedChecks: _, ...known } = payload;
   return [known, ...countsAndPlace(known)];
