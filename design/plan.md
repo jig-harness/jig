@@ -955,6 +955,26 @@ through a 3LO app; the same site is read and one issue claimed with a service
 account, across a renewal of its token; and
 every GitHub and Linear suite passes unchanged.
 
+### 66. Topics, decisions, tasks and the shelf on the Hub
+
+Agents ask people for many decisions and hand them small tasks. Those questions
+live in a notebook on one machine, in a chat or on an issue, so nobody else sees
+them and nothing keeps them current. [The design](topics-and-decisions.md) gives
+each one a number, a link, an owner and its evidence, in topics that are private
+until their owner shares them. The [schema](topics-and-decisions-schema.md) is
+step 14 of the Hub's database. Nothing is built.
+
+First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
+*Tasks* and *Merges* and takes the place of the Merge page. Then the design's
+[build order](topics-and-decisions.md#build-order): the decision records,
+storage without a writer, and a first release for one owner's private topics.
+The shelf, automatic updates, sharing, chat and the measuring of pauses follow.
+Each step after the first release waits for what its trial shows.
+
+Done when one busy topic has run for two weeks without a hand-kept list, a
+colleague has answered a question and taken a topic over, and people were asked
+no more often than before.
+
 ### 54. The line in a team's chat
 
 The dispatcher tells a person what needs them on an Orca workspace card,

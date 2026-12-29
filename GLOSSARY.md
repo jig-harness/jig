@@ -804,6 +804,16 @@ make, use the entry's term instead.
   Its coordinating session stays with the person and delegates investigation,
   plan maintenance and filing. It does no implementation. It shapes work
   before the line; unlike a *steward*, it does not inspect the dispatcher's stopped work or propose recoveries.
+- **Topic (Hub)** — a line of work or thought that outlives one session, with
+  an owner, an audience, a brief, decisions, tasks and a timeline. Proposed as
+  the Hub's form of an *orchestration notebook*; private until its owner
+  shares it.
+- **Shelf** — the proposed place in Jig for pages, pictures and reports made
+  for people to look at. Each version of an item is fixed, so a decision can
+  name exactly what it rested on.
+- **Pause** — the time in which work waits for a person, from the moment an
+  agent needs an answer until the work goes on. It describes the wait, never
+  the person.
 - **Track** — one related strand of a loosely bounded topic, investigated
   separately during *topic coordination* before the person decides how the
   strands fit together.
