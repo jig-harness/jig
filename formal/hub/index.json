@@ -2267,12 +2267,12 @@
       "version": 1,
       "risk": "A",
       "spec": "design/hub-protocol/catalog-identity-and-sources.md",
-      "specSha256": "7270201848d94fe7b5d18c91d02c856fe9acca30ee7445d122747023763f471e",
+      "specSha256": "dae399858b329528e418307c283a3e65d752a474bf8df3fd1ca7d688f44bbbf9",
       "disposition": "deferred",
       "rules": [],
       "reason": "Not one of the required rules; its ordering and authority checks stay in the verification matrix until a model covers it.",
       "issue": "#3690",
-      "unchangedReason": "The stop of a Jira project also refuses a launch that was not admitted yet; the modelled owner epochs, bindings and admissions keep their rules, and a further refusal admits nothing new."
+      "unchangedReason": "The stop of a Jira project now marks that more evidence came than it keeps; the modelled owner epochs, bindings and admissions keep their rules."
     },
     {
       "id": "OP-ID-12",

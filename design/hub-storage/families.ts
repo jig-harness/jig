@@ -475,7 +475,7 @@ export const EVENT_FAMILIES = {
     name: "source-owner",
     entity: "Forge account or tracker workspace, in the directory partition",
     binding: "The owner's account or workspace, by its stable ID",
-    body: "The owner, the recovery epoch the operator last confirmed it in, the operating-system actor, whether the bindings went into a registry that alone answers for them, by source the other hub that was seen there since the last confirmation, and of a Jira project the evidence that stopped it, the evidence that a confirmation settled and the earlier time from which on evidence counts",
+    body: "The owner, the recovery epoch the operator last confirmed it in, the operating-system actor, whether the bindings went into a registry that alone answers for them, by source the other hub that was seen there since the last confirmation, and of a Jira project the evidence that stopped it, whether more came than is kept, and the evidence that a confirmation settled",
     bodyFields: [
       "owner",
       "recoveryEpoch",
@@ -483,7 +483,6 @@ export const EVENT_FAMILIES = {
       "inRegistry",
       "otherHubs",
       "settled",
-      "earlier",
     ],
     writers: ["OP-ID-11"],
     readers: ["OP-ID-11"],
