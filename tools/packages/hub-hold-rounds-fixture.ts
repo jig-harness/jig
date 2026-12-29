@@ -30,6 +30,7 @@ import { openSeats } from "../../packages/dispatcher/src/host/seats.ts";
 import { openSlots } from "../../packages/dispatcher/src/host/slot.ts";
 import { issueTarget } from "../../packages/hub/src/intake/index.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import { FORGE, OWNER_ID, REPO_ID } from "./hub-intake-fixture.ts";
 import {
   list,
@@ -482,6 +483,7 @@ export async function openPullWorld(
       config,
       hub: hubClient,
       slots,
+      disk: openDisk(),
       ledger: launchLedger,
       ownIssues: async () => new Set(),
       finish: async () => {
