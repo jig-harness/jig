@@ -923,6 +923,81 @@ held the prior grant has applied the new one. If the command fails with
 the prior grant admits nothing, and the next start finishes it. Run the command
 again to see it confirmed.
 
+### Change a host's enrolled slots
+
+The slot count approved at enrollment cannot be changed with `grant`, and `join`
+refuses a host while its enrollment file is still on disk (`already-enrolled`).
+To raise or lower a host's enrolled slots, leave and join again:
+
+1. **Drain and stop the host.** Pause new claims with
+   `main.js pause --config host.json`, wait for running agents to finish and
+   publish or stop every waiting result (check `proposals` on the host — pass
+   `proposals --state "$state_dir"` when the host uses a state directory other
+   than `~/.jig/dispatcher/` — and Work on the Hub). Then stop the dispatcher
+   (`systemctl --user stop jig-dispatcher`). Note the host's ID, scope and
+   `ownerEligible` from `hosts hub.json` on the server; on the host,
+   `status --instance "$hub_instance_id"` (passing the Hub's instance ID, plus
+   `--state "$state_dir"` for a custom state directory) also prints the host's
+   ID.
+2. **Leave the Hub.** On the host, run (using the Hub's instance ID):
+
+   ```sh
+   bun --no-env-file --no-install main.js leave --instance "$hub_instance_id"
+   ```
+
+   Append `--state "$state_dir"` when the host uses a state directory other than
+   `~/.jig/dispatcher/`. This ends the enrollment on the Hub, releases its owner
+   leases and deletes the local enrollment file. If any effects from the earlier
+   enrollment were left open, run
+   `bun --no-env-file --no-install main.js revoke hub.json host "$host_id"` on
+   the server now — **after** `leave` and **before** approving a new enrollment
+   with the same `--host "$host_id"` — then
+   [decide them](#decide-an-effect-that-nothing-settles).
+3. **Join again with the new slot count.** Start `main.js join` on the host with
+   the same Hub address, Hub instance ID, Hub key fingerprint, scope file, label
+   (and `--state`, `--kind` or `--role` if used) and the new `--slots` count.
+   Approve it in step 4 while `join` waits, and wait for `join` to finish before
+   starting the dispatcher.
+4. **Approve on the server.** Compare the two fingerprints printed by `join`
+   with the corresponding entry in `joins hub.json`, and approve the join while
+   `join` waits:
+
+   ```sh
+   bun --no-env-file --no-install main.js approve hub.json "<code>" \
+     --key-fingerprint "sha256:<signing key>" \
+     --encryption-key-fingerprint "sha256:<encryption key>" \
+     --host "$host_id"
+   ```
+
+   Pass `--owner-eligible` if `hosts` showed `ownerEligible: true`, and
+   `--scope "$scope_file"` if the approved scope is narrower than the file the
+   host sent. Passing `--host "$host_id"` keeps the host's ID, so
+   `dashboardApprovalHosts` in `hub.json` stays valid without restarting the
+   Hub. Without `--host`, the Hub assigns a new host ID: if the host joins as an
+   active dispatcher and `hub.json` lists `dashboardApprovalHosts`, add the new
+   ID and restart the Hub, or dashboard approvals and agent questions are
+   refused for every host (other active enrollments whose role is not
+   `dispatcher` are skipped).
+5. **Start and resume the host.** Once `join` finishes, start the dispatcher
+   (`systemctl --user start jig-dispatcher`) and run
+   `main.js resume --config host.json`.
+
+Do not leave while work is still running or waiting. Leaving revokes the host's
+credentials: a running dispatcher loses its leases, stops its agents and exits.
+Neither a new host ID nor continuing the same ID with `--host` can renew or
+publish attempts from before `leave`. A running attempt whose lease was not
+released becomes eligible to lapse after its five-minute lease and one minute of
+grace, whereas an unpublished proposal does not lapse on its own: it holds its
+work until a person stops the work in Work and releases the stop (its patch and
+text stay in `unpublished/<lease>` on the host). `leave` also does not escalate
+open effects, and the rejoined host cannot settle effects from its earlier
+enrollment. After `leave`, if effects remain, run
+`revoke hub.json host "$host_id"` **before** approving a new enrollment with
+that ID, then [decide them](#decide-an-effect-that-nothing-settles); running
+`revoke` after approving the same ID revokes the new enrollment
+(`credential-revoked`), leaving its local enrollment file on disk so the host
+must `leave` and join again.
+
 ### Owner's chores on an installed single-machine host
 
 A fresh single-machine install joins without `--owner-eligible`, the grant to
@@ -1120,8 +1195,8 @@ process reports for that stage, less the attempts it holds for that stage, the
 attempts it holds (one whose result waits for its owner too) and the offers it
 may still claim. A host whose process does not report room by stage keeps its
 reported total room for every stage. These slots
-are the most attempts the Hub gives such a host at once; a host that should
-take more joins again with more. A host that has not asked for its feed in the
+are the most attempts the Hub gives such a host at once; to raise them,
+[leave and join the host again](#change-a-hosts-enrolled-slots). A host that has not asked for its feed in the
 last two minutes is passed over too, so work does not wait on a host that went
 away. A single host whose process does not report its room is offered every
 issue and claims each as it can; a single host that reports its room needs a
@@ -1155,6 +1230,40 @@ hand in the proposal when the Hub comes back if the attempt is still open.
 After a dispatcher restart, resuming a pickup requires the Hub to have already
 recorded its proposal. The saved files remain available in either case if the
 attempt ends before publication.
+
+When the disk refuses a write that a finished attempt needs, because it is full,
+read only or failing, the dispatcher keeps the attempt, its workspace and its
+lease, and makes the same write again, at most 30 seconds later each time. It logs
+`waiting-for-disk` with the attempt and the disk's error code, and
+`disk-takes-writes` when it goes on. Meanwhile the other agents work on, the host
+takes no new work, and its card in Health says that the disk refuses writes and
+which results wait for it. It names a result only to a viewer who may read that
+work. A hold, a stop or a lost lease counts as at any other
+time. Free some space, and the result is published without a second run. Until
+then, do not restart the dispatcher: a result that the disk never took is known
+to this process alone. After a restart its attempt is spent, what the agent left
+stays in `attempts/<lease>/output` or `unpublished/<lease>`, and the log names
+that directory in `files-kept`. One write is the exception: when the disk
+refuses the note that a push, or the opening of a pull request, was handed over,
+nobody can know whether it happened. A person then decides, and nothing is sent
+twice.
+
+Git does not always say that a disk is full. So when a git command fails on the
+publisher's own copy of a repository, the dispatcher asks the disk itself: less
+than 64 megabytes of free space (more for a large repository), fewer than 1,000 free
+file entries or a refused trial write count as a disk that refuses writes, and
+the result waits. When the disk is well, the dispatcher logs
+`repairing-repository-copy`, repairs the copy and prepares the result again, at
+most twice. Only then does it ask a person. The second repair moves the copy's
+objects to `kept` inside it, because results that wait for approval have their
+commits there. Do not delete that directory while such a result waits. The
+objects are moved aside only once. When they are damaged again after that, and
+the forge can be reached, two repairs are made and a person is asked. The reason
+names the copy's directory: delete it once no result of that repository waits
+for approval or is being published, and the next publication makes the copy
+anew. The patch is kept meanwhile. A host that always has less than 64 megabytes
+of free space takes no new work after a git command failed there, even if the
+patch itself is at fault, until there is room.
 
 Every 30 seconds the Hub ends each
 attempt whose lease ran out more than a minute ago and that has no result
@@ -1711,7 +1820,8 @@ to end, therefore keeps no slot. Once the Hub has the proposal, it does not coun
 toward `limit` either, also after the dispatcher starts again. It still counts
 toward the slots approved at the host's enrollment, so enroll a host with more
 slots than `limit`, or a few waiting proposals keep the Hub from offering it new
-work.
+work. To raise the slots of a host that is already enrolled,
+[leave and join it again](#change-a-hosts-enrolled-slots).
 
 Two attempts may change the same files. Each works in a worktree of its own at
 its own base commit, and their pull requests can conflict. Every agent needs
@@ -2340,8 +2450,12 @@ computer. The paths appear above **Publish result that changes protected
 paths**. A result with too many files or too much title or body text still
 goes through the host's `approve` command.
 
-While an attempt waits, the host keeps its lease, and the attempt counts toward
-[the host's limit](#several-agents-at-once):
+While an attempt waits, a running dispatcher keeps its lease. Once the agent has ended and
+the Hub has its result, the attempt no longer counts toward
+[the host's `limit`](#several-agents-at-once). A `hub` or `forge` wait before
+the Hub has the result still counts toward `limit`. Until the attempt ends, any
+waiting attempt still counts toward the slots approved at the host's enrollment
+([change a host's enrolled slots](#change-a-hosts-enrolled-slots)):
 
 | It waits for | Until |
 | --- | --- |
@@ -2600,6 +2714,27 @@ merge, for example because it was deleted, a person follows the merge up. Text
 such as `UTF-8` that is no key of the repository's teams stops nothing, once
 Linear has told the Hub the keys of those teams. The Hub asks for them again
 when a later merge has such text, so it notices a team whose key changed.
+
+For a repository that a Jira project serves (`jira.projects`), text counts as a
+key only when its prefix is already known for a served project: the configured
+key, the project's present key, or the prefix of a key that a trusted read has
+stored. All other text, including `UTF-8`, ordinary branch words, unserved
+project keys, and never-read former keys, is ordinary text and never makes a
+merge wait. A known key links a merge only by Jira's answer for exactly that
+key, or by a single stored issue ID that a fresh read confirms; when Jira's
+answer and stored reads name different issues, the merge waits. It also waits
+when Jira finds the issue in a project that does not serve the repository; an
+issue that moved to another project of the repository is linked there. Each key
+is judged by itself so ordinary text beside a proven key never delays it. If a
+Linear team and a Jira project of one repository share a prefix, an issue that
+the Hub already read from one of them counts, and the other is not asked. Work
+shows the awaited key, the last Jira result, and the next retry time; after
+seven days without proof, the merge gets an Inbox card with the key and last
+result that survives restarts until Stop clears it.
+When Jira is disabled, its archived issues and wait records are ignored. The Hub
+forgets a project's former key once it has removed the last read that names it
+(a read that a newer one replaced goes after 28 days) and has started again;
+such text is ordinary then.
 
 Two Hubs on one repository [are not supported](#binding-a-source). When both list
 the author of a merge with a linked issue, both can follow it up: the report of
@@ -3266,7 +3401,9 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes.
+token gets everything the viewer has, except what no token takes and
+`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
+and is only in a token that names it.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3282,11 +3419,45 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 `POST /feed/api` describes every call that a token can make, as OpenAPI 3.1,
 and answers any valid token. `jig hub api` prints it.
 
+#### An export
+
+A token made with `--capability hub.export` can copy what its viewer may read,
+with [`jig hub export`](../harness/README.md). Neither the viewer's grant nor a
+token gets that right unless you name it. This one copies work, attempts and
+results:
+
+```sh
+token hub.json front:carol@example.com --class human-cli \
+  --capability work.read --capability fleet.read --capability hub.export
+```
+
+`usage`, which has the tokens and the cost, and `health` also need
+`--capability health.read`. Without it, the first and the last line of the copy
+say that usage was withheld. `settings` and `teams` need `teams.configure`
+with `fleet.read` or `health.read`, on a token of a viewer with the whole fleet.
+
+[What an export holds and leaves out](../../design/hub-two-people.md#the-export)
+is decided field by field. A repository is in it only while its viewer may both
+read and export it, also with a token from before the grant was cut. Every start
+stays in the Hub's history. The Hub needs no new schema for this.
+
+If an earlier attempt of an item is damaged, the export goes on. The copy names
+it as left out, and the log has `hub.export-left-out` with the work item and the
+attempt. Damage of an item itself or of its newest attempt still ends the export
+with an error, as it does the Work page.
+
+**Before you go back to an earlier release,** take `hub.export` and
+`teams.configure` out of every grant with `allow`, and revoke the tokens that have
+them, while this release still runs. That release does not know the two rights: a
+person who still has one gets an error at every sign-in, and everybody else can
+work. It leaves the history of exports where it is.
+
 | On the server | What it does |
 | --- | --- |
 | `viewers hub.json` | Lists the viewers, their grants and their live tokens, each with what was stored with it. A `fleet.admin` in an earlier token still shows there and no longer counts. |
 | `allow hub.json <viewer> --scope <file>` | Grants exactly this scope for `--days` (90) in place of the prior one. For a [person of the company's provider](#people-of-the-companys-identity-provider), without `--scope` it only lifts a revocation and clears the person's own scope. |
 | `token hub.json <viewer> --class <class>` | Prints a new token once. The class is `human-cli`, `human-mcp` or `service-read`; `--hours` is at most 24. `--capability` and `--repository` [narrow it](#a-token-for-an-agent). |
+| `exports hub.json` | Lists the newest 200 exports: who began each, when, with which token and of which collections. |
 | `revoke hub.json viewer <viewer>` | Ends the grant with every session and token under it. |
 | `revoke hub.json token <token ID>` | Ends one token and every token it replaced. |
 | `reason hub.json show <request ID>` | Shows the stored free-text reason of one control request, or reports that it has none or was removed. |
@@ -3413,8 +3584,8 @@ Each entry of `groupGrants` names one group value as the provider sends it, and
 what it gives.
 `"repositories": "all"` is every repository the Hub serves. `fleetScope` is
 `none` for no machine, `all` for every machine, or `team-scoped` for the
-machines of the group's [teams](#teams). `work.merge` and
-`fleet.admin` are refused there: give them per person, with `allow`.
+machines of the group's [teams](#teams). `work.merge`, `fleet.admin` and
+`teams.configure` are refused there: give them per person, with `allow`.
 
 - A person has what each of their groups gives and what `allow` gave them, side
   by side. Two of these never add up: reading one repository and operating
@@ -3475,7 +3646,7 @@ of its machines, which `hosts` lists. The Hub keeps the teams, and the
 administrator sets them on the server:
 
 ```sh
-bun main.js team hub.json set north --group engineering --machine <host ID>
+bun main.js team hub.json set north --group engineering --machine '<host ID>'
 bun main.js team hub.json list
 bun main.js team hub.json remove north
 ```
@@ -3483,6 +3654,11 @@ bun main.js team hub.json remove north
 `set` replaces the whole team, so name every group and every machine each time:
 `--group` and `--machine` may both be repeated. A team may have no machine yet.
 A personal machine and one that is not enrolled are refused.
+
+An administrator's agent can do the same without the server: see
+[Set up teams with an agent](../../docs/runbooks/teams-with-an-agent.md). Both ways
+make the same change, keep the same limits and leave it in the same history. A
+write names no person, no repository and no capability.
 
 A team shows its members nothing by itself. The entry of the group in
 `groupGrants` must say `"fleetScope": "team-scoped"`, with `health.read` or
@@ -3497,8 +3673,14 @@ A team shows its members nothing by itself. The entry of the group in
 - The names of the machines' runners stay with them too. In Work and in the
   Inbox a member reads no account of an attempt and not which runner was chosen
   for it. A runner that a machine passes over is "an agent", and "[name not
-  shown]" stands where the machine named either in the reason it gave. The model
-  that ran is shown, and an agent's own words are repeated as written.
+  shown]" stands where the machine named either in the reason it gave. Only
+  runner and account names recorded for a launch of this attempt are matched.
+  Case does not matter. A match cannot touch a letter, digit, underscore or
+  hyphen on either side. The model that ran is shown. An agent's own words are
+  repeated as written, except in a refusal, an attempt's decline, a refused
+  question or a follow-up's summary kept with the attempt, where these names are
+  replaced too. Open Inbox questions and proposed pull-request text keep the
+  agent's words as written.
 - Whoever may read a work record still reads on which shared machine it ran, in
   a team or not.
 - Known limit: a token made for fewer repositories still lists every machine that
@@ -3519,7 +3701,10 @@ A team shows its members nothing by itself. The entry of the group in
 The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
-after the next update.
+after the next update. If somebody holds `teams.configure`, also `allow` them
+again without it first, while this release still runs: the earlier one does not
+know it, and that person's dashboard gets an error at every sign-in. Their other
+tokens go on working, and their token for teams is of no use there.
 
 ### Follow the work
 
@@ -4233,8 +4418,9 @@ nothing.
 how many more there are. Each may come from a different server, so look at every
 issue in Jira and stop each other server. The Hub keeps 50 pieces for a project.
 If more came, `list` has `notListed`, and `doctor` and Health say it too: the rest
-is not listed, and your confirmation covers it as well. Then look through the
-project in Jira yourself before you confirm. Then:
+is not listed, and your confirmation covers it as well, up to five minutes before
+the confirmation. Then look through the project in Jira yourself before you
+confirm. Then:
 
 ```sh
 bun main.js bind-source hub.json confirm "jira.<cloudId>"
@@ -4242,9 +4428,10 @@ bun main.js bind-source hub.json confirm "jira.<cloudId>"
 
 This confirms every configured project of the site, so look first at the others
 that the hint names. A stopped project that you took out of the configuration
-stays stopped: configure it again to see and confirm it. The answer has every
-piece that the Hub kept under `settled`, and `notListed` if more came: read it once
-more for what you had not seen. The same evidence does not stop the
+stays stopped, and your confirmation does not count for it: configure it again to
+see and confirm it. The first confirmation after that covers it. The answer has
+every piece that the Hub kept under `settled`, and `notListed` if more came: read
+it once more for what you had not seen. The same evidence does not stop the
 project again. Newer evidence does, and so does what Jira dates after the
 confirmation, even if a report had named it before. Binding another repository
 to the project counts as a confirmation of that project's older evidence. Evidence from up to five minutes before the confirmation that the Hub had not
@@ -4911,12 +5098,17 @@ once Atlassian has taken it. When it is refused, the old one stays.
 Put the new account's app into a new configuration, and its secret beside the old
 one as `new-client-secret`. Then
 `change-jira-account <new configuration> --from <the present account's ID>` takes
-the same options as `consent-jira`, makes the same checks and refuses the present
+the options of `consent-jira` except `--new-secret`, makes the same checks and refuses the present
 account. For a write app, `--account` names the account that the Hub reads as by
 then. The old sign-in stays until the new one is on disk. `sign-in.json` keeps the
 IDs of the earlier accounts. Put the new configuration in place of the old one
 within two minutes: a renewal with the old one says nothing until then, and
-`refused` after that. After a stop, run the command again.
+`refused` after that, when the new app has another client ID on the same site
+and app role. With the same client ID, the renewal goes on with the new sign-in
+if the old configuration still matches the site, app role and served projects.
+After a stop, run the command again and put the new configuration in place. If
+the old token is still on disk, the next successful renewal replaces it. The
+timer runs every minute.
 
 **When a file was stolen,** or may have been: signed in as the account made for
 the Hub, remove the app under *Connected apps* in the Atlassian account. That
@@ -5810,6 +6002,85 @@ facts once it is restored. The removed rows are overwritten in the database file
 with [few exceptions](#back-up-and-restore). A backup from before the purge still
 holds them, so delete it when they must be gone.
 
+Rows removed by a purge of a repository's measurements, and by the clean-up
+after 28 days, are gone from the recovery log and its copy once the Hub begins a
+new log. That is built together with shortening the recovery log
+([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
+no release has a command, route or page that starts such a purge. The accepted
+cost is that the Hub stands still once, estimated at half a minute to four
+minutes, and no older backup can be used after that. It does not erase a person:
+titles, authors and reviewers of current issues and pull requests stay on
+purpose.
+
+Each claim keeps what was in force when it was granted: the packages of the Hub
+and of the host's process, and the type, size, areas, priority and parent of the
+item. No figure uses these facts yet.
+
+A label and a native issue type are free text, so a claim keeps such a value only
+if `.config/jig.yaml` on the managed base of the item's repository lists it, as
+the Hub last read that file:
+
+| Kept | Listed in |
+| --- | --- |
+| Type | `issue_tracker.types`, `issue_tracker.facets.type`, `issue_tracker.labels.bug`, `issue_tracker.labels.epic_types`, `review.taxonomy.types` |
+| Size | `work_batch.sizes`, `issue_tracker.facets.size`, `issue_tracker.labels.batch_sizes`, `review.taxonomy.sizes` |
+| Areas | The `area:` labels in `do_item.agents.codearea_areas` |
+| Priority | `issue_tracker.facets.priority`, `issue_tracker.github.priority_labels`, `issue_tracker.jira.priorities` |
+
+The label taxonomy file is not read, and a default counts as no listing. Of any
+other value the claim keeps that there was one, never its text: not listed, or
+not known when the Hub had not read the file yet. That is different from an item
+whose labels were read and name none. Two areas that are not listed are not told
+apart. Of more than eight listed areas the claim keeps the first eight and that
+there were more.
+
+A native type or priority decides before a label. A label speaks where the source
+or the repository has no such field, as with every pull request. If a field
+could not be read, the claim leaves the value out and doesn't take a label for
+it.
+
+A native priority that is a rank from 0 to 4 is kept without a listing, since a
+number can't hold a name. A priority that a Jira site named itself is kept if the
+file listed it when the Hub read the issue and still lists it at the claim.
+
+A host chooses the names in its hello, so the Hub keeps of its packages only
+the digests under the tools that Jig starts (Claude Code, Codex, Antigravity and
+OpenCode) and the platforms it runs them on (Linux and macOS, x64 and arm64).
+Any other tool stands as `other`, without a digest or a number, and any other
+platform as `other`. The host is served as before. This holds for what claims
+name; during a rolling upgrade the Hub also stores each host's newest report as
+it was sent.
+
+No fault in these facts refuses a claim. Facts that can't be written are left
+out. If the newest word of a host's process on its packages can't be kept, its
+later claims name no packages, not the older ones. If the database refuses even
+to take the older ones out of use, only the running Hub remembers that. After a
+restart in that state claims name the older ones, until the host states its
+packages again.
+
+A purge removes the facts of every claim whose item was in the repository at the
+claim or is in it now, or whose work was offered on something in it. It also
+removes those of a claim whose repository can't be read or that nothing gives a
+repository, whichever repository is purged. A claim on another repository's item
+keeps its facts and loses only a parent that belongs to the purged repository,
+that can't be read or that nothing gives a repository. An earlier claim whose
+item moves into the purged repository after the purge goes at the next start of
+the Hub at the latest. So does a field that a newer release added, once that
+release starts.
+
+A purge does not reach these copies:
+
+- **The recovery log and its synchronous copy.** They keep the images of all
+  removed rows, with the listed values, parents and token counts in them, until
+  the Hub can begin a new log as described above. They also keep the items as
+  they were read, with every label.
+- **Backups made before the purge.** A restore of one removes the rows again,
+  but the backup file keeps them.
+- **The items themselves.** An issue's labels, priority and parent stay in the
+  database as the source last stated them, for as long as the Hub reads that
+  repository. So do its work orders, offers and attempts, whose IDs can name the
+  repository, and the purge's own marker, which has to name it.
+
 ### Limits of the measurements
 
 - Nothing records the findings in the summary of a review yet. A running Hub
@@ -5840,9 +6111,10 @@ holds them, so delete it when they must be gone.
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. The recovery log and its
-  copy keep the images of the removed rows. Nothing removes those from the log
-  yet.
+- A purge withdraws the whole day it falls in. Until shortening the recovery
+  log ([#5485](https://github.com/jig-harness/jig/issues/5485)) is built, the
+  log and its copy still hold the images of removed rows, and no command,
+  route or page starts such a purge.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The

@@ -24,6 +24,7 @@ import { programDigest } from "../installed.ts";
 import { ok, type Outcome, type Refusal, refuse } from "../refusal.ts";
 import { type Fields, fields, parseJson } from "../shape.ts";
 import { now } from "../time.ts";
+import type { Platform } from "@jig/protocol/agent-tools";
 import { isolatedTool, type ToolId } from "../tools.ts";
 import { fetchBytes, streamDownload } from "./http.ts";
 import { helperDigestsOf, matchesExistingMetadata } from "./state.ts";
@@ -280,7 +281,7 @@ function claudePlatformKey(platform: string): Outcome<string> {
     "linux-arm64": "linux-arm64",
     "darwin-x64": "darwin-x64",
     "darwin-arm64": "darwin-arm64",
-  };
+  } satisfies Readonly<Record<Platform, string>>;
   const matched = map[platform];
   return matched === undefined
     ? refuse("outside-scope", `unsupported Claude Code platform: ${platform}`)
@@ -479,7 +480,7 @@ function codexTargetTriple(platform: string): Outcome<string> {
     "linux-arm64": "aarch64-unknown-linux-musl",
     "darwin-x64": "x86_64-apple-darwin",
     "darwin-arm64": "aarch64-apple-darwin",
-  };
+  } satisfies Readonly<Record<Platform, string>>;
   const matched = map[platform];
   return matched === undefined
     ? refuse("outside-scope", `unsupported Codex platform: ${platform}`)
@@ -770,7 +771,7 @@ function antigravityPlatformKey(platform: string): Outcome<string> {
     "linux-arm64": "linux_arm64",
     "darwin-x64": "darwin_amd64",
     "darwin-arm64": "darwin_arm64",
-  };
+  } satisfies Readonly<Record<Platform, string>>;
   const matched = map[platform];
   return matched === undefined
     ? refuse("outside-scope", `unsupported Antigravity platform: ${platform}`)

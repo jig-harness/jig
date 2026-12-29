@@ -1,6 +1,7 @@
 // Scope: what the publisher needs of the host's effect ledger. The ledger asks
 // the hub to admit an effect, writes the spent marker before it hands it over,
 // and tells the hub how it ended. It hands each effect over at most once.
+import type { ShownPull } from "./forge.ts";
 import type { EffectReconcileRequest } from "@jig/protocol/contract";
 
 type Reported = EffectReconcileRequest["payload"];
@@ -135,3 +136,23 @@ export interface PublisherEffects {
     beforeReserve?: () => Promise<void>,
   ): Promise<EffectOutcome>;
 }
+
+/** What was seen at the destination, as the proof of a write that arrived. */
+export const appliedProofs = (now: () => number) => ({
+  openedAs: ({ number, pullRequest }: ShownPull): AppliedProof => ({
+    kind: "forge-write-applied",
+    forgeRecordId: String(number),
+    pullRequest,
+    observedAtMs: now(),
+  }),
+  wroteAs: (id: string): AppliedProof => ({
+    kind: "forge-write-applied",
+    forgeRecordId: id,
+    observedAtMs: now(),
+  }),
+  wroteAt: (revision: number): AppliedProof => ({
+    kind: "tracker-write-applied",
+    trackerRevision: revision,
+    observedAtMs: now(),
+  }),
+});

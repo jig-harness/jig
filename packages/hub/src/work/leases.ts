@@ -147,6 +147,7 @@ export function leaseHandlers(
             expiresAtMs: now() + WORK_LEASE_MS,
           },
           providerRefusal,
+          context.claimRules,
         ),
       );
       return reply(context, message, "work.granted", {

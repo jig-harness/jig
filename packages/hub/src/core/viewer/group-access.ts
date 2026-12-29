@@ -2,6 +2,7 @@
 // the teams of the running Hub applied to them. Each mapped group is a part of
 // its own.
 import type { ViewerCapability } from "@jig/protocol/contract";
+import { readsFleet } from "./access.ts";
 import { uniqueSorted } from "./sorted.ts";
 import type { FleetScope } from "./ports.ts";
 
@@ -113,6 +114,36 @@ export type GroupAccess = ReturnType<typeof groupAccess>;
 export interface GroupMapping {
   readonly grants: readonly GroupGrant[];
   readonly teams: readonly GroupTeam[];
+}
+
+/** What a change of teams does to each of these groups: the machines that all
+ * teams together show it now and did not before, and the other way round. A
+ * group without a grant shows nobody anything, whatever its teams list. */
+export function teamDifference(
+  { grants, teams: before }: GroupMapping,
+  after: readonly GroupTeam[],
+  groups: readonly string[],
+) {
+  const without = (one: readonly string[], other: readonly string[]) =>
+    one.filter((hostId) => !other.includes(hostId));
+  return {
+    groups: groups
+      .map((group) => {
+        const had = teamsOf(before, group).teamHostIds;
+        const has = teamsOf(after, group).teamHostIds;
+        return { group, gains: without(has, had), loses: without(had, has) };
+      })
+      .filter(({ gains, loses }) => gains.length + loses.length > 0),
+    withoutGrant: groups.filter(
+      (group) =>
+        !grants.some(
+          (grant) =>
+            grant.group === group &&
+            grant.fleetScope === "team-scoped" &&
+            readsFleet(grant),
+        ),
+    ),
+  };
 }
 
 /** Whether `after` gives these groups less than `before` did. */

@@ -40,12 +40,13 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
         you. If it obeys hostile text there, it can reach what you can reach.
       </p>
     </div>
+    <a class="go" href="/factory/safeguards/">See what meets a change before it reaches your main branch</a>
   </section>
 
   <section class="wrap band" id="installing">
     <div class="head-row">
       <h2 class="display">What installing Jig does on a developer's machine</h2>
-      <p>Jig is a plugin for Claude Code and Codex. It works in every repository that developer opens with them.</p>
+      <p>The part of Jig a developer installs is a plugin for Claude Code and Codex. It works in every repository that developer opens with them.</p>
     </div>
     <Points points={INSTALLING} />
   </section>
@@ -72,6 +73,7 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
       <ul>
         <li><a href={source("SECURITY.md")}>Security policy</a>: how to report a flaw, and what is in scope.</li>
         <li><a href="/docs/evidence/#follow">Sources of this page</a>: the document or the code behind each statement.</li>
+        <li><a href="/factory/safeguards/">Safeguards</a>: which program, agent or person looks for an agent's mistake.</li>
         <li><a href="/factory/architecture/">Architecture</a>: what each part of the hub may do, and what happens when one fails.</li>
         <li><a href="/adopt/mechanisms/#where-the-boundary-rests-on-instructions">Limits that rest on instructions</a>: what no program enforces in your session.</li>
       </ul>
@@ -91,6 +93,9 @@ const source = (path: string) => `${REPO_URL}/blob/main/${path}`;
   }
   .head-row > p {
     max-width: 52ch;
+  }
+  #hostile-text > .go {
+    margin-top: 22px;
   }
   .session {
     display: grid;

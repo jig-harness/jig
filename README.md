@@ -2,17 +2,19 @@
 
 # Jig Harness
 
-**From issue to merge.**
+**Many changes at once, from issue to merge.**
 
-Jig is a plugin for Claude Code and Codex. With it, your coding agent can take
-an issue to a pull request that is ready to merge. It brings your team's rules,
-tests and review to every change. The agent fixes what fails, or stops and asks
-you a question. You decide when to merge.
+Jig is a system for running many coding agents on a team's repositories. They
+build, check and repair several changes at the same time. A person answers
+their questions and decides when to merge.
+
+You can install the part for your own session, a plugin for Claude Code and
+Codex. The server that hands work to many machines has no public release.
 
 Jig consists of the rules the agents follow, the step-by-step procedures they
-run and the checks their work must pass. Together they are a
-[harness](GLOSSARY.md): it carries each change from pickup to merge and keeps
-what a session learned for the next one.
+run, the checks their work must pass and a server that can hand out the work.
+Together they are a [harness](GLOSSARY.md): it carries each change from pickup
+to merge and keeps what a session learned for the next one.
 
 Jig Harness, Jig for short, takes its name from the workshop: a jig holds
 the work and guides the tool so every cut comes out the same. Jig does that
@@ -28,9 +30,9 @@ A team starts its agents by hand, or lets a server hand out the work.
 - **In your session.** You start an agent on your own machine. It follows the
   rules your team keeps in the repository, so every colleague's agent works the
   same way. It builds the change and works through review. No server runs.
-- **With a hub.** A server your team runs hands out the work, on one
-  [machine](GLOSSARY.md#machine) or many. It starts work by itself and asks
-  you when a change needs a decision.
+- **With a hub.** A server your team runs hands out the work for one repository
+  or several, on one [machine](GLOSSARY.md#machine) or many. It starts work by
+  itself and asks you when a change needs a decision.
 
 The [hub](GLOSSARY.md#hub) runs Jig's own development and has no public
 release. The [version you can install](CHANGELOG.md) runs Jig in your session.

@@ -4,6 +4,7 @@
  * Shared fixtures live in drive-pr-harness.ts and drive-loop-harness.ts.
  */
 
+import { scratchPolicyArgv } from "./scratch-policy.ts";
 import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import {
   existsSync,
@@ -42,7 +43,6 @@ import {
   simulateTakeover,
 } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { scriptArgv } from "../../../lib/test-helpers/script-argv.ts";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
 import {
@@ -951,7 +951,7 @@ describe("drive.ts loop control", () => {
               `: pass for 999; trap "" TERM; : > ${JSON.stringify(join(dir, "pass-started"))}; n=0; while [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done`,
             ];
       const proc = Bun.spawn(
-        scriptArgv(
+        scratchPolicyArgv(
           join(SCRIPTS, "drive.ts"),
           "999",
           "--no-head-sync",

@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
+import { publishScratchBase } from "../drive-pr/__tests__/scratch-policy-commit.ts";
 import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import { writeFakeProgram } from "../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../lib/test-helpers/windows-skip.ts";
@@ -146,9 +147,6 @@ function fixtureEnvironment(
     JIG_GH_CACHE: "0",
     DRIVE_PR_MAILBOX_POLL_MS: "50",
     DRIVE_PR_STALL_ROUNDS: "0",
-    // The fake origin URL cannot be fetched for base-branch policy reads, so
-    // the drive reads this trusted environment layer for the reviewer list.
-    JIG__REVIEW__DRAFT_SKIPPING_REVIEWERS: "[]",
     DRIVE_PR_CHURN_ROUNDS: "0",
     // The fake forge's PR has no head branch on a remote to attach.
     DRIVE_PR_ATTACH: "off",
@@ -260,7 +258,6 @@ function seedConsumer(fixture: Fixture): void {
   git(fixture, "init", "-q", "-b", branch);
   git(fixture, "config", "user.name", "Smoke Test");
   git(fixture, "config", "user.email", "smoke@example.invalid");
-  git(fixture, "remote", "add", "origin", "https://github.com/acme/app.git");
   mkdirSync(join(consumer, ".config"));
   mkdirSync(join(consumer, ".context"));
   writeFileSync(join(consumer, ".gitignore"), ".context/\n");
@@ -272,6 +269,13 @@ function seedConsumer(fixture: Fixture): void {
   git(fixture, "add", ".");
   git(fixture, "commit", "-qm", "chore: seed native shell smoke");
   const head = git(fixture, "rev-parse", "HEAD");
+  // The driver reads its policy from the base branch on the remote.
+  publishScratchBase(consumer, fixture.env, {
+    bin,
+    url: "https://github.com/acme/app.git",
+    branches: { main: head },
+    native: true,
+  });
   writeFileSync(
     fakeData,
     JSON.stringify({ head, branch, thread, created: false }),

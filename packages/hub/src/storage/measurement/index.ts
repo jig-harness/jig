@@ -38,6 +38,7 @@ import { type CycleQuery, readCycleTimes } from "./cycle-times.ts";
 import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { horizons } from "./periods.ts";
+import { forgetClaims } from "./kept-purge.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
 import {
@@ -132,6 +133,8 @@ function upkeep(
 ) {
   const compactApprovals = approvalReceiptUpkeep();
   const steps = [
+    // First, so that nothing which cannot be read keeps what a purge ended.
+    forgetClaims,
     publishNextDay,
     publishNextMonth,
     erasePurged,

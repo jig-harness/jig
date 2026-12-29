@@ -31,6 +31,7 @@ import {
   state,
   runDrive,
   runDriveIn,
+  spawnDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
 import { parseLedger } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
@@ -67,7 +68,7 @@ function passScript(
       `import { openStore } from ${module("store")};`,
       `import { resolveActor } from ${module("actor")};`,
       'import { spawn } from "node:child_process";',
-      'import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";',
+      'import { closeSync, existsSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";',
       `const base = ${base};`,
       'const counter = base + "-count";',
       'const count = existsSync(counter) ? Number(readFileSync(counter, "utf8")) + 1 : 1;',
@@ -82,11 +83,11 @@ function passScript(
             '  writeFileSync("unfinished.txt", "promised fix");',
           ]
         : []),
-      '  const pidFile = base + "-pid-" + count;',
-      `  const child = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: "ignore" });`,
-      "  child.unref();",
-      "  const until = Date.now() + 10_000;",
-      "  while (!existsSync(pidFile) && Date.now() < until) await Bun.sleep(20);",
+      '  const pidFile = base + "-pid-" + count; const logFile = pidFile + ".log"; const logFd = openSync(logFile, "w");',
+      `  const child = spawn("sh", ["-c", 'tmp="$0.tmp"; echo $$ > "$tmp" && mv "$tmp" "$0" || exit 1; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: ["ignore", logFd, logFd] }); closeSync(logFd);`,
+      '  child.unref(); const expected = child.pid === undefined ? "" : String(child.pid); const hasPid = () => expected !== "" && existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() === expected;',
+      '  let exited = expected === "", exitCode: number | null = null, exitSig: NodeJS.Signals | null = null; child.once("exit", (c, s) => { exited = true; exitCode = c; exitSig = s; }); const until = Date.now() + 10_000; while (!hasPid() && !exited && Date.now() < until) await Bun.sleep(20);',
+      '  child.removeAllListeners(); if (!hasPid()) { const got = existsSync(pidFile) ? JSON.stringify(readFileSync(pidFile, "utf8").trim()) : "missing"; const out = existsSync(logFile) ? readFileSync(logFile, "utf8").trim().slice(-400) : ""; const outNote = out ? ", output=" + JSON.stringify(out) : ""; console.error(expected === "" ? "passScript: background child failed to spawn (no pid)" : exited ? "passScript: background child " + expected + " exited early (code=" + exitCode + ", signal=" + exitSig + outNote + "; " + pidFile + "=" + got + ")" : existsSync(pidFile) ? "passScript: " + pidFile + " held wrong PID " + got + " (expected " + expected + ") after 10000ms" + outNote : "passScript: timed out after 10000ms waiting for " + pidFile + " (file never created, expected PID " + expected + ")" + outNote); try { child.kill("SIGKILL"); } catch { /* exited */ } process.exit(1); }',
       ...(procRoot === undefined
         ? []
         : [
@@ -282,16 +283,25 @@ function scan(root: string, pass: object): Record<string, unknown> {
 /** Whether the background `sleep` of run `run` is gone. */
 async function backgroundGone(name: string, run: number): Promise<boolean> {
   const file = join(tmpRoot, `${name}-pid-${run}`);
-  expect(existsSync(file)).toBe(true);
-  const pid = Number(readFileSync(file, "utf8").trim());
-  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+  expect(existsSync(file), `background PID file missing: ${file}`).toBe(true);
+  const text = readFileSync(file, "utf8").trim();
+  expect(
+    text,
+    `background PID file ${file} held invalid PID ${JSON.stringify(text)}`,
+  ).toMatch(/^[1-9][0-9]*$/);
+  const pid = Number(text);
+  expect(
+    Number.isSafeInteger(pid) && pid > 1,
+    `background PID file ${file} held out-of-range PID ${JSON.stringify(text)}`,
+  ).toBe(true);
   return (
     (await pollUntil(() => {
       try {
         process.kill(pid, 0);
         return false;
-      } catch {
-        return true;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ESRCH") return true;
+        throw error;
       }
     }, 200)) === true
   );
@@ -949,63 +959,66 @@ it
       { name: locks.pr.name },
       ["detail"],
     );
-    const running = runDriveIn(dir, stateDir, args, tree, settings);
-    const row = await pollUntil(
-      () => lockRow(stateDir, locks.pr.name) ?? undefined,
-      1200,
-    );
-    if (row === undefined) throw new Error("the drive never took its lock");
-    // A directory where the fallback record is staged makes its write fail
-    // while the record itself still reads as absent.
-    const staged = join(
-      stateDir,
-      `pending-pass-${row.token}.json.${row.pid}.tmp`,
-    );
-    mkdirSync(staged);
-    writeFileSync(ready, "");
-    const log = join(stateDir, "drive-pr-999.log");
-    const waiting = await pollUntil(
-      () =>
+    const driver = spawnDriveIn(dir, stateDir, args, tree, settings);
+    const running = Promise.all([
+      new Response(driver.stderr).text(),
+      driver.exited,
+    ]).then(([stderr, exitCode]) => ({ stderr, exitCode }));
+    try {
+      const row = await pollUntil(
+        () => lockRow(stateDir, locks.pr.name) ?? undefined,
+        1200,
+      );
+      if (row === undefined) throw new Error("the drive never took its lock");
+      expect(row.pid).toBe(driver.pid);
+      // A directory where the fallback record is staged makes its write fail
+      // while the record itself still reads as absent.
+      mkdirSync(
+        join(stateDir, `pending-pass-${row.token}.json.${row.pid}.tmp`),
+      );
+      writeFileSync(ready, "");
+      const log = join(stateDir, "drive-pr-999.log");
+      const logWait = () =>
         existsSync(log) &&
-        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8")),
-      1600,
-    );
-    expect(waiting).toBe(true);
-    expect(readFileSync(log, "utf8")).toContain(
-      "Staying alive and keeping the locks",
-    );
+        /Staying alive|NOT releasing/.test(readFileSync(log, "utf8"));
+      expect(await pollUntil(logWait, 1600)).toBe(true);
+      expect(readFileSync(log, "utf8")).toContain(
+        "Staying alive and keeping the locks",
+      );
 
-    if (ending === "processes end") {
-      rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
-      const ended = await running;
-      expectSpawnExit({ ...ended, stdout: null }, 9);
-      const { stderr } = ended;
-      expect(stderr).toContain("They are gone now.");
-      expect(stderr).toContain("Running conflict-resolution pass");
-      expect(stderr).toContain("re-running the round");
-      expect(stderr).not.toContain("NOT releasing this drive's locks");
+      if (ending === "processes end") {
+        rmSync(join(procRoot, String(UNREADABLE_PID)), { recursive: true });
+        const ended = await running;
+        expectSpawnExit({ ...ended, stdout: null }, 9);
+        expect(ended.stderr).toContain("They are gone now.");
+        expect(ended.stderr).toContain("Running conflict-resolution pass");
+        expect(ended.stderr).toContain("re-running the round");
+        expect(ended.stderr).not.toContain("NOT releasing this drive's locks");
+        return;
+      }
+      if (ending === "driver is stopped") {
+        driver.kill("SIGTERM");
+        const ended = await running;
+        expectSpawnExit({ ...ended, stdout: null }, 143);
+        expect(ended.stderr).toContain("NOT releasing the locks");
+        expect(lockHeld(locks.worktree)).toBe(true);
+        expect(lockHeld(locks.pr)).toBe(true);
+        return;
+      }
       allowWrites();
-      return;
-    }
-    if (ending === "driver is stopped") {
-      process.kill(row.pid, "SIGTERM");
-      const ended = await running;
-      expectSpawnExit({ ...ended, stdout: null }, 143);
-      const { stderr } = ended;
-      expect(stderr).toContain("NOT releasing the locks");
-      expect(lockHeld(locks.worktree)).toBe(true);
-      expect(lockHeld(locks.pr)).toBe(true);
+      expectSpawnExit({ ...(await running), stdout: null }, 9);
+      const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
+      expectSpawnExit({ ...rearmed, stdout: null }, 11);
+      expect(rearmed.stderr).toMatch(
+        /retains an unwitnessed pass.*confined-helper/,
+      );
+    } finally {
       allowWrites();
-      return;
+      if (driver.exitCode === null && driver.signalCode === null) {
+        driver.kill("SIGKILL");
+        await running;
+      }
     }
-    allowWrites();
-    const stopped = await running;
-    expectSpawnExit({ ...stopped, stdout: null }, 9);
-    const rearmed = await runDriveIn(dir, stateDir, args, tree, settings);
-    expectSpawnExit({ ...rearmed, stdout: null }, 11);
-    expect(rearmed.stderr).toMatch(
-      /retains an unwitnessed pass.*confined-helper/,
-    );
   },
   120_000,
 );

@@ -21,6 +21,7 @@ import { readConnectors } from "./connectors-config.ts";
 import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
+import { settingRows, trustsFrontIn } from "./setting-rows.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   configuredSubjects,
@@ -220,7 +221,7 @@ function splitFields(value: unknown) {
     sourceFields === undefined ? undefined : readSources(sourceFields);
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
-  const trustsFront = "authMode" in input && input.authMode !== "hub";
+  const trustsFront = trustsFrontIn(input);
   return {
     sources,
     connectors: readConnectors(connectors, readRepositories(sources)),
@@ -372,6 +373,8 @@ function readBase(value: unknown) {
     rollout,
     oidc,
     connectors,
+    /** What an export of the settings may tell. */
+    settings: settingRows(value as Readonly<Record<string, unknown>>),
     server: {
       instanceId,
       authMode,

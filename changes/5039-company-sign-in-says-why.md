@@ -1,7 +1,7 @@
 ### Added
 
-- The hub's pages that refuse a company sign-in offer "Sign in as somebody else",
-  which has the provider ask who it is. Until now "Sign in again" gave the same
+- When the hub refuses a company sign-in, a person can now choose "Sign in as
+  somebody else", and the provider asks who it is. Until now "Sign in again" gave the same
   answer for as long as the browser was signed in at the provider.
 - When the company's provider sends a person back with an error, the hub's log now
   names it: `hub.sign-in-failed` with a code such as `provider-said-access-denied`

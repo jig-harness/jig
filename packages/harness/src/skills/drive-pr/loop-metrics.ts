@@ -32,6 +32,7 @@
  *
  * Usage:
  *   loop-metrics.ts [PR] [--json | --severity-warnings]
+ *                   [--grounds-act-below PERCENT --grounds-min-claims N]
  *
  *   PR      defaults to the PR for the current branch.
  *   --json  the full metric object, for a report or a spreadsheet — plus an
@@ -43,6 +44,9 @@
  *   --severity-warnings  only the current-round, 100%-unreadable reviewer
  *           alerts. Used by `drive.ts` before a pass starts; it intentionally
  *           skips unrelated economy and defect-escape measurements.
+ *   --grounds-act-below, --grounds-min-claims  the thresholds you declare for
+ *           acting on a reviewer's grounded share, both or neither. They are
+ *           printed above the simulated replay; nothing applies them.
  *
  * Exit codes:
  *   0  metrics printed
@@ -61,6 +65,7 @@ import { swallow } from "../../../../../plugin/shared/errors.ts";
 import {
   fail,
   isDigits,
+  positiveIntArg,
   printCliErr,
   runMain,
   writeCliStdout,
@@ -89,7 +94,17 @@ import { reversalInConversation } from "./lib/provisional.ts";
 import { readLedgerSnapshot, resolveLogin } from "./lib/state/ledger-forge.ts";
 import type { Ledger } from "./lib/state/ledger.ts";
 import { isUsableState } from "./lib/state/schema.ts";
-import { type PrSample, resolveRepo, samplePr } from "./lib/sample.ts";
+import type {
+  GroundsReplayInput,
+  GroundsThresholds,
+} from "./lib/grounds-metrics.ts";
+import { readSummaryReport } from "./summary-findings.ts";
+import {
+  type PrSample,
+  type Repo,
+  resolveRepo,
+  samplePr,
+} from "./lib/sample.ts";
 
 /**
  * Is `oid` an ancestor of `base` in this clone's LOCAL history?
@@ -376,9 +391,54 @@ export interface ReportDeps {
   durableRounds: (pr: string) => Promise<number | null>;
   /** This clone's drive state's autonomy record; absent reads as none held. */
   durableAutonomy?: (pr: string) => Promise<DurableAutonomy | null>;
+  /** The recorded verdicts and summary-only findings the grounds report reads; best-effort. */
+  resolveGroundsReplay?: (
+    pr: string,
+    repo: Repo,
+    head: string,
+  ) => Promise<GroundsReplayInput>;
   resolveSiblingCommitOids: (sample: PrSample) => Promise<ReadonlySet<string>>;
   resolveEscapeBaseline: typeof resolveEscapeBaseline;
   write: (s: string) => void;
+}
+
+/** The ladder verdicts this clone holds for the requested PR, when readable. */
+async function durableLadderVerdicts(
+  pr: string,
+): Promise<Pick<GroundsReplayInput, "ladderVerdicts">> {
+  const r = await runDriveState(["get", pr], { stderr: "pipe" });
+  if (r.code !== 0) return {};
+  try {
+    const state: unknown = JSON.parse(r.stdout);
+    if (!isUsableState(state, Number.parseInt(pr, 10))) return {};
+    return state.ladderVerdicts === undefined
+      ? {}
+      : { ladderVerdicts: state.ladderVerdicts };
+  } catch (error) {
+    swallow(error, "drive-state.ts get printed no JSON");
+    return {};
+  }
+}
+
+/** Read the recorded observations and the reviewers' summary-only findings. */
+async function resolveGroundsReplay(
+  pr: string,
+  repo: Repo,
+  head: string,
+): Promise<GroundsReplayInput> {
+  const summary = await readSummaryReport(
+    Number.parseInt(pr, 10),
+    `${repo.owner}/${repo.name}`,
+    true,
+    undefined,
+    head,
+  );
+  return {
+    ...(await durableLadderVerdicts(pr)),
+    ...(summary.report === null
+      ? { summaryProblem: summary.failure }
+      : { summaryFindings: summary.report.findings }),
+  };
 }
 
 const defaultDeps: ReportDeps = {
@@ -386,6 +446,7 @@ const defaultDeps: ReportDeps = {
   samplePr,
   durableRounds,
   durableAutonomy,
+  resolveGroundsReplay,
   resolveSiblingCommitOids: (sample) =>
     resolveSiblingCommitOids(sample, remoteName()),
   resolveEscapeBaseline,
@@ -410,6 +471,7 @@ export async function runReport(
   pr: string,
   json: boolean,
   deps: ReportDeps = defaultDeps,
+  thresholds?: GroundsThresholds,
 ): Promise<void> {
   const repo = await deps.resolveRepo();
   const sample = await deps.samplePr(Number.parseInt(pr, 10), repo);
@@ -418,6 +480,10 @@ export async function runReport(
     await deps.durableRounds(pr),
     await deps.resolveSiblingCommitOids(sample),
     (await deps.durableAutonomy?.(pr)) ?? null,
+    {
+      ...(await deps.resolveGroundsReplay?.(pr, repo, sample.headRefOid)),
+      thresholds,
+    },
   );
   const escapeBaseline = await deps.resolveEscapeBaseline();
   deps.write(renderReport(metrics, escapeBaseline, json));
@@ -440,13 +506,34 @@ export async function runSeverityWarnings(
   if (warnings !== "") deps.write(`${warnings}\n`);
 }
 
+/** Take the two threshold flags out of `argv`; one without the other is a usage error. */
+export function takeGroundsThresholds(argv: readonly string[]): {
+  rest: string[];
+  thresholds?: GroundsThresholds;
+} {
+  const rest = [...argv];
+  const take = (flag: string, max: number): number | undefined => {
+    const at = rest.indexOf(flag);
+    if (at < 0) return undefined;
+    const [, raw] = rest.splice(at, 2);
+    return positiveIntArg(flag, raw, max, []);
+  };
+  const belowPercent = take("--grounds-act-below", 100);
+  const minClaims = take("--grounds-min-claims", 1_000_000);
+  if (belowPercent === undefined && minClaims === undefined) return { rest };
+  if (belowPercent === undefined || minClaims === undefined)
+    fail(2, "--grounds-act-below and --grounds-min-claims go together");
+  return { rest, thresholds: { belowPercent, minClaims } };
+}
+
 export async function executeLoopMetrics(
   argv: readonly string[] = process.argv.slice(2),
 ): Promise<number> {
   let pr = "";
   let json = false;
   let severityWarnings = false;
-  for (const a of argv) {
+  const { rest, thresholds } = takeGroundsThresholds(argv);
+  for (const a of rest) {
     if (a === "--json") json = true;
     else if (a === "--severity-warnings") severityWarnings = true;
     else if (a.startsWith("--")) fail(2, `unknown flag: ${a}`);
@@ -464,7 +551,7 @@ export async function executeLoopMetrics(
   }
 
   if (severityWarnings) await runSeverityWarnings(pr);
-  else await runReport(pr, json);
+  else await runReport(pr, json, defaultDeps, thresholds);
   return 0;
 }
 

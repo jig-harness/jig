@@ -92,6 +92,19 @@ export interface EpicWorkEvidence {
   }[];
 }
 
+/** `unlisted`: the source states a priority that has no rank here. `unread`:
+ * nobody could look, or knew where. `no-field`: the repository names no field
+ * for it, so its labels alone state one. `unchecked`: it has no rank, and nobody knew
+ * what the configuration lists. `listed:` and a name: one that it lists. */
+export type PriorityGap =
+  | "unlisted"
+  | "unread"
+  | "no-field"
+  | "unchecked"
+  | `${typeof LISTED_PRIORITY}${string}`;
+/** Before a listed name, in the spelling of the configuration. */
+export const LISTED_PRIORITY = "listed:";
+
 /** Every answer about one target, committed together. */
 export interface TrustedReadCommit {
   readonly captured: CapturedTarget;
@@ -118,6 +131,9 @@ export interface TrustedReadCommit {
   readonly issueType?: string | null;
   /** The read asked for the native type and could not see it. */
   readonly issueTypeUnread?: true;
+  /** Why a priority of null is not the source's own word that there is none.
+   * Null when it is, left out when the read did not decide. */
+  readonly priorityGap?: PriorityGap | null;
   /** The pull may close more issues than `links` names. */
   readonly closingUnread?: true;
   /** The open pulls that the issue itself says close it, null when that list

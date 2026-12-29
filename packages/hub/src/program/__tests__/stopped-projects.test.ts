@@ -7,7 +7,7 @@ const CLOUD = "0a1b2c3d-1111-4222-8333-444455556666";
 const COMMAND = `main.js bind-source <configuration> confirm jira.${CLOUD}`;
 const AT = 1_798_000_000_000;
 const NOT_LISTED =
-  "More evidence than these 50 pieces came. The rest is not listed, and the confirmation covers it too.";
+  "More evidence than these 50 pieces came. The rest is not listed. The confirmation covers it too, up to five minutes before the confirmation.";
 
 interface World {
   readonly keys?: readonly string[];
@@ -114,7 +114,7 @@ test("the hint names every piece that one word settles, and says when more came 
   expect(marked?.notListed).toBe(NOT_LISTED);
   expect(marked?.hint).toContain(` ${NOT_LISTED} Nothing new starts there`);
   expect(marked?.card).toContain(
-    " and 49 more (see doctor). More came that is not listed. The confirmation covers it too. ",
+    " and 49 more (see doctor). More came, not listed. The confirmation covers it up to five minutes before. ",
   );
 });
 
@@ -177,7 +177,9 @@ test("Health shows a card to those who see the repository, and it always fits", 
     );
     if (pieces) expect(card?.reason).toContain(" 49 more (see doctor)");
     if (hasUnlisted)
-      expect(card?.reason).toMatch(/plus unlisted ones\. To confirm all:/);
+      expect(card?.reason).toMatch(
+        /plus unlisted\. Confirms all to 5 min ago:/,
+      );
     else expect(card?.reason).not.toMatch(/listed/);
     expect(card?.reason).toContain(` ${id}`);
     expect(card?.reason).toEndWith(`confirm jira.${cloudId}`);

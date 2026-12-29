@@ -44,7 +44,7 @@ export function rolloutHostHandlers(
         !hub.knowsDispatcher({ installed, compatible })
       )
         throw new RequestRefusal("version-incompatible");
-      const hello = await hostHello(context, request, payload);
+      const hello = await hostHello(context, request, payload, installed);
       const { hostId, incarnation } = hello;
       const report = await hub.reportPackages({
         hostId,

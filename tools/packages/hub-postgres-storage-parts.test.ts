@@ -38,6 +38,7 @@ const storageTests = [
     .filter((name) => /^hub-storage.*\.test\.ts$/.test(name))
     .map((name) => `tools/design/${name}`),
   "tools/packages/hub-working-set.test.ts",
+  "tools/packages/hub-export-usage.test.ts",
 ].sort();
 
 test("the parts together are every storage test, each of them once", () => {

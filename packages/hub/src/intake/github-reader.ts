@@ -95,6 +95,7 @@ import type {
   GithubReaderOptions,
   GithubRepository,
   ManagedBase,
+  RepositoryPolicy,
 } from "./github-reader-types.ts";
 import { answerErrors } from "./graphql.ts";
 import {
@@ -117,7 +118,7 @@ import {
   scopeNamespace,
   targetNamespace,
 } from "./targets.ts";
-import { commitSha, itemNumber, type Json } from "./values.ts";
+import { commitSha, itemNumber, type Json, stated } from "./values.ts";
 
 export type {
   GithubReader,
@@ -141,6 +142,10 @@ interface Session {
     observedAtMs: number,
   ) => void;
   readonly keepPriorities: KeepPriorities;
+  readonly rememberPolicy: (
+    policy: RepositoryPolicy,
+    observedAtMs: number,
+  ) => void;
   /** Whether another line may have opened this pull request. */
   readonly isTakenOver: (number: number) => boolean;
   readonly comparisons: Map<string, ChangedFiles>;
@@ -546,7 +551,7 @@ async function readIssue(
   );
   if (!located.ok) return located;
   if (located.value.kind === "absent") return ok(located.value);
-  const { item, priority, holdLabels, policy } = located.value;
+  const { item, priority, priorityGap, holdLabels, policy } = located.value;
   const observedAtMs = session.pages.startedAtMs;
   if (holdLabels !== undefined)
     session.rememberHoldLabels(holdLabels, observedAtMs);
@@ -574,6 +579,7 @@ async function readIssue(
     ...(issueType === undefined
       ? { issueTypeUnread: true as const }
       : { issueType }),
+    ...stated("priorityGap", priorityGap),
     ...(holdLabels !== undefined
       ? {
           repoHoldLabels: {
@@ -725,6 +731,12 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       holdCache.remember(repository.repositoryId, labels, observedAtMs);
     },
     keepPriorities: priorities.keep(baseKey(repository)),
+    rememberPolicy(policy: RepositoryPolicy, observedAtMs: number) {
+      const key = baseKey(repository);
+      // A read that began earlier may end later, and knows less.
+      if (observedAtMs < (lastPolicy.get(key)?.observedAtMs ?? 0)) return;
+      lastPolicy.set(key, { policy, observedAtMs });
+    },
     isTakenOver: (number: number) =>
       isTakenOver(repository.repositoryId, number),
     comparisons,
@@ -735,6 +747,10 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
   });
 
   const lastBase = new Map<string, ManagedBase>();
+  const lastPolicy = new Map<
+    string,
+    { readonly policy: RepositoryPolicy; readonly observedAtMs: number }
+  >();
   const baseKey = ({ repositoryId, baseBranch }: GithubRepository) =>
     `${repositoryId}:${baseBranch ?? ""}`;
   const rememberBase = (repository: GithubRepository, value: ManagedBase) => {
@@ -926,6 +942,7 @@ export function createGithubReader(options: GithubReaderOptions): GithubReader {
       return answer;
     },
     knownBase: (repository) => lastBase.get(baseKey(repository)),
+    knownPolicy: (repository) => lastPolicy.get(baseKey(repository))?.policy,
     knownPriorities: (repository) => priorities.get(baseKey(repository)),
     holdLabels: holdCache.get,
     holdLabelsObservedAtMs: holdCache.observedAtMs,

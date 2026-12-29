@@ -2,6 +2,7 @@ import { Database, SQLiteError } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { dropped } from "../../../../plugin/shared/dropped.ts";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { measureLoopWork } from "../adapters/loop-stalls.ts";
@@ -194,6 +195,38 @@ export function refuse<Code extends Exclude<StorageRefusal, "busy">>(
   code: Code,
 ) {
   return { ok: false, code } as const;
+}
+
+/** Decide with a write that the decision can do without. When that write fails,
+ * nothing of the decision stands, and it is made again with the next way that a
+ * caller names, or with none. So it costs no statement where nothing fails. */
+export async function withDispensable<Outcome>(
+  decide: (
+    dispensable: <T>(...ways: readonly (() => T)[]) => T | undefined,
+  ) => Promise<Outcome>,
+): Promise<Outcome> {
+  /** How many of the ways have failed. */
+  let failed = 0;
+  const once = () =>
+    decide((...ways) => {
+      const way = ways[failed];
+      if (!way) return undefined;
+      try {
+        return way();
+      } catch (error) {
+        failed += 1;
+        throw error;
+      }
+    });
+  for (;;) {
+    const before = failed;
+    try {
+      return await once();
+    } catch (error) {
+      if (failed === before) throw error;
+      dropped(error, "the decision is made again without this write");
+    }
+  }
 }
 
 export function first<T>(db: Queries, query: SQL): T | undefined {
