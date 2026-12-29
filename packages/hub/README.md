@@ -3835,8 +3835,9 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   the read of the token's profile. Only answers that the Hub can use count, to
   reads that began after the last refusal, with the token that the file holds
   now. An answer for a single issue is not enough. The Hub's next search for
-  changes asks both, at most five minutes later. A new token waits for that too,
-  also when the one before it worked. During this wait Health can show Jira as
+  changes asks both, at most five minutes later. A new token needs that too,
+  also when the one before it worked, so the Hub looks at the file every ten
+  seconds and searches as soon as it holds another token. During this wait Health can show Jira as
   ok. The other sources go on. When Jira refuses the token
   itself (401), the Hub also logs `hub.source-credential` (`source: jira`), once
   when that begins and once when it ends. A 403 to the searches or to the profile
@@ -3872,7 +3873,10 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   goes through the open issues and those changed in the last day as well, which
   finds a change that Jira's search showed late. It writes the time on the clock of the token's own Jira profile,
   as Jira reads it. A search only names issues: each changed one is then read
-  directly. A single issue that Jira cannot read does not open the site's
+  directly. An issue counts as changed when its time or one of the facts that the
+  Hub keeps of it is another one than in the search, such as its key after a
+  rename of the project, or a blocker that closed in a project the Hub does not
+  serve. Jira does not have to move the issue's own time for these. A single issue that Jira cannot read does not open the site's
   circuit breaker or stop the listing: the other issues go on, Health stays
   `ok` and names how many issues could not be read, and after a direct issue
   failure the Hub checks the site itself so a real outage still opens

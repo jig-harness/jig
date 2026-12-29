@@ -24,10 +24,17 @@ export interface ListedIssue {
   readonly itemId: string;
   /** When the source last changed the issue. */
   readonly updatedAtMs: number;
-  /** All its labels, or null when the source did not list them all. */
-  readonly labels: readonly string[] | null;
+  /** All its labels, null when the listing cut them short, or undefined when
+   * the listing omitted them. */
+  readonly labels?: readonly string[] | null;
   readonly priority?: number | null;
   readonly state?: string;
+  /** Only a Jira listing carries these five. */
+  readonly workflowState?: string;
+  readonly issueKey?: string;
+  readonly title?: string;
+  readonly assignee?: string | null;
+  readonly assigneeId?: string | null;
   /** An open GitHub epic's lightweight child counts, carried by the listing. */
   readonly epicSummary?: string;
   /** The native type, null when it has none. */
@@ -86,6 +93,7 @@ function labelsChanged(
   item: SourceItemView,
   labels: ListedIssue["labels"],
 ): boolean {
+  if (labels === undefined) return false;
   const { issueLabels } = item.families;
   return (
     !!issueLabels &&
@@ -181,6 +189,19 @@ function listedStateChanged(
   );
 }
 
+function detailsChanged(
+  item: SourceItemView,
+  { workflowState, issueKey, title, assignee, assigneeId }: ListedIssue,
+): boolean {
+  return [
+    [workflowState, item.workflow],
+    [issueKey, item.issueKey],
+    [title, item.title],
+    [assignee, item.assignee],
+    [assigneeId, item.assigneeId],
+  ].some(([listed, stored]) => listed !== undefined && listed !== stored);
+}
+
 export function sourceListingOperations(db: Queries) {
   const items = sourceItemOperations(db);
   return {
@@ -235,6 +256,7 @@ export function sourceListingOperations(db: Queries) {
         if (
           listedStateChanged(item, issue) ||
           typeChanged(item, issue) ||
+          detailsChanged(item, issue) ||
           (!issue.closed && (item.epicWorkRetryAtMs ?? Infinity) <= now)
         )
           return true;

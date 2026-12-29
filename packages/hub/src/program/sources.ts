@@ -122,7 +122,7 @@ import {
   configuredSubjects,
   GITHUB_FORGE,
   inNamedRegistry,
-  readToken,
+  tokenReader,
   type SourcesConfig,
   type SourceSecrets,
   targetRepositoriesOf,
@@ -594,15 +594,9 @@ export function connectSources(options: SourceIntakeOptions): SourceIntake {
     });
   }
   const { github, linear } = config;
-  /** The token that a tracker's file holds now, read again for each request. */
-  const trackerToken = (tokenFile: string) => () => {
-    try {
-      return readToken(tokenFile, 0o600);
-    } catch (error) {
-      onDefect({ stage: "read", partition: "work", cause: faultKind(error) });
-      return undefined;
-    }
-  };
+  const trackerToken = tokenReader((error) =>
+    onDefect({ stage: "read", partition: "work", cause: faultKind(error) }),
+  );
   /** Until when an issue whose pickup or hold label changed is read ahead. */
   const relabelled = new Map<string, number>();
   const keyOf = ({ partition, target }: SourceTarget) =>
