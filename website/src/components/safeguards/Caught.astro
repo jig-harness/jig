@@ -23,8 +23,15 @@ const rows = MISTAKES.map((m) => {
     who: [...new Set(m.meets.filter((k): k is Kind => k !== undefined && k !== "rule"))],
   };
 });
+const small = (k: Kind) => KINDS[k].word.replace(/^A/, "a");
 const said = (who: readonly Kind[]) =>
-  who.map((k, i) => (i ? KINDS[k].word.replace(/^A/, "a") : KINDS[k].word)).join(", ");
+  who.map((k, i) => (i ? small(k) : KINDS[k].word)).join(", ");
+/** What the marks on the way show, in words, for a reader who cannot see them. */
+const inOrder = (m: Mistake) =>
+  m.meets
+    .map((kind, at) => kind && `${kind === "person" ? "At the end" : PLACES[at]}, ${small(kind)}.`)
+    .filter(Boolean)
+    .join(" ");
 ---
 
 <div class="board beside caught" data-picks data-play role="group" aria-label="Mistakes an agent can make, and what catches each">
@@ -55,7 +62,7 @@ const said = (who: readonly Kind[]) =>
     {
       rows.map((m) => (
         <div class="entry" data-for={m.id} id={m.id}>
-          <p class="who">{m.who.map((k) => <KindMark kind={k} size={24} />)}<span>{said(m.who)}</span></p>
+          <p class="who">{m.who.map((k) => <KindMark kind={k} size={24} />)}<span aria-hidden="true">{said(m.who)}</span><span class="unseen">{inOrder(m)}</span></p>
           <h2 class="display"><span class="mistake">{m.name}: </span>{m.title}</h2>
           <p class="text">{m.before}{m.link && <a href={m.link.href}>{m.link.words}</a>}{m.after}</p>
         </div>
@@ -200,7 +207,7 @@ const said = (who: readonly Kind[]) =>
     font-size: 14px;
     line-height: 1.35;
   }
-  .who span:last-child {
+  .who span[aria-hidden]:not(:global(.kind)) {
     margin-left: 4px;
   }
   h2.display {
@@ -210,7 +217,8 @@ const said = (who: readonly Kind[]) =>
     letter-spacing: -0.04em;
   }
   /* The row says it already, where a press shows one text. */
-  :global(.live) .mistake {
+  :global(.live) .mistake,
+  .unseen {
     position: absolute;
     width: 1px;
     height: 1px;

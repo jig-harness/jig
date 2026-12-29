@@ -54,7 +54,7 @@ export const MISTAKES: readonly Mistake[] = [
     name: "Drops lines in a merge conflict",
     meets: [NONE, NONE, "program", NONE],
     title: "A program looks for the lost lines",
-    text: "After resolving a conflict, the agent runs a program that compares the result with both sides. It fails while a line that either side added is missing, unless the agent has written down why.",
+    text: "After resolving a conflict, the agent runs a program that compares the result with both sides. It fails when a line that either side added is gone and the agent has recorded no reason. It skips blank lines and lines of punctuation alone.",
   },
   {
     id: "unfinished",
