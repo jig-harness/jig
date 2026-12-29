@@ -264,6 +264,8 @@ export async function pushPrepared(
     `Pushing ${branch}`,
     async () => {
       if ((round && sent) || (await observePush(git, prepared, now))) return;
+      // After the hand-over only the remote could say what a failure meant.
+      await git.requireCommit(commit, baseSha);
       if (round) await check();
       else {
         await requireWorkflowPushRight(claim, prepared, settings, git);
