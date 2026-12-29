@@ -20,6 +20,7 @@ They leave the shipped plugin, local harness and external records intact.
   second copy on another disk. Never start the Hub from a whole-disk or
   virtual-machine snapshot.
 - [First installation](cutover.md) provisions an independent hub and covers exclusion of earlier writers.
+- [Log shortening and off-host restore](log-shortening.md) records the decided direction for beginning a new recovery log and restoring on another machine, with the implementation design still undecided.
 - [Admission proof](proof/README.md) checks whether recovery could grant another launch in a model of one reservation.
 - [Snapshot comparison](benchmark/README.md) measures the cost of retaining authorized pages across source changes.
 
@@ -877,8 +878,17 @@ erase and records their identity digests too. The Hub uses those digests to
 reject the same events on later source reads, including in the new repository.
 Every total with a part in the repository is withdrawn, months included.
 A day that is not stored yet gets its withdrawn totals before the
-first row goes, or it would look whole afterwards. The recovery log keeps the
-images of the removed rows until its own retention ends.
+first row goes, or it would look whole afterwards.
+
+Rows removed by a purge of a repository's measurements, and by the clean-up
+after 28 days, are gone from the recovery log and its copy once the Hub begins a
+new log. That is built together with shortening the recovery log
+([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
+no release has a command, route or page that starts such a purge. The accepted
+cost is that the Hub stands still once, estimated at half a minute to four
+minutes, and no older backup can be used after that. It does not erase a person:
+titles, authors and reviewers of current issues and pull requests stay on
+purpose.
 
 ## Restore and transfer
 
