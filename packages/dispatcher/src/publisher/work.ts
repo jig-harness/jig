@@ -7,7 +7,7 @@ import type {
   PublisherEffects,
 } from "./effects.ts";
 import { comparisonMoved } from "./prepare-round.ts";
-import { rateRefusal } from "../effects/ledger.ts";
+import { rateRefusal } from "../effects/rate-refusal.ts";
 import { signatureRetries } from "../host/hub.ts";
 import {
   GitHubRateLimited,

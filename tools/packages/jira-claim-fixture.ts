@@ -17,6 +17,7 @@ import {
   claimJiraIssue,
   type JiraClaimRecord,
 } from "../../packages/dispatcher/src/host/jira-claim.ts";
+import { undoJiraClaim } from "../../packages/dispatcher/src/host/jira-claim-undo.ts";
 import type { JiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim-hub.ts";
 import {
   parseSettings,
@@ -238,9 +239,11 @@ export interface ClaimerOptions {
   /** The leases that this Hub gave out. */
   readonly known?: readonly string[];
   readonly hubId?: string;
+  /** What an earlier process left on disk. */
+  readonly record?: JiraClaimRecord;
   readonly ledger?: (
     ledger: EffectLedger,
-  ) => Pick<EffectLedger, "perform" | "history">;
+  ) => Pick<EffectLedger, "performShownLater" | "history">;
 }
 
 export function openClaimer(site: Site, options: ClaimerOptions = {}) {
@@ -275,8 +278,8 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
   const signals = new Set<AbortSignal | undefined>();
   /** What the Hub answers; a test puts its own words here. */
   const says = {
-    facts: { confirmedAtMs: 0, settled: [] as JiraEvidence[] } as
-      | { confirmedAtMs: number; settled: JiraEvidence[] }
+    facts: { confirmedAtMs: 0, settled: [] } as
+      | { confirmedAtMs: number; settled: JiraEvidence[]; stopped?: boolean }
       | undefined,
     hears: () => true,
   };
@@ -286,6 +289,7 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
       asked.push(leaseIds);
       return (
         says.facts && {
+          stopped: false,
           ...says.facts,
           knownLeaseIds: leaseIds.filter((id) => known.includes(id)),
         }
@@ -298,30 +302,37 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
       return true;
     },
   };
-  const record: JiraClaimRecord = {};
+  const record: JiraClaimRecord = options.record ?? {};
   const workId =
     options.workId ?? `issue:${F.JIRA_INSTANCE}:${F.PROJECT_ID}:${ISSUE}`;
   const grant = {
     ...{ workId, attempt, leaseId, endsAtMs, authorityGeneration: 1 },
     ...{ grantRevision: 1, evidenceRevision: 1 },
   } as Grant;
+  const common = {
+    settings: options.settings?.(read) ?? read,
+    offer: { repo: options.repo ?? REPO },
+    ...{ grant, hubId, now, record, hub },
+    ledger: options.ledger?.(ledger) ?? ledger,
+    save: () => void saved.push(structuredClone(record)),
+    async wait(ms: number, signal: AbortSignal) {
+      assert(!signal.aborted);
+      waits.push(ms);
+      advance(ms);
+    },
+  };
   return {
     ...{ folder, ledger, memory, stop, waits, saved, told, asked, says },
     ...{ record, grant, signals },
     history: () => ledger.history(workId, attempt),
-    claim: () =>
-      claimJiraIssue({
-        settings: options.settings?.(read) ?? read,
-        offer: { repo: options.repo ?? REPO },
-        ...{ grant, hubId, now, record, hub },
-        signal: stop.signal,
-        ledger: options.ledger?.(ledger) ?? ledger,
-        save: () => void saved.push(structuredClone(record)),
-        async wait(ms, signal) {
-          assert(!signal.aborted);
-          waits.push(ms);
-          advance(ms);
-        },
+    claim: () => claimJiraIssue({ ...common, signal: stop.signal }),
+    /** With a signal of its own: the attempt may have been told to stop. */
+    undo: (change: Partial<Parameters<typeof undoJiraClaim>[0]> = {}) =>
+      undoJiraClaim({
+        ...common,
+        signal: new AbortController().signal,
+        live: () => true,
+        ...change,
       }),
     [Symbol.dispose]() {
       journal[Symbol.dispose]();
@@ -365,4 +376,38 @@ export async function ownComment(site: Site, text: string) {
       body: JSON.stringify({ body: { type: "doc", version: 1, content } }),
     },
   );
+}
+
+/** Numbers that look random and are the same in every run. */
+export function dice(seed: number) {
+  let state = seed * 2_654_435_761;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
+  };
+  return {
+    chance: (part: number) => next() < part,
+    of: <T>(some: readonly T[]): T =>
+      some[Math.floor(next() * some.length)] as T,
+  };
+}
+
+/** Every history entry of the issue, however late Jira shows it. */
+export async function wholeHistory(site: Site) {
+  site.advance(86_400_000);
+  const url = `${site.jira.url}ex/jira/${F.CLOUD_ID}/rest/api/3/issue/${ISSUE}/changelog`;
+  site.jira.state.override = undefined;
+  const headers = { Authorization: `Bearer ${F.JIRA_TOKEN}` };
+  const answer = await fetch(url, { headers });
+  const { values } = (await answer.json()) as {
+    values: {
+      id: string;
+      created: string;
+      author?: { accountId: string };
+      items: { fieldId: string; from: string | null; to: string | null }[];
+    }[];
+  };
+  return values;
 }

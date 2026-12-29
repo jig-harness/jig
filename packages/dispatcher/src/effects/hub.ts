@@ -20,7 +20,10 @@ import {
   isEffectReservedReply,
   isEffectStatusReply,
 } from "@jig/protocol/contract";
-import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import {
+  EnrollmentFailure,
+  HubRefusal,
+} from "@jig/protocol/enrollment-failure";
 import {
   isSentTextReply,
   SENT_TEXT_PATH,
@@ -114,3 +117,13 @@ export function hubEffects(
     },
   };
 }
+
+/** The hub's signed word, or no word at all. Anything else is a defect. */
+export function hubCode(error: unknown): string {
+  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
+    return error.code;
+  throw error;
+}
+
+export const refusedWith = (error: unknown, code: string) =>
+  error instanceof HubRefusal && error.code === code;

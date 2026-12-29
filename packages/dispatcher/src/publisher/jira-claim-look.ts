@@ -102,6 +102,10 @@ export interface JiraClaimLook {
   readonly stands: Readonly<Record<JiraClaimField, boolean>>;
   /** What the Hub has to hear when the project stops. */
   readonly evidence: JiraEvidence | undefined;
+  /** Whether the Hub has stopped the project already, for whatever reason. */
+  readonly isStopped: boolean;
+  /** Every comment that holds a claim marker or may hold one, as text. */
+  readonly markers: string;
 }
 
 export interface JiraClaimPlace {
@@ -164,8 +168,17 @@ export async function lookAtClaim(
         : issue.statusId === intent.statusId,
     },
     evidence: evidenceOf(verdict, history.entries, markers, now),
+    isStopped: facts.stopped,
+    markers: JSON.stringify(found),
   };
 }
+
+/** Whether the issue still has the very markers of a look. */
+export const showsMarkers = (
+  { entries, complete }: JiraList<JiraComment>,
+  { markers }: Pick<JiraClaimLook, "markers">,
+): boolean =>
+  complete && JSON.stringify(entries.flatMap(markersOf)) === markers;
 
 function evidenceOf(
   { kind, restsOn }: JiraClaimVerdict,

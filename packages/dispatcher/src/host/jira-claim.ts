@@ -1,18 +1,20 @@
 // Scope: taking one Jira issue: the checks before the first write, the claim's
 // three writes through the host's effect ledger, the wait for what Jira shows
 // of them, and the proof. It takes nothing back; `wrote` says that something
-// may stand. Nothing calls it yet.
+// may stand, and `jira-claim-undo.ts` takes it back. Nothing calls it yet.
 import { matchedHoldLabel } from "@jig/protocol/hold-labels";
 import type { JiraEvidence } from "@jig/protocol/jira-claim";
 import { sourceKindOf } from "@jig/protocol/source-kind";
 import { DECIDED } from "../effects/journal.ts";
-import {
-  type Effect,
-  type EffectLedger,
-  type HandedOver,
-  rateRefusal,
-} from "../effects/ledger.ts";
 import type {
+  Effect,
+  EffectLedger,
+  HandedOver,
+  ShownLater,
+} from "../effects/ledger.ts";
+import { rateRefusal } from "../effects/rate-refusal.ts";
+import type {
+  JiraClaimField,
   JiraClaimIntent,
   JiraSentWrite,
 } from "../publisher/jira-claim-history.ts";
@@ -40,22 +42,17 @@ import { RateLimited, Unanswered } from "../publisher/problem.ts";
 import { digestOf } from "../publisher/proposal.ts";
 import { type PublisherSettings, tokenUse } from "../publisher/settings.ts";
 import type { Grant } from "./hub.ts";
+import {
+  NotShown,
+  OutOfTime,
+  patience,
+  SHOWN_AFTER_MS,
+  SHOWN_WITHIN_MS,
+} from "./jira-claim-wait.ts";
 import { pause } from "./lease.ts";
 import { ProgramFailed } from "./process.ts";
 import type { Offer } from "./slot.ts";
 
-/** The pauses between two reads for a change that Jira does not show yet.
- * Atlassian promises no time for the history and documents a lag of seconds to
- * minutes for its search alone, so the first reads come soon and the last one
- * after two minutes in all. Later than that a person has to look: "not shown"
- * never means "not done". */
-const SHOWN_AFTER_MS = [
-  1_000, 2_000, 4_000, 8_000, 15_000, 30_000, 60_000,
-] as const;
-/** All these pauses together. The ledger works in turn, so whatever Jira answers,
- * the host's other effects wait no longer than this and one more request. */
-const SHOWN_WITHIN_MS = SHOWN_AFTER_MS.reduce((sum, ms) => sum + ms, 0);
-const LONGEST_PAUSE_MS = 60_000;
 /** Between two questions to the Hub about the same write. */
 const HUB_RETRY_MS = 2_000;
 /** The Hub's refusals that pass by themselves. Nothing was handed over. */
@@ -82,7 +79,12 @@ export interface JiraClaimRecord {
   marker?: { readonly commentId?: string };
   /** What the Hub has not heard yet. */
   untold?: JiraEvidence;
+  /** What was done to take each part back. An undo that is `sent` is never
+   * sent again, whatever became of it. */
+  undo?: Readonly<Partial<Record<JiraClaimPart, "sent" | "done">>>;
 }
+/** One of the three things that a claim writes. */
+export type JiraClaimPart = JiraClaimField | "marker";
 
 type NotClaimed =
   /** No claim on this issue; the project's others go on. */
@@ -91,7 +93,7 @@ type NotClaimed =
   | "project-stopped"
   /** Jira does not show what happened: no agent, and nothing is taken back. */
   | "needs-person"
-  /** A limit or a silence outlasted the lease. */
+  /** A limit or a silence lasted too long, or Jig itself was told to stop. */
   | "deferred";
 
 export type JiraClaimEnd =
@@ -109,14 +111,14 @@ export type JiraClaimEnd =
       readonly wrote: boolean;
     };
 
-interface JiraClaimOptions {
+export interface JiraClaimOptions {
   readonly settings: PublisherSettings;
   readonly offer: Pick<Offer, "repo">;
   readonly grant: Grant;
   /** The Hub's instance ID, which its markers name. */
   readonly hubId: string;
   readonly hub: JiraClaimHub;
-  readonly ledger: Pick<EffectLedger, "perform" | "history">;
+  readonly ledger: Pick<EffectLedger, "performShownLater" | "history">;
   readonly now: () => number;
   readonly signal: AbortSignal;
   readonly record: JiraClaimRecord;
@@ -137,27 +139,12 @@ class ClaimEnded extends ProgramFailed {
 }
 const ended = (reason: string) => new ClaimEnded("ended", reason);
 
-/** Jira does not show enough yet. Reading again may. */
-class NotShown extends Unanswered {}
-
-/** How long to wait after a step that applied nothing: after a limit as long as
- * Jira asks, however often; after a silence or a late history as named above,
- * and then no more. Never longer than `leftMs`, and not at all when nothing
- * is left or Jira asks for more. */
-function pauseAfter(
-  error: Unanswered,
-  count: number,
-  leftMs: number,
-): number | undefined {
-  const next = SHOWN_AFTER_MS[count];
-  const isLimit = error instanceof RateLimited;
-  const askedMs = isLimit ? (error.retryAfterMs ?? 0) : 0;
-  if (askedMs >= leftMs) return undefined;
-  const ms = isLimit ? Math.max(next ?? LONGEST_PAUSE_MS, askedMs) : next;
-  return ms && Math.min(ms, leftMs);
-}
-
-function routeOf(settings: PublisherSettings, workId: string, repo: string) {
+/** The settings that a Jira issue's work needs, or why this host has none. */
+export function jiraRouteOf(
+  settings: PublisherSettings,
+  workId: string,
+  repo: string,
+) {
   const [kind, siteId = "", projectId = "", itemId = "", ...rest] =
     workId.split(":");
   if (kind !== "issue" || rest.length > 0 || sourceKindOf(siteId) !== "jira")
@@ -276,44 +263,16 @@ export async function claimJiraIssue(
   const sent = () => record.sent ?? [];
   const wrote = () => sent().length > 0 || record.marker !== undefined;
 
-  /** Whether the claim may go on after a pause within its lease. */
-  async function waited(ms: number): Promise<boolean> {
-    if (signal.aborted || now() + ms >= grant.endsAtMs) return false;
-    await wait(ms, signal);
-    return !signal.aborted && now() < grant.endsAtMs;
-  }
-
-  /** Repeats a step that applied nothing, for as long as `pauseAfter` says and
-   * the lease lasts, and not after `untilMs`. */
-  async function patiently<T>(
-    step: () => Promise<T>,
-    untilMs = Infinity,
-  ): Promise<T> {
-    for (let count = 0; ; count += 1) {
-      const tried = await step().then(
-        (value) => ({ value }),
-        (error: unknown) => {
-          if (error instanceof Unanswered) return { error };
-          throw error;
-        },
-      );
-      if ("value" in tried) return tried.value;
-      const { error } = tried;
-      const ms = pauseAfter(error, count, untilMs - now());
-      if (ms === undefined || !(await waited(ms)))
-        throw error instanceof RateLimited
-          ? deferred(error.message)
-          : silence(error);
-    }
-  }
+  const { waited, patiently } = patience({
+    ...{ now, wait, signal, endsAtMs: grant.endsAtMs },
+  });
   const deferred = (why: string) =>
     new ClaimEnded("deferred", `The lease is too short to go on: ${why}`);
-  const silence = ({ message }: Error) =>
-    new ClaimEnded(wrote() ? "needs-person" : "deferred", message);
 
   /** No write begins that the lease might not outlast. */
   function checkLease() {
-    if (signal.aborted) throw deferred("the attempt was stopped");
+    if (signal.aborted)
+      throw new OutOfTime("stopped", "Jig was told to stop meanwhile");
     if (now() + JIRA_DEADLINE_MS >= grant.endsAtMs)
       throw deferred("a write to Jira may take longer");
   }
@@ -327,7 +286,7 @@ export async function claimJiraIssue(
       );
     if (hasOpenTry(ledger, grant))
       throw ended("An earlier try to take this issue is not settled yet");
-    const route = routeOf(settings, workId, offer.repo);
+    const route = jiraRouteOf(settings, workId, offer.repo);
     const { siteId, site, projectId, project, itemId } = route;
     const { accountId } = site;
     const token = tokenUse.ofJira(settings, siteId);
@@ -377,6 +336,11 @@ export async function claimJiraIssue(
       if (kind === "project-stops")
         throw new ClaimEnded("project-stopped", reason, seen.evidence);
       if (kind === "issue-ends") throw ended(reason);
+      // Of another issue, or found by another dispatcher.
+      if (seen.isStopped)
+        throw ended(
+          "The Jira project was stopped meanwhile, until the operator confirms that nothing else serves it",
+        );
       const hold = holdOn(seen.issue);
       if (hold) throw ended(hold);
       return seen;
@@ -397,13 +361,12 @@ export async function claimJiraIssue(
       );
     }
 
-    /** Sends a write once, and reads until Jira shows it. Every way out that
-     * does not know the end throws, which keeps the ledger's entry open; and
-     * never as a limit, which would say that nothing was applied. */
+    /** Sends a write once. Without a refusal it is read, outside the ledger's
+     * turn, until Jira shows it. */
     async function handOver(
       write: ClaimWrite,
       unknown: (why: string) => void,
-    ): Promise<HandedOver> {
+    ): Promise<HandedOver | ShownLater> {
       write.note(true);
       try {
         const answer = await write.send();
@@ -424,6 +387,16 @@ export async function claimJiraIssue(
         if (error instanceof RateLimited || !(error instanceof Unanswered))
           throw error;
       }
+      return { shown: () => arrived(write, unknown) };
+    }
+
+    /** Every way out that does not know the end throws, which keeps the
+     * ledger's entry open; and never as a limit, which would say that nothing
+     * was applied. */
+    async function arrived(
+      write: ClaimWrite,
+      unknown: (why: string) => void,
+    ): Promise<HandedOver> {
       const end = AbortSignal.timeout(SHOWN_WITHIN_MS + JIRA_DEADLINE_MS);
       const trackerRevision = await patiently(async () => {
         const atMs = await write.shownAtMs(end);
@@ -456,7 +429,7 @@ export async function claimJiraIssue(
       const lease = { ...claimed, grantRevision, evidenceRevision };
       let limit: RateLimited | undefined;
       let why = "";
-      const outcome = await ledger.perform(
+      const outcome = await ledger.performShownLater(
         lease,
         effect,
         () =>
@@ -593,25 +566,35 @@ export async function claimJiraIssue(
     }
   }
 
+  /** How a claim that failed with `error` ended. A defect is thrown on. */
+  function endOf(error: unknown): JiraClaimEnd {
+    if (!(error instanceof ProgramFailed || error instanceof SettingsProblem))
+      throw error;
+    const { message: reason } = error;
+    const end = (kind: NotClaimed) => ({ kind, reason, wrote: wrote() });
+    if (error instanceof ClaimEnded) return end(error.kind);
+    // Only a silence leaves open what Jira holds.
+    if (error instanceof OutOfTime)
+      return end(
+        error.why === "silence" && wrote() ? "needs-person" : "deferred",
+      );
+    // Jira's no to a read, or a token that is gone.
+    const isNo = error instanceof JiraRefused;
+    if (isNo || error instanceof SettingsProblem)
+      return end(wrote() ? "needs-person" : "ended");
+    // For one, the issue moved.
+    return end("ended");
+  }
+
   async function settled(
     claim: () => Promise<JiraClaimEnd>,
   ): Promise<JiraClaimEnd> {
     try {
       return await claim();
     } catch (error) {
-      if (error instanceof ClaimEnded) {
-        const { kind, message: reason, evidence } = error;
-        if (evidence) await tell(evidence);
-        return { kind, reason, wrote: wrote() };
-      }
-      // Jira's no to a read, a token that is gone, or an issue that moved.
-      const isNo = error instanceof JiraRefused;
-      if (!isNo && !(error instanceof SettingsProblem)) {
-        if (!(error instanceof ProgramFailed)) throw error;
-        return { kind: "ended", reason: error.message, wrote: wrote() };
-      }
-      const kind = wrote() ? "needs-person" : "ended";
-      return { kind, reason: error.message, wrote: wrote() };
+      if (error instanceof ClaimEnded && error.evidence)
+        await tell(error.evidence);
+      return endOf(error);
     }
   }
   return await settled(takeIssue);

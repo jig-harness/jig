@@ -7,9 +7,9 @@ import type { EffectTry, Step } from "../effects/journal.ts";
 import {
   type EffectLedger,
   type HandedOver,
-  rateRefusal,
   TRACKER_WRITE_RECEIPT,
 } from "../effects/ledger.ts";
+import { rateRefusal } from "../effects/rate-refusal.ts";
 import type { AppliedProof, TrackerTarget } from "../publisher/effects.ts";
 import {
   type ClaimIntent,

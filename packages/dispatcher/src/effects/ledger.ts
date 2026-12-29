@@ -16,13 +16,9 @@ import {
   canonicalText,
   effectDigest,
 } from "@jig/protocol/effect-journal";
-import {
-  EnrollmentFailure,
-  HubRefusal,
-} from "@jig/protocol/enrollment-failure";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
-import { RATE_LIMITS, RateLimited } from "../publisher/problem.ts";
-import type { EffectHub } from "./hub.ts";
+import { type EffectHub, hubCode, refusedWith } from "./hub.ts";
 import {
   type AppliedProof,
   DECIDED,
@@ -33,6 +29,8 @@ import {
   type RefusalProof,
   type RuntimeFence,
 } from "./journal.ts";
+import { isIsolated } from "./isolation.ts";
+import { rateRefusal, throttledRefusal } from "./rate-refusal.ts";
 import { linuxRuntime, type Runtime } from "./runtime.ts";
 
 /** An effect that failed this often in one attempt waits for a person. */
@@ -79,6 +77,12 @@ export type HandedOver =
       readonly code?: typeof TRACKER_WRITE_RECEIPT;
     }
   | { readonly refused: RefusalProof };
+
+/** A write that was sent, and whose end the destination shows only later. The
+ * ledger's turn does not wait for `shown`; if that throws, nobody knows. */
+export interface ShownLater {
+  readonly shown: () => Promise<HandedOver>;
+}
 
 /** Local evidence that the tracker answered a mutation, rather than a read. */
 export const TRACKER_WRITE_RECEIPT = "tracker-write-receipt";
@@ -136,16 +140,6 @@ export interface LedgerOptions {
 
 const hex = () => randomBytes(16).toString("hex");
 
-/** The hub's signed word, or no word at all. Anything else is a defect. */
-function hubCode(error: unknown): string {
-  if (error instanceof HubRefusal || error instanceof EnrollmentFailure)
-    return error.code;
-  throw error;
-}
-
-const refusedWith = (error: unknown, code: string) =>
-  error instanceof HubRefusal && error.code === code;
-
 /** The hub says it also when it stored what was asked and only its answer came
  * too late. */
 const LATE = "deadline-passed";
@@ -163,56 +157,6 @@ const PASSING = new Set([
   "never-reserved",
   "stale-revision",
 ]);
-
-/** The models whose agent the harness runs in an isolation, which it cannot
- * leave for another control group. Any other model counts as not isolated. */
-const ISOLATED_MODELS: readonly RegExp[] = [
-  /^claude-[a-z0-9.-]{1,64}$/,
-  /^(?:gpt-|o[0-9]|codex-)[a-z0-9.-]{0,64}$/,
-  /^gemini-[a-z0-9.-]{1,64}$/,
-  /^[a-z][a-z0-9-]{0,63}\/[A-Za-z0-9._:+-]+(?:\/[A-Za-z0-9._:+-]+)*(?:#[A-Za-z0-9._:+-]+)?$/,
-];
-const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
-  "model" in target &&
-  (extra?.has(target.model) === true ||
-    ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
-
-const RATE_REFUSALS = {
-  "tracker.write": "tracker-http-rejected",
-  "forge.write": "forge-http-rejected",
-} as const;
-
-/** A write's refusal for a request limit, which applied nothing. */
-export const rateRefusal = (proof: object | null): boolean =>
-  proof !== null &&
-  "kind" in proof &&
-  Object.values(RATE_REFUSALS).some((kind) => kind === proof.kind) &&
-  (!("httpStatus" in proof) ||
-    proof.httpStatus === 429 ||
-    proof.httpStatus === 403) &&
-  "reason" in proof &&
-  typeof proof.reason === "string" &&
-  RATE_LIMITS.has(proof.reason);
-
-/** The proof of a tracker or forge write that a request limit refused before
- * applying it; undefined for any other failure, which may have applied. */
-export function throttledRefusal(
-  error: unknown,
-  effectKind: string,
-  nowMs: number,
-): RefusalProof | undefined {
-  if (
-    !(error instanceof RateLimited) ||
-    !Object.hasOwn(RATE_REFUSALS, effectKind)
-  )
-    return undefined;
-  return {
-    kind: RATE_REFUSALS[effectKind as keyof typeof RATE_REFUSALS],
-    ...(error.httpStatus === undefined ? {} : { httpStatus: error.httpStatus }),
-    refusedAtMs: nowMs,
-    reason: error.message,
-  };
-}
 
 /** A transient refusal does not spend the effect's retry budget. */
 const costsNothing = ({ step, code, proof }: EffectTry): boolean =>
@@ -294,6 +238,9 @@ function explained(ended: EffectOutcome, refusal?: HubRefusal): EffectOutcome {
 export function effectLedger(options: LedgerOptions) {
   const { journal, hub, now, runtime = linuxRuntime() } = options;
   let turn: Promise<unknown> = Promise.resolve();
+  /** The tries whose end this process waits for outside the turn. Whoever has
+   * the turn leaves them alone: they are no crash. */
+  const inFlight = new Set<number>();
 
   /** Two calls at once could each take the other's open effect for a crash. */
   function inTurn<T>(run: () => Promise<T>): Promise<T> {
@@ -679,6 +626,10 @@ export function effectLedger(options: LedgerOptions) {
     }
   }
 
+  /** Close what a crash or a lost answer left, and not what is in flight. */
+  const closeIdle = async (effect: EffectTry, signal?: AbortSignal) =>
+    inFlight.has(effect.tryId) ? effect : await close(effect, signal);
+
   /** Get the reservation of a try. Without `anchorSeq` there is none to consume.
    * `lapsed` says that the one of an earlier request can no longer be. */
   async function reserve(
@@ -832,7 +783,7 @@ export function effectLedger(options: LedgerOptions) {
     const closed =
       last.reported && (last.step !== "uncertain" || last.code === DECIDED)
         ? last
-        : await close(last, signal);
+        : await closeIdle(last, signal);
     const result = outcome(closed);
     if (
       result.state === "running" ||
@@ -872,9 +823,10 @@ export function effectLedger(options: LedgerOptions) {
   async function run(
     lease: AttemptLease,
     asked: Effect,
-    handOver: (effect: EffectTry) => Promise<HandedOver>,
+    handOver: (effect: EffectTry) => Promise<HandedOver | ShownLater>,
     beforeHandOver?: () => Promise<void>,
     beforeReserve?: () => Promise<void>,
+    sent?: (ShownLater & { readonly spent: EffectTry })[],
   ): Promise<EffectOutcome> {
     const { workId, attempt, reservationSignal } = lease;
     const slot = slotOf(asked);
@@ -914,15 +866,33 @@ export function effectLedger(options: LedgerOptions) {
     if (now() >= expiresAtMs)
       return outcome(await close(journal.burn(effect, now(), LATE)));
     const spent = journal.spend(effect, now(), placeOf(effect));
+    return await finish(spent, async () => {
+      const result = await handOver(spent);
+      if (!("shown" in result)) return result;
+      if (!sent) return await result.shown();
+      inFlight.add(spent.tryId);
+      sent.push({ ...result, spent });
+      return undefined;
+    });
+  }
+
+  /** Write down how a hand-over ended, and tell the hub. Without an end it is
+   * in flight, and another turn finishes it. */
+  async function finish(
+    spent: EffectTry,
+    end: () => Promise<HandedOver | undefined>,
+  ): Promise<EffectOutcome> {
     let ended: EffectTry;
     try {
-      const result = await handOver(spent);
+      const result = await end();
+      if (!result) return outcome(spent);
       ended =
         "applied" in result
           ? applied(spent, result.applied, result.code)
           : journal.move(spent, "refused", { proof: result.refused });
     } catch (error) {
-      const proof = throttledRefusal(error, asked.effectKind, now());
+      const { effectKind } = spent.request;
+      const proof = throttledRefusal(error, effectKind, now());
       // Else it may have happened. Ask the destination, and else the owner.
       if (!proof) return outcome(await close(spent));
       ended = journal.move(spent, "refused", { proof });
@@ -941,6 +911,31 @@ export function effectLedger(options: LedgerOptions) {
       beforeReserve?: () => Promise<void>,
     ) =>
       inTurn(() => run(lease, effect, handOver, beforeHandOver, beforeReserve)),
+
+    /** Like `perform`, for a write that its destination may show only minutes
+     * later. The wait for that takes no turn, so the host's other effects go
+     * on. Until it ends, nothing else settles this one effect; a process that
+     * ends meanwhile leaves it to the next one's `recover`. */
+    async performShownLater(
+      lease: AttemptLease,
+      effect: Effect,
+      handOver: (effect: EffectTry) => Promise<HandedOver | ShownLater>,
+      beforeHandOver?: () => Promise<void>,
+    ): Promise<EffectOutcome> {
+      const sent: (ShownLater & { readonly spent: EffectTry })[] = [];
+      const outcome = await inTurn(() =>
+        run(lease, effect, handOver, beforeHandOver, undefined, sent),
+      );
+      const [later] = sent;
+      if (!later) return outcome;
+      const { spent, shown } = later;
+      const end = shown();
+      await end.catch(() => undefined);
+      return await inTurn(() => {
+        inFlight.delete(spent.tryId);
+        return finish(spent, () => end);
+      });
+    },
 
     /** The worker ended and nothing of it still runs. */
     exited: (
@@ -969,7 +964,7 @@ export function effectLedger(options: LedgerOptions) {
         }[] = [];
         for (const open of journal.unsettled())
           try {
-            const effect = await close(open);
+            const effect = await closeIdle(open);
             found.push({ effect, outcome: outcome(effect) });
           } catch (error) {
             found.push({ effect: open, outcome: outcome(open), error });

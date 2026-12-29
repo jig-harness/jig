@@ -9,6 +9,7 @@ import { type Grant, hostHub } from "../../packages/dispatcher/src/host/hub.ts";
 import { mayStartLater } from "../../packages/dispatcher/src/host/lease.ts";
 import { jiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim-hub.ts";
 import { HubRefusal } from "../../packages/protocol/src/enrollment-failure.ts";
+import { JIRA_STOP_PATH } from "../../packages/protocol/src/jira-claim.ts";
 import {
   createHubClient,
   type HostClock,
@@ -77,8 +78,8 @@ async function claimed(world: World) {
   const told: Pick<HubClient, "signed"> = {
     async signed(path, ...rest) {
       const answer = await client.signed(path, ...rest);
-      const { payload } = answer as { payload: { stopped?: boolean } };
-      if (payload.stopped !== undefined) stops.push(payload.stopped);
+      const { payload } = answer as { payload: { stopped: boolean } };
+      if (path === JIRA_STOP_PATH) stops.push(payload.stopped);
       return answer;
     },
   };
@@ -142,6 +143,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   expect(facts).toMatchObject({
     settled: [],
     knownLeaseIds: [on.issue.leaseId],
+    stopped: false,
   });
 
   const evidence = {
@@ -151,6 +153,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   } as const;
   expect(await on.hub.tell(on.issue, evidence)).toBe(true);
   expect(stops).toEqual([true]);
+  expect(await on.hub.facts(on.issue, [])).toMatchObject({ stopped: true });
   const rows = jiraRows(await bindings.list());
   expect(rows).toHaveLength(2);
   expect(rows[0]).toMatchObject({
@@ -242,6 +245,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   // The same evidence is told again, and is known.
   const known = await on.hub.facts(on.issue, []);
   assert(known);
+  expect(known.stopped).toBe(false);
   expect(known.confirmedAtMs).toBeGreaterThan(evidence.atMs);
   expect(await on.hub.tell(on.issue, evidence)).toBe(true);
   expect(stops).toEqual([true, true, false]);

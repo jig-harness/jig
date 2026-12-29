@@ -1,0 +1,341 @@
+// Scope: taking back what a Jira claim wrote when no agent starts on the issue:
+// each field to its old value and the marker away, each only as far as the
+// issue shows that it is still this claim's own. What stays needs a person.
+// The Hub admits a write of one name once for each attempt, and the claim has
+// used the names. So the claim's record, on disk before each write, stands for
+// the ledger here: what it holds as sent is looked for and never sent again.
+// Nothing calls it yet.
+import type { JiraEvidence } from "@jig/protocol/jira-claim";
+import type {
+  JiraClaimIntent,
+  JiraSentWrite,
+} from "../publisher/jira-claim-history.ts";
+import {
+  type JiraClaimPlace,
+  lookAtClaim,
+  markerText,
+  showsMarkers,
+} from "../publisher/jira-claim-look.ts";
+import { JIRA_DEADLINE_MS, type JiraRefusal } from "../publisher/jira-rest.ts";
+import { jiraClient } from "../publisher/jira.ts";
+import { SettingsProblem } from "../publisher/owner-files.ts";
+import { RateLimited, Unanswered } from "../publisher/problem.ts";
+import { tokenUse } from "../publisher/settings.ts";
+import {
+  type JiraClaimOptions,
+  type JiraClaimPart,
+  jiraRouteOf,
+} from "./jira-claim.ts";
+import { NotShown, patience, SHOWN_WITHIN_MS } from "./jira-claim-wait.ts";
+import { pause } from "./lease.ts";
+import { launchBlocksClaimUndo } from "./linear-claim.ts";
+import { ProgramFailed } from "./process.ts";
+
+/** What of a claim still stands, and why, in plain words for the page. */
+export interface JiraClaimLeft {
+  readonly part: JiraClaimPart;
+  readonly reason: string;
+}
+
+interface JiraUndoOptions extends Omit<JiraClaimOptions, "ledger" | "signal"> {
+  readonly ledger: Pick<JiraClaimOptions["ledger"], "history">;
+  /** Ends the reads and the waits. A write that was sent is not cut off. */
+  readonly signal: AbortSignal;
+  /** Whether the attempt still holds the issue. Asked right before each write,
+   * without a wait that would leave time for a person's change. */
+  readonly live: () => boolean;
+}
+
+/** Why one part stays as it is. The others may still be taken back. */
+class Stays extends ProgramFailed {}
+/** Why nothing more of the claim is taken back. */
+class AllStays extends Stays {}
+
+/** What ends an undo with a reason. Anything else is a defect. */
+const isReason = (error: unknown): error is Error =>
+  error instanceof ProgramFailed || error instanceof SettingsProblem;
+
+const NAMES: Record<JiraClaimPart, string> = {
+  status: "status",
+  assignee: "assignee",
+  marker: "claim marker",
+};
+/** The status first, because a workflow may let only the assignee move an
+ * issue; the marker last, because it says that somebody is at work. */
+const PARTS = ["status", "assignee", "marker"] as const;
+
+const leftOver = (part: JiraClaimPart, { message }: Error) => ({
+  part,
+  reason: `Jig could not take back its ${NAMES[part]}. ${message}`,
+});
+
+type JiraClient = ReturnType<typeof jiraClient>;
+
+/** The one transition back to the old status that needs nothing filled in. */
+async function transitionBack(
+  client: JiraClient,
+  itemId: string,
+  { statusId }: JiraClaimIntent,
+  signal: AbortSignal,
+): Promise<string> {
+  const offered = await client.transitions(itemId, signal);
+  const back = offered.filter(
+    ({ toStatusId, fields }) =>
+      toStatusId === statusId &&
+      fields.every(({ required, hasDefault }) => !required || hasDefault),
+  );
+  const [only, second] = back;
+  if (!only || second)
+    throw new Stays(
+      only
+        ? "Jira offers several transitions back to the old status"
+        : "Jira offers no transition back to the old status that Jig can make",
+    );
+  return only.id;
+}
+
+/** The change that takes a field back. */
+const undoOf = (
+  { assigneeId, accountId, statusId, targetStatusId }: JiraClaimIntent,
+  field: JiraSentWrite["field"],
+): JiraSentWrite =>
+  field === "assignee"
+    ? { field, from: accountId, to: assigneeId }
+    : { field, from: targetStatusId, to: statusId };
+
+/** Take back what stands of a claim that has no agent. Returns what it had to
+ * leave; an empty list says that nothing of the claim stands any more. */
+export async function undoJiraClaim(
+  options: JiraUndoOptions,
+): Promise<readonly JiraClaimLeft[]> {
+  const { settings, offer, grant, hub, ledger, now, signal, live } = options;
+  const { record, save, wait = pause } = options;
+  const { workId, attempt, leaseId } = grant;
+  const { intent } = record;
+  const sent = () => record.sent ?? [];
+  const stands = (part: JiraClaimPart) =>
+    record.undo?.[part] !== "done" &&
+    (part === "marker"
+      ? record.marker !== undefined
+      : sent().some(({ field }) => field === part));
+  const parts = PARTS.filter(stands);
+  if (!intent || parts.length === 0) return [];
+  if (launchBlocksClaimUndo(ledger.history(workId, attempt), undefined))
+    return parts.map((part) =>
+      leftOver(part, new Stays("An agent may have started on the issue")),
+    );
+
+  const { patiently } = patience({
+    ...{ now, wait, signal, endsAtMs: grant.endsAtMs },
+  });
+  const soon = <T>(step: () => Promise<T>) =>
+    patiently(step, now() + SHOWN_WITHIN_MS);
+
+  function note(part: JiraClaimPart, state: "sent" | "done" | undefined) {
+    const { [part]: _, ...others } = record.undo ?? {};
+    record.undo = state ? { ...others, [part]: state } : others;
+    save();
+  }
+
+  function open() {
+    const route = jiraRouteOf(settings, workId, offer.repo);
+    const { siteId, site, projectId, itemId } = route;
+    const token = tokenUse.ofJira(settings, siteId);
+    const client = jiraClient(site, token);
+    const place: JiraClaimPlace = {
+      ...{ client, hub, claimed: { workId, attempt, leaseId } },
+      ...{ projectId, itemId, now },
+    };
+    return { client, itemId, token, place };
+  }
+
+  async function takeBack(claim: JiraClaimIntent) {
+    const { client, itemId, token, place } = open();
+    // Another account's answers prove nothing about this one's writes.
+    await soon(() => client.checkAccount(signal));
+
+    /** Another server's change may look like ours, so the Hub hears of it. What
+     * it does not hear stays in the record. */
+    async function tell(evidence: JiraEvidence) {
+      record.untold = evidence;
+      save();
+      if (!(await hub.tell(place.claimed, evidence, signal))) return;
+      delete record.untold;
+      save();
+    }
+
+    /** Throws unless the issue shows that `part` is still this claim's. The
+     * history comes first and the comments come last: whoever took the issue
+     * over in between has left a marker by the time an agent of theirs runs.
+     * The issue itself is read right before the comments. */
+    async function check(part: JiraClaimPart) {
+      const seen = await lookAtClaim(place, claim, sent(), signal);
+      const { kind, reason, restsOn, mayTakeBack } = seen.verdict;
+      if (kind === "project-stops") {
+        if (seen.evidence) await tell(seen.evidence);
+        throw new AllStays(reason);
+      }
+      if (!seen.isWhole) throw new NotShown(reason);
+      if (part !== "marker" && !mayTakeBack[part]) {
+        if (kind === "not-shown") throw new NotShown(reason);
+        throw new Stays(
+          restsOn
+            ? reason
+            : `The issue does not show that the ${part} is still Jig's`,
+        );
+      }
+      if (!showsMarkers(await client.comments(itemId, signal), seen))
+        throw new NotShown("The issue's comments changed while Jig read them");
+    }
+
+    /** Nothing waits between this and the write. */
+    function checkLease() {
+      if (signal.aborted) throw new Stays("Jig was told to stop meanwhile");
+      if (!live() || now() + JIRA_DEADLINE_MS >= grant.endsAtMs)
+        throw new Stays("The lease is too short for one more write to Jira");
+    }
+
+    /** Sends an undo once. An answer that is lost leaves it `sent`. */
+    async function send(
+      part: JiraClaimPart,
+      write: () => Promise<object | { readonly refused: JiraRefusal }>,
+      noteWrite: (isSent: boolean) => void = () => undefined,
+    ) {
+      token.lasts();
+      checkLease();
+      noteWrite(true);
+      note(part, "sent");
+      const never = () => {
+        noteWrite(false);
+        note(part, undefined);
+      };
+      try {
+        const answer = await write();
+        if (!("refused" in answer)) return true;
+        never();
+        throw new Stays((answer.refused as JiraRefusal).reason);
+      } catch (error) {
+        if (error instanceof RateLimited) never();
+        if (error instanceof RateLimited || !(error instanceof Unanswered))
+          throw error;
+        return false;
+      }
+    }
+
+    /** Reads the history until it shows the undo, and what the undo replaced. */
+    async function settleField(change: JiraSentWrite) {
+      const { field, from, to } = change;
+      const seen = new Set(claim.seenEntryIds);
+      const replaced = await soon(async () => {
+        const { entries } = await client.history(itemId, signal);
+        const values = entries
+          .filter(
+            ({ id, author }) =>
+              !seen.has(id) && author?.accountId === claim.accountId,
+          )
+          .flatMap(({ items }) => items)
+          .filter((item) => item.fieldId === field && item.to === to)
+          .map((item) => item.from);
+        if (values.length === 0)
+          throw new NotShown(
+            `Jira did not show in time whether Jig's undo of the ${field} arrived. Jig does not send it again`,
+          );
+        return values[0];
+      });
+      note(field, "done");
+      if (replaced !== from)
+        throw new Stays(
+          `Somebody changed the ${field} to ${replaced === null ? "nobody" : `"${replaced}"`} just before Jig's undo, which replaced that change`,
+        );
+    }
+
+    async function undoField(field: JiraSentWrite["field"]) {
+      const change = undoOf(claim, field);
+      if (record.undo?.[field] !== "sent")
+        await soon(async () => {
+          const id =
+            field === "status"
+              ? await transitionBack(client, itemId, claim, signal)
+              : undefined;
+          await check(field);
+          await send(
+            field,
+            () =>
+              id === undefined
+                ? client.assign(itemId, change.to)
+                : client.transition(itemId, id),
+            (isSent) => {
+              record.sent = isSent
+                ? [...sent(), change]
+                : sent().filter((one) => one !== change);
+            },
+          );
+        });
+      await settleField(change);
+    }
+
+    /** This claim's own marker, unless somebody has written into it. Undefined
+     * when the issue surely has none. */
+    async function ownMarker() {
+      const { entries, complete } = await client.comments(itemId, signal);
+      const text = markerText(claim.hubId, claim.leaseId);
+      const known = record.marker?.commentId;
+      const own = entries.find(({ id, author, text: words }) =>
+        known === undefined
+          ? author?.accountId === claim.accountId && words === text
+          : id === known,
+      );
+      if (
+        own &&
+        (own.author?.accountId !== claim.accountId || own.text !== text)
+      )
+        throw new Stays("Somebody changed Jig's comment");
+      if (own) return own.id;
+      if (!complete)
+        throw new NotShown("The issue's comments could not be read to the end");
+      if (known === undefined && record.undo?.marker !== "sent")
+        throw new NotShown("The issue does not show Jig's claim marker yet");
+      return undefined;
+    }
+
+    async function undoMarker() {
+      const isGone =
+        record.undo?.marker !== "sent" &&
+        (await soon(async () => {
+          await check("marker");
+          const id = await ownMarker();
+          if (id === undefined) return true;
+          record.marker = { commentId: id };
+          return await send("marker", () => client.deleteComment(itemId, id));
+        }));
+      if (!isGone)
+        await soon(async () => {
+          if ((await ownMarker()) !== undefined)
+            throw new NotShown(
+              "Jira did not show in time whether Jig's claim marker is gone. Jig does not send it again",
+            );
+        });
+      note("marker", "done");
+    }
+
+    const left: JiraClaimLeft[] = [];
+    let all: AllStays | undefined;
+    for (const part of parts)
+      try {
+        if (all) throw all;
+        await (part === "marker" ? undoMarker() : undoField(part));
+      } catch (error) {
+        if (!isReason(error)) throw error;
+        if (error instanceof AllStays) all = error;
+        left.push(leftOver(part, error));
+      }
+    return left;
+  }
+
+  try {
+    return await takeBack(intent);
+  } catch (error) {
+    if (!isReason(error)) throw error;
+    return parts.map((part) => leftOver(part, error));
+  }
+}

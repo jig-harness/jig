@@ -343,13 +343,16 @@ test("a Jira issue is refused as before, and nothing but tests reaches the claim
       .filter(([, text]) => text.includes(`/${file}.ts"`))
       .map(([name]) => name)
       .toSorted();
-  // Whatever can ask or write to Jira is used by the claim alone, and nothing
-  // uses the claim. The settings are the one part that a host reads.
-  const [claim, look] = ["host/jira-claim.ts", "publisher/jira-claim-look.ts"];
-  expect(usersOf("jira-claim")).toEqual([]);
-  expect(usersOf("jira-claim-look")).toEqual([claim]);
-  expect(usersOf("jira-claim-history")).toEqual([claim, look]);
-  expect(usersOf("jira-claim-hub")).toEqual([claim, look]);
-  expect(usersOf("jira")).toEqual([claim, look]);
-  expect(usersOf("jira-rest")).toEqual([claim, "publisher/jira.ts"]);
+  // Whatever can ask or write to Jira is used by the claim and its undo alone,
+  // and nothing uses these. The settings are the one part that a host reads.
+  const claim = ["host/jira-claim-undo.ts", "host/jira-claim.ts"];
+  const look = "publisher/jira-claim-look.ts";
+  expect(usersOf("jira-claim")).toEqual(["host/jira-claim-undo.ts"]);
+  expect(usersOf("jira-claim-undo")).toEqual([]);
+  expect(usersOf("jira-claim-wait")).toEqual(claim);
+  expect(usersOf("jira-claim-look")).toEqual(claim);
+  expect(usersOf("jira-claim-history")).toEqual([...claim, look]);
+  expect(usersOf("jira-claim-hub")).toEqual(["host/jira-claim.ts", look]);
+  expect(usersOf("jira")).toEqual([...claim, look]);
+  expect(usersOf("jira-rest")).toEqual([...claim, "publisher/jira.ts"]);
 });

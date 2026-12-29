@@ -255,9 +255,11 @@ each write and before the launch, and a moved issue ends the claim.
 #### The claim, step by step
 
 The dispatcher's part up to the proof is
-[`jira-claim.ts`](../packages/dispatcher/src/host/jira-claim.ts). Only tests
-call it so far. Taking a failed claim back, and going on with one after the host
-was killed, are not built yet.
+[`jira-claim.ts`](../packages/dispatcher/src/host/jira-claim.ts), and taking a
+failed claim back is
+[`jira-claim-undo.ts`](../packages/dispatcher/src/host/jira-claim-undo.ts). Only
+tests call them so far. Settling a claim after the host was killed is not built
+yet.
 
 1. **Before anything is written:** the token's account, the issue by its ID, the
    transitions that Jira offers and the whole history. The claim is refused when
@@ -272,17 +274,40 @@ was killed, are not built yet.
 3. **Each write follows a look** at the history, the comments and the issue, in
    this order, inside the ledger's admission. The issue comes last, so a change
    that the history shows late still shows there. If something is not as this
-   claim left it, the write is not sent.
+   claim left it, the write is not sent. Nor is it when the Hub says that the
+   project was stopped meanwhile, for whatever reason: the look asks that too.
 4. **Each write is settled by what Jira shows,** with the time of its history
    entry, or of the comment. The dispatcher reads at once and then after 1, 2, 4,
    8, 15, 30 and 60 seconds, two minutes in all, also when Jira answers with a
    limit or not at all. It stops at once when Jira asks to be left alone for
    longer. The last request may take 20 seconds more. If the write still does not
-   show, its ledger entry stays open and keeps the issue locked, no agent starts,
-   and nothing is taken back.
+   show, its ledger entry stays open and keeps the issue locked, and no agent
+   starts. The wait takes no turn in the effect ledger: the host's other launches
+   and writes go on in their own order, and nothing else settles this one entry.
 5. **The proof is one more look,** and the launch has to ask for it again
    directly before it is handed over, because setting up a workspace takes a
    while.
+
+**Taking it back.** When no agent starts, also because the Hub refused the
+launch, the attempt takes back the status, then the assignee, then the marker,
+while it still holds the lease. Each part is done or left by itself.
+
+- **Before each write** it reads the history, the comments, the Hub's facts and
+  the issue, and then the comments once more, as the last request before the
+  write. A marker that is new there starts the look again. So a person's change
+  can be replaced only between the last read of the issue and the write.
+- **The status** goes back only if Jira offers exactly one transition to the old
+  one that needs nothing filled in. **The marker** goes only if the comment still
+  has exactly Jig's words.
+- **The record is on disk before each write.** The Hub admits a write of one name
+  once for each attempt, and the claim has used the names, so an undo has no
+  entry in the ledger; the claim's own record takes its place. An undo without an
+  answer is looked for, for two minutes and again after a restart, and never sent
+  a second time.
+- **What stays needs a person,** who is told the part and the reason: Jira's own
+  words, somebody's change, or the value that an undo replaced. Beside another
+  server's marker or an unexplained change by the Hub's account everything stays,
+  and the Hub hears of it.
 
 After a limit at any other step the dispatcher waits as long as Jira asks, within
 the lease it was granted, looks at the issue again and takes the same step. The
@@ -337,8 +362,9 @@ in a row. What was launched goes on, and so do the site's other projects.
   not count here. The Hub does not refuse such a report, because its own clock may
   be the one that is behind. In that case the same evidence stops the project
   again until the Hub's clock has passed its time.
-- **What the dispatcher asks first.** From when on evidence counts, what is
-  settled, and which of the lease IDs it found in markers this Hub gave out.
+- **What the dispatcher asks first.** Whether the project is stopped now, from
+  when on evidence counts, what is settled, and which of the lease IDs it found in
+  markers this Hub gave out.
   Only those IDs are asked for. A Hub that does not know the question refuses
   it, and the claim ends without an agent.
 
