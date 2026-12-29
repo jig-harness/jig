@@ -62,7 +62,7 @@ lacks a `why`, a git failure, bad usage).
 | `skeleton-change-unauthorized` | a skeleton file is added, changed or deleted, the entry that covers it was not added, removed or changed in the same change, and no commit names a record |
 | `skeleton-record-not-approved` | a named record is malformed (`../ADR-1`), does not resolve to exactly one file under `decision_records`, has no readable `status`, is superseded, has a `superseded_by` that is neither a record id nor null, or its status is not in `approved_statuses` (a draft or deprecated record authorizes nothing) |
 | `skeleton-inventory-stale` | an inventory entry matches no file in the tree: the file was renamed, moved or deleted without updating the list |
-| `skeleton-file-moved-out` | git detects a skeleton file renamed to a path no inventory entry covers (a file leaving a listed directory), and the inventory is not edited: the file would silently stop being protected |
+| `skeleton-file-moved-out` | git detects a file renamed from a path a current inventory entry covers to a path no current entry covers (a file leaving a listed directory): the file would silently stop being protected. An inventory edit settles it only by covering the destination, or by removing the entry that covers the source |
 
 The stale check runs on every commit, not only on one that touches a skeleton
 file. A rename of a file listed by its exact path is therefore never

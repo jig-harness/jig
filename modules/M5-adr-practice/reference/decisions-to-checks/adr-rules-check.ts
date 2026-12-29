@@ -8,7 +8,7 @@ import { couldNotCheck } from "../../../../lib/findings.ts";
 
 interface Rule {
   id: string;
-  severity: string;
+  severity?: string | undefined;
   pattern: string;
   follow_check: string;
   exclude: string;
@@ -35,97 +35,153 @@ const KNOWN_FIELDS = new Set([
 ]);
 const knownField = (key: string) =>
   KNOWN_FIELDS.has(key) || (key.startsWith("pattern_") && key.length > 8);
+/** The fields the line checker reads; the rest are carried as metadata. */
+const READ_FIELDS = new Set([
+  "severity",
+  "pattern",
+  "follow_check",
+  "exclude",
+  "message",
+]);
 const stripQuote = (value: string) =>
   value.replace(/^[^:]*:\s*/, "").replace(/^["']|["']\s*$/g, "");
+/** The raw text after a field's colon. */
+const rawValue = (line: string) => line.replace(/^[^:]*:\s*/, "").trimEnd();
+
+interface ParseState {
+  rules: Rule[];
+  ids: Set<string>;
+  inRules: boolean;
+  sawSection: boolean;
+  rule?: Rule | undefined;
+  seen: Set<string>;
+}
+
+function finishRule(state: ParseState): void {
+  const rule = state.rule;
+  if (!rule) return;
+  if (!rule.pattern) throw new Unreadable(`rule ${rule.id} has no \`pattern\``);
+  if (rule.severity === undefined) rule.severity = "warning";
+  else if (!SEVERITIES.has(rule.severity))
+    throw new Unreadable(
+      `rule ${rule.id} has unknown severity \`${rule.severity}\` (want critical, warning or info)`,
+    );
+  if (state.ids.has(rule.id))
+    throw new Unreadable(`rule id ${rule.id} appears more than once`);
+  state.ids.add(rule.id);
+  state.rules.push(rule);
+  state.rule = undefined;
+}
+
+/** A value the line checker reads must be a one-line scalar: an unquoted
+ * flow collection or block-scalar marker would mean something else to YAML.
+ * `exclude` alone is a one-line flow list. */
+function fieldValue(key: string, line: string, number: number): string {
+  const raw = rawValue(line);
+  if (key === "exclude")
+    return raw
+      .replace(/^\[/, "")
+      .replace(/\]$/, "")
+      .replace(/[\s"']/g, "");
+  if (/^[[{|>]/.test(raw))
+    throw new Unreadable(
+      `field \`${key}\` at line ${number} must be a one-line value, not \`${raw}\``,
+    );
+  return stripQuote(line);
+}
+
+function openRule(state: ParseState, line: string, number: number): void {
+  finishRule(state);
+  const id = stripQuote(line);
+  if (!id)
+    throw new Unreadable(
+      `pattern_rules entry at line ${number} has an empty id`,
+    );
+  state.rule = {
+    id,
+    severity: undefined,
+    pattern: "",
+    follow_check: "",
+    exclude: "",
+    message: "",
+  };
+  state.seen = new Set(["id"]);
+}
+
+function ruleField(state: ParseState, line: string, number: number): void {
+  const rule = state.rule;
+  if (!rule)
+    throw new Unreadable(
+      `line ${number} in pattern_rules is outside a rule (a rule opens with \`- id:\`)`,
+    );
+  const field = line.match(/^\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/);
+  if (!field)
+    throw new Unreadable(
+      `rule ${rule.id} has a line the checker cannot read at line ${number} (want an unquoted \`field: value\`)`,
+    );
+  const key = field[1] as string;
+  if (!knownField(key))
+    throw new Unreadable(
+      `rule ${rule.id} has unknown field \`${key}\` at line ${number}`,
+    );
+  if (state.seen.has(key))
+    throw new Unreadable(
+      `rule ${rule.id} repeats field \`${key}\` at line ${number}`,
+    );
+  state.seen.add(key);
+  if (READ_FIELDS.has(key))
+    rule[key as Exclude<keyof Rule, "id">] = fieldValue(key, line, number);
+}
+
+function sectionHeader(state: ParseState, line: string, number: number) {
+  finishRule(state);
+  if (state.sawSection)
+    throw new Unreadable(`a second \`pattern_rules\` list at line ${number}`);
+  if (!/^pattern_rules\s*:\s*(?:#.*)?$/.test(line))
+    throw new Unreadable(
+      `\`pattern_rules\` at line ${number} must open a block list (nothing after the colon)`,
+    );
+  state.sawSection = true;
+  state.inRules = true;
+}
+
+function parseLine(state: ParseState, line: string, number: number): void {
+  if (/^pattern_rules\s*:/.test(line)) {
+    sectionHeader(state, line, number);
+    return;
+  }
+  if (state.inRules && /^[A-Za-z_][A-Za-z0-9_-]*\s*:/.test(line)) {
+    finishRule(state);
+    state.inRules = false;
+  }
+  if (!state.inRules || !line.trim() || /^\s*#/.test(line)) return;
+  if (/^\s+-\s*id\s*:/.test(line)) {
+    openRule(state, line, number);
+    return;
+  }
+  if (/^\s+-\s+/.test(line))
+    throw new Unreadable(
+      `pattern_rules entry at line ${number} must open with \`- id:\``,
+    );
+  ruleField(state, line, number);
+}
 
 export function parseRules(text: string): Rule[] {
-  const rules: Rule[] = [];
-  let inRules = false;
-  let sawSection = false;
-  let rule: Rule | undefined;
-  const finishRule = () => {
-    if (!rule) return;
-    const id = rule.id || "(no id)";
-    if (!rule.id) throw new Unreadable("a pattern_rules entry has no id");
-    if (!rule.pattern) throw new Unreadable(`rule ${id} has no \`pattern\``);
-    const severity = rule.severity || "warning";
-    if (!SEVERITIES.has(severity))
-      throw new Unreadable(
-        `rule ${id} has unknown severity \`${rule.severity}\` (want critical, warning or info)`,
-      );
-    rules.push(rule);
-    rule = undefined;
+  const state: ParseState = {
+    rules: [],
+    ids: new Set(),
+    inRules: false,
+    sawSection: false,
+    seen: new Set(),
   };
-  for (const [index, line] of text.split("\n").entries()) {
-    const number = index + 1;
-    if (/^pattern_rules\s*:/.test(line)) {
-      finishRule();
-      sawSection = true;
-      inRules = true;
-      continue;
-    }
-    if (inRules && /^[A-Za-z_][A-Za-z0-9_-]*\s*:/.test(line)) {
-      finishRule();
-      inRules = false;
-    }
-    if (!inRules) continue;
-    if (!line.trim() || /^\s*#/.test(line)) continue;
-    if (/^\s+-\s*id\s*:/.test(line)) {
-      finishRule();
-      rule = {
-        id: stripQuote(line),
-        severity: "",
-        pattern: "",
-        follow_check: "",
-        exclude: "",
-        message: "",
-      };
-      if (!rule.id)
-        throw new Unreadable(
-          `pattern_rules entry at line ${number} has an empty id`,
-        );
-      continue;
-    }
-    if (/^\s+-\s+/.test(line))
-      throw new Unreadable(
-        `pattern_rules entry at line ${number} must open with \`- id:\``,
-      );
-    if (!rule)
-      throw new Unreadable(
-        `line ${number} in pattern_rules is outside a rule (a rule opens with \`- id:\`)`,
-      );
-    const field = line.match(/^\s+([A-Za-z_][A-Za-z0-9_]*)\s*:/);
-    if (!field) continue;
-    const key = field[1] as string;
-    if (!knownField(key))
-      throw new Unreadable(
-        `rule ${rule.id || "(no id)"} has unknown field \`${key}\` at line ${number}`,
-      );
-    if (key === "id") {
-      rule.id = stripQuote(line);
-      continue;
-    }
-    if (
-      !["severity", "pattern", "follow_check", "exclude", "message"].includes(
-        key,
-      )
-    )
-      continue;
-    const target = key as keyof Rule;
-    rule[target] =
-      key === "exclude"
-        ? line
-            .replace(/^[^:]*:\s*\[/, "")
-            .replace(/\]\s*$/, "")
-            .replace(/[\s"']/g, "")
-        : stripQuote(line);
-  }
-  finishRule();
-  if (!sawSection)
+  for (const [index, line] of text.split(/\r?\n/).entries())
+    parseLine(state, line, index + 1);
+  finishRule(state);
+  if (!state.sawSection)
     throw new Unreadable("the rules catalog has no `pattern_rules` list");
-  if (!rules.length)
+  if (!state.rules.length)
     throw new Unreadable("the rules catalog has no rules in `pattern_rules`");
-  return rules;
+  return state.rules;
 }
 
 function readCatalog(catalog: string): Rule[] {
@@ -162,17 +218,25 @@ function deletedInChange(file: string): boolean {
       "--no-renames",
       "-z",
       "--",
-      file,
+      `:(literal)${file}`,
     ],
     { stdout: "pipe", stderr: "pipe" },
   );
   if (result.exitCode !== 0) return false;
+  // git prints names relative to the repository root, whatever the current
+  // directory, so both sides are resolved from there.
+  const top = Bun.spawnSync(["git", "rev-parse", "--show-toplevel"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (top.exitCode !== 0) return false;
+  const root = top.stdout.toString().replace(/\n$/, "");
   const target = resolve(file);
   return result.stdout
     .toString()
     .split("\0")
     .filter(Boolean)
-    .some((path) => path === file || resolve(path) === target);
+    .some((path) => resolve(root, path) === target);
 }
 
 // JavaScript accepts the common ERE constructs used by this catalog; translate
@@ -212,15 +276,29 @@ export function globMatches(
     `^${glob.replace(/\./g, "\\.").replace(/\*\*/g, "\x01").replace(/\*/g, "[^/]*").split("\x01").join(".*")}$`,
   ).test(candidate);
 }
-export function checkAdrRules(
-  args = process.argv.slice(2),
-  env = process.env,
-): number {
-  const catalog = env.RULES || ".adr-rules.yaml";
-  const rules = readCatalog(catalog);
-  const window = Number(env.WINDOW || "2");
-  if (!Number.isSafeInteger(window))
-    throw new Unreadable("WINDOW must be a safe integer");
+interface Compiled {
+  rule: Rule;
+  pattern: RegExp;
+  follow?: RegExp | undefined;
+  globs: string[];
+}
+/** Compile every rule's pattern, companion and exclusions up front, so an
+ * invalid one is refused even when no file reaches it. */
+function compileRules(rules: Rule[]): Compiled[] {
+  return rules.map((rule) => {
+    const globs = rule.exclude.split(",").filter(Boolean);
+    for (const glob of globs) globMatches("", glob);
+    return {
+      rule,
+      pattern: ere(rule.pattern),
+      follow: rule.follow_check ? ere(rule.follow_check) : undefined,
+      globs,
+    };
+  });
+}
+/** The checked files among the named ones; a path the change deletes is
+ * skipped and any other missing path is refused. */
+function namedFiles(args: string[]): string[] {
   const files: string[] = [];
   for (const file of args) {
     if (existsSync(file) && statSync(file).isFile()) {
@@ -234,21 +312,43 @@ export function checkAdrRules(
         : `named file does not exist: ${file}`,
     );
   }
+  return files;
+}
+/** The violating lines of one file for one rule. */
+function hitsIn(text: string, { pattern, follow }: Compiled, window: number) {
+  const lines = text.replace(/\n$/, "").split("\n");
+  const hits: string[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (!pattern.test(line)) continue;
+    if (
+      follow &&
+      window >= 0 &&
+      lines.slice(index, index + window + 1).some((line) => follow.test(line))
+    )
+      continue;
+    hits.push(`${index + 1}:${follow ? " " : ""}${line}`);
+  }
+  return hits;
+}
+export function checkAdrRules(
+  args = process.argv.slice(2),
+  env = process.env,
+): number {
+  const catalog = env.RULES || ".adr-rules.yaml";
+  const rules = readCatalog(catalog);
+  const compiled = compileRules(rules);
+  const window = Number(env.WINDOW || "2");
+  if (!Number.isSafeInteger(window))
+    throw new Unreadable("WINDOW must be a safe integer");
+  const files = namedFiles(args);
   let critical = 0;
   let warnings = 0;
   const texts = new Map<string, string>();
   const readFiles = new Set<string>();
-  for (const rule of rules) {
-    const pattern = ere(rule.pattern);
-    const follow = rule.follow_check ? ere(rule.follow_check) : undefined;
+  for (const entry of compiled) {
+    const { rule, follow, globs } = entry;
     for (const file of files) {
-      if (
-        rule.exclude
-          .split(",")
-          .filter(Boolean)
-          .some((glob) => globMatches(file, glob))
-      )
-        continue;
+      if (globs.some((glob) => globMatches(file, glob))) continue;
       let text = texts.get(file);
       if (text === undefined) {
         text = readFileSync(file, "utf8");
@@ -256,20 +356,7 @@ export function checkAdrRules(
       }
       readFiles.add(file);
       if (text.includes("\0") && !follow) continue;
-      const lines = text.replace(/\n$/, "").split("\n");
-      const hits: string[] = [];
-      for (const [index, line] of lines.entries()) {
-        if (!pattern.test(line)) continue;
-        if (
-          follow &&
-          window >= 0 &&
-          lines
-            .slice(index, index + window + 1)
-            .some((line) => follow.test(line))
-        )
-          continue;
-        hits.push(`${index + 1}:${follow ? " " : ""}${line}`);
-      }
+      const hits = hitsIn(text, entry, window);
       if (!hits.length) continue;
       const severity = rule.severity || "warning";
       console.log(

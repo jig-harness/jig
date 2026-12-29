@@ -31,10 +31,25 @@ jobs:
         with: { fetch-depth: 0 }
       - name: ADR numbers unique (blocking)
         run: bun reference/numbering-gate/check-adr-numbers.ts
-      - name: ADR-rule self-test (blocking)
-        run: bun test reference/decisions-to-checks/adr-rules-check.test.ts
+  adr-rules:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@<full-commit-sha> # v4
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: oven-sh/setup-bun@<full-commit-sha> # v2
+        with: { bun-version: <bun-version> }
       - name: ADR rules on changed code (blocking on critical)
-        run: RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only --diff-filter=ACMR origin/${{ github.base_ref }}...HEAD)
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git clone -q https://github.com/jig-harness/jig "$RUNNER_TEMP/jig"
+          git -C "$RUNNER_TEMP/jig" checkout -q --detach <jig-commit-sha>
+          (cd "$RUNNER_TEMP/jig" && bun test modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
+          : > "$RUNNER_TEMP/bunfig.toml"
+          git show "$BASE_SHA:.adr-rules.yaml" > "$RUNNER_TEMP/adr-rules.yaml"
+          git diff --name-only -z --no-renames --diff-filter=ACMT "$BASE_SHA...HEAD" > "$RUNNER_TEMP/changed"
+          RULES="$RUNNER_TEMP/adr-rules.yaml" xargs -0 bun --config="$RUNNER_TEMP/bunfig.toml" --no-env-file \
+            "$RUNNER_TEMP/jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$RUNNER_TEMP/changed"
   skeleton:
     runs-on: ubuntu-latest
     steps:
@@ -71,6 +86,21 @@ without touching the inventory or naming a record:
   and could move a ref that step reads. The base is the event's commit
   (`pull_request.base.sha`), not a branch name resolved at run time.
 
+The `adr-rules` job follows the same rules for the ADR-rule checker. The
+checker and its self-test run from the pinned Jig checkout, where the
+checker's import of the shared `lib/` resolves. The catalog is read from the base commit, so a pull request
+that edits `.adr-rules.yaml` is checked against the rules already merged.
+A change to the catalog or to the pinned commit is a change to the gate, so a
+person reviews it. The file list is written to a file first, so a failed
+`git diff` fails the step rather than handing the checker no files. It is
+NUL-delimited, so every name reaches the checker as one argument. With an
+empty list, `xargs` still runs the checker once, so it checks the catalog.
+`--diff-filter=ACMT` with `--no-renames` passes every file the change adds,
+modifies or changes the type of (a rename counts as an addition), and leaves
+out deletions. The checker refuses a named path that is not a regular file.
+The list compares the base with the merge commit the run checks out, so it
+names exactly the files the checked tree changes.
+
 The head is the pull request's own head commit, not the merge commit GitHub
 builds for the run: the merge commit's message is not the author's, and its
 tree is not the one the author wrote. `fetch-depth: 0` makes that commit and
@@ -84,8 +114,21 @@ adr:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
   script:
     - bun reference/numbering-gate/check-adr-numbers.ts
-    - bun test reference/decisions-to-checks/adr-rules-check.test.ts
-    - RULES=.adr-rules.yaml bun reference/decisions-to-checks/adr-rules-check.ts $(git diff --name-only --diff-filter=ACMR "$CI_MERGE_REQUEST_DIFF_BASE_SHA"...HEAD)
+
+adr-rules:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  inherit: { default: false }
+  image: <image-with-bun-and-git>@sha256:<digest>
+  variables: { GIT_DEPTH: 0 }
+  script:
+    - jig="$(mktemp -d)/jig" && git clone -q https://github.com/jig-harness/jig "$jig"
+    - git -C "$jig" checkout -q --detach <jig-commit-sha>
+    - (cd "$jig" && bun test modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.test.ts)
+    - bunfig="$(mktemp)" && rules="$(mktemp)" && changed="$(mktemp)"
+    - git show "$CI_MERGE_REQUEST_DIFF_BASE_SHA:.adr-rules.yaml" > "$rules"
+    - git diff --name-only -z --no-renames --diff-filter=ACMT "${CI_MERGE_REQUEST_TARGET_BRANCH_SHA:-$CI_MERGE_REQUEST_DIFF_BASE_SHA}" HEAD > "$changed"
+    - RULES="$rules" xargs -0 bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/decisions-to-checks/adr-rules-check.ts" < "$changed"
 
 skeleton:
   rules:
@@ -100,7 +143,13 @@ skeleton:
     - bun --config="$bunfig" --no-env-file "$jig/modules/M5-adr-practice/reference/skeleton-gate/check-skeleton-adr.ts" --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --head "${CI_MERGE_REQUEST_SOURCE_BRANCH_SHA:-$CI_COMMIT_SHA}"
 ```
 
-Both jobs read `CI_MERGE_REQUEST_DIFF_BASE_SHA`, which exists only in a
+The `adr-rules` job compares the checked tree, `HEAD`, with the target
+branch's commit when GitLab sets `CI_MERGE_REQUEST_TARGET_BRANCH_SHA`: in a
+merged-results or merge-train pipeline `HEAD` is the synthetic merge, and a
+comparison with the merge base would list the target side's changes too.
+Otherwise `HEAD` is the source head, and the merge base is the right base.
+
+All three jobs read `CI_MERGE_REQUEST_DIFF_BASE_SHA`, which exists only in a
 merge-request pipeline, and a job without `rules` is left out of those
 pipelines, so each selects `merge_request_event` explicitly.
 As on GitHub, the gate runs from a pinned Jig checkout in a job of its own

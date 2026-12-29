@@ -40,8 +40,11 @@ The lint flags a workflow only when **all three** hold:
    `issue_comment` that makes `refs/pull/…` untrusted, and under
    `workflow_run` it makes the head of the triggering run (its `head_sha`,
    `head_branch` or `head_repository`) untrusted; and
-3. it has an execution path: a `run:` step, or a local action (`uses: ./…`)
-   loaded from the checkout.
+3. the same job has an execution path: a `run:` step, a local action
+   (`uses: ./…`) loaded from the checkout, or a call to a reusable workflow
+   with that `ref` or `repository` input. Each job runs on its own runner, so
+   a head checkout in a `pull_request`-only job and a `run:` step in another
+   job do not combine.
 
 Omit any one and it passes: a workflow on any of these triggers that checks out
 only the base is safe; running fork code on plain `pull_request` is safe; a
@@ -95,13 +98,11 @@ It parses the workflow but does not evaluate it. What it does not see:
 - untrusted code a `run:` script fetches itself (`git fetch` of a pull
   request ref, `gh pr checkout`), or a third-party action that executes the
   checkout with no `run:` step and no local action;
-- which job a checkout and an execution path belong to: any untrusted checkout
-  and any execution path in the same file count together;
 - the trigger's context: the text `pull_request_target`, `issue_comment` or
   `workflow_run` anywhere in the file counts as "triggered by it," beside the
   parsed `on:`.
 
-The last two over-flag, which is the right direction for a security gate; the
+The last one over-flags, which is the right direction for a security gate; the
 first is a gap to close by review. The lint also runs from the tree it checks,
 so a pull request that weakens it is checked by its weakened copy; a reviewer
 of the change to the lint is the control there.

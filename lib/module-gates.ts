@@ -25,7 +25,12 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join, isAbsolute } from "node:path";
-import { readYaml, workflowFiles as listWorkflows } from "./workflows.ts";
+import {
+  readYaml,
+  workflowFiles as listWorkflows,
+  workflowEvents,
+  workflowJobs,
+} from "./workflows.ts";
 
 export interface Result {
   code: number;
@@ -569,20 +574,6 @@ function mappingShape(map: Record<string, unknown>, shape: WorkflowShape) {
   if (local || SCRIPT_TYPES.has(typeof map.run)) shape.executes = true;
 }
 const PRIVILEGED = ["pull_request_target", "issue_comment", "workflow_run"];
-/** Whether a parsed workflow's `on:` names a privileged trigger. */
-function privilegedTrigger(doc: unknown): boolean {
-  if (!doc || typeof doc !== "object") return false;
-  const on = (doc as Record<string, unknown>).on;
-  const events =
-    typeof on === "string"
-      ? [on]
-      : Array.isArray(on)
-        ? on.map(String)
-        : on && typeof on === "object"
-          ? Object.keys(on)
-          : [];
-  return events.some((event) => PRIVILEGED.includes(event));
-}
 function workflowShape(
   node: unknown,
   shape: WorkflowShape,
@@ -615,13 +606,22 @@ function unsafeWorkflow(path: string): boolean | Result {
   const read = readYaml(path);
   if ("error" in read) return error(read.error);
   const { raw, doc } = read;
-  const shape = { untrusted: false, executes: false };
-  workflowShape(doc, shape, new Set());
   // The raw text also counts, so a trigger spelling the parsed check does not
   // know over-flags rather than passes.
-  const privileged =
-    privilegedTrigger(doc) || PRIVILEGED.some((t) => raw.includes(t));
-  return privileged && shape.untrusted && shape.executes;
+  const privileged = PRIVILEGED.some(
+    (t) => workflowEvents(doc).includes(t) || raw.includes(t),
+  );
+  // A checkout and an execution path count together only inside one job; a
+  // job that calls a reusable workflow with an untrusted input executes it.
+  return (
+    privileged &&
+    workflowJobs(doc).some((job) => {
+      const shape = { untrusted: false, executes: false };
+      workflowShape(job, shape, new Set());
+      const call = typeof (job as { uses?: unknown } | null)?.uses === "string";
+      return shape.untrusted && (shape.executes || call);
+    })
+  );
 }
 export function prTargetSafety(args: string[], env: Environment): Result {
   const files = args.length

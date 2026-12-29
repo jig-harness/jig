@@ -180,6 +180,63 @@ const entriesFor = (owned: Owned[], path: string): string[] =>
     .map((entry) => JSON.stringify([entry.path, entry.glob, entry.why]))
     .sort();
 
+/** The previous inventory's entries: none when it did not exist, undefined
+ * when there is no previous tree to read. */
+function previousEntries(
+  previous: Source | undefined,
+  inventoryPath: string,
+): Owned[] | undefined {
+  if (previous === undefined) return undefined;
+  const oldText = previous.read(inventoryPath);
+  if (oldText === undefined) return [];
+  return parseInventory(oldText).entries.map((entry) => ({
+    ...entry,
+    matches: matcher(entry),
+  }));
+}
+
+/** Whether the inventory edit authorizes a path: the entries covering it, or
+ * covering the destination it was renamed to, were added, removed or changed.
+ * `previousOwned` is undefined when the inventory was not edited. */
+function inventoryAuthority(
+  owned: Owned[],
+  previousOwned: Owned[] | undefined,
+  change: Change,
+): (path: string) => boolean {
+  const entryChanged = (path: string) =>
+    previousOwned !== undefined &&
+    JSON.stringify(entriesFor(previousOwned, path)) !==
+      JSON.stringify(entriesFor(owned, path));
+  return (path) =>
+    entryChanged(path) ||
+    change.renames.some(
+      ([from, to]) =>
+        from === path &&
+        owned.some((entry) => entry.matches(to)) &&
+        entryChanged(to),
+    );
+}
+
+/** A covered skeleton file renamed to a path no entry covers. */
+function movedOut(
+  owned: Owned[],
+  change: Change,
+  inventoryPath: string,
+): Finding[] {
+  return change.renames
+    .filter(
+      ([from, to]) =>
+        owned.some((entry) => entry.matches(from)) &&
+        !owned.some((entry) => entry.matches(to)),
+    )
+    .map(([from, to]) => ({
+      rule: "skeleton-file-moved-out",
+      file: from,
+      problem: `skeleton file moved to ${to}, where no inventory entry covers it: it silently stops being protected`,
+      remedy: `Edit the inventory (${inventoryPath}) so an entry covers ${to}, or remove the contract's entry on purpose.`,
+    }));
+}
+
 export function check(
   inventory: Inventory,
   inventoryPath: string,
@@ -210,44 +267,17 @@ export function check(
   );
   if (!skeleton.length) return findings;
 
-  const oldText = previous?.read(inventoryPath);
-  const previousOwned: Owned[] | undefined =
-    previous === undefined
-      ? undefined
-      : oldText === undefined
-        ? []
-        : parseInventory(oldText).entries.map((entry) => ({
-            ...entry,
-            matches: matcher(entry),
-          }));
-  const inventoryTouched = touched.has(repoRelative(inventoryPath));
-  const entryChanged = (path: string) =>
-    inventoryTouched &&
-    previousOwned !== undefined &&
-    JSON.stringify(entriesFor(previousOwned, path)) !==
-      JSON.stringify(entriesFor(owned, path));
-  const authorizedByInventory = (path: string) =>
-    entryChanged(path) ||
-    change.renames.some(
-      ([from, to]) =>
-        from === path &&
-        owned.some((entry) => entry.matches(to)) &&
-        entryChanged(to),
-    );
-
+  const authorizedByInventory = inventoryAuthority(
+    owned,
+    touched.has(repoRelative(inventoryPath))
+      ? previousEntries(previous, inventoryPath)
+      : undefined,
+    change,
+  );
   const named = change.messages.flatMap((message) =>
     namedRecords(message, inventory.trailer),
   );
-  for (const [from, to] of change.renames) {
-    if (!owned.some((entry) => entry.matches(from))) continue;
-    if (owned.some((entry) => entry.matches(to))) continue;
-    findings.push({
-      rule: "skeleton-file-moved-out",
-      file: from,
-      problem: `skeleton file moved to ${to}, where no inventory entry covers it: it silently stops being protected`,
-      remedy: `Edit the inventory (${inventoryPath}) so an entry covers ${to}, or remove the contract's entry on purpose.`,
-    });
-  }
+  findings.push(...movedOut(owned, change, inventoryPath));
   const unauthorized = skeleton.filter(
     (path) => !named.length && !authorizedByInventory(path),
   );

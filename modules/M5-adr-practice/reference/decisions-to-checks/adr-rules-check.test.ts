@@ -49,7 +49,7 @@ test("exclusion globs match native Windows separators and preserve POSIX literal
   ).toBe(false);
 });
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { expectSpawnExit } from "../../../../lib/test-helpers/expect-spawn-exit.ts";
 test("companion window boundaries preserve negative empty neighborhoods and reject invalid configuration", () => {
@@ -117,6 +117,43 @@ test("a rules catalog that cannot be read fails closed with could-not-check", ()
         "pattern_rules:\n  - id: PM-1\n    severity: critical\n",
       ],
       ["no rules", "pattern_rules:\n"],
+      ["flow header", "pattern_rules: []\n  - id: PM-1\n    pattern: 'x'\n"],
+      [
+        "second section",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\npattern_rules:\n  - id: PM-2\n    pattern: 'y'\n",
+      ],
+      [
+        "empty severity",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    severity: ''\n",
+      ],
+      [
+        "repeated field",
+        "pattern_rules:\n  - id: PM-1\n    severity: critical\n    pattern: 'x'\n    severity: info\n",
+      ],
+      [
+        "repeated id field",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    id: PM-2\n",
+      ],
+      [
+        "duplicate rule id",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n  - id: PM-1\n    pattern: 'y'\n",
+      ],
+      [
+        "block scalar pattern",
+        "pattern_rules:\n  - id: PM-1\n    pattern: |\n      x\n",
+      ],
+      [
+        "flow list pattern",
+        "pattern_rules:\n  - id: PM-1\n    pattern: [x, y]\n",
+      ],
+      [
+        "quoted key",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    \"severity\": critical\n",
+      ],
+      [
+        "hyphenated key",
+        "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    fix-hint: y\n",
+      ],
     ];
     for (const [label, content] of bad) {
       const result = Bun.spawnSync(
@@ -132,6 +169,40 @@ test("a rules catalog that cannot be read fails closed with could-not-check", ()
       expect([label, result.exitCode]).toEqual([label, 2]);
       expect(result.stderr.toString()).toContain("could not check");
     }
+    const check = (rules: string, ...files: string[]) =>
+      Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "adr-rules-check.ts"),
+          ...files,
+        ],
+        { env: { ...process.env, RULES: rules, STRICT: "0" } },
+      );
+    // The catalog path itself: missing, or a directory.
+    for (const [label, path, why] of [
+      ["missing catalog", join(root, "absent.yaml"), "cannot read rules file"],
+      ["directory catalog", root, "the rules path is not a file"],
+    ]) {
+      const result = check(path as string, clean);
+      expect([label, result.exitCode]).toEqual([label, 2]);
+      expect(result.stderr.toString()).toContain(why as string);
+    }
+    // An invalid exclusion is refused even with no file to reach it.
+    const badGlob = rulesPath(
+      "bad-glob",
+      "pattern_rules:\n  - id: PM-1\n    pattern: 'x'\n    exclude: ['**/*.test.*', 'src/[x']\n",
+    );
+    expectSpawnExit(check(badGlob), 2);
+    // A CRLF catalog reads like an LF one: the unquoted severity and pattern
+    // keep no trailing CR.
+    const crlf = rulesPath(
+      "crlf",
+      "pattern_rules:\r\n  - id: PM-1\r\n    severity: critical\r\n    pattern: console\\.log\\(\r\n    message: no console\r\n",
+    );
+    expectSpawnExit(
+      check(crlf, join(import.meta.dir, "fixtures/bad/logging.ts")),
+      1,
+    );
     const goodRules = join(import.meta.dir, "fixtures/adr-rules.yaml");
     const missing = Bun.spawnSync(
       [
@@ -161,8 +232,7 @@ test("a pass reports how many rules and files it read", () => {
     },
   );
   expectSpawnExit(result, 0);
-  expect(result.stdout.toString()).toMatch(/2 rules?/);
-  expect(result.stdout.toString()).toMatch(/1 file/);
+  expect(result.stdout.toString()).toContain("checked 2 rules against 1 file;");
 });
 
 test("a named file the change deletes passes while a merely missing file fails", () => {
@@ -194,6 +264,26 @@ test("a named file the change deletes passes while a merely missing file fails",
       },
     );
     expectSpawnExit(result, 0);
+    // From a subdirectory, git prints root-relative names while the argument
+    // is relative to the subdirectory.
+    mkdirSync(join(root, "src"));
+    writeFileSync(join(root, "src", "old.ts"), "console.log('x');\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "sub");
+    git("rm", "-q", "src/old.ts");
+    mkdirSync(join(root, "src"), { recursive: true });
+    const nested = Bun.spawnSync(
+      [process.execPath, join(import.meta.dir, "adr-rules-check.ts"), "old.ts"],
+      {
+        cwd: join(root, "src"),
+        env: {
+          ...process.env,
+          RULES: join(import.meta.dir, "fixtures/adr-rules.yaml"),
+          STRICT: "0",
+        },
+      },
+    );
+    expectSpawnExit(nested, 0);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -480,6 +480,42 @@ test("workflow lint treats issue_comment and workflow_run as privileged and thei
       0,
     ]);
 });
+test("workflow lint recognizes escaped and mapped issue_comment and workflow_run triggers when parsed", () => {
+  const head = `\${{ github.event.workflow_run.head_sha }}`;
+  for (const on of [
+    '"issue_\\u0063omment"',
+    '{ "workflow_\\u0072un": { workflows: [ci], types: [completed] } }',
+    '[push, "workflow_\\u0072un"]',
+  ]) {
+    const path = written(
+      "escaped.yml",
+      `on: ${on}\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - run: make test\n`,
+    );
+    expect([on, prTargetSafety([path], {}).code]).toEqual([on, 1]);
+  }
+});
+test("workflow lint pairs a checkout with an execution path inside one job", () => {
+  const head = `\${{ github.event.pull_request.head.sha }}`;
+  const lint = (jobs: string) =>
+    prTargetSafety(
+      [
+        written(
+          "jobs.yml",
+          `on:\n  pull_request:\n  workflow_run:\n    workflows: [ci]\njobs:\n${jobs}`,
+        ),
+      ],
+      {},
+    ).code;
+  const checkHead = `  check:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: '${head}' }\n      - uses: org/tool@v1\n`;
+  const runBase = `  release:\n    steps:\n      - uses: actions/checkout@v4\n        with: { ref: main }\n      - run: make release\n`;
+  expect(lint(checkHead + runBase)).toBe(0);
+  expect(lint(`${checkHead}      - run: make test\n${runBase}`)).toBe(1);
+  expect(
+    lint(
+      `  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: { ref: '${head}' }\n`,
+    ),
+  ).toBe(1);
+});
 test("review heading needs a boundary after Review", () => {
   const artifact = (heading: string) =>
     written(

@@ -92,3 +92,16 @@ export function readYaml(path: string): YamlFile | { error: string } {
     return { error: `cannot parse ${path} as YAML: ${String(e)}` };
   }
 }
+/** A parsed workflow's jobs, each read on its own: a job runs on its own
+ * runner with its own secrets. A document without a `jobs:` mapping is one. */
+export function workflowJobs(doc: unknown): unknown[] {
+  const jobs = (doc as { jobs?: unknown } | null)?.jobs;
+  return jobs && typeof jobs === "object" ? Object.values(jobs) : [doc];
+}
+/** The events a parsed workflow's `on:` names, in scalar, list or map form. */
+export function workflowEvents(doc: unknown): string[] {
+  const on = (doc as { on?: unknown } | null)?.on;
+  if (typeof on === "string") return [on];
+  if (Array.isArray(on)) return on.map(String);
+  return on && typeof on === "object" ? Object.keys(on) : [];
+}

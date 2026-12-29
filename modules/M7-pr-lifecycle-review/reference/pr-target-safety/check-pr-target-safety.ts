@@ -21,7 +21,8 @@
 //   2. it checks out a ref it cannot show to be the base (a `ref:`/`repository:`
 //      value naming a `pull/` ref or holding any expression outside the base
 //      side of the pull request or the repository; the list is in the README), AND
-//   3. it has an execution path: a `run:` step or a local `uses: ./` action.
+//   3. the same job has an execution path: a `run:` step, a local `uses: ./`
+//      action, or a call to a reusable workflow with that input.
 // High-recall by design: a false positive is a two-line review; a false
 // negative is a leaked secret. A workflow that omits any of the three passes.
 // Workflows are read through the shared reader in lib/workflows.ts (js-yaml);

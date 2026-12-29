@@ -30,7 +30,9 @@ refused with the could-not-check exit code, never read as a warning.
 
 ```sh
 # check specific files (in a hook/CI, the staged/changed code files)
-RULES=.adr-rules.yaml bun adr-rules-check.ts $(git diff --cached --name-only --diff-filter=ACMR)
+list="$(mktemp)" &&
+  git diff --cached --name-only -z --no-renames --diff-filter=ACMT > "$list" &&
+  RULES=.adr-rules.yaml xargs -0 bun adr-rules-check.ts < "$list"
 
 # fail on warnings too
 STRICT=1 RULES=.adr-rules.yaml bun adr-rules-check.ts <files...>
@@ -47,6 +49,18 @@ reports how many rules and files it read. Binary files are skipped for
 deny-on-match rules. The interpreter reads `pattern_rules` line by line rather
 than through a YAML parser, so keep each field on one line in the shape the
 template shows; a field it does not know is refused rather than ignored.
+
+The file list goes through a file, so a failed `git diff` stops the hook
+instead of passing the checker no files, and NUL-delimited, so a name with
+spaces or glob characters stays one argument. The checker reads each named
+file from the working tree, so an unstaged edit can differ from the staged
+content; CI checks the committed tree.
+
+The checker imports the shared could-not-check helper by a path relative to
+its own file (`../../../../lib/findings.ts`). Run it from a Jig checkout
+pinned to one commit, as the [mappings](../../mappings.md) recipes do, or keep
+that layout in a vendored copy: `lib/` and this directory at
+`modules/M5-adr-practice/reference/decisions-to-checks/`.
 
 Wire it into pre-commit over the changed code files (fast feedback) and into CI
 as the authority (see [`../../mappings.md`](../../mappings.md)).
