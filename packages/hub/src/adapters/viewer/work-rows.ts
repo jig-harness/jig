@@ -51,6 +51,7 @@ import {
 } from "./merge-facts.ts";
 import {
   askedRoundText,
+  dueCard,
   heldBackText,
   redBaseSince,
   refusalText,
@@ -322,9 +323,12 @@ function unansweredReason(
   const said = [...(isSaid ? [] : held), ...askedRoundText(work)];
   const place = placeText(work);
   const whole = [...unanswered, ...said, ...place];
+  const lead = [NO_ANSWER, ...unread];
+  const short = dueCard(work, MAX_REASON - lengthOf(lead) - 1, said[0]);
+  if (short) said[0] = short;
   return lengthOf(whole) <= MAX_REASON
     ? whole.join(" ")
-    : fitted([NO_ANSWER, ...unread, ...said], [], place);
+    : fitted([...lead, ...said], [], place);
 }
 
 /** The first sentence of a wait that reached a person, and what follows it. The

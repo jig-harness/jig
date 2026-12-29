@@ -53,6 +53,34 @@ export async function forwardAsAlice(
   });
 }
 
+const RESTART_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ConnectionRefused",
+  "ConnectionClosed",
+  "FailedToOpenSocket",
+]);
+
+function errorCode(value: unknown): string | undefined {
+  return typeof value === "object" &&
+    value !== null &&
+    "code" in value &&
+    typeof value.code === "string"
+    ? value.code
+    : undefined;
+}
+
+function isRestartError(cause: unknown): boolean {
+  const code =
+    errorCode(cause) ??
+    (typeof cause === "object" && cause !== null && "cause" in cause
+      ? errorCode(cause.cause)
+      : undefined);
+  return code !== undefined && RESTART_CODES.has(code);
+}
+
 /** Tells the routes of open pages when a test restarts their Hub. */
 export function hubRestarts() {
   let begun = 0;
@@ -93,7 +121,7 @@ export function routeAsAlice(
         body: Buffer.from(await response.arrayBuffer()),
       }))
       .catch((cause: unknown) => {
-        if (isCutOff?.()) return undefined;
+        if (isCutOff?.() && isRestartError(cause)) return undefined;
         throw cause;
       });
     await (reply ? route.fulfill(reply) : route.abort("connectionrefused"));

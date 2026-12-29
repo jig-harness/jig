@@ -258,6 +258,9 @@ export class MergeActions {
   get busy(): boolean {
     return this.#sending;
   }
+  get showsUnanswered(): boolean {
+    return !this.root.hidden && this.#live && Boolean(this.#target?.unanswered);
+  }
 
   /** Why the Hub's answer brings no Merge button, once it is here: facts from
    * GitHub are missing or old, or what stands here says why. A merge under way

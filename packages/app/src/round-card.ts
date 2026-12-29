@@ -41,7 +41,15 @@ const STOPPED: readonly (readonly [string, string])[] = [
   ],
   [
     "Every machine needs an update",
-    "Jig starts no repair of this conflict because every machine needs an update first; whoever runs one has to install it.",
+    "Jig starts no repair because every machine needs an update first; whoever runs one has to install it.",
+  ],
+  [
+    "No runner allowed by dispatch.allowed_providers",
+    "No runner allowed by dispatch.allowed_providers serves this work; a machine has to offer one, or a person can edit .config/jig.yaml.",
+  ],
+  [
+    "Jig could not use base-branch settings",
+    "Jig could not read or use the repository’s settings on the base branch; a person can check .config/jig.yaml.",
   ],
   [
     "No machine took the repair round that is due",

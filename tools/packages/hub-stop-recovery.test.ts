@@ -172,18 +172,30 @@ function* stoppedRounds() {
       baseBranch: "main",
       checks: isOnChecks ? [check] : [],
     };
+    const refusals = [
+      undefined,
+      "Every machine that serves this repository needs an update before it can take this.",
+      "No runner allowed by dispatch.allowed_providers serves this work.",
+      "The Hub could not read dispatch.allowed_providers from the managed base branch.",
+      "The base branch's .config/jig.yaml is invalid. The Hub could not read dispatch.allowed_providers.",
+    ];
     for (const waitSinceMs of [undefined, 0])
       for (const reason of [undefined, ...Object.keys(HELD_BACK)])
-        yield {
-          decision,
-          waitSinceMs,
-          heldBack: reason && { reason, sinceMs: 0 },
-        };
+        for (const baseRefusal of reason === "due" ||
+        reason === "machines-outdated"
+          ? refusals
+          : [undefined])
+          yield {
+            decision,
+            waitSinceMs,
+            heldBack: reason && { reason, sinceMs: 0 },
+            order: baseRefusal ? { baseRefusal } : undefined,
+          };
   }
 }
 
 test("the page has words for every card about stopped rounds that the Hub can write", () => {
-  const cards = [...stoppedRounds()].flatMap(({ heldBack, ...repair }) =>
+  const cards = [...stoppedRounds()].flatMap(({ heldBack, order, ...repair }) =>
     roundEntries(
       {
         workId: PULL_WORK,
@@ -192,6 +204,7 @@ test("the page has words for every card about stopped rounds that the Hub can wr
         changedAtMs: 0,
         repair,
         heldBack,
+        order,
       } as unknown as Parameters<typeof roundEntries>[0],
       REPO,
       false,

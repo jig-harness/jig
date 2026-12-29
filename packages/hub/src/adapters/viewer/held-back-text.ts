@@ -101,14 +101,27 @@ const refusalOf = ({ attempt, offeredUntilMs, order }: WorkItem) =>
     ? order?.baseRefusal
     : undefined;
 
-/** The same for a round that is due. What holds it back then is this and no
- * missing machine. */
-function heldBackCause(work: WorkItem): string | undefined {
+const OUTDATED = "Every machine needs an update before it can take this";
+const SETTINGS = "Jig could not use base-branch settings";
+const DUE_TEXT = "No machine took the repair round that is due";
+/** What holds a due round back, for Work, Merge and the Inbox card. */
+export function dueCard(work: WorkItem, max?: number, full?: string) {
   const { heldBack, repair } = work;
   const isDue =
     heldBack?.reason === "due" || heldBack?.reason === "machines-outdated";
-  return isDue && repair?.asked?.state !== "read" ? refusalOf(work) : undefined;
+  if (!isDue || repair?.asked?.state === "read") return undefined;
+  if (max !== undefined && (!full || full.length <= max)) return undefined;
+  const at = (card: string, who: string) =>
+    max ? `${card} since ${minute(heldBack.sinceMs)}; ${who}` : card;
+  const cause = refusalOf(work);
+  if (cause?.includes("needs an update"))
+    return at(OUTDATED, "whoever runs one has to install it.");
+  if (cause?.startsWith("No runner allowed"))
+    return "No runner allowed by dispatch.allowed_providers serves this";
+  if (cause) return at(SETTINGS, "a person can check .config/jig.yaml.");
+  return heldBack.reason === "machines-outdated" ? OUTDATED : DUE_TEXT;
 }
+const heldBackCause = (work: WorkItem) => dueCard(work) && refusalOf(work);
 
 /** The refusal by itself, unless it stands with what holds the round back. */
 export function refusalText(work: WorkItem): string[] {

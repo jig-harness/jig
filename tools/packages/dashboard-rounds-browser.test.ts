@@ -154,3 +154,73 @@ test("after One more round every page says what the round waits for and that it 
   }
   // Full packages/app build plus Chromium over three pages.
 }, 120_000);
+
+test("routeAsAlice aborts only restart-caused connection errors, not unrelated errors after a restart", async () => {
+  const restarts = hubRestarts();
+  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const closedOrigin = server.url.origin;
+  await server.stop(true);
+
+  let handler: ((route: unknown) => Promise<void>) | undefined;
+  const page = {
+    route: async (_url: string, fn: (route: unknown) => Promise<void>) => {
+      handler = fn;
+    },
+  };
+  await routeAsAlice(
+    page as never,
+    {
+      listeners: {
+        auth: { origin: closedOrigin },
+        feed: { origin: closedOrigin },
+      },
+    } as never,
+    PAGE,
+    restarts,
+  );
+  const run = async (opts: {
+    url?: string;
+    postData?: string | null;
+    allHeaders?: () => Promise<Record<string, string>>;
+  }) => {
+    let aborted: string | undefined;
+    if (!handler) throw new Error("expected route handler");
+    await handler({
+      request: () => ({
+        url: () => opts.url ?? `${ORIGIN}/feed/changes`,
+        method: () => "POST",
+        allHeaders: opts.allHeaders ?? (async () => ({})),
+        postData: () => opts.postData ?? null,
+      }),
+      fulfill: async () => undefined,
+      abort: async (code: string) => {
+        aborted = code;
+      },
+    });
+    return aborted;
+  };
+
+  // Without a restart, ECONNREFUSED throws.
+  await expect(run({})).rejects.toThrow();
+
+  // During a restart, ECONNREFUSED is aborted as connectionrefused.
+  await restarts.during(async () => {
+    expect(await run({})).toBe("connectionrefused");
+  });
+
+  // During a restart, a malformed JSON payload (SyntaxError) is NOT swallowed.
+  await restarts.during(async () => {
+    await expect(run({ postData: "{bad-json" })).rejects.toThrow(SyntaxError);
+  });
+
+  // During a restart, a timeout error is NOT swallowed.
+  await restarts.during(async () => {
+    await expect(
+      run({
+        allHeaders: async () => {
+          throw new DOMException("The operation timed out.", "TimeoutError");
+        },
+      }),
+    ).rejects.toThrow("The operation timed out.");
+  });
+});

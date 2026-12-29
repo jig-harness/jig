@@ -9,7 +9,6 @@ import type { EffectTarget, ViewerInboxItem } from "@jig/protocol/contract";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { RoundDecision } from "../../drives/round.ts";
 import type { RecoveredHubStorage, WorkItem } from "../../storage/index.ts";
-import type { HeldReason } from "../../storage/held-back.ts";
 import { RESULT_AWAY_MS } from "../../storage/lapse.ts";
 import { prepareFrom } from "../../storage/prepare-items.ts";
 import { sharedCheckKey } from "../../storage/standing-waits.ts";
@@ -32,6 +31,7 @@ import {
   ROUND_WAIT_EXPIRED,
   time,
 } from "./attempt-facts.ts";
+import { dueCard } from "./held-back-text.ts";
 import {
   inConflict,
   isLiveAttempt,
@@ -309,22 +309,13 @@ function withSharedCards(entries: readonly RankedItem[]): RankedItem[] {
 
 type ExpiredWait = Extract<RoundDecision, { readonly reason: "wait-expired" }>;
 
-/** What the machines keep back although Jig read the pull request. */
-const MACHINES_LACK: Partial<Record<HeldReason, string>> = {
-  due: "No machine took the repair round that is due",
-  "machines-outdated":
-    "Every machine needs an update before one can repair its conflict",
-};
-
 /** Which wait ended without a change, and the checks it waited for. A pull
  * request that Jig could not read says nothing about its repairs, so its card
  * says since when. */
-function expiredText(
-  { repair, heldBack }: WorkItem,
-  expired: ExpiredWait,
-): string {
-  const lacking = heldBack && MACHINES_LACK[heldBack.reason];
+function expiredText(work: WorkItem, expired: ExpiredWait): string {
+  const lacking = dueCard(work);
   if (lacking) return `${lacking} — needs a person`;
+  const { repair } = work;
   if (expired.waitingFor === "evidence" && repair?.waitSinceMs !== undefined)
     return `Jig could not read enough of it from GitHub since ${time(repair.waitSinceMs)} — needs a person`;
   const checks = "checks" in expired ? expired.checks : [];

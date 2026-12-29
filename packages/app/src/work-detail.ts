@@ -732,7 +732,7 @@ export class WorkDetail {
         h("h2", "", row.title ?? recordId(row)),
         mergeIdentity(row),
         mergeStanding(row, ready, state.now),
-        ready || !row.reason || unansweredMerge(row)
+        ready || !row.reason || this.#merge.showsUnanswered
           ? undefined
           : reasonText(row.reason),
         this.#merge.root,
@@ -897,6 +897,7 @@ export class WorkDetail {
       this.#route,
       this.#pick,
       status,
+      this.#merge.showsUnanswered,
       this.#affected(row),
       (approval?.expiresAtMs ?? 0) > state.now,
       this.#show,
