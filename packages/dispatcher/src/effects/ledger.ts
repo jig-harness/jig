@@ -21,7 +21,7 @@ import {
   HubRefusal,
 } from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
-import { RateLimited } from "../publisher/problem.ts";
+import { RATE_LIMITS, RateLimited } from "../publisher/problem.ts";
 import type { EffectHub } from "./hub.ts";
 import {
   type AppliedProof,
@@ -177,7 +177,6 @@ const isIsolated = ({ target }: Effect, extra?: ReadonlySet<string>): boolean =>
   (extra?.has(target.model) === true ||
     ISOLATED_MODELS.some((pattern) => pattern.test(target.model)));
 
-const RATE_LIMITS = new Set(["Linear rate limit", "GitHub rate limit"]);
 const RATE_REFUSALS = {
   "tracker.write": "tracker-http-rejected",
   "forge.write": "forge-http-rejected",

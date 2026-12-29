@@ -14,6 +14,7 @@ import {
   type StoredToken,
 } from "@jig/protocol/token-file";
 
+import { type JiraSettings, jiraSettings } from "./jira-settings.ts";
 import { type LinearSettings, linearSettings } from "./linear-settings.ts";
 import { mergeSettings, type MergeSettings } from "./merge-settings.ts";
 import {
@@ -44,6 +45,8 @@ export interface PublisherSettings {
   readonly followupApproval?: boolean;
   readonly merge?: MergeSettings;
   readonly linear?: LinearSettings;
+  /** Read and checked; nothing works on a Jira issue yet. */
+  readonly jira?: JiraSettings;
   /** The owner may give that approval in the dashboard. */
   readonly dashboardApproval?: boolean;
   /** Both addresses of one GitHub server, so that the repository it describes
@@ -64,6 +67,7 @@ const FIELDS = [
   "server",
   "merge",
   "linear",
+  "jira",
 ];
 const SLUG = /^[a-z0-9-]{1,39}\/(?!\.{1,2}$)[a-z0-9._-]{1,100}$/;
 const PERSON = /^[^\p{Cc}<>]{1,128}$/u;
@@ -108,6 +112,12 @@ function approvalsOf(settings: Record<string, unknown>) {
   };
 }
 
+/** The files that a host which sends merges keeps for it. */
+const mergeSecrets = (merge: MergeSettings | undefined): readonly string[] =>
+  merge?.send
+    ? [...Object.values(merge.tokenFiles), merge.frontSecretFile]
+    : [];
+
 export function parseSettings(text: string): PublisherSettings {
   let value: unknown;
   try {
@@ -134,9 +144,15 @@ export function parseSettings(text: string): PublisherSettings {
   const tokenFiles = ownerFiles(settings, owners);
   const merge = mergeSettings(settings.merge, tokenFiles);
   const linear = linearSettings(settings.linear, repositories);
+  const jira = jiraSettings(settings.jira, repositories, [
+    ...Object.values(tokenFiles),
+    ...mergeSecrets(merge),
+    ...Object.values(linear ?? {}).map(({ tokenFile }) => tokenFile),
+  ]);
   return {
     ...(merge ? { merge } : {}),
     ...(linear ? { linear } : {}),
+    ...(jira ? { jira } : {}),
     ...approvalsOf(settings),
     repositories,
     resolveThreads,
@@ -145,6 +161,9 @@ export function parseSettings(text: string): PublisherSettings {
     forge: forgeOf(server),
   };
 }
+
+/** A private file that is not there, as against one that is not private. */
+class MissingFile extends SettingsProblem {}
 
 /** A file of this account that no one else can read, as the token and the
  * settings must be. Returns contents plus canonical `(dev, ino)` identity. */
@@ -155,8 +174,11 @@ function readPrivateWithIdentity(path: string): {
   let file: number;
   try {
     file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  } catch {
-    throw new SettingsProblem("A private file of the publisher cannot be read");
+  } catch (error) {
+    const isMissing =
+      error instanceof Error && "code" in error && error.code === "ENOENT";
+    const Problem = isMissing ? MissingFile : SettingsProblem;
+    throw new Problem("A private file of the publisher cannot be read");
   }
   try {
     const { mode, uid, dev, ino } = fstatSync(file);
@@ -176,6 +198,50 @@ function readPrivateWithIdentity(path: string): {
 const readPrivate = (path: string): string =>
   readPrivateWithIdentity(path).text;
 
+/** What a token file holds; undefined when there is none. */
+function heldToken(path: string) {
+  try {
+    const { text, identity } = readPrivateWithIdentity(path);
+    const stored = parseToken(text);
+    if (!stored)
+      throw new SettingsProblem("The token file does not hold one token");
+    return { token: stored.token, identity };
+  } catch (error) {
+    if (error instanceof MissingFile) return undefined;
+    throw error;
+  }
+}
+
+/** Throws unless each Jira site has a token file and a token that nothing else
+ * has. A sign-in that ends takes its file away, which stops this site's work
+ * and not the whole host. `files` and `tokens` are those of Linear. */
+function checkJiraTokens(
+  { jira = {}, tokenFiles, merge }: PublisherSettings,
+  files: Set<string>,
+  tokens: Set<string>,
+): void {
+  const others = [
+    ...Object.values(tokenFiles),
+    ...(merge?.send ? Object.values(merge.tokenFiles) : []),
+  ];
+  for (const file of others) {
+    const held = heldToken(file);
+    if (!held) continue;
+    files.add(held.identity);
+    tokens.add(held.token);
+  }
+  for (const { tokenFile } of Object.values(jira)) {
+    const held = heldToken(tokenFile);
+    if (!held) continue;
+    if (files.has(held.identity) || tokens.has(held.token))
+      throw new SettingsProblem(
+        "Each Jira site must use its own distinct token file and credential",
+      );
+    files.add(held.identity);
+    tokens.add(held.token);
+  }
+}
+
 export function readSettings(path: string): PublisherSettings {
   const settings = parseSettings(readPrivate(path));
   const seenFiles = new Set<string>();
@@ -192,6 +258,7 @@ export function readSettings(path: string): PublisherSettings {
     seenFiles.add(identity);
     seenTokens.add(stored.token);
   }
+  if (settings.jira) checkJiraTokens(settings, seenFiles, seenTokens);
   return settings;
 }
 
