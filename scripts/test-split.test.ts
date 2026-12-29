@@ -137,6 +137,8 @@ test("a filter names one directory or one file, and patterns replace the configu
     "a.test.ts",
     "sub/deep/c.spec.mjs",
   ]);
+  expect(testFiles(suite, ["./sub/", "./sub/deep/"], [])).toEqual(sub);
+  expect(testFiles(suite, ["./gone/", "./gone.test.ts"], [])).toEqual([]);
   expect(testFiles(suite, [], ["sub/**", "subway/**"])).toEqual(
     all.slice(0, 2),
   );
@@ -186,6 +188,59 @@ test("an ignored folder leaves out its whole tree, as in Bun", () => {
   }
 });
 
+test("a filter reaches into an ignored folder, not to an ignored file, as in Bun", () => {
+  const at = tree("asked", [
+    "vendor/b.test.ts",
+    "vendor/deep/c.test.ts",
+    "src/d.test.ts",
+  ]);
+  for (const [filters, pattern, left] of [
+    [
+      ["./vendor/", "./src/"],
+      "vendor",
+      ["src/d.test.ts", "vendor/b.test.ts", "vendor/deep/c.test.ts"],
+    ],
+    [
+      ["./vendor/deep/", "./src/"],
+      "vendor",
+      ["src/d.test.ts", "vendor/deep/c.test.ts"],
+    ],
+    [
+      ["./vendor/", "./vendor/deep/"],
+      "vendor/deep",
+      ["vendor/b.test.ts", "vendor/deep/c.test.ts"],
+    ],
+    [["./vendor/", "./src/"], "vendor/**", ["src/d.test.ts"]],
+    [["./vendor/b.test.ts", "./src/"], "vendor/b.test.ts", ["src/d.test.ts"]],
+  ] as const) {
+    const said = `${filters.join(" ")} without ${pattern}`;
+    expect(testFiles(at, filters, [pattern]), said).toEqual([...left]);
+    const ran = Bun.spawnSync(
+      [process.execPath, "test", ...ignoring([pattern]), ...filters],
+      { cwd: at, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(ran, 0, said);
+    expect(ran.stderr.toString(), said).toContain(`across ${left.length} file`);
+  }
+});
+
+test("a filter names one path, not those that begin like it", () => {
+  const at = tree("alike", [
+    "a.test.ts",
+    "a.test.tsx",
+    "sub/b.test.ts",
+    "subway/c.test.ts",
+  ]);
+  expect(testFiles(at, ["./a.test.tsx", "./sub/"], [])).toEqual([
+    "a.test.tsx",
+    "sub/b.test.ts",
+  ]);
+  expect(testFiles(at, ["./a.test.ts", "./subway/"], [])).toEqual([
+    "a.test.ts",
+    "subway/c.test.ts",
+  ]);
+});
+
 test("where Bun follows a link or a configured root there is no list", () => {
   const linked = tree("linked", ["a.test.ts"]);
   expect(testFiles(linked, [], [])).toEqual(["a.test.ts"]);
@@ -223,6 +278,7 @@ test("only a plain path is read as a filter", () => {
     "../sub/",
     "./sub/../sub/",
     "./.hidden/",
+    "./sub/node_modules/g/",
     "./sub//deep/",
     "././sub/",
     "/sub/",

@@ -242,6 +242,8 @@ function usualTime(timings: Timings): number {
   return times[Math.floor(times.length / 2)] ?? 0;
 }
 
+const byPath = (a: string, b: string): number => (a < b ? -1 : 1);
+
 /**
  * The files of `files` that `shard` takes, the slowest first.
  *
@@ -261,7 +263,7 @@ export function shareOf(
   const usual = usualTime(timings);
   const timed = files
     .map((file) => ({ file, time: timings.get(file) ?? usual }))
-    .sort((a, b) => b.time - a.time || (a.file < b.file ? -1 : 1));
+    .sort((a, b) => b.time - a.time || byPath(a.file, b.file));
   const shards = Array.from({ length: count }, () => ({
     time: 0,
     files: [] as string[],
@@ -287,12 +289,12 @@ export function shareOf(
 /**
  * Whether `testFiles` reads a filter as Bun does: a directory as `./dir/` or a
  * test file as `./dir/name.test.ts`, the forms CI's legs use. Bun matches most
- * others anywhere in a path, and looks into a hidden directory only when a
- * filter names it.
+ * others anywhere in a path, and looks into a hidden directory or
+ * `node_modules` only when a filter names it.
  */
 export const plainPath = (filter: string): boolean =>
   /^\.\/[^/]/.test(filter) &&
-  !/\/[./]/.test(filter) &&
+  !/\/(?:[./]|node_modules\/)/.test(filter) &&
   (filter.endsWith("/") || TEST_FILE.test(filter));
 
 /** Whether Bun would read `path` from a list of files as it is: it trims each line. */
@@ -313,45 +315,41 @@ function ignoredBy(patterns: readonly string[]): (path: string) => boolean {
 
 /** What Bun looks at in `folder`: files named as tests, and links and folders unless hidden. */
 const entriesOf = (folder: string) =>
-  (existsSync(folder)
-    ? readdirSync(folder, { withFileTypes: true })
-    : []
-  ).filter((entry) =>
+  readdirSync(folder, { withFileTypes: true }).filter((entry) =>
     entry.isFile()
       ? TEST_FILE.test(entry.name)
       : !entry.name.startsWith(".") && entry.name !== "node_modules",
   );
 
-/** The test files below `folders`, or null when a link leads on from there. */
-function testsBelow(
-  cwd: string,
-  folders: readonly string[],
+/** Whether Bun looks at a path, from the filters and the ignored paths. */
+function searchedBy(
+  filters: readonly string[],
   ignored: (path: string) => boolean,
-): string[] | null {
-  const files: string[] = [];
-  const pending = [...folders];
-  for (const folder of pending)
-    for (const entry of entriesOf(join(cwd, folder))) {
-      const path = `${folder}${entry.name}`;
-      if (ignored(path)) continue;
-      if (entry.isSymbolicLink()) return null;
-      if (entry.isDirectory()) pending.push(`${path}/`);
-      else files.push(path);
-    }
-  return files;
+): (path: string, file: boolean) => boolean {
+  // Each ends in a slash, so that only whole names are compared.
+  const wanted = filters.length
+    ? filters.map((filter) => `${filter.replace(/^\.\/|\/$/g, "")}/`)
+    : [""];
+  return (path, file) => {
+    const at = `${path}/`;
+    // Bun searches a folder that a filter names even when it is ignored.
+    if (!file && wanted.some((filter) => filter.startsWith(at))) return true;
+    return wanted.some((filter) => at.startsWith(filter)) && !ignored(path);
+  };
 }
 
-/** What `bunfig.toml` below `cwd` says about where the tests are. */
-function testConfig(cwd: string): {
-  root?: string;
-  pathIgnorePatterns?: string[];
-} {
+/** What `bunfig.toml` below `cwd` says about where the tests are, with `ignore` before its patterns. */
+function testConfig(
+  cwd: string,
+  ignore: readonly string[],
+): { root: string | undefined; patterns: readonly string[] } {
   const bunfig = join(cwd, "bunfig.toml");
-  if (!existsSync(bunfig)) return {};
-  const { test } = Bun.TOML.parse(readFileSync(bunfig, "utf8")) as {
+  if (!existsSync(bunfig)) return { root: undefined, patterns: ignore };
+  const { test = {} } = Bun.TOML.parse(readFileSync(bunfig, "utf8")) as {
     test?: { root?: string; pathIgnorePatterns?: string[] };
   };
-  return test ?? {};
+  const { root, pathIgnorePatterns = [] } = test;
+  return { root, patterns: ignore.length ? ignore : pathIgnorePatterns };
 }
 
 /**
@@ -369,19 +367,20 @@ export function testFiles(
   filters: readonly string[],
   ignore: readonly string[],
 ): string[] | null {
-  const { root, pathIgnorePatterns = [] } = testConfig(cwd);
+  const { root, patterns } = testConfig(cwd, ignore);
   if (root !== undefined) return null;
-  const ignored = ignoredBy(ignore.length ? ignore : pathIgnorePatterns);
-  const wanted = filters.map((filter) => filter.slice("./".length));
-  const folders = wanted.filter((path) => path.endsWith("/"));
-  const below = testsBelow(cwd, wanted.length ? folders : [""], ignored);
-  if (!below) return null;
-  const named = wanted.filter(
-    (path) =>
-      !path.endsWith("/") && existsSync(join(cwd, path)) && !ignored(path),
-  );
-  const found = [...new Set([...below, ...named])];
-  return found.every(listable) ? found.sort((a, b) => (a < b ? -1 : 1)) : null;
+  const searched = searchedBy(filters, ignoredBy(patterns));
+  const files: string[] = [];
+  const folders = [""];
+  for (const folder of folders)
+    for (const entry of entriesOf(join(cwd, folder))) {
+      const path = folder + entry.name;
+      if (!searched(path, entry.isFile())) continue;
+      if (entry.isSymbolicLink()) return null;
+      if (entry.isFile()) files.push(path);
+      else folders.push(`${path}/`);
+    }
+  return files.every(listable) ? files.sort(byPath) : null;
 }
 
 /** The options CI's sharded legs give; any other may change which files Bun runs. */
