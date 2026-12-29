@@ -929,7 +929,7 @@ export function effectLedger(options: LedgerOptions) {
       const [later] = sent;
       if (!later) return outcome;
       const { spent, shown } = later;
-      const end = shown();
+      const end = (async () => shown())();
       await end.catch(() => undefined);
       return await inTurn(() => {
         inFlight.delete(spent.tryId);

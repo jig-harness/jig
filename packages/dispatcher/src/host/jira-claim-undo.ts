@@ -79,17 +79,16 @@ async function transitionBack(
   signal: AbortSignal,
 ): Promise<string> {
   const offered = await client.transitions(itemId, signal);
-  const back = offered.filter(
-    ({ toStatusId, fields }) =>
-      toStatusId === statusId &&
-      fields.every(({ required, hasDefault }) => !required || hasDefault),
+  const [only, second] = offered.filter(
+    ({ toStatusId }) => toStatusId === statusId,
   );
-  const [only, second] = back;
-  if (!only || second)
+  if (second)
+    throw new Stays("Jira offers several transitions back to the old status");
+  if (
+    !only?.fields.every(({ required, hasDefault }) => !required || hasDefault)
+  )
     throw new Stays(
-      only
-        ? "Jira offers several transitions back to the old status"
-        : "Jira offers no transition back to the old status that Jig can make",
+      "Jira offers no transition back to the old status that Jig can make",
     );
   return only.id;
 }
@@ -299,6 +298,12 @@ export async function undoJiraClaim(
     }
 
     async function undoMarker() {
+      // A field's undo that may still land must not meet another's claim.
+      const open = sent().find(({ field }) => record.undo?.[field] === "sent");
+      if (open)
+        throw new Stays(
+          `It stays until Jira shows whether Jig's undo of the ${open.field} arrived`,
+        );
       const isGone =
         record.undo?.marker !== "sent" &&
         (await soon(async () => {

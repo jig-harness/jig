@@ -176,6 +176,7 @@ test("a status without a way back stays, and the rest is taken back", async () =
     [[], "offers no transition back"],
     [[back("5", required)], "offers no transition back"],
     [[back("5"), back("6")], "offers several transitions back"],
+    [[back("5"), back("6", required)], "offers several transitions back"],
     [[{ ...back("5"), to: status("done") }], "offers no transition back"],
   ] as const) {
     await using it = await taken();
@@ -248,9 +249,12 @@ test.each(UNDO.map((name, at) => [name, at] as const))(
       if (hasArrived) site.jira.state.afterWrite = lose;
       else site.jira.state.beforeWrite = lose;
       const part = PARTS[at] ?? "marker";
+      const waiting = part === "marker" ? [part] : [part, "marker" as const];
       const left = await undo(on);
-      expect(partsOf(left)).toEqual(hasArrived ? [] : [part]);
-      expect(it.writes()).toEqual(UNDO);
+      expect(partsOf(left)).toEqual(hasArrived ? [] : waiting);
+      // The marker keeps others off the issue while a write may still land.
+      const inTime = hasArrived || part === "marker" ? UNDO : UNDO.slice(0, 2);
+      expect(it.writes()).toEqual([...inTime]);
       expect(on.record.undo?.[part]).toBe(hasArrived ? "done" : "sent");
       if (hasArrived) continue;
       expect(left[0]?.reason).toContain("does not send it again");
@@ -259,8 +263,8 @@ test.each(UNDO.map((name, at) => [name, at] as const))(
         119_000,
       );
       site.jira.state.beforeWrite = undefined;
-      expect(partsOf(await undo(on))).toEqual([part]);
-      expect(it.writes()).toEqual(UNDO);
+      expect(partsOf(await undo(on))).toEqual(waiting);
+      expect(it.writes()).toEqual([...inTime]);
       // It arrives late after all.
       const { jira } = site;
       if (part === "status") jira.change(ISSUE, { status: status("new") }, US);
@@ -320,7 +324,7 @@ test("history that comes late delays the undo; two minutes late, a person looks"
     await using it = await taken();
     it.site.jira.state.historyLagMs = lagMs;
     const left = await undo(it.on);
-    expect(partsOf(left)).toEqual(isDone ? [] : ["status", "assignee"]);
+    expect(partsOf(left)).toEqual(isDone ? [] : [...PARTS]);
     expect(new Set(it.writes()).size).toBe(it.writes().length);
   }
 });
@@ -582,7 +586,7 @@ test("only a new entry of our own on this very field shows an undo", async () =>
     };
   };
   const expectOpen = async (on: Claimer) => {
-    expect(partsOf(await undo(on))).toEqual(["assignee"]);
+    expect(partsOf(await undo(on))).toEqual(["assignee", "marker"]);
     expect(on.record.undo?.assignee).toBe("sent");
   };
   // A person takes the assignee away at the same moment.

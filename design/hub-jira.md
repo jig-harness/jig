@@ -297,8 +297,9 @@ while it still holds the lease. Each part is done or left by itself.
   write. A marker that is new there starts the look again. So a person's change
   can be replaced only between the last read of the issue and the write.
 - **The status** goes back only if Jira offers exactly one transition to the old
-  one that needs nothing filled in. **The marker** goes only if the comment still
-  has exactly Jig's words.
+  one, and that one needs nothing filled in. **The marker** goes only if the
+  comment still has exactly Jig's words, and stays while the undo of a field may
+  still arrive, because it keeps other servers off the issue.
 - **The record is on disk before each write.** The Hub admits a write of one name
   once for each attempt, and the claim has used the names, so an undo has no
   entry in the ledger; the claim's own record takes its place. An undo without an

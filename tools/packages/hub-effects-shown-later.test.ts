@@ -200,6 +200,26 @@ test("an end that nobody can tell goes to the owner, and one that is told is kep
   }
 });
 
+test("a wait that fails at its very start is settled like any other", async () => {
+  await using on = await attemptOnHub();
+  let looks = 0;
+  using ledger = on.open({
+    observe() {
+      looks += 1;
+      return undefined;
+    },
+  });
+  const outcome = await ledger.performShownLater(on.lease, push, async () => ({
+    shown() {
+      throw new Error("broken");
+    },
+  }));
+  expect(outcome).toMatchObject({ state: "uncertain", reported: true });
+  looks = 0;
+  expect(await ledger.recover()).toHaveLength(1);
+  expect(looks).toBe(1);
+});
+
 test("a process that ends meanwhile leaves the write to the next one", async () => {
   await using on = await attemptOnHub();
   {
