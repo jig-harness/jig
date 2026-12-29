@@ -282,8 +282,7 @@ export function hostAttempts(
     }
   }
 
-  /** The same for an attempt that is claimed. It has started nothing, so it
-   * waits for a runner and is not given up. */
+  /** The same for a claimed attempt: it waits for a runner and is not given up. */
   async function waitForSignIn(
     { seat, grant }: Claimed,
     signal: AbortSignal,
