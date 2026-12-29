@@ -191,6 +191,12 @@ main > .band:last-child {
   border-bottom: 0;
 }
 
+@media (width <= 620px) {
+  .band {
+    padding-block: 38px;
+  }
+}
+
 /* A band's or a page's heading beside its one paragraph. */
 .head-row {
   display: flex;
@@ -629,6 +635,20 @@ h3.display {
   cursor: pointer;
   flex: none;
   white-space: nowrap;
+}
+
+/* A thumb gets more than the drawn button: the press counts around it. */
+@media (pointer: coarse) {
+  .copy {
+    position: relative;
+    min-height: 32px;
+    padding-inline: 14px;
+  }
+  .copy::after {
+    content: "";
+    position: absolute;
+    inset: -7px -8px;
+  }
 }
 
 .copy:hover {

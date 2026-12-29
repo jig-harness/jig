@@ -87,6 +87,19 @@ const STATIONS = [
     .foot {
       flex-direction: column;
       gap: 6px;
+      margin-top: 16px;
+      padding: 14px 18px 6px;
+    }
+    .track {
+      margin-top: 18px;
+    }
+  }
+  /* The text stays at the lower edge of a phone while the map is in view. */
+  @media (width <= 760px) and (height >= 560px) {
+    .live .foot {
+      position: sticky;
+      bottom: 0;
+      z-index: 3;
     }
   }
 </style>

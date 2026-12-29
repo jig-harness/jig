@@ -1,3 +1,4 @@
+import { closingNeverRead } from "./closing-unread.ts";
 import { checkHistory } from "./connector-coverage.ts";
 import type { IntakeAcceptedReply } from "@jig/protocol/contract";
 import { sql } from "drizzle-orm/sql";
@@ -134,6 +135,7 @@ function applyObservations(
     if (!recordObservationHistory(tx, member))
       throw new HubStorageError("invalid-input", "invalid connector history");
     if (!decision.changed) continue;
+    closingNeverRead(tx, member, reporter.recordedAtMs);
     assignedEvidenceRevisions.push(readRevision(tx, member));
     if (member.input.kind === "forge")
       releaseSupersededPages(pages, member.input.observation);

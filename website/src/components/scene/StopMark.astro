@@ -1,0 +1,36 @@
+---
+// A red cross where something does not get through. `size` is its width in
+// pixels. Its centre is the point it is placed at.
+interface Props {
+  size: number;
+  class?: string;
+  style?: string;
+}
+const { size, class: cls, style = "" } = Astro.props;
+---
+
+<span class:list={["stop-mark", cls]} style={`--d:${size}px;${style}`}><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" /></svg></span>
+
+<style>
+  .stop-mark {
+    position: absolute;
+    z-index: 1;
+    display: grid;
+    place-items: center;
+    width: var(--d);
+    height: var(--d);
+    transform: translate(-50%, -50%);
+    border: 1.5px solid var(--red);
+    border-radius: 50%;
+    background: var(--card);
+    box-shadow: 0 0 15px color-mix(in srgb, var(--red) 48%, transparent);
+  }
+  svg {
+    width: 54%;
+    height: 54%;
+    fill: none;
+    stroke: var(--red);
+    stroke-width: 3;
+    stroke-linecap: round;
+  }
+</style>

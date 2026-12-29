@@ -29,6 +29,8 @@ State these boundaries before you start, because they decide how you deploy:
   network still decides who can connect to the front, and the Hub's owner keeps
   access through the front (`"authMode": "both"`). Public-internet dashboard
   sign-in is not supported today.
+- **No Universal Logout.** When Okta ends a person's sessions, it tells the Hub
+  nothing. Use `revoke` on the Hub.
 - **No Okta sign-out and no refresh tokens.** Signing out of Jig ends only the
   Hub's session (and, with `POST /auth/logout-all`, all of that person's Hub
   sessions and tokens). The browser's Okta session stays open, so signing in
@@ -54,7 +56,8 @@ State these boundaries before you start, because they decide how you deploy:
   `hub.json` and restarts both services.
 
 > **Verification note:** Hub behavior in this guide comes from the code on
-> `main`. Nothing here was tried against a live Okta tenant. Okta's menus,
+> `main`, and its steps on the Hub were followed with another OpenID provider.
+> Nothing here was tried against a live Okta tenant. Okta's menus,
 > settings and limits come from Okta's published documentation (December 2026).
 > Where that documentation is silent, differs between pages or depends on your
 > org, the text says *(not verified live)*.
@@ -67,7 +70,9 @@ Have these ready before opening the Okta Admin Console:
    assignments, and create an OIDC web application integration.
 2. **The dashboard address from the Hub operator** (`dashboardOrigin` in
    `hub.json`): an HTTPS origin in lower case with no path and no trailing
-   slash, for example `https://jig.example.com`.
+   slash, for example `https://jig.example.com`. On a Hub from the
+   installer it has a port, such as
+   `https://machine.your-tailnet.ts.net:8450`, and the port belongs to it.
 3. **Your Okta Org Authorization Server issuer:** your Okta domain exactly, such
    as `https://your-company.okta.com`, with HTTPS, no `/oauth2/default`, no
    trailing slash, and no query or fragment. The Hub uses Okta's built-in Org
@@ -115,6 +120,7 @@ Have these ready before opening the Okta Admin Console:
    Application**, then select **Next**.
 4. Fill in the web application settings:
    - **App integration name:** `Jig` (or a name that identifies this Hub).
+   - **Client definition**, if it is shown: **Configure in Okta**.
    - **Grant type:** keep **Authorization Code** selected. The Hub uses
      Authorization Code flow with `S256` PKCE and HTTP Basic client
      authentication (`client_secret_basic`). Do not turn on Implicit flow or
@@ -125,7 +131,8 @@ Have these ready before opening the Okta Admin Console:
    - **Sign-in redirect address (`Sign-in redirect URIs`):** enter
      `<dashboardOrigin>/auth/callback` — for example,
      `https://jig.example.com/auth/callback`. Match scheme, lower-case host,
-     port (if non-443), and path exactly, with no trailing slash.
+     port (if non-443), and path exactly, with no trailing slash. Do not allow a
+     wildcard.
    - **Sign-out redirect address (`Sign-out redirect URIs`):** leave empty. The
      Hub signs out locally (`POST /auth/logout` and `POST /auth/logout-all`) and
      never redirects the browser to Okta on sign-out.
@@ -171,8 +178,8 @@ Respect both sides' limits on the `groups` claim:
 
 - **Okta's 100-group limit:** Okta's OpenID Connect reference says that a
   request fails when more than 100 groups match the filter. Its page on OIDC
-  apps says that this does not apply to the Authorization Code flow, which the
-  Hub uses *(not verified live)*. A narrow prefix such as `jig-.*` keeps every
+  apps limits this to grant types other than Authorization Code, which the Hub
+  uses *(not verified live)*. A narrow prefix such as `jig-.*` keeps every
   user well under 100 groups either way. Okta's **Filter** matches Okta-native
   groups; organizations pulling external directory groups (such as Active
   Directory) may need an **Expression** claim instead *(documented by Okta, not
@@ -230,6 +237,9 @@ secret** must be selected:
    `/var/lib/jig-hub/oidc-client-secret` (mode `0600`, owned by `jig-hub`), sets
    `"authMode": "both"`, adds `listeners.auth` on a private Unix socket, sets
    `hubAuthSocketPath` in `/etc/jig/front.json`, and restarts both services.
+   Company sign-in is on from then, and the installer ends by saying what is
+   left. On a Hub that has no repository yet, run it again without `--oidc-file`
+   to connect one; company sign-in stays on.
 4. Delete the temporary secret file (`$HOME/.jig-hub-install/oidc-client-secret`)
    immediately afterwards, and the copy in the password manager or vault that
    you used to hand it over.
@@ -243,15 +253,22 @@ secret** must be selected:
    On a non-installer layout, run
    `bun --no-env-file --no-install main.js doctor hub.json` as the Hub's
    account; that one prints no `host name` line. Confirm `settings`, `redirect`,
-   `secret`, `provider`, `issuer`, `front`, and `host name` are `ok` (`groups`
-   says `warn` until the first sign-in). Compare the `redirect` line verbatim
+   `secret`, `provider`, `issuer`, `front`, `people`, and `host name` are `ok`
+   (`groups` says `warn` until the first sign-in). When `people` warns, nobody can
+   sign in: the line says what to do. Compare the `redirect` line verbatim
    against **Sign-in redirect URIs** in Okta. `secret` says only that the file is
    private and well formed: whether Okta accepts the secret shows at the first
    sign-in.
 6. Read the name in the `front` line. Everybody with a `front:` grant comes in
    without Okta, and keeps doing so after they lose their Okta account. Only the
    owner should have one, and `doctor` does not know who that is. Revoke the
-   others with `revoke /etc/jig/hub.json viewer front:<identity>`.
+   others with `revoke /etc/jig/hub.json viewer front:<identity>`. On a Hub that
+   was just installed nobody has one: after the wait in step 7, give the owner
+   theirs with `allow /etc/jig/hub.json front:<identity> --scope <file>`.
+7. On a Hub that was just installed, wait six minutes after its first start. Until
+   then nobody can sign in and `allow` is refused, and no line of `doctor` says
+   so. A Hub that was restored can wait longer, for work that was under way:
+   `/ready` says until when, or what it waits for.
 
 > **Rotating the secret vs. changing groups later:** Re-running the installer
 > with `--oidc-file` rotates the client secret when all other fields of `oidc`
@@ -389,8 +406,8 @@ in `jig-readers` — who can reach the Hub's private network *(end-to-end steps
 against a live Okta tenant: not verified live)*:
 
 1. **Check `doctor` before signing in.** Run `doctor` on the Hub host and
-   confirm `settings`, `redirect`, `secret`, `provider`, `issuer`, `front`, and
-   `host name` pass (`groups` warns until the first sign-in).
+   confirm `settings`, `redirect`, `secret`, `provider`, `issuer`, `front`,
+   `people`, and `host name` pass (`groups` warns until the first sign-in).
 2. **Sign in as the broader user (`jig-admins`).** Open the dashboard at
    `<dashboardOrigin>` (if this person is also the gateway owner, open the
    Account page). Select **Sign in with your company**, sign in at Okta, and
@@ -403,6 +420,7 @@ against a live Okta tenant: not verified live)*:
    merge controls.
 4. **Re-run `doctor`.** Confirm:
    - `groups` now prints `ok`: `Every sign-in since the Hub started named its groups (2).`
+     The number counts sign-ins, also refused ones, so it can be higher.
    - `front` names nobody but the Hub's owner. `ok` means one name at most, not
      that it is the right one.
 5. **Check sign-out.** On the Account page, select **Sign out**. Confirm the
@@ -444,15 +462,17 @@ Sign-in failed before the Hub could open a session:
 | `This sign-in was used already, took longer than 10 minutes, or began in another browser.` | Reloaded `/auth/callback`, took longer than 10 minutes, switched browsers/windows, started two first sign-in tabs at once, or the Hub restarted mid-flow. | Select **Sign in again** in one tab and finish within 10 minutes. |
 | `Your company's sign-in did not let you in.` | Okta returned an error or no authorization code (for example, the person is not assigned to the app, cancelled sign-in, or matches too many groups). | In Okta, check the app's **Assignments** tab, the groups filter and Okta's System Log. |
 | `This Hub could not check the answer of your company's sign-in. If it happens again, tell the administrator of this Hub.` | Code exchange, discovery, or ID-token verification failed. | Hub operator runs `doctor` and checks the Hub log for `hub.sign-in-failed` (codes below). |
-| `Nobody can sign in at the moment. Whoever is signed in already can go on. Try again in a few minutes.` | HTTP 503: Okta is unreachable or rate-limited (`provider-unavailable`), 1,000 sign-ins are open (`too-many-sign-ins`), or Hub storage is paused. | Check Okta reachability and Hub status; open sessions continue uninterrupted. |
+| `Nobody can sign in at the moment. Whoever is signed in already can go on. Try again in a few minutes.` | HTTP 503: Okta is unreachable or rate-limited (`provider-unavailable`), 1,000 sign-ins are open (`too-many-sign-ins`), the Hub waits after its first start or a restore (`hub-quarantined`), or it could not record the session, being busy or paused (`hub-paused`). | Look for the code in the Hub log. On a new Hub, wait six minutes; after a restore, `/ready` says what it waits for. Otherwise check Okta reachability and Hub status; open sessions continue uninterrupted. |
 
 ### Errors on Okta's page or in the dashboard
 
 - **Redirect mismatch error on Okta's page:** Run `doctor` on the Hub host and
   copy the exact address from its `redirect` line (`<dashboardOrigin>/auth/callback`)
   into Okta's **Sign-in redirect URIs** with no trailing slash.
-- **Not assigned error on Okta's page:** Add the person's group under the app's
-  **Assignments** tab.
+- **Not assigned:** Okta usually sends the browser back, and the Hub says `Your
+  company's sign-in did not let you in.` Add the person's group under the app's
+  **Assignments** tab. If they are signed in at Okta as somebody else, such as an
+  administrator, they choose **Sign in as somebody else** on that page.
 - **HTTP 429 on sign-in:** The front allows each private-network user 10 sign-in
   starts and 10 callbacks per 10 minutes; wait for the retry period shown.
 - **`Your company sign-in has ended or gives no access here.`:** The 12-hour Hub
@@ -467,7 +487,10 @@ logging secrets or raw answers):
 
 | `code` | What to check |
 | --- | --- |
-| `client-refused` | `clientId` or `clientSecretFile` does not match Okta's **Client Credentials** (or the secret was rotated in Okta without updating the Hub). |
+| `provider-said-access-denied` | Okta let the person in but not to this app: check **Assignments** and the app's sign-in policy, then Okta's System Log. |
+| `provider-said-invalid-scope` | Okta does not know one of `scopes`. |
+| any other `provider-said-…` | Okta's own word for why it refused. Its System Log says more. |
+| `client-refused` | `clientId` or `clientSecretFile` does not match Okta's **Client Credentials** (or the secret was rotated in Okta without updating the Hub), or the app does not allow the **Authorization Code** grant. |
 | `request-refused` at the callback, while `doctor` says `ok provider` | Okta refused the code exchange. Check that the app does not require proof of possession and that **Client authentication** is **Client secret**. |
 | `issuer-mismatch`, `response-issuer-mismatch` | Okta signs in another issuer's name than `issuer`, such as a custom URL domain. Compare the issuer setting on the app's **Sign On** tab. |
 | `discovery-issuer-mismatch`, `redirect-refused`, `request-refused` | `issuer` in `hub.json` does not match Okta's exact issuer string (remove any trailing slash or `/oauth2/default`; the Hub does not follow redirects). |
@@ -476,6 +499,7 @@ logging secrets or raw answers):
 | `token-expired`, `token-not-yet-valid` | Check clock synchronization on the Hub host (the Hub allows 60 seconds of skew). |
 | `signature-invalid`, `key-unknown`, `algorithm-refused`, `audience-mismatch`, `nonce-mismatch` | Confirm Okta signs ID tokens with `RS256` (>=2,048-bit key) or `ES256` (`P-256`), `clientId` matches `aud`/`azp`, and no proxy alters callbacks. |
 | `token-malformed`, `subject-invalid`, `answer-invalid` | Okta's answer or ID token has a form the Hub does not read, for example a token over 64 KiB. Narrow the groups filter first. |
+| `hub-quarantined`, `hub-paused` | The Hub itself lets nobody in: it waits six minutes after it was installed, or after a restore as long as `/ready` says, or it could not record the session, being busy or paused. Okta has no part in it. |
 | `provider-unavailable`, `too-many-sign-ins` | Outbound call to Okta timed out (8 s answer / 10 s call limit), hit the circuit breaker or hourly budget (600 requests/hour), or 1,000 sign-ins are open. |
 
 ## Switch Okta sign-in off
