@@ -19,7 +19,11 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { requireUnshimmedGit } from "../../lib/test-helpers/unshimmed-git.ts";
-import { DiskRefused } from "../../packages/dispatcher/src/disk-refusal.ts";
+import {
+  DiskRefused,
+  diskRefusal,
+} from "../../packages/dispatcher/src/disk-refusal.ts";
+import { takeTurns } from "../../packages/dispatcher/src/turns.ts";
 import {
   askDisk,
   CopyDamaged,
@@ -640,6 +644,239 @@ describe("the disk is well", () => {
     const first = result();
     const second = Bun.sleep(1).then(result);
     await Promise.all([first, second]);
+  });
+
+  test("both results publish when the disk is short as the first thorough repair begins", async () => {
+    await using host = publisherScratch();
+    const { baseSha } = host.claim;
+    const patch = Buffer.from(host.patch());
+    let refused: string | undefined;
+    const copy = gitRepository(
+      copyOf(host),
+      REPO,
+      host.settings(),
+      () => TOKEN,
+      async () => refused,
+    );
+    await copy.prepare("main", baseSha);
+    spoilObject("main")(host);
+    const inTurn = takeTurns();
+    let thoroughReady = 0;
+    const bothThorough = Promise.withResolvers<void>();
+    let thoroughHits = 0;
+    let diskWaits = 0;
+
+    const publish = async (issue: number) => {
+      const branch = `jig/issue-${issue}-1`;
+      for (let waited = 0; waited < 20; ) {
+        try {
+          return await withRepairs(
+            async () => {
+              for (let tries = 0; ; tries += 1) {
+                assert(tries < 40, "result went round without end");
+                try {
+                  await inTurn(REPO, () => copy.prepare("main", baseSha));
+                  break;
+                } catch (error) {
+                  if (!(error instanceof Unanswered)) throw error;
+                }
+              }
+              const commit = await copy.commit({
+                baseSha,
+                title: `Say two #${issue}`,
+                seconds: issue,
+                patch,
+              });
+              await copy.requireCommit(commit.sha, baseSha);
+              return await copy.push(branch, null, commit.sha);
+            },
+            async (failed, thorough) => {
+              if (thorough && thoroughReady < 2) {
+                thoroughReady += 1;
+                if (thoroughReady === 2) bothThorough.resolve();
+                await bothThorough.promise;
+              }
+              return await inTurn(REPO, async () => {
+                if (thorough && thoroughHits === 0) {
+                  thoroughHits += 1;
+                  refused = "ENOSPC";
+                }
+                try {
+                  return await copy.repair(failed, thorough);
+                } finally {
+                  refused = undefined;
+                }
+              });
+            },
+            async () => {
+              await Bun.sleep(1);
+            },
+          );
+        } catch (error) {
+          if (!diskRefusal(error)) throw error;
+          waited += 1;
+          diskWaits += 1;
+          await Bun.sleep(1);
+        }
+      }
+      throw new Error("disk wait did not end");
+    };
+
+    const outcomes = await Promise.all([publish(7), publish(8)]);
+    expect(diskWaits).toBe(1);
+    expect(outcomes).toEqual([{ kind: "pushed" }, { kind: "pushed" }]);
+    expect(host.remote.show("show", "jig/issue-7-1:README.md")).toBe("two");
+    expect(host.remote.show("show", "jig/issue-8-1:README.md")).toBe("two");
+  });
+
+  test("a failed repair never stands in for a made one, and repeated failures still end", async () => {
+    const asked = { thorough: true, isDamaged: true };
+    const refusedCopy = sharedCopy(join(root, "refused-repair"));
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const failedThorough = refusedCopy.repair(
+      0,
+      async () => {
+        started.resolve();
+        await release.promise;
+        throw new DiskRefused("ENOSPC", "full");
+      },
+      asked,
+    );
+    await started.promise;
+    // While a repair runs, its count has not advanced yet.
+    expect(refusedCopy.repairs).toBe(0);
+    let thoroughRan = 0;
+    let lightRan = 0;
+    const second = refusedCopy.repair(
+      0,
+      async () => {
+        thoroughRan += 1;
+      },
+      asked,
+    );
+    const third = refusedCopy.repair(0, async () => {
+      lightRan += 1;
+    });
+    release.resolve();
+    await expect(failedThorough).rejects.toThrow(DiskRefused);
+    expect(await second).toBe(true);
+    expect(await third).toBe(false);
+    expect(thoroughRan).toBe(1);
+    expect(lightRan).toBe(0);
+
+    const failedLightCopy = sharedCopy(join(root, "failed-light-repair"));
+    const lightStarted = Promise.withResolvers<void>();
+    const lightRelease = Promise.withResolvers<void>();
+    const failedLight = failedLightCopy.repair(0, async () => {
+      lightStarted.resolve();
+      await lightRelease.promise;
+      throw new CopyFailed(person("git-command-failed"), 0);
+    });
+    await lightStarted.promise;
+    expect(failedLightCopy.repairs).toBe(0);
+    let nextLightRan = 0;
+    const nextLight = failedLightCopy.repair(0, async () => {
+      nextLightRan += 1;
+    });
+    lightRelease.resolve();
+    await expect(failedLight).rejects.toThrow(CopyFailed);
+    expect(await nextLight).toBe(true);
+    expect(nextLightRan).toBe(1);
+    expect(failedLightCopy.repairs).toBe(1);
+
+    // After a repair fails for another reason than a full disk, waiting callers
+    // still repair the copy instead of skipping on a repair that was not made.
+    const transientCopy = sharedCopy(join(root, "transient-repair-failure"));
+    let damaged = true;
+    let thoroughAttempts = 0;
+    let atThorough = 0;
+    const allAtThorough = Promise.withResolvers<void>();
+    const repairStarted = Promise.withResolvers<void>();
+    const releaseRepair = Promise.withResolvers<void>();
+    const transientResult = () =>
+      withRepairs(
+        () =>
+          transientCopy.use(async () => {
+            if (damaged)
+              throw new CopyDamaged(REPO, "/copy", transientCopy.repairs);
+            return "published";
+          }),
+        async (failed, thorough) => {
+          if (thorough && atThorough < 3) {
+            atThorough += 1;
+            if (atThorough === 3) allAtThorough.resolve();
+            await allAtThorough.promise;
+          }
+          return await transientCopy.repair(
+            failed.repairs,
+            async () => {
+              if (!thorough) return;
+              thoroughAttempts += 1;
+              if (thoroughAttempts === 1) {
+                repairStarted.resolve();
+                await releaseRepair.promise;
+                throw new CopyFailed(
+                  person("git-command-failed"),
+                  transientCopy.repairs,
+                );
+              }
+              damaged = false;
+            },
+            { thorough, isDamaged: true },
+          );
+        },
+        async () => {
+          await Bun.sleep(1);
+        },
+      );
+    const three = Promise.all([
+      transientResult(),
+      transientResult(),
+      transientResult(),
+    ]);
+    await repairStarted.promise;
+    // Third caller enters while the first thorough repair is running; release after.
+    await Bun.sleep(5);
+    releaseRepair.resolve();
+    expect(await three).toEqual(["published", "published", "published"]);
+    expect(thoroughAttempts).toBe(2);
+
+    // When repairs always fail with CopyFailed, concurrent callers still end as a person.
+    for (const kind of ["damaged", "failed"] as const) {
+      const brokenCopy = sharedCopy(join(root, `always-broken-${kind}`));
+      const runBroken = () =>
+        withRepairs(
+          async () => {
+            if (kind === "damaged")
+              throw new CopyDamaged(REPO, "/copy", brokenCopy.repairs);
+            throw new CopyFailed(
+              person("git-command-failed"),
+              brokenCopy.repairs,
+            );
+          },
+          (failed, thorough) =>
+            brokenCopy.repair(
+              failed.repairs,
+              async () => {
+                throw new CopyFailed(
+                  person("git-command-failed"),
+                  brokenCopy.repairs,
+                );
+              },
+              { thorough, isDamaged: kind === "damaged" },
+            ),
+          async () => {
+            await Bun.sleep(1);
+          },
+        );
+      const settled = await Promise.allSettled([
+        runBroken(),
+        runBroken(),
+        runBroken(),
+      ]);
+      expect(settled.every((item) => item.status === "rejected")).toBe(true);
+    }
   });
 
   test("a damaged copy's failures count, whoever repairs it", async () => {

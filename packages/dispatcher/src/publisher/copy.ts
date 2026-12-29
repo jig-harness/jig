@@ -175,9 +175,9 @@ export function sharedCopy(directory: string) {
       copy.repairing = promise;
       try {
         await Promise.allSettled(copy.running);
+        await repair();
         copy.repairs += 1;
         if (thorough) copy.lastThorough = copy.repairs;
-        await repair();
         return true;
       } finally {
         copy.repairing = undefined;
