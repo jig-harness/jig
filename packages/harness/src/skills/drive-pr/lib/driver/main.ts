@@ -16,8 +16,6 @@ import {
   UNSUPPORTED_CLI_EXIT,
 } from "./settings.ts";
 
-import { driveMarkReadySetting } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
-
 import {
   resolvePr,
   git,
@@ -241,7 +239,8 @@ async function afterDrive(ctx: DriveContext, exit: number): Promise<void> {
 async function drive(ctx: DriveContext): Promise<number> {
   const options = parseDriverOptions(process.argv.slice(2));
   ctx.dryRun = options.dryRun;
-  let { pr, keepDraft, handoffAt } = options;
+  const { keepDraft } = options;
+  let { pr, handoffAt } = options;
   const { maxRounds, dryRun, botsOnly, passTimeout, forward } = options;
   const { takeOver, windowReopened } = options;
   // The pass command as it runs, its model and extra arguments decided
@@ -496,10 +495,8 @@ async function drive(ctx: DriveContext): Promise<number> {
   // to any later check (`context-ignore.ts`): the attach made sure of it
   // before it moved the tree, and the branch it left may ignore less.
   await ignoreDriveContext(diag.worktree, dryRun);
-  // Resolve the drive policy before reading limits or deciding when to mark Ready.
+  // Resolve the drive policy before reading the limits.
   await announcePolicyBase(pr);
-  const markReadyPolicy = driveMarkReadySetting();
-  if (markReadyPolicy === "never") keepDraft = true;
   const registry = createDriverRegistry(held);
   await startDriverObservation(
     stateDir,
@@ -681,7 +678,6 @@ async function drive(ctx: DriveContext): Promise<number> {
           circuit: budget.circuit,
           forward,
           probeFlags,
-          markReadyPolicy,
           deadlineRetryBudget,
           transportRetryBudget,
           firstPassNotice,

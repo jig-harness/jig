@@ -16,7 +16,9 @@
  * A stacked layer's base is the layer below, whose policy no one has
  * reviewed yet: the integration branch's commit goes out as
  * `$DRIVE_PR_POLICY_BOUND`, and the layer below can only narrow what that
- * policy allows. It is unset when the base is the integration branch. The
+ * policy allows. The settings that judge the pull request come from the
+ * integration branch alone (`shared/drive/judgment-policy.ts`). The variable
+ * is unset when the base is the integration branch. The
  * integration branch is never read from the checkout's own
  * `repository.base_branch`, which the pull request could set to its own base:
  * it is the `repository.base_branch` the repository's default branch commits
@@ -25,6 +27,7 @@
 import { fail } from "../../../../../../../plugin/shared/cli.ts";
 import {
   changedDriveJudgmentFields,
+  drivesStackedLayer,
   POLICY_INTEGRATION_BRANCH,
 } from "../../../../../../../plugin/shared/drive/judgment-policy.ts";
 import { validateDriveJudgmentPolicy } from "../judgment-policy.ts";
@@ -281,8 +284,11 @@ export async function announcePolicyBase(pr: string): Promise<void> {
   );
   if (changed.length > 0) {
     for (const field of changed) announcedFields.add(field);
+    const [branch, stack] = drivesStackedLayer()
+      ? ["integration branch", " or a layer below it"]
+      : ["base", ""];
     console.error(
-      `drive policy: using base values for settings changed by this pull request: ${changed.join(", ")}`,
+      `drive policy: using ${branch} values for settings changed by this pull request${stack}: ${changed.join(", ")}`,
     );
   }
 }

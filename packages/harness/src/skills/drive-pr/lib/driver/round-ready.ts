@@ -6,7 +6,13 @@ import {
   type RunResult,
 } from "../../../../../../../plugin/shared/drive/proc.ts";
 
+import {
+  driveMarkReadySetting,
+  type MarkReady,
+} from "../../../../../../../plugin/shared/drive/pr-policy.ts";
+
 import { runMarkReady } from "../in-process-scripts.ts";
+import { announcePolicyBase } from "./policy-base.ts";
 
 import { MARK_READY_OUTCOMES, SINGLE_INSTANCE_LOCK_EXIT } from "./settings.ts";
 
@@ -77,6 +83,20 @@ async function recordReadyBeforePass(
   }
 
   return null;
+}
+
+/**
+ * When the base's current policy lets this drive mark the pull request Ready.
+ * A pass can take an hour, and the base can move or change meanwhile, so the
+ * driver asks again right before it would send that signal.
+ */
+export async function currentMarkReady(context: {
+  pr: string;
+  keepDraft: boolean;
+}): Promise<MarkReady> {
+  if (context.keepDraft) return "never";
+  await announcePolicyBase(context.pr);
+  return driveMarkReadySetting();
 }
 
 export async function markReadyAfterRound(

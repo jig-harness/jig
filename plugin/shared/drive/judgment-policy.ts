@@ -1,4 +1,8 @@
-import { POLICY_BASE_VARIABLE, readSnapshotAt } from "../autonomy.ts";
+import {
+  POLICY_BASE_VARIABLE,
+  POLICY_BOUND_VARIABLE,
+  readSnapshotAt,
+} from "../autonomy.ts";
 import {
   type LayeredConfig,
   type RepositoryConfigSnapshot,
@@ -34,32 +38,41 @@ let cached:
   | { root: string; commit: string; snapshot: RepositoryConfigSnapshot }
   | undefined;
 
+const named = (variable: string) => (process.env[variable] ?? "").trim();
+
+/**
+ * Whether the drive's pull request is stacked: its base is not the
+ * integration branch. Nobody has reviewed the layer below yet, so it may not
+ * choose the reviewer, the checks or the limits of the layers above it. The
+ * integration branch judges them all, as it judges the layer below.
+ */
+export function drivesStackedLayer(): boolean {
+  return named(POLICY_BOUND_VARIABLE) !== "";
+}
+
 /** The immutable repository layer, or null for a session outside a drive. */
 function driveRepositoryPolicy(root: string): RepositoryConfigSnapshot | null {
-  if (!process.env.DRIVE_PR_TARGET?.trim()) return null;
-  const commit = (process.env[POLICY_BASE_VARIABLE] ?? "").trim();
+  if (named("DRIVE_PR_TARGET") === "") return null;
+  const [variable, branch] = drivesStackedLayer()
+    ? [POLICY_BOUND_VARIABLE, "integration"]
+    : [POLICY_BASE_VARIABLE, "base"];
+  const commit = named(variable);
   if (cached?.root === root && cached.commit === commit) return cached.snapshot;
-  const result = readSnapshotAt(
-    commit,
-    POLICY_BASE_VARIABLE,
-    "base",
-    process.env,
-    root,
-  );
+  const result = readSnapshotAt(commit, variable, branch, process.env, root);
   if (result.from !== "base")
     throw new JigError(
       "config-invalid",
-      `drive policy cannot read the base configuration: ${result.from === "unreadable" ? result.reason : "no base-branch snapshot is available"}`,
+      `drive policy cannot read the ${branch} branch's configuration: ${result.from === "unreadable" ? result.reason : "no snapshot is available"}`,
     );
   const snapshot = {
     values: result.values,
-    source: `${OVERLAY_RELPATH} at ${commit.slice(0, 12)} (drive policy base)`,
+    source: `${OVERLAY_RELPATH} at ${commit.slice(0, 12)} (${branch} branch)`,
   };
   cached = { root, commit, snapshot };
   return snapshot;
 }
 
-/** Apply the usual user, repository and environment precedence to the base. */
+/** The usual user, repository and environment precedence over that layer. */
 export function driveJudgmentConfig(
   root = consumerRoot(),
 ): LayeredConfig | null {

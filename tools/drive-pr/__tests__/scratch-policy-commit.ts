@@ -1,10 +1,21 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
+import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
+import { requireUnshimmedGit } from "../../../lib/test-helpers/unshimmed-git.ts";
+import { shellQuote } from "../../../plugin/shared/cli.ts";
 import {
   mergeLayers,
   parseConfigText,
 } from "../../../plugin/shared/config-layers.ts";
+
+const GIT_LOCATION = new Set([
+  "GIT_DIR",
+  "GIT_COMMON_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_OBJECT_DIRECTORY",
+]);
 
 /** Store a policy snapshot in a scratch object database without touching its refs or files. */
 export function scratchPolicyCommit(
@@ -16,7 +27,11 @@ export function scratchPolicyCommit(
     const result = Bun.spawnSync(["git", ...args], {
       cwd,
       env: {
-        ...env,
+        // `cwd` alone names the database: a location that the caller inherited
+        // would store the commit in another repository.
+        ...Object.fromEntries(
+          Object.entries(env).filter(([key]) => !GIT_LOCATION.has(key)),
+        ),
         GIT_AUTHOR_NAME: "drive-pr probe",
         GIT_AUTHOR_EMAIL: "probe@example.invalid",
         GIT_COMMITTER_NAME: "drive-pr probe",
@@ -56,4 +71,61 @@ export function fixturePolicyEnv(
   );
   const commit = scratchPolicyCommit(cwd, clean, JSON.stringify(policy));
   return { ...rest, DRIVE_PR_TARGET: "999", DRIVE_PR_POLICY_BASE: commit };
+}
+
+/**
+ * Give the scratch clone at `cwd` an `origin` with `branches`, the first of
+ * them its default, for a driver that resolves its base for real. The remote's address is the
+ * forge's `url`, which the product compares with the pull request's. A `git`
+ * in `bin` sends its traffic to a local repository instead; `bin` goes on the
+ * PATH of the driver. `native` writes that `git` without a POSIX shell.
+ */
+export function publishScratchBase(
+  cwd: string,
+  env: Record<string, string | undefined>,
+  opts: {
+    bin: string;
+    url: string;
+    /** The commit of each branch, by its name. */
+    branches: Record<string, string>;
+    native?: boolean;
+  },
+): void {
+  const real = requireUnshimmedGit().replaceAll("\\", "/");
+  const remote = `${cwd}-origin`.replaceAll("\\", "/");
+  const local = ["-c", `url.${remote}.insteadOf=${opts.url}`];
+  const git = (...args: string[]) => {
+    const result = Bun.spawnSync([real, ...args], {
+      cwd,
+      env,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expectSpawnExit(result, 0, `git ${args.join(" ")}`);
+  };
+  git("init", "-q", "--bare", remote);
+  for (const [branch, commit] of Object.entries(opts.branches))
+    git("push", "-q", remote, `${commit}:refs/heads/${branch}`);
+  git("remote", "add", "origin", opts.url);
+  git(...local, "fetch", "-q", "origin");
+  git("remote", "set-head", "origin", Object.keys(opts.branches)[0] ?? "");
+  // Git also rewrites the address it prints, so that question goes without.
+  writeFakeProgram(
+    join(opts.bin, "git"),
+    opts.native
+      ? `#!/usr/bin/env bun
+const args = process.argv.slice(2);
+const local = args.join(" ").includes("remote get-url") ? [] : ${JSON.stringify(local)};
+const done = Bun.spawnSync([${JSON.stringify(real)}, ...local, ...args], {
+  stdin: "inherit", stdout: "inherit", stderr: "inherit",
+});
+process.exit(done.exitCode ?? 1);
+`
+      : `#!/bin/sh
+case "$*" in
+  *"remote get-url"*) exec "${real}" "$@" ;;
+  *) exec "${real}" ${local.map(shellQuote).join(" ")} "$@" ;;
+esac
+`,
+  );
 }

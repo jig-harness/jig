@@ -1,4 +1,5 @@
 import { deferralTrackerConfig } from "./deferral-config.ts";
+import { procedureReviewConfig, type ReviewConfig } from "./review-config.ts";
 import { JigError } from "../../../../../../plugin/shared/outcome.ts";
 /** Tracker-independent command boundary for deferred findings. */
 import { fail } from "../../../../../../plugin/shared/cli.ts";
@@ -6,7 +7,6 @@ import { parseArgs } from "node:util";
 import {
   consumerRoot,
   readConfig,
-  reviewConfig,
 } from "../../../../../../plugin/shared/consumer.ts";
 import {
   facetsOf,
@@ -102,7 +102,6 @@ function commandInput(argv: string[], finding: string) {
 
 type Input = ReturnType<typeof commandInput>;
 type Config = TrackerConfig;
-type Review = ReturnType<typeof reviewConfig>;
 
 function validateSource(a: Input, repo: string): void {
   const escaped = repo.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -123,7 +122,7 @@ function validateSource(a: Input, repo: string): void {
     );
 }
 
-function configured(a: Input, review: Review) {
+function configured(a: Input, review: ReviewConfig) {
   const values = readConfig();
   const refused = recordedError(recorded(a), review.taxonomy ?? {});
   if (refused) throw new JigError("deferral", refused);
@@ -151,7 +150,7 @@ function configured(a: Input, review: Review) {
 async function filingLabels(
   a: Input,
   config: Config,
-  review: Review,
+  review: ReviewConfig,
   origin: { labels: string[] } | null,
   forge: ReturnType<typeof ghPrBodyForge>,
   type: string,
@@ -248,7 +247,7 @@ async function fileBatch(
   a: Input,
   finding: string,
   config: Config,
-  review: Review,
+  review: ReviewConfig,
   repo: string,
   forge: ReturnType<typeof ghPrBodyForge>,
   filedBy?: string,
@@ -301,7 +300,7 @@ export async function deferBatchCommand(
   const a = commandInput(argv, finding);
   const malformed = recordedShapeError(recorded(a));
   if (malformed !== null) throw new JigError("deferral", malformed);
-  const review = reviewConfig();
+  const review = procedureReviewConfig();
   const driven = process.env.DRIVE_PR_TARGET === a.pr && !a["dry-run"];
   const config = driven ? undefined : configured(a, review);
   if (a.severity === "blocker")

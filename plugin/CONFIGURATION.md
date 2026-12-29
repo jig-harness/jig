@@ -196,10 +196,17 @@ field only to override the derivation:
 ## Configuration a drive reads from the base branch
 
 The driver and its passes read the repository layer for these settings from
-`.config/jig.yaml` at the commit in `DRIVE_PR_POLICY_BASE`. For a stacked pull
-request, this is the layer immediately below the pull request. The user file,
-environment overrides and command-line options keep their usual precedence.
-Interactive sessions continue to use the working tree.
+`.config/jig.yaml` at the commit in `DRIVE_PR_POLICY_BASE`, the base of the
+pull request. When that base is not the integration branch (a stacked pull
+request), they read it from the integration branch, at the commit in
+`DRIVE_PR_POLICY_BOUND`. Nobody has reviewed the layer below yet, so it cannot
+drop a required check, name another reviewer or raise a limit for the layers
+above it. The user file, environment overrides and command-line options keep
+their usual precedence. Interactive sessions continue to use the working tree.
+
+A pull request that targets another long-lived branch, such as a release
+branch, is judged by the integration branch as well. To judge it by its own
+base, name that branch in `DRIVE_PR_BASE_BRANCH` for the run.
 
 - Reviewer identity and evidence come from `review.reviewer_app`,
   `review.reviewer_check_pattern`, `review.reviewer_evidence`, `review.bots`,
@@ -216,9 +223,11 @@ Interactive sessions continue to use the working tree.
   own base lookup rules. The post-merge `followup` procedure reads its
   validation-plan command from its working tree.
 
-The drive names a setting once if its proposed value differs from the base
-value. The new value takes effect once it lands on the base. If the driver
-cannot read or validate the base configuration, it stops and names the reason.
+The drive names a setting once if its proposed value differs from the value
+it uses. The new value takes effect once it lands on the branch that the drive
+reads. If the driver cannot read or validate the configuration of the base or,
+for a stacked pull request, of the integration branch, it stops and names the
+reason.
 A readable base with no configuration file takes the ordinary defaults and
 the host's configuration layers.
 
@@ -1021,7 +1030,8 @@ the base branch's commit at its start and before every round, so a pull
 request retargeted at another base is read from the new one at the next
 round. When that commit or its file cannot be read (the base is not in the
 clone, git fails, the file does not parse or names an invalid ceiling or
-class list), the policy fails closed: the ceiling is `attended`, the only
+class list), the [driver stops with the reason](#configuration-a-drive-reads-from-the-base-branch).
+A pass that meets such a policy fails closed: the ceiling is `attended`, the only
 park classes are `escalated`, `human-decision` and `human-thread`, and the
 printed line tells the pass to park every new decision under
 `human-decision` until the policy reads; a deferral already decided is carried
@@ -2083,7 +2093,7 @@ These are set per machine or per run, not committed:
 | `DRIVE_PR_ATTACH` | `off` makes `drive.ts` drive the working tree as it stands, without attaching the pull request to it first (for a harness that prepares its own trees), and `attach-pr.ts --place` choose the tree without attaching; `on` or unset attaches ([which tree drives a PR](skills/drive-pr/README.md#which-working-tree-drives-it)) |
 | `DRIVE_PR_HANDOFF_TELLS_REFUSED` | Set by the driver, never by a person: `1` makes `drive-state.ts handoff` exit `76` (`LEDGER_REFUSED_EXIT`) when its guards refused the ledger write (a lost acquisition, a newer takeover claim, a ledger that is not the stopped driver's) instead of `0`, so the drive labels its pull request's state only after a ledger write of its own; unset, a refused write exits `0` as a landed one does. A write that was attempted and did not land exits `75` (`LEDGER_NOT_WRITTEN_EXIT`) either way |
 | `DRIVE_PR_LEDGER` | `off` makes `drive.ts` drive without the drive ledger on the pull request: no seeding from it, no check for another clone's driver, no writes; `on` or unset uses it ([where its state lives](skills/drive-pr/README.md#where-its-state-lives)) |
-| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value See also [configuration a drive reads from the base branch](#configuration-a-drive-reads-from-the-base-branch). |
+| `DRIVE_PR_POLICY_BASE` | Set by the driver, never by a person: the commit of the pull request's base branch whose `.config/jig.yaml` the driver and its passes read `autonomy.max_level` and `autonomy.park_classes` from ([`autonomy`](#autonomy)); empty when the base cannot be resolved, which fails closed. The driver overwrites any inherited value. See also [configuration a drive reads from the base branch](#configuration-a-drive-reads-from-the-base-branch). |
 | `DRIVE_PR_POLICY_INTEGRATION_BRANCH` | Set by the driver to the integration branch it verified when resolving the policy base. When checks are derived from branch protection, this bounds the walk down the stack. |
 | `DRIVE_PR_POLICY_BOUND` | Set by the driver, never by a person, only when the pull request's base is not the integration branch (a stacked layer): the integration branch's commit whose policy bounds the base's. Unset otherwise; the driver removes any inherited value |
 | `DRIVE_PR_STATE_DIR` | State root: rounds, locks and leases live in its database, `state.sqlite`, keyed by clone, and each clone's log and kept files in its `<clone-key>/` subdirectory. An inherited resolved clone directory is also accepted. A root holding a drive's files directly refuses until they are relocated. |

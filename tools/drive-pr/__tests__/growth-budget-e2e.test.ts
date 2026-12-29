@@ -795,7 +795,7 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
     });
   });
 
-  it("converges with unmeasured sizeBudget when base policy cannot be read, and fails closed when size_budget itself is invalid", async () => {
+  it("fails closed when the base policy cannot be read, and when size_budget itself is invalid", async () => {
     const { repo, base, overlayPath } = makeRepo("");
     const fx = writeFixture(
       { head: base, base, createdAt: "2026-01-01T00:00:00Z", threads: [] },
@@ -821,12 +821,12 @@ describe("size budget e2e — live gate, blocking park, re-arm, and convergence"
         stdout: JSON.stringify(unreadable.json),
         stderr: unreadable.stderr,
       },
-      3,
+      1,
       "probe unreadable policy base",
     );
-    expect(unreadable.json.state).toBe("CONVERGED");
-    expect(unreadable.json.sizeBudget).toBeNull();
-    expect(unreadable.stderr).toContain("is unmeasured");
+    expect(unreadable.stderr).toContain(
+      "the driver named no base-branch commit",
+    );
 
     const bad = makeRepo("pull_requests:\n  size_budget: 0\n");
     const badFx = writeFixture(

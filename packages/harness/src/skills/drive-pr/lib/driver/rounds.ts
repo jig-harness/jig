@@ -1,8 +1,6 @@
 /** Initialize per-drive counters and repeat the round coordinator until it returns a terminal verdict. */
 import type { DriveLock } from "./locks.ts";
 
-import type { MarkReady } from "../../../../../../../plugin/shared/drive/pr-policy.ts";
-
 import { isDigits } from "../../../../../../../plugin/shared/drive/cli.ts";
 
 import {
@@ -61,7 +59,6 @@ interface DriverRoundOptions {
   circuit?: CircuitLimits;
   forward: string[];
   probeFlags: string[];
-  markReadyPolicy: MarkReady;
   /** `drive.pass_deadline_retries`, resolved before the locks were taken. */
   deadlineRetryBudget: number;
   /** `drive.pass_transport_retries`, resolved before the locks were taken. */
@@ -92,7 +89,6 @@ export async function runDriverRounds({
   circuit,
   forward,
   probeFlags,
-  markReadyPolicy,
   deadlineRetryBudget,
   transportRetryBudget,
   firstPassNotice,
@@ -279,7 +275,6 @@ export async function runDriverRounds({
         forward,
         probeFlags,
         stallRounds,
-        markReadyPolicy,
       );
       if (stage === "continue") continue;
       if (stage === null) continue;

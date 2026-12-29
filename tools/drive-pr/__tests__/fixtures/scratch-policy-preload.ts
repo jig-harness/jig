@@ -14,14 +14,24 @@ const policyBaseModule = join(
 );
 const overlay =
   process.env.JIG_OVERLAY || join(process.cwd(), ".config/jig.yaml");
-const yaml = existsSync(overlay) ? readFileSync(overlay, "utf8") : "";
-const commit = scratchPolicyCommit(process.cwd(), process.env, yaml);
+let read: { yaml: string; commit: string } | undefined;
+/** The commit of the base's current file: a test moves the base by writing it. */
+function currentCommit(): string {
+  const yaml = existsSync(overlay) ? readFileSync(overlay, "utf8") : "";
+  if (read?.yaml !== yaml)
+    read = {
+      yaml,
+      commit: scratchPolicyCommit(process.cwd(), process.env, yaml),
+    };
+  return read.commit;
+}
+currentCommit();
 const actual = await import(policyBaseModule);
 
 mock.module(policyBaseModule, () => ({
   ...actual,
   announcePolicyBase: async () => {
-    process.env.DRIVE_PR_POLICY_BASE = commit;
+    process.env.DRIVE_PR_POLICY_BASE = currentCommit();
     delete process.env.DRIVE_PR_POLICY_BASE_UNREADABLE;
     delete process.env.DRIVE_PR_POLICY_BOUND;
   },

@@ -11,13 +11,16 @@
  * Exit codes: 0 configuration usable; 2 configuration missing or invalid.
  */
 
+import {
+  procedureReviewConfig,
+  type ReviewConfig,
+} from "./lib/review-config.ts";
 import { fail, runMain } from "../../../../../plugin/shared/cli.ts";
 import {
   botEntries,
   consumerRoot,
   overlayPath,
   readOverlay,
-  reviewConfig,
   reviewerSelection,
   sourceIn,
   withSource,
@@ -40,11 +43,11 @@ function section(value: unknown): Record<string, unknown> {
 
 export async function main(): Promise<number> {
   let overlay: Record<string, unknown>;
-  let review: ReturnType<typeof reviewConfig>;
+  let review: ReviewConfig;
   let gates: string | undefined;
   try {
     overlay = readOverlay();
-    review = reviewConfig();
+    review = procedureReviewConfig();
     gates = gatesCommand();
   } catch (err) {
     fail(2, `consumer-config: ${err instanceof Error ? err.message : err}`);
@@ -63,7 +66,7 @@ export async function main(): Promise<number> {
 
 function validate(
   overlay: Record<string, unknown>,
-  review: ReturnType<typeof reviewConfig>,
+  review: ReviewConfig,
 ): void {
   // The same validation await-round.ts applies, before any work starts.
   try {
@@ -88,7 +91,7 @@ function validate(
 
 function printValues(
   overlay: Record<string, unknown>,
-  review: ReturnType<typeof reviewConfig>,
+  review: ReviewConfig,
   gates: string,
 ): number {
   const tracker = section(overlay.issue_tracker);

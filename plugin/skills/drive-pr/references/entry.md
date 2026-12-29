@@ -471,8 +471,9 @@ below: the lower ceiling and the union of the park classes apply. What this pull
 request changes in `max_level` or `park_classes` does not apply to its own
 drive. The driver also reads its [reviewer, CI requirements, limits and
 validation settings](../../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch)
-from the pull request's base. It prints a reason and stops if that
-configuration is unreadable or invalid.
+from the pull request's base or, for a stacked layer, from the integration
+branch alone. It prints a reason and stops if that configuration is unreadable
+or invalid.
 Never set `$DRIVE_PR_POLICY_BASE` or `$DRIVE_PR_POLICY_BOUND` yourself.
 
 | Decision | `attended` | `unattended` | `wide` |

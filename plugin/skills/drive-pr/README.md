@@ -110,8 +110,9 @@ field of the wrong type, is an error rather than a silent default — except for
 the drive reads best-effort and replaces with the default when mistyped.
 
 The driver and its passes use [the base branch's configuration](../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch)
-for the reviewer, CI requirements, limits and local validation. The drive
-reports changed settings once and stops if it cannot read the base policy.
+for the reviewer, CI requirements, limits and local validation. For a stacked
+pull request they use the integration branch's, not the layer below's. The
+drive reports changed settings once and stops if it cannot read the policy.
 
 | Field | What it does | Default |
 |-------|--------------|---------|

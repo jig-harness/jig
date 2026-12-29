@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
-import { realGitForShell } from "./round-plan-fixtures.ts";
+import {
+  publishScratchBase,
+  scratchPolicyCommit,
+} from "./scratch-policy-commit.ts";
 import { PASS_NOOP, runDriveIn } from "./drive-loop-harness.ts";
 import { expectSpawnExit } from "../../../lib/test-helpers/expect-spawn-exit.ts";
 import {
@@ -142,7 +144,17 @@ for (const [field, expression, fromBase, fromHead] of readings) {
       read(repo, expression, {
         DRIVE_PR_TARGET: "999",
         DRIVE_PR_POLICY_BASE: repo.base,
-        DRIVE_PR_POLICY_BOUND: repo.head,
+      }),
+    ).toEqual(fromBase);
+  });
+
+  test(`a stacked pull request reads ${field} from the integration branch`, () => {
+    const repo = fixture("stacked-" + field);
+    expect(
+      read(repo, expression, {
+        DRIVE_PR_TARGET: "999",
+        DRIVE_PR_POLICY_BASE: repo.head,
+        DRIVE_PR_POLICY_BOUND: repo.base,
       }),
     ).toEqual(fromBase);
   });
@@ -162,6 +174,21 @@ test("a drive pass still honours environment overrides above the base", () => {
       JIG__CI__REQUIRED_CHECKS: '["run-override"]',
     }),
   ).toEqual(["run-override"]);
+});
+
+test("a stacked pull request whose integration branch cannot be read is refused", () => {
+  const repo = fixture("stacked-unreadable");
+  expect(
+    read(
+      repo,
+      "(() => { try { return o.requiredChecksSetting(); } catch (e) { return e.message; } })()",
+      {
+        DRIVE_PR_TARGET: "999",
+        DRIVE_PR_POLICY_BASE: repo.head,
+        DRIVE_PR_POLICY_BOUND: "f".repeat(40),
+      },
+    ),
+  ).toContain("cannot read the integration branch's configuration");
 });
 
 test("the base and user file keep their layer order during a drive", () => {
@@ -187,16 +214,17 @@ test("the base and user file keep their layer order during a drive", () => {
   ).toEqual([BASE.review.reviewer_app, "review_object"]);
 });
 
-for (const [label, reviewed, checks, expectedExit] of [
-  ["reviewer and CI missing", false, false, 4],
-  ["required CI missing", true, false, 4],
-  ["reviewer and required CI present", true, true, 0],
+for (const [label, reviewed, checks, expectedExit, stacked] of [
+  ["reviewer and CI missing", false, false, 4, false],
+  ["required CI missing", true, false, 4, false],
+  ["reviewer and required CI present", true, true, 0, false],
+  // The layer below proposes the same empty policy as the pull request.
+  ["reviewer and CI missing above a lower layer", false, false, 4, true],
+  ["required CI missing above a lower layer", true, false, 4, true],
+  ["both present above a lower layer", true, true, 0, true],
 ] as const) {
   test(`the driver reaches exit ${expectedExit} with ${label}`, async () => {
     const repo = fixture("driver-" + label);
-    repo.git("update-ref", "refs/heads/develop", repo.base);
-    repo.git("update-ref", "refs/remotes/origin/develop", repo.base);
-    repo.git("remote", "add", "origin", ".");
     const { dir, stateDir } = writeFixture(
       {
         head: repo.head,
@@ -236,19 +264,24 @@ for (const [label, reviewed, checks, expectedExit] of [
         ],
       }),
     );
-    // Forge identity is stubbed. Git still observes and fetches the real commit.
     const extraBinDir = join(dir, "bin");
     mkdirSync(extraBinDir);
-    writeFakeProgram(
-      join(extraBinDir, "git"),
-      `#!/bin/sh
-if [ "\${*#*remote get-url }" = origin ]; then
-  echo https://github.com/example-org/example-repo
-  exit 0
-fi
-exec "${realGitForShell()}" "$@"
-`,
-    );
+    publishScratchBase(repo.dir, repo.env, {
+      bin: extraBinDir,
+      url: "https://github.com/example-org/example-repo",
+      // The stand-in pull request targets develop: the layer below, or the
+      // integration branch itself.
+      branches: stacked
+        ? {
+            main: repo.base,
+            develop: scratchPolicyCommit(
+              repo.dir,
+              repo.env,
+              JSON.stringify(HEAD),
+            ),
+          }
+        : { develop: repo.base },
+    });
     const result = await runDriveIn(
       dir,
       stateDir,
@@ -268,7 +301,7 @@ exec "${realGitForShell()}" "$@"
         env: {
           JIG_OVERLAY: "",
           JIG_USER_LAYER: "off",
-          DRIVE_PR_BASE_BRANCH: "develop",
+          DRIVE_PR_BASE_BRANCH: stacked ? "main" : "develop",
           DRIVE_PR_FINAL_CI_WITNESS_POLLS: "1",
         },
       },

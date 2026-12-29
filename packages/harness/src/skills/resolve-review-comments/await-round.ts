@@ -1,9 +1,10 @@
 #!/usr/bin/env bun
-import { argumentValue } from "./lib/argv.ts";
 import {
-  reviewConfig,
-  reviewerSelection,
-} from "../../../../../plugin/shared/consumer.ts";
+  procedureReviewConfig,
+  type ReviewConfig,
+} from "./lib/review-config.ts";
+import { argumentValue } from "./lib/argv.ts";
+import { reviewerSelection } from "../../../../../plugin/shared/consumer.ts";
 
 /**
  * Block until the next review round is ready to work, or until the PR
@@ -433,9 +434,9 @@ export async function main(): Promise<number> {
   const mainStartedAt = currentMs();
   let pr = "";
   let botsOnly = false;
-  let config: ReturnType<typeof reviewConfig>;
+  let config: ReviewConfig;
   try {
-    config = reviewConfig();
+    config = procedureReviewConfig();
   } catch (e) {
     fail(2, e instanceof Error ? e.message : String(e));
   }
