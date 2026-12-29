@@ -27,36 +27,53 @@ function run(cwd: string, input: string) {
 }
 
 interface Printed {
+  changedFiles: string[];
+  seedAreas: string[];
   areas: string[];
   reviewSkills?: string[];
   postDeploy?: unknown[];
+  generated?: Array<{ area: string; command: string; check: string }>;
   validation: {
     profiles: string[];
     localChecks: string[];
     verificationChecks: string[];
     testbox: { required: boolean };
+    repositoryHooksRequired: boolean;
+    githubCiRequired: boolean;
   };
 }
 
-/** What the command prints for the changed paths in `input`. */
-function printed(input: string): Printed {
-  const result = run(root, input);
+/** What the command prints for the changed paths in `input`, with exit 0 and empty stderr. */
+function printed(input: string, cwd = root): Printed {
+  const result = run(cwd, input);
   expectSpawnExit(result, 0);
+  expect(result.stderr.toString()).toBe("");
   return JSON.parse(result.stdout.toString());
 }
 
-// The command's own planner, asked in this process: reading and parsing every
-// file of this repository is most of a plan's time, and one planner reads
-// them once. The first test holds what it says to what the command prints.
+/** What the command prints to stderr on a fatal error (exit 2, empty stdout). */
+function failed(cwd: string, input: string): string {
+  const result = run(cwd, input);
+  expectSpawnExit(result, 2);
+  expect(result.stdout.toString()).toBe("");
+  const stderr = result.stderr.toString().trim();
+  expect(stderr.length).toBeGreaterThan(0);
+  return stderr;
+}
+
+// The command's own planner, asked in this process for repetitive input
+// variants (the proof-review suffix sweep). Every command outcome — every
+// exit code and every output form — runs through the real command (`printed`
+// / `failed`) below, and the first test checks parity between both.
 let planner: ReturnType<typeof validationPlanner> | undefined;
 function planned(input: string): Printed {
   planner ??= validationPlanner(root);
   return JSON.parse(JSON.stringify(planner(input)));
 }
 
-/** Jig's plan for `files`, as drive-pr, review and fix-ci read it. */
+/** Jig's plan for `files`, as drive-pr, review and fix-ci read it, through the real command. */
 const jigPlan = (...files: string[]) =>
-  planned(`${files.join("\n")}\n`).validation;
+  printed(`${files.join("\n")}\n`).validation;
 
 const runsTests = (checks: string[]) =>
   checks.some((c) => c === "bun run gates" || c.startsWith("bun run test"));
@@ -78,6 +95,8 @@ test("the configured review command accepts Jig's catalog and runs the full gate
   // So is one that asks for a proof review.
   const proof = "formal/lakefile.toml\n";
   const proved = printed(proof);
+  expect(proved.areas).toContain("proof-obligations");
+  expect(proved.areas).toContain("formal-proofs");
   expect(proved.reviewSkills).toContain("proof-review");
   expect(planned(proof)).toEqual(proved);
   expect(plan.areas).toContain("drive-pr");
@@ -90,11 +109,10 @@ test("the configured review command accepts Jig's catalog and runs the full gate
 });
 
 test("a documentation-only change's plan names no test run", () => {
-  const plan = jigPlan(
-    "changes/a-note.md",
-    "docs/LIFECYCLE.md",
-    "design/plan.md",
-  );
+  const input = "changes/a-note.md\ndocs/LIFECYCLE.md\ndesign/plan.md\n";
+  const out = printed(input);
+  expect(planned(input)).toEqual(out);
+  const plan = out.validation;
   expect(plan.profiles).toEqual(["docs"]);
   expect(plan.localChecks).toEqual(["bun run gates --fast"]);
   expect(runsTests(plan.localChecks)).toBe(false);
@@ -167,6 +185,7 @@ test("a shared module reached by more tests than a printed plan can name runs th
   // named twice, they would outgrow what a plan reader accepts.
   const result = run(root, "plugin/shared/outbound/budget.ts\n");
   expectSpawnExit(result, 0);
+  expect(result.stderr.toString()).toBe("");
   expect(result.stdout.byteLength).toBeLessThan(REPO_COMMAND_MAX_OUTPUT_BYTES);
   const plan = JSON.parse(result.stdout.toString()).validation;
   expect(plan.localChecks).toEqual(["bun run gates"]);
@@ -215,9 +234,7 @@ areas:
     ])
       expectSpawnExit(Bun.spawnSync(["git", ...args], { cwd: dir }), 0);
     rmSync(join(dir, "lib/target.ts"));
-    const result = run(dir, "lib/target.ts\n");
-    expectSpawnExit(result, 0);
-    const plan = JSON.parse(result.stdout.toString()).validation;
+    const plan = printed("lib/target.ts\n", dir).validation;
     expect(plan.profiles).toContain("deep");
     expect(plan.localChecks).toEqual(["make all"]);
   } finally {
@@ -253,29 +270,48 @@ areas:
     postDeploy: [{action: Check deployment, when: after-merge, envs: [production]}]
 `;
     writeFileSync(path, catalog);
-    const result = run(dir, "core/deleted.ts\ncore/deleted.ts\n");
-    expectSpawnExit(result, 0);
-    const plan = JSON.parse(result.stdout.toString());
+    const plan = printed("core/deleted.ts\ncore/deleted.ts\n", dir);
+    expect(plan.changedFiles).toEqual(["core/deleted.ts"]);
     expect(plan.seedAreas).toEqual(["core"]);
     expect(plan.areas).toEqual(["app", "core"]);
     expect(plan.reviewSkills).toEqual(["security", "contract"]);
     expect(plan.postDeploy).toHaveLength(1);
     expect(plan.validation.repositoryHooksRequired).toBe(true);
     expect(plan.validation.githubCiRequired).toBe(true);
-    const empty = run(dir, "");
-    expectSpawnExit(empty, 0);
-    expect(JSON.parse(empty.stdout.toString()).areas).toEqual([]);
+    const empty = printed("", dir);
+    expect(empty.changedFiles).toEqual([]);
+    expect(empty.seedAreas).toEqual([]);
+    expect(empty.areas).toEqual([]);
+    expect(empty.validation.profiles).toEqual([]);
+    expect(empty.validation.localChecks).toEqual([]);
+    expect(empty.validation.verificationChecks).toEqual([]);
     writeFileSync(path, catalog.replace("reviewRisk: high", "reviewRisk: low"));
-    expectSpawnExit(run(dir, "core/deleted.ts\n"), 2);
+    const badRisk = failed(dir, "core/deleted.ts\n");
+    expect(badRisk).toContain(".config/change-areas.yaml:");
+    expect(badRisk).toContain("reviewRisk");
     writeFileSync(path, catalog.replace("reviewRisk: high", "reviews: []"));
-    expectSpawnExit(run(dir, "core/deleted.ts\n"), 2);
+    const unknownKey = failed(dir, "core/deleted.ts\n");
+    expect(unknownKey).toContain(".config/change-areas.yaml:");
+    expect(unknownKey).toContain("reviews");
     writeFileSync(
       path,
       catalog.replace("impliedBy: [core]", "impliedBy: [missing]"),
     );
-    expectSpawnExit(run(dir, "core/deleted.ts\n"), 2);
+    const badGraph = failed(dir, "core/deleted.ts\n");
+    expect(badGraph).toContain(".config/change-areas.yaml:");
+    expect(badGraph).toContain("missing");
+    writeFileSync(
+      path,
+      catalog.replace(
+        "profiles:\n  full: {localChecks: [make check], verificationChecks: [make check]}\n",
+        "",
+      ),
+    );
+    const noProfiles = failed(dir, "core/deleted.ts\n");
+    expect(noProfiles).toContain("profiles:");
     rmSync(path);
-    expectSpawnExit(run(dir, "core/deleted.ts\n"), 2);
+    const missing = failed(dir, "core/deleted.ts\n");
+    expect(missing).toContain(".config/change-areas.yaml");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -406,7 +442,11 @@ for (const file of [
 
 for (const file of ["design/example.fixture.ts", "design/test.ts"]) {
   test(`proof review is not required for ${file} alone`, () => {
-    const plan = planned(`${file}\n`);
+    const input = `${file}\n`;
+    const plan =
+      file === "design/example.fixture.ts" ? printed(input) : planned(input);
+    if (file === "design/example.fixture.ts")
+      expect(planned(input)).toEqual(plan);
     expect(plan.areas).not.toContain("proof-obligations");
     expect(plan.reviewSkills ?? []).not.toContain("proof-review");
   });

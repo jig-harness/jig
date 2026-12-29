@@ -25,9 +25,8 @@ const BACKUPS = 25;
 // restore for each (sized like hub-restore.test.ts: base + 5 s each).
 export const BACKUPS_TIMEOUT_MS = 60_000 + BACKUPS * 5_000;
 
-/** The host and work writes that twenty-five backups take place beside. With as
- * many again, the log is as long as the one that fifty backups leave: about
- * 2,700 entries. */
+/** Extra host and work writes added after the first successful backup so the
+ * second Hub's log grows at least as long as the one that fifty backups leave. */
 export const LONGER_LOG = { host: 450, work: 900 };
 
 /** Takes the backups beside the writes, kills the Hub and restores them. The
@@ -153,10 +152,13 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
             })();
 
             try {
-              const moreWrites = async (more: typeof LONGER_LOG) => {
+              const moreWrites = async (
+                more: typeof LONGER_LOG,
+                windowMs: number,
+              ) => {
                 const host = hostWrites + more.host;
                 const work = workWrites + more.work;
-                const until = performance.now() + 60_000;
+                const until = performance.now() + windowMs;
                 while (
                   (hostWrites < host || workWrites < work) &&
                   performance.now() < until
@@ -166,7 +168,7 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
                 expect(workWrites).toBeGreaterThanOrEqual(work);
               };
               // Wait until both partitions are actively writing.
-              await moreWrites({ host: 5, work: 5 });
+              await moreWrites({ host: 5, work: 5 }, 10_000);
 
               for (let k = 1; k <= BACKUPS; k++) {
                 const target = join(cwd, `busy-backup-${k}.sqlite`);
@@ -177,7 +179,7 @@ export async function backUpBesideWrites(afterFirst?: typeof LONGER_LOG) {
                   expect(existsSync(target)).toBe(true);
                   succeeded.push(target);
                   if (afterFirst && succeeded.length === 1)
-                    await moreWrites(afterFirst);
+                    await moreWrites(afterFirst, 60_000);
                 } else {
                   expect(result.stderr).toContain("hub-busy");
                   expect(result.stderr).not.toContain("recovery-unsafe");
