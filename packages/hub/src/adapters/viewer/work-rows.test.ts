@@ -282,7 +282,8 @@ test("somebody of a team reads that an account may not pay, and names no account
     [running, {}],
   ] as const) {
     expect(reasonFor("all", attempt, offer)).toMatch(/Birch|Cedar/);
-    expect(reasonFor("team-scoped", attempt, offer)).not.toMatch(/Birch|Cedar/);
+    for (const narrower of ["team-scoped", "owned", "none"])
+      expect(reasonFor(narrower, attempt, offer)).not.toMatch(/Birch|Cedar/);
   }
   expect(reasonFor("team-scoped", refused)).toStartWith(
     "Repair round 1 did not start: its account may not pay for this work now.",

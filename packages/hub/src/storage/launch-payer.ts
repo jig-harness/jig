@@ -174,7 +174,12 @@ export function payerWalls(
   }
   return new Map(
     waiting.flatMap(({ provider, untilMs }) => {
-      const refused = reasons.get(untilMs);
+      // Its own refusal first: two accounts can be refused at one moment.
+      const own = refusedAt.get(provider);
+      const refused =
+        own && untilMs <= own.lastMs
+          ? { reason: own.reason, standIn: own.standIn }
+          : reasons.get(untilMs);
       return refused ? [[provider, { ...refused, untilMs }] as const] : [];
     }),
   );

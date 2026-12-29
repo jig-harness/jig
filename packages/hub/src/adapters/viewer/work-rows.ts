@@ -80,9 +80,8 @@ const ENDED = {
 
 const UNNAMED = "Its account may not pay for this work now";
 
-/** The work as somebody reads it who sees only the machines of a team: that an
- * account may not pay, and not which accounts there are. Those stay for people
- * who see every machine. */
+/** The work as somebody reads it who does not see every machine: that an account
+ * may not pay, and not which accounts there are. */
 function withoutPayers(work: WorkItem): WorkItem {
   const { attempt, offeredTo, ...rest } = work;
   const hidden = <T extends { readonly payerRefusal?: string }>(said: T): T =>
@@ -106,7 +105,7 @@ function withoutPayers(work: WorkItem): WorkItem {
 }
 
 const shownTo = (access: ViewerAccess, repoId: string, work: WorkItem) =>
-  fleetScopeOn(access, repoId) === "team-scoped" ? withoutPayers(work) : work;
+  fleetScopeOn(access, repoId) === "all" ? work : withoutPayers(work);
 
 /** Why the host of an open offer may not take it yet. A runner's name is the
  * host's, so only whoever may see the host reads it. */

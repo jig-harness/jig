@@ -277,7 +277,11 @@ test("a row says whether its work is offered, running, held, stopped or ended", 
       now: scratch.clock.now,
     });
     const shown = await reads["work.show"]({ workId: ISSUE }, {
-      access: { repositories: ["sample/widgets"], visibleHostIds: seen },
+      access: {
+        repositories: ["sample/widgets"],
+        visibleHostIds: seen,
+        fleetScope: seen.length > 0 ? "all" : "none",
+      },
       signal: new AbortController().signal,
     } as unknown as ViewerReadContext);
     assert(shown.ok);

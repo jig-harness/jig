@@ -148,6 +148,39 @@ test("a refusal stays with its attempt and tells the host's hour from a limit", 
   expect(await barredWith(3, wall("beta", until))).toEqual([]);
 });
 
+test("two accounts refused at one moment each keep their own reason", async () => {
+  using f = recoveryFixture();
+  const m = await cappedHub(f, undefined, undefined, payingFor("Cedar"));
+  const { hub, clock } = m;
+  await m.ask(other, { runner: "beta", account: "Maple" });
+  await m.ask(other, { runner: "gamma", account: "Birch" });
+  const until = clock.ms + HOUR;
+  const message = {
+    kind: "host.status",
+    v: 1,
+    id: "status-1",
+    payload: {
+      hostSampleSeq: 1,
+      sampledAtMs: clock.ms,
+      totalSlots: 1,
+      availableSlots: 1,
+      activeAttempts: 0,
+      degraded: true,
+      accountWalls: ["beta", "gamma"].map((provider) => ({
+        provider,
+        state: "exhausted" as const,
+        resetsAtMs: until,
+      })),
+    },
+  } as unknown as Parameters<typeof hub.recordHostStatus>[1];
+  expect(
+    await hub.recordHostStatus({ ...other, nowMs: clock.ms }, message),
+  ).toMatchObject({ ok: true });
+  const { payerBarred } = hub.hostCapacityFacts(other.hostId, clock.ms);
+  expect(payerBarred.get("beta")?.reason).toBe(barredFrom("Maple").reason);
+  expect(payerBarred.get("gamma")?.reason).toBe(barredFrom("Birch").reason);
+});
+
 test("every kind of launch asks who pays", () => {
   const { bindingAuthorityGeneration, ...launch } = {
     bindingAuthorityGeneration: 1,
