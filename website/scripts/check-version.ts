@@ -1,9 +1,10 @@
 // Checks that the pages about installing and using Jig describe the version
 // the site's install command gives, not the one in development: none of them
 // may name the standalone harness, or a command only it has, while the
-// installable version's plugin does not start one. A build that describes the
-// checkout has no such version and passes. Exit 1 lists the pages that ask for
-// it; exit 2 when there is no build, or no such page in it.
+// installable version's plugin does not start one. The claims on Security and
+// on Models and learning must also have been read against that version. A build
+// that describes the checkout has no such version and passes. Exit 1 says what
+// is wrong; exit 2 when there is no build, or no such page in it.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import rehypeParse from "rehype-parse";
 import { unified } from "unified";
 import { cli } from "../../lib/cli.ts";
 import { installableAt, VERSION_VARIABLE } from "../src/lib/repository.ts";
+import { READ_AT } from "../src/lib/security.ts";
 import { pageFiles, routeOf } from "./markdown-twins.ts";
 
 /** The parts of the site a reader follows to install, configure and use Jig. */
@@ -58,6 +60,15 @@ export const pagesAhead = (pages: ReadonlyMap<string, string>): string[] =>
     .filter((route) => asksForHarness(pages.get(route) ?? ""))
     .sort((a, b) => a.localeCompare(b));
 
+/** Why the claims about the released version cannot be published for `tag`; undefined when they were read against it. */
+export const unreadClaims = (
+  tag: string,
+  readAt: readonly string[] = READ_AT,
+): string | undefined =>
+  readAt.includes(tag)
+    ? undefined
+    : `check-version: nobody has read Security and Models and learning against ${tag}. Read both pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`;
+
 function main(): number {
   const website = fileURLToPath(new URL("..", import.meta.url));
   const dist = join(website, "dist");
@@ -81,6 +92,11 @@ function main(): number {
     return 0;
   }
   const { tag, root } = version;
+  const unread = unreadClaims(tag);
+  if (unread) {
+    console.error(unread);
+    return 1;
+  }
   const ahead = existsSync(join(root, LAUNCHER)) ? [] : pagesAhead(pages);
   if (ahead.length > 0) {
     console.error(

@@ -93,6 +93,14 @@ const PLUGIN_GUIDE = "plugin/README.md";
     installing were read from. Main is ahead of it under the same number. */
 export const RELEASED = "v0.442.6";
 
+/**
+ * The versions a person or an agent has read the sentences on Security and on
+ * Models and learning against. A build for any other version is refused
+ * (website/scripts/check-version.ts). Before a version is promoted to
+ * `stable`, read both pages against it, correct them, and add its tag here.
+ */
+export const READ_AT: readonly string[] = [RELEASED];
+
 /** What the released plugin does on a developer's machine. */
 export const INSTALLING: readonly Point[] = [
   {

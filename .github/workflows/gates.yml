@@ -397,17 +397,19 @@ jobs:
         run: bun run check-figures
       # The steps above build the site from this change's own documents, so
       # they never depend on what is released. The published site describes the
-      # version on the stable channel instead. A change to the site proves that
-      # build too, with the oldest version it supports (OLDEST in
-      # website/src/lib/repository.ts). HEAD^1 is the base, as in the areas job.
+      # version on the stable channel instead. A change to anything that build
+      # takes from the checkout proves it too, with the oldest version the site
+      # supports (OLDEST in website/src/lib/repository.ts). It takes plugin/,
+      # modules/ and profiles/ from that version, so a change to those alone
+      # cannot alter it. HEAD^1 is the base, as in the areas job.
       - name: Build the site for the oldest version it supports
         if: ${{ !cancelled() && contains(needs.areas.outputs.areas, '"website"') && matrix.part == 'checks' }}
         working-directory: website
         env:
           JIG_SITE_VERSION: oldest
         run: |
-          if git diff --quiet HEAD^1 HEAD -- . ../tools/plugin; then
-            echo "This change does not touch the site's own code."
+          if git diff --quiet HEAD^1 HEAD -- :/ ':(top,exclude)plugin' ':(top,exclude)modules' ':(top,exclude)profiles'; then
+            echo "This change touches only what the site reads from the released version."
           else
             bun run build
           fi

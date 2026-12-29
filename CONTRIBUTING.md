@@ -1279,6 +1279,11 @@ A release goes like this:
    `-f across-breaking=true`, which applies to a rollback only. One `stable` request runs at a time; a second
    one made while another waits replaces it.
 
+   Before a promotion, read the site's pages Security and Models and learning
+   against the new version, correct them, and add its tag to `READ_AT` in
+   `website/src/lib/security.ts`: the site refuses to describe a version
+   nobody has read them against.
+
    Either run also publishes jig-harness.dev again, whose pages about
    installing and using Jig describe the version `stable` carries. When that
    version is older than the site supports (`OLDEST` in
