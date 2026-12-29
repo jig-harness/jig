@@ -88,7 +88,7 @@ type Line = Pick<TokenLine, "model"> & {
 function sumOf(counts: readonly (number | null)[]): Count {
   let sum = 0;
   for (const count of counts) {
-    if (count === null) return null;
+    if (count === null || !Number.isInteger(count) || count < 0) return null;
     sum += count;
   }
   return Number.isSafeInteger(sum) ? sum : TOO_LARGE;
@@ -276,7 +276,7 @@ function withRun(
   const held = known ?? earliest;
   const isAmongThem =
     held.disputed === "later" &&
-    statements.findIndex((one) => saysSame(one, held)) > 0;
+    statements.slice(1).some((one) => saysSame(one, held));
   const { disputed, ...stands } = isAmongThem ? earliest : held;
   const isContradicted =
     held.disputed !== undefined ||
@@ -412,7 +412,9 @@ function allOfRun(tx: Queries, { source, eventId, runId }: Evidence) {
     );
 }
 
-/** Whether a row has all that this report could still tell it. */
+/** Whether a row has all that this report could still tell it. A report without
+ * a mark is not compared: the row may have a model as `other` that the Hub knows
+ * by name since, and that contradicts nothing. */
 function isTold(record: RunRecord | undefined, statement: KeptReport) {
   const known = record?.reports.find((one) => sameRun(one, statement));
   return (

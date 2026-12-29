@@ -5,6 +5,7 @@ import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { digestOf } from "../../packages/hub/src/storage/measurement/model.ts";
+import { statementOf } from "../../packages/hub/src/storage/measurement/run-record.ts";
 import { keptModel } from "../../packages/hub/src/storage/measurement/run-words.ts";
 import { onPostgres } from "./hub-storage-fixture.ts";
 import {
@@ -29,6 +30,7 @@ import {
   ALPHA,
   BETA,
   DAY,
+  digest,
   HOUR,
   type MeasuredHub,
   NOON,
@@ -315,6 +317,82 @@ test.each<[name: string, steps: readonly Step[], stands: object]>([
   await say(next, SECOND);
   await next.settle();
   expect(kept(f)).toEqual(row);
+});
+
+test("the first statement takes its place back when the second differs in what no row keeps", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  const partial = { runEvidence: ownRun(ALPHA, { coverage: "unknown" }) };
+  await say(m, terminal(ALPHA, partial));
+  forgetRows(f);
+  m.clock.ms += 2 * HOUR;
+  const patchDigest = digest("1");
+  await say(m, terminal(ALPHA, { ...partial, patchDigest }));
+  const said = { ...SAID, coverage: "unknown" };
+  expect(reportsOf(f)).toEqual([
+    { ...said, atMs: NOON + 2 * HOUR, disputed: "later" },
+  ]);
+  const next = await reopened(f, m);
+  using _next = next.hub;
+  await next.settle();
+  expect(reportsOf(f)).toEqual([{ ...said, disputed: "first" }]);
+});
+
+test("a count that is no count is not known, and leaves the row readable", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using _hub = m.hub;
+  const usage = counts(
+    { cacheReadTokens: -5, cacheWriteTokens: -1, reasoningTokens: 3 },
+    { cacheReadTokens: 10, cacheWriteTokens: 1, reasoningTokens: 0 },
+  );
+  await say(m, terminal(ALPHA, { usage }));
+  await say(m, proposal());
+  expect(bodyOf(f)).toMatchObject({
+    reports: [PROPOSED, { tokens: { [OPUS]: [200, 20, null, null, 3] } }],
+  });
+  expect(bodyOf(f)).not.toHaveProperty("lost");
+});
+
+test("a negative or broken count has no sum, alone or beside others", () => {
+  for (const cached of [
+    [1.5],
+    [1.5, 0.5],
+    [-1],
+    [-5, 10],
+    [Number.NaN],
+    [null, 1],
+  ]) {
+    const report = {
+      runId: null,
+      occurredAtMs: NOON,
+      observedAtMs: NOON,
+      coverage: "complete",
+      details: { resultKind: "terminal" },
+    } as const;
+    const lines = cached.map((cacheReadTokens) => ({
+      model: OPUS,
+      cacheReadTokens,
+    }));
+    expect(statementOf(report, lines, undefined).tokens).toEqual({
+      [OPUS]: [null, null, null, null, null],
+    });
+  }
+});
+
+test("a longer list of models marks no row that has the name as another", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  await say(m, terminal());
+  const earlier = {
+    version: 1,
+    reports: [{ ...SAID, tokens: { other: SAID.tokens[OPUS] } }],
+  };
+  replaceBody(f, JSON.stringify(earlier));
+  const next = await reopened(f, m);
+  using _next = next.hub;
+  await next.settle();
+  expect(bodyOf(f)).toEqual(earlier);
 });
 
 test("a third statement changes nothing when the evidence of a contradicted run is gone", async () => {

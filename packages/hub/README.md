@@ -6055,7 +6055,9 @@ release starts.
 It removes the reports of runs that ended, or that the Hub heard of, until the
 purge, by the same repositories. A row about two repositories goes with a purge
 of either one. A repository that nobody could name when the run was reported is
-found only if the Hub knows it by the time of the purge. A row that can't be read
+found only if the Hub knows it by the time of the purge. An issue that moved
+twice within one attempt can leave a run behind after a purge of the repository
+in between, while the report of its end is still stored. A row that can't be read
 goes with any purge, and so do the reports of one that nothing gives a
 repository. A report from before the purge that arrives later leaves nothing.
 
