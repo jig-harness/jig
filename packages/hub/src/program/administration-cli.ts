@@ -2,8 +2,9 @@
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
 // them (OP-ID-03, OP-ID-09 and OP-ID-13), say what a team is, bind a source,
 // give one back or take it again (OP-ID-11), offer an issue, take over a pull
-// request, set the owner's priorities, and decide an unsettled effect
-// (OP-EFF-04). The running Hub makes each decision.
+// request, set the owner's priorities, decide an unsettled effect
+// (OP-EFF-04), and show or remove a control request's reason text. The running
+// Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -38,6 +39,7 @@ const COMMANDS = [
   "model-performance",
   "reviewer-health",
   "releases",
+  "reason",
 ] as const;
 type Command = (typeof COMMANDS)[number];
 
@@ -262,6 +264,13 @@ const messages: Record<
     }),
   },
   rollout: { takes: [1, 201], message: rolloutMessage },
+  reason: {
+    takes: 2,
+    message: (_values, [action, requestId]) => ({
+      command: `reason-${action}`,
+      requestId,
+    }),
+  },
 };
 
 /** The message one command line stands for. */

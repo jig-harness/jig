@@ -6,6 +6,7 @@ import "../../styles/global.css";
 import "../../styles/motion.css";
 import DemoControls from "../../components/DemoControls.astro";
 import DemoScreen from "../../components/DemoScreen.astro";
+import FirstPaint from "../../components/FirstPaint.astro";
 ---
 
 <!doctype html>
@@ -16,14 +17,7 @@ import DemoScreen from "../../components/DemoScreen.astro";
     <meta name="robots" content="noindex" />
     <title>Dashboard with sample data · Jig Harness</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
-    <script is:inline>
-      try {
-        if (localStorage.getItem("jig-theme") === "light")
-          document.documentElement.dataset.theme = "light";
-      } catch {}
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches)
-        document.documentElement.dataset.motion = "on";
-    </script>
+    <FirstPaint />
   </head>
   <body>
     <main id="main" data-demo>

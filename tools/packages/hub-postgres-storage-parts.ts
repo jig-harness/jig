@@ -38,81 +38,90 @@ const DEFAULT_SECONDS = 6;
 const SLOW_MULTIPLE = 3;
 const SLOW_FLOOR_SECONDS = 30;
 
-/** Median seconds per file across the last eight main runs of `gates` with two
- * others beside them, measured on 2026-12-27. Unmeasured files default to
- * `DEFAULT_SECONDS`. */
+/** Unbiased median seconds per file across 20 green `main` runs of `gates`
+ * (11 to 20 hosted observations per file, 2026-12-28 to 2026-12-29, normalized
+ * to a 1.0x median runner; `closing-unread` from 6 completed hosted runs on
+ * 2026-12-28 to 2026-12-29). Unmeasured files default to `DEFAULT_SECONDS`. */
 const SECONDS: Readonly<Record<string, number>> = {
-  "measurement-portions": 92,
-  "measurement-charges": 71,
-  "measurement-scope": 62,
-  outbound: 59,
-  "measurement-retention": 59,
-  "spend-cap": 54,
-  "jira-keys": 51,
-  result: 48,
-  "measurement-day-pages": 45,
-  "returned-dispatch": 38,
-  // From the first two hosted runs that had it, not yet a median.
-  "jira-listing": 34,
-  "jira-sick-site": 33,
+  "measurement-portions": 104,
+  "jira-keys": 86,
+  "measurement-charges": 75,
+  "jira-listing": 74,
+  "spend-cap": 60,
+  "jira-sick-site": 59,
+  "measurement-scope": 59,
+  "measurement-retention": 58,
+  outbound: 57,
+  "measurement-day-pages": 56,
+  "approval-reads": 46,
+  "returned-dispatch": 45,
+  result: 44,
+  "measurement-lineage": 42,
   clock: 32,
+  "closing-unread": 31,
+  "merged-hold-inbox": 31,
+  quarantine: 31,
+  "measurement-old-work": 30,
+  "standing-waits": 29,
   recovery: 28,
-  quarantine: 27,
-  "approval-reads": 27,
-  "measurement-lineage": 27,
-  "measurement-old-work": 27,
-  "standing-waits": 26,
-  "effect-outcomes": 21,
-  inventory: 19,
-  "run-out": 16,
+  teams: 23,
+  admission: 21,
+  "prelaunch-base-move": 21,
+  "run-out": 21,
+  "effect-outcomes": 20,
+  inventory: 16,
+  "older-base-moves": 15,
   "owner-duty": 15,
-  admission: 13,
-  "stop-follows": 10,
+  "stop-follows": 15,
+  "viewer-groups": 15,
+  "older-base-rounds": 12,
+  shutdown: 12,
+  "gathered-reads": 11,
+  "sent-text": 11,
   "source-reads": 10,
-  "source-items": 9,
-  shutdown: 8,
-  "gathered-reads": 8,
+  "gathered-crash": 9,
+  "round-waits": 9,
   lapse: 8,
-  "sent-text": 8,
-  "viewer-groups": 8,
-  "round-waits": 7,
-  "gathered-crash": 7,
-  reply: 7,
-  "checkpoint-timing": 6,
-  "source-replay": 6,
-  "measurement-upkeep": 6,
-  measurement: 5,
+  reply: 8,
+  "source-items": 8,
+  "source-replay": 8,
+  "checkpoint-timing": 7,
+  "measurement-upkeep": 7,
+  measurement: 6,
   "asked-retries": 5,
-  handover: 4,
-  "ended-work": 4,
+  "ended-work": 5,
+  handover: 5,
+  "jira-sign-in": 5,
+  adapter: 4,
+  "closed-pulls": 4,
+  failures: 4,
+  "gathered-waiting": 4,
   "host-day": 4,
   partitions: 4,
   "source-instance": 4,
-  "gathered-waiting": 4,
-  "closed-pulls": 4,
-  failures: 4,
-  source: 3,
   "disk-flush": 3,
-  adapter: 3,
-  "feed-admitted": 2,
+  "feed-admitted": 3,
+  source: 3,
   "source-links": 2,
-  "report-trim-reads": 1,
   "consume-reads": 1,
   "first-start": 1,
+  "report-trim-reads": 1,
 };
 
 export const secondsOf = (file: string) =>
   SECONDS[basename(file, ".test.ts").replace("hub-storage-", "")] ??
   DEFAULT_SECONDS;
 
-/** Part 5 runs beside host-outage.test.ts (median 1.37x slower, 2026-12-27). */
+/** After #5473 and #5277 rebalanced the PostgreSQL shards, Part 5's median
+ * speed across 20 green `main` runs (2026-12-28 to 2026-12-29) is 1.02x,
+ * matching Parts 2-4, so all five parts deal with weight 1. */
 const HUB_POSTGRES_PART = 5;
-const HUB_POSTGRES_PART_MULTIPLIER = 1.4;
+const HUB_POSTGRES_PART_MULTIPLIER = 1;
 
 const partMultiplier = (partNumber: number): number =>
   partNumber === HUB_POSTGRES_PART ? HUB_POSTGRES_PART_MULTIPLIER : 1;
 
-/** Deals the longest files first, accounting for the busier runner in part 5. */
+/** Deals the longest files first, weighted by any per-part multiplier. */
 export function dealt(files: readonly string[], count: number): string[][] {
   const parts = Array.from({ length: count }, (): string[] => []);
   const seconds = parts.map(() => 0);

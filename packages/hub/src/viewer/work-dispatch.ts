@@ -45,12 +45,14 @@ import {
   obstacleOf,
   offerObstacleAfterReading,
   type OfferHub,
+  passedPulls,
   pullReaderOf,
   type RefusalReader,
 } from "./linked-pulls.ts";
 import type { HubHandler, HubRequest } from "../server/types.ts";
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
-import { trackerPartition } from "../storage/records.ts";
+import type { SourceItemView } from "../storage/source-model.ts";
+import { canonicalJson, trackerPartition } from "../storage/records.ts";
 import { sourceItemOf } from "../storage/work-id.ts";
 import { checkAuthority } from "./recovery-authority.ts";
 
@@ -387,10 +389,12 @@ function replyRecorded(
   },
   access: ReturnType<typeof accessFor>,
   nowMs: number,
-  linearPickupLabel?: "confirmed" | "unconfirmed",
+  linearPickupLabel: "confirmed" | "unconfirmed" | undefined,
+  unreadPulls: string | undefined,
 ) {
   return {
     status: 200,
+    ...(unreadPulls ? { unreadPulls } : {}),
     ...(linearPickupLabel ? { linearPickupLabel } : {}),
     message: {
       kind: "request.recorded" as const,
@@ -405,6 +409,22 @@ function replyRecorded(
       },
     },
   };
+}
+
+/** The revision that the person's page would show now. The dispatch reads the
+ * issue itself, which moves the revision also when nothing changed. */
+function revisionNow(
+  asked: number,
+  shown: SourceItemView | undefined,
+  read: SourceItemView | undefined,
+): number {
+  const facts = (item: SourceItemView) =>
+    canonicalJson({ ...item, evidenceRevision: 0, families: {} });
+  return shown?.evidenceRevision === asked &&
+    read &&
+    facts(shown) === facts(read)
+    ? read.evidenceRevision
+    : asked;
 }
 
 export function workDispatchActions(
@@ -432,6 +452,11 @@ export function workDispatchActions(
       if (!known.linear?.isRouted) requireVisible(repoName(known.repository));
 
       return await inTurn(async () => {
+        const reader = forViewer(
+          pullReaderOf(source),
+          access,
+          viewers.verifyAccess,
+        );
         const replayed = hub.findViewerDispatchReplay(
           access.principalId,
           message,
@@ -448,6 +473,7 @@ export function workDispatchActions(
             access,
             clock.wallMs(),
             await labelLinear(known, false, request.signal),
+            passedPulls(hub, reader, known.issue.work.workId),
           );
         }
         requireVisible(repoName(known.repository));
@@ -460,11 +486,6 @@ export function workDispatchActions(
           request.signal,
           AbortSignal.timeout(READ_MS),
         ]);
-        const reader = forViewer(
-          pullReaderOf(source),
-          access,
-          viewers.verifyAccess,
-        );
         const target = await routedTarget(
           hub,
           source,
@@ -477,6 +498,9 @@ export function workDispatchActions(
         const repo = repoName(repository);
         requireVisible(repo);
         await boundTarget(source, target);
+        const item = () =>
+          hub.sourceItem(issue.source.partition, issue.source.target);
+        const shown = item();
         const obstacle = await offerObstacleAfterReading(
           hub,
           reader,
@@ -484,6 +508,11 @@ export function workDispatchActions(
           signal,
         );
         if (obstacle) throw mapDispatchRefusal(obstacle.code, obstacle.reason);
+        const expectedEvidenceRevision = revisionNow(
+          message.payload.expectedEvidenceRevision,
+          shown,
+          item(),
+        );
         requireDispatchHost(
           hostChoice(hub, clock.wallMs()).pick(
             repo,
@@ -536,6 +565,7 @@ export function workDispatchActions(
           },
           {
             message,
+            expectedEvidenceRevision,
             access,
             signal: request.signal,
             verify: () => viewers.verifyAccess(access),
@@ -560,6 +590,7 @@ export function workDispatchActions(
             viewers.verifyAccess(access).ok,
             request.signal,
           ),
+          passedPulls(hub, reader, issue.work.workId),
         );
       });
     },

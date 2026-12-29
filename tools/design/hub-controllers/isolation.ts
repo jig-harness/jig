@@ -180,7 +180,10 @@ function resolveSpecifier(
     return localFile(tree, from, specifier, asText);
   const builtin = specifier.replace(/^node:/u, "");
   if (REFUSED_MODULES.has(builtin)) return undefined;
-  return BUILTINS.has(builtin) || /^bun(?::|$)/u.test(specifier)
+  // The runtime lists a few built-ins, such as `node:sqlite`, only in full.
+  return BUILTINS.has(builtin) ||
+    BUILTINS.has(specifier) ||
+    /^bun(?::|$)/u.test(specifier)
     ? null
     : packageFile(tree, specifier);
 }

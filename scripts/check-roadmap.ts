@@ -20,9 +20,9 @@ const ROADMAP = "ROADMAP.md";
 const PLAN = "design/plan.md";
 
 /**
- * The documents the site renders, as `website/src/content.config.ts` lists
- * them (its test keeps the two lists equal), without the roadmap itself and
- * the changelog, which is history.
+ * The documents the site has a page for, as `siteRoute` in
+ * `website/src/lib/routes.ts` maps them (its test keeps the two equal),
+ * without the roadmap itself and the changelog, which is history.
  */
 export const RENDERED = [
   "README.md",

@@ -5,7 +5,12 @@ import { join } from "node:path";
 import { isRecord } from "../../plugin/shared/guards.ts";
 import { openTracker, type Tracker } from "./after-merge-forge.ts";
 import { eventually, hasUserManager } from "./dispatcher-host-fixture.ts";
-import { type FirstRun, openFirstRun, REPO } from "./first-run-fixture.ts";
+import {
+  type FirstRun,
+  openFirstRun,
+  provisionHub,
+  REPO,
+} from "./first-run-fixture.ts";
 import { skipsIsolation } from "./harness/isolated-host.ts";
 import { planAgent, USAGE_LINE } from "./harness/session.ts";
 import type { Suite } from "./harness/suite.ts";
@@ -24,6 +29,12 @@ export const isSkipped =
   !postgres || !hasUserManager || skipsIsolation("what follows a merge");
 
 export const pullId = (number: number) => `pull:github.com:1001:${number}`;
+
+/** The one more issue that a follow-up files. */
+export const FILED = {
+  title: "Say even more",
+  body: "Left for later.\n\nLeft over from #12, merged in #41.\n\nSuggested labels: docs",
+};
 
 /** What the agent leaves, at once or when it is told to. */
 export function plan(
@@ -118,6 +129,8 @@ export interface Merges extends FirstRun {
   approveFollowup(pull: number): Promise<void>;
 }
 
+const WITH_APPROVAL = { followupApproval: true };
+
 /** Everything set up, with the Hub's first minutes over. */
 export async function withMerges(
   suite: Suite,
@@ -125,12 +138,12 @@ export async function withMerges(
     world: Merges,
     serve: (
       walk: () => Promise<void>,
-      options?: { crash: boolean },
+      options?: { crash?: boolean; clockOffsetMs?: number },
     ) => Promise<unknown>,
     databasePath: string,
   ) => Promise<void>,
   baseBranch = "main",
-  publisher: object = { followupApproval: true },
+  publisher: object = WITH_APPROVAL,
   /** Where the Hub keeps its own database, when not in a file. */
   storeIn: (directory: string) => object = () => ({}),
   slots = 1,
@@ -195,10 +208,7 @@ AbortSignal.timeout = (ms) => {
         Object.assign(repo, { baseBranch });
     }
     await using anchor = await provisionAnchor(postgres ?? "");
-    writeFileSync(config.recoveryUrlFile, anchor.writer);
-    writeFileSync(config.recoveryOperatorUrlFile, anchor.operator);
-    program.run("provision", { sources });
-    clock.set(-HOLD_MS);
+    provisionHub(program, anchor, sources);
     const tracker = openTracker(forge, REPO);
     apis.showPulls(tracker.read, tracker.openPulls);
     const says = (item: number | string, text: string) =>
@@ -208,6 +218,7 @@ AbortSignal.timeout = (ms) => {
         const row = isRecord(payload) ? payload.row : undefined;
         return isRecord(row) && String(row.reason).includes(text) && row;
       });
+    let baseOffsetMs = 0;
     let offsetMs = 0;
     const merges: Merges = Object.assign(world, {
       tracker,
@@ -219,7 +230,7 @@ AbortSignal.timeout = (ms) => {
         for (let left = ms; left > 0; ) {
           const step = Math.min(maxStep, left);
           offsetMs += step;
-          clock.set(offsetMs);
+          clock.set(baseOffsetMs + offsetMs);
           left -= step;
           if (left > 0) await Bun.sleep(25);
         }
@@ -260,11 +271,15 @@ AbortSignal.timeout = (ms) => {
     let isEnrolled = false;
     await run(
       merges,
-      (walk, options) =>
-        program.serve(
+      (walk, { clockOffsetMs = 0, ...options } = {}) => {
+        if (!isEnrolled) {
+          baseOffsetMs = clockOffsetMs;
+          clock.set(baseOffsetMs - HOLD_MS);
+        }
+        return program.serve(
           async (listeners) => {
             world.hubIsAt(listeners);
-            clock.set(offsetMs);
+            clock.set(baseOffsetMs + offsetMs);
             if (!isEnrolled) {
               await world.enroll();
               world.startUnit();
@@ -274,10 +289,44 @@ AbortSignal.timeout = (ms) => {
             await walk();
           },
           { ...world.apis.start, overrides: { sources }, ...options },
-        ),
+        );
+      },
       config.databasePath,
     );
   });
+}
+
+/** For the suite of one test file, which starts after the file is read. */
+export function mergesOf(getSuite: () => Suite) {
+  return {
+    plan: (
+      artifacts: Readonly<Record<string, string>>,
+      fields: object = {},
+      stays = false,
+    ) => plan(getSuite(), artifacts, fields, stays),
+    planFollowup: (
+      mergeSha: string,
+      issue: number,
+      options?: { stays?: boolean; files?: string[] },
+    ) => planFollowup(getSuite(), mergeSha, issue, options),
+    withMerges: (
+      run: Parameters<typeof withMerges>[1],
+      baseBranch?: string,
+      publisher?: object,
+      storeIn?: (directory: string) => object,
+      slots?: number,
+      moveClock?: boolean,
+    ) =>
+      withMerges(
+        getSuite(),
+        run,
+        baseBranch,
+        publisher,
+        storeIn,
+        slots,
+        moveClock,
+      ),
+  };
 }
 
 export function reviewThreads() {

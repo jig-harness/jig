@@ -2,6 +2,7 @@ import type { Failure, HubStartupFailureCode } from "../server.ts";
 import type { LogFaultCode, RecoveryLogFault } from "../recovery-log/sqlite.ts";
 import {
   LossyWay,
+  mayBeFailedRead,
   NoWholeLog,
   PoorerCopy,
   UnusableCopy,
@@ -10,6 +11,7 @@ import {
   type DamagedDatabase,
   ForeignInstance,
 } from "../storage/connection.ts";
+import type { ShortDisk } from "../storage/copy.ts";
 
 export type Code =
   | HubStartupFailureCode
@@ -92,6 +94,11 @@ const lossyHints: Readonly<Record<LossyWay["source"], string>> = {
 const poorerCopyHint =
   "this synchronous copy is not as the Hub left it, or lost something that the recovery log still holds. No damage was found in the log itself, and it holds all that this copy tells of. If recoveryCopyPath names the wrong file, correct it. Otherwise make the copy again. Stop the Hub. Move this file and its -wal, -shm and -note files away and keep them. If recoveryCopyPath is a symbolic link, move the link away too. Run main.js provision <configuration> to make a new copy from the log, then start again";
 
+/** Comes before a step that gives up a file, where a passing error of the disk
+ * could have led to the same refusal. */
+const onceMoreHint =
+  "one failed read of the disk can look the same as a damaged file, and this run cannot tell which it was. First check the disk, and run this once more. Only if it says the same again, go on with this:";
+
 // Keep the original error for diagnosis. Only closed codes and the server's
 // fixed bind description may cross the command boundary.
 export class Refusal extends Error {
@@ -112,6 +119,13 @@ export class Refusal extends Error {
   static busy(cause?: unknown, detail = busyHint) {
     return new Refusal("hub-busy", cause, detail);
   }
+  static shortDisk(folder: string, cause: ShortDisk) {
+    return new Refusal(
+      "storage-unavailable",
+      cause,
+      `${folder}: this disk has too little room, so no backup was written and nothing of it is left. It needs twice the size of the database and 256 MiB. Free that much or name a file on another disk, and run this again`,
+    );
+  }
   static damaged(path: string, cause: DamagedDatabase) {
     return new Refusal(
       "storage-unavailable",
@@ -126,6 +140,7 @@ export class Refusal extends Error {
     if (fault instanceof PoorerCopy) hint = poorerCopyHint;
     if (fault instanceof NoWholeLog) hint = noWholeLogHint;
     if (fault instanceof LossyWay) hint = lossyHints[fault.source];
+    if (mayBeFailedRead(fault)) hint = `${onceMoreHint} ${hint}`;
     return new Refusal(code, cause, `${path}: ${hint}`);
   }
   /** What `rebuild-log` met. */

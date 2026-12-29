@@ -8,6 +8,7 @@ import { measureLoopWork } from "../adapters/loop-stalls.ts";
 import { addedPartitionKind } from "../recovery-log/integrity.ts";
 import { syncDirectory } from "../recovery-log/sqlite-place.ts";
 import { openAlone } from "./alone.ts";
+import type { CopyPace } from "./copy.ts";
 import { rewriteFlushed, walPath } from "./disk-flush.ts";
 import type { SpendCaps } from "./launch-spend.ts";
 import { requireHubSchema } from "./schema.ts";
@@ -22,6 +23,8 @@ export interface ListenerStorageConfig {
   /** How long opening the SQLite file waits for another program's lock, or as
    * long as every later statement. */
   readonly openWaitMs?: number;
+  /** Set for a backup: how fast it and its rehearsal may write their copies. */
+  readonly copyPace?: CopyPace;
   readonly instance: {
     readonly instanceId: string;
     readonly generation: number;
@@ -364,10 +367,10 @@ function verifyDatabase(
     );
 }
 
-function unwrapSqlite(error: unknown): SQLiteError | undefined {
+function unwrapSqlite(error: unknown): Error | undefined {
   let current: unknown = error;
   for (let depth = 0; depth < 8 && current instanceof Error; depth++) {
-    if (current instanceof SQLiteError) return current;
+    if (sqliteResult(current) !== undefined) return current;
     current = current.cause;
   }
   return undefined;
@@ -386,16 +389,27 @@ function nativeDriverError(error: unknown): unknown {
   return unwrapSqlite(error) ?? drizzleCause(error) ?? error;
 }
 
+/** SQLite's result code. A copy in steps goes through `node:sqlite`, whose
+ * errors are not those of `bun:sqlite`. */
+export function sqliteResult(native: unknown): number | undefined {
+  if (native instanceof SQLiteError) return native.errno;
+  return native instanceof Error &&
+    "errcode" in native &&
+    typeof native.errcode === "number"
+    ? native.errcode
+    : undefined;
+}
+
 /** The failure when SQLite says that the file itself is damaged. */
 function damage(native: unknown): HubStorageError | undefined {
-  if (!(native instanceof SQLiteError)) return undefined;
-  const primary = native.errno & 0xff;
+  const primary = (sqliteResult(native) ?? 0) & 0xff;
   // SQLITE_CORRUPT (11) and SQLITE_NOTADB (26) indicate damaged storage.
-  return primary === 11 || primary === 26
-    ? new DamagedDatabase(native.message || "Hub SQLite database is corrupt", {
-        cause: native,
-      })
-    : undefined;
+  if (!(native instanceof Error) || (primary !== 11 && primary !== 26))
+    return undefined;
+  return new DamagedDatabase(
+    native.message || "Hub SQLite database is corrupt",
+    { cause: native },
+  );
 }
 
 export function storageFailure(error: unknown): HubStorageError {
@@ -572,8 +586,10 @@ export function connect(config: ListenerStorageConfig) {
   endStatements(sqlite);
   try {
     settleLog(sqlite, path, openWaitMs);
+    // Overwrite what is deleted: a purged row would otherwise stay readable in
+    // the file, and in every backup of it, until its place is used again.
     sqlite.exec(
-      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL`,
+      `PRAGMA busy_timeout=${openWaitMs}; PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON`,
     );
     sqlite
       .transaction(() => {
@@ -591,7 +607,8 @@ export function connect(config: ListenerStorageConfig) {
       );
     if (
       sqlite.query("PRAGMA foreign_keys").values()[0]?.[0] !== 1n ||
-      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n
+      sqlite.query("PRAGMA main.synchronous").values()[0]?.[0] !== 2n ||
+      sqlite.query("PRAGMA main.secure_delete").values()[0]?.[0] !== 1n
     )
       throw new HubStorageError(
         "invalid-database",
@@ -660,15 +677,18 @@ export type Mutate<Result = Decision> = (
 
 export function contention(error: unknown): Decision | undefined {
   const native = nativeDriverError(error);
-  if (!(native instanceof SQLiteError)) return undefined;
-  const primary = native.errno & 0xff;
+  const sqliteErrno = sqliteResult(native);
+  if (sqliteErrno === undefined) return undefined;
+  const primary = sqliteErrno & 0xff;
   // SQLite puts the primary result in the low byte of an extended result.
   if (primary !== 5 && primary !== 6) return undefined;
   const refusal: Decision = {
     ok: false,
     code: "busy",
-    sqliteErrno: native.errno,
-    ...(native.code === undefined ? {} : { sqliteCode: native.code }),
+    sqliteErrno,
+    ...(native instanceof SQLiteError && native.code !== undefined
+      ? { sqliteCode: native.code }
+      : {}),
   };
   // Keep the native failure (message, stack and outer query) reachable for
   // diagnostics without changing the refusal's serialized shape.

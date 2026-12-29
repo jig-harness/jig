@@ -220,6 +220,7 @@ import {
   runAsync,
   type TextCache,
 } from "./ratchet-fast.ts";
+import { countedOnce, pinsOf } from "./ratchet-base-once.ts";
 import { parseRatchetOptions, runChangedOnly } from "./ratchet-changed.ts";
 import { fileLineCounts } from "./ratchet-file-lines.ts";
 import { record, trailers } from "./ratchet-common.ts";
@@ -261,7 +262,10 @@ const strings = (v: unknown): v is string[] =>
 
 const optionalString = (v: unknown) => v === undefined || typeof v === "string";
 const hasCommand = (c: Record<string, unknown>) =>
-  strings(c.command) && c.command.length > 0;
+  strings(c.command) &&
+  c.command.length > 0 &&
+  (c.repeatable === undefined ||
+    (strings(c.repeatable) && c.repeatable.length > 0));
 
 /** Each format's own fields, checked once its name is known. */
 const COUNTER_SHAPES: Record<string, (c: Record<string, unknown>) => boolean> =
@@ -320,7 +324,11 @@ function validated(doc: Record<string, unknown>, where: string): RatchetConfig {
     );
   if (support !== undefined && !strings(support))
     throw new Error(`${where}: "support" must list paths`);
-  const paths = [...configs.map((c: ConfigFile) => c.path), ...(support ?? [])];
+  const paths = [
+    ...configs.map((c: ConfigFile) => c.path),
+    ...(support ?? []),
+    ...counters.flatMap(pinsOf),
+  ];
   const outside = paths.filter((p) => !inRepository(p));
   if (outside.length)
     throw new Error(
@@ -449,6 +457,8 @@ export function measuredLoosening(
 }
 
 interface BaseMeasurement {
+  /** The base's own ratchet wiring, if it has one. */
+  wiring: RatchetConfig | undefined;
   /** The base measured with the head's configuration and tools. */
   counts: Map<string, Measured>;
   /** The base measured with its own configuration, or why that failed. */
@@ -491,14 +501,17 @@ async function measureOwn(
 
 /**
  * Check out `commit` beside the repository and measure it with its own
- * configuration, then with the head's configuration, support files and
- * dependencies. Repository hooks and large-file filters do not run.
+ * configuration, then, unless that would repeat the count, with the head's
+ * configuration and support files. Both use the head's dependencies.
+ * Repository hooks and large-file filters do not run.
  */
 async function measureBase(
   root: string,
   commit: string,
   config: RatchetConfig,
+  configPath: string,
 ): Promise<BaseMeasurement> {
+  const wiring = baseWiringOf(commit, configPath);
   const scratch = mkdtempSync(join(tmpdir(), "ratchet-"));
   const tree = join(scratch, "base");
   const hooks = join(scratch, "no-hooks");
@@ -538,10 +551,15 @@ async function measureBase(
     const orderingMap = new Map(
       config.configs.map((c) => [c.path, ordering(c.kind, tree, c.path)]),
     );
+    const reusable = countedOnce({ root, tree, config, wiring, git });
     const own = await measureOwn(tree, config.counters);
-    copyHeadConfiguration(root, tree, config);
-    const counts = await measureAllAsync(tree, config.counters, true);
+    let counts = reusable(own);
+    if (counts === undefined) {
+      copyHeadConfiguration(root, tree, config);
+      counts = await measureAllAsync(tree, config.counters, true);
+    }
     return {
+      wiring,
       counts,
       own,
       strictness: strictnessMap,
@@ -889,7 +907,7 @@ async function main(args: string[]): Promise<number> {
   // HEAD and BASE measurement run together, and both settle before either
   // error is reported: BASE's cleanup must not race a live worker, and the
   // worktree must not outlive a failed run.
-  const baseRun = measureBase(root, mergeBase, config);
+  const baseRun = measureBase(root, mergeBase, config, configPath);
   const [headResult, baseResult] = await Promise.allSettled([headRun, baseRun]);
   if (headResult.status === "rejected") throw headResult.reason;
   if (baseResult.status === "rejected") throw baseResult.reason;
@@ -928,12 +946,11 @@ async function main(args: string[]): Promise<number> {
       root,
     ) ?? "";
   const allowed = trailers(values);
-  const baseWiring = baseWiringOf(mergeBase, configPath);
   const all = [
-    ...declaredLoosenings(root, config, base, baseWiring),
-    ...measuredLoosenings(config, base, baseWiring),
+    ...declaredLoosenings(root, config, base, base.wiring),
+    ...measuredLoosenings(config, base, base.wiring),
     ...wiringLoosenings(
-      baseWiring,
+      base.wiring,
       config,
       (path) =>
         git(["cat-file", "-e", `${mergeBase}:${path}`], root) !== undefined,
