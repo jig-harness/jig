@@ -125,19 +125,21 @@ export function routeAsAlice(
   restarts?: ReturnType<typeof hubRestarts>,
 ) {
   return page.route(`${ORIGIN}/**`, async (route) => {
-    const isCutOff = restarts?.sent();
     const { url, init } = await prepareForward(route, hub, viewer);
-    const reply = await fetch(url, init)
-      .then(async (response) => ({
-        status: response.status,
-        headers: Object.fromEntries(response.headers),
-        body: Buffer.from(await response.arrayBuffer()),
-      }))
-      .catch((cause: unknown) => {
-        if (isCutOff?.() && isRestartError(cause)) return undefined;
-        throw cause;
-      });
-    await (reply ? route.fulfill(reply) : route.abort("connectionrefused"));
+    const isCutOff = restarts?.sent();
+    const response = await fetch(url, init).catch((cause: unknown) => {
+      if (isCutOff?.() && isRestartError(cause)) return undefined;
+      throw cause;
+    });
+    if (!response) {
+      await route.abort("connectionrefused");
+      return;
+    }
+    await route.fulfill({
+      status: response.status,
+      headers: Object.fromEntries(response.headers),
+      body: Buffer.from(await response.arrayBuffer()),
+    });
   });
 }
 

@@ -155,35 +155,30 @@ test("after One more round every page says what the round waits for and that it 
   // Full packages/app build plus Chromium over three pages.
 }, 120_000);
 
-test("routeAsAlice aborts only restart-caused connection errors, not unrelated errors after a restart", async () => {
-  const restarts = hubRestarts();
-  const server = Bun.serve({ port: 0, fetch: () => new Response("ok") });
-  const closedOrigin = server.url.origin;
-  await server.stop(true);
-
+async function routeHarness(origin: string, restarts = hubRestarts()) {
   let handler: ((route: unknown) => Promise<void>) | undefined;
   const page = {
-    route: async (_url: string, fn: (route: unknown) => Promise<void>) => {
+    route: async (_pattern: string, fn: (route: unknown) => Promise<void>) => {
       handler = fn;
     },
   };
   await routeAsAlice(
     page as never,
-    {
-      listeners: {
-        auth: { origin: closedOrigin },
-        feed: { origin: closedOrigin },
-      },
-    } as never,
-    PAGE,
+    { listeners: { auth: { origin }, feed: { origin } } } as never,
+    undefined,
     restarts,
   );
-  const run = async (opts: {
-    url?: string;
-    postData?: string | null;
-    allHeaders?: () => Promise<Record<string, string>>;
-  }) => {
+  const run = async (
+    opts: {
+      url?: string;
+      postData?: string | null;
+      allHeaders?: () => Promise<Record<string, string>>;
+    } = {},
+  ) => {
     let aborted: string | undefined;
+    let fulfilled:
+      | { status: number; headers: Record<string, string>; body: Buffer }
+      | undefined;
     if (!handler) throw new Error("expected route handler");
     await handler({
       request: () => ({
@@ -192,29 +187,84 @@ test("routeAsAlice aborts only restart-caused connection errors, not unrelated e
         allHeaders: opts.allHeaders ?? (async () => ({})),
         postData: () => opts.postData ?? null,
       }),
-      fulfill: async () => undefined,
+      fulfill: async (reply: {
+        status: number;
+        headers: Record<string, string>;
+        body: Buffer;
+      }) => {
+        fulfilled = reply;
+      },
       abort: async (code: string) => {
         aborted = code;
       },
     });
-    return aborted;
+    return { aborted, fulfilled };
   };
+  return { restarts, run };
+}
 
-  // Without a restart, ECONNREFUSED throws.
-  await expect(run({})).rejects.toThrow();
+async function withFetch(
+  fake: (...args: Parameters<typeof fetch>) => Promise<Response>,
+  run: () => Promise<void>,
+) {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = fake as unknown as typeof fetch;
+  try {
+    await run();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
 
-  // During a restart, ECONNREFUSED is aborted as connectionrefused.
+test("routeAsAlice rethrows ECONNREFUSED without a restart and aborts it during one", async () => {
+  const closed = Bun.serve({ port: 0, fetch: () => new Response("ok") });
+  const closedOrigin = closed.url.origin;
+  closed.stop(true);
+  const { restarts, run } = await routeHarness(closedOrigin);
+  await expect(run()).rejects.toThrow();
   await restarts.during(async () => {
-    expect(await run({})).toBe("connectionrefused");
+    expect((await run()).aborted).toBe("connectionrefused");
   });
+});
 
-  // During a restart, a malformed JSON payload (SyntaxError) is NOT swallowed.
+test("routeAsAlice aborts a fetch cut off by a restart that starts after fetch begins", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () => {
+      await restarts.during(async () => undefined);
+      throw Object.assign(new Error("cut off"), { code: "ECONNRESET" });
+    },
+    async () => {
+      expect((await run()).aborted).toBe("connectionrefused");
+    },
+  );
+});
+
+test("routeAsAlice rethrows fetch ECONNRESET after a restart that finished during allHeaders", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () => {
+      throw Object.assign(new Error("post-restart reset"), {
+        code: "ECONNRESET",
+      });
+    },
+    async () => {
+      await expect(
+        run({
+          allHeaders: async () => {
+            await restarts.during(async () => undefined);
+            return {};
+          },
+        }),
+      ).rejects.toThrow("post-restart reset");
+    },
+  );
+});
+
+test("routeAsAlice rethrows coded allHeaders and JSON parse errors during a restart", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
   await restarts.during(async () => {
     await expect(run({ postData: "{bad-json" })).rejects.toThrow(SyntaxError);
-  });
-
-  // During a restart, a coded ECONNRESET from request.allHeaders() before fetch is NOT swallowed.
-  await restarts.during(async () => {
     await expect(
       run({
         allHeaders: async () => {
@@ -225,15 +275,111 @@ test("routeAsAlice aborts only restart-caused connection errors, not unrelated e
       }),
     ).rejects.toThrow("headers reset");
   });
+});
 
-  // During a restart, a timeout error is NOT swallowed.
-  await restarts.during(async () => {
-    await expect(
-      run({
-        allHeaders: async () => {
-          throw new DOMException("The operation timed out.", "TimeoutError");
+test("routeAsAlice rethrows coded response.headers errors during a restart", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () =>
+      ({
+        status: 200,
+        get headers() {
+          throw Object.assign(new Error("response headers reset"), {
+            code: "ECONNRESET",
+          });
         },
-      }),
-    ).rejects.toThrow("The operation timed out.");
-  });
+        arrayBuffer: async () => new ArrayBuffer(0),
+      }) as unknown as Response,
+    async () => {
+      await restarts.during(async () => {
+        await expect(run()).rejects.toThrow("response headers reset");
+      });
+    },
+  );
+});
+
+test("routeAsAlice rethrows coded response.arrayBuffer errors during a restart", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () =>
+      ({
+        status: 200,
+        headers: new Headers(),
+        arrayBuffer: async () => {
+          throw Object.assign(new Error("body reset"), { code: "ECONNRESET" });
+        },
+      }) as unknown as Response,
+    async () => {
+      await restarts.during(async () => {
+        await expect(run()).rejects.toThrow("body reset");
+      });
+    },
+  );
+});
+
+test.each([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ECONNABORTED",
+  "EPIPE",
+  "ConnectionRefused",
+  "ConnectionClosed",
+  "FailedToOpenSocket",
+])(
+  "routeAsAlice aborts fetch %s during a restart and nested cause.code",
+  async (code) => {
+    const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+    await withFetch(
+      async () => {
+        throw new TypeError("fetch failed", {
+          cause: Object.assign(new Error(code), { code }),
+        });
+      },
+      async () => {
+        await expect(run()).rejects.toThrow("fetch failed");
+        await restarts.during(async () => {
+          expect((await run()).aborted).toBe("connectionrefused");
+        });
+      },
+    );
+  },
+);
+
+test("routeAsAlice rethrows non-restart fetch errors during a restart", async () => {
+  const { restarts, run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () => {
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    },
+    async () => {
+      await restarts.during(async () => {
+        await expect(run()).rejects.toThrow("The operation timed out.");
+      });
+    },
+  );
+  await withFetch(
+    async () => {
+      throw Object.assign(new Error("other error"), { code: "ERR_OTHER" });
+    },
+    async () => {
+      await restarts.during(async () => {
+        await expect(run()).rejects.toThrow("other error");
+      });
+    },
+  );
+});
+
+test("routeAsAlice fulfills normal responses with status, headers, and body", async () => {
+  const { run } = await routeHarness("http://127.0.0.1:1");
+  await withFetch(
+    async () =>
+      new Response("ok", { status: 201, headers: { "x-check": "yes" } }),
+    async () => {
+      const ok = await run();
+      expect(ok.aborted).toBeUndefined();
+      expect(ok.fulfilled?.status).toBe(201);
+      expect(ok.fulfilled?.headers["x-check"]).toBe("yes");
+      expect(ok.fulfilled?.body.toString("utf8")).toBe("ok");
+    },
+  );
 });
