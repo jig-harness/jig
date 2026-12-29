@@ -197,3 +197,56 @@ test("stepWhileIdle pauses while a pre-claim harness probe is running", async ()
     rmSync(scratch, { recursive: true, force: true });
   }
 });
+
+test.each([
+  {
+    label: "default budget and step",
+    expectedBudget: 240_000,
+    expectedFinalStep: 2_000,
+  },
+  {
+    label: "non-multiple step and budget",
+    stepMs: 4_000,
+    maxWaitMs: 10_000,
+    expectedBudget: 10_000,
+    expectedFinalStep: 2_000,
+  },
+  {
+    label: "step larger than budget",
+    stepMs: 5_000,
+    maxWaitMs: 3_000,
+    expectedBudget: 3_000,
+    expectedFinalStep: 3_000,
+  },
+] as readonly {
+  readonly label: string;
+  readonly stepMs?: number;
+  readonly maxWaitMs?: number;
+  readonly expectedBudget: number;
+  readonly expectedFinalStep: number;
+}[])(
+  "stepWhileIdle clamps the final step to the remaining budget ($label)",
+  async ({ stepMs, maxWaitMs, expectedBudget, expectedFinalStep }) => {
+    const steps: number[] = [];
+    let total = 0;
+    const done = Promise.withResolvers<string>();
+    const reached = Promise.withResolvers<void>();
+    const running = stepWhileIdle(done.promise, {
+      isBusy: () => false,
+      advance: (ms) => {
+        steps.push(ms);
+        total += ms;
+        if (total >= expectedBudget) reached.resolve();
+      },
+      waitMs: 0,
+      ...(stepMs === undefined ? {} : { stepMs }),
+      ...(maxWaitMs === undefined ? {} : { maxWaitMs }),
+    });
+    await reached.promise;
+    await Bun.sleep(20);
+    done.resolve("stopped");
+    expect(await running).toBe("stopped");
+    expect(steps.reduce((sum, step) => sum + step, 0)).toBe(expectedBudget);
+    expect(steps.at(-1)).toBe(expectedFinalStep);
+  },
+);

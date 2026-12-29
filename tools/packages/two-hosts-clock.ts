@@ -84,8 +84,9 @@ export async function stepWhileIdle<T>(
     await Promise.race([over, Bun.sleep(waitMs)]);
     if (isOver) break;
     if (isBusy()) continue;
-    advance(stepMs);
-    advanced += stepMs;
+    const step = Math.min(stepMs, maxWaitMs - advanced);
+    advance(step);
+    advanced += step;
   }
   return await over;
 }
