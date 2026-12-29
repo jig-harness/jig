@@ -3505,8 +3505,9 @@ The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
 after the next update. If somebody holds `teams.configure`, also `allow` them
-again without it first: the earlier release does not know it, and refuses them
-everything. Their token for teams is then of no use.
+again without it first, while this release still runs: the earlier one does not
+know it, and that person's dashboard gets an error at every sign-in. Their other
+tokens go on working, and their token for teams is of no use there.
 
 ### Follow the work
 
