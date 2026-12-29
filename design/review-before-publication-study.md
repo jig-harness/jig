@@ -65,8 +65,10 @@ of the first has replaced the commit by then.
 
 This effect is too small to show in a trial on open time, and the replay gives
 its size. Decide it as an ordinary change, and compare the time from review to
-next version and the rounds per pull request before and after. Decide it before
-the trial below, since it changes what the trial compares with.
+next version and the rounds per pull request before and after.
+
+The trial below waits until this has been in use for about two weeks, since it
+changes what the trial compares with and may make a private review unnecessary.
 
 ## What has to exist before a trial
 
