@@ -55,7 +55,10 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
  * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
  * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
- * 2026-12-29. Unmeasured files default to `DEFAULT_SECONDS`. */
+ * 2026-12-29.
+ * `jira-stop` and `jira-stop-full-list` share their parent's hosted time from
+ * job 162700568928 on 2026-12-29 (115.3 s, normalized to 1.0x) by their 50/50
+ * PostgreSQL split. Unmeasured files default to `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-awaited": 90,
   "claim-purge": 84,
@@ -69,7 +72,9 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "jira-sick-site": 59,
   "measurement-scope": 59,
   "jira-keys-matrix": 58,
+  "jira-stop-full-list": 58,
   "measurement-retention": 58,
+  "jira-stop": 57,
   outbound: 57,
   "measurement-day-pages": 56,
   "measurement-portions": 52,

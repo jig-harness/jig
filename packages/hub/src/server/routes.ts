@@ -17,6 +17,14 @@ import {
   SWITCH_PATH,
 } from "@jig/protocol/rolling-upgrade-host";
 import {
+  isJiraFactsReply,
+  isJiraFactsRequest,
+  isJiraStopReply,
+  isJiraStopRequest,
+  JIRA_FACTS_PATH,
+  JIRA_STOP_PATH,
+} from "@jig/protocol/jira-claim";
+import {
   isSentTextReply,
   isSentTextRequest,
   SENT_TEXT_PATH,
@@ -118,8 +126,8 @@ function mountBinding(
   }
 }
 
-/** What a host says beside the frozen contract: in a rolling upgrade, and of
- * the text of a write. An installation that never uses them is not concerned. */
+/** What a host says beside the frozen contract: in a rolling upgrade, of the
+ * text of a write, and of the claim of a Jira issue. An installation that never uses them is not concerned. */
 const HOST_ROUTES = [
   {
     name: "host.hello.v2",
@@ -144,6 +152,22 @@ const HOST_ROUTES = [
     version: 1,
     isRequest: isSentTextRequest,
     isReply: isSentTextReply,
+  },
+  {
+    name: "jira-claim.facts",
+    path: JIRA_FACTS_PATH,
+    kind: "jira-claim.facts",
+    version: 1,
+    isRequest: isJiraFactsRequest,
+    isReply: isJiraFactsReply,
+  },
+  {
+    name: "jira-claim.stop",
+    path: JIRA_STOP_PATH,
+    kind: "jira-claim.stop",
+    version: 1,
+    isRequest: isJiraStopRequest,
+    isReply: isJiraStopReply,
   },
 ] as const;
 
@@ -321,6 +345,8 @@ const WRITE_PATHS: ReadonlySet<string> = new Set(
 /** What a host says in a few fields. */
 const SHORT_HOST_PATHS: ReadonlySet<string> = new Set([
   SENT_TEXT_PATH,
+  JIRA_FACTS_PATH,
+  JIRA_STOP_PATH,
   "/v1/ack",
   "/v1/work/decline",
   "/v1/join-redeem",

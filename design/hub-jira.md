@@ -188,7 +188,7 @@ two of them apart. The lease, the effect ledger and the marker do.
      is a marker with another Hub's ID, whoever wrote it, or one with this
      Hub's ID and a lease it never gave out that the Hub's account or an app
      wrote: the project stops until the operator confirms again that nothing
-     else serves it. Another Hub's account can look like a person's, so its
+     else serves it ([below](#stopping-a-project)). Another Hub's account can look like a person's, so its
      marker counts whoever the author is. The first case may be a customer's
      automation rule that acts as the Hub's account; the history cannot tell
      it from another server, so it stops the project too.
@@ -250,6 +250,59 @@ longer counts as current: no offer is made on it, and the old attempt gets no
 write, no agent and no push, also after the issue was moved back. The Hub sees
 only the projects it serves. For any other project, the dispatcher will have to
 compare the issue's project before each write, once it takes Jira issues.
+
+#### Stopping a project
+
+The dispatcher tells the Hub what it found, by the ID and time of the comment
+or history entry and one of two reasons: a claim marker of another server, or a
+change by the Hub's own account that no write in the ledger explains. The Hub
+then offers and claims nothing new in that project, and admits no launch of an
+attempt that had claimed an issue there and not launched yet: that attempt ends
+without an agent. That costs the issue no try, unless it is the third such end
+in a row. What was launched goes on, and so do the site's other projects.
+
+- **What a report can do.** It names no project: the Hub takes the project from
+  the issue that the dispatcher holds, or held last, a lease of. So whatever
+  somebody writes into Jira stops one project at most, and no report starts one.
+  A report names no server, so nobody can say from it how many others there are.
+- **What a person sees.** `bind-source list` and `doctor` name the project, the
+  command that confirms, and every piece of evidence the Hub keeps: its reason,
+  its issue, its ID and its time. The answer to a confirmation names them again,
+  also one that came in at the last moment. Health has room for the first piece
+  and the number of the others, and refers to `doctor`.
+- **When more came than is listed.** The Hub keeps 50 pieces for a project. Of a
+  51st it keeps only the mark that more came. It does not count them, because the
+  same piece may be told again. `list`, `doctor`, Health and the answer to the
+  confirmation then say that the rest is not listed and that the confirmation
+  covers it too, up to five minutes before the confirmation. Without the mark
+  none of them speaks of more. So one word helps however much came before these
+  five minutes. A piece from within them that is not listed stops the project
+  once more. If the word covered only the 50, the others would stop the project
+  again after each word.
+- **What a confirmation covers.** One word of the operator speaks for all
+  configured projects of the site, so `list` and `doctor` name the other stopped
+  ones before it. They cannot show a project that is not configured, so the word
+  does not cover it: if it is stopped, it stays so with its evidence, and the
+  time from which on evidence counts there stays that of the last word that
+  covered it. Once it is configured again it is shown, and needs a word. The
+  first word that covers it ends its own time, so no stop comes back after each
+  word. After a confirmation, evidence from more than five minutes before it is
+  old, in every project that it covers. The margin is there because the Hub's clock may run ahead of Jira's: without it a
+  new marker could look old. Evidence within the margin that had stopped the
+  project is known by its ID. Newer evidence stops the project again, and so does
+  a known comment that was edited since. Binding the project, also for one more
+  repository, counts as the operator's word like a confirmation.
+- **What a confirmation never covers.** Evidence is settled with its own time or
+  the time of the confirmation, whichever is earlier. So a report dated in the
+  future, by mistake or by a lie, stops the project but settles nothing that
+  Jira dates after the confirmation, not even under the same ID. The margin does
+  not count here. The Hub does not refuse such a report, because its own clock may
+  be the one that is behind. In that case the same evidence stops the project
+  again until the Hub's clock has passed its time.
+- **What the dispatcher asks first.** From when on evidence counts, what is
+  settled, and which of the lease IDs it found in markers this Hub gave out.
+  Only those IDs are asked for. A Hub that does not know the question refuses
+  it, and the claim ends without an agent.
 
 ### Writing back
 
