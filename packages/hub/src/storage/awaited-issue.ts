@@ -28,6 +28,7 @@ export interface TrackerKeys {
   /** The Jira sites that serve the repository. Issues of other sites, such as
    * one that was switched off, count for nothing. */
   readonly jiraSites?: readonly string[] | undefined;
+  /** By the number of the merge that Jira answered for, and the key. */
   readonly aliases?:
     | Readonly<Record<string, readonly SourceItemRef[]>>
     | undefined;
@@ -93,10 +94,11 @@ export function issuesNamed(
   repo: string,
   name: string,
   tk?: TrackerKeys,
+  pull?: number | null,
 ): readonly string[] {
   const q = sql`SELECT i.p,i.item FROM partition_head AS h CROSS JOIN source_item AS i WHERE ${partsSql(tk?.jiraSites)} AND i.p=h.p AND i.issue_key=${name} AND i.repo=${repo} ORDER BY i.p,i.item`;
   const rows = db.all<{ p: string; item: string }>(q);
-  const extra = aliasRows(db, repo, tk?.aliases?.[name]);
+  const extra = aliasRows(db, repo, tk?.aliases?.[`${pull}\0${name}`]);
   if (extra.length) {
     rows.push(...extra);
     rows.sort((a, b) => cmp(a.p, b.p) || cmp(a.item, b.item));
@@ -142,7 +144,7 @@ export const hasUnknownKey = (
 
 export function awaitedKeys(
   db: Queries,
-  { title, closedAtMs }: Pick<SourceItemView, "title" | "closedAtMs">,
+  { title, closedAtMs, prNumber: pull }: SourceItemView,
   branch: string,
   repo: string,
   tk = NO_TRACKER,
@@ -154,7 +156,7 @@ export function awaitedKeys(
     return (
       number.length <= MAX_DIGITS &&
       (said || known(prefix)) &&
-      !issuesNamed(db, repo, key, tk).length
+      !issuesNamed(db, repo, key, tk, pull).length
     );
   });
   return tk.jiraSites?.length ? out : out.slice(0, 1);
