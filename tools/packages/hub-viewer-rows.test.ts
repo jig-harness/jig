@@ -50,6 +50,8 @@ const mapping = (group: string) =>
   `{"version":1,"digest":"d","grants":[${group}]}`;
 const GRANT =
   '{"group":"ops","repositories":"all","capabilities":["work.read"],"fleetScope":"none"}';
+const team = (teamId: string, hostIds: string) =>
+  `{"version":1,"status":"active","revision":1,"actor":"operator","teamId":"${teamId}","groups":["ops"],"hostIds":${hostIds}}`;
 const token = (rotation: string) =>
   `{"tokenClass":"cli","label":"laptop","repositories":[],"capabilities":[],"createdAtMs":1,"renewedUntilMs":2,"grantRevision":1,"requestKey":"key","rotation":${rotation}}`;
 const ROTATION = '{"successorId":"next","grantRevision":1,"graceEndsAtMs":2}';
@@ -74,6 +76,9 @@ const ROWS = [
   event("group-grants", "empty", 1, mapping("null")),
   event("group-grants", "partial", 1, mapping('{"group":"ops"}')),
   event("group-grants", "whole", 1, mapping(GRANT)),
+  event("team", "whole", 1, team("whole", '["host"]')),
+  event("team", "machine", 1, team("machine", '"host"')),
+  event("team", "later", 1, '{"version":2}'),
   credential("token", "viewer-token", '{"label":"laptop"}'),
   credential("turned", "viewer-token", token('{"successorId":"next"}')),
   credential("rotated", "viewer-token", token(ROTATION)),
@@ -92,6 +97,7 @@ const FOUND = {
   grant: 6,
   profile: 1,
   "group-mapping": 2,
+  team: 2,
   session: 2,
   token: 2,
   request: 1,
@@ -181,7 +187,7 @@ test("every row of a store larger than one read is checked once", async () => {
     turns += 1;
   });
   expect(Object.fromEntries(damaged)).toEqual({ profile: 500, session: 1_001 });
-  expect(turns).toBe(1 + 3 + 1 + 3 + 1);
+  expect(turns).toBe(1 + 3 + 1 + 1 + 3 + 1);
 });
 
 test("a check that cannot read logs why, and a stop ends one that goes on", async () => {

@@ -47,10 +47,12 @@ State these boundaries before you start, because they decide how you deploy:
   lasts for its own term (90 days unless `--days` says otherwise), whatever
   their groups are. The same holds for people who come in through the front
   without signing in (`front:` grants).
-- **No group grants for merge or fleet administration, and no Okta teams.**
-  `work.merge` and `fleet.admin` are refused in `groupGrants` and must be
-  granted per person on the Hub with `allow`. Nested groups and team-scoped
-  machine lists are not derived from Okta today.
+- **No group grants for merge or fleet administration.** `work.merge` and
+  `fleet.admin` are refused in `groupGrants` and must be granted per person on
+  the Hub with `allow`.
+- **No machine lists from Okta.** Which machines a [team](../../packages/hub/README.md#teams)
+  has is set on the Hub with `team`; Okta names only the groups. Nested groups
+  are not followed.
 - **No automated switch-off flag in the installer.** `--oidc-file` turns company
   sign-in on or rotates the secret; switching it off edits `front.json` and
   `hub.json` and restarts both services.
@@ -306,8 +308,10 @@ characters) maps one exact Okta group name to:
   - `work.merge` and `fleet.admin` are **refused** in `groupGrants`; the Hub
     operator grants them per person with `allow` (and `work.merge` requires
     `forgeLogin` or `forgeLogins` in that person's scope file).
-- **`fleetScope`:** `"none"` or `"all"`. A group shows machines only beside its
-  own repositories.
+- **`fleetScope`:** `"none"`, `"all"`, or `"team-scoped"` for the machines of the
+  [teams](../../packages/hub/README.md#teams) that name the group, with
+  `health.read` or `fleet.read` beside it. A group shows machines only beside
+  its own repositories.
 
 How grants combine:
 

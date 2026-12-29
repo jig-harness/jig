@@ -96,6 +96,7 @@ type EventFamily =
   | "viewer"
   | "viewer-profile"
   | "group-grants"
+  | "team"
   | "source-binding"
   | "source-owner"
   | "source-give-back";

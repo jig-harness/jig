@@ -145,9 +145,9 @@ The maintainers decided both on 2026-12-24.
 | Checks of an outside address: HTTPS only, public addresses only, address pinned after lookup | `packages/hub/src/push/egress.ts` | Live, for Web Push endpoints; the OIDC core uses them too. |
 | Governed outbound calls: budget, circuit breaker, closed failure classes | `packages/hub/src/core/governed-call.ts` | Live. |
 | [OIDC](../GLOSSARY.md#oidc) core: discovery, key-set cache, code exchange, ID token check | `packages/hub/src/oidc/` | Live, called by the sign-in routes. |
-| A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | In the contract; the Hub shows such a viewer no hosts. |
+| A `team-scoped` host scope in the protocol | `packages/protocol/src/contract/definitions/viewer-1.ts` | Live. It shows the hosts of the teams that name the group ([teams](hub-two-people.md#what-t2-builds-5040)). |
 
-Not built: teams, host self-enrollment and contributor mode.
+Not built: host self-enrollment and contributor mode.
 
 ### The first delivery: one company, one OIDC provider, Okta first
 
@@ -370,7 +370,6 @@ merging still needs the person's own GitHub sign-in in the browser
   is planned; each waits for a team that needs it, as in [Left out](#left-out).
 - Host self-enrollment, contributor mode and `fleetScope: owned` for signed-in
   people (Waves 1, 3 and 4).
-- Teams. They follow O7 under #3539 and fill the `team-scoped` host scope.
 - The externally anchored authorization ledger of Wave 2. On the hosted Hub, a
   session, a grant and a revocation are decisions of the directory written
   through the recovery log

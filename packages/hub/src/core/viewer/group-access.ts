@@ -1,5 +1,6 @@
-// Scope: what the groups a provider verified at sign-in give: the mapping of
-// the running Hub applied to them. Each mapped group is a part of its own.
+// Scope: what the groups a provider verified at sign-in give: the mapping and
+// the teams of the running Hub applied to them. Each mapped group is a part of
+// its own.
 import type { ViewerCapability } from "@jig/protocol/contract";
 import { uniqueSorted } from "./sorted.ts";
 import type { FleetScope } from "./ports.ts";
@@ -10,7 +11,15 @@ export interface GroupGrant {
   /** `all` is every repository the Hub serves when a request is decided. */
   readonly repositories: "all" | readonly string[];
   readonly capabilities: readonly ViewerCapability[];
-  readonly fleetScope: Extract<FleetScope, "none" | "all">;
+  /** `team-scoped` is the machines of the teams that name this group. */
+  readonly fleetScope: Extract<FleetScope, "none" | "all" | "team-scoped">;
+}
+
+/** The people of these provider groups, and the shared machines they see. */
+export interface GroupTeam {
+  readonly teamId: string;
+  readonly groups: readonly string[];
+  readonly hostIds: readonly string[];
 }
 
 /** More groups than this count as a provider's answer that was cut off. */
@@ -60,11 +69,23 @@ export function groupsOf(
 
 export type GroupPart = Omit<GroupGrant, "group" | "repositories"> & {
   readonly repositories: readonly string[];
+  /** The teams that name the group, and the machines they list. */
+  readonly teamIds?: readonly string[];
+  readonly teamHostIds?: readonly string[];
+};
+
+const teamsOf = (teams: readonly GroupTeam[], group: string) => {
+  const named = teams.filter(({ groups }) => groups.includes(group));
+  return {
+    teamIds: uniqueSorted(named.map(({ teamId }) => teamId)),
+    teamHostIds: uniqueSorted(named.flatMap(({ hostIds }) => hostIds)),
+  };
 };
 
 export function groupAccess(
   grants: readonly GroupGrant[],
   served: () => readonly string[],
+  teams: () => readonly GroupTeam[] = () => [],
 ) {
   const byGroup = new Map(grants.map((grant) => [grant.group, grant]));
   return {
@@ -77,6 +98,9 @@ export function groupAccess(
         return [
           {
             ...part,
+            ...(part.fleetScope === "team-scoped"
+              ? teamsOf(teams(), group)
+              : {}),
             repositories: repositories === "all" ? served() : repositories,
           },
         ];
@@ -85,27 +109,56 @@ export function groupAccess(
 }
 export type GroupAccess = ReturnType<typeof groupAccess>;
 
-/** Whether the mapping gives these groups less than `before` did. */
+/** What decides at one moment what a group gives. */
+export interface GroupMapping {
+  readonly grants: readonly GroupGrant[];
+  readonly teams: readonly GroupTeam[];
+}
+
+/** Whether `after` gives these groups less than `before` did. */
 export function narrows(
-  before: readonly GroupGrant[],
-  after: readonly GroupGrant[],
+  before: GroupMapping,
+  after: GroupMapping,
   groups: readonly string[],
 ): boolean {
-  const held = (mapping: readonly GroupGrant[]) =>
-    mapping.filter(({ group }) => groups.includes(group));
+  const held = ({ grants }: GroupMapping) =>
+    grants.filter(({ group }) => groups.includes(group));
   const now = held(after);
+  const known = new Map<GroupMapping, Map<string, ReadonlySet<string>>>([
+    [before, new Map()],
+    [after, new Map()],
+  ]);
+  /** Each group's machines are looked up once for all rights and repositories. */
+  const machinesOf = (mapping: GroupMapping, grant: GroupGrant) => {
+    if (grant.fleetScope !== "team-scoped") return new Set<string>();
+    const kept = known.get(mapping);
+    const machines =
+      kept?.get(grant.group) ??
+      new Set(teamsOf(mapping.teams, grant.group).teamHostIds);
+    kept?.set(grant.group, machines);
+    return machines;
+  };
+  /** Whether these grants together show every machine that this one showed. */
+  const showsAsMany = (grant: GroupGrant, others: readonly GroupGrant[]) =>
+    grant.fleetScope === "none" ||
+    others.some(({ fleetScope }) => fleetScope === "all") ||
+    (grant.fleetScope === "team-scoped" &&
+      [...machinesOf(before, grant)].every((hostId) =>
+        others.some((other) => machinesOf(after, other).has(hostId)),
+      ));
   const covers = (
     grant: GroupGrant,
     capability: ViewerCapability,
     repoId: string | undefined,
-  ) =>
-    now.some(
+  ) => {
+    const others = now.filter(
       (other) =>
         other.capabilities.includes(capability) &&
-        (grant.fleetScope === "none" || other.fleetScope === "all") &&
         (other.repositories === "all" ||
           (repoId !== undefined && other.repositories.includes(repoId))),
     );
+    return others.length > 0 && showsAsMany(grant, others);
+  };
   return held(before).some((grant) =>
     grant.capabilities.some((capability) =>
       grant.repositories === "all"

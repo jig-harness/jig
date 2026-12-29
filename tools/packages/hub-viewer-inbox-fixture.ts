@@ -19,6 +19,7 @@ import { assignment, branch } from "../design/hub-storage-fixture.ts";
 import { openLedger, PATCH, push } from "./hub-effects-fixture.ts";
 import {
   type enrollmentScratch,
+  joinUntilAnswered,
   openHost,
   request as defaultJoinRequest,
   scope,
@@ -38,9 +39,10 @@ export async function enrollHost(
   hub: TestHub,
   scratch: ReturnType<typeof enrollmentScratch>,
   repositories: readonly string[] = [WIDGETS.repoId],
+  name = "host",
 ) {
-  const host = openHost(scratch, hub);
-  const { hostId } = await host.join({
+  const host = openHost(scratch, hub, name);
+  const { hostId } = await joinUntilAnswered(host, {
     ...defaultJoinRequest,
     scope: {
       ...scope,

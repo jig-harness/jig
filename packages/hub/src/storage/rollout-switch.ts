@@ -294,7 +294,7 @@ function waitsFor(
   nowMs: number,
 ): string | undefined {
   if (pendingHandover(tx, nowMs)) return "a Hub handover is prepared";
-  const open = requiresDrain ? openWork(tx, hostId, nowMs) : 0;
+  const open = requiresDrain ? openWork(tx, hostId, nowMs).length : 0;
   if (open)
     return `${open} attempts, effects or merges of this host are still open`;
   if (permissionId !== null) return undefined;
