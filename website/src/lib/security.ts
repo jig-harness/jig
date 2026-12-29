@@ -197,7 +197,7 @@ export const POINTS: readonly Point[] = [
     id: "log",
     sign: "report",
     title: "What is recorded",
-    text: "The hub writes each decision to a log before it acts on it. At each start it checks every entry and refuses a log with a lost or changed one. In your session, the record is the pull request, the issue and files on your machine.",
+    text: "The hub writes each decision to a log before it acts on it. At each start it checks that the entries still fit together, and refuses a damaged log. In your session, the record is the pull request, the issue and files on your machine.",
     link: {
       label: "How the log works",
       href: `${HUB_GUIDE}#the-recovery-log-in-a-file`,
