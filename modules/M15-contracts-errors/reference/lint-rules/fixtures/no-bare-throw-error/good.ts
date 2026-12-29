@@ -10,6 +10,10 @@ class DomainError extends Error {
 export function typed(): never {
   throw new DomainError("ORD-001", "x");
 }
+class Plain extends Error {}
+export function typedWithoutParentheses(): never {
+  throw new Plain;
+}
 export function rethrown(e: unknown): never {
   throw e;
 }

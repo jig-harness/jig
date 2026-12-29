@@ -26,7 +26,7 @@ import type {
   RecoveredHubStorage,
   RepoHoldLabels,
 } from "../storage/index.ts";
-import type { PickupQuery } from "../storage/pickups.ts";
+import type { KeptPickup, PickupQuery } from "../storage/pickups.ts";
 import { reofferDispatches } from "./dispatch.ts";
 import {
   type HostChoices,
@@ -55,6 +55,7 @@ import {
   keptPickup,
   linearIssueNames,
   notForPickupText,
+  refusedPickup,
   type PickupCandidate,
   unboundTeam,
   UNREAD_BASE,
@@ -462,6 +463,7 @@ export function createPickups(options: PickupOptions) {
       looked.candidates.map((candidate) => [candidate.issue.workId, candidate]),
     );
     const offered: string[] = [];
+    const refused: KeptPickup[] = [];
     const waiting = [...decision.waiting];
     const hostRefusals = new Map<string, string>();
     const repositoryOf = ({ names, issue }: PickupCandidate) =>
@@ -487,7 +489,10 @@ export function createPickups(options: PickupOptions) {
       if (typeof ok === "string") {
         hostRefusals.set(workId, ok);
         waiting.push(withoutHost(offer));
-      } else offered.push(workId);
+      } else {
+        offered.push(workId);
+        refused.push(...refusedPickup(candidate.issue, ok));
+      }
       if (ok === true) lastOfferedRepo = offer.repo;
       failed ||= ok !== true;
     }
@@ -524,7 +529,7 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups(kept, offered);
+    const stored = await storage.keepPickups([...kept, ...refused], offered);
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,

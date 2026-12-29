@@ -72,10 +72,38 @@ exits 2. Findings print as `file:line: [rule] problem` and `fix: remedy`
 lines, and under GitHub Actions also as annotations
 ([`lib/findings.ts`](../../../../lib/findings.ts)).
 
-Run these scripts from a pinned Jig checkout or vendor `lib/` (including
-`bounded-markdown.ts`, `cli.ts`, `files.ts`, `findings.ts`, `record.ts`)
-together with `plugin/shared/guards.ts` and `plugin/shared/outcome.ts`, as
-[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md) describes.
+## Vendoring
+
+Run these scripts from a pinned Jig checkout, or copy these files at the
+same relative paths (the scripts import four levels up to `lib/` and
+`plugin/shared/`, so keep this layout; no `node_modules` needed; see
+[M1's mappings](../../../M1-gates-enforcement-ladder/mappings.md)):
+
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-registered-facts.ts`
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/lint-derivable-counts.ts` (imports `./check-registered-facts.ts`, so copy both together)
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-stated-counts.ts`
+- `modules/M2-generated-artifact-freshness/reference/prose-facts/check-referenced-paths.ts`
+- `lib/bounded-markdown.ts`
+- `lib/bounded-shell.ts`
+- `lib/cli.ts`
+- `lib/files.ts`
+- `lib/findings.ts`
+- `lib/markdown-code.ts`
+- `lib/markdown-marks.ts`
+- `lib/markdown-refs.ts`
+- `lib/record.ts`
+- `lib/tree-root.ts`
+- `lib/vendor/js-yaml.mjs`
+- `lib/vendor/js-yaml.LICENSE` (license notice for `js-yaml.mjs`)
+- `plugin/shared/guards.ts`
+- `plugin/shared/outcome.ts`
+- `LICENSE` (Apache-2.0 for Jig's scripts and helpers; if the destination repository already has a root `LICENSE`, store this copy beside the vendored files or under a Jig-specific name such as `LICENSE-jig`)
+- `NOTICE` (Jig's attribution notices under Apache-2.0 §4; if the destination repository already has a root `NOTICE`, keep the applicable Jig copyright and `js-yaml` attribution entries in your `NOTICE` or beside the vendored files)
+
+Jig's scripts and shared helpers are licensed under Apache-2.0 (`LICENSE`),
+not the MIT-0 template license. When redistributing vendored copies, retain
+Jig's `LICENSE`, the applicable attribution notices from `NOTICE`, and
+`lib/vendor/js-yaml.LICENSE`, and mark any modified files per Apache-2.0 §4(b).
 
 ## The registry
 
@@ -133,10 +161,10 @@ line — no script change needed:
 
 ```yaml
 - name: Registered facts (advisory)
-  run: bun reference/prose-facts/check-registered-facts.ts <facts.yaml> <instruction-file>...
+  run: bun modules/M2-generated-artifact-freshness/reference/prose-facts/check-registered-facts.ts <facts.yaml> <instruction-file>...
   continue-on-error: true   # delete this line to promote to blocking
 - name: Unchecked tallies (advisory)
-  run: bun reference/prose-facts/lint-derivable-counts.ts --registry <facts.yaml> <prose-file>...
+  run: bun modules/M2-generated-artifact-freshness/reference/prose-facts/lint-derivable-counts.ts --registry <facts.yaml> <prose-file>...
   continue-on-error: true   # stays: the lint judges by shape
 ```
 
@@ -146,7 +174,10 @@ has run it blocking without teaching its team to add `<!-- measured -->` by
 reflex.
 
 GitLab CI and hook-manager variants are in
-[`../../mappings.md`](../../mappings.md). Run the checkers' self-tests (each
+[`../../mappings.md`](../../mappings.md) (those module-level snippets omit
+the `modules/M2-generated-artifact-freshness/` prefix; use the full paths
+from `## Vendoring` when running from a vendored copy or a pinned Jig
+checkout). Run the checkers' self-tests (each
 checker against a known-bad input, asserting exit 1) as a blocking step even
 while the checks themselves are advisory, because a fail-open checker is worse
 than no checker.

@@ -10,7 +10,7 @@ import {
   JIRA_PROFILE_PATH,
 } from "../intake/jira-reader.ts";
 import { createLinearIssueLister } from "../intake/linear-listing.ts";
-import type { SourceScope } from "../intake/index.ts";
+import type { IssueLister, SourceScope } from "../intake/index.ts";
 import type { TrackerIssueSource } from "./issue-offers.ts";
 import { followJiraAccess } from "./jira-access.ts";
 import { jiraKeys } from "./source-breakers.ts";
@@ -40,6 +40,23 @@ const NO_SITE = {
   checks: [],
 } as const;
 
+/** Lists at once when the file holds another token than at the last listing:
+ * until Jira has answered a search with it, no issue is offered. A token that
+ * Jira refuses is so tried once, and then at the usual times. */
+function listedPerToken(
+  lister: IssueLister,
+  tokenNow: () => string | undefined,
+): IssueLister {
+  let listedWith: string | undefined;
+  return {
+    list(projectId, signal) {
+      listedWith = tokenNow();
+      return lister.list(projectId, signal);
+    },
+    isDue: () => tokenNow() !== listedWith,
+  };
+}
+
 export function buildJiraSource({
   http,
   governed,
@@ -51,7 +68,11 @@ export function buildJiraSource({
   readonly governed: GovernedDependencies;
   readonly scope: SourceScope;
   readonly config: SourcesConfig;
-  readonly token: (tokenFile: string) => () => string | undefined;
+  /** What reads a token file. A look at one without a token reports nothing. */
+  readonly token: (
+    tokenFile: string,
+    isLook?: boolean,
+  ) => () => string | undefined;
 }) {
   const { jira } = config;
   if (!jira) return NO_SITE;
@@ -114,15 +135,18 @@ export function buildJiraSource({
       "storage" | "nowMs" | "onDefect" | "refresher"
     >,
   ) =>
-    createLinearIssueLister({
-      ...options,
-      organizationId: sourceInstanceId,
-      reader,
-      pickupLabel: jira.pickupLabel,
-      isMapped: () => true,
-      accessRestoredAtMs: access.readableSinceMs,
-      stopOnAccessMissing: true,
-    });
+    listedPerToken(
+      createLinearIssueLister({
+        ...options,
+        organizationId: sourceInstanceId,
+        reader,
+        pickupLabel: jira.pickupLabel,
+        isMapped: () => true,
+        accessRestoredAtMs: access.readableSinceMs,
+        stopOnAccessMissing: true,
+      }),
+      token(jira.tokenFile, true),
+    );
   return {
     readers: [reader],
     issues,

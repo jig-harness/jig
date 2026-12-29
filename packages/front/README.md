@@ -201,7 +201,9 @@ owner keeps the way in described above.
 3. Restart the Hub, then the front.
 
 [The installer](../../tools/hub-install/README.md#sign-in-with-your-company)
-does this with `--oidc-file`.
+does this with `--oidc-file`. For Okta setup, see
+[Connect Okta](../../docs/runbooks/connect-okta.md).
+[Turning it off](../hub/README.md#turn-company-sign-in-off) takes both files back.
 
 - **One identity per request.** `/auth/login`, `/auth/callback` and every
   request that carries a company session go to the `auth` listener with those
