@@ -163,9 +163,11 @@ from them one for each change when it ends.
   doesn't read it.
 - **A purge of a repository takes the run rows and the claim facts with it**,
   for every repository that the work rests on, also after a restore. The recovery
-  log can keep images of them, as of other rows, and nothing cuts those out today.
+  log can keep images of them, as of other rows, until the hub begins a new log.
+  That is decided and not built ([#5485](https://github.com/jig-harness/jig/issues/5485)).
   So a purge hides these rows at once, also in answers kept in memory, and upkeep
-  then deletes them from the database. The log's images stay.
+  then deletes them from the database. Until there is a new log, the log's images
+  stay.
 - **What else a purge leaves:** the item's own labels and parent, which belong to
   the reading of the tracker, the launches with the tokens kept for a daily cap,
   and the stored full reads of a pull request. An older backup keeps its copy until somebody deletes it, and an
@@ -710,7 +712,8 @@ with its changes marked, and says:
 
 A purge can name a repository or one pull request, so that a person's request to
 delete can be carried out. The hub's code can purge a repository today, but no
-command or page starts it: step 5 brings the command. What an organization must agree with whom,
+command or page starts it. Step 5 builds the purge, and the command comes only
+together with the new recovery log ([#5485](https://github.com/jig-harness/jig/issues/5485)). What an organization must agree with whom,
 on which legal basis and for how long is for its own counsel. As a warning that
 groups don't settle it: a German court has seen pressure on each member of a
 [group of six to eight](https://www.bundesarbeitsgericht.de/entscheidung/1-abr-16-23/)
@@ -844,7 +847,7 @@ Each step is one pull request. S is under 200 lines of product code, M under
 | 2 | **Facts at a start** including the parent reference and whether it qualified as an epic, with the existing package and item facts | — | M | — |
 | 3 | **The end of a wait** | — | S | — |
 | 4 | **Review answers** by thread or, for a finding in a summary, by its own identity, with opening version, source kind and responding attempt. Add explicit rejection. Preserve compatibility and count the latest answer once | — | M | — |
-| 5 | **Removal after 180 days, and purge** of one repository and of one pull request, with the command that an administrator starts it by: rows of runs, facts of starts, closed waits and answers, in the database, in answers kept in memory and after a restore. What the hub keeps elsewhere is named under [The kept row](#the-kept-row); exports already sent can also survive. Tested with a change and an epic still open on the day, and by trying to match what is left with the launches | — | M | 1, 2, 3, 4 |
+| 5 | **Removal after 180 days, and purge** of one repository and of one pull request, in the hub's code: no command, route or page starts it before the hub can begin a new log ([#5485](https://github.com/jig-harness/jig/issues/5485)). It covers rows of runs, facts of starts, closed waits and answers, in the database, in answers kept in memory and after a restore. What the hub keeps elsewhere is named under [The kept row](#the-kept-row); exports already sent can also survive. Tested with a change and an epic still open on the day, and by trying to match what is left with the launches | — | M | 1, 2, 3, 4 |
 | 6 | **The right to costs**, on what Health shows today too | — | M | — |
 | 7 | **First reader**. Join offer and launch to the run. Show assignments, coding tool, model, checks, result and permitted links. Gate tokens on the right to costs | Which changes took most? (1, 2) | M | 1, 5, 6 |
 | 8 | **The row of a change**, merged ones first. Keep touched area sets, catalogue revision, size at each observed version and the qualifying epic. Use the same removal rules for these additions | — | M | 1, 2, 5 |
@@ -965,9 +968,10 @@ for its own work (launches, offers, publications, spend for the daily caps,
 tracker data and full pull-request reads), its recovery log, older backups and
 exports that were already sent can still identify the work: see
 [The kept row](#the-kept-row). The owner has accepted that scope for the
-recording. Making the log erasable
-([#5531](https://github.com/jig-harness/jig/issues/5531)) comes before the first
-customer uses a hub.
+recording. A new recovery log, begun after a purge, clears the log and its copy
+too ([#5485](https://github.com/jig-harness/jig/issues/5485),
+[#5531](https://github.com/jig-harness/jig/issues/5531)). That and the command
+that starts a purge come before the first customer uses a hub.
 
 Each piece is a pull request of its own, which the
 owner sees before it is merged.
