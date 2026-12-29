@@ -1,6 +1,7 @@
 // Scope: the issue that a person dispatched and whose try came back. It is up
 // for pickup again without the pickup label, until an attempt spends its try or
 // somebody closes the issue.
+import { issueSourceKind } from "@jig/protocol/source-kind";
 import { type SQL, sql } from "drizzle-orm/sql";
 import { first, type Queries, storedInteger } from "./connection.ts";
 import { LAPSED } from "./lapse.ts";
@@ -124,6 +125,7 @@ export function ownClaimStands(
     const attempt = storedInteger(attempt_no, "effect.attempt_no", 1);
     return appliedClaimFields(db, workId, attempt) ?? [];
   });
+  const isJira = issueSourceKind(workId) === "jira";
   const isOwn = (
     field: "state" | "assigneeId",
     written: (one: ClaimedTrackerFields) => ClaimedField | undefined,
@@ -131,6 +133,9 @@ export function ownClaimStands(
     const claim = claims.map(written).find((one) => one);
     return (
       claim !== undefined &&
+      // Jira may date a write later than the read that shows it. Such a read
+      // counts as older, as it does while the attempt runs.
+      (!isJira || (item.families[field]?.revision ?? 0) >= claim.revision) &&
       item[field] === claim.value &&
       unchangedSince(db, item, field, claim)
     );

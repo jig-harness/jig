@@ -555,6 +555,32 @@ test.each([
   },
 );
 
+// A read that Jira dates before a write is older than it, whatever it shows.
+test.each([
+  [SITE, undefined],
+  ["0a1b2c3d", true],
+])(
+  "an issue of %s that came back is held to the time of the claim's writes",
+  async (site, early) => {
+    using f = recoveryFixture();
+    using w = await world(f, site);
+    await w.make(ASSIGN, 110);
+    await w.make(MOVE, 120);
+    await w.release();
+    const reads = [
+      [109, CLAIMED],
+      [119, CLAIMED],
+      [120, CLAIMED],
+    ] as const;
+    expect(await answers(w, reads, async () => w.standing())).toEqual(
+      [early, early, true].map((ownClaimStands) => ({
+        dispatched: true,
+        ownClaimStands,
+      })),
+    );
+  },
+);
+
 const linearRow = (action: string, more: string) =>
   `{"action":"${action}",${more}"bindingAuthorityGeneration":1,"bodyDigest":"${DIGEST}","itemId":"${ITEM}","sourceInstanceId":"0a1b2c3d"`;
 
