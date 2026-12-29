@@ -50,6 +50,11 @@
 .board .legend .pause {
   margin-left: auto;
 }
+/* A part on its map, by placed() in lib/scene.ts. */
+.field .at {
+  left: var(--x);
+  top: var(--y);
+}
 /* A small word set on a wire. */
 .field .callout {
   position: absolute;
@@ -76,6 +81,10 @@
   display: none !important;
 }
 @media (width <= 760px) {
+  .field .at {
+    left: var(--mx);
+    top: var(--my);
+  }
   .narrow-only {
     display: block !important;
   }
@@ -160,5 +169,54 @@
   .split {
     grid-template-columns: minmax(0, 1fr);
     gap: 34px;
+  }
+}
+
+/* On a phone a page opens with its figure: the headline, the drawing and what
+   it says fit the window before anyone scrolls, and the page's first sentence
+   stands after them. `.opens` is the section with the opening and the board. */
+@media (width <= 760px) {
+  .opens {
+    display: flex;
+    flex-direction: column;
+  }
+  .opens > * {
+    order: 2;
+  }
+  .opens > .board {
+    order: 0;
+  }
+  .opens > .opening {
+    display: contents;
+  }
+  .opens > .opening h1.display {
+    order: -1;
+    margin-block: 16px 14px;
+    font-size: clamp(30px, 8.4vw, 36px);
+    max-width: none;
+  }
+  .opens > .opening .lede {
+    order: 1;
+    margin: 22px 0 0;
+  }
+  .opens > :is(p, .go) {
+    margin-top: 14px;
+  }
+}
+/* Where a phone's window is lower than the figure, the explanation stays at
+   the window's lower edge until its own place comes into view, so whatever
+   can be pressed has its answer in view. Where a page
+   opens with its figure, or the text follows the choices directly, nothing
+   sticks: there the explanation would lie over the choices. */
+@media (width <= 760px) and (height >= 560px) {
+  .board.live:not(.opens *, .crossings) > .stack {
+    position: sticky;
+    bottom: 0;
+    z-index: 3;
+    background: var(--card);
+  }
+  /* What it says stays in view; its named facts may hang below the edge. */
+  .board.live:not(.opens *, .crossings) > .stack:has(.facts) {
+    bottom: -170px;
   }
 }

@@ -20,7 +20,7 @@
  * It walks the syntax tree itself, so the site needs no tree-walking package.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import { Defect } from "../../../plugin/shared/outcome.ts";
 import {
   clip,
@@ -37,6 +37,13 @@ import {
   type GlossaryEntry,
   parseGlossary,
 } from "./glossary.ts";
+import {
+  fileOf,
+  linkLands,
+  pathOf,
+  refOf,
+  type Repository,
+} from "./repository.ts";
 import { REPO_URL, resolveHref } from "./routes.ts";
 
 interface MdNode {
@@ -165,14 +172,14 @@ interface ActorTip {
 /** The popover a link opens, by the actor its address names, or null. */
 type ActorTips = (url: string) => ActorTip | null;
 
-function actorTips(repoRoot: string): ActorTips {
+function actorTips(repo: Repository): ActorTips {
   let skills: Skill[] | undefined;
   const tools = new Map<string, string>();
   return (url) => {
     const skill = /^\/skills\/([a-z-]+)\/(?:skill\/)?$/.exec(url)?.[1];
     if (skill) {
       skills ??= parseSkills(
-        readFileSync(join(repoRoot, "plugin/README.md"), "utf8"),
+        readFileSync(fileOf(repo, "plugin/README.md"), "utf8"),
       );
       const s = skills.find((k) => k.name === skill);
       if (!s) return null;
@@ -193,10 +200,10 @@ function actorTips(repoRoot: string): ActorTips {
           };
     }
     const tool = new RegExp(
-      `^${REPO_URL}/(?:blob|tree)/main/tools/([a-z-]+)(?:/README\\.md)?$`,
+      `^${REPO_URL}/(?:blob|tree)/[^/]+/tools/([a-z-]+)(?:/README\\.md)?$`,
     ).exec(url)?.[1];
     if (tool) {
-      const readme = join(repoRoot, `tools/${tool}/README.md`);
+      const readme = join(repo.root, `tools/${tool}/README.md`);
       if (!existsSync(readme)) return null;
       if (!tools.has(tool))
         tools.set(
@@ -225,14 +232,14 @@ interface ModuleTip {
 /** The popover a link opens, by the module its address names, or null. */
 type ModuleTips = (url: string) => ModuleTip | null;
 
-function moduleTips(repoRoot: string): ModuleTips {
+function moduleTips(repo: Repository): ModuleTips {
   let index: ModuleMeta[] | undefined;
   const summaries = new Map<string, string>();
   return (url) => {
     const id = /^\/modules\/(M\d+)\/(?:#.*)?$/.exec(url)?.[1];
     if (!id) return null;
     index ??= parseModuleIndex(
-      readFileSync(join(repoRoot, "modules/README.md"), "utf8"),
+      readFileSync(fileOf(repo, "modules/README.md"), "utf8"),
     );
     const meta = index.find((m) => m.id === id);
     if (!meta) return null;
@@ -242,7 +249,7 @@ function moduleTips(repoRoot: string): ModuleTips {
         clip(
           plain(
             parseModule(
-              readFileSync(join(repoRoot, `${meta.dir}/README.md`), "utf8"),
+              readFileSync(fileOf(repo, `${meta.dir}/README.md`), "utf8"),
             ).problem,
           ),
           220,
@@ -328,42 +335,48 @@ function glossaryNode(
  * that only part of several entries' names matches (`[provider](GLOSSARY.md)`
  * beside *Provider account* and *Workspace provider*) fails the build: taking
  * the first in glossary order would let a later entry re-point the link
- * without anyone seeing it.
+ * without anyone seeing it. A released document (`strict` off) cannot be
+ * reworded for a term the glossary gained since, so its link opens the glossary.
  */
 function bareLinkAnchor(
   entries: GlossaryEntry[],
   text: string,
   page: string,
+  strict: boolean,
 ): string | null {
   const named = entriesFor(entries, text);
-  if (!named.exact && named.all.length > 1)
+  if (!named.exact && named.all.length > 1) {
+    if (!strict) return null;
     throw new Defect(
       `${page}: the glossary link "${text}" names ${named.all.length} entries (${named.all.map((e) => e.anchor).join(", ")}); name one, as GLOSSARY.md#<anchor> or by the entry's name without its qualifier`,
     );
+  }
   return named.entries[0]?.anchor ?? null;
 }
 
-export function remarkRepoLinks(options: { repoRoot: string }) {
+export function remarkRepoLinks(repo: Repository) {
   const entries = parseGlossary(
-    readFileSync(join(options.repoRoot, "GLOSSARY.md"), "utf8"),
+    readFileSync(fileOf(repo, "GLOSSARY.md"), "utf8"),
   );
   const tips: Tips = {
-    actor: actorTips(options.repoRoot),
-    module: moduleTips(options.repoRoot),
+    actor: actorTips(repo),
+    module: moduleTips(repo),
   };
-  const exists = (path: string) => existsSync(join(options.repoRoot, path));
+  const exists = (path: string) => existsSync(fileOf(repo, path));
   const isFile = (path: string) =>
-    statSync(join(options.repoRoot, path), {
+    statSync(fileOf(repo, path), {
       throwIfNoEntry: false,
     })?.isFile() === true;
+  const lands = linkLands(repo);
   return () => (tree: MdNode, file: VFileLike) => {
     const abs = file.path ?? file.history?.[0];
     if (!abs) return;
-    const from = relative(options.repoRoot, abs).split(sep).join("/");
+    const from = pathOf(repo, abs);
+    const ref = refOf(repo, from);
     const isGlossary = from === "GLOSSARY.md";
     const definitions = definitionsOf(tree);
     const glossaryAnchor = (text: string) =>
-      bareLinkAnchor(entries, text, from);
+      bareLinkAnchor(entries, text, from, ref === "main");
     walk(tree, (node) => {
       inlineReference(node, definitions);
       if ((node.type === "link" || node.type === "definition") && node.url) {
@@ -372,6 +385,8 @@ export function remarkRepoLinks(options: { repoRoot: string }) {
           glossaryAnchor,
           exists,
           isFile,
+          ref,
+          lands,
         });
         if (node.type === "link") {
           renamePathLink(node);
