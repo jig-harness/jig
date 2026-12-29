@@ -47,6 +47,9 @@ function beginWrite(file: number, text: unknown): void {
 type Call = (...args: unknown[]) => unknown;
 const files = fs as unknown as Record<string, Call>;
 for (const name of [
+  "mkdirSync",
+  "chmodSync",
+  "rmdirSync",
   "rmSync",
   "openSync",
   "writeFileSync",

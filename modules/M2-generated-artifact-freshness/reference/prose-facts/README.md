@@ -89,21 +89,23 @@ same relative paths (the scripts import four levels up to `lib/` and
 - `lib/files.ts`
 - `lib/findings.ts`
 - `lib/markdown-code.ts`
-- `lib/markdown-marks.ts`
-- `lib/markdown-refs.ts`
 - `lib/record.ts`
 - `lib/tree-root.ts`
 - `lib/vendor/js-yaml.mjs`
 - `lib/vendor/js-yaml.LICENSE` (license notice for `js-yaml.mjs`)
+- `lib/vendor/micromark.mjs`
+- `lib/vendor/micromark.d.mts` (type declarations for `micromark.mjs`)
+- `lib/vendor/micromark.LICENSE` (license notice for `micromark.mjs`)
 - `plugin/shared/guards.ts`
 - `plugin/shared/outcome.ts`
 - `LICENSE` (Apache-2.0 for Jig's scripts and helpers; if the destination repository already has a root `LICENSE`, store this copy beside the vendored files or under a Jig-specific name such as `LICENSE-jig`)
-- `NOTICE` (Jig's attribution notices under Apache-2.0 §4; if the destination repository already has a root `NOTICE`, keep the applicable Jig copyright and `js-yaml` attribution entries in your `NOTICE` or beside the vendored files)
+- `NOTICE` (Jig's attribution notices under Apache-2.0 §4; if the destination repository already has a root `NOTICE`, keep the applicable Jig copyright, `js-yaml`, and `micromark` attribution entries in your `NOTICE` or beside the vendored files)
 
 Jig's scripts and shared helpers are licensed under Apache-2.0 (`LICENSE`),
 not the MIT-0 template license. When redistributing vendored copies, retain
-Jig's `LICENSE`, the applicable attribution notices from `NOTICE`, and
-`lib/vendor/js-yaml.LICENSE`, and mark any modified files per Apache-2.0 §4(b).
+Jig's `LICENSE`, the applicable attribution notices from `NOTICE`,
+`lib/vendor/js-yaml.LICENSE`, and `lib/vendor/micromark.LICENSE`, and mark
+any modified files per Apache-2.0 §4(b).
 
 ## The registry
 

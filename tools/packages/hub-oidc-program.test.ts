@@ -81,9 +81,16 @@ test("an installed Hub serves sign-in with its settings, and logs why it fails w
           body: expect.stringContaining("You are not signed in"),
         });
         expect((await get("/auth/me")).status).toBe(401);
+        // It names no group and allows nobody, so sign-in lets nobody in.
         expect(await doctor()).toEqual({
           exitCode: 1,
-          said: [...checked, "ok   issuer", "ok   front", "ok   groups"],
+          said: [
+            ...checked,
+            "ok   issuer",
+            "ok   front",
+            "warn people",
+            "ok   groups",
+          ],
         });
       },
       { overrides: start },

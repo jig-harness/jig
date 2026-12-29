@@ -316,7 +316,7 @@ directory needs its own install
 ([where it works](plugin/README.md#where-it-works)).
 
 Agent sessions also leave worktrees, scratch directories and tool state
-behind. The standalone harness's [`jig gc`](packages/harness/src/gc/README.md)
+behind. The [`jig gc`](plugin/README.md#machine-resource-collection) command
 reports what remains and checks whether it is still in use. It writes a
 [collection receipt](GLOSSARY.md) for every run. A repository declares the
 resource kinds and paths its tools create. A person confirms those bounds

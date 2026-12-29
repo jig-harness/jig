@@ -172,3 +172,24 @@ test("the hub's check runs as the hub's account, and the host name after it", ()
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("doctor starts from a clone that only has its dependencies, like the installer", async () => {
+  const generated: string[] = [];
+  const { success } = await Bun.build({
+    entrypoints: [join(import.meta.dir, "../hub-install/doctor.ts")],
+    target: "bun",
+    plugins: [
+      {
+        name: "generated files",
+        setup(build) {
+          build.onLoad({ filter: /[\\/]generated[\\/]/ }, ({ path }) => {
+            generated.push(path);
+            return undefined;
+          });
+        },
+      },
+    ],
+  });
+  expect(success).toBe(true);
+  expect(generated).toEqual([]);
+});

@@ -4,7 +4,8 @@
  * - A fenced code block becomes a figure that names its language and carries
  *   a Copy button (scripts/copy.ts copies the code beside it).
  * - A table is wrapped so it scrolls sideways on a narrow screen instead of
- *   widening the page. A command that opens a row is marked, so it may wrap
+ *   widening the page. The wrapper takes the keyboard's focus, so its arrow
+ *   keys scroll it, and is named after the table's columns. A command that opens a row is marked, so it may wrap
  *   where an identifier stays in one piece.
  * - A table of three or more columns is marked `rows`, and each cell carries
  *   its column's heading, so a phone shows each row as a block of its own
@@ -101,6 +102,22 @@ function markRows(table: HNode): boolean {
   return true;
 }
 
+/** The scrolling box around a table, which a keyboard can reach by the columns' names. */
+const wrapped = (table: HNode): HNode =>
+  el(
+    "div",
+    {
+      className: markRows(table) ? ["table-wrap", "rows"] : ["table-wrap"],
+      role: "group",
+      tabIndex: 0,
+      ariaLabel: `Table: ${all(table, "th")
+        .map((th) => textOf(th).trim())
+        .filter(Boolean)
+        .join(", ")}`,
+    },
+    [table],
+  );
+
 function transform(node: HNode): void {
   const children = node.children;
   if (!children) return;
@@ -108,10 +125,7 @@ function transform(node: HNode): void {
     if (child.tagName === "pre") children[i] = codeFigure(child);
     else if (child.tagName === "table") {
       markCommands(child);
-      const className = markRows(child)
-        ? ["table-wrap", "rows"]
-        : ["table-wrap"];
-      children[i] = el("div", { className }, [child]);
+      children[i] = wrapped(child);
     } else transform(child);
   }
 }
