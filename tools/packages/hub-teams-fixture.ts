@@ -62,6 +62,16 @@ const RUNNING = {
   north: `issue:${FORGE}:${SECRETS.repositoryId}:41`,
   south: `issue:${FORGE}:${WIDGETS.repositoryId}:42`,
 } as const;
+/** A third work, which each machine is offered and passes over. */
+const OFFERED = {
+  north: `issue:${FORGE}:${WIDGETS.repositoryId}:43`,
+  south: `issue:${FORGE}:${SECRETS.repositoryId}:44`,
+} as const;
+/** The account and the runner of each machine, which no source names. */
+export const NAMED = {
+  north: { account: "Cedar", runner: "birch" },
+  south: { account: "Maple", runner: "aspen" },
+} as const;
 const repositoryIn = (workId: string) => workId.split(":")[2] ?? "";
 const APPROVAL = "0123456789abcdef01234567";
 
@@ -159,6 +169,37 @@ export async function openTeams(
     );
     return { attempt, leaseId };
   }
+  /** Its agent was started on the machine's named runner and account. */
+  let launches = 0;
+  function nameLaunch(
+    side: Side,
+    workId: string,
+    attempt: number,
+    { account, runner }: Record<"account" | "runner", string> = NAMED[side],
+  ) {
+    const id = `launch-${++launches}`;
+    const now = scratch.clock.now() + launches;
+    storeWork(hub, (db) =>
+      db.run(
+        "INSERT INTO effect VALUES ('work',?,?,?,?,'launch',?,'digest',?,'settled',?,?)",
+        [
+          id,
+          workId,
+          attempt,
+          id.padEnd(32, "0"),
+          JSON.stringify({
+            workflow: "pickup",
+            model: "sample-model",
+            route: { account, runner },
+            runnerChoice: `Chose ${runner} for pickup by list order.`,
+          }),
+          now,
+          JSON.stringify({ startedAtMs: now }),
+          now,
+        ],
+      ),
+    );
+  }
   return {
     hub,
     settings,
@@ -185,6 +226,91 @@ export async function openTeams(
         }),
       );
     },
+    /** The first work, whose end its host words with both names. */
+    async failing(side: Side) {
+      const workId = WAITING[side];
+      const { attempt, leaseId } = await claim(side, workId);
+      nameLaunch(side, workId, attempt);
+      // It was launched once more, under names that its host does not tell of.
+      nameLaunch(side, workId, attempt, { account: "Later", runner: "later" });
+      const { account, runner } = NAMED[side];
+      return () =>
+        untilAnswered(() =>
+          machines[side].report({
+            idempotencyKey: `failed-${side}`,
+            workId,
+            attempt,
+            leaseId,
+            resultKind: "terminal",
+            outcome: "failed",
+            evidenceRevision: 1,
+            completedAtMs: scratch.clock.now(),
+            summary: `outside-scope: account ${account} of ${runner} may not write`,
+          }),
+        );
+    },
+    /** The second work runs under both names, and a third is offered to a
+     * machine whose last word names what it passes over. */
+    async naming(side: Side) {
+      const { attempt } = await claim(side, RUNNING[side]);
+      nameLaunch(side, RUNNING[side], attempt);
+      const { account, runner } = NAMED[side];
+      const workId = OFFERED[side];
+      const { hostId, boot } = machines[side];
+      const now = scratch.clock.now();
+      await keepIssue(hub, workId, now - MINUTE);
+      storeWork(hub, (db) => {
+        db.run(
+          "INSERT INTO work_order VALUES ('work',?,'refs/heads/main',1,1,NULL,2,'{}')",
+          [workId],
+        );
+        db.run(
+          "INSERT INTO offer VALUES ('work',?,?,?,?,1,1,'pending',?,'{}')",
+          [`named-${side}`, hostId, boot, workId, now + 5 * MINUTE],
+        );
+      });
+      const untilMs = now + 4 * MINUTE;
+      const reported = await hub.hub.recordHostStatus(
+        { hostId, boot, grantRevision: 1, nowMs: now },
+        {
+          kind: "host.status",
+          v: 1,
+          id: `named-${side}`,
+          payload: {
+            hostSampleSeq: 1,
+            sampledAtMs: now,
+            totalSlots: 2,
+            availableSlots: 1,
+            activeAttempts: 1,
+            degraded: true,
+            accountBudgets: [
+              {
+                name: account,
+                provider: "openai",
+                shared: false,
+                readAtMs: now,
+                limitUntilMs: untilMs,
+                windows: [],
+              },
+            ],
+            quotaBlockedUntilMs: untilMs,
+            runnerToolHolds: [
+              { scope: "selected", name: runner, retryAtMs: untilMs },
+            ],
+            accountWalls: [
+              { provider: runner, state: "exhausted", resetsAtMs: untilMs },
+            ],
+            unplacedWork: [
+              {
+                workId,
+                reason: `No agent is available for pickup because ${runner} has no free slot, ${account} waits.`,
+              },
+            ],
+          },
+        },
+      );
+      assert(reported.ok, JSON.stringify(reported));
+    },
     /** Write another body into the stored row of a team. */
     damage(teamId: string, how: keyof typeof DAMAGE) {
       storeWork(hub, (db) => {
@@ -201,6 +327,7 @@ export async function openTeams(
       });
     },
     run: (side: Side) => claim(side, RUNNING[side]),
+    namedWork: SIDES.flatMap((side) => [RUNNING[side], OFFERED[side]]),
     [Symbol.asyncDispose]: () => hub[Symbol.asyncDispose](),
   };
 }
@@ -248,6 +375,9 @@ export async function everyWay(
           "Content-Type": "application/json",
           "X-Jig-Work-Ran-On": "1",
           "X-Jig-Shown-Occurrence": "1",
+          "X-Jig-Work-Run-Facts": "1",
+          "X-Jig-Work-Attempt-Contact": "1",
+          "X-Jig-Attempt-Decline": "1",
           ...headers[wayOf(at)],
         },
         ...(hasBody ? { body: JSON.stringify(messageFor(at, payload)) } : {}),
