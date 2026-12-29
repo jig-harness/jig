@@ -611,10 +611,11 @@ its code runs the whole gate set.
 
 On Linux, shards take files by measured time, not by count
 ([`scripts/test.ts`](scripts/test.ts)): each file, the slowest first, goes to
-the shard with the least time so far. The slowest files, which often start many
-processes, therefore run in different shards, and the shards end together. Each
-full run on `main` whose test legs all pass blends the times it took into one
-map ([`scripts/test-timings.ts`](scripts/test-timings.ts)).
+the shard with the least time so far. So the slowest files, as many as there are
+shards, never share one (they often start many processes), and the shards take
+about equally long. Each full run on `main` whose `gate-set` and
+`drive-pr-suite` jobs all pass blends the times it took into one map
+([`scripts/test-timings.ts`](scripts/test-timings.ts)).
 The map lives in GitHub's cache, never in the repository, and a pull request's
 run only reads it. Which files a shard takes depends on the map, so the `areas`
 job picks it once for the whole run. When it finds none, every shard splits by

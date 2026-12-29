@@ -126,8 +126,11 @@ describe("the shards of one run", () => {
     const byPart = await shards(fileWith(mapOf(PARTIAL)));
     expect(byPart[0]).toEqual(["a.test.ts"]);
     const apart = await shards(fileWith(mapOf(NEIGHBOURS)));
-    for (const [i, slow] of ["d", "e", "f"].entries())
-      expect(apart[i]).toContain(`${slow}.test.ts`);
+    expect(apart.flat().sort()).toEqual(FILES);
+    const slow = ["d.test.ts", "e.test.ts", "f.test.ts"];
+    expect(
+      apart.map((files) => files.filter((file) => slow.includes(file))),
+    ).toEqual(slow.map((file) => [file]));
     expect(await shards(fileWith(mapOf({})))).toEqual(BY_COUNT);
     expect(await shards()).toEqual(BY_COUNT);
     // Why all of them must read one map: a shard that read none while the

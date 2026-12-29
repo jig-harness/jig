@@ -250,7 +250,8 @@ function usualTime(timings: Timings): number {
  * many processes are neighbours too, so one shard would get most of them, start
  * them at the same moment and run into the time limit of a test. Here each
  * file, the slowest first, goes to the shard with the least time so far: the n
- * slowest files are in n different shards, and the shards still end together.
+ * slowest files are in n different shards, and the shards still take about
+ * equally long.
  */
 export function shareOf(
   files: readonly string[],
@@ -265,13 +266,17 @@ export function shareOf(
     time: 0,
     files: [] as string[],
   }));
+  const [first] = shards;
+  if (!first) return [];
   for (const { file, time } of timed) {
     // Files that take no time to speak of are spread by their number.
-    const next = shards.reduce((least, shard) =>
-      shard.time < least.time ||
-      (shard.time === least.time && shard.files.length < least.files.length)
-        ? shard
-        : least,
+    const next = shards.reduce(
+      (least, shard) =>
+        shard.time < least.time ||
+        (shard.time === least.time && shard.files.length < least.files.length)
+          ? shard
+          : least,
+      first,
     );
     next.time += time;
     next.files.push(file);
@@ -290,67 +295,104 @@ export const plainPath = (filter: string): boolean =>
   !/\/[./]/.test(filter) &&
   (filter.endsWith("/") || TEST_FILE.test(filter));
 
-/** Every file below `cwd` named as a test, where Bun looks for them without a filter. */
-function* namedAsTest(cwd: string, dir = ""): Generator<string> {
-  for (const entry of readdirSync(join(cwd, dir), { withFileTypes: true })) {
-    const path = `${dir}${entry.name}`;
-    if (entry.isFile() && TEST_FILE.test(path)) yield path;
-    else if (
-      entry.isDirectory() &&
-      entry.name !== "node_modules" &&
-      !entry.name.startsWith(".")
-    )
-      yield* namedAsTest(cwd, `${path}/`);
-  }
+/** Whether Bun would read `path` from a list of files as it is: it trims each line. */
+const listable = (path: string): boolean => !/^[ \t\r]|[ \t\r]$|\n/.test(path);
+
+/** Whether a path is ignored, by Bun's rule: a directory's whole tree with it. */
+function ignoredBy(patterns: readonly string[]): (path: string) => boolean {
+  const globs = patterns.map((pattern) => ({
+    glob: new Bun.Glob(pattern),
+    // Only for such a pattern does Bun try a folder with a slash at its end.
+    deep: pattern.includes("**"),
+  }));
+  return (path) =>
+    globs.some(
+      ({ glob, deep }) => glob.match(path) || (deep && glob.match(`${path}/`)),
+    );
 }
 
-/** The patterns whose files `bun test` leaves out when no option names any. */
-function configuredIgnores(cwd: string): string[] {
+/** What Bun looks at in `folder`: files named as tests, and links and folders unless hidden. */
+const entriesOf = (folder: string) =>
+  (existsSync(folder)
+    ? readdirSync(folder, { withFileTypes: true })
+    : []
+  ).filter((entry) =>
+    entry.isFile()
+      ? TEST_FILE.test(entry.name)
+      : !entry.name.startsWith(".") && entry.name !== "node_modules",
+  );
+
+/** The test files below `folders`, or null when a link leads on from there. */
+function testsBelow(
+  cwd: string,
+  folders: readonly string[],
+  ignored: (path: string) => boolean,
+): string[] | null {
+  const files: string[] = [];
+  const pending = [...folders];
+  for (const folder of pending)
+    for (const entry of entriesOf(join(cwd, folder))) {
+      const path = `${folder}${entry.name}`;
+      if (ignored(path)) continue;
+      if (entry.isSymbolicLink()) return null;
+      if (entry.isDirectory()) pending.push(`${path}/`);
+      else files.push(path);
+    }
+  return files;
+}
+
+/** What `bunfig.toml` below `cwd` says about where the tests are. */
+function testConfig(cwd: string): {
+  root?: string;
+  pathIgnorePatterns?: string[];
+} {
   const bunfig = join(cwd, "bunfig.toml");
-  if (!existsSync(bunfig)) return [];
+  if (!existsSync(bunfig)) return {};
   const { test } = Bun.TOML.parse(readFileSync(bunfig, "utf8")) as {
-    test?: { pathIgnorePatterns?: string[] };
+    test?: { root?: string; pathIgnorePatterns?: string[] };
   };
-  return test?.pathIgnorePatterns ?? [];
+  return test ?? {};
 }
 
 /**
  * The test files `bun test` finds below `cwd`, sorted: those under a filter
  * (`plainPath`), or all without one, outside the ignored paths. `ignore` stands
- * in for the patterns of `bunfig.toml`, as Bun's option does.
+ * in for the patterns of `bunfig.toml`, as Bun's option does. Null when Bun
+ * finds them by rules this does not follow: through a link, below a configured
+ * test root, or under a name that a list of files cannot hold.
  *
  * A file missing here would run in no shard, so scripts/test-split.test.ts
- * holds the list against what Bun finds in this repository. Bun also follows
- * links, and the repository has none.
+ * holds the list against what Bun finds in this repository.
  */
 export function testFiles(
   cwd: string,
   filters: readonly string[],
   ignore: readonly string[],
-): string[] {
-  const ignored = (ignore.length ? ignore : configuredIgnores(cwd)).map(
-    (pattern) => new Bun.Glob(pattern),
-  );
+): string[] | null {
+  const { root, pathIgnorePatterns = [] } = testConfig(cwd);
+  if (root !== undefined) return null;
+  const ignored = ignoredBy(ignore.length ? ignore : pathIgnorePatterns);
   const wanted = filters.map((filter) => filter.slice("./".length));
-  const selected = (file: string) =>
-    wanted.some((path) =>
-      path.endsWith("/") ? file.startsWith(path) : file === path,
-    );
-  return [...namedAsTest(cwd)]
-    .filter(
-      (file) =>
-        (!wanted.length || selected(file)) &&
-        !ignored.some((glob) => glob.match(file)),
-    )
-    .sort();
+  const folders = wanted.filter((path) => path.endsWith("/"));
+  const below = testsBelow(cwd, wanted.length ? folders : [""], ignored);
+  if (!below) return null;
+  const named = wanted.filter(
+    (path) =>
+      !path.endsWith("/") && existsSync(join(cwd, path)) && !ignored(path),
+  );
+  const found = [...new Set([...below, ...named])];
+  return found.every(listable) ? found.sort((a, b) => (a < b ? -1 : 1)) : null;
 }
+
+/** The options CI's sharded legs give; any other may change which files Bun runs. */
+const CUT_OPTIONS = new Set(["--shard", "--timings", "--path-ignore-patterns"]);
 
 /**
  * The files a sharded run takes by the recorded times it was given, or null
  * when Bun cuts: without a shard or a time, with fewer files than shards, and
- * with arguments that choose files in a way only Bun follows. Every shard works
- * this out for itself from the same checkout, map and arguments, so all of them
- * come to the same answer.
+ * with arguments other than those of CI's legs. Every shard works this out for
+ * itself from the same checkout, map and arguments, so all of them come to the
+ * same answer.
  *
  * A map that cannot be read is a problem: the other shards are cut by it, so
  * the files this one would take without it are not the ones they leave.
@@ -391,15 +433,15 @@ function shareByTime(
     shard.index > shard.count ||
     !timings.size ||
     !paths.every(plainPath) ||
-    optionGiven(options, "--files-from") ||
-    optionGiven(options, "--changed")
+    !options.every(({ name }) => CUT_OPTIONS.has(name))
   )
     return null;
   const ignore = options
     .filter(({ name }) => name === "--path-ignore-patterns")
     .flatMap(({ value }) => value ?? []);
   const files = testFiles(cwd, paths, ignore);
-  return files.length < shard.count ? null : shareOf(files, timings, shard);
+  if (!files || files.length < shard.count) return null;
+  return shareOf(files, timings, shard);
 }
 
 /** `--timings` / `--update-timings` flags derived from `env` when not already set in `extra`. */
@@ -701,8 +743,12 @@ function readTail(path: string): string {
   }
 }
 
-/** Name `files` to Bun in a file below `work`, longer than a command line may be. */
-function listFiles(files: readonly string[], work: string): string {
+/** The file below `work` that names `files` to Bun, which a command line may be too short for. */
+function listFiles(
+  files: readonly string[] | null,
+  work: string,
+): string | undefined {
+  if (!files) return undefined;
   const list = join(work, "files.txt");
   writeFileSync(list, `${files.join("\n")}\n`);
   console.log(`${files.length} test file(s) by recorded time`);
@@ -732,7 +778,7 @@ if (import.meta.main)
         process.execPath,
         process.platform,
         process.env,
-        cut.files ? listFiles(cut.files, work) : undefined,
+        listFiles(cut.files, work),
       );
       // The audit reads bun's closing summary too: a file that fails to load
       // is counted there and never appears in the JUnit report.

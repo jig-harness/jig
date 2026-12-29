@@ -4,9 +4,16 @@
 // file missing from it would run in no shard. The shards themselves, with real
 // Bun, are in scripts/test-timings.test.ts.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { expectSpawnExit } from "../lib/test-helpers/expect-spawn-exit.ts";
 import { separateSuitesOf, testArgs } from "./gates.ts";
 import {
   filesByTime,
@@ -48,17 +55,30 @@ test("the patterns a leg of the gate set hands over are the ones checked here", 
   ]);
 });
 
+/** How Bun says that it found no file: to an agent, to a person, and under a filter. */
+const NOTHING =
+  /0 test files matching|No tests found!|did not match any test files/;
+/** A pattern that matches this path alone. */
+const literal = (file: string) => file.replaceAll(/[\\*?[\]{}!]/g, "\\$&");
+
 // Windows allows no command line as long as the first check needs.
 describe.skipIf(process.platform === "win32")("the list of test files", () => {
-  for (const [name, filters, ignore] of [
-    ["the whole suite", [], []],
-    ["the gate set", [], gateSet],
-    ["the drive-pr suite", ["./tools/drive-pr/"], []],
-    ["a directory and a file", ["./scripts/", "./lib/cli.test.ts"], gateSet],
+  for (const [name, folders, named, ignore] of [
+    ["the whole suite", [], [], []],
+    ["the gate set", [], [], gateSet],
+    ["the drive-pr suite", ["./tools/drive-pr/"], [], []],
+    ["a folder and a file", ["./scripts/"], ["./lib/cli.test.ts"], gateSet],
   ] as const)
     test(`holds what Bun finds for ${name}, and nothing else`, () => {
-      const files = testFiles(ROOT, filters, ignore);
+      const filters = [...folders, ...named];
+      const files = testFiles(ROOT, filters, ignore) ?? [];
       expect(files.length).toBeGreaterThan(50);
+      if (filters.length)
+        expect(
+          files.filter(
+            (file) => !folders.some((f) => `./${file}`.startsWith(f)),
+          ),
+        ).toEqual(named.map((file) => file.slice("./".length)));
       const patterns = [...(ignore.length ? ignore : configured)];
       // With every listed file ignored there must be none left to find.
       const { exitCode, stderr } = Bun.spawnSync(
@@ -66,13 +86,11 @@ describe.skipIf(process.platform === "win32")("the list of test files", () => {
           process.execPath,
           "test",
           ...ignoring([...patterns, ...files.map(literal)]),
-          ...filters.filter((filter) => filter.endsWith("/")),
+          ...folders,
         ],
         { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
       );
-      expect(stderr.toString()).toMatch(
-        /0 test files matching|did not match any test files/,
-      );
+      expect(stderr.toString()).toMatch(NOTHING);
       expect(exitCode).toBe(1);
       expect(foundByBun([...ignoring([...ignore]), ...filters])).toBe(
         files.length,
@@ -80,12 +98,21 @@ describe.skipIf(process.platform === "win32")("the list of test files", () => {
     });
 });
 
-/** A pattern that matches this path alone. */
-const literal = (file: string) => file.replaceAll(/[\\*?[\]{}!]/g, "\\$&");
-
 const root = mkdtempSync(join(tmpdir(), "jig-test-split-"));
 afterAll(() => rmSync(root, { recursive: true, force: true }));
-for (const file of [
+/** A folder below `root` with these files, each one passing test. */
+function tree(name: string, files: string[]): string {
+  const at = join(root, name);
+  for (const file of files) {
+    mkdirSync(dirname(join(at, file)), { recursive: true });
+    writeFileSync(
+      join(at, file),
+      'import { expect, test } from "bun:test";\ntest("runs", () => expect(1).toBe(1));\n',
+    );
+  }
+  return at;
+}
+const suite = tree("suite", [
   "a.test.ts",
   "sub/a.test.ts",
   "sub/b_spec.tsx",
@@ -95,32 +122,92 @@ for (const file of [
   "kept/fixtures/e.test.ts",
   ".hidden/f.test.ts",
   "sub/node_modules/g/g.test.ts",
-]) {
-  mkdirSync(dirname(join(root, file)), { recursive: true });
-  writeFileSync(join(root, file), "");
-}
+]);
 
 test("a filter names one directory or one file, and patterns replace the configured ones", () => {
   const all = ["a.test.ts", "kept/fixtures/e.test.ts", "sub/a.test.ts"];
   const sub = ["sub/a.test.ts", "sub/b_spec.tsx", "sub/deep/c.spec.mjs"];
-  expect(testFiles(root, [], [])).toEqual([
+  expect(testFiles(suite, [], [])).toEqual([
     ...all,
     ...sub.slice(1),
     "subway/d.test.ts",
   ]);
-  expect(testFiles(root, ["./sub/"], [])).toEqual(sub);
-  expect(testFiles(root, ["./a.test.ts", "./sub/deep/"], [])).toEqual([
+  expect(testFiles(suite, ["./sub/"], [])).toEqual(sub);
+  expect(testFiles(suite, ["./a.test.ts", "./sub/deep/"], [])).toEqual([
     "a.test.ts",
     "sub/deep/c.spec.mjs",
   ]);
-  expect(testFiles(root, [], ["sub/**", "subway/**"])).toEqual(all.slice(0, 2));
+  expect(testFiles(suite, [], ["sub/**", "subway/**"])).toEqual(
+    all.slice(0, 2),
+  );
   writeFileSync(
-    join(root, "bunfig.toml"),
+    join(suite, "bunfig.toml"),
     '[test]\npathIgnorePatterns = ["**/fixtures/**"]\n',
   );
-  expect(testFiles(root, ["./kept/"], [])).toEqual([]);
-  expect(testFiles(root, ["./kept/"], ["sub/**"])).toHaveLength(1);
+  expect(testFiles(suite, ["./kept/"], [])).toEqual([]);
+  expect(testFiles(suite, ["./kept/"], ["sub/**"])).toHaveLength(1);
 });
+
+test("an ignored folder leaves out its whole tree, as in Bun", () => {
+  const at = tree("ignoring", [
+    "a.test.ts",
+    "vendor/b.test.ts",
+    "vendor/deep/c.test.ts",
+    "other/vendor/d.test.ts",
+  ]);
+  for (const [pattern, left] of [
+    ["vendor", ["a.test.ts", "other/vendor/d.test.ts"]],
+    ["vendor/**", ["a.test.ts", "other/vendor/d.test.ts"]],
+    ["vendor/*", ["a.test.ts", "other/vendor/d.test.ts"]],
+    [
+      "vendor/",
+      [
+        "a.test.ts",
+        "other/vendor/d.test.ts",
+        "vendor/b.test.ts",
+        "vendor/deep/c.test.ts",
+      ],
+    ],
+    ["**/vendor/**", ["a.test.ts"]],
+    [
+      "vendor/*.ts",
+      ["a.test.ts", "other/vendor/d.test.ts", "vendor/deep/c.test.ts"],
+    ],
+  ] as const) {
+    expect(testFiles(at, [], [pattern]), pattern).toEqual([...left]);
+    const ran = Bun.spawnSync(
+      [process.execPath, "test", ...ignoring([pattern])],
+      { cwd: at, stdout: "pipe", stderr: "pipe" },
+    );
+    expectSpawnExit(ran, 0, pattern);
+    expect(ran.stderr.toString(), pattern).toContain(
+      `across ${left.length} file`,
+    );
+  }
+});
+
+test("where Bun follows a link or a configured root there is no list", () => {
+  const linked = tree("linked", ["a.test.ts"]);
+  expect(testFiles(linked, [], [])).toEqual(["a.test.ts"]);
+  // A junction needs no rights on Windows; elsewhere it is an ordinary link.
+  symlinkSync(suite, join(linked, "more"), "junction");
+  expect(testFiles(linked, [], [])).toBeNull();
+  expect(testFiles(linked, [], ["more"])).toEqual(["a.test.ts"]);
+
+  const below = tree("below", ["a.test.ts", "src/b.test.ts"]);
+  writeFileSync(join(below, "bunfig.toml"), '[test]\nroot = "src"\n');
+  expect(testFiles(below, [], [])).toBeNull();
+});
+
+test.skipIf(process.platform === "win32")(
+  "a name that a list of files cannot hold makes no list",
+  () => {
+    for (const name of [" a.test.ts", "a\nb.test.ts"])
+      expect(
+        testFiles(tree(`named ${name.length}`, [name]), [], []),
+      ).toBeNull();
+  },
+);
 
 test("only a plain path is read as a filter", () => {
   for (const filter of ["./sub/", "./sub/deep/", "./a.test.ts"])
@@ -172,7 +259,11 @@ test("the slowest files run in shards of their own, every file in one, and the s
   expect(Math.max(...totals) - Math.min(...totals)).toBeLessThan(700);
   // Bun starts them in this order.
   for (const share of split)
-    expect(share.slice(0, 2)).toEqual(slow(share).slice(0, 2));
+    expect(share).toEqual(
+      share.toSorted(
+        (a, b) => (timings[b] ?? 0) - (timings[a] ?? 0) || (a < b ? -1 : 1),
+      ),
+    );
   // Another order of the same files is the same split.
   expect(shares(files.toReversed(), timings)).toEqual(split);
 });
@@ -193,7 +284,7 @@ test("Bun cuts wherever the list or the times would not hold for every shard", (
   const empty = join(root, "empty.json");
   writeFileSync(empty, '{ "version": 1, "files": {} }');
   const cut = (args: string[], timings = map) =>
-    filesByTime(args, { [TIMINGS_ENV]: timings }, root);
+    filesByTime(args, { [TIMINGS_ENV]: timings }, suite);
 
   expect(cut(["--shard=1/2", "./sub/"])).toEqual({ files: ["sub/a.test.ts"] });
   expect(cut(["--shard", "2/2", "./sub/"])).toEqual({
@@ -211,6 +302,10 @@ test("Bun cuts wherever the list or the times would not hold for every shard", (
     ["--shard=1/2", "./sub/", "subway"],
     ["--shard=1/2", "--files-from=list.txt"],
     ["--shard=1/2", "--changed"],
+    ["--shard=1/2", "--aot"],
+    ["--shard=1/2", "--cwd=sub"],
+    ["--shard=1/2", "--require", "./a.test.ts", "./sub/"],
+    ["--shard=1/2", "-t", "runs"],
   ])
     expect(cut(args), args.join(" ")).toEqual({ files: null });
   expect(cut(["--shard=1/2"], empty)).toEqual({ files: null });
