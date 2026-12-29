@@ -55,8 +55,8 @@ from where it ended.
 
 Tokens and cost, in `usage`, also need `health.read` on the repository, as on the
 dashboard. If the token lacks it, the copy has no rows of usage there, and that
-does not mean zero. The first and the last line then have `withheld`, which names
-the right and the repositories. If you name `usage` and the token has the right
+does not mean zero. Unless you asked only for other collections, the first and
+the last line then have `withheld`, which names the right and the repositories. If you name `usage` and the token has the right
 for no repository, the Hub refuses the export.
 
 If the Hub cannot read a damaged record, the copy goes on without it. A line with

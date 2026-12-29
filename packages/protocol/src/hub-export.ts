@@ -218,7 +218,7 @@ export type LeftOut = ReadShape<typeof leftOut>;
 const withheld = closed({
   collection: literal("usage"),
   needs: literal("health.read"),
-  repositories: listOf(boundedString(3, 256), 1),
+  repositories: listOf(boundedString(3, 256), 1, 500),
 });
 export type Withheld = ReadShape<typeof withheld>;
 

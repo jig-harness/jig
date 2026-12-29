@@ -12,6 +12,7 @@ import { HubStorageError } from "../../packages/hub/src/storage/connection.ts";
 import type { AttemptRecord } from "../../packages/hub/src/storage/measurement/attempt-records.ts";
 import {
   EXPORT_COLLECTIONS,
+  EXPORT_ROUTES,
   type LeftOut,
 } from "../../packages/protocol/src/hub-export.ts";
 import { enrollmentScratch, type TestHub } from "./hub-enrollment-fixture.ts";
@@ -103,6 +104,41 @@ test("an export covers only the repositories that its person may still export", 
     refused(403, "outside-scope"),
   );
   expect(hub.admin.exports().length).toBe(before);
+}, 60_000);
+
+test("a grant of 500 repositories without health is exported, and names each", async () => {
+  using scratch = enrollmentScratch();
+  await using hub = await openWork(scratch);
+  // 500 is the most that one grant may name.
+  const repositories = [
+    ...BOTH,
+    ...Array.from({ length: 498 }, (_, n) => `sample/other-${n}`),
+  ];
+  const viewer = nameOf("eve");
+  await hub.admin.allowViewer({
+    ...terms,
+    viewer,
+    capabilities: ["work.read", "hub.export"],
+    repositories,
+  });
+  const { headers } = await tokenOf(
+    hub,
+    viewer,
+    ["work.read", "hub.export"],
+    repositories,
+  );
+  const { payload } = await start(hub, headers);
+  expect(payload).toMatchObject({
+    withheld: [{ repositories: [...repositories].sort() }],
+  });
+  const reply = {
+    kind: "export.start",
+    v: 1,
+    id: "reply",
+    replyTo: "request",
+    payload,
+  };
+  expect(EXPORT_ROUTES["export.start"].replies[0].check(reply)).toBe(true);
 }, 60_000);
 
 test("neither health nor the whole Hub is exported by adding a group's rights to one's own", async () => {
