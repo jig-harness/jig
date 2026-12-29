@@ -273,7 +273,7 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
   expect(secondsOf(unknown)).toBe(6);
   expect(secondsOf(ownerDuty)).toBe(15);
   expect(secondsOf(firstStart)).toBe(1);
-  expect(secondsOf(portions)).toBe(92);
+  expect(secondsOf(portions)).toBe(104);
 
   // Exact boundaries and fast files below the 30 s floor stay quiet.
   expect(
@@ -281,7 +281,7 @@ test("slowWarnings flags files over 3x their expected seconds and over 30 s, and
       { file: unknown, seconds: 30.0 },
       { file: ownerDuty, seconds: 45.0 },
       { file: firstStart, seconds: 29.9 },
-      { file: portions, seconds: 92.2 },
+      { file: portions, seconds: 104.2 },
     ]),
   ).toEqual([]);
 
@@ -338,7 +338,7 @@ test("passes slowly", async () => {
   }
 }, 60_000);
 
-test("dealt accounts for the 1.4x part 5 runner factor while keeping five parts and every file once", () => {
+test("dealt balances all five parts evenly while keeping every file once", () => {
   const synthetic = Array.from(
     { length: 20 },
     (_, i) => `tools/design/hub-storage-synthetic-${i}.test.ts`,
@@ -346,13 +346,13 @@ test("dealt accounts for the 1.4x part 5 runner factor while keeping five parts 
   const parts = dealt(synthetic, 5);
   expect(parts).toHaveLength(5);
   expect(parts.flat().sort()).toEqual(synthetic.toSorted());
-  expect(parts.map((part) => part.length)).toEqual([5, 4, 4, 4, 3]);
+  expect(parts.map((part) => part.length)).toEqual([4, 4, 4, 4, 4]);
 
   const rawSums = storageParts.map((part) =>
     part.reduce((sum, file) => sum + secondsOf(file), 0),
   );
   expect(rawSums).toHaveLength(5);
-  for (const sum of rawSums.slice(0, 4)) expect(rawSums[4]).toBeLessThan(sum);
+  expect(Math.max(...rawSums) - Math.min(...rawSums)).toBeLessThanOrEqual(5);
 });
 
 test("timingSummary reports expected and real seconds with any part multiplier", async () => {
@@ -361,10 +361,10 @@ test("timingSummary reports expected and real seconds with any part multiplier",
     { file: "tools/design/hub-storage-clock.test.ts", seconds: 46.9 },
   ];
   expect(timingSummary(runs, 81.2, { part: 1 })).toBe(
-    "Part 1: expected 91.0 s, real 127.4 s (1.40x; wall 81.2 s)",
+    "Part 1: expected 89.0 s, real 127.4 s (1.43x; wall 81.2 s)",
   );
   expect(timingSummary(runs, 81.2, { part: 5 })).toBe(
-    "Part 5: expected 127.4 s (91.0 s x 1.4), real 127.4 s (1.40x; wall 81.2 s)",
+    "Part 5: expected 89.0 s, real 127.4 s (1.43x; wall 81.2 s)",
   );
   expect(timingSummary([], 0)).toBe(
     "Total: expected 0.0 s, real 0.0 s (wall 0.0 s)",
@@ -387,7 +387,7 @@ test("ok", () => expect(1).toBe(1));
     );
     expect(problems).toBe("");
     expect(summary).toMatch(
-      /^Part 5: expected 1\.4 s \(1\.0 s x 1\.4\), real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
+      /^Part 5: expected 1\.0 s, real \d+\.\d s \(\d+\.\d\dx; wall \d+\.\d s\)$/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

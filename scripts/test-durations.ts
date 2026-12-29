@@ -16,7 +16,7 @@
 // `JIG_TEST_DURATION_BASELINE` overrides the baseline path. Both variables are
 // scrubbed before spawning `bun test`, so nested fixture tests never inherit
 // CI's configuration.
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { cli } from "../lib/cli.ts";
 import {
@@ -281,6 +281,65 @@ export function extractFileDurations(
   if (files.length === 0)
     return { problem: "the JUnit report holds no test file suites" };
   return { files };
+}
+
+/** Repo-relative test files, each with the milliseconds it took. */
+export type Timings = ReadonlyMap<string, number>;
+
+const isTime = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0;
+
+/** The map at `path`, in the format of Bun's `--timings`, or why it cannot be read. */
+export function readTimings(
+  path: string,
+): { timings: Timings } | { problem: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    return { problem: error instanceof Error ? error.message : String(error) };
+  }
+  if (!isRecord(parsed) || parsed.version !== 1 || !isRecord(parsed.files))
+    return { problem: 'it is not { "version": 1, "files": { … } }' };
+  const timings = new Map<string, number>();
+  for (const [file, time] of Object.entries(parsed.files)) {
+    if (!validRepoPath(file))
+      return { problem: `"${file}" is no path in the repository` };
+    if (!isTime(time)) return { problem: `${file} has no time` };
+    timings.set(file, time);
+  }
+  return { timings };
+}
+
+export function writeTimings(path: string, timings: Timings): void {
+  const files = Object.fromEntries(
+    [...timings].sort(([a], [b]) => (a < b ? -1 : 1)),
+  );
+  writeFileSync(path, `${JSON.stringify({ version: 1, files }, null, 1)}\n`);
+}
+
+/**
+ * Write the time of each file in the JUnit report at `report` to `path`. The
+ * times are for later runs, so a failure is said and leaves this run as it is.
+ */
+export function keepMeasuredTimings(report: string, path: string): void {
+  let problem: string | undefined;
+  try {
+    const read = extractFileDurations(
+      parseJunitReport(readFileSync(report, "utf8")),
+    );
+    if ("problem" in read) problem = read.problem;
+    else {
+      const timings = read.files.map(
+        ({ file, seconds }) => [file, Math.round(seconds * 1000)] as const,
+      );
+      writeTimings(path, new Map(timings));
+    }
+  } catch (error) {
+    problem = error instanceof Error ? error.message : String(error);
+  }
+  if (problem !== undefined)
+    console.error(`test-timings: this run's times are not kept: ${problem}`);
 }
 
 export interface DurationEvaluation {

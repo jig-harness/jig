@@ -221,7 +221,12 @@ describe.skipIf(!hasUserManager)("in a real unit", () => {
     const scratch = mkdtempSync(join(homedir(), ".jig-write-pace-test-"));
     try {
       // One restart and no more, so that a failure ends the unit too.
-      const once = ["RestartSec=100ms", "StartLimitBurst=2"];
+      // The unit starts again after every end; this one ends with its second run.
+      const once = [
+        "Restart=on-failure",
+        "RestartSec=100ms",
+        "StartLimitBurst=2",
+      ];
       const limits = [...once, "StartLimitIntervalSec=60"];
       runProbe("restarted", [...unitProperties(), ...limits], [scratch]);
     } finally {

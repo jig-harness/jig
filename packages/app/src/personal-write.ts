@@ -28,6 +28,7 @@ import {
   isPlace,
   isSender,
   issuePlace,
+  type PastUnread,
   type Place,
   readDispatchRecovery,
   refusalProvesUncommitted,
@@ -110,7 +111,7 @@ export interface PreparedAnswer extends Prepared {
   readonly item: ViewerInboxItem;
   readonly pick: Pick;
 }
-export interface PreparedDispatch extends Prepared {
+export interface PreparedDispatch extends Prepared, PastUnread {
   readonly kind: "dispatch";
   readonly row: ViewerRowUpdate;
   readonly place: Place;
@@ -911,15 +912,14 @@ export class PersonalWrites {
       );
       refuse(step.reason);
     }
-    if (pending.place.linear && !step.linearLabelConfirmed) {
-      this.#record(subject, {
+    const attempt = { ...pending, ...step.past };
+    if (pending.place.linear && !step.linearLabelConfirmed)
+      return this.#record(subject, {
         state: "unlabelled",
-        attempt: pending,
+        attempt,
         reason: LINEAR_LABEL_UNCONFIRMED,
       });
-      return;
-    }
-    await this.#labelAfterHubDispatch(pending);
+    await this.#labelAfterHubDispatch(attempt);
   }
 
   async #labelAfterHubDispatch(prepared: PreparedDispatch): Promise<void> {

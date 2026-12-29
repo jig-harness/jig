@@ -1,8 +1,6 @@
 /** Read the installed Protocol documents and their generated data at build time. */
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
 import { Defect } from "../../../plugin/shared/outcome.ts";
-import { read, repoRoot } from "./site.ts";
+import { list, read } from "./site.ts";
 import { schemaResource } from "./protocol.ts";
 
 interface ProtocolChapter {
@@ -56,9 +54,8 @@ function parseChapter(text: string): ProtocolChapter {
 }
 
 export function protocolChapters(): ProtocolChapter[] {
-  return readdirSync(join(repoRoot, "plugin/protocol/data"))
+  return list("plugin/protocol/data")
     .filter((file) => file.endsWith(".json"))
-    .sort()
     .map((file) => parseChapter(read(`plugin/protocol/data/${file}`)));
 }
 
@@ -68,11 +65,8 @@ export function protocolResources(): { route: string; text: string }[] {
     route: `${chapter.chapter}/v${chapter.version}/data.json`,
     text: read(`plugin/protocol/data/${chapter.chapter}.json`),
   }));
-  const dir = join(repoRoot, "plugin/protocol/schemas");
-  if (!existsSync(dir)) return data;
-  const schemas = readdirSync(dir)
+  const schemas = list("plugin/protocol/schemas")
     .filter((file) => file.endsWith(".json"))
-    .sort()
     .map((file) => {
       const resource = schemaResource(
         read(`plugin/protocol/schemas/${file}`),
