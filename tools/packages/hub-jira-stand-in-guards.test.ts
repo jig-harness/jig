@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import * as F from "./hub-jira-fixture.ts";
 import type { StandInTransition as Tr } from "./hub-jira-rules.ts";
+import * as A from "./jira-sign-in-fixture.ts";
 
 const { JIRA_TOKEN: TOK, PROJECT_ID: PID } = F;
 const { jiraIssue: mk, startStandInJira: start, status: st } = F;
@@ -39,7 +40,14 @@ type D = {
     [k: string]: unknown;
   };
   comments: { id: string }[];
+  changelog?: {
+    histories: {
+      author?: { accountId: string };
+      items: { fieldId: string; from: string | null; to: string | null }[];
+    }[];
+  };
   values: {
+    author?: { accountId: string };
     items: { fieldId: string; from: string | null; to: string | null }[];
   }[];
 };
@@ -480,4 +488,157 @@ test("reader tests see a stand-in that refuses every write by default", async ()
   expect(hubFaults[0]).toContain("read-only:");
   eq((await req(env.jira, `GET ${P1}`)).status, 200);
   eq(env.jira.faults, []);
+});
+
+test("every body-taking route requires application/json (params ok) and logs contentType", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0), mk(2, T0));
+  const before = structuredClone(j.issues.get("20001")?.fields);
+  const routes: readonly [string, unknown][] = [
+    ["POST /issue", { fields: TASK }],
+    [`PUT ${P1}`, { fields: { summary: "changed" } }],
+    [`PUT ${P1}/assignee`, { accountId: "5b10:example" }],
+    [`POST ${P1}/transitions`, { transition: { id: "21" } }],
+    [`POST ${P1}/comment`, { body: adf("hi") }],
+    [`PUT ${P1}/properties/jig.claim`, { token: "t" }],
+    [
+      "POST /issueLink",
+      {
+        type: { name: "Blocks" },
+        inwardIssue: { key: "PROJ-1" },
+        outwardIssue: { key: "PROJ-2" },
+      },
+    ],
+    ["POST /search/jql", { jql: `project = ${PID}` }],
+  ];
+  const auth = { authorization: `Bearer ${TOK}`, connection: "close" };
+  for (const [mp, body] of routes) {
+    const [method = "POST", path = ""] = mp.split(" ");
+    const url = new URL(`${BASE}${path}`, j.url);
+    const json = JSON.stringify(body);
+    // 1. Explicit text/plain;charset=utf-8
+    const plain = await fetch(url, {
+      method,
+      headers: { ...auth, "content-type": "text/plain;charset=utf-8" },
+      body: json,
+    });
+    eq(plain.status, 415);
+    eq(j.requests.at(-1)?.contentType, "text/plain;charset=utf-8");
+    eq(consume(j).length, 1);
+    // 2. No Content-Type at all (binary body)
+    const none = await fetch(url, {
+      method,
+      headers: auth,
+      body: new TextEncoder().encode(json),
+    });
+    eq(none.status, 415);
+    eq(j.requests.at(-1)?.contentType, null);
+    eq(consume(j).length, 1);
+    // 3. Non-JSON Content-Type
+    const form = await fetch(url, {
+      method,
+      headers: { ...auth, "content-type": "application/x-www-form-urlencoded" },
+      body: json,
+    });
+    eq(form.status, 415);
+    eq(j.requests.at(-1)?.contentType, "application/x-www-form-urlencoded");
+    eq(consume(j).length, 1);
+  }
+  // Nothing was stored across all refused writes.
+  eq(j.issues.size, 2);
+  eq(j.issues.get("20001")?.fields, before);
+  eq((await req(j, `GET ${P1}/comment`)).data.comments, []);
+  eq((await req(j, `GET ${P1}/properties/jig.claim`)).status, 404);
+  eq((await req(j, `GET ${P1}/changelog`)).data.values, []);
+
+  // Parameters such as charset and mixed case are allowed and recorded.
+  const withCharset = await fetch(new URL(`${BASE}${P1}/assignee`, j.url), {
+    method: "PUT",
+    headers: {
+      ...auth,
+      "content-type": "Application/JSON; charset=utf-8",
+    },
+    body: JSON.stringify({ accountId: "5b10:example" }),
+  });
+  eq(withCharset.status, 204);
+  eq(j.requests.at(-1)?.contentType, "Application/JSON; charset=utf-8");
+  eq(j.faults, []);
+
+  // OAuth token route also checks media type and logs contentType.
+  const oauth = A.atlassian({ cloudId: F.CLOUD_ID, nowMs: () => T0 });
+  await using k = start({ writable: true, auth: oauth });
+  const tokBody = JSON.stringify({
+    grant_type: "authorization_code",
+    client_id: oauth.clients.write.id,
+    client_secret: oauth.clients.write.secret,
+    code: oauth.agree("write", "5b10:example"),
+    redirect_uri: A.CALLBACK,
+  });
+  const badOAuth = await fetch(new URL("/oauth/token", k.url), {
+    method: "POST",
+    body: new TextEncoder().encode(tokBody),
+  });
+  eq(badOAuth.status, 415);
+  eq(k.requests.at(-1)?.contentType, null);
+  eq(consume(k).length, 1);
+  const okOAuth = await fetch(new URL("/oauth/token", k.url), {
+    method: "POST",
+    headers: { "content-type": "application/json; charset=utf-8" },
+    body: tokBody,
+  });
+  eq(okOAuth.status, 200);
+  eq(k.requests.at(-1)?.contentType, "application/json; charset=utf-8");
+  eq(k.faults, []);
+
+  // Unconsumed 415 fault fails disposal.
+  const raw = start({ writable: true });
+  raw.put(mk(1, T0));
+  const r = await fetch(new URL(`${BASE}${P1}/assignee`, raw.url), {
+    method: "PUT",
+    headers: auth,
+    body: JSON.stringify({ accountId: "5b10:example" }),
+  });
+  eq(r.status, 415);
+  await expect(raw[Symbol.asyncDispose]()).rejects.toThrow(/fault/i);
+});
+
+test("edit update.comment answers 501 with a fault and stores nothing", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0));
+  const res = await req(j, `PUT ${P1}`, {
+    fields: { summary: "must-not-stick" },
+    update: { comment: [{ add: { body: adf("m") } }] },
+  });
+  const faults = consume(j);
+  eq([res.status, faults.length], [501, 1]);
+  expect(res.data.errorMessages?.[0]).toContain("PUT /issue update.comment");
+  expect(faults[0]).toContain("PUT /issue update.comment");
+  eq((await req(j, `GET ${P1}`)).data.fields.summary, "Issue 1");
+  eq((await req(j, `GET ${P1}/comment`)).data.comments, []);
+  eq((await req(j, `GET ${P1}/changelog`)).data.values, []);
+});
+
+test("change() can record author-less changelog entries alongside authored ones", async () => {
+  await using j = start({ writable: true });
+  j.state.nowMs = () => T0;
+  j.put(mk(1, T0));
+  j.change("PROJ-1", { summary: "by-ada" });
+  j.change("PROJ-1", { summary: "anon-null" }, null);
+  j.change("PROJ-1", { summary: "anon-undef" }, undefined);
+
+  const page = (await req(j, `GET ${P1}/changelog`)).data.values;
+  eq(page.length, 3);
+  eq(page[0]?.author?.accountId, "person-1");
+  eq("author" in (page[1] ?? {}), false);
+  eq("author" in (page[2] ?? {}), false);
+
+  const expanded = (await req(j, `GET ${P1}?expand=changelog`)).data.changelog
+    ?.histories;
+  eq(expanded?.length, 3);
+  eq("author" in (expanded?.[0] ?? {}), false);
+  eq("author" in (expanded?.[1] ?? {}), false);
+  eq(expanded?.[2]?.author?.accountId, "person-1");
+  eq(j.faults, []);
 });

@@ -9,6 +9,13 @@ export class UnmodeledError extends HubFixtureError {
     super(`the stand-in does not model this: ${what}`);
   }
 }
+export class MediaTypeError extends HubFixtureError {
+  constructor(got: string | null) {
+    super(
+      `unsupported media type (expected application/json): ${got ?? "<none>"}`,
+    );
+  }
+}
 export function unmodeled(what: string): never {
   throw new UnmodeledError(what);
 }
@@ -84,7 +91,7 @@ export type WriteCall = {
 };
 export type ChangelogEntry = {
   id: string;
-  author: Actor;
+  author?: Actor;
   created: string;
   visibleAtMs: number;
   items: readonly ChangeItem[];

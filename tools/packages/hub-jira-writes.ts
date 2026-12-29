@@ -272,24 +272,39 @@ export function createWriteHandlers(env: WriteEnv) {
     }
     return out;
   }
+  function applyOneU(
+    k: string,
+    cur: unknown,
+    ops: unknown,
+    c: Ctx,
+    p: Obj,
+    errs: EMap,
+  ): ValidCm[] | Response | undefined {
+    if (k === "comment" && c.mode === "edit")
+      R.unmodeled("PUT /issue update.comment");
+    const al = R.fieldOps(k, c);
+    if (!al) {
+      errs[k] = "Not allowed.";
+      return undefined;
+    }
+    if (k === "comment") {
+      const cv = tryCm(ops, al, c);
+      if (isR(cv)) return cv;
+      if (typeof cv === "string") errs[k] = cv;
+      else return cv;
+      return undefined;
+    }
+    const r = R.applyOps(k, cur, ops, al, c);
+    if (typeof r === "string") errs[k] = r;
+    else p[k] = r.v;
+    return undefined;
+  }
   function applyU(cur: Readonly<Obj>, uIn: Obj, c: Ctx, p: Obj, errs: EMap) {
     let cms: ValidCm[] = [];
     for (const [k, ops] of Object.entries(uIn)) {
-      const al = R.fieldOps(k, c);
-      if (!al) {
-        errs[k] = "Not allowed.";
-        continue;
-      }
-      if (k === "comment") {
-        const cv = tryCm(ops, al, c);
-        if (isR(cv)) return cv;
-        if (typeof cv === "string") errs[k] = cv;
-        else cms = cv;
-        continue;
-      }
-      const r = R.applyOps(k, cur[k], ops, al, c);
-      if (typeof r === "string") errs[k] = r;
-      else p[k] = r.v;
+      const res = applyOneU(k, cur[k], ops, c, p, errs);
+      if (isR(res)) return res;
+      if (res) cms = res;
     }
     return cms;
   }

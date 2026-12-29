@@ -3,10 +3,19 @@
 // faults, workflow and concurrency are test conditions, not real-site proof.
 //
 // What this stand-in does not prove:
-// Gaps: ignored read query options (e.g. GET /issue?expand=renderedFields),
-// workflow post-functions, custom validators, link-deletion history,
-// conflicting link id/key refs, create-required fields sent only via update,
-// stale direct-GET reads (direct GET is live), and JQL property predicates.
+// Gaps: ignored or unmodeled read query options (GET /issue?fields=-summary
+// returns empty fields; fieldsByKeys, failFast, expand=renderedFields|names|
+// transitions|renderedBody, sortByOpsBarAndStatus, skipRemoteOnlyCondition are
+// ignored), changelog insertion order instead of sorting by created timestamp
+// when a test clock runs backwards, projects that forbid unassigned issues
+// (accountId: null is accepted unless a test beforeWrite hook refuses it),
+// automatic 429/409 from write-rate counters or concurrent transitions (must be
+// triggered by switches/hooks or checked via requests[].atMs), comment-list lag
+// (only search and changelog can lag), transition screen defaults applied
+// automatically for omitted fields (a real site may refuse with 400), workflow
+// post-functions, custom validators, link-deletion history, conflicting link
+// id/key refs, create-required fields sent only via update, stale direct-GET
+// reads (direct GET is live), and JQL property predicates.
 // Real-site open questions: exact status/body for missing write scope,
 // ADD_COMMENTS, CREATE_ISSUES, property writes (body, UTF-8 byte counting),
 // 409/429 races & Retry-After, error placement & preferFieldAssociatedErrors;
@@ -158,9 +167,13 @@ export type JiraRequest = {
   readonly item: string;
   readonly query: R.SMap;
   readonly authorization: string | null;
+  readonly contentType: string | null;
   readonly body: unknown;
   readonly atMs: number;
 };
+const isJsonMediaType = (ct: string | null) =>
+  ct !== null &&
+  ct.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
 const searchedMs = (s: string, tz: string) =>
   Temporal.PlainDateTime.from(s.replace(" ", "T")).toZonedDateTime(tz, {
     disambiguation: "later",
@@ -368,14 +381,14 @@ export function startStandInJira(
     issues.set(i.id, i);
   }
   function buildLog(
-    author: R.JiraActor,
+    author: R.JiraActor | null | undefined,
     items: readonly R.ChangeItem[],
     now = state.nowMs(),
     visAt = now + state.historyLagMs,
   ): R.ChangelogEntry {
     return {
       id: String(30_000 + cSeq + 1),
-      author,
+      ...(author ? { author } : {}),
       created: R.jiraTime(now, state.timeZone),
       visibleAtMs: visAt,
       items,
@@ -389,7 +402,7 @@ export function startStandInJira(
   }
   function recordChange(
     id: string,
-    author: R.JiraActor,
+    author: R.JiraActor | null | undefined,
     items: readonly R.ChangeItem[],
     visAt = state.nowMs() + state.historyLagMs,
   ) {
@@ -579,6 +592,7 @@ export function startStandInJira(
   ) {
     const query = Object.fromEntries(url.searchParams);
     const authorization = raw.headers.get("authorization");
+    const contentType = raw.headers.get("content-type");
     const req: JiraRequest = {
       order: ++order,
       method: raw.method,
@@ -587,6 +601,7 @@ export function startStandInJira(
       item,
       query,
       authorization,
+      contentType,
       body,
       atMs: state.nowMs(),
     };
@@ -649,7 +664,9 @@ export function startStandInJira(
     const lp: StandInPath = tok
       ? "/oauth/token"
       : "/oauth/token/accessible-resources";
-    logReq(raw, url, lp, "", parsed.ok ? parsed.value : rawText);
+    const req = logReq(raw, url, lp, "", parsed.ok ? parsed.value : rawText);
+    if (raw.method === "POST" && !isJsonMediaType(req.contentType))
+      throw new R.MediaTypeError(req.contentType);
     const dst = tok ? "/auth.atlassian.com/oauth/token" : p;
     const init = {
       method: raw.method,
@@ -665,8 +682,8 @@ export function startStandInJira(
     if (!options.writable && raw.method !== "GET")
       throw new HubFixtureError(`read-only: ${raw.method}`);
     const { name, op, item, subItem } = described(url, raw.method);
-    const rawText =
-      raw.method === "POST" || raw.method === "PUT" ? await raw.text() : "";
+    const takesBody = raw.method === "POST" || raw.method === "PUT";
+    const rawText = takesBody ? await raw.text() : "";
     const parsed = parseJson(rawText);
     const req = logReq(
       raw,
@@ -675,6 +692,8 @@ export function startStandInJira(
       item,
       parsed.ok ? parsed.value : rawText,
     );
+    if (takesBody && !isJsonMediaType(req.contentType))
+      throw new R.MediaTypeError(req.contentType);
     const writing =
       raw.method !== "GET" &&
       !(raw.method === "POST" && name === "/rest/api/3/search/jql");
@@ -707,6 +726,7 @@ export function startStandInJira(
       } catch (e) {
         faults.push(String(e));
         if (e instanceof R.UnmodeledError) return R.err(501, [e.message]);
+        if (e instanceof R.MediaTypeError) return R.err(415, [e.message]);
         return R.err(400, ["Bad request"]);
       }
     },
@@ -733,9 +753,13 @@ export function startStandInJira(
     change(
       idOrKey: string,
       fields: Readonly<R.Obj>,
-      actor = ADA,
-      opts: { readonly visibleAtMs?: number } = {},
+      ...rest: [
+        actor?: R.JiraActor | null,
+        opts?: { readonly visibleAtMs?: number },
+      ]
     ) {
+      const actor = rest.length > 0 ? rest[0] : ADA;
+      const opts = rest[1] ?? {};
       const i = R.findIssue(issues, idOrKey);
       if (!i) throw new HubFixtureError(`no such issue: ${idOrKey}`);
       const items = R.fieldChanges(i.fields, fields, state.customFields);
