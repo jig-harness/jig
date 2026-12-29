@@ -348,10 +348,10 @@ export async function joinHub(
     }
   } catch (error) {
     const { code } = error as EnrollmentFailure;
-    if (!sentFor || code === "join-denied") throw error;
+    if (!sentFor || code === "join-denied" || state.read()) throw error;
     throw new EnrollmentFailure(
       "join-uncertain",
-      `The hub may have enrolled this computer as host ${sentFor}, but its credential is not here. Ask the hub's administrator to revoke host ${sentFor} if it is listed as active, then join again`,
+      `The hub may have enrolled this computer as host ${sentFor}, but its credential is not here. Wait ten minutes, because a request under way could still enroll it. Then ask the hub's administrator to revoke host ${sentFor} if it is listed as active, and join again`,
       error,
     );
   }

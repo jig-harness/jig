@@ -895,8 +895,9 @@ then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
 While the Hub is too busy, `join` tries four times before it ends and asks you
 to join again. `join-uncertain` means that the Hub may have enrolled the host,
-but the host has no credential: revoke the host that the message names if
-`hosts` lists it as active, then join again.
+but the host has no credential. Wait ten minutes, because a request under way
+could still enroll it. Then revoke the host that the message names if `hosts`
+lists it as active, and join again.
 
 | On the server | What it does |
 | --- | --- |

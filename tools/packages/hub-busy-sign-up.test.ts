@@ -346,6 +346,38 @@ test("a secret that cannot be saved tells the person", async () => {
   expect(hub.admin.hosts()).toHaveLength(1);
 });
 
+test("a secret that was saved before its folder failed stays in use", async () => {
+  await using busy = await openBusy();
+  const { host } = busy;
+  const { write } = host.state;
+  Object.assign(host.state, {
+    write(enrollment: Parameters<typeof write>[0]) {
+      write(enrollment);
+      throw new Error("the folder was not synced");
+    },
+  });
+  await expect(host.join()).rejects.toThrow("the folder was not synced");
+  Object.assign(host.state, { write });
+  await expectJoined(busy, host.state.read()?.hostId ?? "");
+});
+
+test("a redemption that arrives after the person's wait enrolls nobody", async () => {
+  await using busy = await openBusy();
+  const late: Send[] = [];
+  busy.tap(async (path, send) => {
+    if (path !== "join-redeem") return await send();
+    late.push(send);
+    throw new TypeError("connection lost");
+  });
+  const joining = busy.host.join();
+  await expect(joining).rejects.toEqual(refused("join-uncertain"));
+  await expect(joining).rejects.toThrow(/wait ten minutes.*revoke host/i);
+  expect(late).toHaveLength(4);
+  busy.step(600_000);
+  for (const send of late) expect((await send()).status).not.toBe(200);
+  expect(busy.hub.admin.hosts()).toEqual([]);
+});
+
 test("two redemptions of one approval at once enroll one host", async () => {
   await using busy = await openBusy();
   const { on } = busy;
