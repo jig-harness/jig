@@ -60,6 +60,8 @@ export interface LoadOptions {
   };
   /** Called once preparation has ended and the measured Hub is about to start. */
   readonly onPresentStart?: () => void;
+  /** Cancels the run (for example when a test fault watcher times out). */
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** The figures that a run records and holds to no limit. */
@@ -179,6 +181,7 @@ async function reportTwice(
   claims: Claims,
   reported = new Set<string>(),
   retryTransient = false,
+  signal?: AbortSignal,
 ) {
   const atMs = program.clock.now();
   const sent = claims.flatMap(({ holder }) => holder ?? []);
@@ -198,7 +201,7 @@ async function reportTwice(
         }
         return reply;
       },
-      { what: "old usage report" },
+      { what: "old usage report", signal },
     );
   };
   const say = () =>
@@ -220,7 +223,12 @@ const heldBy = (claims: Claims) =>
   claims.filter(({ granted }) => granted === 1).length;
 
 /** A month ago: the hosts join, work, and report what is to be trimmed now. */
-async function past(program: Program, sources: TeamSources, profile: Profile) {
+async function past(
+  program: Program,
+  sources: TeamSources,
+  profile: Profile,
+  signal?: AbortSignal,
+) {
   const { clock, serve } = program;
   const hosts: LoadHost[] = [];
   let claims: Claims = [];
@@ -233,8 +241,10 @@ async function past(program: Program, sources: TeamSources, profile: Profile) {
         clock.set(-PAST_MS + joinHour * HOUR);
       }
       const name = `host-${String(at + 1).padStart(2, "0")}`;
+      signal?.throwIfAborted();
       hosts.push(
         await joinHost(program, host, name, slugs, {
+          signal,
           onRateLimited() {
             joinHour += 1;
             clock.set(-PAST_MS + joinHour * HOUR);
@@ -242,7 +252,7 @@ async function past(program: Program, sources: TeamSources, profile: Profile) {
         }),
       );
     }
-    if (!(await copied(program, sources, profile)))
+    if (!(await copied(program, sources, profile, signal)))
       throw new HubFixtureError(
         "the Hub did not read every issue at its start",
       );
@@ -253,6 +263,7 @@ async function past(program: Program, sources: TeamSources, profile: Profile) {
       claims,
       new Set(),
       true,
+      signal,
     );
     // Without them the run could not tell whether anything was pruned.
     if (refused > 0 || reportsIn(program).length !== hosts.length)
@@ -279,10 +290,12 @@ async function copied(
   program: Program,
   sources: TeamSources,
   { copiedWithinSeconds }: Profile,
+  signal?: AbortSignal,
 ): Promise<boolean> {
   const wanted = inOrder(sources.titles());
   const end = performance.now() + copiedWithinSeconds * 1_000;
   while (inOrder(openTitles(program)) !== wanted) {
+    signal?.throwIfAborted();
     if (performance.now() > end) return false;
     await Bun.sleep(100);
   }
@@ -517,7 +530,10 @@ async function present(
       );
     sources.calls.clear();
     const reported = new Set<string>();
+    options.signal?.throwIfAborted();
     const over = new AbortController();
+    const cancelRun = () => over.abort(options.signal?.reason);
+    options.signal?.addEventListener("abort", cancelRun, { once: true });
     const calm = new AbortController();
     const ends = { calm: calm.signal, over: over.signal };
     const watching = Promise.all(
@@ -571,6 +587,7 @@ async function present(
     try {
       followed = await follow();
     } finally {
+      options.signal?.removeEventListener("abort", cancelRun);
       over.abort();
       await Promise.allSettled([playing, running]);
     }
@@ -728,7 +745,7 @@ export async function runLoad(
     // One start and stop, so that the hold on a new Hub is over.
     await serve(() => Promise.resolve(), sources.start);
     clock.set(-PAST_MS);
-    const earlier = await past(program, sources, profile);
+    const earlier = await past(program, sources, profile, options.signal);
     clock.set(0);
     measured = await present(program, sources, profile, earlier, options);
   });

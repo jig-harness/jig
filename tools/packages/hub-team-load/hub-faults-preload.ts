@@ -1,7 +1,8 @@
 // Scope: loaded into the installed Hub by the Team load tests, to inject one
 // fault into the first host lease renewal after its deadline timer starts, or
-// to expire the first sign-up requests (`/v1/join` and `/v1/join-redeem`) once
-// each after their request bodies arrive.
+// to expire the first `/v1/join` (after its body arrives) and `/v1/join-redeem`
+// (after its durable commits finish, right before `withinRequestDeadline` checks
+// the deadline and replies).
 // `stall` stops the Hub process for the test to resume; `reset` also closes
 // the renewal's connection once resumed, as after an idle keepalive close.
 // With `JIG_TEST_HUB_FAULT_HOSTS` set to N, only the first renewal of the
@@ -13,6 +14,7 @@ import { createRequire } from "node:module";
 
 type Listener = (request: IncomingMessage, response: ServerResponse) => void;
 type TimeoutArgs = Parameters<typeof globalThis.setTimeout>;
+type Timer = ReturnType<typeof globalThis.setTimeout>;
 
 const fault = process.env.JIG_TEST_HUB_FAULT;
 const pidFile = process.env.JIG_TEST_HUB_PID;
@@ -20,7 +22,11 @@ const nthHost = Number(process.env.JIG_TEST_HUB_FAULT_HOSTS ?? 1);
 
 function interceptRequests(
   track: (request: IncomingMessage) => IncomingMessage | undefined,
-  onTimeout: (request: IncomingMessage, args: TimeoutArgs) => void,
+  onTimeout: (
+    request: IncomingMessage,
+    args: TimeoutArgs,
+    timer: Timer,
+  ) => void,
 ) {
   const http: typeof import("node:http") = createRequire(import.meta.url)(
     "node:http",
@@ -45,7 +51,7 @@ function interceptRequests(
   globalThis.setTimeout = ((...args: TimeoutArgs) => {
     const timer = originalSetTimeout(...args);
     const request = current.getStore();
-    if (request) onTimeout(request, args);
+    if (request) onTimeout(request, args, timer);
     return timer;
   }) as typeof setTimeout;
 }
@@ -75,27 +81,44 @@ if ((fault === "stall" || fault === "reset") && pidFile) {
     },
   );
 } else if (fault === "expire-signup") {
-  const expirers = new WeakMap<IncomingMessage, () => void>();
+  const joinExpirers = new WeakMap<IncomingMessage, () => void>();
+  const redeemExpirers = new Map<Timer, () => void>();
   const targets = new Set(["/v1/join", "/v1/join-redeem"]);
+
+  // `withinRequestDeadline` calls `clearTimeout(timer)` in `work.then(...)`
+  // right after the handler's durable commits finish and right before `check()`.
+  // Expiring there delivers `deadline-passed` after `redeemJoin` committed.
+  const originalClearTimeout = globalThis.clearTimeout;
+  globalThis.clearTimeout = ((timer: Timer) => {
+    const expire = redeemExpirers.get(timer);
+    if (expire) {
+      redeemExpirers.delete(timer);
+      expire();
+    }
+    return originalClearTimeout(timer);
+  }) as typeof clearTimeout;
+
   interceptRequests(
     (request) => {
       const path = typeof request.url === "string" ? request.url : "";
       if (!targets.has(path)) return undefined;
       targets.delete(path);
-      request.once("end", () => {
-        setImmediate(() => {
-          expirers.get(request)?.();
+      if (path === "/v1/join") {
+        request.once("end", () => {
+          setImmediate(() => {
+            joinExpirers.get(request)?.();
+          });
         });
-      });
+      }
       return request;
     },
-    (request, args) => {
-      if (
-        typeof args[0] === "function" &&
-        (args[1] === 2_000 || args[1] === 5_000) &&
-        !expirers.has(request)
-      ) {
-        expirers.set(request, args[0] as () => void);
+    (request, args, timer) => {
+      if (typeof args[0] !== "function") return;
+      if (request.url === "/v1/join" && args[1] === 2_000) {
+        if (!joinExpirers.has(request))
+          joinExpirers.set(request, args[0] as () => void);
+      } else if (request.url === "/v1/join-redeem" && args[1] === 5_000) {
+        redeemExpirers.set(timer, args[0] as () => void);
       }
     },
   );

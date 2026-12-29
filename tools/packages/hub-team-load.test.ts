@@ -260,28 +260,44 @@ async function resumeAfterStall(
   if (resumeError !== undefined) throw resumeError;
 }
 
-/** Run a small load with a Hub stall fault, starting the stall watcher only
- * once preparation has finished and stopping it if the run ends first. */
-async function runWithStallResume(
-  pidFile: string,
-  options: Omit<LoadOptions, "onPresentStart">,
-) {
+/** Observe a fault watcher concurrently with a run so a watcher timeout cancels
+ * the run immediately and never turns into an unhandled rejection. */
+async function runWithWatcher<Value>(
+  startRun: (ready: () => void, signal: AbortSignal) => Promise<Value>,
+  watch: (ready: Promise<void>, done: AbortSignal) => Promise<void>,
+): Promise<Value> {
   const ready = Promise.withResolvers<void>();
   const done = new AbortController();
-  const resumer = resumeAfterStall(pidFile, ready.promise, done.signal);
+  const loadAbort = new AbortController();
+  let watcherError: unknown;
+  const watcher = watch(ready.promise, done.signal).catch((error) => {
+    watcherError = error;
+    loadAbort.abort(error);
+  });
   try {
-    const measured = await runLoad(SMALL, {
-      ...options,
-      onPresentStart: () => ready.resolve(),
-    });
+    const value = await startRun(() => ready.resolve(), loadAbort.signal);
     done.abort();
-    await resumer;
-    return measured;
+    await watcher;
+    if (watcherError !== undefined) throw watcherError;
+    return value;
   } catch (error) {
     done.abort();
-    await resumer.catch(() => undefined);
-    throw error;
+    await watcher;
+    throw watcherError ?? error;
   }
+}
+
+/** Run a small load with a Hub stall fault, starting the stall watcher only
+ * once preparation has finished and stopping it if the run ends first. */
+function runWithStallResume(
+  pidFile: string,
+  options: Omit<LoadOptions, "onPresentStart" | "signal">,
+) {
+  return runWithWatcher(
+    (onPresentStart, signal) =>
+      runLoad(SMALL, { ...options, onPresentStart, signal }),
+    (ready, done) => resumeAfterStall(pidFile, ready, done),
+  );
 }
 
 test("only a late renewal is told apart from a refused lease", () => {
@@ -326,7 +342,7 @@ test("sign-up retries transient deadline refusals within a bound and fails at on
   await expect(
     retryJoin(
       "host-01",
-      async (attempt) => {
+      async ({ attempt }) => {
         calls = attempt;
         const next = transient[attempt - 1];
         if (next) throw next;
@@ -408,6 +424,53 @@ test("sign-up retries transient deadline refusals within a bound and fails at on
   ).rejects.toThrow(
     "host-02 did not finish sign-up within 40 ms (1 attempt): The request deadline has passed",
   );
+
+  // A slow attempt that succeeds after the wall-clock deadline is rejected and
+  // its cancellation signal is aborted.
+  let slowSignalAborted = false;
+  await expect(
+    retryJoin(
+      "host-03",
+      async ({ signal }) => {
+        signal.addEventListener("abort", () => {
+          slowSignalAborted = true;
+        });
+        await Bun.sleep(80);
+        return "too-late";
+      },
+      { withinMs: 30, maxAttempts: 3 },
+    ),
+  ).rejects.toThrow(
+    "host-03 did not finish sign-up within 30 ms (1 attempt): deadline elapsed",
+  );
+  expect(slowSignalAborted).toBe(true);
+
+  // Slow cleanup in onRetry is also cancelled at the shared deadline.
+  let cleanupAborted = false;
+  await expect(
+    retryJoin(
+      "host-04",
+      async () => {
+        throw new HubRefusal(
+          "deadline-passed",
+          "The request deadline has passed",
+        );
+      },
+      {
+        withinMs: 35,
+        maxAttempts: 3,
+        async onRetry(_error, { signal }) {
+          signal.addEventListener("abort", () => {
+            cleanupAborted = true;
+          });
+          await Bun.sleep(100);
+        },
+      },
+    ),
+  ).rejects.toThrow(
+    "host-04 did not finish sign-up within 35 ms (1 attempt): The request deadline has passed",
+  );
+  expect(cleanupAborted).toBe(true);
 });
 
 test("the approval wait ends on real wall time even when the fake clock stands still", async () => {
@@ -461,6 +524,32 @@ test("the stall watcher waits for preparation, aborts cleanly, and bounds a miss
       { preparationWithinMs: 30, stallWithinMs: 30 },
     ),
   ).rejects.toThrow("preparation did not reach the measured run within 30 ms");
+
+  // A failing watcher cancels a still-running load immediately with no
+  // unhandled rejection.
+  let loadCancelled = false;
+  await expect(
+    runWithWatcher(
+      async (onReady, signal) => {
+        onReady();
+        const { promise, reject } = Promise.withResolvers<never>();
+        signal.addEventListener(
+          "abort",
+          () => {
+            loadCancelled = true;
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+        return await promise;
+      },
+      (readyPromise, doneSignal) =>
+        resumeAfterStall(pidFile, readyPromise, doneSignal, {
+          stallWithinMs: 30,
+        }),
+    ),
+  ).rejects.toThrow(`the Hub did not stall within 30 ms: no pid in ${pidFile}`);
+  expect(loadCancelled).toBe(true);
 });
 
 test("a host sign-up that passes the Hub's deadline on join and redeem is tried again without leaving an orphan", async () => {
@@ -485,6 +574,11 @@ test("a host sign-up that passes the Hub's deadline on join and redeem is tried 
         expect(
           enrolled.filter(({ status }) => status === "active"),
         ).toHaveLength(1);
+        // Attempt 2 durably committed its enrollment before `deadline-passed`
+        // was returned, so cleanup must have revoked that orphaned enrollment.
+        expect(
+          enrolled.filter(({ status }) => status === "revoked"),
+        ).toHaveLength(1);
       },
       {
         overrides,
@@ -492,9 +586,9 @@ test("a host sign-up that passes the Hub's deadline on join and redeem is tried 
         env: { JIG_TEST_HUB_FAULT: "expire-signup" },
       },
     );
-    // Attempt 1 expires on /v1/join (2 s challenge deadline), attempt 2 on
-    // /v1/join-redeem (5 s path deadline) and revokes its approval/orphan,
-    // attempt 3 finishes sign-up cleanly.
+    // Attempt 1 expires on /v1/join (2 s challenge deadline), attempt 2
+    // commits /v1/join-redeem then expires (5 s path deadline) and revokes the
+    // orphaned enrollment, and attempt 3 finishes sign-up cleanly.
     expect(attempts).toBe(3);
   });
 }, 30_000);

@@ -38,11 +38,13 @@ export async function administer<Value>(
   { config }: Pick<Program, "config">,
   command: string,
   fields: object = {},
+  signal?: AbortSignal,
 ): Promise<Value> {
+  const timeout = AbortSignal.timeout(ANSWER_WITHIN_MS);
   const answer = await fetch("http://administration/", {
     unix: administrationSocket(config.databasePath),
     method: "POST",
-    signal: AbortSignal.timeout(ANSWER_WITHIN_MS),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     body: JSON.stringify({
       command,
       instanceId: config.instanceId,
@@ -73,14 +75,24 @@ const hubPin = ({ config }: Program, hubUrl: string) => ({
   ),
 });
 
+export interface RetryContext {
+  readonly attempt: number;
+  readonly remainingMs: () => number;
+  readonly signal: AbortSignal;
+}
+
 export interface RetryJoinOptions {
   readonly what?: string;
   readonly withinMs?: number;
   readonly maxAttempts?: number;
   readonly retryDelayMs?: number;
+  readonly signal?: AbortSignal | undefined;
   readonly sleep?: (ms: number) => Promise<unknown>;
   readonly now?: () => number;
-  readonly onRetry?: (error: unknown, attempt: number) => Promise<void> | void;
+  readonly onRetry?: (
+    error: unknown,
+    context: RetryContext,
+  ) => Promise<void> | void;
 }
 
 function joinTimeout(
@@ -88,14 +100,37 @@ function joinTimeout(
   what: string,
   withinMs: number,
   attempt: number,
-  error: unknown,
+  error?: unknown,
 ): HubFixtureError {
-  const detail = error instanceof Error ? error.message : String(error);
   const tries = attempt === 1 ? "1 attempt" : `${attempt} attempts`;
+  const detail =
+    error === undefined
+      ? "deadline elapsed"
+      : error instanceof Error
+        ? error.message
+        : String(error);
   return new HubFixtureError(
     `${name} did not finish ${what} within ${withinMs} ms (${tries}): ${detail}`,
-    { cause: error },
+    error === undefined ? undefined : { cause: error },
   );
+}
+
+/** Race one async step against an AbortSignal so a slow attempt or cleanup
+ * cannot outrun the shared wall-clock deadline. */
+function raceAbort<Value>(
+  work: Promise<Value>,
+  signal: AbortSignal,
+): Promise<Value> {
+  if (signal.aborted) {
+    void work.catch(() => undefined);
+    return Promise.reject(signal.reason);
+  }
+  const { promise: aborted, reject } = Promise.withResolvers<never>();
+  const onAbort = () => reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  return Promise.race([work, aborted]).finally(() => {
+    signal.removeEventListener("abort", onAbort);
+  });
 }
 
 const DEFAULT_RETRY_JOIN = {
@@ -103,36 +138,101 @@ const DEFAULT_RETRY_JOIN = {
   withinMs: JOIN_WITHIN_MS,
   maxAttempts: JOIN_MAX_ATTEMPTS,
   retryDelayMs: JOIN_RETRY_DELAY_MS,
-  sleep: (ms: number) => Bun.sleep(ms),
+  sleep: (ms: number): Promise<unknown> => Bun.sleep(ms),
   now: () => performance.now(),
 };
 
+function createRetryDeadline(
+  name: string,
+  what: string,
+  withinMs: number,
+  external: AbortSignal | undefined,
+  state: { attempt: number; lastError: unknown },
+) {
+  const controller = new AbortController();
+  const timeout = () =>
+    joinTimeout(name, what, withinMs, state.attempt, state.lastError);
+  const timer = setTimeout(
+    () => controller.abort(timeout()),
+    Math.max(0, withinMs),
+  );
+  const forward = () => controller.abort(external?.reason);
+  external?.addEventListener("abort", forward, { once: true });
+  if (external?.aborted) forward();
+  return {
+    signal: controller.signal,
+    timeout,
+    dispose() {
+      clearTimeout(timer);
+      external?.removeEventListener("abort", forward);
+    },
+  };
+}
+
+async function prepareNextAttempt(
+  error: unknown,
+  context: RetryContext,
+  settings: typeof DEFAULT_RETRY_JOIN &
+    Pick<RetryJoinOptions, "signal" | "onRetry">,
+  deadline: ReturnType<typeof createRetryDeadline>,
+  state: { attempt: number; lastError: unknown },
+) {
+  if (settings.signal?.aborted) throw settings.signal.reason;
+  if (deadline.signal.aborted) throw deadline.timeout();
+  if (!waitsItOut(error)) throw error;
+  state.lastError = error;
+  await raceAbort(
+    Promise.resolve(settings.onRetry?.(error, context)),
+    deadline.signal,
+  );
+  const leftMs = context.remainingMs();
+  if (context.attempt >= settings.maxAttempts || leftMs <= 0)
+    throw deadline.timeout();
+  await raceAbort(
+    Promise.resolve(settings.sleep(Math.min(settings.retryDelayMs, leftMs))),
+    deadline.signal,
+  );
+}
+
 /** Retry a host sign-up or greeting step on the transient refusals the
- * dispatcher itself waits out, up to a wall-clock and attempt bound. */
+ * dispatcher itself waits out, enforcing one shared wall-clock deadline and
+ * cancellation across every attempt and cleanup step. */
 export async function retryJoin<Value>(
   name: string,
-  run: (attempt: number) => Promise<Value>,
+  run: (context: RetryContext) => Promise<Value>,
   options: RetryJoinOptions = {},
 ): Promise<Value> {
   const settings = { ...DEFAULT_RETRY_JOIN, ...options };
   const until = settings.now() + settings.withinMs;
-  for (let attempt = 1; ; attempt += 1) {
-    try {
-      return await run(attempt);
-    } catch (error) {
-      if (!waitsItOut(error)) throw error;
-      await settings.onRetry?.(error, attempt);
-      const leftMs = until - settings.now();
-      if (attempt >= settings.maxAttempts || leftMs <= 0)
-        throw joinTimeout(
-          name,
-          settings.what,
-          settings.withinMs,
-          attempt,
-          error,
-        );
-      await settings.sleep(Math.min(settings.retryDelayMs, leftMs));
+  const remainingMs = () => Math.max(0, until - settings.now());
+  const state = { attempt: 0, lastError: undefined as unknown };
+  const deadline = createRetryDeadline(
+    name,
+    settings.what,
+    settings.withinMs,
+    settings.signal,
+    state,
+  );
+  try {
+    for (let attempt = 1; ; attempt += 1) {
+      state.attempt = attempt;
+      if (settings.signal?.aborted) throw settings.signal.reason;
+      if (remainingMs() <= 0) throw deadline.timeout();
+      const context: RetryContext = {
+        attempt,
+        remainingMs,
+        signal: deadline.signal,
+      };
+      try {
+        const value = await raceAbort(run(context), deadline.signal);
+        if (remainingMs() <= 0) throw deadline.timeout();
+        return value;
+      } catch (error) {
+        await prepareNextAttempt(error, context, settings, deadline, state);
+      }
     }
+  } finally {
+    deadline.dispose();
   }
 }
 
@@ -144,22 +244,33 @@ export function boundedApprovalSleep(
   withinMs = JOIN_WITHIN_MS,
   now: () => number = () => performance.now(),
   sleep: (ms: number) => Promise<unknown> = (ms) => Bun.sleep(ms),
+  signal?: AbortSignal,
 ) {
   const until = now() + withinMs;
   return async () => {
+    signal?.throwIfAborted();
     const leftMs = until - now();
     if (leftMs <= 0)
       throw new HubFixtureError(
         `${name} was not approved within ${withinMs} ms`,
       );
     if (await step()) return;
-    await sleep(Math.min(20, Math.max(0, until - now())));
+    signal?.throwIfAborted();
+    const waitMs = Math.min(20, Math.max(0, until - now()));
+    if (waitMs <= 0)
+      throw new HubFixtureError(
+        `${name} was not approved within ${withinMs} ms`,
+      );
+    await (signal
+      ? raceAbort(Promise.resolve(sleep(waitMs)), signal)
+      : sleep(waitMs));
   };
 }
 
 export interface JoinHostOptions {
   readonly onAttempt?: (attempt: number) => void;
   readonly onRateLimited?: () => void;
+  readonly signal?: AbortSignal | undefined;
 }
 
 /** Join one host and approve it as its administrator does. */
@@ -178,8 +289,8 @@ export async function joinHost(
   let approvedHostId: string | undefined;
   await retryJoin(
     name,
-    async (attempt) => {
-      options.onAttempt?.(attempt);
+    async (context) => {
+      options.onAttempt?.(context.attempt);
       let notice: JoinNotice | undefined;
       approvedHostId = undefined;
       await joinHub(
@@ -197,30 +308,39 @@ export async function joinHost(
         },
         {
           now: clock.now,
-          sleep: boundedApprovalSleep(name, async () => {
-            const shown = notice;
-            notice = undefined;
-            if (!shown) return false;
-            const approved = await administer<{ hostId?: string }>(
-              program,
-              "approve",
-              shown,
-            );
-            approvedHostId = approved.hostId;
-            return true;
-          }),
+          sleep: boundedApprovalSleep(
+            name,
+            async () => {
+              const shown = notice;
+              notice = undefined;
+              if (!shown) return false;
+              const approved = await administer<{ hostId?: string }>(
+                program,
+                "approve",
+                shown,
+                context.signal,
+              );
+              approvedHostId = approved.hostId;
+              return true;
+            },
+            context.remainingMs(),
+            undefined,
+            undefined,
+            context.signal,
+          ),
         },
       );
     },
     {
       what: "sign-up",
-      async onRetry(error) {
+      signal: options.signal,
+      async onRetry(error, context) {
         if (approvedHostId) {
           const target = approvedHostId;
           approvedHostId = undefined;
           // Withdraw a pending approval or revoke a late redemption (OP-ID-05)
           // so a fresh sign-up never leaves an orphaned active host behind.
-          await administer(program, "revoke-host", { target });
+          await administer(program, "revoke-host", { target }, context.signal);
         }
         if (error instanceof HubRefusal && error.code === "rate-limited")
           options.onRateLimited?.();
@@ -228,7 +348,10 @@ export async function joinHost(
     },
   );
   const host = hostOn(program, state);
-  await retryJoin(name, () => host.greet(), { what: "greeting" });
+  await retryJoin(name, () => host.greet(), {
+    what: "greeting",
+    signal: options.signal,
+  });
   return host;
 }
 
