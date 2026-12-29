@@ -85,7 +85,7 @@ test.each([
     "whoever runs one has to install it",
   ],
   [
-    "No runner allowed by dispatch.allowed_providers serves this — needs a person",
+    "No agent allowed by dispatch.allowed_providers serves this — needs a person",
     "dispatch.allowed_providers",
   ],
   [

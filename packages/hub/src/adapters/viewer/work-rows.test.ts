@@ -286,7 +286,7 @@ const REFUSALS = [
     nextAtMs: 3_600_000 as number | null,
     workSays: "dispatch.allowed_providers",
     whoSays: "serves this work",
-    cardSays: "No runner allowed by dispatch.allowed_providers",
+    cardSays: "No agent allowed by dispatch.allowed_providers",
   },
 ];
 

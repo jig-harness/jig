@@ -116,8 +116,8 @@ export function dueCard(work: WorkItem, max?: number, full?: string) {
   const cause = refusalOf(work);
   if (cause?.includes("needs an update"))
     return at(OUTDATED, "whoever runs one has to install it.");
-  if (cause?.startsWith("No runner allowed"))
-    return "No runner allowed by dispatch.allowed_providers serves this";
+  if (cause?.includes("allowed_providers serves"))
+    return "No agent allowed by dispatch.allowed_providers serves this";
   if (cause) return at(SETTINGS, "a person can check .config/jig.yaml.");
   return heldBack.reason === "machines-outdated" ? OUTDATED : DUE_TEXT;
 }
