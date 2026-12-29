@@ -119,15 +119,19 @@ export const isNews = (
     (known) => isSame(known, evidence) && evidence.atMs <= known.atMs,
   );
 
-/** The project's evidence with this one. The first one stays first. */
-export const withEvidence = (
+/** The project's evidence with this one. The first one stays first, and an
+ * edited comment takes the place of what it was. */
+export function withEvidence(
   kept: readonly FoundEvidence[] = [],
   found: FoundEvidence,
-): readonly FoundEvidence[] =>
-  kept.length >= MAX_KEPT ||
-  kept.some((known) => isSame(known, found) && found.atMs <= known.atMs)
-    ? kept
-    : [...kept, found];
+): readonly FoundEvidence[] {
+  const known = kept.find((one) => isSame(one, found));
+  if (known)
+    return found.atMs <= known.atMs
+      ? kept
+      : kept.map((one) => (one === known ? found : one));
+  return kept.length >= MAX_KEPT ? kept : [...kept, found];
+}
 
 /** What has to be known by its ID after a confirmation at `confirmedAtMs`: the
  * rest is older by its time. Nothing without such evidence. */
@@ -142,6 +146,9 @@ export function settledBy(
     const recent = [...(settled[key] ?? []), ...evidence]
       .filter(({ atMs }) => atMs >= newsFrom(confirmedAtMs))
       .toSorted((a, b) => b.atMs - a.atMs)
+      .filter(
+        (one, at, all) => all.findIndex((other) => isSame(one, other)) === at,
+      )
       .slice(0, MAX_KEPT);
     if (recent.length) settled[key] = recent;
   }

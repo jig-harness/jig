@@ -288,11 +288,17 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
         )
       : undefined;
 
-  function stoppedBy(named: NamedSource) {
+  /** Evidence about a Jira project is said also while its site waits for the
+   * operator after a restore. */
+  function stoppedBy(named: NamedSource, isStopped: boolean) {
     const stop = stopOf(named);
-    return stop
-      ? { project: stop.projectKey, evidence: stop.evidence, hint: stop.hint }
-      : { otherHub: stored(named)?.otherHub };
+    if (stop)
+      return {
+        project: stop.projectKey,
+        evidence: stop.evidence,
+        hint: stop.hint,
+      };
+    return isStopped ? { otherHub: stored(named)?.otherHub } : {};
   }
 
   /** One line of `list`. */
@@ -303,7 +309,7 @@ export function createSourceBindingCommands(options: SourceBindingOptions) {
       source: named.source,
       state: stateOf(named, answer),
       bindings: placeOf(named, answer),
-      ...(isStopped ? stoppedBy(named) : {}),
+      ...stoppedBy(named, isStopped),
       ...(isLabelled(named.subject)
         ? {
             repositories: repositoriesOf(

@@ -524,13 +524,14 @@ function sourceBindingOperations(
     actor: string,
     nowMs: number,
     more: Pick<StoredOwner, "inRegistry" | "otherHubs" | "settled"> = {},
+    confirmedIn = epoch,
   ) {
     const owner = ownerOf(subject);
     const revision = (readOwner(db, owner)?.revision ?? 0) + 1;
     insertEvent(db, OWNER, owner, revision, owner, nowMs, {
       version: 1,
       owner,
-      recoveryEpoch: epoch,
+      recoveryEpoch: confirmedIn,
       actor,
       ...more,
     } satisfies StoredOwner);
@@ -728,8 +729,6 @@ function sourceBindingOperations(
         const bound = boundHere(db, subject);
         if (!bound) return refuse("not-found");
         const { owner, binding } = bound;
-        // Writing the owner now would confirm it after a restore.
-        if (!inEpoch(owner.record, epoch)) return unchanged;
         const { reason, id, atMs } = input.evidence;
         const more = stoppedBy(
           owner,
@@ -738,7 +737,10 @@ function sourceBindingOperations(
           confirmedAt(owner, binding),
         );
         if (!more) return unchanged;
-        keepOwner(db, subject, owner.record.actor, nowMs, more);
+        // After a restore the owner stays unconfirmed, and the operator reads
+        // this evidence too.
+        const { actor, recoveryEpoch } = owner.record;
+        keepOwner(db, subject, actor, nowMs, more, recoveryEpoch);
         return changed;
       });
     },

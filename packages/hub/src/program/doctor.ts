@@ -158,7 +158,9 @@ async function providerOf(
   return fail("provider", PROVIDER[code] ?? `The provider's answer: ${code}.`);
 }
 
-export type HubAnswer = Awaited<ReturnType<typeof askHub>>;
+export type HubAnswer =
+  | { readonly ok: true; readonly value: unknown }
+  | { readonly ok: false; readonly code: string };
 
 function asked(file: string, command: string): Promise<HubAnswer> {
   const config = checked("invalid-configuration", () =>

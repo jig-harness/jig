@@ -5,7 +5,12 @@ import { join } from "node:path";
 import type { SignInReport } from "../../identity/sign-in-report.ts";
 import { createScriptedClock } from "../../core/__tests__/scripted-clock.ts";
 import type { RawOidcResponse } from "../../oidc/transport.ts";
-import { type DoctorOptions, jiraFindings, signInFindings } from "../doctor.ts";
+import {
+  type DoctorOptions,
+  type HubAnswer,
+  jiraFindings,
+  signInFindings,
+} from "../doctor.ts";
 import { findingLine } from "../finding.ts";
 import { Refusal } from "../failure.ts";
 
@@ -505,12 +510,7 @@ test("a configuration that is no JSON is not quoted", async () => {
 test("doctor names a stopped Jira project, and asks nothing where no Jira is read", async () => {
   const file = join(directory, "jira.json");
   const asked: string[] = [];
-  const said = async (
-    settings: object,
-    answer: Awaited<
-      ReturnType<NonNullable<Parameters<typeof jiraFindings>[1]>>
-    >,
-  ) => {
+  const said = async (settings: object, answer: HubAnswer) => {
     writeFileSync(file, JSON.stringify(settings));
     const findings = await jiraFindings(file, async (path) => {
       asked.push(path);

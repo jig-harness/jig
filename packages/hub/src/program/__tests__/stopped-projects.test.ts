@@ -76,7 +76,7 @@ test("the hint names what else one word would start again", () => {
   ).toEqual(["ELSE", "PROJ"]);
   const keys = Array.from({ length: 9 }, (_, n) => `KEY${n}`);
   expect(projects({ keys, stopped: keys })[0]?.hint).toContain(
-    "KEY1, KEY2, KEY3, KEY4, KEY5 and 3 more.",
+    `${keys.slice(1).join(", ")}.`,
   );
 });
 
@@ -85,7 +85,7 @@ test("Health shows a card to those who see the repository, and it always fits", 
     keys: ["K".repeat(64)],
     stopped: ["K".repeat(64)],
     issueKey: `${"K".repeat(64)}-${"9".repeat(18)}`,
-    id: "9".repeat(128),
+    id: "9".repeat(19),
     cloudId: "c".repeat(64),
   };
   for (const world of [
@@ -94,6 +94,7 @@ test("Health shows a card to those who see the repository, and it always fits", 
     { reason: "unexplained-change", issueKey: null },
     long,
     { ...long, reason: "unexplained-change" },
+    { ...long, issueKey: "K".repeat(256) },
   ] satisfies World[]) {
     const [card] = stoppedProjectCards(
       projects(world),
@@ -101,7 +102,9 @@ test("Health shows a card to those who see the repository, and it always fits", 
     );
     expect(card?.reason?.length).toBeLessThanOrEqual(256);
     expect(card?.name.length).toBeLessThanOrEqual(256);
-    expect(card?.reason).toContain("To confirm: ");
+    const { cloudId = CLOUD, id = "77001" } = world as World;
+    expect(card?.reason).toContain(` ${id}`);
+    expect(card?.reason).toEndWith(`confirm jira.${cloudId}`);
   }
   expect(
     stoppedProjectCards(projects(), new Set(["repository-0"]))[0]?.reason,

@@ -4215,10 +4215,13 @@ bun main.js bind-source hub.json confirm example-owner
 
 #### A stopped Jira project
 
-A dispatcher that claims a Jira issue looks for another server at work in the
+No dispatcher of this release claims a Jira issue, so nothing reports a project
+yet. What follows is what the Hub does with a report.
+
+A dispatcher that claims a Jira issue will look for another server at work in the
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
-found, and the Hub stops that one project. It offers no issue there and refuses a
+finds, and the Hub stops that one project. It offers no issue there and refuses a
 claim of an offer made before. Work that a host has already claimed goes on, and
 so do the site's other projects. A change by a person, another app or an
 automation rule stops nothing.

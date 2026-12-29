@@ -422,6 +422,12 @@ test("after the operator's word the same evidence is no news, and later evidence
   expect(on.isStopped("10001")).toBe(true);
   // An entry of the history is another thing than a comment with its ID.
   expect(await on.confirm()).toEqual(accepted);
+  // Of the comment only its latest time is remembered.
+  const known = facts();
+  assert(known.ok);
+  expect(known.value.settled.filter(({ id }) => id === recent.id)).toEqual([
+    edited,
+  ]);
   expect(
     await on.report(lease, { ...edited, reason: "unexplained-change" }),
   ).toEqual(accepted);
@@ -487,16 +493,18 @@ test("a restart and a restore keep the stop, and no report is a confirmation", a
     expect(on.isStopped(name)).toBe(true);
   }
   expect(on.stored("10001")?.evidence).toHaveLength(1);
-  // The whole site waits for the operator now, and goes on waiting.
-  const rows = ownerRows(f);
-  // The restore began a new generation, which the host joins.
+  // The whole site waits for the operator, who reads new evidence as well. The
+  // restore began a new generation, which the host joins.
   const joined = { authorityGeneration: 2 };
-  for (const id of ["77001", "77002"])
-    expect(await on.report(lease, marker(id, START + 2), joined)).toEqual(
-      unchanged,
-    );
-  expect(ownerRows(f)).toEqual(rows);
-  expect(on.stored("10002")).toMatchObject({ confirmed: false });
+  const later = marker("77002", START + 2);
+  expect(await on.report(lease, evidence, joined)).toEqual(unchanged);
+  expect(await on.report(lease, later, joined)).toEqual(accepted);
+  for (const name of ["10001", "10002"])
+    expect(on.stored(name)).toMatchObject({ confirmed: false });
+  expect(on.stored("10001")?.evidence?.map(({ id }) => id)).toEqual([
+    "77001",
+    "77002",
+  ]);
 
   expect(await on.confirm()).toEqual(accepted);
   expect([on.isStopped("10001"), on.isStopped("10002")]).toEqual([
@@ -534,16 +542,22 @@ test("what is kept of one project is bounded, and the rest stops it again", asyn
   using on = await site(f);
   const lease = await on.held("10001", "501");
   for (let n = 1; n <= 52; n += 1)
-    expect(await on.report(lease, marker(`c${n}`, START + n))).toEqual(
+    expect(await on.report(lease, marker(`${9_000 + n}`, START + n))).toEqual(
       n <= 50 ? accepted : unchanged,
     );
   expect(on.stored("10001")?.evidence).toHaveLength(50);
+  // An edited comment takes its own place, also in a full list.
+  const edited = marker("9001", START + 60);
+  expect(await on.report(lease, edited)).toEqual(accepted);
+  expect(on.stored("10001")?.evidence).toHaveLength(50);
+  expect(on.stored("10001")?.evidence?.[0]).toMatchObject(edited);
   expect(await on.confirm()).toEqual(accepted);
   expect(on.hub.jiraClaimFacts(lease, [])).toMatchObject({
     value: { settled: { length: 50 } },
   });
-  expect(await on.report(lease, marker("c50", START + 50))).toEqual(unchanged);
-  expect(await on.report(lease, marker("c51", START + 51))).toEqual(accepted);
+  expect(await on.report(lease, marker("9050", START + 50))).toEqual(unchanged);
+  expect(await on.report(lease, edited)).toEqual(unchanged);
+  expect(await on.report(lease, marker("9051", START + 51))).toEqual(accepted);
 });
 
 test("the rows of an owner that no dispatcher stopped are as they were", async () => {

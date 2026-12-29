@@ -28,13 +28,16 @@ const id = text(IDENTIFIER_PATTERN);
 /** Whether this can be the ID of a lease. A marker can hold any text. */
 export const isLeaseId = (value: string): boolean => id(value, "leaseId").ok;
 
+/** As Jira writes the ID of a comment or of a history entry. */
+const JIRA_ID = /^[1-9]\d{0,18}$/;
+
 const EVIDENCE = closed({
   /** A claim marker of another server, by its comment, or a change by the
    * Hub's own account that no write in the ledger explains, by its entry in
    * the issue's history. */
   reason: oneOf(["foreign-marker", "unexplained-change"]),
   /** The ID of that comment or entry. */
-  id,
+  id: text(JIRA_ID),
   /** By Jira's clock. For a comment, the later of its creation and its last
    * edit. */
   atMs: safeInt(1),

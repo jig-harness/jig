@@ -24,8 +24,6 @@ export interface StoppedProject {
 
 /** The most that Health shows of a reason. */
 const CARD_LENGTH = 256;
-/** How many other stopped projects are named. `list` has all of them. */
-const NAMED = 5;
 
 const isoTime = (ms: number) =>
   ms <= 8_640_000_000_000_000
@@ -48,12 +46,11 @@ const WHY = {
   { readonly what: string; readonly short: string; readonly long: string }
 >;
 
-const alsoStopped = (keys: readonly string[]) => {
-  if (!keys.length) return "";
-  const more = keys.length - NAMED;
-  const names = keys.slice(0, NAMED).join(", ");
-  return ` This confirms the whole site. Look first at what else is stopped there: ${names}${more > 0 ? ` and ${more} more` : ""}.`;
-};
+/** Every other project that the same word starts again. */
+const alsoStopped = (keys: readonly string[]) =>
+  keys.length
+    ? ` This confirms the whole site. Look first at what else is stopped there: ${keys.join(", ")}.`
+    : "";
 
 /** The stopped projects of the configured site. */
 export function stoppedProjects(
@@ -85,18 +82,19 @@ export function stoppedProjects(
       )?.issueKey ?? `the issue with the ID ${itemId}`;
     const { what, short, long } = WHY[reason];
     const place = `${issue} shows ${long} (${what} ${id}, ${isoTime(atMs)})`;
-    const seen = `${issue} shows ${short} (${what} ${id}).`;
-    const card = `${seen} Nothing new starts. To confirm: ${command}`;
+    // A long key leaves less room, and the last form always fits.
+    const last = `Issue ID ${itemId}, ${what} ${id}. To confirm: ${command}`;
+    const card = [
+      `${issue} shows ${short} (${what} ${id}). Nothing new starts. To confirm: ${command}`,
+      `${issue}, ${what} ${id}. To confirm: ${command}`,
+    ].find((text) => text.length <= CARD_LENGTH);
     return {
       projectId: project.projectId,
       projectKey: project.key,
       repositoryId: project.repositoryId,
       evidence: { issue, reason, id, atMs },
       hint: `The Jira project ${project.key} is stopped: ${place}. Nothing new starts there, and work under way goes on.${alsoStopped(keys.filter((key) => key !== project.key))} Once nothing else serves the project, run: ${command}`,
-      card:
-        card.length <= CARD_LENGTH
-          ? card
-          : `${seen.slice(0, 180)} To confirm: see main.js doctor.`,
+      card: card ?? last,
     };
   });
 }

@@ -28,6 +28,7 @@ import {
   type World,
 } from "./hub-jira-offers.ts";
 import { claim } from "./hub-offers-fixture.ts";
+import { storeWork } from "./hub-work-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 
 // A busy machine takes longer to answer over the loopback.
@@ -150,6 +151,22 @@ test("a report over the wire stops one project until the operator confirms", asy
   ]);
   expect(cards()[0]?.reason?.length).toBeLessThanOrEqual(256);
   expect(cards(["another"])).toEqual([]);
+  // A site that waits for the operator after a restore shows it as well.
+  const inEpoch = (epoch: number) =>
+    storeWork(world.hub, (db) => {
+      db.run(
+        "UPDATE event_record SET body=json_set(body,'$.recoveryEpoch',?) WHERE family='source-owner'",
+        [epoch],
+      );
+    });
+  const { recoveryEpoch } = world.hub.hub.fence;
+  inEpoch(recoveryEpoch - 1);
+  expect(cards()).toHaveLength(1);
+  expect(jiraRows(await bindings.list())).toMatchObject([
+    { state: "restore-unconfirmed", project: "PROJ", hint },
+    { state: "restore-unconfirmed" },
+  ]);
+  inEpoch(recoveryEpoch);
 
   // Nothing new of this project is offered, and the other one goes on.
   put(world, 2);
@@ -246,6 +263,13 @@ test("more lease IDs than one question takes are asked in parts, and one lost pa
     "lease-200",
   ]);
   expect(asked).toEqual([100, 100, 50]);
-  failsAt = 5;
+  // Whoever writes markers cannot keep the claim busy with them.
+  const many = Array.from({ length: 1_001 }, (_, n) => `lease-${n}`);
+  expect(await hub.facts(issue, many)).toBeUndefined();
+  expect(asked).toHaveLength(3);
+  const gone = AbortSignal.abort();
+  expect(await hub.facts(issue, ids, gone)).toBeUndefined();
+  expect(asked).toHaveLength(4);
+  failsAt = 6;
   expect(await hub.facts(issue, ids)).toBeUndefined();
 });
