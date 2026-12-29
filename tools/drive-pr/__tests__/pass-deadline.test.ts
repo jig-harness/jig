@@ -219,7 +219,9 @@ describe("a pass the driver spawns", () => {
     const deadlineSec = passDeadlineUnderCap(limits(0.5, 1), 5400);
     expect(deadlineSec).toBe(1800);
     const pass = recordingPass();
-    const prepared = prepareRoundPass(pass.argv, { timeoutSec: deadlineSec });
+    const prepared = await prepareRoundPass(pass.argv, {
+      timeoutSec: deadlineSec,
+    });
     const result = await runRoundPass(
       prepared,
       { round: 1 },
@@ -283,7 +285,7 @@ describe("a pass the driver spawns", () => {
         "a pass prompt for 7",
       ];
       const env = { ...process.env, [PASS_GUARD_ENV]: "1" };
-      const prepared = prepareRoundPass(argv, { env });
+      const prepared = await prepareRoundPass(argv, { env });
       expect(prepared.ok).toBe(true);
       if (!prepared.ok) return;
       expect(prepared.installed.shimDir).not.toBeNull();

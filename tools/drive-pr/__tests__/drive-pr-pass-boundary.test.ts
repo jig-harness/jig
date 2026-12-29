@@ -365,7 +365,7 @@ exit 1
     const previous = process.env.TMPDIR;
     process.env.TMPDIR = join(tmpRoot, "missing-tmpdir");
     try {
-      const prepared = prepareRoundPass(
+      const prepared = await prepareRoundPass(
         [
           process.execPath,
           "-e",

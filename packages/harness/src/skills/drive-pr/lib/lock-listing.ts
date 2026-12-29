@@ -116,7 +116,8 @@ export function readLock(
     : null;
   row.state = claimAlive(claim) ? "live" : "stale";
   row.holderGone = holderGone(claim);
-  if (claim.pendingPassReason !== null)
+  const liveActive = row.state === "live" && claim.pendingPassActive;
+  if (claim.pendingPassReason !== null && !liveActive)
     row.pendingPass = { reason: claim.pendingPassReason };
   return row;
 }
@@ -132,7 +133,13 @@ export async function recheckPendingPass(
     return { ...pending, fault: "the driver lock changed; read it again" };
   const fault =
     row.holderGone === true
-      ? await pendingPassFault(seen)
+      ? await pendingPassFault(seen, null, row.stateDir)
       : "the driver has not been witnessed gone on this host";
   return { ...pending, fault };
+}
+
+/** What a stale lock row tells an operator in `drives.ts`. */
+export function staleNote(row: LockRow): string {
+  if (row.pendingPass === undefined) return "the next drive recovers it";
+  return `retains an unwitnessed pass (${row.pendingPass.reason}); next drive rechecks it`;
 }

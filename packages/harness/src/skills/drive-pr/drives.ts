@@ -152,8 +152,8 @@ import {
   readLock,
   recheckPendingPass,
   rowName,
+  staleNote,
 } from "./lib/lock-listing.ts";
-
 import { READ_ONLY_ENV, dbPathFor, driveDb } from "./lib/state/db.ts";
 import { lockRows } from "./lib/state/lock.ts";
 import {
@@ -451,7 +451,7 @@ function printHuman(
       );
     } else if (row.state === "stale") {
       console.log(
-        `○ ${row.lock} — stale (owner pid ${row.pid} ${row.pid !== null && pidAlive(row.pid, row.host ?? "") ? "stopped refreshing" : "is gone"}); the next drive recovers it`,
+        `○ ${row.lock} — stale (owner pid ${row.pid} ${row.pid !== null && pidAlive(row.pid, row.host ?? "") ? "stopped refreshing" : "is gone"}); ${staleNote(row)}`,
       );
     } else {
       console.log(

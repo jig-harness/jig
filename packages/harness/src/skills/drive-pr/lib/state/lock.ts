@@ -284,8 +284,8 @@ export function renewLockRow(
           [now, drive.clone, name, token],
         )
       : drive.db.run(
-          "UPDATE locks SET renewed_at = ?, detail = ? WHERE clone = ? AND name = ? AND token = ?",
-          [now, detail, drive.clone, name, token],
+          "UPDATE locks SET renewed_at = ?, detail = CASE WHEN json_valid(detail) AND json_type(detail, '$.pendingPass') = 'object' THEN json_set(?, '$.pendingPass', json(json_extract(detail, '$.pendingPass'))) ELSE ? END WHERE clone = ? AND name = ? AND token = ?",
+          [now, detail, detail, drive.clone, name, token],
         )
     ).changes === 1
   );

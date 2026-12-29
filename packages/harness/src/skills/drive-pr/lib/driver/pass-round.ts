@@ -44,6 +44,11 @@ import { driverRuntime } from "./runtime.ts";
 import { observeProviderWall } from "./pass-provider-wall.ts";
 import { observeProviderTransport } from "./pass-provider-transport.ts";
 import { PROVIDER_IDENTITY, PROVIDER_IDENTITY_VARIABLE } from "../identity.ts";
+import { fail } from "../../../../../../../plugin/shared/drive/cli.ts";
+import type { DriveLock } from "./locks.ts";
+import { type PassScope, preparePassCgroup } from "./pass-cgroup.ts";
+import * as pp from "./pass-processes.ts";
+import * as ppr from "./pending-pass-record.ts";
 import type { ProviderTransportReset } from "../../../../shared/outbound/provider-transport.ts";
 import type { QuotaBlock } from "../quota/types.ts";
 
@@ -214,6 +219,7 @@ export type PreparedRoundPass =
       harness: AgentHarness | null;
       /** The installed pass-guard shims: the env the pass spawns with. */
       installed: Extract<InstalledPassGuardShims, { ok: true }>;
+      cgroup: PassScope;
     }
   | { ok: false; result: RoundPassResult };
 
@@ -231,10 +237,10 @@ export type PreparedRoundPass =
  * spawn, exactly as its own comment promises. A refused preparation returns
  * `ok: false` for `runRoundPass` to report; nothing is spawned either way.
  */
-export function prepareRoundPass(
+export async function prepareRoundPass(
   argv: string[],
   options: RunOptions,
-): PreparedRoundPass {
+): Promise<PreparedRoundPass> {
   const harness = harnessOfProgram(argv[0] ?? "");
   const prepared = preparePassSpawn(argv, harness, options);
   if (!prepared.ok) return { ok: false, result: prepared.result };
@@ -246,8 +252,16 @@ export function prepareRoundPass(
   // be installed, or whose turn-budget guard does not answer, is never
   // spawned with the guard silently disarmed.
   if (!installed.ok) return refusePass(installed.reason);
+  const tok = installed.env[pp.PASS_TOKEN_VARIABLE] ?? "";
+  const ok = async (argv: string[]): Promise<PreparedRoundPass> => ({
+    ok: true,
+    argv,
+    harness,
+    installed,
+    cgroup: await preparePassCgroup(tok, argv, installed.env, options.cwd),
+  });
   if (harness?.runtime !== CLAUDE_CODE_RUNTIME || installed.shimDir === null)
-    return { ok: true, argv: prepared.argv, harness, installed };
+    return ok(prepared.argv);
   const guarded = guardClaudePass(prepared.argv, {
     env: installed.env,
     cwd: options.cwd ?? process.cwd(),
@@ -257,7 +271,7 @@ export function prepareRoundPass(
     installed.cleanup();
     return refusePass(guarded.failure.reason);
   }
-  return { ok: true, argv: guarded.value, harness, installed };
+  return ok(guarded.value);
 }
 
 /**
@@ -268,23 +282,65 @@ export function prepareRoundPass(
  * idempotent beside it.
  */
 export function cleanupPreparedPass(prepared: PreparedRoundPass): void {
-  if (prepared.ok) prepared.installed.cleanup();
+  if (!prepared.ok) return;
+  prepared.cgroup?.cleanup();
+  prepared.installed.cleanup();
 }
 
+type Meta = {
+  round: number;
+  pending?: pp.PendingPass | undefined;
+  locks?: readonly DriveLock[] | undefined;
+};
+function trackPass({ pending: p, locks: l }: Meta, cg: PassScope, t?: number) {
+  if (!p) return null;
+  if (t !== undefined && t >= 0) p.limitSec = Math.ceil(t);
+  let pid: number | undefined;
+  let stop: (() => void) | undefined;
+  const lb = pp.passStartLowerBound();
+  const rem = ppr.rememberPendingPass;
+  const save = () => Boolean(l?.length && rem(l, p, undefined, true));
+  p.start ??= lb;
+  if (cg) {
+    p.ownedCgroup = cg.init();
+    p.syncOwnedCgroup = () => cg.sync(p, pid, false);
+  }
+  if (l?.length && !save()) {
+    const c = driverRuntime.compromised;
+    const m = c ? `${c} lock lost` : "cannot record the pass on disk";
+    fail(c ? 11 : 1, `drive.ts: ${m}; refusing to start.`);
+  }
+  return {
+    spawn(n: number | undefined) {
+      pid = n;
+      p.start ??= lb;
+      save();
+      stop = cg?.watch(p, pid, save);
+    },
+    end(failed?: boolean) {
+      stop?.();
+      if (l?.length && !pid) ppr.forgetPendingPass(l);
+      if (cg && pid && !failed) cg.sync(p, pid, true);
+      delete p.syncOwnedCgroup;
+    },
+  };
+}
 /** Stamp a pass's round at spawn. */
 export async function runRoundPass(
   prepared: PreparedRoundPass,
-  { round }: { round: number },
+  { round, pending, locks }: Meta,
   options: RunOptions,
 ): Promise<RoundPassResult> {
   if (!prepared.ok) return prepared.result;
   let startedAt: string | null = null;
   const output = observePassOutput(prepared.harness, options);
-  // The prompt states the deadline this spawn runs under, after the cap's cut.
   const passArgv = withPassDeadline(prepared.argv, options.timeoutSec);
-  let result: RunResult;
+  const cg = pending ? prepared.cgroup : null;
+  let tr: ReturnType<typeof trackPass> = null;
+  let result: RunResult | undefined;
   try {
-    result = await runObservedPass(passArgv, {
+    tr = trackPass({ round, pending, locks }, cg, options.timeoutSec);
+    result = await runObservedPass(cg ? cg.wrapArgv(passArgv) : passArgv, {
       ...options,
       env: prepared.installed.env,
       stdout: "inherit",
@@ -299,9 +355,12 @@ export async function runRoundPass(
         driverRuntime.passStartedAt = startedAt;
         driverRuntime.quotaScanTruncated = [];
         options.onSpawn?.(handle);
+        tr?.spawn(handle.pid);
       },
     });
   } finally {
+    tr?.end(result?.spawnFailed);
+    cg?.cleanup();
     prepared.installed.cleanup();
   }
   if (

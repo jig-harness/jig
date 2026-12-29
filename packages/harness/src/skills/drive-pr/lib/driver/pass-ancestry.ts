@@ -40,7 +40,7 @@ function readStat(dir: string): ProcStat | null {
   return statOf(procFile(dir, "stat") ?? "");
 }
 
-function sameLink(before: ProcStat, after: ProcStat | null): boolean {
+export function sameLink(before: ProcStat, after: ProcStat | null): boolean {
   return (
     after !== null &&
     before.start === after.start &&
@@ -65,7 +65,7 @@ export function passAncestors(): number[] | undefined {
   return pid === 0 ? pids : undefined;
 }
 
-function validCgroup(path: string): boolean {
+export function validCgroup(path: string): boolean {
   return (
     path.startsWith("/") &&
     !path.includes("\n") &&
@@ -83,6 +83,14 @@ export function cgroupOf(dir: string): string | undefined {
   if (path === undefined || !validCgroup(path)) return undefined;
   return path;
 }
+
+export function realUidOf(dir: string): number | undefined {
+  const n = Number(/^Uid:\s+(\d+)/m.exec(procFile(dir, "status") ?? "")?.[1]);
+  return Number.isSafeInteger(n) ? n : undefined;
+}
+
+export const inOwnUserServiceTree = (cg: string, u: number | undefined) =>
+  u === undefined || cg.split("/").includes(`user@${u}.service`);
 
 type Link = { dir: string; stat: ProcStat };
 export interface PassEvidence {
@@ -138,6 +146,25 @@ function stable(links: readonly Link[]): boolean {
     .every((link) => sameLink(link.stat, readStat(link.dir)));
 }
 
+/** Process scan fallback: clear an older shared different-user daemon in `pass.ancestors`. */
+const olderMatch = (l: readonly Link[], p: PassEvidence, ppid: number) =>
+  p.ancestors.includes(ppid) ? olderForeignSharedDaemon(l, p) : stable(l);
+function olderForeignSharedDaemon(links: readonly Link[], pass: PassEvidence) {
+  const u = process.getuid?.();
+  const [d, c, p] = [links[0]?.dir, links.at(-2)?.dir, links.at(-1)?.dir];
+  if (links.length < 3 || u === undefined || !d || !c || !p || !pass.cgroup)
+    return false;
+  const [ru, cg] = [realUidOf, cgroupOf];
+  const snap = () => [ru(p), ru(c), cg(p), cg(c), cg(d)] as const;
+  const b = snap();
+  const [pU, cU, pC, cC, dC] = b;
+  const ext = (s?: string) =>
+    Boolean(s && s !== pass.cgroup && !inOwnUserServiceTree(s, u));
+  if (pU === undefined || pU === u || cU !== pU) return false;
+  if (!ext(pC) || cC !== pC || !ext(dC)) return false;
+  return stable(links) && snap().every((v, i) => v === b[i]);
+}
+
 /**
  * Whether the candidate's ancestry proves it is not a pass process. Linux
  * reparents an orphan only to a living ancestor it was born under, so every
@@ -178,11 +205,11 @@ export function rootedOutsidePass(
       parentStart > childStart ||
       links.some((link) => link.dir === parentDir) ||
       (pass.pgid !== undefined && parent.pgrp === pass.pgid) ||
-      pass.ancestors.includes(child.ppid)
+      (parentStart >= pass.start && pass.ancestors.includes(child.ppid))
     )
       return false;
     links.push({ dir: parentDir, stat: parent });
-    if (parentStart < pass.start) return stable(links);
+    if (parentStart < pass.start) return olderMatch(links, pass, child.ppid);
     const environment = linkEnvironment(parentDir, pass.entry);
     if (environment === "pass") return false;
     if (environment === "free")
