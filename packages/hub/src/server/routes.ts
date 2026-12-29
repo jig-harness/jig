@@ -38,6 +38,11 @@ import {
   tokenMay,
 } from "@jig/protocol/token-calls";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
+import {
+  MAX_WORKING_SET_BYTES,
+  WORKING_SET_PATH,
+  WORKING_SET_ROUTE,
+} from "@jig/protocol/working-set";
 import { RequestRefusal } from "./refusal.ts";
 import { digestHex, isNonNegativeInteger } from "./startup.ts";
 import { JIRA_CALLBACK_PATH } from "./jira-callback-path.ts";
@@ -218,6 +223,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
     name: "push",
     routes: PUSH_ROUTES,
   });
+  mountBinding(tables, "browser", {
+    name: "working-set",
+    routes: { [WORKING_SET_ROUTE.name]: WORKING_SET_ROUTE },
+  });
   for (const source of WEBHOOK_SOURCES) {
     addRoute(tables.webhooks, `/webhooks/${source}`, "POST", {
       audience: "native",
@@ -317,6 +326,8 @@ export function bodyLimit(listener: HubListener, path: string): number {
   switch (path) {
     case INBOX_POST_PATH:
       return MAX_INBOX_POST_BYTES;
+    case WORKING_SET_PATH:
+      return MAX_WORKING_SET_BYTES;
     case "/feed/merge/wish":
     case "/feed/work/publication/decide":
     case "/feed/work/answer":

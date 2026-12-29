@@ -69,6 +69,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "prelaunch-base-move": 21,
   "run-out": 21,
   "effect-outcomes": 20,
+  "hub-working-set": 20,
   inventory: 16,
   "older-base-moves": 15,
   "owner-duty": 15,
@@ -81,6 +82,7 @@ const SECONDS: Readonly<Record<string, number>> = {
   "source-reads": 10,
   "gathered-crash": 9,
   "round-waits": 9,
+  "viewer-working-set": 9,
   lapse: 8,
   reply: 8,
   "source-items": 8,
@@ -135,7 +137,11 @@ export function dealt(files: readonly string[], count: number): string[][] {
 }
 
 export const storageParts: readonly (readonly string[])[] = dealt(
-  filesOf("tools/design/hub-storage*.test.ts"),
+  [
+    ...filesOf("tools/design/hub-storage*.test.ts"),
+    // A whole Hub on PostgreSQL, over its real listeners.
+    "tools/packages/hub-working-set.test.ts",
+  ],
   partFiles.length,
 );
 

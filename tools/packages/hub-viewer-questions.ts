@@ -144,6 +144,10 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "request.show": ({ requestId }) => [{ requestId }],
   "receipt.get": ({ issue: one }) => [{ workId: one, receiptId: "r1" }],
   "thread.get": ({ pull }) => [{ workId: pull, threadId: "t1" }],
+  "working-set": ({ repository }) => [
+    {},
+    { repositories: [repository], expectedRevision: 0 },
+  ],
 };
 
 /** Every route a viewer reaches, on both listeners. */

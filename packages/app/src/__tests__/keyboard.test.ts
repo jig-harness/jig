@@ -5,6 +5,7 @@ import { h, link } from "../dom.ts";
 import { Keyboard, LetterKeys, nextRow } from "../keyboard.ts";
 import type { LiveState, LiveViewer } from "../live-viewer.ts";
 import { SearchPalette } from "../palette.ts";
+import { createWorkingSet } from "../repo-picker.ts";
 import { until, useDocument } from "./dom.ts";
 import { ready, snapshot } from "./fixtures.ts";
 
@@ -209,6 +210,10 @@ test("the search offers the pages, with their keys while letters work", () => {
     h("button"),
     () => ["work", "merge", "account"],
     letters,
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();
@@ -248,6 +253,10 @@ test("search restores a row replaced while the dialog is open", async () => {
     h("button"),
     () => ["work"],
     new LetterKeys(storage()),
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();
@@ -262,6 +271,7 @@ test("an open search refreshes outside results while keeping the selected link",
     phase: "live",
     current: true,
     now: 0,
+    scopeEpoch: 1,
     view: { activeWork: true },
   } as LiveState;
   let title = "Fabricated first result";
@@ -272,11 +282,17 @@ test("an open search refreshes outside results while keeping the selected link",
     list: () =>
       Promise.resolve({ items: [{ ...ready, title }], page: snapshot.page }),
   } as unknown as LiveViewer;
+  const workingSet = createWorkingSet(
+    { change: () => new Promise(() => undefined) },
+    () => undefined,
+  );
+  workingSet.sync(state);
   const palette = new SearchPalette(
     viewer,
     h("button"),
     () => [],
     new LetterKeys(storage()),
+    workingSet,
   );
   document.body.append(palette.root);
   try {
@@ -306,6 +322,10 @@ test("search stays open while Enter confirms IME text", () => {
     h("button"),
     () => ["work"],
     new LetterKeys(storage()),
+    createWorkingSet(
+      { change: () => new Promise(() => undefined) },
+      () => undefined,
+    ),
   );
   document.body.append(palette.root);
   palette.open();
