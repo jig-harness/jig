@@ -203,6 +203,56 @@ index lag, before it creates again; the link is retried until the history
 shows it. The
 page shows Jira's refusals in its own words.
 
+**What a dispatcher is told of a site.** Its private `publisher.json` takes a
+`jira` section, by the site's source instance ID:
+
+```json
+{
+  "jira": {
+    "jira.<cloud ID>": {
+      "tokenFile": "/var/lib/jig-jira/<cloud ID>-write/token",
+      "accountId": "<the Hub's account>",
+      "projects": {
+        "10001": {
+          "repository": "acme/app",
+          "inProgressStatus": "In Progress"
+        }
+      }
+    }
+  }
+}
+```
+
+- **A project** goes by its numeric ID, and `repository` takes the same
+  `{ "default": …, "byLabel": … }` as a Linear team's. A field that the
+  dispatcher does not know is refused.
+- **The token file** is no link, only its owner has access to it, and it belongs
+  to one site. A token that another setting's file holds too is refused, at the
+  start and again before each request, because the file is written anew while the
+  dispatcher runs. A file that is missing stops this
+  site's requests and not the host, because a sign-in that ends takes it away.
+- **The address** is always Atlassian's own with the cloud ID. Only a test names
+  another one, on its own machine, as `api`.
+
+**What an answer to a write means.** The dispatcher sends each write once.
+
+| Answer | Means |
+| --- | --- |
+| 204, or 201 for a comment | Applied |
+| 400, 403, 404, 409, 413, 415, 422 | Nothing was applied; the reason in Jira's words |
+| 401, or no token to send | Nothing was applied, and the sign-in has ended |
+| 429, or a 403 whose headers name a spent quota | Nothing was applied; wait for `Retry-After` |
+| Anything else, a lost answer or one that cannot be read | Unknown: only the issue shows it |
+
+Each write has a connection of its own: on one that was used before, the
+runtime repeats a `PUT` or a `DELETE` by itself when no answer comes. A history
+or a list of comments counts as whole only when its last page was read, no entry
+came twice, the count is the one Jira names, and each page began with the entry
+that ended the one before. An entry that Jira shows late, or a deleted comment,
+moves the others while they are read.
+
+Nothing calls this yet: the dispatcher still refuses an issue of a Jira site.
+
 ### Signing in
 
 Both ways call the site through `api.atlassian.com/ex/jira/<cloudId>`, which
