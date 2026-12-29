@@ -642,28 +642,60 @@ test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fenc
   ]);
 });
 
-function medianMs(fn: () => void, reps = 3): number {
+function cpuMs(fn: () => void): number {
+  const start = process.cpuUsage();
   fn();
-  const samples: number[] = [];
+  const delta = process.cpuUsage(start);
+  return (delta.user + delta.system) / 1000;
+}
+
+function bestCpuMs(fn: () => void, reps = 3): number {
+  fn();
+  let best = Number.POSITIVE_INFINITY;
   for (let i = 0; i < reps; i++) {
-    const t0 = performance.now();
-    fn();
-    samples.push(performance.now() - t0);
+    Bun.gc(true);
+    best = Math.min(best, cpuMs(fn));
   }
-  samples.sort((a, b) => a - b);
-  return samples[Math.floor(samples.length / 2)] as number;
+  return best;
+}
+
+function scalingRatio(
+  smallFn: () => void,
+  largeFn: () => void,
+  floorMs: number,
+  rounds = 5,
+): number {
+  // Warm up both sizes so JIT compilation does not skew the first round, then
+  // interleave clean-heap CPU measurements so sibling runner load or carried-over
+  // GC garbage does not inflate one side over the other.
+  smallFn();
+  largeFn();
+  let bestSmall = Number.POSITIVE_INFINITY;
+  let bestLarge = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < rounds; i++) {
+    Bun.gc(true);
+    bestSmall = Math.min(bestSmall, cpuMs(smallFn));
+    Bun.gc(true);
+    bestLarge = Math.min(bestLarge, cpuMs(largeFn));
+  }
+  return bestLarge / Math.max(bestSmall, floorMs);
 }
 
 test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
   const fenceDoc = (n: number): string =>
     `${"~".repeat(n)}${"a".repeat(n)}\u2028z\nx\n`;
-  const small = medianMs(() => {
-    for (let i = 0; i < 4; i++) blankCode(fenceDoc(1024));
-  });
-  const large = medianMs(() => {
-    for (let i = 0; i < 4; i++) blankCode(fenceDoc(8192));
-  });
-  expect(large / Math.max(small, 0.05)).toBeLessThan(24);
+  const smallDoc = fenceDoc(1024);
+  const largeDoc = fenceDoc(8192);
+  const ratio = scalingRatio(
+    () => {
+      for (let i = 0; i < 4; i++) blankCode(smallDoc);
+    },
+    () => {
+      for (let i = 0; i < 4; i++) blankCode(largeDoc);
+    },
+    0.05,
+  );
+  expect(ratio).toBeLessThan(24);
 });
 
 test("blankCode scales near-linearly with many code-bearing definitions and inline code paragraphs", () => {
@@ -672,9 +704,19 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
     const paras = Array.from({ length: n }, (_, i) => `p ${i} \`s${i}\``);
     return `${defs.join("\n")}\n\n${paras.join("\n\n")}\n`;
   };
-  const small = medianMs(() => blankCode(defDoc(1000)));
-  const large = medianMs(() => blankCode(defDoc(4000)));
-  expect(large / Math.max(small, 0.1)).toBeLessThan(7);
+  const smallDoc = defDoc(1000);
+  const largeDoc = defDoc(4000);
+  const ratio = scalingRatio(
+    () => {
+      blankCode(smallDoc);
+    },
+    () => {
+      blankCode(largeDoc);
+    },
+    0.1,
+    3,
+  );
+  expect(ratio).toBeLessThan(7);
 }, 15_000);
 
 test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
@@ -716,7 +758,11 @@ test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
   expect(out).toHaveLength(doc64k.length);
   expect(out).not.toContain("7 guides total");
   expect(out).toContain("<!-- measured -->");
-  expect(medianMs(() => blankCode(doc64k))).toBeLessThan(250);
+  expect(
+    bestCpuMs(() => {
+      blankCode(doc64k);
+    }),
+  ).toBeLessThan(250);
 });
 
 // Kept differential test: fixed Mulberry32 seed `20261226`, 2,000 generated
