@@ -2,6 +2,7 @@
 // source are played by this process; the Hub is its own program with its own
 // listeners, database and recovery log.
 import { statSync } from "node:fs";
+import { createServer } from "node:net";
 import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
@@ -10,10 +11,11 @@ import { readHub } from "../hub-sources-fixture.ts";
 import {
   administer,
   claimEach,
+  gate,
   joinHost,
   type LoadHost,
   usageReport,
-  withWalk,
+  WalkTimeout,
 } from "./fleet.ts";
 import {
   allow,
@@ -62,12 +64,12 @@ export interface LoadOptions {
   readonly preparationHub?: (attempt: number) => LoadOptions["hub"];
   readonly onPresentStart?: () => void;
   readonly onSignupDeadline?: (program: Program) => Promise<void> | void;
-  readonly signal?: AbortSignal;
+  readonly signal?: AbortSignal | undefined;
   readonly walkSettleMs?: number | undefined;
 }
 
 class SignupDeadlineError extends HubFixtureError {}
-export class WalkTimeout extends HubFixtureError {}
+export { WalkTimeout };
 
 /** The figures that a run records and holds to no limit. */
 export interface Costs {
@@ -139,7 +141,7 @@ async function inBatches<Item, Value>(
   const done: Value[] = [];
   for (let at = 0; at < items.length; at += size)
     done.push(
-      ...(await Promise.all(
+      ...(await gate.all(
         items.slice(at, at + size).map((item, n) => each(item, at + n)),
       )),
     );
@@ -159,7 +161,7 @@ async function handOut(
     if (!issue) throw new HubFixtureError("fewer issues than hosts need");
     return issue;
   });
-  await Promise.all(hosts.map((host) => host.offerSlots(hostUrl)));
+  await gate.all(hosts.map((host) => host.offerSlots(hostUrl)));
   const orders = await inBatches(issues, 5, ({ repository, number }) =>
     administer<{ workId: string }>(program, "dispatch", {
       issue: `${repository.slug}#${number}`,
@@ -208,23 +210,17 @@ async function past(
   opt: LoadOptions,
   n: number,
 ) {
-  const { clock, serve } = program;
+  const { clock } = program;
   const hosts: LoadHost[] = [];
   let claims: Claims = [];
-  const hub = opt.preparationHub?.(n);
-  const start = {
-    ...sources.start,
-    preload: [sources.start.preload, ...(hub?.preloads ?? [])],
-    env: { ...sources.start.env, ...hub?.env },
-  };
-  await serve(async ({ host }) => {
+  const walk: Walk = async ({ host }) => {
     const slugs = sources.repositories.map(({ slug }) => slug);
     for (let at = 0; at < profile.hosts; at += 1) {
       if (at > 0 && at % JOINS_PER_HOUR === 0)
         clock.set(-PAST_MS + (at / JOINS_PER_HOUR) * HOUR);
       const name = `host-${String(at + 1).padStart(2, "0")}`;
       try {
-        hosts.push(await joinHost(program, host, name, slugs));
+        hosts.push(await gate.send(() => joinHost(program, host, name, slugs)));
       } catch (e) {
         if (e instanceof HubRefusal && e.code === "deadline-passed") {
           await opt.onSignupDeadline?.(program);
@@ -242,7 +238,9 @@ async function past(
     // Without them the run could not tell whether anything was pruned.
     if (refused > 0 || reportsIn(program).length !== hosts.length)
       throw new HubFixtureError("the Hub does not have every old report");
-  }, start);
+  };
+  const hub = opt.preparationHub?.(n);
+  await serve(program, sources, hub ? { ...opt, hub } : opt, walk);
   return { hosts, held: heldBy(claims) };
 }
 
@@ -270,7 +268,7 @@ async function copied(
   const end = performance.now() + copiedWithinSeconds * 1_000;
   while (inOrder(openTitles(program)) !== wanted) {
     if (signal?.aborted || performance.now() > end) return false;
-    await Bun.sleep(100);
+    await gate.nap(100, signal);
   }
   return true;
 }
@@ -287,24 +285,28 @@ async function burst(
   const sent: Promise<{ status: number; ms: number }>[] = [];
   for (let at = 0; at < burstSeconds * deliveriesPerSecond; at += 1) {
     const due = began + (at * 1_000) / deliveriesPerSecond;
-    await Bun.sleep(Math.max(0, due - performance.now()));
-    over.throwIfAborted();
+    await gate.nap(due - performance.now(), over).catch(() => 0);
+    if (over.aborted) break;
     const { change, delivery } = sources.edit(at);
     changes.push(change);
-    sent.push(
+    const req = (signal: AbortSignal) =>
       sendRequest(new URL(webhooks), {
         path: "/webhooks/github",
         ...delivery,
         deadlineMs: DELIVERY_ENDS_MS,
-        signal: over,
-      }).then(
+        signal,
+      });
+    sent.push(
+      gate.send(req, DELIVERY_ENDS_MS, over).then(
         ({ status }) => ({ status, ms: performance.now() - change.madeAt }),
         // No answer is one the Hub did not record, at the time it took.
         () => ({ status: 0, ms: performance.now() - change.madeAt }),
       ),
     );
   }
-  return { changes, answers: await Promise.all(sent) };
+  const answers = await Promise.all(sent);
+  over.throwIfAborted();
+  return { changes, answers };
 }
 
 /** One promise for each lease's first renewal answer, whatever the answer. A
@@ -393,19 +395,14 @@ async function work(
   const renewed = new Set<string>();
   const refusals: string[] = [];
   let late = 0;
-  const drop = (e: unknown) => {
-    if (!over.aborted) throw e;
-  };
-  const all = (ps: Promise<void>[]) =>
-    Promise.all(ps.map((p) => p.catch(drop)));
-  await all(
+  await gate.all(
     hosts.map(async (host, at) => {
       const leases = claims.flatMap(({ holder }) =>
         holder?.host === host ? [holder.lease] : [],
       );
-      await Bun.sleep((at * everyMs) / hosts.length);
+      await gate.nap((at * everyMs) / hosts.length, over);
       let { cursor } = await host.feed(hostUrl, null, 0);
-      if (at === 0) await Bun.sleep(holdFirstMs);
+      if (at === 0) await gate.nap(holdFirstMs, over);
       while (!over.aborted) {
         const began = performance.now();
         const from = cursor;
@@ -426,9 +423,10 @@ async function work(
           Math.round(Math.max(0, left)),
         ));
         // News ends a hold early, and the host still keeps to its pace.
-        await Bun.sleep(Math.max(0, everyMs - (performance.now() - began)));
+        await gate.nap(everyMs - (performance.now() - began), over);
       }
     }),
+    over,
   );
   return { times, renewed, refusals, late };
 }
@@ -484,7 +482,7 @@ async function present(
   let lateRenewals = 0;
   let fresh: Set<string> | undefined;
 
-  async function walk({ feed, host, webhooks }: Listeners) {
+  async function walk({ feed, host, webhooks }: Listeners, sig: AbortSignal) {
     const startedAt = performance.now();
     const slugs = sources.repositories.map(({ slug }) => slug);
     const claims = await handOut(program, sources, hosts, host, hosts.length);
@@ -501,7 +499,7 @@ async function present(
     );
     const burstMs = profile.burstSeconds * 1_000;
     if (profile.prunes)
-      await Bun.sleep(
+      await gate.nap(
         Math.max(
           0,
           UPKEEP_AFTER_MS - burstMs / 2 - (performance.now() - startedAt),
@@ -510,14 +508,12 @@ async function present(
     sources.calls.clear();
     const reported = new Set<string>();
     const over = new AbortController();
-    options.signal?.addEventListener("abort", () => over.abort(), {
-      once: true,
-      signal: over.signal,
-    });
-    if (options.signal?.aborted) over.abort();
+    const opt = { once: true, signal: over.signal };
+    sig.addEventListener("abort", () => over.abort(sig.reason), opt);
+    if (sig.aborted) over.abort(sig.reason);
     const calm = new AbortController();
     const ends = { calm: calm.signal, over: over.signal };
-    const watching = Promise.all(
+    const watching = gate.all(
       pages.map((page) => watch(feed, page, RELOAD_EVERY_MS, ends)),
     );
     const renewals = firstRenewals(
@@ -527,13 +523,13 @@ async function present(
       answered: renewals.answered,
       holdFirstMs: options.holdFirstRenewalMs ?? 0,
     });
-    const running = Promise.all([watching, working]);
+    const running = gate.all([watching, working]);
     const at = async <Value>(ms: number, then: () => Promise<Value>) => {
-      await Bun.sleep(ms);
+      await gate.nap(ms, over.signal);
       over.signal.throwIfAborted();
       return await then();
     };
-    const playing = Promise.all([
+    const playing = gate.all([
       burst(webhooks, sources, profile, over.signal).finally(() =>
         calm.abort(),
       ),
@@ -556,12 +552,12 @@ async function present(
         }),
       ]);
       // A change that never arrives is missing from the full read below.
-      await copied(program, sources, profile, options.signal);
+      await copied(program, sources, profile, over.signal);
       over.signal.throwIfAborted();
-      const [final, left] = await Promise.all([
+      const [final, left] = await gate.all([
         readAll(feed, pages.at(-1) as Page),
         readAll(feed, pages[0] as Page),
-        Bun.sleep(1_000),
+        gate.nap(1_000, over.signal),
       ]);
       return { played, final, left };
     }
@@ -688,35 +684,7 @@ async function present(
   }
 
   options.onPresentStart?.();
-  const s = options.signal;
-  const runWalk = async (l: Listeners) => {
-    if (!s) return await walk(l);
-    if (s.aborted) throw s.reason;
-    const ms = options.walkSettleMs ?? WALK_SETTLE_MS;
-    let t: ReturnType<typeof setTimeout> | undefined;
-    const stop = new AbortController();
-    const cap = new Promise<void>((r) => {
-      const arm = () => {
-        t = setTimeout(r, ms);
-      };
-      s.addEventListener("abort", arm, { once: true, signal: stop.signal });
-    });
-    const done = Promise.allSettled([withWalk(s, () => walk(l))]);
-    const out = await Promise.race([done, cap]);
-    stop.abort();
-    clearTimeout(t);
-    if (s.aborted) {
-      if (out) throw s.reason;
-      const m = s.reason instanceof Error ? s.reason.message : String(s.reason);
-      throw new WalkTimeout(`${m}; walk did not end within ${ms} ms`);
-    }
-    if (out?.[0]?.status === "rejected") throw out[0].reason;
-  };
-  const rows = await program.serve(runWalk, {
-    ...sources.start,
-    preload: [sources.start.preload, ...(options.hub?.preloads ?? [])],
-    env: { ...sources.start.env, ...options.hub?.env },
-  });
+  const rows = await serve(program, sources, options, walk);
   if (!measured || !costs)
     throw new HubFixtureError("the run measured nothing");
   const left = reportsIn(program).filter(({ run }) => !fresh?.has(run)).length;
@@ -742,6 +710,31 @@ async function present(
   };
 }
 
+const keepPort = (addr: string) =>
+  new Promise<void>((r) => {
+    const { hostname: host, port } = new URL(addr);
+    const s = createServer((k) => k.destroy());
+    s.once("error", () => r()).once("listening", () => r(void s.unref()));
+    s.listen({ host, port: Number(port), exclusive: true });
+  });
+type Walk = (l: Listeners, s: AbortSignal) => Promise<void>;
+async function serve(p: Program, s: TeamSources, o: LoadOptions, fn: Walk) {
+  o.signal?.throwIfAborted();
+  let held: Listeners | undefined;
+  const preload = [s.start.preload, ...(o.hub?.preloads ?? [])];
+  const start = { ...s.start, preload, env: { ...s.start.env, ...o.hub?.env } };
+  try {
+    const ms = o.walkSettleMs ?? WALK_SETTLE_MS;
+    return await p.serve((l) => {
+      held = l;
+      return gate.run(o.signal, ms, (sig) => fn(l, sig));
+    }, start);
+  } catch (e) {
+    if (e instanceof WalkTimeout && held)
+      await Promise.all([...new Set(Object.values(held))].map(keepPort));
+    throw e;
+  }
+}
 async function runOnce(profile: Profile, opt: LoadOptions, n: number) {
   opt.signal?.throwIfAborted();
   let measured: Measured | undefined;
