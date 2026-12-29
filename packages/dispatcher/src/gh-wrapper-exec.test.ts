@@ -30,7 +30,8 @@ writeFileSync(
   realGh,
   [
     "#!/bin/sh",
-    `echo $$ > '${pidFile}'`,
+    `pidTmp='${pidFile}.tmp'`,
+    `echo $$ > "$pidTmp" && mv "$pidTmp" '${pidFile}'`,
     'case "$*" in *pulls*) exec sleep 120 ;; esac',
     'echo "real gh: $*"',
     "",
@@ -72,8 +73,15 @@ async function until(done: () => boolean, ms: number): Promise<boolean> {
   return done();
 }
 
+function readPositivePid(path: string): number {
+  if (!existsSync(path)) return 0;
+  const text = readFileSync(path, "utf8").trim();
+  return /^[1-9][0-9]*$/.test(text) ? Number(text) : 0;
+}
+
 test("an admitted call reaches the real gh through the wrapper", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const printed = await runGh(
     wrapper,
     ghCall("issueRead", { repo, item: "12" }),
@@ -84,6 +92,7 @@ test("an admitted call reaches the real gh through the wrapper", async () => {
 
 test("a refused call never starts the real gh", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const failure = await runGh(
     wrapper,
     // A vector outside the table, as a wrong release would build it.
@@ -97,18 +106,39 @@ test("a refused call never starts the real gh", async () => {
 
 test("killing a hanging call leaves no real gh running", async () => {
   rmSync(pidFile, { force: true });
+  rmSync(`${pidFile}.tmp`, { force: true });
   const stop = new AbortController();
+  let ended = false;
   const settled = runGh(
     wrapper,
     ghCall("roundPullRead", { repo, pr: "41" }),
     limits(stop.signal),
-  ).catch((error: unknown) => error);
-  expect(await until(() => existsSync(pidFile), 20_000)).toBe(true);
-  const pid = Number(readFileSync(pidFile, "utf8").trim());
-  expect(pid).toBeGreaterThan(1);
-  const stoppedAt = Date.now();
-  stop.abort();
-  await settled;
-  expect(Date.now() - stoppedAt).toBeLessThan(5_000);
-  expect(await until(() => !alive(pid), 5_000)).toBe(true);
+  )
+    .catch((error: unknown) => error)
+    .finally(() => {
+      ended = true;
+    });
+  try {
+    let pid = 0;
+    const ready = await until(() => {
+      pid = readPositivePid(pidFile);
+      return pid > 0 || ended;
+    }, 20_000);
+    if (pid === 0) pid = readPositivePid(pidFile);
+    expect(ready).toBe(true);
+    expect(ended).toBe(false);
+    expect(existsSync(pidFile)).toBe(true);
+    expect(pid).toBeGreaterThan(1);
+    expect(alive(pid)).toBe(true);
+    const stoppedAt = Date.now();
+    stop.abort();
+    await settled;
+    expect(Date.now() - stoppedAt).toBeLessThan(5_000);
+    expect(await until(() => !alive(pid), 5_000)).toBe(true);
+  } finally {
+    if (!ended) {
+      stop.abort();
+      await settled;
+    }
+  }
 }, 40_000);

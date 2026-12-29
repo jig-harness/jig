@@ -100,6 +100,43 @@ async function waitFor(path: string, label: string): Promise<void> {
   }
 }
 
+function parsePositivePid(raw: string): number | undefined {
+  const text = raw.trim();
+  return /^[1-9][0-9]*$/.test(text) ? Number(text) : undefined;
+}
+
+function parseReadyRoot(raw: string): string | undefined {
+  try {
+    const parsed = JSON.parse(raw) as { root?: unknown };
+    return typeof parsed.root === "string" ? parsed.root : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function waitForValue<T>(
+  path: string,
+  label: string,
+  parse: (raw: string) => T | undefined,
+  exited?: () => boolean,
+): Promise<T> {
+  const read = () =>
+    existsSync(path) ? parse(readFileSync(path, "utf8")) : undefined;
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const value = read();
+    if (value !== undefined) return value;
+    if (exited?.()) {
+      const finalValue = read();
+      if (finalValue !== undefined) return finalValue;
+      throw new Error(`${label} exited before publishing`);
+    }
+    if (Date.now() >= deadline)
+      throw new Error(`Deadline waiting for ${label}`);
+    await Bun.sleep(20);
+  }
+}
+
 async function kill(proc: ReturnType<typeof Bun.spawn>): Promise<void> {
   try {
     proc.kill("SIGKILL");
@@ -140,8 +177,12 @@ setInterval(() => {}, 1000);
 async function abandoned(f: ReturnType<typeof sandbox>) {
   const { proc, ready } = spawnScope(f, "");
   try {
-    await waitFor(ready, "scope publication");
-    return JSON.parse(readFileSync(ready, "utf8")).root as string;
+    return await waitForValue(
+      ready,
+      "scope publication",
+      parseReadyRoot,
+      () => proc.exitCode !== null || proc.signalCode !== null,
+    );
   } finally {
     await kill(proc);
   }
@@ -226,8 +267,12 @@ test("a concurrent live scope remains in place", async () => {
   const f = sandbox();
   const { proc, ready } = spawnScope(f, "");
   try {
-    await waitFor(ready, "scope publication");
-    const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
+    const root = await waitForValue(
+      ready,
+      "scope publication",
+      parseReadyRoot,
+      () => proc.exitCode !== null || proc.signalCode !== null,
+    );
     const reaped = reapInSandbox(f);
     expect(reaped).toEqual([]);
     expect(existsSync(root)).toBe(true);
@@ -399,8 +444,12 @@ test("an unverified fixture child keeps the root", async () => {
     f,
     `Bun.spawnSync([process.execPath, '--version'], { stdout: 'ignore', stderr: 'ignore' });`,
   );
-  await waitFor(ready, "opaque fixture publication");
-  const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
+  const root = await waitForValue(
+    ready,
+    "opaque fixture publication",
+    parseReadyRoot,
+    () => proc.exitCode !== null || proc.signalCode !== null,
+  );
   await kill(proc);
   const reaped = reapInSandbox(f);
   expect(reaped).toEqual([]);
@@ -423,7 +472,9 @@ test.skipIf(
     writeFileSync(
       childProgram,
       `const fs = require('node:fs');
-fs.writeFileSync(${JSON.stringify(childReady)}, String(process.pid));
+const childReady = ${JSON.stringify(childReady)};
+fs.writeFileSync(childReady + '.tmp', String(process.pid));
+fs.renameSync(childReady + '.tmp', childReady);
 setInterval(() => {}, 1000);
 `,
     );
@@ -431,15 +482,46 @@ setInterval(() => {}, 1000);
     const { proc, ready } = spawnScope(
       f,
       `const child = Bun.spawn([process.execPath, '--no-env-file', '--config=' + ${JSON.stringify(config)}, ${JSON.stringify(childProgram)}], { env: { ...process.env }, stdout: 'ignore', stderr: 'ignore' });
-while (!fs.existsSync(${JSON.stringify(childReady)})) await Bun.sleep(20);
+const childReady = ${JSON.stringify(childReady)};
+const childPidText = String(child.pid);
+const hasChildPid = () =>
+  fs.existsSync(childReady) &&
+  fs.readFileSync(childReady, 'utf8').trim() === childPidText;
+let childExited = false;
+void child.exited.then(() => {
+  childExited = true;
+});
+const childDeadline = Date.now() + 15_000;
+while (!hasChildPid() && Date.now() < childDeadline) {
+  if (childExited) break;
+  await Bun.sleep(20);
+}
+if (!hasChildPid()) {
+  try {
+    child.kill('SIGKILL');
+  } catch {
+    // Already exited.
+  }
+  process.exit(1);
+}
 `,
     );
+    const procExited = () => proc.exitCode !== null || proc.signalCode !== null;
     let childPid: number | undefined;
     try {
-      await waitFor(ready, "scope publication");
-      await waitFor(childReady, "fixture child");
-      childPid = Number(readFileSync(childReady, "utf8"));
-      const root = JSON.parse(readFileSync(ready, "utf8")).root as string;
+      const root = await waitForValue(
+        ready,
+        "scope publication",
+        parseReadyRoot,
+        procExited,
+      );
+      childPid = await waitForValue(
+        childReady,
+        "fixture child",
+        parsePositivePid,
+        procExited,
+      );
+      expect(childPid).toBeGreaterThan(0);
       await kill(proc);
       const reaped = reapInSandbox(f);
       expect(reaped).toEqual([]);
@@ -646,9 +728,14 @@ mock.module("node:fs", () => ({
   writeFileSync(
     join(fixtureDir, "probe1.test.ts"),
     `import { test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { renameSync, writeFileSync } from "node:fs";
 test("wait for kill", () => {
-  writeFileSync(${JSON.stringify(ready)}, process.env.JIG_TEST_TMPDIR ?? "");
+  const ready = ${JSON.stringify(ready)};
+  writeFileSync(
+    ready + ".tmp",
+    JSON.stringify({ root: process.env.JIG_TEST_TMPDIR ?? "" }),
+  );
+  renameSync(ready + ".tmp", ready);
   return new Promise(() => {});
 }, 60_000);
 `,
@@ -666,8 +753,12 @@ test("next run", () => expect(1).toBe(1));
   });
   let oldRoot: string;
   try {
-    await waitFor(ready, "killed run scope");
-    oldRoot = readFileSync(ready, "utf8");
+    oldRoot = await waitForValue(
+      ready,
+      "killed run scope",
+      parseReadyRoot,
+      () => first.exitCode !== null || first.signalCode !== null,
+    );
   } finally {
     await killNode(first);
   }

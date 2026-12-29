@@ -1,5 +1,5 @@
 import { expect } from "bun:test";
-import { mkdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { writeFakeProgram } from "../../../lib/test-helpers/fake-program.ts";
 import { byPlatform } from "../../../lib/test-helpers/windows-skip.ts";
@@ -64,6 +64,46 @@ export async function capturedRunner(
   for (const pid of pids)
     expect(targets?.some((target) => target.pid === pid)).toBe(true);
   return targets ?? [];
+}
+
+/** Snippet that writes `process.pid` to a sibling temp file and renames it into `file`. */
+export function publishPid(file: string): string {
+  return `(()=>{const fs=require("node:fs"),p=${JSON.stringify(file)};fs.writeFileSync(p+".tmp",String(process.pid));fs.renameSync(p+".tmp",p);})();`;
+}
+
+function readPositivePid(path: string): number | null {
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf8").trim();
+  return /^[1-9][0-9]*$/.test(text) ? Number(text) : null;
+}
+
+/** Wait until both `cmd.pid` in `genDir` and `pidFile` hold positive PIDs, or `result.json` ends the launch. */
+export async function waitForCommandAndPid(
+  genDir: string,
+  pidFile: string,
+  timeoutMs = 20_000,
+): Promise<{ command: number; pid: number }> {
+  const cmdFile = join(genDir, "cmd.pid");
+  const resultFile = join(genDir, "result.json");
+  const readCmd = () => {
+    if (!existsSync(cmdFile)) return null;
+    const pid = Number.parseInt(readFileSync(cmdFile, "utf8"), 10);
+    return Number.isInteger(pid) && pid > 0 ? pid : null;
+  };
+  const ready = Date.now() + timeoutMs;
+  let pid: number | null = null;
+  while (Date.now() < ready) {
+    pid = readPositivePid(pidFile);
+    if (pid !== null && readCmd() !== null) break;
+    if (existsSync(resultFile)) break;
+    await sleepMs(20);
+  }
+  if (pid === null) pid = readPositivePid(pidFile);
+  const command = readCmd();
+  expect(command).not.toBeNull();
+  expect(existsSync(pidFile)).toBe(true);
+  expect(pid).not.toBeNull();
+  return { command: command as number, pid: pid as number };
 }
 
 export function windowsOutageCommand(marker: string): string {

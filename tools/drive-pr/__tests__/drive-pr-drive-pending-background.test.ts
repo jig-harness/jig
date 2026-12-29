@@ -83,10 +83,10 @@ function passScript(
           ]
         : []),
       '  const pidFile = base + "-pid-" + count;',
-      `  const child = spawn("sh", ["-c", 'echo $$ > "$0"; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: "ignore" });`,
-      "  child.unref();",
-      "  const until = Date.now() + 10_000;",
-      "  while (!existsSync(pidFile) && Date.now() < until) await Bun.sleep(20);",
+      `  const child = spawn("sh", ["-c", 'tmp="$0.tmp"; echo $$ > "$tmp" && mv "$tmp" "$0" || exit 1; exec sleep 60', pidFile], { detached: ${ownSession}, stdio: "ignore" });`,
+      '  child.unref(); const expected = child.pid === undefined ? "" : String(child.pid); const hasPid = () => expected !== "" && existsSync(pidFile) && readFileSync(pidFile, "utf8").trim() === expected;',
+      '  let exited = expected === ""; child.once("exit", () => { exited = true; }); const until = Date.now() + 10_000; while (!hasPid() && !exited && Date.now() < until) await Bun.sleep(20);',
+      '  child.removeAllListeners(); if (!hasPid()) { try { child.kill("SIGKILL"); } catch {} process.exit(1); }',
       ...(procRoot === undefined
         ? []
         : [
@@ -282,9 +282,9 @@ function scan(root: string, pass: object): Record<string, unknown> {
 /** Whether the background `sleep` of run `run` is gone. */
 async function backgroundGone(name: string, run: number): Promise<boolean> {
   const file = join(tmpRoot, `${name}-pid-${run}`);
-  expect(existsSync(file)).toBe(true);
-  const pid = Number(readFileSync(file, "utf8").trim());
-  expect(Number.isSafeInteger(pid) && pid > 0).toBe(true);
+  const text = existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  expect(text).toMatch(/^[1-9][0-9]*$/);
+  const pid = Number(text);
   return (
     (await pollUntil(() => {
       try {

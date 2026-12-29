@@ -41,6 +41,8 @@ import {
   capturedCommand,
   capturedRunner,
   installWindowsOutageFixture,
+  publishPid,
+  waitForCommandAndPid,
   windowsOutageCommand,
 } from "./foreground-wait-observation.ts";
 
@@ -374,11 +376,7 @@ describe("foreground-wait.ts", () => {
           SCRIPT,
           "launch",
           "--",
-          ...bunCommand(
-            childTree(
-              `require("node:fs").writeFileSync(${JSON.stringify(bg)},String(process.pid));${busy}`,
-            ),
-          ),
+          ...bunCommand(childTree(`${publishPid(bg)}${busy}`)),
         ],
         {
           cwd,
@@ -396,15 +394,11 @@ describe("foreground-wait.ts", () => {
         },
         0,
       );
-      const ready = Date.now() + 20000;
-      while (
-        (pidOf("cmd.pid") === null || !existsSync(bg)) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
+      const { command, pid: descendant } = await waitForCommandAndPid(
+        latestGen(),
+        bg,
+      );
       const runner = pidOf("runner.pid") as number;
-      const command = pidOf("cmd.pid") as number;
-      const descendant = Number(readFileSync(bg, "utf8"));
       await capturedCommand(ack, [command, descendant]);
       const targets = await capturedRunner(runner, [command, descendant]);
       const cancellation = byPlatform(
@@ -460,6 +454,7 @@ describe("foreground-wait.ts", () => {
       const gate = join(cwd, "witness.gate");
       const capture = join(cwd, "stubborn-capture.json");
       const deadlineGate = join(cwd, "start-deadline");
+      const pidFile = join(cwd, "stubborn.pid");
       writeFileSync(gate, "");
       expectSpawnExit(
         runWith(
@@ -473,22 +468,16 @@ describe("foreground-wait.ts", () => {
           "--",
           ...bunCommand(
             childTree(
-              `require("node:fs").writeFileSync("stubborn.pid",String(process.pid));process.on("SIGTERM",()=>{});${busy}`,
+              `${publishPid(pidFile)}process.on("SIGTERM",()=>{});${busy}`,
             ),
           ),
         ),
         0,
       );
-      const ready = Date.now() + 20000;
-      const pidFile = join(cwd, "stubborn.pid");
-      while (
-        (!existsSync(pidFile) || pidOf("cmd.pid") === null) &&
-        Date.now() < ready
-      )
-        await sleepMs(20);
-      expect(existsSync(pidFile)).toBe(true);
-      const stubborn = Number(readFileSync(pidFile, "utf8"));
-      const command = pidOf("cmd.pid") as number;
+      const { command, pid: stubborn } = await waitForCommandAndPid(
+        latestGen(),
+        pidFile,
+      );
       const captured = await capturedCommand(capture, [command, stubborn]);
       const identity = captured.find((target) => target.pid === stubborn);
       expect(identity?.start).toBeTruthy();
