@@ -51,6 +51,9 @@ const SECONDS: Readonly<Record<string, number>> = {
   "jira-keys": 51,
   result: 48,
   "measurement-day-pages": 45,
+  // This one and the three with "hosted" are from the first two to five hosted
+  // runs that had them, not yet a median of eight.
+  "jira-awaited": 45,
   // Reckoned from its time beside "spend-cap" on one machine, not yet measured.
   payer: 40,
   "returned-dispatch": 38,
@@ -65,6 +68,10 @@ const SECONDS: Readonly<Record<string, number>> = {
   "measurement-old-work": 27,
   "standing-waits": 26,
   "effect-outcomes": 21,
+  // Hosted.
+  "jira-awaited-links": 20,
+  teams: 20,
+  "hub-working-set": 19,
   inventory: 19,
   "run-out": 16,
   "owner-duty": 15,
