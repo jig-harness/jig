@@ -26,6 +26,7 @@ import {
 import { followupState } from "../../packages/hub/src/storage/followup.ts";
 import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { WORK_LEASE_MS } from "../../packages/hub/src/storage/lease.ts";
+import { openDisk } from "./dispatcher-loop-fixture.ts";
 import {
   enrollmentScratch,
   openHost,
@@ -363,7 +364,10 @@ test("a host that dies while it gives the follow-up back names the same time aft
     const releasing = (answer: () => Promise<number>) =>
       attemptRelease(
         {
-          config: { attempts: join(dir, "attempts") },
+          config: {
+            attempts: join(dir, "attempts"),
+            unpublished: join(dir, "unpublished"),
+          },
           log: () => undefined,
           hub: {
             release: (_grant: Grant, reason: string, retryAtMs?: number) => {
@@ -371,6 +375,7 @@ test("a host that dies while it gives the follow-up back names the same time aft
               return answer();
             },
           },
+          disk: openDisk(),
         } as unknown as HostPorts,
         () => ({ remove: async () => undefined }),
         new AbortController().signal,

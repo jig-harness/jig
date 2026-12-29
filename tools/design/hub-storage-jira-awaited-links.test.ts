@@ -206,6 +206,80 @@ for (const title of ["Fix ENG-999 and PROJ-999", "Fix PROJ-999 and ENG-999"])
     );
   });
 
+const MINUTE_MS = 60_000;
+const jiraWith = (site: { shown: boolean }) => (path: string) => {
+  if (path === PROJECT) return projectRes("PROJ");
+  const id = /^\/issue\/(?:PROJ-|250)42$/.test(path) && site.shown;
+  return id ? shownIssue("25042", "PROJ-42") : refused(404);
+};
+const records = (f: ReturnType<typeof recoveryFixture>) =>
+  f.db.query("SELECT 1 FROM event_record WHERE family='awaited-issue'").all()
+    .length;
+const waiting = { title: "Fix PROJ-42", headRefName: "fix/proj-42" };
+
+for (const hasReadsAgain of [true, false])
+  test(`a merge that changed and can't be read keeps its seven days, across a restart (${hasReadsAgain ? "read again after them" : "never read again"})`, async () => {
+    using f = recoveryFixture();
+    const clock = createScriptedClock({ wallMs: NOW_MS });
+    const options = { clock, jira: jiraWith({ shown: false }) };
+    let merged: Record<string, unknown>;
+    {
+      using on = await openMerges(f, options);
+      merged = await on.mergePull(waiting);
+      await clock.advance(7 * DAY_MS - 60 * MINUTE_MS);
+      await on.look();
+      expect(on.shown().text).toContain("waits for PROJ-42");
+      await on.changePull(merged, false);
+      expect(on.shown().cards).toEqual([]);
+    }
+    using on = await openMerges(f, { ...options, isFirst: false });
+    await on.changePull(merged, false);
+    expect(on.shown().cards).toEqual([]);
+    await clock.advance(60 * MINUTE_MS);
+    for (let day = 0; day < 3; day += 1) {
+      await on.look();
+      expect(on.shown().cards).toEqual([
+        expect.stringContaining(
+          "PROJ-42 is not known (Jira showed no such issue)",
+        ),
+      ]);
+      expect(on.shown().text).toContain("could not tell in seven days");
+      if (hasReadsAgain) await on.changePull(merged, true);
+      await clock.advance(DAY_MS);
+    }
+    expect(on.issue()).toBeUndefined();
+  });
+
+for (const [then, more, waits] of [
+  ["still names the issue", {}, 1],
+  ["names an issue that Jira shows by now", {}, 0],
+  ["names no issue", { title: "Tidy", headRefName: "chore/tidy" }, 0],
+  ["went to another branch", { baseRefName: "release" }, 0],
+] as const)
+  test(`a merge that can be read again decides by that read: it ${then}`, async () => {
+    using f = recoveryFixture();
+    const site = { shown: false };
+    using on = await openMerges(f, { jira: jiraWith(site) });
+    const merged = await on.mergePull(waiting);
+    await on.clock.advance(DAY_MS);
+    await on.changePull(merged, false);
+    expect(records(f)).toBe(1);
+    site.shown = then === "names an issue that Jira shows by now";
+    await on.clock.advance(HOUR_MS);
+    await on.changePull({ ...merged, ...more }, true);
+    expect(records(f)).toBe(waits);
+    expect(on.issue()).toBe(
+      site.shown
+        ? jiraWork("25042")
+        : then === "names no issue"
+          ? PR_SELF
+          : undefined,
+    );
+    await on.clock.advance(7 * DAY_MS);
+    await on.look();
+    expect(on.shown().cards).toHaveLength(waits);
+  });
+
 test("a new wait record alone changes the row of its merge", async () => {
   using f = recoveryFixture();
   using on = await openMerges(f, {
@@ -603,4 +677,78 @@ test("incremental scan pages across more than 1,000 newly added observations", a
   put(clock.wallMs() - 180_000);
   await on.mergePull({ title: "Fix BURST-42", headRefName: "fix/burst-42" });
   expect(on.issue()).toBe(jiraWork("25042"));
+});
+
+for (const { title, before, now } of [
+  // The Hub read the old issue with this key itself, so Jira's answer is not
+  // enough and the merge waits.
+  {
+    title: "that had it at the first merge",
+    before: "PROJ-42",
+    now: undefined,
+  },
+  { title: "that had left it by then", before: "PROJ-97", now: "39001" },
+])
+  test(`a key that Jira gave to another issue links no later merge to the issue ${title}`, async () => {
+    using f = recoveryFixture();
+    let isReused = false;
+    using on = await openMerges(f, {
+      jira: (path) => {
+        if (path === `/project/${PROJECT_ID}`) return projectRes("PROJ");
+        if (path === "/issue/25042")
+          return shownIssue("25042", isReused ? "PROJ-97" : before);
+        if (path === "/issue/39001" || (isReused && path === "/issue/PROJ-42"))
+          return shownIssue("39001", "PROJ-42", { held: true });
+        return path === "/issue/PROJ-42"
+          ? shownIssue("25042", before)
+          : refused(404);
+      },
+    });
+    const merge = (number: number) =>
+      on.mergePull({
+        title: "Fix PROJ-42",
+        headRefName: `fix/proj-42-${number}`,
+        number,
+      });
+    await merge(7);
+    expect(on.issue(7)).toBe(jiraWork("25042"));
+    isReused = true;
+    await on.clock.advance(DAY_MS);
+    const asked = on.jiraRequests.length;
+    await merge(8);
+    await on.clock.advance(HOUR_MS);
+    await on.look();
+    expect(on.jiraRequests.slice(asked)).toContain("/issue/PROJ-42");
+    expect(on.issue(8)).toBe(now && jiraWork(now));
+    expect(on.followups()).not.toContain(`pull:${FORGE}:${REPO_ID}:8`);
+    if (!now) expect(on.shown(8).text).toContain("PROJ-42");
+    expect(on.issue(7)).toBe(jiraWork("25042"));
+  });
+
+test("each merge that names a moved key asks Jira for it once, and no look asks again", async () => {
+  using f = recoveryFixture();
+  using on = await openMerges(f, {
+    jira: (path) => {
+      if (path === `/project/${PROJECT_ID}`) return projectRes("PROJ");
+      return ["/issue/PROJ-42", "/issue/25042"].includes(path)
+        ? shownIssue("25042", "PROJ-97")
+        : refused(404);
+    },
+  });
+  const numbers = [7, 8, 9];
+  for (const number of numbers) {
+    await on.mergePull({
+      title: "Fix PROJ-42",
+      headRefName: `fix/proj-42-${number}`,
+      number,
+    });
+    expect(on.issue(number)).toBe(jiraWork("25042"));
+  }
+  for (let i = 0; i < 5; i += 1) {
+    await on.clock.advance(HOUR_MS);
+    await on.look();
+  }
+  expect(on.jiraRequests.filter((p) => p === "/issue/PROJ-42")).toHaveLength(
+    numbers.length,
+  );
 });

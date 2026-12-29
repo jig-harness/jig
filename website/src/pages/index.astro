@@ -21,6 +21,7 @@ const inline = (text: string) => mdInline(text, "README.md");
 const words = opening.headline.split(" ");
 const lastWord = words.pop();
 const statement = await inline(opening.statement);
+const available = await inline(opening.available);
 /** Where each way to run Jig is told in full, by its lead in README.md. */
 const RUN_PAGES = {
   "In your session": { kind: "session", href: "/adopt/", text: "Install Jig in a repository" },
@@ -35,13 +36,14 @@ const ways = await Promise.all(
 );
 ---
 
-<Relay title="Jig" description={plain(opening.statement)}>
+<Relay title="Jig" description={plain(`${opening.statement} ${opening.available}`)}>
   <section class="hero">
     <div class="wrap stage">
       <div class="text">
         <p class="eyebrow open"><span class="signal"></span>For teams that use coding agents</p>
-        <h1 class="display">{words.join(" ")} <em>{lastWord}</em></h1>
+        <h1 class:list={["display", { long: opening.headline.length > 32 }]}>{words.join(" ")} <em>{lastWord}</em></h1>
         <p class="lede" set:html={statement} />
+        <p class="available" set:html={available} />
         <div class="actions">
           <a class="btn" href="/adopt/">Install Jig</a>
           <a class="go" href="/factory/">How it works</a>
@@ -153,8 +155,22 @@ const ways = await Promise.all(
     line-height: 1.04;
     letter-spacing: -0.061em;
   }
+  .hero h1.long {
+    font-size: clamp(48px, 5vw, 72px);
+    line-height: 1.06;
+    letter-spacing: -0.052em;
+  }
   .hero .lede {
     max-width: min(46ch, 94%);
+  }
+  .available {
+    max-width: min(52ch, 94%);
+    margin: 14px 0 0;
+    padding-left: 14px;
+    border-left: 2px solid var(--accent);
+    font-size: 16px;
+    line-height: 1.5;
+    text-wrap: pretty;
   }
   .actions {
     margin-top: 32px;
@@ -255,6 +271,13 @@ const ways = await Promise.all(
       margin: 18px 0;
       font-size: clamp(51px, 14vw, 76px);
     }
+    .hero h1.long {
+      font-size: clamp(36px, 10.4vw, 60px);
+    }
+    .available {
+      margin-top: 10px;
+      font-size: 15px;
+    }
     .actions {
       margin-top: 22px;
     }
@@ -274,13 +297,20 @@ const ways = await Promise.all(
       flex-direction: column;
       align-items: stretch;
       gap: 0;
-      padding-top: 28px;
+      padding-top: 22px;
     }
     .text {
       display: contents;
     }
+    .hero h1.long {
+      margin: 14px 0 12px;
+    }
+    .hero .lede {
+      font-size: 16px;
+      line-height: 1.5;
+    }
     .actions {
-      margin-bottom: 18px;
+      margin-block: 18px 14px;
     }
     .cost {
       order: 1;

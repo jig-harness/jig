@@ -204,9 +204,11 @@ test("one attempt launches, pushes and opens its pull request, each once", async
       workerRunId: "another",
     }),
   ).rejects.toEqual(refusal("out-of-order"));
-  expect(await ledger.exited(lease.workId, lease.attempt, exited)).toEqual(
-    applied(exited),
-  );
+  // It is said again when the disk refused what followed the first time.
+  for (let times = 0; times < 2; times += 1)
+    expect(await ledger.exited(lease.workId, lease.attempt, exited)).toEqual(
+      applied(exited),
+    );
   expect(await ledger.perform(lease, push, make.push)).toEqual(applied(pushed));
   expect(await ledger.perform(lease, pullRequest, make.open)).toEqual(
     applied(opened),

@@ -107,7 +107,7 @@ export type TakeoverAnswer =
  * its title or its branch carries. */
 function issuesStated(
   db: Queries,
-  { partition, item, title }: SourceItemView,
+  { partition, item, title, prNumber: pull }: SourceItemView,
   branch: string,
   {
     forgeId,
@@ -135,7 +135,7 @@ function issuesStated(
         title,
         branch,
         tk ? (p) => hasKeyPrefix(db, repositoryId, p, tk) : undefined,
-      ).flatMap((k) => issuesNamed(db, repositoryId, k, tk)),
+      ).flatMap((k) => issuesNamed(db, repositoryId, k, tk, pull)),
     ]),
   ];
 }
@@ -345,6 +345,11 @@ function inEligibilityWindow(
   );
 }
 
+/** Without a complete read nobody knows what a merge waits for. For `to-wait`
+ * it still waits, with no key. */
+const unreadStanding = (isToWait: boolean, mergedAtMs: number | null) =>
+  isToWait ? { keys: [], mergedAtMs } : "later";
+
 /** Whether a merge can be adopted. `later` says that another read or time alone
  * can change the answer, and `never` that only a change at GitHub can. A merge
  * into another branch than the managed base settles nothing yet. It needs no
@@ -380,7 +385,8 @@ function mergeStanding(
   const item = sourceItemOperations(tx).sourceItem(ref.partition, ref.item);
   if (item?.state !== "merged") return "later";
   const facts = completeMergeRead(tx, item, nowMs, mayBeOlder !== false);
-  if (!facts || !item.approval) return "later";
+  if (!facts || !item.approval)
+    return unreadStanding(mayBeOlder === "to-wait", item.closedAtMs);
   if (item.approval.baseRef !== terms.baseBranch) return "never";
   if (!inEligibilityWindow(tx, item, facts, nowMs)) return "never";
   // A deleted head repository does not prevent settling the merge. The head
@@ -738,7 +744,8 @@ export function takeOverOperations(
 
     /** The recent merges that name an issue the Hub has not read, with its key
      * and the time of the merge, and those to adopt now. An older read of a
-     * merge shows for what it waits as well as a new one. */
+     * merge shows for what it waits as well as a new one. One without a key has no
+     * complete read: it keeps the record that it has. */
     mergesToSettle(
       forgeId: string,
       repositoryId: string,

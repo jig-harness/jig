@@ -42,6 +42,72 @@ test("the joined gate passes on the tree", () => {
   expect(report.ok).toBe(true);
 });
 
+test("the default gate runs every stage in order", () => {
+  expect(report.stages.map((s) => s.name)).toEqual([
+    "cases",
+    "evidence",
+    "contract-cases",
+    "contract-replay",
+    "storage-replay",
+    "host-revocation",
+    "faults",
+    "archive",
+  ]);
+});
+
+test("invalid or empty gate stage selections are refused", async () => {
+  await expect(runGate({ root, stages: [] })).rejects.toThrow(
+    "no stage to run",
+  );
+  await expect(
+    runGate({ root, stages: ["evidence"], skip: ["evidence"] }),
+  ).rejects.toThrow("no stage to run");
+  await expect(
+    runGate({
+      root,
+      skip: [
+        "cases",
+        "evidence",
+        "contract-cases",
+        "contract-replay",
+        "storage-replay",
+        "host-revocation",
+        "faults",
+        "archive",
+      ],
+    }),
+  ).rejects.toThrow("no stage to run");
+  await expect(runGate({ root, stages: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in stages: archiv",
+  );
+  await expect(runGate({ root, skip: ["archiv" as never] })).rejects.toThrow(
+    "Unknown gate stage in skip: archiv",
+  );
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["archive"],
+      replayed: report.runs,
+      faults: report.faults,
+    }),
+  ).rejects.toThrow("requires cases before archive");
+  await expect(runGate({ root, skip: ["cases"] })).rejects.toThrow(
+    "requires cases before",
+  );
+  await expect(
+    runGate({ root, cases, stages: ["cases", "archive"] }),
+  ).rejects.toThrow("requires replay stages or precomputed replayed runs");
+  await expect(
+    runGate({
+      root,
+      cases,
+      stages: ["cases", "archive"],
+      replayed: report.runs,
+    }),
+  ).rejects.toThrow("requires the faults stage or precomputed faults");
+});
+
 test("each model fault is caught by the model and a broken storage guard, each restore fault by storage and each stand-in fault by the contract replay", () => {
   const caught = report.faults
     .map((f) => `${f.fault}/${f.layer}/${f.caught}`)
@@ -232,12 +298,32 @@ test("an empty case list fails the gate", async () => {
 });
 
 test("a stale archive fails the gate", async () => {
+  const fresh = await runGate({
+    root,
+    cases,
+    stages: ["cases", "archive"],
+    replayed: report.runs,
+    faults: report.faults,
+  });
+  expect(fresh.ok).toBe(true);
+  expect(fresh.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
+
   const changed = loadFreshCases();
+  const extra = changed.at(-1);
+  if (!extra) throw new Error("no extra case");
+  const extraRuns = [
+    await replayCase(contractSubject(root)([]), clone(extra)),
+    await replayCase(storageSubject(storage), clone(extra)),
+  ];
   const stale = await runGate({
     root,
     cases: changed,
-    skip: ["evidence", "contract-cases"],
+    stages: ["cases", "archive"],
+    replayed: [...report.runs, ...extraRuns],
+    faults: report.faults,
   });
+  expect(stale.ok).toBe(false);
+  expect(stale.stages.map((s) => s.name)).toEqual(["cases", "archive"]);
   expect(
     stale.stages.find((s) => s.name === "archive")?.failures.join(),
   ).toContain("stale");

@@ -9,14 +9,16 @@
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft, also after a kill
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
- *   and an agent question
- * - `repair-base`: repairs whose base changes and the owners' first run
+ *   and the full-disk walkthrough
+ * - `repair-base`: repairs whose base changes, the owners' first run, and an
+ *   agent question
  * - `after-merge`: what follows a merge, kept follow-up waits, and the private
  *   connector walkthrough
  * - `program`: the Hub's own walkthroughs and retry cases, and every other
  *   PostgreSQL test file that no shard names
  * - `hub-postgres`: host outage recovery of kept results, kept follow-up
- *   refusals, the recovery checkpoint tests, and every `hub-postgres-*` and
+ *   refusals, the full-disk control walkthrough, the recovery checkpoint tests,
+ *   and every `hub-postgres-*` and
  *   `postgres-*` file that no shard names
  * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-6`
  *   through `hub-postgres-storage-8`, kept in one half so two 3-worker runs
@@ -137,7 +139,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-postgres-store.test.ts",
           "tools/packages/hub-postgres-store-breaks.test.ts",
           "tools/packages/followup-kept-kills-postgres.test.ts",
-          "tools/packages/agent-question.test.ts",
+          "tools/packages/first-run-full-disk.test.ts",
         ],
         requiredCases: {
           "tools/packages/repair-rounds.test.ts": [
@@ -173,8 +175,8 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/followup-kept-kills-postgres.test.ts": [
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
           ],
-          "tools/packages/agent-question.test.ts": [
-            "an agent asks, a person answers, and the next attempt has the answer",
+          "tools/packages/first-run-full-disk.test.ts": [
+            "a finished result waits out a full disk, whichever write it refuses, and is published once",
           ],
         },
       },
@@ -194,6 +196,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-base-kills.test.ts",
           "tools/packages/repair-base-kills-once-pushed.test.ts",
           "tools/packages/repair-base-survives.test.ts",
+          "tools/packages/agent-question.test.ts",
           "tools/packages/hub-postgres-storage-2.test.ts",
         ],
         requiredCases: {
@@ -231,6 +234,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-base-survives.test.ts": [
             "a round killed at every step after its agent pushes, replies and resolves once (reserve)",
             "a round killed at every step after its agent pushes, replies and resolves once (consume)",
+          ],
+          "tools/packages/agent-question.test.ts": [
+            "an agent asks, a person answers, and the next attempt has the answer",
           ],
           "tools/packages/hub-postgres-storage-2.test.ts": [
             "every storage test of part 2 passes on PostgreSQL",
@@ -370,6 +376,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/followup-kept-refusals.test.ts",
           "tools/packages/followup-kept-refusals-postgres.test.ts",
           "tools/packages/hub-postgres-model-performance.test.ts",
+          "tools/packages/first-run-full-disk-controls.test.ts",
           "tools/packages/hub-postgres-storage-5.test.ts",
         ],
         requiredCases: {
@@ -387,6 +394,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "installed Hub and dispatcher report finished pickups, failed pickups without a pull, and finished repairs",
             "SQLite and PostgreSQL 18 agree on finished runs, failed pickups, and legacy rows",
             "SQLite and PostgreSQL 18 agree on an independent mixed month with open pulls, cancelled work, and pending openings",
+          ],
+          "tools/packages/first-run-full-disk-controls.test.ts": [
+            "a stop, a hold and a restart count while and after a result waits for the disk",
           ],
           "tools/packages/hub-postgres-storage-5.test.ts": [
             "every storage test of part 5 passes on PostgreSQL",

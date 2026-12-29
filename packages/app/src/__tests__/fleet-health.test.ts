@@ -731,7 +731,13 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
               state: "open",
               opensUntilAtMs: NOW + 5 * minute,
             },
+            {
+              dependency: "disk:issue-12",
+              state: "open",
+              opensUntilAtMs: null,
+            },
           ],
+          limitedBy: "disk",
         },
       ],
     },
@@ -739,6 +745,10 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
   try {
     await view.settled();
     expect(view.text()).toContain("tracker-a: Held. Next check in 5m");
+    expect(view.text()).toContain(
+      "The disk refuses to keep the result of issue-12: Held. The machine keeps trying",
+    );
+    expect(fact(view.fleet.root, "Limited by")).toBe("Disk refuses writes");
     expect(view.text()).not.toContain("Held for");
     expect(fact(view.fleet.root, "Median attempt")).toBe("No attempts");
   } finally {
@@ -747,32 +757,24 @@ test("a host hold counts down to its check, apart from a hold's age", async () =
 });
 
 test("a runner whose account may not pay names who ends that, and no time", async () => {
+  const holds = ["payer:beta", "stand-in:gamma"].map((dependency) => ({
+    dependency,
+    state: "open" as const,
+    opensUntilAtMs: null,
+  }));
   const view = setup({
-    health: {
-      hosts: [
-        {
-          ...mine,
-          circuitBreakerStates: [
-            { dependency: "payer:beta", state: "open", opensUntilAtMs: null },
-            {
-              dependency: "stand-in:gamma",
-              state: "open",
-              opensUntilAtMs: null,
-            },
-          ],
-        },
-      ],
-    },
+    health: { hosts: [{ ...mine, circuitBreakerStates: holds }] },
   });
   try {
     await view.settled();
-    expect(view.text()).toContain(
+    const text = view.text();
+    expect(text).toContain(
       "beta may not start work until the administrator allows its account in Jig's setting payer",
     );
-    expect(view.text()).toContain(
+    expect(text).toContain(
       "gamma only stands in: it starts work when none of the payer's own accounts can",
     );
-    expect(view.text()).not.toMatch(
+    expect(text).not.toMatch(
       /payer:beta|stand-in:gamma|Next check|Limit reached/,
     );
   } finally {
