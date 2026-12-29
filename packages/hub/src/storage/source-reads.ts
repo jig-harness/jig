@@ -804,9 +804,8 @@ export function sourceReadOperations<Result>(
       const size = pageLimit(limit);
       const now = safeInteger(nowMs, "nowMs");
       const from = safeInteger(offset, "page offset");
-      // The cross join keeps SQLite on one fence per target, instead of every
-      // invalidation the partition ever wrote. The entity range
-      // holds every pull request, of which only the newest gap is read whole.
+      // The cross join keeps SQLite on one fence per target, not every
+      // invalidation; the entity range reads only each pull's newest gap.
       return readQuery(() => {
         // Every change to these rows also advances this partition's durable
         // head. Holds can end independently as wall time advances.
