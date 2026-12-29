@@ -323,8 +323,9 @@ JIG_LOG_ROUNDS=60 JIG_LOG_ENTRIES=400000 \
 database server: it provisions, decides, is killed, starts again, backs up and
 restores, and meets each refusal that an operator can cause.
 `hub-pause-program.test.ts` fails one write of a decision under the installed
-Hub, as a full disk does, and follows it to the start that settles it. Its cases
-on PostgreSQL need `JIG_HUB_POSTGRES_TEST_URL`.
+Hub on local files, as a full disk does, and follows it to the start that
+settles it; `hub-pause-program-postgres.test.ts` runs its PostgreSQL cases and
+needs `JIG_HUB_POSTGRES_TEST_URL`.
 `hub-start-wait.test.ts` starts the installed Hub while its PostgreSQL server is
 away or answers late, and `hub-start-wait-fence.test.ts` starts it while a
 cut-off session holds the lock on the decisions or another Hub already serves.
