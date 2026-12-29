@@ -152,8 +152,8 @@ credit and these comparisons cannot establish causation.
 
 ## Seeing where the work went
 
-[Analytics, what came of the work](analytics.md) replaces this section. Neither
-is built yet.
+[Analytics, what came of the work](analytics.md) proposes to replace this
+section. Neither is built yet.
 
 In **Health**, align daily charts of merges, oldest wait, metered spend
 by stage and confirmed defects. Shade gaps and show counts under each
