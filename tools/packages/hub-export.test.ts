@@ -5,6 +5,7 @@ import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { runExport } from "../../packages/harness/src/hub/export.ts";
 import { exportRow } from "../../packages/hub/src/adapters/viewer/export-rows.ts";
+import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
 import {
   ACTIVE_WORK_HEADER,
   FOLLOWUP_WRITES_HEADER,
@@ -343,6 +344,16 @@ test("a row has the listed fields alone, at every depth", () => {
       blockedBy: [{ namespace: "1001", issueId: "7" }],
     },
   });
+});
+
+test("the term of a device's notices is told as the Hub uses it", () => {
+  const term = (file: Record<string, unknown>) =>
+    settingRows(file).find(({ name }) => name === "pushFrontTermDays");
+  const told = { name: "pushFrontTermDays", source: "default" } as const;
+  for (const authMode of ["front", "both"])
+    expect(term({ authMode })).toEqual({ ...told, value: 7 });
+  // A Hub that trusts no front gives no device a term.
+  expect(term({ authMode: "hub" })).toEqual({ ...told, value: 0 });
 });
 
 test("what an export leaves out is in no row, wherever it is stored", async () => {

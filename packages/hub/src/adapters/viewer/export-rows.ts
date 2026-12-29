@@ -64,7 +64,7 @@ const machineOf = (
 ) => ({
   hostId,
   stage: run.kind,
-  runner: fleetScope === "team-scoped" ? undefined : run.applied.runner,
+  runner: fleetScope === "all" ? run.applied.runner : undefined,
   model: run.applied.model,
   startedAtMs,
   endedAtMs,

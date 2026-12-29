@@ -67,7 +67,8 @@ const PAGES_AT_ONCE = 2;
 const PAGE_RETRY_MS = 1_000;
 /** A read that gave way is worth another try as soon as the other is over. */
 const GAVE_WAY_RETRY_MS = 250;
-/** Each start stays in the Hub's history. */
+/** Each start stays in the Hub's history. The count is in memory: a restart,
+ * which only the operator makes, begins it anew. */
 const STARTS = 12;
 const STARTS_WITHIN_MS = 3_600_000;
 /** An export that takes longer says too little of one time. */

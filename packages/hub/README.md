@@ -3268,13 +3268,16 @@ and answers any valid token. `jig hub api` prints it.
 
 A token made with `--capability hub.export` can copy what its viewer may read,
 with [`jig hub export`](../harness/README.md). Neither the viewer's grant nor a
-token gets that right unless you name it. `settings` and `teams` also need
-`teams.configure` and `fleet.read`, on a token of a viewer with the whole fleet:
+token gets that right unless you name it. This one copies work, attempts, results
+and usage:
 
 ```sh
 token hub.json front:carol@example.com --class human-cli \
   --capability work.read --capability fleet.read --capability hub.export
 ```
+
+`health` also needs `health.read`. `settings` and `teams` need `teams.configure`
+with `fleet.read` or `health.read`, on a token of a viewer with the whole fleet.
 
 [What an export holds and leaves out](../../design/hub-two-people.md#the-export)
 is decided field by field. A repository is in it only while its viewer may both

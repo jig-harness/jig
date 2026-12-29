@@ -22,7 +22,7 @@ import { readConnectors } from "./connectors-config.ts";
 import { clientSecret, readOidc } from "./oidc-config.ts";
 import { readSecretFile } from "./secret-file.ts";
 import { loadOptionalVapidKey, type VapidKeyPair } from "../push/vapid.ts";
-import { settingRows } from "./setting-rows.ts";
+import { settingRows, trustsFrontIn } from "./setting-rows.ts";
 import type { RolloutTrust } from "../storage/rollout-files.ts";
 import {
   configuredSubjects,
@@ -192,7 +192,7 @@ function splitFields(value: unknown) {
     sourceFields === undefined ? undefined : readSources(sourceFields);
   if (sources) breakerRegistry(sources);
   // Only a Hub that trusts a front needs the secret that proves it.
-  const trustsFront = "authMode" in input && input.authMode !== "hub";
+  const trustsFront = trustsFrontIn(input);
   // The database is one file, or in PostgreSQL. The Hub then still keeps some
   // files of its own.
   const databaseFields =

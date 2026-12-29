@@ -189,6 +189,44 @@ test("a damaged row is left out by name, and all the rest is exported", async ()
   );
 }, 60_000);
 
+test("damage of an item's newest attempt ends the export without a closing line", async () => {
+  using scratch = enrollmentScratch();
+  const { hub } = await openBusy(scratch);
+  await using _hub = hub;
+  const { headers } = await tokenOf(hub, terms.viewer, [
+    "work.read",
+    "hub.export",
+  ]);
+  storeWork(hub, (db) => {
+    db.run("PRAGMA wal_autocheckpoint=0");
+    const found = db
+      .query<{ workId: string; newest: number }, []>(
+        `SELECT work_id AS workId, max(attempt_no) AS newest FROM attempt
+         GROUP BY work_id HAVING newest > 2 ORDER BY work_id`,
+      )
+      .get();
+    assert(found);
+    expect(
+      db.run(
+        `UPDATE effect SET target_body='{' WHERE work_id=? AND attempt_no=? AND effect_kind='launch'`,
+        [found.workId, found.newest],
+      ).changes,
+    ).toBe(1);
+  });
+  let read = await start(hub, headers, ["usage"]);
+  expect(read.status).toBe(200);
+  for (
+    let { nextCursor } = read.payload as unknown as Pick<Rows, "nextCursor">;
+    nextCursor && read.status === 200;
+    { nextCursor } = read.payload as unknown as Pick<Rows, "nextCursor">
+  )
+    read = await page(hub, headers, nextCursor);
+  expect(read).toMatchObject({
+    status: 500,
+    payload: { code: "internal-defect" },
+  });
+}, 60_000);
+
 test("a failure of the store is no damaged row, and ends the page", () => {
   const item = { workId: QUEUED_ISSUE } as Parameters<typeof itemEntries>[0];
   const failure = new HubStorageError("storage-error", "disk I/O error", {
@@ -240,6 +278,7 @@ test("somebody who sees only a team's machines gets no name of a runner", async 
   const team = text(seenBy(part("team-scoped")));
   expect(team).toContain("model-a");
   expect(team).not.toContain("birch");
+  expect(text(seenBy(part("owned")))).not.toContain("birch");
   expect(text(seenBy(part("team-scoped"), part("all")))).toContain("birch");
 });
 

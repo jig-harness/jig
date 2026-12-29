@@ -43,14 +43,22 @@ const TOLD: ReadonlySet<string> = new Set([
 /** The settings whose fields are told one by one. */
 const OPENED: ReadonlySet<string> = new Set(["oidc", "runOutWarning"]);
 
-const DEFAULTS: Readonly<Record<string, Value>> = {
+/** Whether the Hub of this file takes sign-ins from a front. */
+export const trustsFrontIn = (file: Readonly<Record<string, unknown>>) =>
+  "authMode" in file && file.authMode !== "hub";
+
+/** The defaults as the Hub of this file uses them. */
+const defaultsOf = (
+  file: Readonly<Record<string, unknown>>,
+): Readonly<Record<string, Value>> => ({
   dashboardApprovalHosts: [],
   agentQuestions: false,
   serviceWorker: true,
-  pushFrontTermDays: DEFAULT_PUSH_TERM_DAYS,
+  // Without a front no device has a term.
+  pushFrontTermDays: trustsFrontIn(file) ? DEFAULT_PUSH_TERM_DAYS : 0,
   "runOutWarning.diskHours": DEFAULT_RUN_OUT_HOURS.diskHours,
   "runOutWarning.accountHours": DEFAULT_RUN_OUT_HOURS.accountHours,
-};
+});
 
 const isValue = (value: unknown): value is Value =>
   ["string", "number", "boolean"].includes(typeof value) ||
@@ -76,7 +84,7 @@ export function settingRows(
           ? { name, value, source: "file" }
           : { name, source: "file", withheld: true },
     ),
-    ...Object.entries(DEFAULTS)
+    ...Object.entries(defaultsOf(file))
       .filter(([name]) => !names.has(name))
       .map(([name, value]): SettingRow => ({ name, value, source: "default" })),
   ].toSorted((a, b) => (a.name < b.name ? -1 : 1));

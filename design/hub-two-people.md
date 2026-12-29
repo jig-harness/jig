@@ -368,7 +368,8 @@ and a closing line. Without the closing line, the copy is incomplete.
   results, usage, settings or teams: export those again.
 - **Bounds.** At most 200 rows and 1 MiB a page. One export page at a time for a
   viewer and two for the whole Hub. A further one is told when to try again.
-  One viewer starts at most 12 exports an hour, and each ends within an hour.
+  One viewer starts at most 12 exports an hour, counted since the Hub last
+  started, and each ends within an hour.
   A page that is being read stops for any other reader, and is asked for again.
   Renewals, claims, webhooks and the pages of people never wait for an export.
 - **A trace.** The history says who began an export, with which token and which
@@ -429,7 +430,7 @@ adds a person by name.
 | E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Holds (`hub-export.test.ts`). | — |
 | E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Holds (`hub-export.test.ts`). | — |
 | E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Holds (`hub-export.test.ts`). | — |
-| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | Holds (`hub-export.test.ts`). | — |
+| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | The two pages hold, and that a page gives way to a reader (`hub-export.test.ts`). Ten agents beside two working machines were not measured. | — |
 | E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Holds (`hub-teams-api.test.ts`). | — |
 | E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Holds (`hub-teams-api.test.ts`). | — |
 | E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Holds (`hub-teams-api.test.ts`). | — |
