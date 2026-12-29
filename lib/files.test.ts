@@ -642,21 +642,27 @@ test("blankCode follows CommonMark 0.31.2 + GFM on HTML types 6–7, Setext fenc
   ]);
 });
 
+function median(samples: number[]): number {
+  samples.sort((a, b) => a - b);
+  return samples[Math.floor(samples.length / 2)] as number;
+}
+
+function medianMs(fn: () => void, reps = 3): number {
+  fn();
+  const samples: number[] = [];
+  for (let i = 0; i < reps; i++) {
+    const t0 = performance.now();
+    fn();
+    samples.push(performance.now() - t0);
+  }
+  return median(samples);
+}
+
 function cpuMs(fn: () => void): number {
   const start = process.cpuUsage();
   fn();
   const delta = process.cpuUsage(start);
   return (delta.user + delta.system) / 1000;
-}
-
-function bestCpuMs(fn: () => void, reps = 3): number {
-  fn();
-  let best = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < reps; i++) {
-    Bun.gc(true);
-    best = Math.min(best, cpuMs(fn));
-  }
-  return best;
 }
 
 function scalingRatio(
@@ -666,19 +672,20 @@ function scalingRatio(
   rounds = 5,
 ): number {
   // Warm up both sizes so JIT compilation does not skew the first round, then
-  // interleave clean-heap CPU measurements so sibling runner load or carried-over
-  // GC garbage does not inflate one side over the other.
+  // interleave clean-heap CPU measurements and take the median ratio across
+  // rounds so sibling runner load or carried-over GC does not skew one side
+  // while a regression affecting most runs still fails.
   smallFn();
   largeFn();
-  let bestSmall = Number.POSITIVE_INFINITY;
-  let bestLarge = Number.POSITIVE_INFINITY;
+  const ratios: number[] = [];
   for (let i = 0; i < rounds; i++) {
     Bun.gc(true);
-    bestSmall = Math.min(bestSmall, cpuMs(smallFn));
+    const small = cpuMs(smallFn);
     Bun.gc(true);
-    bestLarge = Math.min(bestLarge, cpuMs(largeFn));
+    const large = cpuMs(largeFn);
+    ratios.push(large / Math.max(small, floorMs));
   }
-  return bestLarge / Math.max(bestSmall, floorMs);
+  return median(ratios);
 }
 
 test("blankCode scales near-linearly on long tilde fence lines with U+2028", () => {
@@ -714,7 +721,6 @@ test("blankCode scales near-linearly with many code-bearing definitions and inli
       blankCode(largeDoc);
     },
     0.1,
-    3,
   );
   expect(ratio).toBeLessThan(7);
 }, 15_000);
@@ -758,11 +764,7 @@ test("blankCode masks a 64 KiB mixed Markdown document under 250 ms", () => {
   expect(out).toHaveLength(doc64k.length);
   expect(out).not.toContain("7 guides total");
   expect(out).toContain("<!-- measured -->");
-  expect(
-    bestCpuMs(() => {
-      blankCode(doc64k);
-    }),
-  ).toBeLessThan(250);
+  expect(medianMs(() => blankCode(doc64k))).toBeLessThan(250);
 });
 
 // Kept differential test: fixed Mulberry32 seed `20261226`, 2,000 generated
