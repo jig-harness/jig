@@ -70,6 +70,38 @@ test("Windows runs one worker while preserving the timeout, shard and caller arg
   ]);
 });
 
+test("a list of files stands in for the shard and the paths, and leaves every other argument", () => {
+  const extra = [
+    "--shard",
+    "2/4",
+    "--path-ignore-patterns=dist/**",
+    "./tools/drive-pr/",
+    "-t",
+    "--shard=1/2",
+    "--parallel",
+    "2",
+    "--",
+    "--shard=3/4",
+  ];
+  const env = { [TIMINGS_ENV]: "map.json", [UPDATE_TIMINGS_ENV]: "1" };
+  expect(testCommand(extra, "bun", "linux", env, "/tmp/files.txt")).toEqual([
+    "bun",
+    "test",
+    "--timeout",
+    "30000",
+    "--parallel=4",
+    "--timings=map.json",
+    "--path-ignore-patterns=dist/**",
+    "-t",
+    "--shard=1/2",
+    "--parallel",
+    "2",
+    "--files-from=/tmp/files.txt",
+    "--",
+    "--shard=3/4",
+  ]);
+});
+
 test("the wait defaults to an hour and yields to the caller's LOCK_TIMEOUT", () => {
   expect(lockEnv({}).LOCK_TIMEOUT).toBe(DEFAULT_LOCK_TIMEOUT);
   expect(lockEnv({ LOCK_TIMEOUT: "5" }).LOCK_TIMEOUT).toBe("5");

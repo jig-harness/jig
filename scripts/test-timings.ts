@@ -1,12 +1,10 @@
 // The recorded time of each test file, by which CI's sharded test legs on
 // Linux are cut (.github/workflows/gates.yml).
 //
-// `bun test --shard=k/n --timings=<map>` sorts the test files by path and cuts
-// the list into n runs of about equal recorded time, so which files a shard
-// takes depends on the map. Two shards of one run that read different maps, or
-// one that reads none, leave a file that no shard runs. Bun reads a missing
-// map as no map, without a word, so `scripts/test.ts` refuses a sharded run
-// whose map it cannot read (`readTimings`).
+// Each shard works out its own files from the map (scripts/test.ts), so
+// two shards of one run that read different maps, or one that reads none, leave
+// a file that no shard runs. A sharded run therefore refuses a map it cannot
+// read (`readTimings`).
 //
 //   check <map>
 //     Before a run's legs start, one job restores the newest map and asks this
