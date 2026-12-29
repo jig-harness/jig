@@ -280,54 +280,64 @@ test("chmod failure after Unix listen rejects with listener-bind-failed and rele
 test.each([false, true])(
   "startHub releases its TCP listener port when stopped (reserved=%s)",
   async (useReserved) => {
-    await freesItsPort(async () => {
-      const reserved = useReserved
-        ? await reserveListeners({
-            host: loopback(0),
-            webhooks: loopback(0),
-            feed: loopback(0),
-          })
-        : undefined;
-      try {
-        const started = await startHub({
-          instanceId: "hub",
-          recoveryEpoch: 1,
-          startup: {
-            expectedManifestDigest: "a".repeat(64),
-            expectedPackageDigest: "b".repeat(64),
-            packageDigest: "b".repeat(64),
-            compatiblePackageDigests: [],
-            schemaVersion: HUB_SCHEMA_VERSION,
-            recovery: {
-              local: EMPTY_RECOVERY_CHECKPOINT,
-              anchor: EMPTY_RECOVERY_CHECKPOINT,
-              recoveryEpoch: 1,
-              quarantineEndsAtMs: null,
-            },
+    const reserved = useReserved
+      ? await reserveListeners({
+          host: loopback(0),
+          webhooks: loopback(0),
+          feed: loopback(0),
+        })
+      : undefined;
+    let ports: { host: number; webhooks: number; feed: number };
+    try {
+      const started = await startHub({
+        instanceId: "hub",
+        recoveryEpoch: 1,
+        startup: {
+          expectedManifestDigest: "a".repeat(64),
+          expectedPackageDigest: "b".repeat(64),
+          packageDigest: "b".repeat(64),
+          compatiblePackageDigests: [],
+          schemaVersion: HUB_SCHEMA_VERSION,
+          recovery: {
+            local: EMPTY_RECOVERY_CHECKPOINT,
+            anchor: EMPTY_RECOVERY_CHECKPOINT,
+            recoveryEpoch: 1,
+            quarantineEndsAtMs: null,
           },
-          listeners: {
-            host: loopback(0),
-            webhooks: loopback(0),
-            feed: loopback(0),
-          },
-          ...(reserved ? { reservations: reserved.servers } : {}),
-          authMode: "front",
-          dashboardOrigin: "https://machine.example.ts.net:8450",
-          signingKey: createPrivateKey(
-            "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END PRIVATE KEY-----\n",
-          ),
-          onDefect: () => undefined,
-        });
-        expect(started.ok).toBe(true);
-        if (!started.ok) throw new Error(started.failure.reason);
-        const port = Number(started.value.listeners.host.port);
-        const stopped = await started.value.stop(1_000);
-        expect(stopped).toEqual({ ok: true, value: undefined });
-        return port;
-      } catch (error) {
-        if (reserved) await reserved[Symbol.asyncDispose]();
-        throw error;
-      }
+        },
+        listeners: {
+          host: loopback(0),
+          webhooks: loopback(0),
+          feed: loopback(0),
+        },
+        ...(reserved ? { reservations: reserved.servers } : {}),
+        authMode: "front",
+        dashboardOrigin: "https://machine.example.ts.net:8450",
+        signingKey: createPrivateKey(
+          "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n-----END PRIVATE KEY-----\n",
+        ),
+        onDefect: () => undefined,
+      });
+      expect(started.ok).toBe(true);
+      if (!started.ok) throw new Error(started.failure.reason);
+      ports = {
+        host: Number(started.value.listeners.host.port),
+        webhooks: Number(started.value.listeners.webhooks.port),
+        feed: Number(started.value.listeners.feed.port),
+      };
+      const stopped = await started.value.stop(1_000);
+      expect(stopped).toEqual({ ok: true, value: undefined });
+    } catch (error) {
+      if (reserved) await reserved[Symbol.asyncDispose]();
+      throw error;
+    }
+    await using again = await reserveListeners({
+      host: loopback(ports.host),
+      webhooks: loopback(ports.webhooks),
+      feed: loopback(ports.feed),
     });
+    expect(again.servers.host).toBeDefined();
+    expect(again.servers.webhooks).toBeDefined();
+    expect(again.servers.feed).toBeDefined();
   },
 );

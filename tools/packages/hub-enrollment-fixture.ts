@@ -238,6 +238,30 @@ async function adoptedProvider(
   );
 }
 
+async function runCleanupStep(
+  done: boolean,
+  errors: unknown[],
+  step: () => unknown,
+): Promise<boolean> {
+  if (done) return true;
+  try {
+    await step();
+    return true;
+  } catch (error) {
+    errors.push(error);
+    return false;
+  }
+}
+
+function throwCollected(errors: readonly unknown[], message: string): void {
+  if (errors.length === 1) throw errors[0];
+  if (errors.length > 1) {
+    throw new HubFixtureError(message, {
+      cause: new AggregateError(errors, message),
+    });
+  }
+}
+
 export async function openHub(
   scratch: Scratch,
   instanceId: string,
@@ -367,9 +391,72 @@ export async function openHub(
 
   const authListener = (path?: string) => (path ? { path } : listener);
 
+  async function closeHubStorage(hub: RecoveredHubStorage) {
+    if (options.recovery) await hub.stop();
+    else hub[Symbol.dispose]();
+  }
+
+  type StartResources = {
+    hub?: RecoveredHubStorage | undefined;
+    pushStore?: ReturnType<typeof openOptionalPushStore> | undefined;
+    hostOffers?: ReturnType<typeof hostFeed> | undefined;
+    feed?: ReturnType<typeof feedReads> | undefined;
+    server?:
+      | Extract<Awaited<ReturnType<typeof startHub>>, { ok: true }>["value"]
+      | undefined;
+    notices?:
+      | ReturnType<ReturnType<typeof connectConnectors>["start"]>
+      | undefined;
+    pushDelivery?: PushDeliveryHandle | undefined;
+  };
+
+  async function unwindStart(
+    opened: StartResources,
+    error: unknown,
+  ): Promise<never> {
+    const errors: unknown[] = [error];
+    await runCleanupStep(!opened.pushDelivery, errors, () =>
+      opened.pushDelivery?.stop(),
+    );
+    await runCleanupStep(!opened.pushStore, errors, () =>
+      opened.pushStore?.close(),
+    );
+    await runCleanupStep(!opened.hostOffers, errors, () =>
+      opened.hostOffers?.stop(),
+    );
+    await runCleanupStep(!opened.feed, errors, () =>
+      opened.feed?.[Symbol.dispose](),
+    );
+    await runCleanupStep(!opened.server, errors, async () => {
+      const stopped = await opened.server?.stop(1_000);
+      assert(stopped?.ok, JSON.stringify(stopped));
+    });
+    await runCleanupStep(!opened.notices, errors, () =>
+      opened.notices?.[Symbol.asyncDispose](),
+    );
+    await runCleanupStep(!opened.hub, errors, () =>
+      opened.hub ? closeHubStorage(opened.hub) : undefined,
+    );
+    throwCollected(errors, "Hub start failed");
+    throw error;
+  }
+
   async function start(
     port = 0,
     reason: "reconcile" | "restore" = "reconcile",
+  ) {
+    const opened: StartResources = {};
+    try {
+      return await startWith(port, reason, opened);
+    } catch (error) {
+      return await unwindStart(opened, error);
+    }
+  }
+
+  async function startWith(
+    port: number,
+    reason: "reconcile" | "restore",
+    opened: StartResources,
   ) {
     const coordinator = options.recovery?.coordinator ?? anchor;
     const starting = rolloutStart(options.rollout?.());
@@ -389,12 +476,14 @@ export async function openHub(
     });
     assert(recovered.ok, JSON.stringify(recovered));
     const hub = recovered.value;
+    opened.hub = hub;
     await starting.settle(hub);
     const pushStore = openOptionalPushStore(
       config.databasePath,
       instanceId,
       options.push,
     );
+    opened.pushStore = pushStore;
     const oidc = await adoptedProvider(
       hub,
       options.oidc,
@@ -439,6 +528,7 @@ export async function openHub(
     };
     const identity = await createHubIdentity(identityOptions);
     const hostOffers = hostFeed(identityOptions);
+    opened.hostOffers = hostOffers;
     const defects: IntakeDefect[] = [];
     const connectors = connectConnectors({
       config: { repositories: [], snapshotKeys: [] },
@@ -465,6 +555,7 @@ export async function openHub(
       sourceHealth: options.sourceHealth?.(hub),
       ...(options.repoIcons ? { repoIcons: options.repoIcons } : {}),
     });
+    opened.feed = feed;
     const viewReads = {
       ...workReadHandlers(views),
       ...rolloutStatusHandler({ ...views, rollout: starting.rollout }),
@@ -558,7 +649,9 @@ export async function openHub(
       now: scratch.clock.now,
     });
     assert(started.ok, JSON.stringify(started));
+    opened.server = started.value;
     const notices = connectors.start();
+    opened.notices = notices;
     const pushClock = {
       ...createSystemClock(),
       wallMs: scratch.clock.now,
@@ -577,6 +670,7 @@ export async function openHub(
       defaultCoalesceMs: 20,
       store: pushStore,
     });
+    opened.pushDelivery = pushDelivery;
     return {
       hub,
       identity,
@@ -587,34 +681,91 @@ export async function openHub(
       defects,
       pushStore,
       pushDelivery,
+      closed: {
+        pushDelivery: !pushDelivery,
+        pushStore: !pushStore,
+        hostOffers: false,
+        feed: false,
+        server: false,
+        notices: false,
+        hub: false,
+      },
     };
   }
 
-  const forwarder = await openHostForwarder();
   let running: Awaited<ReturnType<typeof start>> | undefined;
-  try {
-    running = await start();
-    forwarder.forwardTo(running.server.listeners.host.origin);
-  } catch (error) {
-    await forwarder[Symbol.asyncDispose]();
-    anchor[Symbol.dispose]();
-    throw error;
-  }
   const active = () => running ?? assert.fail("the Hub is stopped");
   async function stop() {
     const current = running;
     if (!current) return;
-    running = undefined;
-    if (current.pushDelivery) await current.pushDelivery.stop();
-    current.pushStore?.close();
-    current.hostOffers.stop();
-    current.feed[Symbol.dispose]();
-    const stopped = await current.server.stop(1_000);
-    assert(stopped.ok, JSON.stringify(stopped));
-    await current.notices[Symbol.asyncDispose]();
-    assert.deepEqual(current.defects, []);
-    if (options.recovery) await current.hub.stop();
-    else current.hub[Symbol.dispose]();
+    const errors: unknown[] = [];
+    const { closed } = current;
+    closed.pushDelivery = await runCleanupStep(
+      closed.pushDelivery,
+      errors,
+      () => current.pushDelivery?.stop(),
+    );
+    closed.pushStore = await runCleanupStep(closed.pushStore, errors, () =>
+      current.pushStore?.close(),
+    );
+    closed.hostOffers = await runCleanupStep(closed.hostOffers, errors, () =>
+      current.hostOffers.stop(),
+    );
+    closed.feed = await runCleanupStep(closed.feed, errors, () =>
+      current.feed[Symbol.dispose](),
+    );
+    closed.server = await runCleanupStep(closed.server, errors, async () => {
+      const stopped = await current.server.stop(1_000);
+      assert(stopped.ok, JSON.stringify(stopped));
+    });
+    closed.notices = await runCleanupStep(closed.notices, errors, () =>
+      current.notices[Symbol.asyncDispose](),
+    );
+    try {
+      assert.deepEqual(current.defects, []);
+    } catch (error) {
+      errors.push(error);
+    }
+    closed.hub = await runCleanupStep(closed.hub, errors, () =>
+      closeHubStorage(current.hub),
+    );
+    if (
+      closed.pushDelivery &&
+      closed.pushStore &&
+      closed.hostOffers &&
+      closed.feed &&
+      closed.server &&
+      closed.notices &&
+      closed.hub
+    ) {
+      running = undefined;
+    }
+    throwCollected(errors, "Hub stop failed");
+  }
+
+  let forwarder: Awaited<ReturnType<typeof openHostForwarder>>;
+  try {
+    forwarder = await openHostForwarder();
+  } catch (error) {
+    anchor[Symbol.dispose]();
+    throw error;
+  }
+  let forwarderClosed = false;
+  let anchorClosed = false;
+  try {
+    running = await start();
+    forwarder.forwardTo(running.server.listeners.host.origin);
+  } catch (error) {
+    const errors: unknown[] = [error];
+    await runCleanupStep(!running, errors, () => stop());
+    forwarderClosed = await runCleanupStep(forwarderClosed, errors, () =>
+      forwarder[Symbol.asyncDispose](),
+    );
+    anchorClosed = await runCleanupStep(anchorClosed, errors, () =>
+      anchor[Symbol.dispose](),
+    );
+    throwCollected(errors, "Hub startup failed");
+    throw error;
   }
   return {
     config,
@@ -673,12 +824,15 @@ export async function openHub(
       forwarder.forwardTo(running.server.listeners.host.origin);
     },
     async [Symbol.asyncDispose]() {
-      try {
-        await stop();
-      } finally {
-        await forwarder[Symbol.asyncDispose]();
-        anchor[Symbol.dispose]();
-      }
+      const errors: unknown[] = [];
+      await runCleanupStep(false, errors, () => stop());
+      forwarderClosed = await runCleanupStep(forwarderClosed, errors, () =>
+        forwarder[Symbol.asyncDispose](),
+      );
+      anchorClosed = await runCleanupStep(anchorClosed, errors, () =>
+        anchor[Symbol.dispose](),
+      );
+      throwCollected(errors, "Hub disposal failed");
     },
   };
 }
