@@ -22,7 +22,7 @@ export const sampleReviewOrder = (
       snapshotRef: "snapshot.json",
     },
     execution: {
-      workspaceRef: "/tmp/ws",
+      workspaceRef: "/workspace/ws",
       outputDir: "r1",
       procedure: "resolve-review-comments",
       model: "default",
