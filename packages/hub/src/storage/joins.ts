@@ -17,6 +17,7 @@ import {
   type JoinApproval,
   keyIsEnrolled,
   latestEvent,
+  latestEvents,
   openJoins,
   readEnrollment,
   readEnrollments,
@@ -138,7 +139,11 @@ function approvalOf(
     : { hostId: input.newHostId, generation: 1 };
   if (!identity) return refuse("not-found");
   const { hostId, generation } = identity;
+  // Two computers for one host: who revokes the one would end the other.
   if (
+    openJoins(tx, recoveryEpoch, nowMs).some(
+      ({ approval }) => approval?.hostId === hostId,
+    ) ||
     enrollmentConflict(
       tx,
       { hostId, generation, scope },
@@ -210,7 +215,8 @@ function saveJoin(
   });
 }
 
-/** Deny every join that was approved for this host and not redeemed yet. */
+/** Deny every join that was approved for this host and not redeemed yet, also
+ * one that ran out: a clock that is set back would open it again. */
 export function withdrawApprovals(
   tx: Queries,
   hostId: string,
@@ -218,8 +224,11 @@ export function withdrawApprovals(
   recoveryEpoch: number,
   nowMs: number,
 ): boolean {
-  const approved = openJoins(tx, recoveryEpoch, nowMs).filter(
-    ({ approval }) => approval?.hostId === hostId,
+  const approved = latestEvents<StoredJoin>(tx, "join").filter(
+    (join) =>
+      join.recoveryEpoch === recoveryEpoch &&
+      join.status === "approved" &&
+      join.approval?.hostId === hostId,
   );
   for (const { joinId } of approved) {
     const stored = readJoin(tx, joinId);

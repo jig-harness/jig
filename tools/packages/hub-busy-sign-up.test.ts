@@ -119,6 +119,7 @@ async function openBusy() {
   return {
     hub,
     host,
+    another: (name: string) => openHost(scratch, hub, name),
     log,
     on,
     step,
@@ -438,6 +439,67 @@ test("a redemption that arrives after the person revoked its host enrolls nobody
   const joined = await busy.host.join();
   for (const send of late) expect((await send()).status).toBe(404);
   await expectJoined(busy, joined.hostId);
+});
+
+test("a revocation also ends an approval whose time had passed", async () => {
+  await using busy = await openBusy();
+  const late: Send[] = [];
+  busy.tap(async (path, send) => {
+    if (path !== "join-redeem") return await send();
+    late.push(send);
+    throw new TypeError("connection lost");
+  });
+  const error: Error = await busy.host.join().then(
+    () => new Error("it joined"),
+    (cause) => cause,
+  );
+  expect(error).toEqual(refused("join-uncertain"));
+  const [, hostId = ""] = /revoke host (\w+)/.exec(error.message) ?? [];
+  busy.step(600_001);
+  await busy.hub.admin.revokeHost({ hostId, actor: "operator" });
+  // The clock is set back, and the join looks open again.
+  busy.step(-600_001);
+  for (const send of late) expect((await send()).status).toBe(404);
+  expect(busy.hub.admin.hosts()).toEqual([]);
+});
+
+test("one host is never approved for two computers at once", async () => {
+  await using busy = await openBusy();
+  const { admin } = busy.hub;
+  const { hostId } = await busy.host.join();
+  const rejoin = { rejoinHostId: hostId };
+  await admin.revokeHost({ hostId, actor: "operator" });
+  busy.tap(async (path, send) => {
+    if (path === "join-redeem") throw new TypeError("connection lost");
+    return await send();
+  });
+  const first = busy.another("first").join(request, rejoin);
+  await expect(first).rejects.toEqual(refused("join-uncertain"));
+  await expect(first).rejects.toThrow(`revoke host ${hostId}`);
+  busy.tap((_path, send) => send());
+  // Else that revocation would end the second computer, which works.
+  await expect(busy.another("second").join(request, rejoin)).rejects.toEqual(
+    expect.objectContaining({
+      failure: expect.objectContaining({
+        code: "host-conflict",
+        reason: expect.stringContaining(
+          "another approval for the host is open",
+        ),
+      }),
+    }),
+  );
+  await admin.revokeHost({ hostId, actor: "operator" });
+  const [pending] = admin.joins().filter(({ status }) => status === "pending");
+  if (!pending) throw new Error("The second join is gone");
+  const approval = { ownerEligible: true, actor: "operator", ...rejoin };
+  expect(await admin.approve({ ...pending, ...approval })).toMatchObject({
+    status: "approved",
+    hostId,
+  });
+  // The same join is approved once, as ever.
+  await expect(admin.approve({ ...pending, ...approval })).rejects.toEqual(
+    expect.objectContaining({ failure: refused("not-found") }),
+  );
 });
 
 test("a redemption that the Hub refused for its rate leaves nothing to revoke", async () => {

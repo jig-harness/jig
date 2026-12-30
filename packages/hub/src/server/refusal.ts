@@ -43,7 +43,7 @@ const REFUSALS = {
   "exclusivity-held": [409, "Another attempt holds a target of this work"],
   "host-conflict": [
     409,
-    "The host, its key or a source it reports is already enrolled",
+    "The host, its key or a source it reports is already enrolled, or another approval for the host is open until it runs out or the host is revoked",
   ],
   "key-reused": [409, "The idempotency key names a different request"],
   "already-consumed": [409, "The admission has been consumed"],
