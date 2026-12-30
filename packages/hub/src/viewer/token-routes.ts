@@ -5,6 +5,7 @@ import {
   writeReply,
 } from "@jig/protocol/bindings/cli";
 import type { CliCalls } from "@jig/protocol/bindings/cli";
+import { withoutTokenAgent } from "../server/reply.ts";
 import { refuse, type ViewerResult } from "../core/viewer/ports.ts";
 import type { TokenActor, ViewerTokens } from "../core/viewer/tokens.ts";
 import { feedError, jsonResponse } from "./responses.ts";
@@ -44,6 +45,7 @@ export async function serveTokenRequest(
   body: string,
   actor: TokenActor,
   signal: AbortSignal,
+  showsAgent: boolean,
 ): Promise<Response> {
   const read = readRequest(cli, { ...route.endpoint, body }, { versions: [1] });
   if (!read.ok)
@@ -56,13 +58,18 @@ export async function serveTokenRequest(
   const request = read.message as TokenMessage;
   const result = await performTokenRequest(tokens, actor, request, signal);
   if (!result.ok) return feedError(result, request.id);
-  const reply = writeReply(cli, route.name, {
+  const message = {
     kind: cli.routes[route.name]?.replies[0]?.kind,
     v: 1,
     id: crypto.randomUUID(),
     replyTo: request.id,
     payload: result.value,
-  });
+  };
+  const reply = writeReply(
+    cli,
+    route.name,
+    showsAgent ? message : withoutTokenAgent({ status: 200, message }).message,
+  );
   return reply.ok
     ? jsonResponse(reply.body)
     : feedError(

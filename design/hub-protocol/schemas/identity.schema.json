@@ -1072,6 +1072,23 @@
             },
             "clientCorrelationId": {
               "$ref": "common.schema.json#/$defs/idToken"
+            },
+            "forAgent": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["createTopics"],
+              "properties": {
+                "createTopics": {
+                  "type": "boolean"
+                },
+                "topics": {
+                  "type": "array",
+                  "maxItems": 50,
+                  "items": {
+                    "$ref": "common.schema.json#/$defs/subjectId"
+                  }
+                }
+              }
             }
           }
         }
@@ -1146,6 +1163,28 @@
             },
             "serverTimeMs": {
               "$ref": "common.schema.json#/$defs/epochMs"
+            },
+            "forAgent": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["createTopics", "namedTopics"],
+                  "properties": {
+                    "createTopics": {
+                      "type": "boolean"
+                    },
+                    "namedTopics": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 50
+                    }
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           }
         }
@@ -1353,6 +1392,28 @@
                   },
                   "revokedAtMs": {
                     "$ref": "common.schema.json#/$defs/nullableEpochMs"
+                  },
+                  "forAgent": {
+                    "oneOf": [
+                      {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": ["createTopics", "namedTopics"],
+                        "properties": {
+                          "createTopics": {
+                            "type": "boolean"
+                          },
+                          "namedTopics": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 50
+                          }
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
                   }
                 }
               }
