@@ -10,8 +10,9 @@ This is the first, smaller version of `OP-EXT-16`
 ([jig#3587](https://github.com/jig-harness/jig/issues/3587)) and
 [the pilot's shared tools](post-hub-providers.md#supply-the-pilots-shared-tools), extending
 the [hub](control-plane.md) (retired item 49) and [plan item 59](plan.md). Nothing is built yet: the
-[dispatcher](../packages/dispatcher/src/host/attempt-refusal.ts) and
-[harness](../packages/harness/src/prepare.ts) refuse work naming shared content.
+[dispatcher](../packages/dispatcher/src/host/attempt-refusal.ts) declines offers that name shared
+content (`contextBundles`), and the [harness](../packages/harness/src/prepare.ts) refuses orders
+that ask for context mounts.
 
 Examples use an invented organization `acme` and shared repository `acme/agent-kit`; folder names
 are examples and mean nothing to Jig. **The desk** is a person's own session; a **managed run** is
