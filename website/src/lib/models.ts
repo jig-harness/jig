@@ -52,7 +52,7 @@ export const MEASURES: readonly Measure[] = [
     id: "results",
     name: "Known results",
     title: "Below 30 values there is no figure",
-    text: "A result is known once the pull request is merged or closed, or the agent finished or failed without one. A repair cut short stays unknown. Below 30, the report says “too few” and leaves out the share. Rounds and minutes count on their own.",
+    text: "A result is known once the pull request is merged or closed, or an issue finished or failed without one. A repair cut short stays unknown. Below 30, the report says “too few” and leaves out the share. Rounds and minutes count on their own.",
   },
   {
     id: "merged",
@@ -60,7 +60,7 @@ export const MEASURES: readonly Measure[] = [
     a: "a percentage",
     b: TOO_FEW,
     title: "How much of the work was merged",
-    text: "This is the share of the known results that ended in a merge. An agent that finished or failed without a pull request lowers the share of its model.",
+    text: "This is the share of the known results that ended in a merge. An issue that finished or failed without a pull request lowers the share of its model.",
   },
   {
     id: "rounds",
@@ -199,7 +199,7 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
       holds: "even when the provider's own limit ends sooner",
     },
     {
-      says: "After a limit met at work the issue gets its try back",
+      says: "After a limit met at work the issue gets its try back and is offered again",
       file: "tools/packages/hub-linear-claim-refusal.test.ts",
       holds:
         "a budget refusal still gives the state and assignee back and returns the runner budget",
@@ -212,7 +212,8 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
     {
       says: "Some accounts can be listed to stand in only",
       file: HUB,
-      holds: "A stand-in pays only when every own account is at its limit",
+      holds:
+        "A stand-in pays only when every own account is at its limit, is paused, may not do the work, or is on no machine that is up.",
     },
     {
       says: "Five rounds, or two without a new commit",
@@ -259,7 +260,7 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
       holds: "const MIN_SAMPLE = 30;",
     },
     {
-      says: "Work that failed without a pull request counts as not merged",
+      says: "An issue that failed without a pull request counts as not merged",
       file: "packages/hub/src/storage/measurement/model-performance.ts",
       holds: 'row.terminal === "failed") && !Number(row.pending_pull)',
     },

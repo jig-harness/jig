@@ -322,20 +322,28 @@ export const SECURITY_EVIDENCE = {
       holds: "Neither the Hub nor the host ever holds",
     },
     {
-      says: "After a sign-in to GitHub the dashboard's server passes the token on and keeps nothing",
+      says: "After a sign-in to GitHub the token passes through the dashboard's server",
+      file: "tools/packages/front-github-sign-in.test.ts",
+      holds:
+        "a token step passes only the flow's fields, and the tokens go to the page",
+    },
+    {
+      says: "That server keeps no token",
       file: "packages/front/src/github-sign-in.ts",
       holds:
         "logs nothing: the tokens go to the browser, never to the Hub or the host.",
     },
     {
       says: "The hub keeps who exported data",
-      file: "packages/hub/src/storage/exports.ts",
-      holds: "the history of exports: who began one, when, with which token",
+      file: "tools/packages/hub-export.test.ts",
+      holds:
+        "only a token made for exporting exports, and only what it may read",
     },
     {
       says: "The hub keeps who changed a team",
-      file: "packages/hub/src/storage/team-records.ts",
-      holds: "Who made this change: the account on the server, or with a token",
+      file: "tools/packages/hub-teams-api.test.ts",
+      holds:
+        "a trial names what each group gains and stores nothing, and the write does it and is told in the history",
     },
     {
       says: "The hub records a person's GitHub login with the grant",
@@ -516,8 +524,9 @@ export const SECURITY_EVIDENCE = {
     },
     {
       says: "No token can merge or manage machines",
-      file: HUB_GUIDE,
-      holds: "No token takes `work.merge` or `fleet.admin`.",
+      file: "tools/packages/hub-agent-token.test.ts",
+      holds:
+        "a token from before this was decided neither merges nor administers",
     },
     {
       says: "A token ends after 24 hours at most",
