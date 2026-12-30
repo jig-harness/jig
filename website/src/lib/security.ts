@@ -33,7 +33,7 @@ export const FOLLOWED: readonly Followed[] = [
     title: "With a hub, the agent gets no GitHub sign-in",
     session:
       "Your agent works as you, with every sign-in that your account on the machine can use.",
-    hub: "The hub needs a GitHub token that only reads, and one for Jira if you connect it. The hub's Linear key can also add a label. The publisher, the part of Jig on the machine that sends changes, holds the token that writes, and the agent never sees it. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, only your browser stores your GitHub token. If you get it by signing in to GitHub, it passes through the dashboard's server, which does not store it.",
+    hub: "The hub needs a GitHub token that only reads. Its Linear key can also add a label. The publisher, the part of Jig on the machine that sends changes, holds the token that writes, and the agent never sees it. At most, an agent can read the sign-in to its own model, and some agents could put it into the change they propose. If you review in the dashboard, only your browser stores your GitHub token. If you get it by signing in to GitHub, it passes through the dashboard's server, which does not store it.",
   },
   {
     id: "records",
@@ -300,12 +300,6 @@ export const SECURITY_EVIDENCE = {
       holds: "mutation JigLinearAddPickupLabel",
     },
     {
-      says: "The hub's sign-in to Jira needs to read only",
-      file: HUB_GUIDE,
-      holds:
-        "The token needs the scopes `read:jira-work` and `read:jira-user`.",
-    },
-    {
       says: "The agent never sees the publisher's credential",
       file: HUB_GUIDE,
       holds:
@@ -328,10 +322,10 @@ export const SECURITY_EVIDENCE = {
         "a token step passes only the flow's fields, and the tokens go to the page",
     },
     {
-      says: "That server keeps no token",
-      file: "packages/front/src/github-sign-in.ts",
+      says: "That server logs no token, and the hub never gets it",
+      file: "tools/packages/front-github-sign-in.test.ts",
       holds:
-        "logs nothing: the tokens go to the browser, never to the Hub or the host.",
+        "the tokens of a step reach only the page: the Hub is not asked, and nothing is logged or cached",
     },
     {
       says: "The hub keeps who exported data",
@@ -518,9 +512,9 @@ export const SECURITY_EVIDENCE = {
     }),
     {
       says: "Which rights no company group can give",
-      file: "packages/hub/src/program/oidc-config.ts",
+      file: "packages/hub/src/program/__tests__/oidc-config.test.ts",
       holds:
-        '"work.merge", "fleet.admin", "hub.export", "teams.configure", ] satisfies',
+        "a group can give the rights to see and to operate, and no other right",
     },
     {
       says: "No token can merge or manage machines",
@@ -530,24 +524,26 @@ export const SECURITY_EVIDENCE = {
     },
     {
       says: "A token ends after 24 hours at most",
-      file: "packages/hub/src/core/viewer/tokens.ts",
-      holds: "The token lifetime must be positive and at most 24 hours.",
+      file: "tools/packages/hub-viewer-sessions.test.ts",
+      holds: "a scoped token lives within its class, its scope and its time",
     },
     {
-      says: "Titles, labels and attempts stay while the hub reads the repository",
-      file: HUB_GUIDE,
+      says: "Titles, labels and attempts have no end date",
+      file: "tools/design/hub-storage-measurement-retention.test.ts",
       holds:
-        "for as long as the Hub reads that repository. So do its work orders, offers and attempts",
+        "titles, labels and attempts have no end date, and the log keeps the measurements that left",
     },
     {
       says: "The log keeps the measurements that have left the database",
-      file: HUB_GUIDE,
-      holds: "They keep the images of all removed rows",
+      file: "tools/design/hub-storage-measurement-retention.test.ts",
+      holds:
+        "titles, labels and attempts have no end date, and the log keeps the measurements that left",
     },
     {
       says: "Inbox messages leave after 14 days",
-      file: HUB_GUIDE,
-      holds: "A message leaves the list 14 days after it was posted",
+      file: "tools/packages/hub-inbox-post.test.ts",
+      holds:
+        "a sender may leave out what it does not state, and a message leaves the list 14 days after it was posted",
     },
     {
       says: "Charges for work that never merges stay",
