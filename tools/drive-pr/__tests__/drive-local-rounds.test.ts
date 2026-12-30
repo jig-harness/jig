@@ -4,7 +4,14 @@
 // run, and a mailbox hold-push refuses the push.
 import { describe, expect, test } from "bun:test";
 import { expectSpawnExitNot } from "../../../lib/test-helpers/expect-spawn-exit.ts";
-import { existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { runLocalLoop } from "../../../packages/harness/src/skills/drive-pr/lib/local/loop.ts";
 import { claudeCommand } from "../../../packages/harness/src/skills/drive-pr/lib/round-tasks/agent.ts";
@@ -304,5 +311,252 @@ describe("round-task agent command", () => {
       "--output-format",
       "json",
     ]);
+  });
+});
+
+describe("refused proposal checkout note", () => {
+  const reviewOrderFor = (
+    root: string,
+    repo: FixtureRepo,
+    startMs = 1_800_000_000_000,
+  ) => {
+    const snapshotRef = join(root, "snapshot.json");
+    const bytes = "{}";
+    writeFileSync(snapshotRef, bytes);
+    return {
+      kind: "review.respond" as const,
+      v: 1 as const,
+      id: "local-example.widgets-42-r1-o1",
+      payload: {
+        workId: "local-example.widgets-42-r1",
+        attempt: 1,
+        authorityGeneration: 1,
+        repo: "example/widgets",
+        prNumber: 42,
+        headSha: repo.head,
+        threads: [
+          { threadId: thread.threadId, threadRevision: thread.threadRevision },
+        ],
+        snapshot: {
+          mode: "file-ref" as const,
+          snapshotDigest: sha256Digest(bytes),
+          evidenceRevision: 1,
+          snapshotRef,
+        },
+        execution: {
+          workspaceRef: repo.dir,
+          outputDir: "r1",
+          procedure: "review.respond",
+          model: LOOP_OPTIONS.model,
+          deadlineAtMs: startMs + 60_000,
+        },
+        publicationMode: "proposal-only" as const,
+      },
+    };
+  };
+
+  test("after a refused proposal with a commit, the checkout and files stay untouched and the refusal tells a person how to inspect it and resume", async () => {
+    const root = scratch("drive-local-refused-note-");
+    try {
+      const repo = conflictingRepo(root);
+      writeFileSync(join(repo.dir, "recreated.local"), "TRACKED ORIGINAL\n");
+      gitIn(repo.dir, "add", "-f", "recreated.local");
+      gitIn(repo.dir, "commit", "-q", "-m", "track recreated.local");
+      repo.head = gitIn(repo.dir, "rev-parse", "HEAD");
+      writeFileSync(
+        join(repo.dir, ".git", "info", "exclude"),
+        ".env.local\nrecreated.local\n",
+      );
+      writeFileSync(join(repo.dir, ".env.local"), "KEEP=1\n");
+
+      const logs: string[] = [];
+      let refusedSha = "";
+      const forge = recordedForge(repo, [{ threads: [thread] }]);
+      const clock = steppedClock();
+      const first = await runLocalLoop(
+        {
+          ...LOOP_OPTIONS,
+          workspace: repo.dir,
+          outputRoot: join(root, "out-1"),
+        },
+        {
+          forge,
+          records: localRecords({
+            stateDir: join(root, "state", "clone"),
+            pr: LOOP_OPTIONS.pr,
+            actor: await resolveActor(),
+            worktree: repo.dir,
+            mailboxDir: join(root, "mailbox"),
+          }),
+          task: {
+            agent: async (req) => {
+              writeFileSync(join(req.workspace, "fix.txt"), "refused fix\n");
+              gitIn(req.workspace, "rm", "-q", "recreated.local");
+              gitIn(req.workspace, "add", "fix.txt");
+              gitIn(
+                req.workspace,
+                "commit",
+                "-q",
+                "-m",
+                "good commit with bad replies",
+              );
+              refusedSha = gitIn(req.workspace, "rev-parse", "HEAD");
+              writeFileSync(
+                join(req.workspace, "recreated.local"),
+                "PERSON IGNORED\n",
+              );
+              writeFileSync(
+                join(req.outDir, REPLIES_DRAFT),
+                JSON.stringify({
+                  replies: [
+                    {
+                      threadId: thread.threadId,
+                      threadRevision: thread.threadRevision,
+                      body: "   ",
+                      resolve: false,
+                      rejected: true,
+                    },
+                  ],
+                }),
+              );
+              return {
+                ok: true,
+                summary: "Committed fix.",
+                checksPassed: true,
+              };
+            },
+            nowMs: clock.nowMs,
+          },
+          clock,
+          log: (line) => logs.push(line),
+        },
+      );
+
+      const expectedNote = `commit ${refusedSha} stays in this checkout (git show ${refusedSha}); the next start needs a clean checkout at the pull request's head ${repo.head}; first save your work here, also ignored files, as changing commits can overwrite them`;
+      expect(first.state).toBe("HITL_PARKED");
+      expect(first.reason).toContain(expectedNote);
+      expect(first.reason).not.toMatch(/git (?:reset|checkout|switch)\b/);
+      expect(logs.some((line) => line.includes(expectedNote))).toBe(true);
+      expect(forge.ledgers.some((body) => body.includes(expectedNote))).toBe(
+        true,
+      );
+      expect(forge.calls).toEqual(["read"]);
+
+      // Nothing was reset, cleaned, or written to git refs.
+      expect(gitIn(repo.dir, "rev-parse", "HEAD")).toBe(refusedSha);
+      expect(gitIn(repo.dir, "for-each-ref", "refs/jig")).toBe("");
+      expect(readFileSync(join(repo.dir, ".env.local"), "utf8")).toBe(
+        "KEEP=1\n",
+      );
+      expect(readFileSync(join(repo.dir, "recreated.local"), "utf8")).toBe(
+        "PERSON IGNORED\n",
+      );
+      // Even with a same-prefix tag pointing at repo.head, git show <full id> inspects the refused commit.
+      gitIn(repo.dir, "tag", refusedSha.slice(0, 12), repo.head);
+      expect(gitIn(repo.dir, "show", `${refusedSha}:fix.txt`)).toBe(
+        "refused fix",
+      );
+
+      // After saving files and returning to a clean checkout at the pull request head, a new start runs.
+      gitIn(repo.dir, "reset", "--hard", "-q", repo.head);
+      const afterReply = {
+        ...thread,
+        threadRevision: 2,
+        comments: [
+          ...thread.comments,
+          {
+            author: "author",
+            body: "Done in the latest commit.",
+            createdAtMs: 2,
+          },
+        ],
+      };
+      const ran: string[] = [];
+      const second = await loopOn(
+        root,
+        repo,
+        [
+          { threads: [thread] },
+          { threads: [thread] },
+          { threads: [thread] },
+          { threads: [afterReply] },
+          { threads: [] },
+        ],
+        committingAgent(ran),
+      );
+      expect(second.outcome.state).toBe("CONVERGED");
+      expect(ran).toEqual(["review.respond"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("rewritten history names the staying commit without modifying git; a refusal with no new commit adds no commit note", async () => {
+    const startMs = 1_800_000_000_000;
+
+    // Rewritten history below headSha: names the staying amended commit, creates no ref, does not reset.
+    const amendRoot = scratch("drive-local-refused-amend-");
+    try {
+      const repo = conflictingRepo(amendRoot);
+      const order = reviewOrderFor(amendRoot, repo, startMs);
+      let amendedSha = "";
+      const refused = await runRoundTask(order, {
+        agent: async (req) => {
+          gitIn(
+            req.workspace,
+            "commit",
+            "-q",
+            "--amend",
+            "-m",
+            "rewritten head",
+          );
+          amendedSha = gitIn(req.workspace, "rev-parse", "HEAD");
+          return { ok: true, summary: "Done.", checksPassed: true };
+        },
+        outputRoot: join(amendRoot, "out"),
+        nowMs: () => startMs,
+      });
+      expect(refused.exit).toBe(1);
+      expect(refused.reply?.kind).toBe("worker.refused");
+      const reason =
+        refused.reply?.kind === "worker.refused"
+          ? refused.reply.payload.reason
+          : "";
+      const expectedAmendNote = `commit ${amendedSha} stays in this checkout (git show ${amendedSha}); the next start needs a clean checkout at the pull request's head ${repo.head}; first save your work here, also ignored files, as changing commits can overwrite them`;
+      expect(reason).toContain(expectedAmendNote);
+      expect(reason).not.toMatch(/git (?:reset|checkout|switch)\b/);
+      expect(reason.length).toBeLessThanOrEqual(512);
+      expect(gitIn(repo.dir, "rev-parse", "HEAD")).toBe(amendedSha);
+      expect(gitIn(repo.dir, "for-each-ref", "refs/jig")).toBe("");
+    } finally {
+      rmSync(amendRoot, { recursive: true, force: true });
+    }
+
+    // No new commit (HEAD === headSha): refusal does not claim a commit stayed.
+    const emptyRoot = scratch("drive-local-refused-nocommit-");
+    try {
+      const repo = conflictingRepo(emptyRoot);
+      const order = reviewOrderFor(emptyRoot, repo, startMs);
+      const refused = await runRoundTask(order, {
+        agent: async () => ({
+          ok: true,
+          summary: "Nothing.",
+          checksPassed: true,
+        }),
+        outputRoot: join(emptyRoot, "out"),
+        nowMs: () => startMs,
+      });
+      expect(refused.exit).toBe(1);
+      expect(refused.reply?.kind).toBe("worker.refused");
+      const reason =
+        refused.reply?.kind === "worker.refused"
+          ? refused.reply.payload.reason
+          : "";
+      expect(reason).toBe("the procedure proposed nothing");
+      expect(gitIn(repo.dir, "rev-parse", "HEAD")).toBe(repo.head);
+      expect(gitIn(repo.dir, "for-each-ref", "refs/jig")).toBe("");
+    } finally {
+      rmSync(emptyRoot, { recursive: true, force: true });
+    }
   });
 });
