@@ -50,7 +50,12 @@ async function jiraPickupIssue(
     repo,
   );
   const client = jiraClient(site, tokenUse.ofJira(settings, siteId));
-  const { key, description } = await client.readText(projectId, itemId, signal);
+  const { key, description } = await client.readText(
+    projectId,
+    itemId,
+    { most: 0 },
+    signal,
+  );
   return {
     title: withIssueKey(title, key),
     description: snapshotBody(description),

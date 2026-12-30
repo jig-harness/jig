@@ -41,8 +41,8 @@ export interface JiraIssue {
 export interface JiraText extends JiraIssue {
   readonly description: string;
   readonly comments: readonly {
+    readonly id: string;
     readonly author: string;
-    readonly accountId: string | null | undefined;
     readonly text: string;
     readonly createdAtMs: number;
   }[];
@@ -349,6 +349,47 @@ async function wholeList<Entry>(
   };
 }
 
+/** The newest comments that `of` gives something for, the newest first: `most`
+ * of them, or all that there are. Any page that does not answer is an error,
+ * since the reader could not tell a part from the whole. A list that moves
+ * meanwhile is no error. Each later page begins with the last comment read, so
+ * that one deleted in between hides none, and what comes twice is left out.
+ * For the order see `orderBy` of "Get comments":
+ * https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-comments/ */
+async function newestComments<Entry>(
+  ask: Ask,
+  path: string,
+  most: number,
+  of: (row: Json) => Entry | undefined,
+  stop: AbortSignal | undefined,
+): Promise<Entry[]> {
+  const late = AbortSignal.timeout(PAGED_MS);
+  const signal = stop ? AbortSignal.any([stop, late]) : late;
+  const seen = new Set<string>();
+  const found: Entry[] = [];
+  let at = 0;
+  let reachedEnd = false;
+  for (let count = 0; found.length < most && !reachedEnd; count += 1) {
+    if (count === MOST_PAGES) throw unreadable("the comments");
+    const query = {
+      ...{ orderBy: "-created", startAt: String(at), maxResults: String(PAGE) },
+    };
+    const answer = await read(ask, { path, query, signal });
+    const page = pageAfter(answer, "comments", at, undefined);
+    if (!page || (page.rows.length === 0 && !page.isLast))
+      throw unreadable("the comments");
+    for (const row of page.rows) {
+      const id = textOf(row.id) ?? "";
+      const entry = seen.has(id) ? undefined : of(row);
+      if (id) seen.add(id);
+      if (entry !== undefined) found.push(entry);
+    }
+    reachedEnd = page.isLast;
+    at += Math.max(1, page.rows.length - 1);
+  }
+  return found.slice(0, most);
+}
+
 /** Reads throw `JiraRefused` for Jira's no. Writes return it, since an error in
  * the hand-over of an effect means that nobody knows. Both throw
  * `JiraRateLimited`, which applied nothing and asks for a wait, and
@@ -404,37 +445,46 @@ export function jiraClient(
       );
     },
 
-    /** The issue with its words, for an agent to read. A list of comments that
-     * moved under the read is worth reading too. */
+    /** The issue with its words, for an agent to read: of the comments that it
+     * `wants`, the newest `most`, the oldest of them first. */
     async readText(
       projectId: string,
       issueId: string,
+      {
+        most,
+        wants = () => true,
+      }: {
+        readonly most: number;
+        readonly wants?: (comment: JiraComment) => boolean;
+      },
       signal?: AbortSignal,
     ): Promise<JiraText> {
       const query = { fields: `${ISSUE_FIELDS},description` };
       const path = issuePath(issueId);
       const answer = await read(ask, { path, query, signal });
-      const { entries } = await wholeList(
+      const comments = await newestComments(
         ask,
-        {
-          path: issuePath(issueId, "/comment"),
-          query: { orderBy: "created" },
+        issuePath(issueId, "/comment"),
+        most,
+        (row) => {
+          const comment = commentOf(row);
+          const { id, text, createdAtMs } = comment;
+          if (text === null || Number.isNaN(createdAtMs) || !wants(comment))
+            return undefined;
+          const author = textOf(json(row.author).displayName) ?? "unknown";
+          return { id, author, text, createdAtMs };
         },
-        "comments",
-        (row) => ({
-          ...commentOf(row),
-          name: textOf(json(row.author).displayName),
-        }),
         signal,
       );
       return {
         ...issueOf(answer, issueId, projectId),
         description: plainText(json(answer.fields).description) ?? "",
-        comments: entries.flatMap(({ name, author, text, createdAtMs }) => {
-          if (text === null || Number.isNaN(createdAtMs)) return [];
-          const { accountId } = author ?? {};
-          return [{ author: name ?? "unknown", accountId, text, createdAtMs }];
-        }),
+        // Jira does not say in which order it gives those of the same moment.
+        comments: comments.toSorted(
+          (one, other) =>
+            one.createdAtMs - other.createdAtMs ||
+            Number(one.id) - Number(other.id),
+        ),
       };
     },
 
