@@ -464,10 +464,15 @@ test("a purge reaches the kept history of an issue that is unbound before upkeep
   await m.readIssue({ ...BETA, repositoryId: ALPHA.repositoryId });
   await m.settle();
 
-  for (const repository of ["owner/other", "owner/repository"])
-    expect(
-      figures(m, await m.grantReader([repository]), "workflow-transitions"),
-    ).toEqual([{ kind: "absent", missing: 0 }]);
+  const seen = async (repository: string) =>
+    figures(m, await m.grantReader([repository]), "workflow-transitions");
+  expect(await seen("owner/repository")).toEqual([
+    { kind: "absent", missing: 0 },
+  ]);
+  // Nobody can say any more what the purged one had.
+  expect(await seen("owner/other")).toEqual([
+    { kind: "withdrawn", atMs: m.clock.ms },
+  ]);
 });
 
 test.each([false, true])(

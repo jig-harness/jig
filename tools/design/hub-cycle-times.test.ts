@@ -6,13 +6,12 @@ import { strict as assert } from "node:assert";
 import { expect, test } from "bun:test";
 import { dayOf } from "../../packages/hub/src/storage/measurement/periods.ts";
 import { medianOf } from "../../packages/hub/src/storage/measurement/stats.ts";
-import { journalTracker, settleLaunch } from "./hub-launch-fixture.ts";
+import { merging } from "./hub-launch-fixture.ts";
 import {
   ALPHA,
   BETA,
   DAY,
   DAY_ONE,
-  type Delivery,
   deliveryOf,
   HOUR,
   type MeasuredHub,
@@ -22,64 +21,10 @@ import {
   startedHub,
 } from "./hub-measurement-fixture.ts";
 import { accepted } from "./hub-storage-fixture.ts";
-import { sha } from "./hub-storage-read-fixture.ts";
 import { recoveryFixture } from "./hub-storage-recovery-fixture.ts";
 
 const BOTH = REPOSITORIES.map(({ repoId }) => repoId);
 const LAST = DAY_ONE + 6 * DAY;
-
-/** Merges a pull request, which an attempt was launched for `hours` before. */
-function merging(m: MeasuredHub) {
-  const nextLink = journalTracker();
-  return async (
-    of: Delivery,
-    prNumber: number,
-    mergedAtMs: number,
-    hours?: number,
-    on: readonly Delivery[] = [of],
-  ) => {
-    const pull = { ...of.pull, target: JSON.stringify(["pull", prNumber]) };
-    m.clock.ms = mergedAtMs - (hours ?? 0) * HOUR;
-    await m.readPull({ ...of, pull }, { prNumber });
-    if (hours !== undefined) {
-      const lease = prNumber.toString(16).padStart(32, "0");
-      const work = deliveryOf(
-        `pull:forge:${of.repositoryId}:${prNumber}`,
-        of.repositoryId,
-        "d",
-      );
-      await m.startAttempt({ ...work, leaseId: lease }, 1, [
-        pull,
-        ...on.filter((other) => other !== of).map((other) => other.pull),
-      ]);
-      await settleLaunch(m, nextLink, {
-        workId: work.workId,
-        attempt: 1,
-        leaseId: lease,
-        reservationId: (prNumber + 0x1000).toString(16).padStart(32, "0"),
-        invocationId: (prNumber + 0x2000).toString(16).padStart(32, "0"),
-        workflow: "ci.repair",
-        startedAtMs: m.clock.ms,
-        exitedAtMs: mergedAtMs,
-      });
-    }
-    m.clock.ms = mergedAtMs;
-    await m.readPull(
-      { ...of, pull },
-      {
-        prNumber,
-        state: "merged",
-        landed: {
-          eventId: "merge",
-          revision: 1,
-          occurredAtMs: mergedAtMs,
-          beforeSha: sha("b"),
-          afterSha: sha("e"),
-        },
-      },
-    );
-  };
-}
 
 function medianFor(
   { hub, clock }: Pick<MeasuredHub, "hub" | "clock">,

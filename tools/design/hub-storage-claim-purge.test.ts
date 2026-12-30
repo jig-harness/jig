@@ -11,6 +11,7 @@ import {
   HOUR,
   helpersOf,
   type MeasuredHub,
+  NOON,
   startedHub,
 } from "./hub-measurement-fixture.ts";
 import { databaseAt } from "./hub-storage-fixture.ts";
@@ -120,7 +121,7 @@ test("claims that a purge left behind go at the next start", async () => {
   f.db.run(
     `INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
       WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1200)
-      SELECT 'work','claim-facts','work-'||(10000+i),1,CASE WHEN i%2=0 THEN '["other"]' ELSE '["repository"]' END,1,'{}' FROM n`,
+      SELECT 'work','claim-facts','work-'||(10000+i),1,CASE WHEN i%2=0 THEN '["other"]' ELSE '["repository"]' END,${NOON},'{}' FROM n`,
   );
   const next = helpersOf(
     await open(f, { expectedFence: fence, now: () => m.clock.ms }),

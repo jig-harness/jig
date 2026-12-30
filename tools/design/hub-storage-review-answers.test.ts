@@ -20,6 +20,7 @@ import {
   MIDNIGHT,
   NEXT_HEAD,
   NOON,
+  pullMark,
   reviewedPull,
   seen,
   seenOf,
@@ -54,15 +55,30 @@ test("each comment stays by its digest, with its kind, its version and its day",
     });
   expect(seenOf(on.f, "PRRT_person")).toEqual({
     version: 1,
+    pull: pullMark("PRRT_person"),
     raisedBy: "person",
     seenOn: versionMark(HEAD),
   });
   expect(seenOf(on.f, "PRRT_robot")).toEqual({
     version: 1,
+    pull: pullMark("PRRT_robot"),
     raisedBy: "automatic",
     seenOn: versionMark(NEXT_HEAD),
   });
-  expect(seenOf(on.f, "PRRT_nobody")).toEqual({ version: 1 });
+  expect(seenOf(on.f, "PRRT_nobody")).toEqual({
+    version: 1,
+    pull: pullMark("PRRT_nobody"),
+  });
+});
+
+test("nothing in the rows of two comments says that they are on one pull", async () => {
+  using on = await reviewedPull();
+  await on.read([
+    thread("T1", "person"),
+    thread("T2", "person", { headSha: NEXT_HEAD }),
+  ]);
+  const said = seen(on.f).map(({ body }) => [body.pull, body.seenOn]);
+  expect(new Set(said.flat()).size).toBe(4);
 });
 
 test("a commit stands in no row and in no image of one, only what tells versions apart", async () => {
@@ -118,6 +134,7 @@ test("a later read adds what was not known and takes nothing back", async () => 
   for (const [n, [, , stays]] of cases.entries())
     expect(seenOf(on.f, `T${n}`)).toEqual({
       version: 1,
+      pull: pullMark(`T${n}`),
       ...(stays && { raisedBy: stays }),
       seenOn: versionMark(HEAD),
     });
@@ -180,6 +197,7 @@ test("a fact is filled in only by what can be the same comment", async () => {
   for (const [n, [, , [kind, headSha]]] of cases.entries())
     expect(seenOf(on.f, `T${n}`)).toEqual({
       version: 1,
+      pull: pullMark(`T${n}`),
       ...(kind && { raisedBy: kind }),
       ...(headSha && { seenOn: versionMark(headSha) }),
     });
@@ -505,6 +523,7 @@ test("a comment's row that can't be read tells an answer nothing and is written 
     await on.read([thread("T1", "automatic", { headSha: NEXT_HEAD })]);
     expect(seenOf(on.f, "T1")).toEqual({
       version: 1,
+      pull: pullMark("T1"),
       raisedBy: "automatic",
       seenOn: versionMark(NEXT_HEAD),
       lost: true,

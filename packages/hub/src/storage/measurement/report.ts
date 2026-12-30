@@ -307,6 +307,7 @@ function keepRun(
     result,
     [statementOf(report, lines, result.leaseId)],
     [boundaries.ofInputs(result.workId)],
+    receivedAtMs,
   );
   return below;
 }
