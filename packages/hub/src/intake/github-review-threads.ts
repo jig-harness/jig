@@ -10,6 +10,20 @@ type ReadComment = ReadThread["comments"][number];
 const isBeingWritten = (review: Json | undefined) =>
   review?.state === "PENDING";
 
+/** Whether a person or a program raised a thread. An account that the repository
+ * names as its reviewer is a program, also when GitHub shows a person's. Without
+ * these names nobody can tell the two apart. */
+function raisedBy(
+  opener: unknown,
+  reviewers: readonly string[] | undefined,
+): ReadThread["raisedBy"] {
+  const { __typename: kind, login } = object(opener) ?? {};
+  if (kind === "Bot") return "automatic";
+  if (kind !== "User" || !reviewers || typeof login !== "string")
+    return undefined;
+  return reviewers.includes(login.toLowerCase()) ? "automatic" : "person";
+}
+
 function commentOf(node: unknown): ReadComment | undefined {
   const comment = object(node);
   const commentId = text(comment?.id, 128);
@@ -30,7 +44,10 @@ function commentOf(node: unknown): ReadComment | undefined {
     : undefined;
 }
 
-function threadOf(node: unknown): ReadThread | undefined {
+function threadOf(
+  node: unknown,
+  reviewers: readonly string[] | undefined,
+): ReadThread | undefined {
   const thread = object(node);
   const threadId = text(thread?.id, 128);
   const { totalCount, nodes } = object(thread?.comments) ?? ({} as Json);
@@ -47,9 +64,14 @@ function threadOf(node: unknown): ReadThread | undefined {
   const comments = nodes
     .map(commentOf)
     .filter((comment) => comment !== undefined);
-  return comments.length === nodes.length
-    ? { threadId, resolved: thread.isResolved, comments }
-    : undefined;
+  if (comments.length !== nodes.length) return undefined;
+  const kind = raisedBy(object(nodes[0])?.reviewActor, reviewers);
+  return {
+    threadId,
+    resolved: thread.isResolved,
+    ...(kind && { raisedBy: kind }),
+    comments,
+  };
 }
 
 /** Every thread, or null when the answer leaves out a part of any of them or the
@@ -58,13 +80,17 @@ export function reviewThreadsOf(
   {
     threads: nodes,
     timeline,
+    reviewers,
   }: {
     readonly threads: readonly unknown[];
     readonly timeline: readonly unknown[];
+    readonly reviewers?: readonly string[] | undefined;
   },
   totalCount: unknown,
 ): readonly ReadThread[] | null {
-  const threads = nodes.map(threadOf).filter((thread) => thread !== undefined);
+  const threads = nodes
+    .map((node) => threadOf(node, reviewers))
+    .filter((thread) => thread !== undefined);
   return threads.length === nodes.length &&
     nodes.length === totalCount &&
     !timeline.some((entry) => isBeingWritten(object(entry))) &&

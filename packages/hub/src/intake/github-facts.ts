@@ -94,6 +94,9 @@ export interface PullPages {
   readonly pull: Json;
   readonly threads: readonly unknown[];
   readonly timeline: readonly unknown[];
+  /** The accounts that the repository names as its reviewers, in lower case.
+   * Left out when its configuration was not read. */
+  readonly reviewers?: readonly string[] | undefined;
 }
 
 function unresolvedThreads(threads: readonly unknown[]): number | undefined {

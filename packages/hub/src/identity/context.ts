@@ -2,6 +2,7 @@ import type { GitHubParking } from "../../../../plugin/shared/tracker/github/par
 // Scope: what every identity operation of one Hub instance works with.
 import {
   createHash,
+  createHmac,
   createPublicKey,
   hkdfSync,
   type KeyObject,
@@ -24,6 +25,7 @@ import type {
 import type { RecoveredHubStorage } from "../storage/recovered.ts";
 import type { ClaimRules } from "../storage/claim-item.ts";
 import type { OfferedWork } from "../storage/offers.ts";
+import type { ReviewDigest } from "../storage/connection.ts";
 import { canonicalJson } from "../storage/records.ts";
 
 /** The company's identity provider, as far as it decides who may do what. */
@@ -109,12 +111,31 @@ export const secretHash = (secret: string) =>
  * another one, even from the same signing key. */
 export function derivedKey(
   { instance, signingKey }: Pick<HubIdentityOptions, "instance" | "signingKey">,
-  purpose: "viewer-csrf" | "viewer-cursor" | "viewer-feed" | "host-cursor",
+  purpose:
+    | "viewer-csrf"
+    | "viewer-cursor"
+    | "viewer-feed"
+    | "host-cursor"
+    | "review-comment",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });
   return new Uint8Array(
     hkdfSync("sha256", secret, instance.instanceId, `jig-${purpose}`, 32),
   );
+}
+
+/** Stands for a review thread, or for the version that a comment was written
+ * on, where the ID or the commit would lead to the account that wrote it. Only
+ * this instance can make it. With another signing key the same thread looks new,
+ * and never like another one. */
+export function reviewDigestOf(
+  context: Parameters<typeof derivedKey>[0],
+): ReviewDigest {
+  const key = derivedKey(context, "review-comment");
+  return (kind, partition, value) =>
+    createHmac("sha256", key)
+      .update(canonicalJson([kind, partition, value]))
+      .digest("hex");
 }
 
 /** The signed grant of an approved join. The join's stored terms decide every

@@ -71,6 +71,8 @@ export type TrustedRead =
 export interface ReadThread {
   readonly threadId: string;
   readonly resolved: boolean;
+  /** Whether a person opened it or a program. Left out when that isn't known. */
+  readonly raisedBy?: "person" | "automatic";
   /** Oldest first. The first one opened the thread. */
   readonly comments: readonly {
     readonly commentId: string;
