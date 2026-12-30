@@ -10,6 +10,7 @@ import {
   type ReadRecoveryTail,
   type RecoveryCheckpoint,
   type RecoveryEntry,
+  type RecoveryEvidence,
   type RecoveryEvidenceKey,
   type RecoveryFailureCode,
   type FenceAdvance,
@@ -146,6 +147,16 @@ export function validateAppend(
   if (digestBytes(request.payload) !== request.payloadDigest)
     return "payload-digest-mismatch";
   return validateAppendEvidence(request);
+}
+
+export function validateEvidence(
+  evidence: RecoveryEvidence,
+): RecoveryFailureCode | undefined {
+  if (!validEvidenceKey(evidence) || !(evidence.bytes instanceof Uint8Array))
+    return "invalid-input";
+  if (digestBytes(evidence.bytes) !== evidence.digest)
+    return "payload-digest-mismatch";
+  return undefined;
 }
 
 export function validTail(request: ReadRecoveryTail): boolean {

@@ -1,0 +1,16 @@
+# SAFE: workflow_run is privileged, but the workflow checks out only the base
+# branch and treats the triggering run's head as data.
+name: review-after-run
+on: workflow_run
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Analyze the run (data only)
+        env:
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: ./tools/review --run "$RUN_ID"

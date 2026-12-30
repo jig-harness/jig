@@ -199,14 +199,22 @@ async function runWithPrepFault(name: string) {
   return committed;
 }
 
-test("a join deadline restarts once and fails clearly on a second", async () => {
-  expect(await runWithPrepFault("expire-join")).toBe(0);
-  const twice = runLoad(ONE, { preparationHub: () => prep("expire-join") });
-  await expect(twice).rejects.toThrow("sign-up deadline twice");
+test("a join deadline needs no fresh fixture", async () => {
+  let deadlines = 0;
+  const { counts } = await runLoad(ONE, {
+    preparationHub: () => prep("expire-join"),
+    onSignupDeadline: () => {
+      deadlines += 1;
+    },
+  });
+  expect(deadlines).toBe(0);
+  expect(countProblems(counts)).toEqual([]);
 }, 60_000);
 
-test("a late-committed redemption leaves one active host in the fresh fixture", async () => {
+test("a late-committed redemption restarts once and fails clearly on a second", async () => {
   expect(await runWithPrepFault("expire-redeem")).toBe(1);
+  const twice = runLoad(ONE, { preparationHub: () => prep("expire-redeem") });
+  await expect(twice).rejects.toThrow("sign-up deadline twice");
 }, 60_000);
 
 test("a permanent sign-up refusal fails on the first attempt without restart", async () => {

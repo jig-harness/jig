@@ -8,7 +8,11 @@ has a number, a link, an owner and its evidence. A person answers it on a
 phone, in the Hub or in chat. A colleague can read along, comment, answer what
 is asked of them and take the work over.
 
-This is a proposal. Nothing here is built, and it needs the
+This is an active design. The question-kind classifier and its four ordinary
+kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
+schema 14's storage tables, readers and Hub-local random person numbers (#5702)
+are in place without a writer. No operation, route, tool or user-facing topic
+surface is built yet, and the remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)
@@ -150,8 +154,9 @@ when the agent left them out.
 Each question also says whether named work stands still because of it, and
 whether each option can be undone. The card shows whose claim it is: "The agent
 on pine calls this a choice that can be undone." **The Hub, not the agent,
-decides whether a question is protected.** The Hub holds the list of kinds that
-may be ordinary, and the agent's kind only picks from it. A question is
+decides whether a question is protected.** The Hub holds the closed list of kinds that may be ordinary (`scope`,
+`next-item`, `design`, `naming`, on `main` since #5666), and the agent's kind
+only picks from it. A question is
 protected when its kind is not on that list, when its act is `Authorize`, or
 when an option does not say it can be undone.
 
@@ -706,8 +711,8 @@ Each line names the test that would catch its breach.
 14. **No reply joins a duration with a person.** A scan covers every operation,
     except a person's own figures. A week with a rare kind beside a common one
     gives away neither count nor time of the rare one.
-15. **An erased person is a number.** After the erasure, neither the database
-    nor the log holds the name.
+15. **An erased person is a number.** Once the joining entry is erased, nothing
+    that topics wrote says whose number it is.
 
 ## What this changes in earlier decisions
 

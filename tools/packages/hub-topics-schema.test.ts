@@ -75,6 +75,7 @@ import {
   CHAPTER_REFUSALS,
   deriveStep14CheckViolations,
   EXPECTED_STEP14_CHECKS,
+  STEP14_CHECKS_MISMATCH_MESSAGE,
   VALID_CHECK_BASE_ROWS,
 } from "./hub-topics-checks.ts";
 import {
@@ -154,7 +155,9 @@ test("SQLite refuses every forbidden topic, decision and shelf insert", () => {
   using db = new Database(":memory:");
   migrateHub(db);
   expect(HUB_SCHEMA_VERSION).toBe(14);
-  expect(DERIVED_CHECKS.actualChecks).toEqual(EXPECTED_STEP14_CHECKS);
+  expect(DERIVED_CHECKS.actualChecks, STEP14_CHECKS_MISMATCH_MESSAGE).toEqual(
+    EXPECTED_STEP14_CHECKS,
+  );
   db.exec(TOPIC_SEED);
 
   // Prove each template row is accepted on its own before mutating CHECK columns.
@@ -187,7 +190,7 @@ test("SQLite refuses every forbidden topic, decision and shelf insert", () => {
     `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a-other','',0)`,
   );
   noFk.exec(
-    `INSERT INTO ask_answer VALUES ('work','a1',1,99,'cd1','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL)`,
+    `INSERT INTO ask_answer VALUES ('work','a1',1,99,'cd1','opt1','person:11111111111111111111111111111111',NULL,'browser',NULL,110,NULL,NULL)`,
   );
   expect(noFk.query("PRAGMA foreign_key_check").all().length).toBeGreaterThan(
     0,
@@ -719,7 +722,18 @@ test("a recovery log served by schema 14 without topic writes replays onto schem
 });
 
 test("no operation, route, binding or tool offers topics or the shelf", () => {
-  const forbidden = /\b(topic|topics|shelf)\b/i;
+  const forbidden = /topic|decision|task|shelf/i;
+  for (const canary of [
+    "topics.list",
+    "/topics",
+    "askTopic",
+    "topic_create",
+    "decision",
+    "task",
+    "shelf",
+  ]) {
+    expect(forbidden.test(canary), `pattern must catch ${canary}`).toBe(true);
+  }
   const listeners = ["host", "feed", "auth", "webhooks"] as const;
   const mountedEntries = listeners.flatMap((listener) =>
     mountedRoutes(listener).flatMap(({ path, route }) => [

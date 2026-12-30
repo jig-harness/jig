@@ -139,6 +139,8 @@ export class LogProcess {
       readPartitions: remote("readPartitions"),
       addPartition: remote("addPartition"),
       readEvidence: remote("readEvidence"),
+      readEvidencePrefix: remote("readEvidencePrefix"),
+      storeEvidence: remote("storeEvidence"),
       readPurgeMarkers: remote("readPurgeMarkers"),
       purgeEvidence: remote("purgeEvidence"),
       recordRun: remote("recordRun"),

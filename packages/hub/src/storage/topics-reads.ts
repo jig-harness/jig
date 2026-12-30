@@ -4,6 +4,8 @@
 // writes NULLS LAST so SQLite and PostgreSQL return the same order, and uses
 // the chapter's indexes without ANALYZE statistics.
 import { sql } from "drizzle-orm/sql";
+import { success } from "../recovery-log/integrity.ts";
+import type { RecoveryResult } from "../recovery-log/port.ts";
 import {
   first,
   identifier,
@@ -12,6 +14,7 @@ import {
   safeInteger,
   storedInteger,
 } from "./connection.ts";
+import { topicPersonId } from "./topic-person-schema.ts";
 
 export type TopicAskKind = "decision" | "task";
 export type TopicAskState =
@@ -311,7 +314,7 @@ export function topicReadOperations(db: Queries) {
      * principal belongs to, ordered stopped-first, due-earliest (`NULLS LAST`),
      * oldest-first. */
     waitingTopicAsks(principal: string, limit = 50): readonly TopicAskRow[] {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const max = safeInteger(limit, "limit", 1);
       return readQuery(() =>
         db
@@ -330,7 +333,7 @@ export function topicReadOperations(db: Queries) {
 
     /** Count of asks waiting for `principal`, with membership inside SQL. */
     countWaitingTopicAsks(principal: string): number {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       return readQuery(() => {
         const row = first<{ n: bigint | number }>(
           db,
@@ -350,7 +353,7 @@ export function topicReadOperations(db: Queries) {
     /** Whether `actor` may answer this ordinary decision (or mark this task
      * done) at the exact wording, digest and prior answer number they read. */
     answerableTopicAsk(input: AnswerableAskQuery): string | undefined {
-      const actor = identifier(input.actor);
+      const actor = topicPersonId(input.actor);
       const askId = identifier(input.askId);
       const revision = safeInteger(input.revision, "revision", 1);
       const contentDigest = identifier(input.contentDigest);
@@ -386,7 +389,7 @@ export function topicReadOperations(db: Queries) {
       topicId: string,
       limit = 100,
     ): readonly TopicAskRow[] {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const topic = identifier(topicId);
       const max = safeInteger(limit, "limit", 1);
       return readQuery(() =>
@@ -404,7 +407,7 @@ export function topicReadOperations(db: Queries) {
 
     /** Count of asks visible to `principal` on one topic page. */
     countTopicAsks(principal: string, topicId: string): number {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const topic = identifier(topicId);
       return readQuery(() => {
         const row = first<{ n: bigint | number }>(
@@ -429,7 +432,7 @@ export function topicReadOperations(db: Queries) {
       afterRevision = 0,
       limit = 100,
     ): readonly TopicTimelineEvent[] {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const topic = identifier(topicId);
       const after = safeInteger(afterRevision, "afterRevision", 0);
       const max = safeInteger(limit, "limit", 1);
@@ -462,7 +465,7 @@ export function topicReadOperations(db: Queries) {
       topicId: string,
       limit = 100,
     ): TopicBoundedList<TopicShelfRow> {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const topic = identifier(topicId);
       const max = readLimit(limit);
       return readQuery(() =>
@@ -495,7 +498,7 @@ export function topicReadOperations(db: Queries) {
       item: string,
       limit = 100,
     ): TopicBoundedList<TopicAskRow> {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const sourceP = identifier(sourcePartition);
       const target = identifier(item);
       const max = readLimit(limit);
@@ -524,7 +527,7 @@ export function topicReadOperations(db: Queries) {
       optionId = "",
       limit = 100,
     ): TopicBoundedList<TopicAnswerEffect> {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const ask = identifier(askId);
       const option = optionId === "" ? "" : identifier(optionId);
       const max = readLimit(limit);
@@ -559,7 +562,7 @@ export function topicReadOperations(db: Queries) {
       kind: TopicAskKind,
       number: number,
     ): TopicAskRow | undefined {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const topic = identifier(topicId);
       const num = safeInteger(number, "number", 1);
       return readQuery(() => {
@@ -583,7 +586,7 @@ export function topicReadOperations(db: Queries) {
       answerNo: number,
       limit = 100,
     ): TopicBoundedList<TopicAnswerEvidence> {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const ask = identifier(askId);
       const no = safeInteger(answerNo, "answerNo", 1);
       const max = readLimit(limit);
@@ -647,7 +650,7 @@ export function topicReadOperations(db: Queries) {
       shelfId: string,
       version: number,
     ): TopicShelfVersionAccess | undefined {
-      const me = identifier(principal);
+      const me = topicPersonId(principal);
       const shelf = identifier(shelfId);
       const ver = safeInteger(version, "version", 1);
       return readQuery(() => {
@@ -703,5 +706,113 @@ export function topicReadOperations(db: Queries) {
         return row ? toShelfAccess(row) : undefined;
       });
     },
+  };
+}
+
+/** Resolve an external viewer principal to its opaque topic person number
+ * outside SQL before calling `topicReadOperations`, keeping every SQLite and
+ * PostgreSQL reader plan on its exact indexes and giving identical empty/absent
+ * replies when the person has no joining entry. */
+export function topicViewerReads(
+  db: Queries,
+  findTopicPerson: (
+    principalId: string,
+  ) => Promise<RecoveryResult<string | undefined>>,
+) {
+  const reads = topicReadOperations(db);
+  async function withPerson<T>(
+    principalId: string,
+    empty: T,
+    run: (personNumber: string) => T,
+  ): Promise<RecoveryResult<T>> {
+    const found = await findTopicPerson(principalId);
+    if (!found.ok) return found;
+    if (found.value === undefined) return success(empty);
+    return success(run(found.value));
+  }
+  return {
+    waitingTopicAsks: (principalId: string, limit?: number) =>
+      withPerson(principalId, [] as readonly TopicAskRow[], (num) =>
+        reads.waitingTopicAsks(num, limit),
+      ),
+    countWaitingTopicAsks: (principalId: string) =>
+      withPerson(principalId, 0, (num) => reads.countWaitingTopicAsks(num)),
+    answerableTopicAsk: (input: AnswerableAskQuery) =>
+      withPerson(input.actor, undefined as string | undefined, (num) =>
+        reads.answerableTopicAsk({ ...input, actor: num }),
+      ),
+    topicPageAsks: (principalId: string, topicId: string, limit?: number) =>
+      withPerson(principalId, [] as readonly TopicAskRow[], (num) =>
+        reads.topicPageAsks(num, topicId, limit),
+      ),
+    countTopicAsks: (principalId: string, topicId: string) =>
+      withPerson(principalId, 0, (num) => reads.countTopicAsks(num, topicId)),
+    topicPageTimeline: (
+      principalId: string,
+      topicId: string,
+      afterRevision?: number,
+      limit?: number,
+    ) =>
+      withPerson(principalId, [] as readonly TopicTimelineEvent[], (num) =>
+        reads.topicPageTimeline(num, topicId, afterRevision, limit),
+      ),
+    topicShelfItems: (principalId: string, topicId: string, limit?: number) =>
+      withPerson(
+        principalId,
+        { items: [], more: false } as TopicBoundedList<TopicShelfRow>,
+        (num) => reads.topicShelfItems(num, topicId, limit),
+      ),
+    openAsksForSubject: (
+      principalId: string,
+      sourcePartition: string,
+      item: string,
+      limit?: number,
+    ) =>
+      withPerson(
+        principalId,
+        { items: [], more: false } as TopicBoundedList<TopicAskRow>,
+        (num) => reads.openAsksForSubject(num, sourcePartition, item, limit),
+      ),
+    answerEffects: (
+      principalId: string,
+      askId: string,
+      optionId?: string,
+      limit?: number,
+    ) =>
+      withPerson(
+        principalId,
+        { items: [], more: false } as TopicBoundedList<TopicAnswerEffect>,
+        (num) => reads.answerEffects(num, askId, optionId, limit),
+      ),
+    topicAskByNumber: (
+      principalId: string,
+      topicId: string,
+      kind: TopicAskKind,
+      number: number,
+    ) =>
+      withPerson(principalId, undefined as TopicAskRow | undefined, (num) =>
+        reads.topicAskByNumber(num, topicId, kind, number),
+      ),
+    answerEvidence: (
+      principalId: string,
+      askId: string,
+      answerNo: number,
+      limit?: number,
+    ) =>
+      withPerson(
+        principalId,
+        { items: [], more: false } as TopicBoundedList<TopicAnswerEvidence>,
+        (num) => reads.answerEvidence(num, askId, answerNo, limit),
+      ),
+    canOpenShelfVersion: (
+      principalId: string,
+      shelfId: string,
+      version: number,
+    ) =>
+      withPerson(
+        principalId,
+        undefined as TopicShelfVersionAccess | undefined,
+        (num) => reads.canOpenShelfVersion(num, shelfId, version),
+      ),
   };
 }

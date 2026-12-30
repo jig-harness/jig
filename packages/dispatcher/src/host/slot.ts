@@ -9,7 +9,7 @@ import { readPrivate, removePrivate, writePrivate } from "../private-file.ts";
 import type { AccountRefusal } from "./account-waits.ts";
 import type { CleanupIdentity } from "./workspace-cleanup.ts";
 import type { Claim, Grant, ReleaseReason } from "./hub.ts";
-import type { ClaimRecord } from "./linear-claim.ts";
+import type { HeldClaim } from "./tracker-port.ts";
 import type { ProcessName } from "./process.ts";
 import type { Measured } from "./usage.ts";
 
@@ -51,9 +51,9 @@ export type Held =
       readonly phase: "granted";
       readonly offer: Offer;
       readonly grant: Grant;
-      /** What a Linear claim has written, so that the next host can take it
+      /** What a claim has written to its tracker, so that the next host can take it
        * back when this one was killed. */
-      readonly claim?: ClaimRecord;
+      readonly claim?: HeldClaim;
       readonly workspace?: WorkspacePreparation | undefined;
     }
   /** The harness may run. Until `process` is written it has no order. */
@@ -65,7 +65,7 @@ export type Held =
       readonly workspace?: WorkspacePreparation | undefined;
       /** The claim, kept through the launch so a refusal or a host shutdown
        * that ends the worker can take it back. */
-      readonly claim?: ClaimRecord;
+      readonly claim?: HeldClaim;
       /** A runner or claimed issue refusal, kept so the
        * next host can take back any claim and tell the Hub. */
       readonly refused?: Refused;
@@ -100,7 +100,7 @@ export type Held =
 export const launchedHeld = (
   offer: Offer,
   grant: Grant,
-  claim: ClaimRecord | undefined,
+  claim: HeldClaim | undefined,
   workspace?: WorkspacePreparation,
 ): Extract<Held, { phase: "launched" }> => ({
   phase: "launched",

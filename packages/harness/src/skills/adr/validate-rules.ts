@@ -11,28 +11,13 @@
  * that every `pattern` and `follow_check` compiles, and that every `exclude`
  * glob compiles once turned into the interpreter's regular expression (an
  * unclosed `[` would otherwise abort enforcement the first time a file is
- * checked). The interpreter skips a
- * rule without a pattern and treats any severity other than `critical` as a
- * warning, so either mistake would weaken enforcement without a word. POSIX character classes such as `[[:space:]]` are translated the
- * way Jig's reference interpreter (module M5) translates them, so a
- * class that interpreter would reject is rejected here too.
+ * checked). The authoring validator and M5 share the allowed field names.
  *
- * That interpreter does not parse YAML: it reads `pattern_rules` line by line,
- * starts a rule only at an indented `- id:` line, and takes each field's value
- * from the field's own line, minus one pair of surrounding quotes. So the
- * `pattern_rules` entries are also read that way here and compared with the
- * YAML reading; any difference is a problem. That catches an entry that does
- * not open with `- id:` (the interpreter skips it or hands its fields to the
- * rule before), an inline `# comment` (the interpreter keeps it as part of the
- * value, so `severity: critical # note` counts as a warning), a block scalar
- * (`|` or `>`), a block-list `exclude`, and double-quote escapes.
- *
- * That comparison holds for the reference interpreter only. A catalog
- * enforced by an interpreter that parses YAML names it with a top-level
- * `interpreter: yaml` field, or the run does with `--interpreter=yaml`
- * (the flag wins): the line-reading comparison is then not made, so a
- * double-quote escape or a block-list `exclude` is read as YAML reads it, and
- * the checks that hold for either reader stay. `lines` is the default.
+ * The current M5 checker parses YAML. Select `interpreter: yaml` in the
+ * catalog or pass `--interpreter=yaml` for that format. The flag wins.
+ * By default also check compatibility with earlier copies that read fields
+ * line by line. These require an indented `- id:` to start each rule and
+ * take values literally after removing one pair of quotes.
  *
  * A `pattern_rules` entry enforced by something other than one pattern says
  * so with an `implementation` or `detector` field, or with fields named
@@ -43,6 +28,10 @@
  * parsed.
  */
 import { readFileSync } from "node:fs";
+import {
+  catalogField,
+  patternField,
+} from "../../../../../plugin/shared/adr-rule-fields.ts";
 import { load } from "../../../../../plugin/shared/yaml.ts";
 
 const POSIX_CLASSES: Record<string, string> = {
@@ -84,8 +73,8 @@ export function compileGlob(glob: string): RegExp {
 }
 
 /**
- * The globs M5's interpreter takes from an `exclude` value: the entries
- * joined by commas, whitespace and quotes removed, split on commas.
+ * YAML preserves each list item. The legacy reader splits on commas
+ * after removing whitespace and quotes.
  */
 function excludeGlobs(
   value: unknown[] | string,
@@ -111,7 +100,7 @@ const ENFORCEMENT_FIELDS = ["implementation", "detector"];
 /**
  * Whether a rule names, with a nonempty string, how it is enforced when it has
  * no `pattern`. Only an interpreter that parses YAML reads such a field; the
- * reference interpreter skips a rule without a `pattern`.
+ * M5 checker always requires a `pattern`.
  */
 function declaresEnforcement(fields: Record<string, unknown>): boolean {
   return Object.entries(fields).some(
@@ -125,7 +114,7 @@ function declaresEnforcement(fields: Record<string, unknown>): boolean {
 
 /**
  * The interpreter a catalog is enforced by: the flag, else the catalog's own
- * `interpreter` field, else the reference interpreter's line reading. Null
+ * `interpreter` field, else legacy line compatibility. Null
  * names an unknown value.
  */
 function interpreterOf(catalog: unknown, flag?: string): Interpreter | null {
@@ -142,6 +131,37 @@ export interface Summary {
   counts: Record<string, number>;
 }
 
+function patternRuleProblems(
+  section: string,
+  where: string,
+  fields: Record<string, unknown>,
+  interpreter: Interpreter,
+) {
+  if (section !== "pattern_rules") return [];
+  const problems = Object.keys(fields)
+    .filter((key) => !patternField(key))
+    .map((key) => `${where}: unknown field ${key}`);
+  for (const key of ["pattern", "follow_check", "exclude"])
+    if (
+      [fields[key]]
+        .flat()
+        .some(
+          (value) =>
+            typeof value === "string" && /[\r\n\u0085\u2028\u2029]/.test(value),
+        )
+    )
+      problems.push(
+        `${where}: ${key} contains a line break. Write a single-quoted value on one line.`,
+      );
+  if (
+    interpreter === "yaml" &&
+    fields.exclude !== undefined &&
+    !Array.isArray(fields.exclude)
+  )
+    problems.push(`${where}: exclude must be a list of globs`);
+  return problems;
+}
+
 export function validateRules(
   catalog: unknown,
   interpreter: Interpreter = "lines",
@@ -152,6 +172,8 @@ export function validateRules(
     return { problems: ["the catalog must be a mapping"], counts };
   const seen = new Map<string, string>();
   for (const [section, rules] of Object.entries(catalog)) {
+    if (!catalogField(section))
+      problems.push(`catalog: unknown field ${section}`);
     if (!section.endsWith("_rules")) continue;
     if (!Array.isArray(rules)) {
       problems.push(`${section} must be a list`);
@@ -165,6 +187,9 @@ export function validateRules(
         return;
       }
       const fields = rule as Record<string, unknown>;
+      problems.push(
+        ...patternRuleProblems(section, where, fields, interpreter),
+      );
       const id = fields.id;
       if (typeof id !== "string" || id.trim() === "")
         problems.push(`${where} has no id`);
@@ -230,7 +255,7 @@ export function validateRules(
   return { problems, counts };
 }
 
-/** The fields of a `pattern_rules` entry that M5's interpreter reads. */
+/** The fields of a `pattern_rules` entry that the legacy interpreter reads. */
 const READ_FIELDS = [
   "id",
   "severity",
@@ -241,7 +266,7 @@ const READ_FIELDS = [
 ] as const;
 type ReadField = (typeof READ_FIELDS)[number];
 
-/** A field's value as M5's interpreter reads it from the field's line. */
+/** A field's value as the legacy interpreter reads it from the field's line. */
 function interpreterValue(key: ReadField, line: string): string {
   if (key === "exclude")
     return line
@@ -268,7 +293,7 @@ interface ReadRule {
 }
 
 /**
- * Problems where M5's line-by-line interpreter would read `pattern_rules`
+ * Problems where the legacy line-by-line interpreter would read `pattern_rules`
  * differently from the YAML parse of the same text.
  */
 export function interpreterProblems(text: string, catalog: unknown): string[] {

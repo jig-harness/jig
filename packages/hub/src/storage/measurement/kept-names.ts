@@ -2,7 +2,9 @@
 // whether a purge ended it. The row names those of its own time. Its work can
 // be in another one by now, and a purge of either one takes the row.
 import { sql } from "drizzle-orm/sql";
-import type { Queries } from "../connection.ts";
+import { HubStorageError, type Queries } from "../connection.ts";
+import { openedByIndex } from "../publication.ts";
+import { takeoverOfWork } from "../pull-takeover.ts";
 import { parseStoredJson } from "../records.ts";
 import type { SourceItemRef } from "../source-model.ts";
 import { sourceItemOf } from "../work-id.ts";
@@ -13,7 +15,7 @@ import {
   presentRepositories,
   repositoryPartitions,
 } from "./boundary.ts";
-import { measurementPurges, purgeReader } from "./erased.ts";
+import { measurementPurges, pullPurges, purgeReader } from "./erased.ts";
 import { type Fields, fields } from "./model.ts";
 
 /** An empty text names no repository. */
@@ -114,9 +116,55 @@ export function repositoriesNow(
   ];
 }
 
+/** The issue that an owner named when this pull request was handed over. */
+function takenIssue(tx: Queries, pullId: string): string | undefined {
+  try {
+    return takeoverOfWork(tx, pullId)?.issue;
+  } catch (error) {
+    if (error instanceof HubStorageError && error.code === "invalid-database")
+      return undefined;
+    throw error;
+  }
+}
+
+/** Whether the purge of a pull request ended what this work had at a time. That
+ * is the pull request's own work, and the issue behind it: an attempt that opened
+ * a pull request belongs to that one, and any other attempt of the issue to each
+ * of its pull requests, because nobody can say which one it led to. */
+export function endedWithPull(tx: Queries, workIds: readonly string[]) {
+  const purges = pullPurges(tx);
+  const issues = purges.length
+    ? [...new Set(workIds)].filter((workId) => workId.startsWith("issue:"))
+    : [];
+  const opened = Map.groupBy(
+    issues.length ? openedByIndex(tx, issues) : [],
+    ({ workId }) => workId,
+  );
+  const taken = new Map(
+    issues.length
+      ? purges.map(({ pullId }) => [pullId, takenIssue(tx, pullId)])
+      : [],
+  );
+  return (workId: string, atMs: number, attempt?: number): boolean => {
+    const all = opened.get(workId) ?? [];
+    const own = all.filter((pull) => pull.attempt === attempt);
+    return purges.some(
+      ({ pullId, throughMs }) =>
+        atMs <= throughMs &&
+        (pullId === workId ||
+          (own.length > 0 ? own : all).some((pull) => pull.pullId === pullId) ||
+          (own.length === 0 && taken.get(pullId) === workId)),
+    );
+  };
+}
+
 /** The last time that any purge reaches to. */
 export const lastPurge = (tx: Queries) =>
   Math.max(0, ...measurementPurges(tx).map(({ throughMs }) => throughMs));
+
+/** The last time that a purge of a repository or a pull request reaches to. */
+export const lastPurgeOfAny = (tx: Queries) =>
+  Math.max(lastPurge(tx), ...pullPurges(tx).map(({ throughMs }) => throughMs));
 
 /** Whether a purge ended what these repositories had at a time. With no name at
  * all, it may be the purged repository's as well. */

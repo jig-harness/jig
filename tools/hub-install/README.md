@@ -198,8 +198,9 @@ The hub reads on as the old account until the new one is taken, and after a
 change that was refused. After a stop, run the same command again: once the new
 account's sign-in is kept, it takes no other before that change is finished, and
 it keeps the secret that the account signed in with. It succeeds only when the
-sign-in renews. Nothing claims a Jira issue yet, so
-nothing checks here that no claim is open. A sign-in of a write app is not
+sign-in renews. Nothing checks here that no claim is open: a claim of the old
+account cannot be taken back as the new one, so take `pickupLabel` out and let
+the work on the site's issues end first. A sign-in of a write app is not
 changed by this.
 
 `off` stops the renewal, deletes the folder with its secrets, ends the bindings,
@@ -211,7 +212,10 @@ keep Jira: settle that, and run it again.
 It also fails, and says so, when a folder of a `read` app that no settings name,
 or a timer that somebody made by hand, is still there; it touches neither. It
 cannot end the consent: remove the app under *Connected apps* in the Atlassian
-account. Run `off` before you go back to an older release.
+account. Run `off` before you go back to an older release. If a dispatcher works
+on Jira issues, first take `pickupLabel` out and let the open Jira work end. Then
+take the `jira` section out of its `publisher.json`: an older dispatcher does not
+start with it ([Claiming Jira issues](../../packages/hub/README.md#claiming-jira-issues)).
 
 `doctor.ts`, as above, adds `jira` lines where Jira is set up: whether the
 settings agree, the app's secret, the sign-in and the token are private, the

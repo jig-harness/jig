@@ -119,6 +119,53 @@ function hook(
 
 const err = (result: { stderr: Buffer }) => result.stderr.toString();
 
+const entry = "  - path: src/contracts/\n    why: the published interfaces\n";
+const other = inventory.replace("the layer rules", "new layer rules");
+const own = inventory.replace("the published interfaces", "the public API");
+const added = `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`;
+for (const [label, next, code, id, secondPath] of [
+  ["comment", `${inventory}# note\n`, 1],
+  ["reordering", inventory.replace(entry, "") + entry, 1],
+  ["other entry", other, 1],
+  ["new unrelated entry", added, 1],
+  ["own reason", own, 0],
+  ["removed entry", inventory.replace(entry, ""), 0],
+  [
+    "new matching entry",
+    inventory + "  - path: src/contracts/api.ts\n    why: stable\n",
+    0,
+  ],
+  ["one of two touched entries", own, 1, "", "docs/architecture/layering.md"],
+  ["approved trailer", other, 0, "ADR-0001"],
+  ["draft trailer", inventory.replace(entry, ""), 1, "ADR-0002"],
+  ["policy edit", "approved_statuses: [draft]\n" + inventory, 1, "ADR-0002"],
+] as const) {
+  for (const mode of ["hook", "range"])
+    test(`${mode} authority: ${label}`, () => {
+      const dir = repo();
+      const files: Record<string, string> = {
+        ".config/skeleton.yaml": next,
+        "src/contracts/api.ts": "edit\n",
+      };
+      if (secondPath) files[secondPath] = "edit\n";
+      const message = id
+        ? `feat: edit\n\nDecision-Record: ${id}`
+        : "feat: edit";
+      const staged = hook(dir, files, message);
+      if (mode === "range") git(dir, "commit", "-qm", message);
+      const result =
+        mode === "hook"
+          ? staged
+          : run(dir, ["--base", "HEAD^", "--head", "HEAD"]);
+      expectSpawnExit(result, code);
+      if (code)
+        expect(err(result)).toContain(
+          id ? "skeleton-record-not-approved" : "skeleton-change-unauthorized",
+        );
+      else expect(err(result)).toBe("");
+    });
+}
+
 describe("commit-msg form", () => {
   test("tissue passes without any record", () => {
     const result = hook(
@@ -219,18 +266,6 @@ describe("commit-msg form", () => {
         "docs/adr/ADR-0010-new.md": adr("approved"),
       },
       "docs: edit\n\nDecision-Record: ADR-0010\n",
-    );
-    expectSpawnExit(result, 0);
-  });
-
-  test("updating the inventory in the same change authorizes", () => {
-    const result = hook(
-      repo(),
-      {
-        "docs/architecture/layering.md": "new\n",
-        ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`,
-      },
-      "docs: edit\n",
     );
     expectSpawnExit(result, 0);
   });
@@ -492,25 +527,12 @@ describe("range form", () => {
     expect(err(result)).toContain("skeleton-inventory-stale");
   });
 
-  test("an inventory edit in the range authorizes", () => {
-    const result = branch(repo(), [
-      [
-        {
-          "src/contracts/api.ts": "2\n",
-          ".config/skeleton.yaml": `${inventory}  - path: src/app/impl.ts\n    why: now a contract\n`,
-        },
-        "feat: x",
-      ],
-    ]);
-    expectSpawnExit(result, 0);
-  });
-
   test("an inventory edit listing a missing file still fails stale", () => {
     const result = branch(repo(), [
       [
         {
           "src/contracts/api.ts": "2\n",
-          ".config/skeleton.yaml": `${inventory}  - path: NOTICE\n    why: legal\n`,
+          ".config/skeleton.yaml": `${own}  - path: NOTICE\n    why: legal\n`,
         },
         "feat: x",
       ],
@@ -566,3 +588,30 @@ describe("parsing", () => {
     ]);
   });
 });
+
+for (const mode of ["hook", "range"])
+  for (const covered of [true, false])
+    test(`${mode} move to a ${covered ? "previously" : "newly"} covered directory`, () => {
+      const destination = "  - path: src/app/\n    why: application\n";
+      const dir = repo({
+        ".config/skeleton.yaml": covered ? inventory + destination : inventory,
+      });
+      git(dir, "mv", "src/contracts/api.ts", "src/app/api.ts");
+      const message = "refactor: move interface";
+      const staged = hook(
+        dir,
+        {
+          ".config/skeleton.yaml":
+            inventory + destination.replace("application", "public API"),
+        },
+        message,
+      );
+      if (mode === "range") git(dir, "commit", "-qm", message);
+      const result =
+        mode === "hook"
+          ? staged
+          : run(dir, ["--base", "HEAD^", "--head", "HEAD"]);
+      expectSpawnExit(result, covered ? 1 : 0);
+      if (covered)
+        expect(err(result)).toContain("skeleton-change-unauthorized");
+    });

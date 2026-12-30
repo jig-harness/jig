@@ -70,7 +70,8 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/followup-kept-refusals-postgres.test.ts": 69,
   "tools/packages/followup-kept-kills.test.ts": 57,
   "tools/packages/followup-kept-kills-postgres.test.ts": 51,
-  "tools/packages/host-outage.test.ts": 62,
+  // Normalized median from main runs 52799138075, 52796770750 and 52794637833.
+  "tools/packages/host-outage.test.ts": 35,
   "tools/packages/host-outage-kept.test.ts": 71,
   "tools/packages/hub-program.test.ts": 31,
   "tools/packages/hub-first-start.test.ts": 29,
@@ -93,6 +94,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/dispatcher-host-refusal.test.ts": 47,
   "tools/packages/hub-head-changes.test.ts": 2,
   "tools/packages/hub-topics-schema.test.ts": 7,
+  "tools/packages/hub-topic-people.test.ts": 40,
   "tools/packages/hub-postgres-store.test.ts": 32,
   "tools/packages/hub-postgres-store-breaks.test.ts": 76,
   "tools/packages/hub-postgres-recovery.test.ts": 54,

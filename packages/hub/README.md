@@ -934,10 +934,20 @@ approved without `--owner-eligible`, as
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
+While the Hub is too busy, `join` tries four times before it ends and asks you
+to join again. `join-uncertain` means that the Hub may have enrolled the host,
+or may still do so, but the host has no credential. Revoke the host that the
+message names, also if `hosts` does not list it: that withdraws an approval
+that a request under way could still use. `not-found` means that there was
+nothing to end. Then join again. Do not revoke the host if somebody has done so
+since and approved another computer for it with `--host`: you would end that
+one. If the message says that the credential is saved, run `status` and do not
+join again.
+
 | On the server | What it does |
 | --- | --- |
 | `joins hub.json` | Lists the joins that wait for an answer. |
-| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity, and answers `host-conflict` while an earlier approval for that host is unused, also when it ran out. If `hosts` lists the host as revoked, revoke it once more and approve again: nobody works under it then. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
 | `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
@@ -3002,7 +3012,8 @@ The Inbox then shows a card that says why the rounds stopped and links to the
 pull request. So it does when a wait expired, or when machines keep finding the
 pull request held or closed. Where GitHub answered for an hour without the
 evidence a round needs, the card says that Jig could not read enough of the pull
-request and since when. A person whose grant allows `work.read` and
+request and since when. Where a conflict waits for a machine or for its update,
+the card says that instead. A person whose grant allows `work.read` and
 `work.operate` on the repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
@@ -3029,6 +3040,10 @@ request and since when. A person whose grant allows `work.read` and
   a change from outside ends has no button: the failed check also fails on the
   base branch, it is outside the change, or a machine refused the head and base
   as moved. Any other card has it only while one more round could start.
+  Work and the pull request's pages say for a day what came of the press: the
+  round waits for a read or for a machine, has started or has ended, what came
+  before it, or that it ended without a start. Whoever may read the pull request sees it, also after a
+  reload.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
@@ -3378,6 +3393,30 @@ While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
 request. The next full read decides, and a wait other than `evidence` that it
 finds unchanged since an hour or more before reaches a person at once.
+
+### What else can hold a repair round back
+
+| Reason | What ends it | Recovery |
+| --- | --- | --- |
+| `due` | A machine takes the round that is due | goes on |
+| `machines-outdated` | A machine that can check a conflict with an older base commit first takes the round. Whoever runs the machines updates one | goes on |
+| `stop` | A person releases the stop in Work | a person |
+| `hold` | A person releases the hold in Work, or it ends by itself | goes on |
+| `hold-label` | A person takes the hold label off the pull request | a person |
+| `hold-policy` | A person repairs the hold labels in `.config/jig.yaml` | a person |
+| `other-base` | A person sets the old base branch of the pull request again | a person |
+
+What holds a round back for an hour or more, by this table or the one before,
+stands in Work and on the pull request's pages. One sentence says the reason,
+since when, and who can end it and how. The time counts from the read that first
+showed the reason, for one commit and one newest attempt, and it outlasts a
+restart. For up to an hour after the last change of the machines, such as one
+that leaves or an older one that connects, Work and the Inbox can still name
+missing evidence from GitHub where a conflict in fact waits for a machine. A
+hold or a stop is named so only where the pull request asks for something. Where
+the Hub knows why no machine may take the round, such as providers it cannot read
+from `.config/jig.yaml`, the sentence says that instead. A round that runs says
+that itself, and so does a pull request that Jig cannot read.
 
 ### The input of a failed run
 
@@ -4411,9 +4450,78 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   name has none in the Hub. "Is blocked by" links become blockers.
 - **When Jira limits requests**, the Hub waits until the time that Jira names,
   at most an hour at once: Jira counts its longest limit by the hour.
-- **`pickupLabel`** offers an open issue with that label without a command. Leave
-  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
-  offer.
+- **`pickupLabel`** offers an open issue with that label without a command, to a
+  dispatcher that has [settings of its own for the site](#claiming-jira-issues).
+  A dispatcher without them declines each offer.
+
+### Claiming Jira issues
+
+A dispatcher works on a Jira issue only if both sides have settings: the Hub
+`sources.jira`, and the dispatcher a `jira` section in its `publisher.json`, with
+the token of the [write app](#signing-in-to-jira):
+
+```json
+"jira": {
+  "jira.<cloud ID of the site>": {
+    "tokenFile": "/var/lib/jig-jira/<cloudId>-write/token",
+    "accountId": "<ID of the Hub's account>",
+    "projects": {
+      "<numeric project ID>": {
+        "repository": "acme/app",
+        "inProgressStatus": "In Progress"
+      }
+    }
+  }
+}
+```
+
+With either one missing, nothing is written to Jira, and GitHub and Linear issues
+go on as before.
+
+- **Before an agent starts,** the dispatcher assigns the issue to the Hub's
+  account, moves it to `inProgressStatus` and adds a short comment, its
+  marker. It starts the agent only once the issue's history shows the first two,
+  its comments show the marker, and nobody else's change or marker is beside them.
+- **When no agent starts, or the agent refuses,** it takes all three back, each
+  only while it is still its own. Jira cannot change a field on a condition, so a
+  change that somebody makes in the very moment of the undo can be replaced; the
+  history shows that, and the issue's hold names the value.
+- **What it cannot take back** holds the issue: the page says which part and why,
+  and nobody is offered it until a person has looked and released it. If the
+  status or the assignee stays, Jig's comment stays with it. Put them back first,
+  then delete the comment; while it stands, the next dispatcher holds the issue
+  again. If another Hub serves the project too, the comment stops the project
+  there until somebody has
+  [confirmed it](#a-stopped-jira-project). Delete the comment before you confirm.
+- **When a dispatcher is away for longer than its lease,** a few minutes, it may
+  write nothing more to Jira, so its claim stays on the issue, also while its agent
+  still works. No other dispatcher goes on with it. What you see depends on how far
+  the claim got:
+  - The marker stands on the issue: the next dispatcher that is offered it holds it
+    for a person at once, and the page says why.
+  - It ended between the assignment and the marker: nothing tells a dispatcher that
+    Jig made the assignment. Each one refuses the issue as "already assigned to the
+    Hub's own account" in its own log, and after a few tries the Inbox says that no
+    attempts remain, without that reason.
+  - It ended during a write and does not come back: the page says only that its
+    lease ended, and the Inbox can stay empty.
+
+  In each case look first whether the work of that claim goes on or has a pull
+  request. If not, free the issue in Jira: take the assignee out, move it back and
+  delete Jig's comment. Then release it on the page if it is held, and start it
+  again.
+- **When the sign-in ends** in the middle, no agent starts, and what stands is
+  held for a person.
+- **After the merge** no dispatcher moves or comments the Jira issue yet. It keeps
+  the assignee and the status of the claim, and a person closes it.
+- **No automation rule may act as the Hub's account,** and nobody works as it: the
+  Hub takes such a change for another server and
+  [stops the project](#a-stopped-jira-project).
+- **Before you go back to an older version,** take `pickupLabel` out of
+  `sources.jira`, start no Jira issue by hand, and let the open Jira work end. Then
+  take the `jira` section out of each `publisher.json`: a dispatcher of an older
+  version does not start with it. A claim that is still open then stays on its
+  issue, and you clean it up by hand as above.
 
 ### One Linear team for several repositories
 
@@ -4534,10 +4642,7 @@ bun main.js bind-source hub.json confirm example-owner
 
 #### A stopped Jira project
 
-No dispatcher of this release claims a Jira issue, so nothing reports a project
-yet. What follows is what the Hub does with a report.
-
-A dispatcher that claims a Jira issue will look for another server at work in the
+A dispatcher that claims a Jira issue looks for another server at work in the
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
 finds, and the Hub stops that one project. It offers no issue there and refuses a
@@ -4545,7 +4650,9 @@ claim of an offer made before. An attempt that has claimed an issue and not yet
 launched an agent ends without one. That costs the issue no try, unless it is the
 third such end in a row. An agent that is at work goes on, and so do the site's
 other projects. A change by a person, another app or an automation rule stops
-nothing.
+nothing. If the Hub does not take the report in, it stops nothing either. The
+issue is then held for a person, and its reason says what was found and what to
+do.
 
 `list` shows `another-hub` with the project's key, every piece of evidence and a
 `hint`. `doctor` names every piece too. The page's Health shows the first one and
@@ -5057,7 +5164,10 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    `read:jira-work` and `read:jira-user`; a write app also needs
    `write:jira-work`. Its callback is
    `<dashboardOrigin>/sources/jira/callback`. That account gets a role on the
-   served projects only, and administers nothing. For a write app the role must
+   served projects only, and administers nothing. Nobody works in Jira as this
+   account, and no automation rule of yours may act as it: the history then names
+   the Hub's account for a change that no dispatcher made, which looks like
+   another server, and [stops the whole project](#a-stopped-jira-project). For a write app the role must
    not allow deleting issues, or other people's comments, attachments or
    worklogs: Jira cannot take that out of `write:jira-work`, which covers
    creating, editing and deleting alike, so the account's role is what forbids
@@ -5122,7 +5232,7 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    this site with exactly these scopes, that the account does not administer the
    site, that a write app's account may neither delete nor administer in any
    project, and that it reaches the named projects and no other. It asks you to
-   confirm the account. From then on only that account may consent on this
+   confirm the account, and that no automation rule acts as it. From then on only that account may consent on this
    machine. A write app's first consent needs `--account <account ID>`, the one
    that the read app's consent showed.
 5. **The unit and its timer,** one instance for each configuration, and one
@@ -6055,7 +6165,7 @@ can show it a little late.
 | A single fact | 28 days from the end of its UTC day |
 | A daily total | 400 days |
 | A monthly total | 24 months |
-| What was in force at a claim, what its runs used, and the waits that ended | Nothing removes it by age yet |
+| What was in force at a claim, what its runs used and answered, a review comment, and a wait that ended | 180 days after it ended, whole |
 
 A fact goes only after the totals of its day are stored. Some stay longer,
 because they are still needed: the current report of an item, the checks on the
@@ -6090,6 +6200,20 @@ again at each step. The Hub keeps its place in memory. It goes back when old
 evidence arrives late, and starts again after a purge, on the next day and after
 a restart.
 
+What was in force at a claim goes 180 days after the last end of its runs, or
+after the claim if no run of it said that it ended. A run, an answer, a comment
+and a wait each go by their own time. What a host said it runs goes with the last
+claim that names it, but the newest word of a running process stays. Nothing late
+comes back: a report on a run that ended longer ago, a comment that is read again
+and a wait that began longer ago leave no row. A decision removes at most 100
+rows. One of a purge goes through at most 500 rows, or the totals of 20 days or
+months.
+
+The Hub goes by the clock of its machine here, as it does for its facts and
+totals. After a jump of that clock upkeep waits a minute and then trusts the new
+time. So a clock that stays far ahead removes rows too early, and they do not
+come back.
+
 ### Reading measurements
 
 `measurementRows` answers the single facts of one partition,
@@ -6109,7 +6233,7 @@ they are now. A total has one of these values:
 | `measured` | A sum with its count. A measured zero is a value like any other. |
 | `absent` | Nobody stated the figure. `missing` says how many facts left it out. |
 | `withheld` | The figure would be incomplete, its period is no longer kept, or it also rests on work that the reader may not see. Money is withheld as soon as one charge behind it is disputed, and spend until a charge is confirmed. |
-| `withdrawn` | The total was taken back, because a fact behind it was purged, or changed after its 28 days. |
+| `withdrawn` | The total was taken back, because a fact behind it changed after its 28 days, or a repository that the reader sees was purged in that period or later. |
 
 The row of an item's whole report shows its measured facts only, such as its
 state, its size and its head commit. The rest of the report can name other
@@ -6137,11 +6261,26 @@ facts once it is restored. The removed rows are overwritten in the database file
 with [few exceptions](#back-up-and-restore). A backup from before the purge still
 holds them, so delete it when they must be gone.
 
+The repository's totals go too, so no row names it, its days or its models. A
+reader who sees it gets `withdrawn` for every figure of a day or month up to the
+purge. Where it shared work with another repository, a sum of that other one that
+has lost the work would look whole. So for each measure that the work counted in,
+the Hub keeps a mark for that day or month, and readers get `withheld` for this
+measure. Every other figure stays. The mark says that work was shared in this
+measure then. It names only the repositories that are left, and goes when they
+are purged too.
+
+`purgePullMeasurements` ends what the Hub keeps of the runs, claims, waits,
+answers and comments of one pull request, up to now, also in a restored backup.
+Of an issue it takes the attempts that opened that pull request, and those that
+opened none. The totals name no pull request, so they stay, and so do the single
+facts for their 28 days.
+
 Rows removed by a purge of a repository's measurements, and by the clean-up
 after 28 days, are gone from the recovery log and its copy once the Hub begins a
 new log. That is built together with shortening the recovery log
 ([#5485](https://github.com/jig-harness/jig/issues/5485)). Until that is built,
-no release has a command, route or page that starts such a purge. The accepted
+no release has a command, route or page that starts either purge. The accepted
 cost is that the Hub stands still once, estimated at half a minute to four
 minutes, and no older backup can be used after that. It does not erase a person:
 titles, authors and reviewers of current issues and pull requests stay on
@@ -6247,7 +6386,9 @@ program raised it.
   once. It drops anything else, marks the row and takes the result. An older
   host sends no answers, and then there is no row: not known, never "answered".
 - The first statement of an attempt stands. Another one only marks it.
-- Nothing removes these rows by age yet.
+- A comment's row also has a digest of the comment and its pull request together,
+  so that a purge of that one finds the row. No two rows share it, so without the
+  Hub's key it tells nobody which comments belong together.
 
 The Hub also keeps one record of each wait that no person ends, once it is over:
 for a host with a free slot, for a required check of a pull request, and for a
@@ -6279,7 +6420,12 @@ A check that failed for a reason outside the change counts as a wait for checks.
   begins no wait.
 - While a wait for a free slot stands, its row names the repositories that the
   work was in, and so does the record once the wait is over. A purge of any of
-  them removes both.
+  them removes both. The repositories are gathered at each note. If an issue
+  moves twice between two notes, the one in between is left out, and a purge of
+  it leaves the work ID, the reason and the times of the wait, but not the
+  purged repository's name. The same stays when the names take more than 1,000
+  bytes: the record then lists none, and a later purge of a repository that the
+  issue was in only while it waited doesn't find it.
 - A host also has no free slot while its disk or its accounts let it take
   nothing.
 - A pause is no wait for a free slot, because a person ends it. While each host
@@ -6291,6 +6437,8 @@ A check that failed for a reason outside the change counts as a wait for checks.
   Until the offer a small row marks the work as paused, with the time of the last
   look rounded down to five minutes. If no loop finds the work for 7 to 12
   minutes after a look, the mark goes and a later wait counts again.
+  A purge takes a mark that was written up to five minutes after it too, because
+  of the rounding, so a wait that follows such a pause can be recorded.
   The recovery log keeps the mark until the Hub begins a new log. Where push
   messages are set up, it also keeps the exact time of the decision that wrote
   the mark.
@@ -6345,8 +6493,12 @@ It removes the waits that ended until the purge, by the same repositories. It al
 removes the waits for a free slot that go on and the marks of a pause. What still
 waits then begins anew. A wait for a check or a red base that goes on leaves no
 record when it ends. Until then its start stays, because the Hub still decides by
-it or has to end it. Nothing removes these records, or those of runs and claims,
-by age yet.
+it or has to end it.
+
+A purge of one pull request does the same for the work on it, and takes no row of
+other work, readable or not. The row of a comment is the exception: one that
+can't be read or has no such digest could be of any, so it goes
+with the purge of any pull request in its repository.
 
 A purge does not reach these copies:
 
@@ -6392,10 +6544,10 @@ A purge does not reach these copies:
 - Recording a fact that a purge covers changes nothing, as a repeated one does.
 - A proposal and a terminal report count as one run only if both name the same
   run or neither names one.
-- A purge withdraws the whole day it falls in. Until shortening the recovery
+- A purge ends the whole day and month it falls in. Until shortening the recovery
   log ([#5485](https://github.com/jig-harness/jig/issues/5485)) is built, the
   log and its copy still hold the images of removed rows, and no command,
-  route or page starts such a purge.
+  route or page starts one.
 
 The [matrix suite](../../tools/design/hub-storage-measurement.test.ts) records
 and reads back every stored fact. The

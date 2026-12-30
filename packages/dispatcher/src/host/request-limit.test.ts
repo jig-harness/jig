@@ -12,7 +12,7 @@ import { ProgramFailed, ToolFailed } from "./process.ts";
 import {
   GitHubLimited,
   GitHubUnanswered,
-  linearReadFailure,
+  trackerReadFailure,
   readGitHub,
   RequestLimited,
   untilReadable,
@@ -128,7 +128,7 @@ test.each([
   ["another failure is one", new Error("Linear token file"), false],
   ["and a refusal stays", new ProgramFailed("No such team"), false],
 ])("%s", (_, error, isLimited) => {
-  const read = untilReadable(() => Promise.reject(linearReadFailure(error)));
+  const read = untilReadable(() => Promise.reject(trackerReadFailure(error)));
   const failure = expect(read).rejects;
   return isLimited
     ? failure.toBeInstanceOf(RequestLimited)

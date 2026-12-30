@@ -43,112 +43,112 @@ export const DEFAULT_SECONDS = 30;
 export const SLOW_RUNNER_FACTOR = 1.39;
 export const SLOW_RUNNER_TARGET_SECONDS = 130;
 
-/** Unbiased median seconds per file across 20 green `main` runs of `gates`
- * (11 to 20 hosted observations per file, 2026-12-28 to 2026-12-29), normalized
- * to a 1.0x median runner. Split files share their parent's time by the hosted
- * ratio observed on run 52381043399 (`measurement-portions` 50/50;
- * `jira-keys-matrix`/`jira-keys` 68/32). `closing-unread` comes from 6
- * completed hosted runs (2026-12-28 to 2026-12-29); `older-base-conflict` from
- * hosted run 52469311966 on 2026-12-29, normalized to a 1.0x median runner.
- * `claim-facts`, `claim-purge` and `claim-values` are scaled from local runs beside
- * `measurement-retention` on 2026-12-29. `kept-runs` and `kept-runs-purge` have
- * their times of hosted run 52637110351 (86.3 s and 83.5 s), normalized by the
- * other files of their parts (1.31x and 1.05x) and scaled to their later form by
- * local runs beside the earlier one on 2026-12-30 (0.89 and 0.77). `review-answers` and
- * `review-answers-purge` are scaled from local runs beside `kept-runs` and
- * `measurement-retention` on 2026-12-30, `ended-waits` and `kept-purge` from local
- * runs beside `claim-purge` on the same day. `jira-claim` (6 green `main` runs,
- * 52612641340-52624884391), `held-dispatch` (5 green `main` runs,
- * 52615403232-52624884391), and `teams` (12 hosted runs after `c652f51d1`,
- * 52595366729-52624884391 and 52605922613) are 1.0x normalized medians from
- * 2026-12-29.
- * `jira-stop` and `jira-stop-full-list` share their parent's hosted time from
- * job 162700568928 on 2026-12-29 (115.3 s, normalized to 1.0x) by their 50/50
- * PostgreSQL split. `topics` is scaled from a local PostgreSQL 18 run beside
- * `source-links`, `source` and `source-instance`. Unmeasured files default to `DEFAULT_SECONDS`. */
+/** Median seconds per file on a 1.0x runner from green main runs
+ * 52799138075, 52796770750 and 52794637833. Observations are normalized
+ * against the other files in each part. Only the newest run has the current
+ * ended-waits and kept-purge sources. Split files share their parent median
+ * in proportion to their measured PostgreSQL 18 runtimes.
+ * `held-back`, `held-back-stops`, `held-back-changes` and `held-back-one-more`
+ * scaled from a 3-worker PostgreSQL 18 run beside `measurement-retention`,
+ * `measurement-scope` and `jira-sick-site` (factor 176 / 43.7 = 4.03x).
+ * `kept-removal`, `pull-purge`, `purged-totals` and `whole-purge` from local
+ * runs beside `kept-runs`, `measurement-retention`, `older-base-conflict` and
+ * `closing-unread` on 2026-12-30.
+ * The two SQLite-only files retain one second of startup. */
 export const SECONDS: Readonly<Record<string, number>> = {
-  "jira-awaited": 90,
-  "claim-purge": 84,
-  "measurement-charges": 75,
-  "jira-listing": 74,
-  "jira-awaited-links": 70,
-  "jira-claim": 70,
-  "held-dispatch": 66,
-  "claim-values": 62,
-  "kept-runs-purge": 62,
+  "jira-claim": 76,
+  "measurement-charges": 72,
+  "held-back": 71,
+  "jira-listing": 69,
+  "jira-stop-full-list": 68,
+  "held-back-changes": 66,
+  "held-back-stops": 66,
+  "ended-waits": 64,
+  outbound: 62,
+  "held-dispatch": 61,
+  "jira-keys-matrix": 61,
+  "measurement-scope": 60,
   "spend-cap": 60,
-  "kept-runs": 59,
-  "jira-sick-site": 59,
-  "measurement-scope": 59,
-  "jira-keys-matrix": 58,
-  "jira-stop-full-list": 58,
-  "measurement-retention": 58,
-  "ended-waits": 58,
-  "jira-stop": 57,
-  outbound: 57,
-  "measurement-day-pages": 56,
-  "measurement-portions": 52,
-  "measurement-portions-expiry": 52,
-  "claim-facts": 48,
-  "approval-reads": 46,
-  "returned-dispatch": 45,
+  "measurement-retention": 59,
+  "claim-values": 58,
+  "measurement-portions": 57,
+  "kept-runs-purge": 53,
+  "jira-stop": 52,
+  "kept-runs": 52,
+  "jira-awaited": 51,
+  "jira-sick-site": 51,
+  payer: 51,
+  "claim-facts": 49,
+  teams: 47,
+  "jira-awaited-history": 46,
+  "measurement-day-pages": 46,
+  "measurement-portions-expiry": 46,
+  "approval-reads": 45,
+  "claim-purge": 45,
   result: 44,
-  "measurement-lineage": 42,
-  teams: 40,
-  "older-base-conflict": 39,
-  payer: 37,
+  "returned-dispatch": 44,
+  "merged-hold-inbox": 41,
+  "claim-purge-rows": 40,
+  "jira-awaited-links": 40,
+  "measurement-lineage": 40,
+  "held-back-one-more": 39,
+  "review-answers": 39,
+  "purged-totals": 39,
+  "older-base-conflict": 38,
+  "kept-purge": 36.2,
+  quarantine: 34,
+  "closing-unread": 33,
+  "jira-awaited-recovery": 33,
+  "kept-removal": 33,
   clock: 32,
-  "closing-unread": 31,
-  "merged-hold-inbox": 31,
-  quarantine: 31,
-  "measurement-old-work": 30,
-  "standing-waits": 29,
-  "jira-keys": 28,
-  "review-answers": 28,
-  recovery: 28,
-  "kept-purge": 23,
-  admission: 21,
-  "prelaunch-base-move": 21,
-  "run-out": 21,
-  "effect-outcomes": 20,
-  "hub-working-set": 20,
-  inventory: 16,
-  "older-base-moves": 15,
-  "owner-duty": 15,
-  "review-answers-purge": 15,
-  "stop-follows": 15,
+  "jira-keys": 29,
+  "measurement-old-work": 29,
+  "standing-waits": 27,
+  "pull-purge": 27,
+  recovery: 26,
+  admission: 23,
+  "hub-working-set": 22,
+  "prelaunch-base-move": 22,
+  "run-out": 22,
+  "review-answers-purge": 21,
+  "effect-outcomes": 18,
+  "older-base-moves": 16,
+  inventory: 15,
   "viewer-groups": 15,
-  "hub-export-usage": 13,
+  "hub-export-usage": 14,
+  "stop-follows": 14,
+  "gathered-reads": 13,
+  "owner-duty": 13,
+  shutdown: 13,
   "older-base-rounds": 12,
-  shutdown: 12,
-  "gathered-reads": 11,
   "sent-text": 11,
-  "source-reads": 10,
+  "whole-purge": 10,
   "gathered-crash": 9,
   "round-waits": 9,
+  "source-items": 9,
   "viewer-working-set": 9,
-  lapse: 8,
-  reply: 8,
-  "source-items": 8,
+  "source-reads": 8,
   "source-replay": 8,
   "checkpoint-timing": 7,
+  lapse: 7,
   "measurement-upkeep": 7,
+  reply: 7,
+  handover: 6,
   measurement: 6,
   "asked-retries": 5,
   "ended-work": 5,
-  handover: 5,
   "jira-sign-in": 5,
   adapter: 4,
   "closed-pulls": 4,
-  failures: 4,
   "gathered-waiting": 4,
-  "host-day": 4,
   partitions: 4,
+  source: 4,
   "source-instance": 4,
+  topics: 4,
   "disk-flush": 3,
-  "feed-admitted": 3,
-  source: 3,
-  topics: 3,
+  failures: 3,
+  "host-day": 3,
+  "feed-admitted": 2,
   "source-links": 2,
   "consume-reads": 1,
   "first-start": 1,
@@ -246,15 +246,9 @@ export function formatUnmeasuredNotice(unmeasured: readonly string[]): string {
   return `unmeasured storage test files (counted at ${DEFAULT_SECONDS} s each; add hosted times to SECONDS in tools/packages/hub-postgres-storage-plan.ts): ${unmeasured.join(", ")}`;
 }
 
-/** Parts 7 through 10 run sequentially in one half of `hub-storage` so two
- * 3-worker storage runs never contend on a 4-core runner, while Parts 1
- * through 6 and Part 11 run in the other storage-carrying shards (`repair-base`
- * runs Parts 2 and 6 sequentially in one half, `program` Parts 4 and 11).
- * Weighting Parts 7+ at 1.25 keeps the combined storage halves of `hub-storage`
- * and `program` under the 300 s cap while keeping every part within the 130 s
- * slow-runner target (1.39x) and 160 s limit (1.7x). */
+/** Reserve time for the walkthroughs alongside Parts 7 through 10 in hub-storage. */
 export const defaultPartMultiplier = (partNumber: number): number =>
-  partNumber >= 7 ? 1.25 : 1;
+  partNumber >= 7 && partNumber <= 10 ? 1.01 : 1;
 
 /** Deals the longest files first, weighted by any per-part multiplier. */
 export function dealt(

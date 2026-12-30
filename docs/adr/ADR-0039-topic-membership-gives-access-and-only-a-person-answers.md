@@ -5,7 +5,7 @@ status: approved
 description: "On the hosted hub, membership of a topic is a second source of access beside repository rights and enough to sign in; the person asked and the topic's owner answer its questions, the hub decides which questions are protected, and an agent may only report what a person typed"
 lifecycle: permanent
 version: "1.0"
-last_updated: 2026-12-29
+last_updated: 2026-12-30
 owner: maintainers
 decision_date: 2026-12-29
 supersedes: ~
@@ -24,8 +24,11 @@ tags: [adr, hub, topics, access, answers, security]
 
 **Status:** Approved · **Date:** 2026-12-29 · **Deciders:** Jig's maintainers
 
-Nothing in this record is built yet. It says what the code has to hold once
-topics are built.
+The question-kind classifier and its four ordinary kinds (`scope`,
+`next-item`, `design`, `naming`) are on `main` (#5666), and schema 14's
+storage tables, readers and Hub-local random person numbers (#5702) are in
+place without a writer. No operation, route or tool offers topics yet; this
+record says what the code has to hold once topics are built.
 
 ## Context
 
@@ -306,8 +309,11 @@ one owner and is private. The recommendations are not decisions.
 - **How a program's token is limited to operations that the person names.** The
   design has this limit, and the token's terms do not hold it yet. It is due
   before a program gets a token for a topic.
-- **Which kinds of question may be ordinary.** The design does not name them. A
-  kind that is not on the list is protected.
+- **Which kinds of question may be ordinary.** On `main` since #5666: four
+  kinds may be ordinary (`scope`, `next-item`, `design`, `naming`) in
+  `packages/hub/src/topics/questions.ts` (closed topic shapes in
+  `packages/protocol/src/topics.ts`). Any other or unknown kind, any non-Decide
+  act, or any irreversible or unstated option is protected.
 - **How Jig proves that no agent reaches a browser,** and what the passkey step
   looks like.
 - **Which agent programs can hand typed messages to Jig** before the agent reads
@@ -315,9 +321,14 @@ one owner and is private. The recommendations are not decisions.
 - **How a chat account is linked to a Jig sign-in, and who sends a topic's chat
   message.** Both are named in
   [ADR-0022](ADR-0022-a-chat-bridge-turns-a-click-into-one-request.md#amendments).
-- **How the permanent log names a person without their name.** This is settled
-  with the storage, and
-  [no writer ships before it is](../../design/topics-and-decisions-schema.md).
+- **How the permanent log names a person without their name.** Settled in #5702:
+  topic tables and the permanent recovery log hold a Hub-local `person:<32-hex>`
+  number of 128 random bits (and `session:<32-hex>` for session columns), bound
+  directly and only in erasable `recovery_evidence` (`topic-person:<num>`,
+  revision 1) outside `recovery_entry` with zero binding rows in the permanent
+  log
+  ([schema chapter](../../design/topics-and-decisions-schema.md#tables-records-or-files),
+  [hub storage](../../design/hub-storage/README.md#topic-person-numbers)).
 - **Who sees an epic's topic, and how a person picks a row in a report.** Both are
   named in
   [the notebooks design](../../design/post-hub-experience.md#decided-on-2026-12-29).

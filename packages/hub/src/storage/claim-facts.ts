@@ -15,7 +15,7 @@ import type { RecoveryMutation } from "./recovered.ts";
 export const CLAIM_FACTS = "claim-facts";
 /** What each process of a host said it runs, in the directory, bound to its
  * boot. `rollout_inventory` holds the newest alone, and only in a rollout. */
-const HOST_PACKAGES = "host-packages";
+export const HOST_PACKAGES = "host-packages";
 
 /** The packages of a hello. Version 1 names the dispatcher alone. */
 export type SaidPackages = Pick<InstalledPackages, "dispatcher"> &

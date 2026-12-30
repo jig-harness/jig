@@ -962,7 +962,11 @@ live in a notebook on one machine, in a chat or on an issue, so nobody else sees
 them and nothing keeps them current. [The design](topics-and-decisions.md) gives
 each one a number, a link, an owner and its evidence, in topics that are private
 until their owner shares them. The [schema](topics-and-decisions-schema.md) is
-step 14 of the Hub's database. Nothing is built.
+step 14 of the Hub's database. The question-kind classifier and its four
+ordinary kinds (`scope`, `next-item`, `design`, `naming`) are on `main`
+(#5666), and schema 14's tables, readers and Hub-local random person numbers
+(#5702) are in place without a writer; no operation, route, tool or user-facing
+surface is built yet.
 
 First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 *Tasks* and *Merges* and takes the place of the Merge page. Then the design's
@@ -976,6 +980,26 @@ Sharing has a trial too, and the step after it waits for what that shows.
 Done when one busy topic has run for two weeks without a hand-kept list, a
 colleague has answered a question and taken a topic over, and people were asked
 no more often than before.
+
+### 67. Analytics: what came of the work
+
+A month later nobody can say what a finished change took, what it cost, or
+whether a new rule made the next ones better: the Hub forgets most of it after
+28 days. [design/analytics.md](analytics.md) has how it works: one row kept
+for each run and later one for each finished change, a page in Health that says in a few sentences what
+came of a week and opens the changes behind each number, a month for the
+person who pays, trials that deal starts out by chance so that "it helped" can
+be said, a right of its own for costs, and no list, order or total by
+person ([#3589](https://github.com/jig-harness/jig/issues/3589)). Recording comes
+first and shows nothing yet, because what is not kept can't be had again; the
+readers follow. One pull request per step,
+in the design's order.
+
+Done when a person opens the week on a phone and reads which finished changes
+took most and why, for changes whose raw records are gone; a person without the
+right to costs can't learn one from the page, the API or the export; and a
+trial of two equal settings finds a difference no more often than the design
+allows.
 
 ### 54. The line in a team's chat
 

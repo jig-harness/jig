@@ -38,6 +38,9 @@
   font-size: 15px;
   line-height: 1.6;
 }
+.notice + .inbox-now {
+  margin-block-start: 14px;
+}
 .inbox-reported {
   margin-block-start: 6px;
   color: var(--text);

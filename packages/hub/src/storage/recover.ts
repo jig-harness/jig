@@ -80,6 +80,8 @@ export interface HubRecoveryOptions {
   /** Inspects the work each replayed decision changed, so Push keeps the
    * first position of a transition recorded before a crash. */
   readonly pushTransitionKeys?: PushTransitionKeys | undefined;
+  /** Cryptographically random bytes for opaque person numbers and salts. */
+  readonly random?: ((size: number) => Uint8Array) | undefined;
 }
 
 interface SerialPosition {

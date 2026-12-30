@@ -2,7 +2,11 @@
 import { strict as assert } from "node:assert";
 import { migrations } from "../../packages/hub/src/storage/schema.ts";
 
-/** Complete list of all 49 CHECK constraints expected in Step 14 (`migrations[13]`),
+/** Message shown when Step 14's CHECK constraints differ from the expected list. */
+export const STEP14_CHECKS_MISMATCH_MESSAGE =
+  "Step 14 CHECK constraints differ from EXPECTED_STEP14_CHECKS in tools/packages/hub-topics-checks.ts: revert any unintended change to migrations[13], or update EXPECTED_STEP14_CHECKS (and VALID_CHECK_BASE_ROWS / deriveStep14CheckViolations if needed) when intentionally changing a Step 14 CHECK.";
+
+/** Complete list of CHECK constraints expected in Step 14 (`migrations[13]`),
  * held in the test so removing, weakening or adding any CHECK fails both ways. */
 export const EXPECTED_STEP14_CHECKS: readonly (readonly [string, string])[] = [
   ["topic", "p='work'"],

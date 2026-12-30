@@ -40,7 +40,11 @@ export const NEXT_HEAD = sha("b");
 /** The digest of a Hub whose key is this word. */
 export const digestWith =
   (key: string) =>
-  (kind: "thread" | "version", partition: string, value: string): string =>
+  (
+    kind: "thread" | "version" | "pull",
+    partition: string,
+    value: string,
+  ): string =>
     createHmac("sha256", key)
       .update(JSON.stringify([kind, partition, value]))
       .digest("hex");
@@ -48,6 +52,9 @@ export const digestOf = digestWith("this hub");
 /** What stands for a thread of the pull. */
 export const mark = (threadId: string) =>
   digestOf("thread", pull.partition, threadId);
+/** What the row of a comment says of its pull. No two rows say the same. */
+export const pullMark = (threadId: string, target = pull.target) =>
+  digestOf("pull", pull.partition, JSON.stringify([target, mark(threadId)]));
 /** What stands for a version of the pull. */
 export const versionMark = (headSha: string) =>
   digestOf("version", pull.partition, headSha);
