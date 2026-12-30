@@ -58,6 +58,10 @@ import {
   lastLedger,
   pollUntil,
 } from "./drive-loop-harness.ts";
+import {
+  publishScratchBase,
+  scratchPolicyCommit,
+} from "./scratch-policy-commit.ts";
 import { lockNames, lockRow } from "./state-rows.ts";
 
 useDrivePrSuite();
@@ -105,6 +109,17 @@ for (const end of ["failure", "stop", "signal"] as const)
       );
       const bin = join(dir, "bin");
       mkdirSync(bin);
+      publishScratchBase(tree, gitCleanEnv(), {
+        bin,
+        url: "https://github.com/example-org/example-repo",
+        branches: {
+          develop: scratchPolicyCommit(
+            tree,
+            gitCleanEnv(),
+            readFileSync(process.env.JIG_OVERLAY as string, "utf8"),
+          ),
+        },
+      });
       const gate = join(dir, "release-forge");
       const waiting = join(dir, "forge-waiting");
       const passed = join(dir, "first-pass");

@@ -60,7 +60,15 @@ type Host = Pick<
 
 type StatusSample = HostStatusRequest["payload"];
 
-const PRESENT_MS = 120_000;
+/** How long a host's word holds without a newer one. */
+export const PRESENT_MS = 120_000;
+
+/** No host asking for so long means that none could: this Hub had no
+ * connections, stood still, or its clock jumped. */
+const STILL_MS = 60_000;
+/** How long a host is silent before it counts as gone. An unnoticed standstill
+ * still leaves it two full minutes in which it could have asked. */
+export const GONE_MS = PRESENT_MS + STILL_MS;
 
 /** A dispatcher asks for its feed at least every 30 seconds. */
 export const recentHostFeed = (askedAtMs: number | undefined, nowMs: number) =>
@@ -71,6 +79,8 @@ export type RepairServing = (
   repo: string,
   stage: HostStage | undefined,
   nowMs: number,
+  /** Only a host that checks before a launch whether a conflict is real. */
+  prechecks?: boolean,
 ) => boolean;
 
 export type RepairHostsChanged = (
@@ -85,14 +95,25 @@ export interface RepairPresence {
 
 export type RepairContact = Pick<
   ReturnType<typeof hostLoadOperations>,
-  "feedAskedAt" | "takesOverPulls" | "repairHostsChanged"
+  "feedAskedAt" | "takesOverPulls" | "prechecksConflicts" | "repairHostsChanged"
 >;
+
+/** Whether the host asked for work lately and carries on a taken-over pull. */
+const isPresent = (
+  contact: RepairContact,
+  { hostId, grantRevision }: Host,
+  nowMs: number,
+  prechecks: boolean,
+): boolean =>
+  recentHostFeed(contact.feedAskedAt(hostId), nowMs) &&
+  contact.takesOverPulls(hostId, grantRevision) &&
+  (!prechecks || contact.prechecksConflicts(hostId));
 
 /** A taken-over pull needs a recent feed from a host with a current grant and
  * the capability to carry it on. A temporarily full host can still serve it. */
 export function repairPresence(contact: RepairContact): RepairPresence {
   return {
-    serves: (db, repo, stage, nowMs) => {
+    serves: (db, repo, stage, nowMs, prechecks = false) => {
       const allowed = repoProviderPolicy(db, repo);
       if (allowed === "unread") return false;
       return readEnrollments(db).some(
@@ -100,8 +121,7 @@ export function repairPresence(contact: RepairContact): RepairPresence {
           host.role === "dispatcher" &&
           host.status === "active" &&
           host.scope.repositories.includes(repo.toLowerCase()) &&
-          recentHostFeed(contact.feedAskedAt(host.hostId), nowMs) &&
-          contact.takesOverPulls(host.hostId, host.grantRevision) &&
+          isPresent(contact, host, nowMs, prechecks) &&
           hostGrantMatches(db, "work", {
             hostId: host.hostId,
             boot: host.boot,
@@ -134,7 +154,7 @@ function runsStage(
 }
 
 /** The newest status of the host's present process. */
-function latestStatus(db: Queries, { hostId, boot }: Host) {
+export function latestStatus(db: Queries, { hostId, boot }: Host) {
   const row = first<{ details: string; observed_ms: bigint }>(
     db,
     sql`SELECT details,observed_ms FROM observation WHERE p=${hostPartition(hostId)}
@@ -213,6 +233,11 @@ function loadOf(
 
 export function hostLoadOperations(read: Queries, now: () => number) {
   const askedAt = new Map<string, number>();
+  /** Since when hosts could ask without a break, and when one last did. */
+  let openSinceMs = Infinity;
+  let heardAtMs = -Infinity;
+  const isUnbroken = (nowMs: number) =>
+    nowMs >= heardAtMs && nowMs - heardAtMs <= STILL_MS;
   const takesOver = new Map<string, number>();
   const repairListeners = new Set<() => void>();
   const takeoverChangedAt = new Map<string, number>();
@@ -230,6 +255,9 @@ export function hostLoadOperations(read: Queries, now: () => number) {
   };
   const carries = new Set<string>();
   const carriesFollowups = new Set<string>();
+  const prechecks = new Set<string>();
+  const setFlag = (set: Set<string>, id: string, on: boolean) =>
+    on ? set.add(id) : set.delete(id);
   let announced = 0;
   return {
     /** Each host's load, read at one moment. */
@@ -318,20 +346,23 @@ export function hostLoadOperations(read: Queries, now: () => number) {
       carriesQuestions = false,
       grantRevision = 0,
       carriesFollowupQuestions = false,
+      prechecksConflicts = false,
     ): void {
       const nowMs = safeInteger(now(), "Hub clock");
       const revision = takesOverPulls ? grantRevision : undefined;
       const changed = takesOver.get(hostId) !== revision;
+      const precheckChanged = prechecks.has(hostId) !== prechecksConflicts;
       const wasPresent = recentHostFeed(askedAt.get(hostId), nowMs);
-      if (!wasPresent || changed) announced += 1;
+      if (!wasPresent || changed || precheckChanged) announced += 1;
       askedAt.set(hostId, nowMs);
+      if (!isUnbroken(nowMs)) openSinceMs = nowMs;
+      heardAtMs = nowMs;
       if (revision !== undefined) takesOver.set(hostId, revision);
       else takesOver.delete(hostId);
-      if (carriesQuestions) carries.add(hostId);
-      else carries.delete(hostId);
-      if (carriesFollowupQuestions) carriesFollowups.add(hostId);
-      else carriesFollowups.delete(hostId);
-      if (changed || (takesOverPulls && !wasPresent)) {
+      setFlag(carries, hostId, carriesQuestions);
+      setFlag(carriesFollowups, hostId, carriesFollowupQuestions);
+      setFlag(prechecks, hostId, prechecksConflicts);
+      if (changed || precheckChanged || (takesOverPulls && !wasPresent)) {
         takeoverChangedAt.set(hostId, nowMs);
         for (const wake of repairListeners) wake();
       }
@@ -360,7 +391,18 @@ export function hostLoadOperations(read: Queries, now: () => number) {
     carriesQuestions: (hostId: string, workId: string): boolean =>
       (workId.startsWith("pull:") ? carriesFollowups : carries).has(hostId),
 
+    /** Whether the host advertised pre-launch conflict checks in its last feed. */
+    prechecksConflicts: (hostId: string): boolean => prechecks.has(hostId),
+
     /** When the host last asked for its feed since this Hub started. */
     feedAskedAt: (hostId: string): number | undefined => askedAt.get(hostId),
+
+    /** Whether the host could have asked for its feed for `GONE_MS`, and did
+     * not. */
+    hasGone(hostId: string): boolean {
+      const nowMs = safeInteger(now(), "Hub clock");
+      const silentSinceMs = Math.max(openSinceMs, askedAt.get(hostId) ?? 0);
+      return isUnbroken(nowMs) && nowMs - silentSinceMs >= GONE_MS;
+    },
   };
 }

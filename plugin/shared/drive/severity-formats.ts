@@ -28,8 +28,12 @@
  *      for the repository's configured reviewer: its app
  *      (`review.reviewer_app`), else the logins in `review.bots`.
  */
-import { reviewBots, reviewerApp, reviewSeverityFormats } from "./overlay.ts";
-import { configSource } from "../consumer.ts";
+import {
+  driveOverlaySource,
+  reviewBots,
+  reviewerApp,
+  reviewSeverityFormats,
+} from "./overlay.ts";
 import {
   BUILTIN_FORMATS,
   jigFormats,
@@ -63,7 +67,7 @@ function declaredFormats(): SeverityFormat[] {
   return [
     ...parseSeverityFormats(
       reviewSeverityFormats(),
-      configSource("review.severity_formats"),
+      driveOverlaySource("review.severity_formats"),
     ),
     ...BUILTIN_FORMATS,
   ];

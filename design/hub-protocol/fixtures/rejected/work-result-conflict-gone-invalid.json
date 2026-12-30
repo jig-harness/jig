@@ -1,0 +1,16 @@
+{
+  "kind": "work.result",
+  "v": 1,
+  "id": "res-conflict-gone-02",
+  "payload": {
+    "idempotencyKey": "end:w7:1",
+    "workId": "pull:github:1:7",
+    "attempt": 1,
+    "leaseId": "1e1e1e1e1e1e1e1e1e1e1e1e1e1e0001",
+    "resultKind": "terminal",
+    "outcome": "failed",
+    "roundConflictGone": false,
+    "evidenceRevision": 1,
+    "completedAtMs": 1765900040000
+  }
+}

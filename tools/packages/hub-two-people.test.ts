@@ -64,6 +64,7 @@ const NO = "403 outside-scope";
 const NONE = "404 not-found";
 const SAME = [NONE, NONE, NONE] as const;
 const STEERS = [NO, NO, "200"] as const;
+const NEVER = [NO, NO, NO] as const;
 type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
 
 /** What each question is answered: Ben on the hidden repository, Ben on his
@@ -71,6 +72,11 @@ type Answers = readonly [benHidden: string, benOwn: string, adaHidden: string];
  * the hidden repository and of the machine that the answer holds. */
 const ANSWERS: Readonly<Record<string, Answers>> = {
   "viewer.hello 0": ["200", "200", "200"],
+  "api.describe 0": ["200", "200", "200"],
+  // Neither of them may export. hub-export.test.ts has who may.
+  "export.start 0": NEVER,
+  "export.start 1": NEVER,
+  "export.page 0": NEVER,
   "health.use 0": [NO, NO, "200 host"],
   "health.stall 0": [NO, NO, NONE],
   "health.totals 0": [NO, NO, "200 repository"],
@@ -106,15 +112,21 @@ const ANSWERS: Readonly<Record<string, Answers>> = {
   "merge.withdraw 0": [NO, NO, NONE],
   "inbox.list 0": ["200", "200", "200"],
   "inbox.post 0": STEERS,
+  "working-set 0": ["200", "200", "200"],
+  "working-set 1": [NO, "200", "200 repository"],
   "write.check 0": [NO, NO, NONE],
   "write.settle 0": [NO, NO, NONE],
   // This Hub serves none of these to anyone.
   "request.show 0": SAME,
   "receipt.get 0": [NO, NO, NONE],
   "thread.get 0": SAME,
+  "teams.list 0": [NO, NO, "200"],
+  "teams.create 0": NEVER,
+  "teams.replace 0": NEVER,
+  "teams.remove 0": NEVER,
+  "teams.history 0": NEVER,
 };
 const NOT_PASSED = "auth browser health.check 0";
-const NEVER = [NO, NO, NO] as const;
 /** A token opens no session and makes no other token. */
 const IN_ONE_WAY: Readonly<Record<string, Answers>> = {
   "feed cli viewer.hello 0": NEVER,

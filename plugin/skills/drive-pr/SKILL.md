@@ -87,8 +87,9 @@ and its configuration from the working directory.
 The repository's values (reviewer, base branch, validation plan, change-area
 catalog, draft handling) are optional fields in `.config/jig.yaml`, each with
 a default: [README.md § Consumer configuration](README.md#consumer-configuration).
-"The configured …" means the value there. The scripts' runtime, timing traces
-and how a draft is driven and marked Ready are in
+In a driver pass, use the [base branch configuration](../../CONFIGURATION.md#configuration-a-drive-reads-from-the-base-branch)
+for reviewer evidence, required checks and local validation.
+The scripts' runtime, timing traces and how a draft is driven and marked Ready are in
 [references/states.md](references/states.md).
 
 ## Terminal states

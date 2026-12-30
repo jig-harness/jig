@@ -94,6 +94,31 @@ export const afterApproval = (cwd: string) => `((wait) => {
   };
 })(globalThis.setTimeout)`;
 
+/** For a preload of the dispatcher: a `setTimeout`. `diskWaits().until` in
+ * `packages/dispatcher/src/host/disk-waits.ts` waits 5 s, 10 s, 20 s, 30 s
+ * between tries while the disk refuses writes. Here only `until`'s own direct
+ * `pause(waitMs, signal)` runs at 1/25 (200 ms to 1.2 s), so the full-disk
+ * walkthrough still retries across multiple real full-disk pauses while fitting
+ * within its shard half. Every other wait in the dispatcher (including timers
+ * set inside `until`'s `write` callback), the Hub, and the database client
+ * keeps its real delay. Under another name the walkthrough would only be
+ * slower. */
+const DISK_RETRY_SCALE = 25;
+export const soonerDiskRetry = () => `((wait) => {
+  const delays = new Set([5_000, 10_000, 20_000, 30_000]);
+  const isDiskRetry =
+    /^Error: who waits\\n[^\\n]+\\n\\s*at (?:async )?pause\\d* \\([^\\n]*\\n\\s*at (?:async )?until\\d* \\(/;
+  return Object.assign(
+    (run, ms, ...rest) =>
+      run?.name === "done" &&
+      delays.has(ms) &&
+      isDiskRetry.test(new Error("who waits").stack ?? "")
+        ? wait(run, Math.round(ms / ${DISK_RETRY_SCALE}), ...rest)
+        : wait(run, ms, ...rest),
+    wait,
+  );
+})(globalThis.setTimeout)`;
+
 export interface HostPlace {
   /** Where the installed programs are. */
   readonly cwd: string;

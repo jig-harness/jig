@@ -95,7 +95,11 @@ type EventFamily =
   | "audit"
   | "viewer"
   | "viewer-profile"
+  | "viewer-working-set"
   | "group-grants"
+  | "team"
+  | "team-write"
+  | "export"
   | "source-binding"
   | "source-owner"
   | "source-give-back";

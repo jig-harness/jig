@@ -120,7 +120,17 @@ export const PRIORITIES_STATUS_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["health.read", "fleet.read"],
-  request: { kind: "priorities.status", check: isPrioritiesStatusRequest },
-  replies: [{ kind: "priorities.status", check: isPrioritiesStatusReply }],
+  request: {
+    kind: "priorities.status",
+    check: isPrioritiesStatusRequest,
+    schema: REQUEST.schema,
+  },
+  replies: [
+    {
+      kind: "priorities.status",
+      check: isPrioritiesStatusReply,
+      schema: REPLY.schema,
+    },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;

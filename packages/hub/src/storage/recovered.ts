@@ -87,6 +87,7 @@ import {
 } from "./push-seed.ts";
 import { hostCapacityStorage } from "./host-capacity.ts";
 import { hostLoadOperations } from "./host-load.ts";
+import { payerCheck } from "./stand-in.ts";
 import { lapseOperations } from "./lapse.ts";
 import { leaseOperations, WORK_LEASE_MS } from "./lease.ts";
 import { ownerLeaseOperations } from "./owner-leases.ts";
@@ -124,7 +125,7 @@ import { inboxMessageOperations } from "./inbox-messages.ts";
 import { ownerPrioritiesOperations } from "./owner-priorities.ts";
 import { pickupOperations } from "./pickups.ts";
 import { priorityFactOperations } from "./priority-facts.ts";
-import { repoHoldLabelOperations } from "./repo-hold-labels.ts";
+import { fenceOnly, repoHoldLabelOperations } from "./repo-hold-labels.ts";
 import { repoProviderPolicyOperations } from "./repo-provider-policy.ts";
 import { operatorOperations } from "./operator-resolution.ts";
 import { questionOperations } from "./questions.ts";
@@ -141,14 +142,16 @@ import { sourceListingOperations } from "./source-listing.ts";
 import { sourceReadOperations } from "./source-reads.ts";
 import {
   heldSources,
-  sourceBindingOperations,
-  sourceBindingReads,
+  jiraLaunchStopped,
+  sourceBindings,
 } from "./source-bindings.ts";
 import { giveBackOperations, giveBackReads } from "./source-give-back.ts";
 import { sourceOperations } from "./source.ts";
 import { repairTrackerAssignees } from "./tracker-assignees.ts";
 import { deliveryRepairOperations } from "./delivery-repair.ts";
 import { namedViewerOperations } from "./issuer-names.ts";
+import { teamOperations } from "./teams.ts";
+import { viewerWorkingSetOperations } from "./viewer-working-set.ts";
 import { workOperations } from "./work.ts";
 import { writerPause } from "./writer-pause.ts";
 import { workItemOperations } from "./work-items.ts";
@@ -188,6 +191,7 @@ function coordinatorWriter(
   const { db, store, fence, capture } = connection;
   const { run: file, writes } = store;
   const listeners = new Set<() => void>();
+  let quietCount = 0;
   let keysOf = options.pushTransitionKeys;
   const turns = writerTurns();
   let pending = 0;
@@ -375,12 +379,13 @@ function coordinatorWriter(
         recordFeedChange(db, serial, feedChange);
         recordPushTransitions(db, serial, keys);
         return file.commitServing(() => {
+          quietCount += Number(outcome === fenceOnly);
           cycles.committed(written);
           openings.committed(written, BigInt(serial));
           recorded = entry;
         });
       });
-      for (const decided of listeners) inNoHurry(decided);
+      if (outcome !== fenceOnly) listeners.forEach(inNoHurry);
       return outcome;
     }, harmless);
 
@@ -605,13 +610,6 @@ function coordinatorWriter(
     });
   }
 
-  /** Hear of every committed decision until the returned function is called. A
-   * listener only notes it: it runs while the decision's caller still waits. */
-  function onDecision(decided: () => void): () => void {
-    listeners.add(decided);
-    return () => listeners.delete(decided);
-  }
-
   /** End the run after the decisions ahead of it. One more commit and its
    * number in the independent log then tell this database from every copy that
    * was made while the run served. A failure leaves what a crash leaves. */
@@ -664,7 +662,11 @@ function coordinatorWriter(
     openings,
     withPushSeedBoundary,
     clearPushSeedBoundary,
-    onDecision,
+    quietCount: () => quietCount,
+    onDecision(decided: () => void): () => void {
+      listeners.add(decided);
+      return () => listeners.delete(decided);
+    },
     /** Until the storage closes, keep what this finds after each decision. */
     keepPushTransitions(inspect: PushTransitionKeys) {
       keysOf = inspect;
@@ -728,8 +730,7 @@ export async function recoverStorage(
         baseMergeabilityOperations(read, mutate),
         deliveryRepairOperations(read, mutate, now),
         Object.assign(
-          sourceBindingReads(read),
-          sourceBindingOperations(writer.mutate, fence.recoveryEpoch, now),
+          sourceBindings(read, writer, fence, now, config),
           giveBackReads(read),
           giveBackOperations(writer.mutate),
         ),
@@ -770,7 +771,7 @@ export async function recoverStorage(
     const decisions = Object.assign(
       work,
       Object.assign(
-        claimOperations(writer.mutate, read, now, held, config),
+        claimOperations(writer.mutate, read, now, held, config, options.start),
         offerOperations(writer.mutate, read, now, held, config),
         resultOperations(writer.mutate, now, config),
         Object.assign(
@@ -815,6 +816,8 @@ export async function recoverStorage(
       Object.assign(
         enrolledHostOperations(writer.mutate, read, fence.recoveryEpoch, now),
         namedViewerOperations(writer.mutate, read, now),
+        teamOperations(writer.mutate, read, now),
+        viewerWorkingSetOperations(writer.mutate, read, now),
       ),
       Object.assign(
         workItemOperations(read, now, undefined, served),
@@ -833,6 +836,7 @@ export async function recoverStorage(
           writer.serving,
         ),
         onDecision: writer.onDecision,
+        decisions: () => decisions.decisions() - writer.quietCount(),
         withPushSeedBoundary: (
           capture: (
             reads: ReturnType<typeof pushTransitionReads>,
@@ -872,6 +876,8 @@ export async function recoverStorage(
         now,
         config.pickupLabels,
         config.spendCaps,
+        jiraLaunchStopped(fence.recoveryEpoch),
+        payerCheck(config.payingAccounts, load.hasGone),
       ),
       Object.assign(
         settlementOperations(writer.mutate, read, fence.instanceId, now),

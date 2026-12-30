@@ -5,7 +5,7 @@ import { isRecord } from "../../../lib/record.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { bearer, frame } from "../hub-viewer-requests.ts";
 import type { Program } from "../hub-program-install.ts";
-import { administer, ANSWER_WITHIN_MS } from "./fleet.ts";
+import { administer, ANSWER_WITHIN_MS, gate } from "./fleet.ts";
 import { titlesIn } from "./sources.ts";
 
 const HOLD_MS = 25_000;
@@ -48,26 +48,27 @@ export async function openPage(
   return { viewer, token };
 }
 
-async function read(
-  feedUrl: string,
+const read = (
+  url: string,
   { token }: Page,
   path: string,
   kind: string,
   payload: object,
-  signal?: AbortSignal,
-) {
-  const response = await fetch(new URL(path, feedUrl), {
-    method: "POST",
-    headers: { "Content-Type": "application/json", ...bearer(token) },
-    body: JSON.stringify(frame(kind, payload)),
-    signal: AbortSignal.any([
-      AbortSignal.timeout(ANSWER_WITHIN_MS),
-      ...(signal ? [signal] : []),
-    ]),
-  });
-  const text = await response.text();
-  return { status: response.status, text };
-}
+  over?: AbortSignal,
+) =>
+  gate.send(
+    async (signal) => {
+      const response = await fetch(new URL(path, url), {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...bearer(token) },
+        body: JSON.stringify(frame(kind, payload)),
+        signal,
+      });
+      return { status: response.status, text: await response.text() };
+    },
+    ANSWER_WITHIN_MS,
+    over,
+  );
 
 function payloadOf(text: string): Record<string, unknown> {
   const reply: unknown = JSON.parse(text);
@@ -183,7 +184,7 @@ export async function watch(
   }
   async function reload() {
     while (!over.aborted) {
-      await Bun.sleep(reloadMs);
+      await gate.nap(reloadMs, over);
       if (!over.aborted) await open();
     }
   }
@@ -202,7 +203,7 @@ export async function watch(
       if (reply.status !== 200) {
         // The page stays open and asks again from where it was.
         log.refusals.push(String(codeOf(reply.text)));
-        await Bun.sleep(1_000);
+        await gate.nap(1_000, over);
         continue;
       }
       show(askedAt, reply.text);
@@ -210,11 +211,6 @@ export async function watch(
       cursor = typeof next === "string" ? next : await open();
     }
   }
-  try {
-    await Promise.all([follow(await open()), reload()]);
-  } catch (error) {
-    // The end of the run cuts off what a page still waits for.
-    if (!over.aborted) throw error;
-  }
+  await gate.all([open().then(follow), reload()], over);
   return log;
 }

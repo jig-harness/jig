@@ -1,151 +1,533 @@
 {
-  "source": "Atlassian's OpenAPI description of the Jira Cloud platform REST API v3, 1001.0.0-SNAPSHOT-b645a4b125af27868e93be51f0205cb9f3c1026d, reduced to the reads of the Hub",
+  "source": "Atlassian's OpenAPI description of the Jira Cloud platform REST API v3, 1001.0.0-SNAPSHOT-b645a4b125af27868e93be51f0205cb9f3c1026d, reduced to the reads and writes of the stand-in",
   "paths": {
     "/rest/api/3/myself": {
-      "parameters": [
-        {
-          "name": "expand",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        }
-      ],
-      "reply": "User"
+      "GET": {
+        "parameters": [
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "reply": "User"
+      }
+    },
+    "/rest/api/3/mypermissions": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "projectKey",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "projectId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "issueKey",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "issueId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "permissions",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "projectUuid",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "projectConfigurationUuid",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "commentId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "reply": "Permissions"
+      }
     },
     "/rest/api/3/project/{projectIdOrKey}": {
-      "parameters": [
-        {
-          "name": "projectIdOrKey",
-          "in": "path",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "expand",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "properties",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        }
-      ],
-      "reply": "Project"
-    },
-    "/rest/api/3/issue/{issueIdOrKey}": {
-      "parameters": [
-        {
-          "name": "issueIdOrKey",
-          "in": "path",
-          "required": true,
-          "type": "string"
-        },
-        {
-          "name": "fields",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        },
-        {
-          "name": "fieldsByKeys",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "name": "expand",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "properties",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        },
-        {
-          "name": "updateHistory",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "name": "failFast",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        }
-      ],
-      "reply": "IssueBean"
+      "GET": {
+        "parameters": [
+          {
+            "name": "projectIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          }
+        ],
+        "reply": "Project"
+      }
     },
     "/rest/api/3/search/jql": {
-      "parameters": [
-        {
-          "name": "jql",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "nextPageToken",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "maxResults",
-          "in": "query",
-          "required": false,
-          "type": "integer"
-        },
-        {
-          "name": "fields",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        },
-        {
-          "name": "expand",
-          "in": "query",
-          "required": false,
-          "type": "string"
-        },
-        {
-          "name": "properties",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        },
-        {
-          "name": "fieldsByKeys",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "name": "failFast",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        },
-        {
-          "name": "reconcileIssues",
-          "in": "query",
-          "required": false,
-          "type": "array"
-        },
-        {
-          "name": "includeArchivedProjects",
-          "in": "query",
-          "required": false,
-          "type": "boolean"
-        }
-      ],
-      "reply": "SearchAndReconcileResults"
+      "GET": {
+        "parameters": [
+          {
+            "name": "jql",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "nextPageToken",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "maxResults",
+            "in": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          },
+          {
+            "name": "fieldsByKeys",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "failFast",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "reconcileIssues",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          },
+          {
+            "name": "includeArchivedProjects",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "reply": "SearchAndReconcileResults"
+      },
+      "POST": {
+        "parameters": [],
+        "request": "SearchAndReconcileRequestBean",
+        "reply": "SearchAndReconcileResults"
+      }
+    },
+    "/rest/api/3/issue": {
+      "POST": {
+        "parameters": [
+          {
+            "name": "updateHistory",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "preferFieldAssociatedErrors",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "request": "IssueUpdateDetails",
+        "reply": "CreatedIssue"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "fields",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          },
+          {
+            "name": "fieldsByKeys",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "properties",
+            "in": "query",
+            "required": false,
+            "type": "array"
+          },
+          {
+            "name": "updateHistory",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "failFast",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "reply": "IssueBean"
+      },
+      "PUT": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "notifyUsers",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "overrideScreenSecurity",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "overrideEditableFlag",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "returnIssue",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "request": "IssueUpdateDetails"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/assignee": {
+      "PUT": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "request": "User"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/transitions": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "transitionId",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "skipRemoteOnlyCondition",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "includeUnavailableTransitions",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          },
+          {
+            "name": "sortByOpsBarAndStatus",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "reply": "Transitions"
+      },
+      "POST": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "preferFieldAssociatedErrors",
+            "in": "query",
+            "required": false,
+            "type": "boolean"
+          }
+        ],
+        "request": "IssueUpdateDetails"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/changelog": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "startAt",
+            "in": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "maxResults",
+            "in": "query",
+            "required": false,
+            "type": "integer"
+          }
+        ],
+        "reply": "PageBeanChangelog"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/comment": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "startAt",
+            "in": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "maxResults",
+            "in": "query",
+            "required": false,
+            "type": "integer"
+          },
+          {
+            "name": "orderBy",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "reply": "PageOfComments"
+      },
+      "POST": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "expand",
+            "in": "query",
+            "required": false,
+            "type": "string"
+          }
+        ],
+        "request": "Comment",
+        "reply": "Comment"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/comment/{id}": {
+      "DELETE": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/properties": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "reply": "PropertyKeys"
+      }
+    },
+    "/rest/api/3/issue/{issueIdOrKey}/properties/{propertyKey}": {
+      "GET": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "propertyKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ],
+        "reply": "EntityProperty"
+      },
+      "PUT": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "propertyKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ]
+      },
+      "DELETE": {
+        "parameters": [
+          {
+            "name": "issueIdOrKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          },
+          {
+            "name": "propertyKey",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ]
+      }
+    },
+    "/rest/api/3/issueLink": {
+      "POST": {
+        "parameters": [],
+        "request": "LinkIssueRequestJsonBean"
+      }
+    },
+    "/rest/api/3/issueLink/{linkId}": {
+      "DELETE": {
+        "parameters": [
+          {
+            "name": "linkId",
+            "in": "path",
+            "required": true,
+            "type": "string"
+          }
+        ]
+      }
     }
   },
   "schemas": {
@@ -278,6 +660,101 @@
       },
       "type": "object"
     },
+    "Comment": {
+      "additionalProperties": true,
+      "properties": {
+        "author": {
+          "$ref": "#/components/schemas/UserDetails"
+        },
+        "body": {},
+        "created": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "jsdAuthorCanSeeRequest": {
+          "type": "boolean"
+        },
+        "jsdPublic": {
+          "type": "boolean"
+        },
+        "properties": {
+          "items": {
+            "$ref": "#/components/schemas/EntityProperty"
+          },
+          "type": "array"
+        },
+        "renderedBody": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "updateAuthor": {
+          "$ref": "#/components/schemas/UserDetails"
+        },
+        "updated": {
+          "type": "string"
+        },
+        "visibility": {
+          "$ref": "#/components/schemas/Visibility"
+        }
+      },
+      "type": "object"
+    },
+    "CreatedIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "transition": {
+          "$ref": "#/components/schemas/NestedResponse"
+        },
+        "watchers": {
+          "$ref": "#/components/schemas/NestedResponse"
+        }
+      },
+      "type": "object"
+    },
+    "EntityProperty": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {}
+      },
+      "type": "object"
+    },
+    "ErrorCollection": {
+      "additionalProperties": false,
+      "properties": {
+        "errorMessages": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "errors": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "status": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
     "ExpandPrioritySchemePage": {
       "additionalProperties": true,
       "properties": {
@@ -331,6 +808,17 @@
         }
       },
       "required": ["key", "name", "operations", "required", "schema"],
+      "type": "object"
+    },
+    "FieldUpdateOperation": {
+      "additionalProperties": false,
+      "properties": {
+        "add": {},
+        "copy": {},
+        "edit": {},
+        "remove": {},
+        "set": {}
+      },
       "type": "object"
     },
     "Fields": {
@@ -669,6 +1157,37 @@
       },
       "type": "object"
     },
+    "IssueUpdateDetails": {
+      "additionalProperties": true,
+      "properties": {
+        "fields": {
+          "additionalProperties": {},
+          "type": "object"
+        },
+        "historyMetadata": {
+          "$ref": "#/components/schemas/HistoryMetadata"
+        },
+        "properties": {
+          "items": {
+            "$ref": "#/components/schemas/EntityProperty"
+          },
+          "type": "array"
+        },
+        "transition": {
+          "$ref": "#/components/schemas/IssueTransition"
+        },
+        "update": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/components/schemas/FieldUpdateOperation"
+            },
+            "type": "array"
+          },
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "IssueUpdateMetadata": {
       "properties": {
         "fields": {
@@ -736,6 +1255,25 @@
       },
       "type": "object"
     },
+    "LinkIssueRequestJsonBean": {
+      "additionalProperties": false,
+      "properties": {
+        "comment": {
+          "$ref": "#/components/schemas/Comment"
+        },
+        "inwardIssue": {
+          "$ref": "#/components/schemas/LinkedIssue"
+        },
+        "outwardIssue": {
+          "$ref": "#/components/schemas/LinkedIssue"
+        },
+        "type": {
+          "$ref": "#/components/schemas/IssueLinkType"
+        }
+      },
+      "required": ["inwardIssue", "outwardIssue", "type"],
+      "type": "object"
+    },
     "LinkedIssue": {
       "additionalProperties": false,
       "properties": {
@@ -762,12 +1300,57 @@
       "additionalProperties": false,
       "type": "object"
     },
+    "NestedResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "errorCollection": {
+          "$ref": "#/components/schemas/ErrorCollection"
+        },
+        "status": {
+          "type": "integer"
+        },
+        "warningCollection": {
+          "$ref": "#/components/schemas/WarningCollection"
+        }
+      },
+      "type": "object"
+    },
     "Operations": {
       "additionalProperties": true,
       "properties": {
         "linkGroups": {
           "items": {
             "$ref": "#/components/schemas/LinkGroup"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PageBeanChangelog": {
+      "additionalProperties": false,
+      "properties": {
+        "isLast": {
+          "type": "boolean"
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "nextPage": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        },
+        "startAt": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        },
+        "values": {
+          "items": {
+            "$ref": "#/components/schemas/Changelog"
           },
           "type": "array"
         }
@@ -791,6 +1374,39 @@
         },
         "total": {
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "PageOfComments": {
+      "additionalProperties": true,
+      "properties": {
+        "comments": {
+          "items": {
+            "$ref": "#/components/schemas/Comment"
+          },
+          "type": "array"
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "startAt": {
+          "type": "integer"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Permissions": {
+      "additionalProperties": false,
+      "properties": {
+        "permissions": {
+          "additionalProperties": {
+            "$ref": "#/components/schemas/UserPermission"
+          },
+          "type": "object"
         }
       },
       "type": "object"
@@ -1133,6 +1749,30 @@
       },
       "type": "object"
     },
+    "PropertyKey": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "self": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "PropertyKeys": {
+      "additionalProperties": false,
+      "properties": {
+        "keys": {
+          "items": {
+            "$ref": "#/components/schemas/PropertyKey"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "Resolution": {
       "additionalProperties": false,
       "properties": {
@@ -1160,6 +1800,48 @@
         "type": {
           "enum": ["PROJECT", "TEMPLATE"],
           "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SearchAndReconcileRequestBean": {
+      "additionalProperties": false,
+      "properties": {
+        "expand": {
+          "type": "string"
+        },
+        "fields": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fieldsByKeys": {
+          "type": "boolean"
+        },
+        "includeArchivedProjects": {
+          "type": "boolean"
+        },
+        "jql": {
+          "type": "string"
+        },
+        "maxResults": {
+          "type": "integer"
+        },
+        "nextPageToken": {
+          "type": "string"
+        },
+        "properties": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reconcileIssues": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array"
         }
       },
       "type": "object"
@@ -1416,6 +2098,21 @@
       },
       "type": "object"
     },
+    "Transitions": {
+      "additionalProperties": false,
+      "properties": {
+        "expand": {
+          "type": "string"
+        },
+        "transitions": {
+          "items": {
+            "$ref": "#/components/schemas/IssueTransition"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "UpdatedProjectCategory": {
       "additionalProperties": false,
       "properties": {
@@ -1525,6 +2222,34 @@
       },
       "type": "object"
     },
+    "UserPermission": {
+      "additionalProperties": true,
+      "properties": {
+        "deprecatedKey": {
+          "type": "boolean"
+        },
+        "description": {
+          "type": "string"
+        },
+        "havePermission": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "type": {
+          "enum": ["GLOBAL", "PROJECT"],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
     "Version": {
       "additionalProperties": false,
       "properties": {
@@ -1626,6 +2351,35 @@
         },
         "unmapped": {
           "type": "integer"
+        }
+      },
+      "type": "object"
+    },
+    "Visibility": {
+      "additionalProperties": true,
+      "properties": {
+        "identifier": {
+          "nullable": true,
+          "type": "string"
+        },
+        "type": {
+          "enum": ["group", "role"],
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "WarningCollection": {
+      "additionalProperties": false,
+      "properties": {
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
         }
       },
       "type": "object"

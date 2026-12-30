@@ -7,8 +7,11 @@ const names = [
   "Node",
   "HTMLElement",
   "Event",
+  "KeyboardEvent",
+  "history",
   "location",
   "matchMedia",
+  "scrollTo",
   "window",
 ] as const;
 
@@ -23,7 +26,9 @@ export function openDocument(): () => Promise<void> {
     Object.defineProperty(globalThis, name, {
       configurable: true,
       value:
-        name === "matchMedia" ? window.matchMedia.bind(window) : window[name],
+        name === "matchMedia" || name === "scrollTo"
+          ? window[name].bind(window)
+          : window[name],
     });
   return async () => {
     for (const [name, original] of originals) {

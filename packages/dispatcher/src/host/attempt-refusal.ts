@@ -23,10 +23,12 @@ export type Decline = {
   readonly legacy: "refused" | "no-runner" | "interrupted";
 };
 
+const UNAVAILABLE = "An eligible account is unavailable.";
+
 export class OfferMismatch extends ProgramFailed {}
 
 export function offerRefusals(
-  { config, refuses, log, linear, ledger, testPostgresReady }: HostPorts,
+  { config, refuses, log, linear, ledger, disk, testPostgresReady }: HostPorts,
   seats: Seats,
   runners: AttemptRunners,
   place: (
@@ -105,7 +107,14 @@ export function offerRefusals(
     const policy = refuses?.(offer);
     if (policy !== undefined) return refuse(offer, "policy-refused", policy);
     if (config.isPaused())
-      return refuse(offer, "draining", "The host is paused", "no-runner");
+      return refuse(
+        offer,
+        "draining",
+        disk.waiting().length
+          ? "The disk refuses writes"
+          : "The host is paused",
+        "no-runner",
+      );
     return undefined;
   }
 
@@ -135,6 +144,15 @@ export function offerRefusals(
       error instanceof OfferMismatch ? "tool-mismatch" : "policy-refused",
       error.message,
     );
+  }
+
+  /** Why every account that fits must wait. What the Hub keeps back is named
+   * first: only the administrator's settings or a new day end that. */
+  function accountWait(candidates: readonly Runner[], detail = UNAVAILABLE) {
+    const capped = runners.spendCapOn(candidates);
+    if (capped) return capped;
+    const kept = runners.keptBackOf(candidates);
+    return kept ? clip(`${kept}. ${detail}`, REASON_LIMIT) : detail;
   }
 
   function unavailableRunner(
@@ -172,13 +190,10 @@ export function offerRefusals(
       reason === "account-wall"
         ? candidates.map(({ name }) => name)
         : undefined;
-    const capped = accounts && runners.spendCapOn(candidates);
     if (
       place(
         workId,
-        capped ??
-          detail ??
-          (accounts ? "An eligible account is unavailable." : undefined),
+        accounts ? accountWait(candidates, detail) : detail,
         untilMs,
         accounts,
       ) &&

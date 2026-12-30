@@ -11,13 +11,13 @@ import {
   bool,
   boundedString,
   closed,
+  described,
   IDENTIFIER_PATTERN,
   listOf,
   literal,
   nullable,
   oneOf,
   type ReadShape,
-  type ShapeReader,
   safeInt,
   text,
 } from "./rolling-upgrade/shape.ts";
@@ -54,12 +54,20 @@ const MESSAGE_ID = /^msg_[0-9a-f]{32}$/;
 const note = boundedString(1, MAX_INBOX_NOTE);
 const epochMs = safeInt(0, MAX_EPOCH_MS);
 
-const bodyText: ShapeReader<string> = (value, at) =>
-  typeof value === "string" &&
-  value.trim().length > 0 &&
-  utf8.encode(value).length <= MAX_INBOX_TEXT_BYTES
-    ? { ok: true, value }
-    : { ok: false, at };
+const bodyText = described<string>(
+  (value, at) =>
+    typeof value === "string" &&
+    value.trim().length > 0 &&
+    utf8.encode(value).length <= MAX_INBOX_TEXT_BYTES
+      ? { ok: true, value }
+      : { ok: false, at },
+  () => ({
+    type: "string",
+    pattern: "\\S",
+    maxLength: MAX_INBOX_TEXT_BYTES,
+    description: `At most ${MAX_INBOX_TEXT_BYTES} bytes in UTF-8, so fewer characters than that when some take more than one byte`,
+  }),
+);
 
 /** What every message states. */
 const REQUIRED = {
@@ -176,10 +184,16 @@ export const INBOX_POST_ROUTE = {
   version: 1,
   idempotencyClass: "keyed-replay",
   capabilities: ["work.operate"],
-  request: { kind: "inbox.post", check: isInboxPostRequest },
-  replies: [{ kind: "inbox.post", check: isInboxPostReply }],
+  request: {
+    kind: "inbox.post",
+    check: isInboxPostRequest,
+    schema: POST_REQUEST.schema,
+  },
+  replies: [
+    { kind: "inbox.post", check: isInboxPostReply, schema: POST_REPLY.schema },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;
 
 export const INBOX_LIST_ROUTE = {
   name: "inbox.list",
@@ -188,10 +202,16 @@ export const INBOX_LIST_ROUTE = {
   version: 1,
   idempotencyClass: "read-idempotent",
   capabilities: ["work.read"],
-  request: { kind: "inbox.list", check: isInboxListRequest },
-  replies: [{ kind: "inbox.list", check: isInboxListReply }],
+  request: {
+    kind: "inbox.list",
+    check: isInboxListRequest,
+    schema: LIST_REQUEST.schema,
+  },
+  replies: [
+    { kind: "inbox.list", check: isInboxListReply, schema: LIST_REPLY.schema },
+  ],
   deliveries: [],
-} satisfies RouteBinding;
+} as const satisfies RouteBinding;
 
 export const INBOX_ROUTES = {
   [INBOX_POST_ROUTE.name]: INBOX_POST_ROUTE,

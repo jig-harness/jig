@@ -37,7 +37,7 @@ import {
   reviewerApp,
 } from "../../../../../../plugin/shared/drive/overlay.ts";
 import { ghCallTimeoutSeconds } from "../../../../../../plugin/shared/drive/proc.ts";
-import { REVIEWER_CHECK } from "./status/evidence.ts";
+import { reviewerCheck } from "./judgment-policy.ts";
 import {
   type TrustedList,
   trustedAutomationOf,
@@ -60,7 +60,7 @@ function driveRules(): ReadyRules {
   const app = reviewerApp();
   return {
     reviewerApp: app === "" ? null : app,
-    reviewerCheck: REVIEWER_CHECK,
+    reviewerCheck: reviewerCheck(),
     ciHoldLabel: ciHoldLabelSetting() ?? null,
   };
 }

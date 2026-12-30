@@ -76,6 +76,8 @@ CSV
 TSV
 PHP
 PNG
+PDF
+WebRTC
 # licence identifiers, and the licence file's name
 LICENSE
 ISC
@@ -105,6 +107,8 @@ SIGTERM
 MiB
 KiB
 GiB
+MB
+GB
 
 # issue size values (extra large), as a size facet spells them
 XL

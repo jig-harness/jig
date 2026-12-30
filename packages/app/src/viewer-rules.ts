@@ -113,11 +113,12 @@ export const INBOX_PAGES_MAX = 10;
 // Health carries no rows, so a longer health snapshot is a fault in the reply.
 export const healthPages = 20;
 
-/** Host capacity carries no work rows, so a feed update leaves it usable. */
 export function workReadKind(kind: string): boolean {
   return kind === "work.list" || kind === "work.show";
 }
 
+/** Host capacity carries no work rows, so a feed update leaves it usable. The
+ * kept choice of repositories comes before the first list, which waits for it. */
 export function readable(
   kind: string,
   phase: string,
@@ -126,7 +127,8 @@ export function readable(
   return (
     phase === "live" ||
     (phase === "catching-up" &&
-      (kind === "host.capacity" || (parallelWork && workReadKind(kind))))
+      (kind === "host.capacity" ||
+        (parallelWork && (workReadKind(kind) || kind === "working-set"))))
   );
 }
 

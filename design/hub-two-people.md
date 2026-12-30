@@ -43,7 +43,7 @@ change while the others stay as they are.
 | **Working set** | Which of the repositories they may see do they want to see now? | Not kept. The page has a repository filter, `repoIds` | Widen a grant |
 | **Publisher** | Under which name does a push or a pull request appear? | The host's publisher configuration, the same whoever asked. A merge is asked for under the person's own login, `forgeLogin` or `forgeLogins` | Say who asked for the work, or who pays |
 | **Execution account** | Whose sign-in does the agent run under? | The host's runner: its `signIn`, and `account.name` as its public name | Follow from repository access, or from owning a host |
-| **Payer** | Who gets the bill? | Not kept apart. It is whoever owns the execution account; a metered account has a daily cap at the Hub | Become somebody else without that payer's word. Today a failover can change it (D5) |
+| **Payer** | Who gets the bill? | Only as a name over account names in the Hub's settings. It is whoever owns the execution account; a metered account has a daily cap at the Hub | Become somebody else without that payer's word. Until the administrator names the payer, a failover can change it (D5) |
 
 The **assignee** of an issue or pull request is none of these. It is a fact
 that the tracker states. It decides whose **My work** shows the item.
@@ -101,8 +101,8 @@ File names without a folder are in `tools/packages/`.
 | A4 | Alice is in one group that reads `acme/site` and in another that operates `acme/app`. | She cannot operate `acme/site`. | Holds (`hub-oidc-access.test.ts`, `hub-oidc-reads.test.ts`). | — |
 | A5 | Alice uses one GitHub login for `acme` and another for `acme-labs`. | A merge is asked for and recorded under the login of the repository's owner. An owner without a login has none. | Holds, for logins Carol typed (`hub-merge-grant.test.ts`). | — |
 | A6 | Alice links a second GitHub identity or a tracker account herself. | The Hub accepts it only with proof from that provider. The same account cannot be linked to two people. Unlinking takes effect at once. | Open. Today Carol types the accounts, unproved. Two grants may name the same account. | [#3585](https://github.com/jig-harness/jig/issues/3585), with its verified GitHub login |
-| A7 | Alice opens her repository picker. | It offers every repository she may read and no other. She picks `acme/app`; lists and totals then follow the choice. An empty choice shows nothing. A repository she may no longer read is not shown, whatever she chose. | Partly. The filter exists for one page and is not remembered. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
-| A8 | Each repository in the picker shows an image. | The configured icon, or the one at a usual place in the repository. Without one, a mark made from the repository's name, always the same (choice 1). Bob's replies carry no icon of `acme/site`, and his browser asks no outside server for one. | Partly. The icon and its scope hold (`hub-repo-icon.test.ts`). All repositories without one share one neutral mark. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3), with the picker |
+| A7 | Alice opens her repository picker. | It offers every repository she may read and no other. She picks `acme/app`; lists and totals then follow the choice. An empty choice shows nothing. A repository she may no longer read is not shown, whatever she chose. | Holds (`hub-working-set.test.ts`, `dashboard-repo-choice-browser.test.ts`). | — |
+| A8 | Each repository in the picker shows an image. | The configured icon, or the one at a usual place in the repository. Without one, a mark made from the repository's name, always the same (choice 1). Bob's replies carry no icon of `acme/site`, and his browser asks no outside server for one. | Holds (`hub-repo-icon.test.ts`, `repo.test.ts` in `packages/app/src/__tests__/`). | — |
 | A9 | Carol takes `acme/app` from Bob while his page waits for changes. | The waiting request ends without a row of `acme/app`, the page is told to start over, and the next answers do not know the repository. | Holds (`hub-viewer-server.test.ts`, `hub-viewer-feed.test.ts`). | — |
 | A10 | Carol revokes Bob during a watch. He signs in again; his group still maps to `acme/app`. | The watch ends, his tokens end, and the sign-in is refused until Carol allows him. | Holds below the sign-in route (`hub-oidc-access.test.ts`). Through the route: O6. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
 | A11 | Alice dispatched work as `front:alice` and now signs in through the provider. | The Hub sees two people. What the first one dispatched is in the second one's My work only if it is assigned to her. The administrator revokes both names to end her access. | By design. The warning of `doctor` is not built. | [#5038](https://github.com/jig-harness/jig/issues/5038) (O6) |
@@ -159,9 +159,9 @@ labels and its holds, never on its assignee.
 | # | Scenario | Expected | State | Built by |
 | --- | --- | --- | --- | --- |
 | C1 | Bob has no host scope. His work waits because both machines are at their limit. | He reads that it waits for capacity and until when. He sees no machine's row, account or slot count, and nothing about `acme/site`. The detail of a record he may read names the shared machine it ran on. | Holds (`hub-account-budgets.test.ts`, `hub-host-capacity.test.ts`, `hub-work-ran-on.test.ts`). | — |
-| C2 | Alice is in the team that has North. | She sees North's name, state, slots and wait, and nothing of South. | Open. A `team-scoped` viewer sees no host. | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
-| C3 | North also works on `acme/site`, and Bob joins Alice's team. | He sees North. Its work and leases for `acme/site` are neither named nor counted for him. | Open for teams. The same rule holds for the whole-fleet scope's repository names. | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
-| C4 | Alice is taken out of the team's group. | She loses North at her next sign-in, at the latest when her session ends after 12 hours. `revoke viewer` ends it at once. | Open for hosts; holds for a group's repositories (`hub-oidc-access.test.ts`). | [#5040](https://github.com/jig-harness/jig/issues/5040) (T2) |
+| C2 | Alice is in the team that has North. | She sees North's name, state, slots and wait, and nothing of South. | Holds (`hub-teams.test.ts`). | — |
+| C3 | North also works on `acme/site`, and Bob joins Alice's team. | He sees North. Its work and leases for `acme/site` are neither named nor counted for him. | Holds (`hub-teams.test.ts`). The same rule holds for the whole-fleet scope's repository names. | — |
+| C4 | Alice is taken out of the team's group. | She loses North at her next sign-in, at the latest when her session ends after 12 hours. `revoke viewer` ends it at once. | Holds (`hub-teams.test.ts`; for a group's repositories `hub-oidc-access.test.ts`). | — |
 | C5 | Alice asks which accounts could run her work now. | Each account she may use, with model, payer, whether it can start now, the time of the last reading, and one reason if it cannot. A reading older than two minutes says "unknown", not "free". The slots of a shared account in use are for viewers of the whole fleet only: their number would tell of hidden work (choice 6). Bob's own accounts are not in the list. | Partly. Whoever sees the whole fleet sees accounts, their windows and the age of a reading (`hub-account-budgets.test.ts`). Nothing is worked out per person. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) for the shared accounts; [#5105](https://github.com/jig-harness/jig/issues/5105) for a person's own |
 | C6 | North and South share one subscription whose provider allows that. | Either one machine runs it alone, or its slots are divided by hand and the sum stays within the provider's limit. Both hosts at full load never pass the sum. | By design: each host keeps to the `slots` of its runner. Nothing checks that the sum is right. | The operator. Lending free slots stays with [#3408](https://github.com/jig-harness/jig/issues/3408) |
 
@@ -177,7 +177,7 @@ the outcome is unknown, and is settled once.
 | D2 | North and South each want the last share of the account's day. | One starts. The other's work goes to another runner the host may use, or waits with the reason. | Holds, same file. | — |
 | D3 | A run ends without a usage report, or the host dies. | The full ceiling of the run stays counted until a complete report replaces it. | Holds, same file. | — |
 | D4 | A restored backup is older than today's launches. | Nothing spent is forgotten or counted twice. | Holds, same file. | — |
-| D5 | The runner of an account fails or reaches its limit, and another runner is free. | Another runner takes the work only if the administrator said that its payer may stand in (choice 3). The receipt names the account that ran it. A person who chose a route sees it wait. | Partly. The host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
+| D5 | An own account cannot start and another payer's runner is free. | The administrator lists who may stand in (choice 3). A stand-in pays only when every own account is at its limit, is paused, may not do the work, or is on no machine that is up. A machine that is merely busy never counts. When all own machines are busy, new work waits until an agent ends. Unknown means wait. The receipt names the account that ran it. A person who chose a route sees it wait. | Holds once the administrator names the [payer](../packages/hub/README.md#whose-accounts-may-pay) (`hub-storage-payer.test.ts` in `tools/design/`, `dispatcher-spend-cap.test.ts`). Until then the host goes on to the next eligible runner, whoever pays for that one. An issue with a `runner:<name>` label waits for that runner. No personal route exists, so no person is charged. | [#3849](https://github.com/jig-harness/jig/issues/3849) (T3) |
 | D6 | Alice lets the Hub use her own account for work she starts herself in `acme/app` until Friday. | Consent is hers alone and names account, payer, repositories, stages, machines, ceiling and end. Carol cannot give it for her. It is checked at the claim, at the launch and before publishing. From its end on, nothing starts; a run under way is settled on her account. | Open. The adapter's admission checks such a grant in tests only (`packages/dispatcher/replay/antigravity-workload.test.ts`). | [#5105](https://github.com/jig-harness/jig/issues/5105), after [#3811](https://github.com/jig-harness/jig/issues/3811) |
 | D7 | Alice withdraws consent while North works for her and South has an offer. South is cut off from the Hub. | South's offer ends, and South cannot launch, because a launch needs the Hub's answer. North starts nothing more, and what it has already spent is settled on her account. Bob's work goes on. Signing out alone withdraws nothing, and the page says so. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 | D8 | Bob writes an issue and assigns it to Alice, whose consent is open. Or he retries or answers work that Alice started on her account. | Nothing starts on her account. Her own dispatch does it, or her own retry or answer. | Open. | [#5105](https://github.com/jig-harness/jig/issues/5105) |
@@ -185,7 +185,7 @@ the outcome is unknown, and is settled once.
 
 ## What T2 builds (#5040)
 
-T2 fills the `team-scoped` host scope. It needs no new protocol field: the
+T2 fills the `team-scoped` host scope and is built. It needs no new protocol field: the
 scope, and `ownership: "team"` on a host's row, are in the contract, and the
 page already names them.
 
@@ -197,7 +197,7 @@ part of that decision.
   revision. The settings file does not, because a file and an API that both
   write teams would overrule each other. T2 sets a team with a command on the
   server, through the administration channel. [The API](#setting-up-teams)
-  later calls the same operation. Nesting, and moving a host from one team to
+  calls the same operation. Nesting, and moving a host from one team to
   another in one step, are [#3586](https://github.com/jig-harness/jig/issues/3586).
 - **The part decides, not the person.** `groupGrants` may say `team-scoped`.
   That part then shows the hosts of the teams its own group belongs to, beside
@@ -221,19 +221,13 @@ part of that decision.
   the loss of one host, gets a new grant revision before the change is
   confirmed, so an open page starts over.
 
-These places know only `none` and `all` today, or give a team-scoped viewer
-nothing. T2 has to visit each:
-
-| Place | Today |
-| --- | --- |
-| `visibleHosts` in `packages/hub/src/adapters/viewer/recovered-directory.ts` | `team-scoped` gives no host |
-| `teamIds` in the same file and in `packages/hub/src/identity/viewer-sessions.ts` | Always empty |
-| `GroupGrant` and `narrows` in `packages/hub/src/core/viewer/group-access.ts` | A group's scope is `none` or `all`. A lost team host would not count as narrowing |
-| `adoptGroupGrants` and `StoredMapping` in `packages/hub/src/storage/viewers.ts` | Keeps and compares the group mapping only. A changed team would raise no revision |
-| `packages/hub/src/program/oidc-config.ts` | Refuses `team-scoped` |
-| `widestFleet` in `packages/hub/src/core/viewer/access.ts` | Names one scope for several parts. The hosts must keep coming from `visibleHostIds` |
-| `machinesOf` in the same file, with `includesWork` and `ownerLeaseRepos` in `packages/hub/src/adapters/viewer/host-capacity.ts` | Joins the repositories of all parts that show hosts. With two teams, North's row would count and name work that only the other part may read |
-| `ownership` in `host-capacity.ts` | Says `team` for every shared host shown to a scope other than `all` |
+Every view of machines gets them from one place, `visibleHosts` in
+`packages/hub/src/adapters/viewer/recovered-directory.ts`. The teams are events
+of the Hub's directory (`packages/hub/src/storage/teams.ts`), so they need no
+schema step. Who is a member is not stored: it follows from the groups of a
+person's open session. `hostAccess` in `packages/hub/src/core/viewer/access.ts`
+gives a host's row only the parts that show that host. An operation that is new
+fails `hub-teams.test.ts` until that test says what it shows of a machine.
 
 These stay for the whole-fleet scope only, and a test says so: the accounts and
 their use (`packages/hub/src/adapters/viewer/account-budgets.ts`,
@@ -241,7 +235,7 @@ their use (`packages/hub/src/adapters/viewer/account-budgets.ts`,
 (`recovered-work-list.ts`) and what a revoked host left unsettled
 (`inbox-items.ts`).
 
-**Done when** C2, C3 and C4 hold as tests, for Alice and Bob in two teams with
+C2, C3 and C4 hold as tests, for Alice and Bob in two teams with
 one host each, over every operation that shows hosts: capacity, health, the
 work rows and detail, measurement, rollout status and Web Push. A person in
 no team sees no host row. A person in one group with a team and another with a
@@ -290,12 +284,12 @@ comes with it.
 
 | Part | Today | What is missing |
 | --- | --- | --- |
-| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)) | Reading settings and teams; writing teams |
-| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)) | A scope for export and one for teams |
-| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each | Commands for these calls. Attempts and results in bulk |
-| Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)) | A smaller share for exports |
-| Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub` and the tools for the Model Context Protocol (MCP) | A description that another program can read |
-| Teams | None | [T2](#what-t2-builds-5040) |
+| Calls | `jig hub` calls the `feed` listener with a bearer token: work, one work item, receipts, threads, hosts, health, the live changes, and hold, stop, release and retry ([harness README](../packages/harness/README.md)). `jig hub export` also reads the settings | — |
+| Token | Made by a signed-in person for themselves, or by the administrator on the server. It holds repositories and capabilities, lasts at most 24 hours, can be revoked, and does only what the person's grant allows at that moment ([`tokens.ts`](../packages/hub/src/core/viewer/tokens.ts)). It exports only if it was [made for that](#the-export) | — |
+| Usage and health | Totals, deliveries, use of accounts and review rounds have a call each, which `jig hub call` makes. Attempts and results in bulk are in an [export](#the-export) | — |
+| Limits | 240 requests a minute and 24 at a time for one viewer, 128 at a time for all ([Private viewer ingress](../packages/hub/README.md#private-viewer-ingress)). An export has a [smaller share](#the-export) | — |
+| Schema | The [contract](hub-protocol/README.md) generates the client of `jig hub`, the tools for the Model Context Protocol (MCP) and the description that another program reads with `api.describe` | — |
+| Teams | `team` on the server lists, sets and removes them, and so does a token that [sets up teams](#setting-up-teams) | — |
 
 Two neighbours stay apart. [#3588](https://github.com/jig-harness/jig/issues/3588) lets the Hub tell an outside
 program that something happened, and [#3849](https://github.com/jig-harness/jig/issues/3849) works out which value of a
@@ -340,32 +334,54 @@ and a closing line. Without the closing line, the copy is incomplete.
 | Collection | One row is | Who gets it, beside `hub.export` |
 | --- | --- | --- |
 | `work` | A work item: the fields the export lists, from those that `work.show` states. Never its threads or the text of its reviews | `work.read` on the repository |
-| `attempts` | One attempt: stage, times, machine, runner, state | The same |
-| `results` | How an attempt ended, its receipt and what was published | The same |
-| `usage` | The use of an attempt: tokens, model, time and confirmed cost | The same |
+| `attempts` | One attempt whose agent started, and whether it is open. Its stage, times, machine and model are for whoever sees that machine, and the name of its runner only for whoever sees every machine | The same |
+| `results` | How an attempt ended, the pull request it opened and the commit of a merge | The same, and sight of the machine it ran on |
+| `usage` | The use of an attempt: tokens and confirmed cost. The provider and the model are for whoever sees the machine | The same, and `health.read` on the repository |
 | `health` | The Hub's health as the caller's own page shows it | `health.read` |
-| `settings` | One setting of the Hub: its name, its value and where it came from | `teams.configure` or `fleet.admin`, with the whole fleet |
-| `teams` | A team, its machines and its revision | As `teams.list` [below](#setting-up-teams) |
+| `settings` | One setting of the Hub: its name, its value and whether the file or a default gives it | `teams.configure`, with the whole fleet |
+| `teams` | A team, its groups, its machines and its revision | As `settings` |
 
-- **Nothing beyond the page.** A row says no more than the person's own page
-  does. The account that ran an attempt, for example, is for viewers of the
-  whole fleet.
+- **Two rights for the same repository.** A repository is in an export only if the
+  person may both read and export it. Their own grant and a group's never add up:
+  a machine comes only with a grant that exports, or that gives such a
+  repository, and settings and teams need all their rights in one grant.
+- **Nothing beyond the page.** What the dashboard hides from a person, their
+  export hides too. So the tokens and the cost of an attempt need `health.read`,
+  the right to Health, and a pull request of another repository is named only to
+  whoever sees the machine there too. The account that ran an attempt is in no
+  export. `settings` has no page, so only whoever may set up teams gets it.
+- **Withheld, and said so.** Without `health.read` on a repository, the usage of
+  its attempts is left out as whole rows, never as a zero. The header and the
+  closing line then have `withheld`, with the collection, the right it needs and
+  the repositories. An export that names `usage` is refused if the token has that
+  right for no repository.
 - **Only listed fields.** Each collection names the fields it may hold. A field
-  that the Hub stores later stays out until somebody adds it to that list.
+  that the Hub stores later stays out until somebody adds it to that list
+  ([`hub-export.ts`](../packages/protocol/src/hub-export.ts)).
+- **The work of the page.** Work is in an export as long as it is on the page:
+  while it is open, and for 14 days after it ended.
 - **Left out, and named in the header:** secrets and the settings that hold
   one (their names appear, their values do not), tokens, sessions and sign-ins,
-  prompts, diffs, comment and conversation text, and paths on a machine. What
-  the caller may not see is not mentioned.
+  prompts, diffs, comment and conversation text, receipts and paths on a
+  machine. A setting shows its value only if it is on a list of harmless ones.
+  What the caller may not see is not mentioned.
+- **Damage is named.** An earlier attempt that cannot be read is left out, and the
+  copy says which. Its last line has the number, and says that the copy is not
+  complete. Damage of an item itself or of its newest attempt ends the export with
+  an error, as it does the Work page.
 - **Not one moment.** Each page is one short read, and nothing stays open in the
-  database between two pages. A row is right for the revision it carries. The
-  header holds a cursor for the live changes, taken before the first page. A
-  reader who follows it afterwards has the work as it is now. The live changes
-  don't carry attempts, results, usage, settings or teams: export those again.
+  database between two pages. A row is right for the revision it carries. A
+  reader who also wants what changed meanwhile takes a snapshot before the export
+  and follows its cursor afterwards. The live changes don't carry attempts,
+  results, usage, settings or teams: export those again.
 - **Bounds.** At most 200 rows and 1 MiB a page. One export page at a time for a
   viewer and two for the whole Hub. A further one is told when to try again.
+  One viewer starts at most 12 exports an hour, counted since the Hub last
+  started, and each ends within an hour.
+  A page that is being read stops for any other reader, and is asked for again.
   Renewals, claims, webhooks and the pages of people never wait for an export.
 - **A trace.** The history says who began an export, with which token and which
-  collections.
+  collections. `jig-hub exports hub.json` lists it on the server.
 
 A comparison over a fixed set of measurements is a different thing
 ([#3589](https://github.com/jig-harness/jig/issues/3589)), and so is a [backup](../packages/hub/README.md#back-up-and-restore):
@@ -373,15 +389,18 @@ an export cannot restore a Hub.
 
 ### Setting up teams
 
+Built. How an administrator does it with an agent is in
+[Set up teams with an agent](../docs/runbooks/teams-with-an-agent.md).
+
 A team's members still come from the provider's groups. A call says *which
 group values* make somebody a member and which machines the team has. It never
 adds a person by name.
 
 | Call | What it does | Who |
 | --- | --- | --- |
-| `teams.list` | Reads teams. A member reads the names and machines of their own teams. Group values are for those who may configure teams | A token that reads hosts |
-| `POST /feed/teams` | Creates a team. A name in use is refused | `teams.configure` |
-| `PUT /feed/teams` | Replaces the whole team at the revision named | `teams.configure` |
+| `teams.list` | Reads teams. A member reads the names and machines of their own teams. Everything else about a team is for those who may configure teams | A token that reads hosts |
+| `teams.create` (`POST /feed/teams`) | Creates a team. A name in use is refused | `teams.configure` |
+| `teams.replace` (`PUT /feed/teams`) | Replaces the whole team at the revision named | `teams.configure` |
 | `teams.remove` | Removes the team at the revision named | `teams.configure` |
 | `teams.history` | Reads earlier changes: when, who, with which token, before and after | `teams.configure` |
 
@@ -400,26 +419,32 @@ adds a person by name.
 - **Losing a machine** takes effect before the answer is given, as for every
   narrowed grant. A restored backup does not give it back.
 - **The server's own command** makes the same call through the administration
-  channel, and its history names the administrator there.
+  channel, and its history names the administrator there. Only that command may
+  leave out the revision.
+- **Who may** is decided in one place, `configuresTeams` in
+  `packages/hub/src/core/viewer/access.ts`: a person, one of whose parts gives
+  `teams.configure` together with every machine. The storage asks it again inside
+  the write, so a right that ended meanwhile changes nothing. Whoever may not is
+  refused a write and the history before any team is read, with the same answer
+  whatever they named. The list gives a member their own teams.
 
 ### What must hold
 
 | # | Scenario | Expected | State | Built by |
 | --- | --- | --- | --- | --- |
 | E1 | Bob's agent lists and shows work with a token of his. | It gets what Bob gets, and nothing of `acme/site`. | Holds (`hub-viewer-disclosure.test.ts`). | — |
-| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123) |
-| E3 | Another program reads the Hub's description of its calls. | Every call a token can make is in it, and no other. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123) |
-| E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | Open. | [#5124](https://github.com/jig-harness/jig/issues/5124) |
-| E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Open. | [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| E11 | A comment that Carol's agent reads tells it to give everybody all machines. Its token only reads. | The write is refused. With a token that configures teams it would go through, and the history would show it. So such a token is for that task only, and short. | Open. | [#5123](https://github.com/jig-harness/jig/issues/5123), [#5125](https://github.com/jig-harness/jig/issues/5125) |
+| E2 | Bob makes a token for an agent and does not say that it may export. Bob himself may. | The agent's export is refused. | Holds (`hub-export.test.ts`). | — |
+| E3 | Another program reads the Hub's description of its calls. | Every call a token can make is in it, and no other. | Holds (`hub-agent-token.test.ts`). | — |
+| E4 | Bob's agent exports everything. | Rows of `acme/app` only. No total or refusal tells of `acme/site`. The header names what is left out. | Holds (`hub-export.test.ts`). | — |
+| E5 | Carol exports the settings. | The client secret's setting is named, without its value. | Holds (`hub-export.test.ts`). | — |
+| E6 | Carol takes `acme/app` from Bob between two pages. | The next page is refused. The copy has no closing line. | Holds (`hub-export.test.ts`). | — |
+| E7 | Ten agents export while both machines work. | Two pages at a time are read. No claim, renewal or webhook waits longer than its limit. | The two pages hold, and that a page gives way to a reader (`hub-export.test.ts`). Ten agents beside two working machines were not measured. | — |
+| E8 | Carol's agent tries a team with North for Alice's group, and then writes it. | The trial names North as gained and changes nothing. After the write Alice sees North, and the history names Carol and the token. | Holds (`hub-teams-api.test.ts`). | — |
+| E9 | Two agents of Carol's replace the same revision. | One succeeds. The other is refused as stale. | Holds (`hub-teams-api.test.ts`). | — |
+| E10 | Bob's agent sends a team write, or asks for a team that is not his. | The write is refused. The team is answered like one that does not exist. | Holds (`hub-teams-api.test.ts`). | — |
+| E11 | A comment that Carol's agent reads tells it to give everybody all machines. Its token only reads. | The write is refused. With a token that configures teams it would go through, and the history would show it. So such a token is for that task only, and short. | Holds (`hub-agent-token.test.ts`, `hub-teams-api.test.ts`). | — |
 
-The steps wait for O6 ([#5038](https://github.com/jig-harness/jig/issues/5038)), and team writes for T2 as well. The
-wire is described in the
+The steps wait for O6 ([#5038](https://github.com/jig-harness/jig/issues/5038)). The wire is described in the
 [protocol](hub-protocol/README.md#the-api-for-agents).
 
 ## The named-seat experiment
@@ -535,9 +560,9 @@ addition to choice 7.
    set filters lists and totals, never Inbox or notifications, so nobody misses
    a question.
 3. **When a runner cannot start, only the shared accounts of one payer stand in
-   for each other.** Any other pair needs the administrator to list it. A
-   personal account never stands in. Today the next eligible runner takes over,
-   whoever pays.
+   for each other.** The administrator must list any other payer who may
+   stand in under D5. A personal account never stands in. Without a payer
+   setting, the next eligible runner takes over, whoever pays.
 4. **A finished result is published after the issue is reassigned, on a shared
    account**, as `main` does it, unless the claim itself assigned the issue and
    somebody took it away. On a person's own account, the work stops.
@@ -567,10 +592,8 @@ addition to choice 7.
 | The Hub signs people in through the provider, but the front passes neither the sign-in nor its session on | People come in as the private network names them | [#5037](https://github.com/jig-harness/jig/issues/5037) |
 | Tracker and GitHub accounts are typed by the administrator, without proof, and two people may be given the same one | My work can be wrong, and a merge can be asked for under a login that is not the person's. Reading and dispatch cannot widen | [#3585](https://github.com/jig-harness/jig/issues/3585) |
 | The sources state who a pull request is assigned to, but no route runs work for its assignee | All work runs on shared accounts | [#3811](https://github.com/jig-harness/jig/issues/3811) for the first seat, [#5105](https://github.com/jig-harness/jig/issues/5105) for several people |
-| No team, and no host for a `team-scoped` viewer | Machines are shown to all or to none | [#5040](https://github.com/jig-harness/jig/issues/5040) |
-| No export, no team writes, and no token scope for either | An agent reads one call at a time, and an administrator sets teams on the server | [#5123](https://github.com/jig-harness/jig/issues/5123), [#5124](https://github.com/jig-harness/jig/issues/5124), [#5125](https://github.com/jig-harness/jig/issues/5125) |
-| No kept working set, and one neutral mark for all repositories without an icon | The person filters each page again | [#3849](https://github.com/jig-harness/jig/issues/3849) |
-| The payer is not recorded apart from the account, and the host goes on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
+| No default working set for a team | A person who has chosen nothing sees every repository they may read | [#3849](https://github.com/jig-harness/jig/issues/3849) |
+| A Hub whose administrator names no payer lets the host go on to the next eligible runner, by weight or in list order | The operator must list only runners whose bills may stand in for each other | [#3849](https://github.com/jig-harness/jig/issues/3849) |
 | No consent of a person, no end of it and no withdrawal | No personal account may be used | [#5105](https://github.com/jig-harness/jig/issues/5105) |
 | Slots of a shared account are divided by hand, unchecked | A wrong sum meets the provider's limit | [#3408](https://github.com/jig-harness/jig/issues/3408) |
 

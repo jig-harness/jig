@@ -24,6 +24,7 @@ import {
 } from "../../storage/work-id.ts";
 import {
   attemptDeclineOf,
+  AWAITED_RESULTS,
   awaitsApproval,
   isFollowup,
   isPublished,
@@ -39,6 +40,7 @@ import {
   sourceEnd,
 } from "./merge-facts.ts";
 import { boundedQuestions, questionItem } from "./question-card.ts";
+import { withoutNames } from "./shown-names.ts";
 import type { WorkRepository } from "../../storage/work-repositories.ts";
 import { type BoundRepository, repositoryNameOf } from "./work-rows.ts";
 
@@ -385,6 +387,28 @@ function followupEntry(work: WorkItem, repoId: string): RankedItem | undefined {
         }: ${itemName(work)}`,
       ),
       createdAtMs: Math.max(0, work.changedAtMs),
+    },
+  };
+}
+
+function unprovenEntry(work: WorkItem, repoId: string): RankedItem | undefined {
+  const { workId, followupAwaits: a, changedAtMs, controls } = work;
+  if (a?.againAtMs !== null || controls.includes("stop")) return undefined;
+  const inboxId = inboxSubjectId("followup-manual", workId);
+  const said = a.result
+    ? ` (${AWAITED_RESULTS[a.result].replace(/\.$/, "")})`
+    : "";
+  const msg = `Follow-up needs a person, ${a.key} is not known${said}: ${itemName(work)}`;
+  return {
+    rank: 2,
+    item: {
+      inboxId,
+      workId,
+      repoId,
+      occurrenceId: inboxId,
+      category: "budget-exhausted",
+      summary: clipSummary(msg),
+      createdAtMs: Math.max(0, changedAtMs),
     },
   };
 }
@@ -801,6 +825,7 @@ export function createInboxItems({
       questionEntry(work, repoId),
       ...roundEntries(work, repoId, hostVisible),
       followupEntry(work, repoId),
+      unprovenEntry(work, repoId),
       // The card of a write with an unknown outcome comes first.
       escalatedWork.has(work.workId)
         ? undefined
@@ -855,7 +880,8 @@ export function createInboxItems({
       const work = loadWork(works, repositoryIds, workId);
       const repoId = work && repoOf(work);
       if (!work || !repoId) continue;
-      found.push(...workEntries(work, repoId, access, nowMs, escalated));
+      const shown = withoutNames(work, access, repoId);
+      found.push(...workEntries(shown, repoId, access, nowMs, escalated));
     }
     // The Inbox caps cards for a reply. All their subjects still need rows.
     if (keepCandidates)

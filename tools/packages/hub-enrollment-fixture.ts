@@ -1,9 +1,11 @@
 // Scope: whole Hubs for the enrollment tests, each with its own database,
 // recovery log, key and listeners, plus the real host client that talks to
 // them. Both sides share one clock, so a test can move three months.
+import { settingRows } from "../../packages/hub/src/program/setting-rows.ts";
+import { hubExportHandlers } from "../../packages/hub/src/viewer/hub-export.ts";
+import type { PayingAccounts } from "../../packages/hub/src/storage/launch-payer.ts";
 import type { SpendCaps } from "../../packages/hub/src/storage/launch-spend.ts";
 import { SQL } from "bun";
-import { Database } from "bun:sqlite";
 import { strict as assert } from "node:assert";
 import {
   createHash,
@@ -52,6 +54,8 @@ import type {
   HubRecoveryOptions,
   RecoveredHubStorage,
 } from "../../packages/hub/src/storage/index.ts";
+import { provisionPostgres } from "../../packages/hub/src/storage/postgres/connection.ts";
+import { provision } from "../../packages/hub/src/storage/program.ts";
 import {
   type InTurn,
   type IssueSource,
@@ -103,6 +107,7 @@ import {
   signHostRequest,
   wirePublicKey,
 } from "../../packages/protocol/src/host-proof.ts";
+import { databaseAt, onPostgres } from "../design/hub-storage-fixture.ts";
 import { HubFixtureError } from "./hub-server-data.ts";
 import { openLocalRecoveryAnchor } from "./recovery-log/local-anchor.ts";
 
@@ -169,6 +174,15 @@ export function enrollmentScratch({
 
 export type Scratch = ReturnType<typeof enrollmentScratch>;
 
+/** An empty store for the Hub, on the engine that these tests run on. */
+async function provisionStore(config: Parameters<typeof provision>[0]) {
+  if (!onPostgres) return provision(config);
+  const { storeUrl } = await import("./hub-postgres-engine.ts");
+  const { databasePath, instance } = config;
+  const url = storeUrl(databasePath);
+  await provisionPostgres({ url, instance, timeoutMs: 60_000 });
+}
+
 /** These cases start after a new Hub's first six minutes: a deadline long past
  * stands for a first start that is over. */
 async function endFirstStartHold(config: {
@@ -184,7 +198,7 @@ async function endFirstStartHold(config: {
     }
     return;
   }
-  using db = new Database(config.databasePath, { readwrite: true });
+  using db = databaseAt(config.databasePath);
   db.run("UPDATE instance_root SET quarantine_until=1");
 }
 
@@ -285,6 +299,7 @@ export async function openHub(
     readonly githubParking?: HubIdentityOptions["githubParking"];
     readonly githubCloseLabels?: HubIdentityOptions["githubCloseLabels"];
     readonly providerRefusal?: HubIdentityOptions["providerRefusal"];
+    readonly claimRules?: HubIdentityOptions["claimRules"];
     /** A private Unix socket for the `auth` listener, as behind a front. */
     readonly authSocket?: string;
     /** The address people open, when a test needs another than `ORIGIN`. */
@@ -301,10 +316,14 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** The IDs of the Jira projects that the storage knows. */
+    readonly jiraProjects?: readonly string[];
     /** Whether the stored claim keys name the source instance. */
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
     readonly spendCaps?: SpendCaps;
+    /** The accounts whose payers the administrator allowed. */
+    readonly payingAccounts?: PayingAccounts | undefined;
     /** Optional source for direct viewer dispatch (`OP-VIEW-21`). */
     /** Without it this Hub serves no declared priorities. */
     readonly prioritiesOverview?: () => PrioritiesOverview;
@@ -326,20 +345,34 @@ export async function openHub(
     readonly sources?: SourcesConfig;
     /** Optional repository icon store for browser viewer feeds. */
     readonly repoIcons?: FeedReadOptions["repoIcons"];
+    /** The configuration file whose settings an export may tell. */
+    readonly settings?: Readonly<Record<string, unknown>>;
+    /** What a damaged row kept out of an export. */
+    readonly onLeftOut?: Parameters<typeof hubExportHandlers>[0]["onLeftOut"];
   } = {},
 ) {
-  const { dashboardOrigin = ORIGIN, agentQuestions = () => false } = options;
+  const {
+    dashboardOrigin = ORIGIN,
+    agentQuestions = () => false,
+    settings = {},
+    onLeftOut = () => undefined,
+  } = options;
   const config = {
     databasePath: join(scratch.directory, `${instanceId}.sqlite`),
     instance: { instanceId, generation: 1, manifestDigest: MANIFEST },
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.jiraProjects ? { jiraProjects: options.jiraProjects } : {}),
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
+    ...(options.payingAccounts
+      ? { payingAccounts: options.payingAccounts }
+      : {}),
   };
   const database = databaseOf(config);
-  await database.provision();
+  if (config.postgres) await database.provision();
+  else await provisionStore(config);
   if (!options.quarantine) await endFirstStartHold(config);
   const anchor = openLocalRecoveryAnchor(
     join(scratch.directory, `${instanceId}.anchor`),
@@ -444,6 +477,7 @@ export async function openHub(
       ...(options.repositories ? { repositoryOf } : {}),
       offeredTarget: options.offeredTarget ?? hub.offeredTarget,
       providerRefusal: options.providerRefusal,
+      claimRules: options.claimRules,
       merge: {
         repositories,
         ...options.merge,
@@ -526,6 +560,12 @@ export async function openHub(
           })
         : {}),
     };
+    // Only a token exports, so the listener of a page has no such handler.
+    const exported = hubExportHandlers(
+      { ...views, roundRepositories: repositories, onLeftOut },
+      feed,
+      settingRows(settings),
+    );
     const head = EMPTY_RECOVERY_CHECKPOINT;
     const started = await startHub({
       instanceId,
@@ -564,7 +604,7 @@ export async function openHub(
           ...connectors.handlers,
           ...hostOverrides(identity.handlers.host),
         }),
-        feed: { ...identity.handlers.feed, ...viewReads },
+        feed: { ...identity.handlers.feed, ...viewReads, ...exported },
         auth: { ...identity.handlers.auth, ...viewReads },
       },
       onDefect: ({ cause }) => {

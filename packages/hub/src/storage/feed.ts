@@ -14,6 +14,7 @@ import {
   readQuery,
   storedInteger,
 } from "./connection.ts";
+import { AWAITED_ISSUE } from "./awaited-issue.ts";
 import {
   dashboardUnfinishedWork,
   dashboardDeadline,
@@ -897,6 +898,15 @@ export function feedOperations(
             )
             .map(({ target }) => target),
         );
+        const unproven = db
+          .all<{ partition: string; item: string }>(
+            sql`SELECT i.p AS partition,i.item FROM partition_head AS h
+              CROSS JOIN event_record AS e ON e.p=h.p AND e.family=${AWAITED_ISSUE}
+              JOIN source_item AS i ON i.p=e.p AND i.item=e.entity
+              WHERE h.p>='repo:' AND h.p<'repo;'
+                AND json_extract(e.body,'$.againAtMs') IS NULL AND ${within(repositoryIds)}`,
+          )
+          .flatMap((ref) => workIdOf(ref) ?? []);
         const takenPending = takenMerged.filter(
           (id) => !completedTaken.has(id),
         );
@@ -909,6 +919,7 @@ export function feedOperations(
             ...heldControls,
             ...asked,
             ...takenPending,
+            ...unproven,
           ]),
         ];
       }),

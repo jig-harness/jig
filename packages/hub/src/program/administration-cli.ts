@@ -1,9 +1,10 @@
 // Scope: the administrator's commands on the server: approve a join, look at
 // hosts and viewers, change their grants, issue a viewer token, revoke any of
-// them (OP-ID-03, OP-ID-09 and OP-ID-13), bind a source, give one back or take
-// it again (OP-ID-11), offer an issue, take over a pull request, set the owner's priorities, decide an
-// unsettled effect (OP-EFF-04), and show or remove a control request's reason
-// text. The running Hub makes each decision.
+// them (OP-ID-03, OP-ID-09 and OP-ID-13), say what a team is, bind a source,
+// give one back or take it again (OP-ID-11), offer an issue, take over a pull
+// request, set the owner's priorities, decide an unsettled effect
+// (OP-EFF-04), and show or remove a control request's reason text. The running
+// Hub makes each decision.
 import { readFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { parseArgs } from "node:util";
@@ -13,6 +14,7 @@ import { type readAdministration, readConfig } from "./config.ts";
 import { checked, diagnostic, Refusal } from "./failure.ts";
 import { printable } from "./finding.ts";
 import { type GiveBack, waitingLine } from "./give-back.ts";
+import { askForToken } from "./narrow-token.ts";
 import type { CarryOver } from "./registry-moves.ts";
 import { ROLLOUT_OPTIONS, rolloutMessage } from "./rollout-cli.ts";
 
@@ -24,8 +26,10 @@ const COMMANDS = [
   "rename-host",
   "revoke",
   "viewers",
+  "exports",
   "allow",
   "token",
+  "team",
   "dispatch",
   "take-over",
   "priorities",
@@ -62,12 +66,16 @@ function readArguments(args: string[]) {
       "owner-eligible": { type: "boolean" },
       days: { type: "string", default: "90" },
       class: { type: "string" },
+      group: { type: "string", multiple: true },
+      machine: { type: "string", multiple: true },
       issue: { type: "string" },
       file: { type: "string" },
       weights: { type: "string" },
       remove: { type: "boolean" },
       label: { type: "string", default: "administrator" },
       hours: { type: "string", default: "24" },
+      capability: { type: "string", multiple: true },
+      repository: { type: "string", multiple: true },
       applied: { type: "string" },
       "not-applied": { type: "boolean" },
       "merge-contradiction": { type: "boolean" },
@@ -150,6 +158,7 @@ const messages: Record<
     }),
   },
   viewers: { takes: 0, message: () => ({ command: "viewers" }) },
+  exports: { takes: 0, message: () => ({ command: "exports" }) },
   allow: {
     takes: 1,
     message: (values, [viewer]) => ({
@@ -167,7 +176,28 @@ const messages: Record<
       tokenClass: values.class,
       label: values.label,
       hours: Number(values.hours),
+      capabilities: values.capability,
+      repositories: values.repository,
     }),
+  },
+  team: {
+    takes: [1, 2],
+    message({ group = [], machine = [] }, [verb = "", team]) {
+      if (
+        !["list", "set", "remove"].includes(verb) ||
+        (verb === "list") !== (team === undefined)
+      )
+        throw new Refusal(
+          "invalid-configuration",
+          undefined,
+          "expected team <configuration> list, or set or remove with the name of a team",
+        );
+      return {
+        command: `team-${verb}`,
+        team,
+        ...(verb === "set" ? { groups: group, machines: machine } : {}),
+      };
+    },
   },
   dispatch: {
     takes: 1,
@@ -333,6 +363,8 @@ async function answerTo(command: Command, args: string[]): Promise<Answer> {
   const { message, tokenFile } = checked("invalid-configuration", () =>
     commandMessage(command, rest),
   );
+  if (command === "token")
+    return await askForToken((asked) => askHub({ storage }, asked), message);
   const send = () => askHub({ storage }, message);
   if (command === "give-back")
     return await untilGivenBack((watched) =>

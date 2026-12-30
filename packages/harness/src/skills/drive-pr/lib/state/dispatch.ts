@@ -36,7 +36,7 @@ import {
   restoreHeldCommand,
   stampHeldCommand,
 } from "./held-write.ts";
-import { recordLadderVerdict } from "./ladder-verdicts.ts";
+import { recordLadderVerdict, recordGrounds } from "./ladder-verdicts.ts";
 import {
   parkVerifiedFindingCommand,
   recordSummaryAnswerCommand,
@@ -89,6 +89,7 @@ const STDIN_COMMANDS = new Map<
   ["record-event", recordEvent],
   ["rule", recordRuling],
   ["record-ladder", recordLadderVerdict],
+  ["record-grounds", recordGrounds],
   ["record-summary-answer", recordSummaryAnswerCommand],
 ]);
 

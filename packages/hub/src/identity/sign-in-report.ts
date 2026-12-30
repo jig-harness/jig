@@ -1,7 +1,8 @@
 // Scope: what the running Hub knows about signing in with the company's
 // provider that its settings cannot say: the names that another issuer made,
-// who still comes in through the front, whether anybody can sign in at all, and
-// whether the provider named groups.
+// who still comes in through the front, whether anybody can sign in at all,
+// whether the provider named groups, and which teams show their members less
+// than they say or are damaged.
 import type { GroupLack } from "../core/viewer/group-access.ts";
 import { hasTerms } from "../storage/viewers.ts";
 import type { IdentityContext } from "./context.ts";
@@ -48,6 +49,38 @@ export interface SignInReport {
   readonly letsIn?:
     | { readonly groups: number; readonly people: number }
     | undefined;
+  /** The teams that show somebody less than their terms say. */
+  readonly teams: readonly {
+    readonly team: string;
+    /** Groups that the running mapping gives no machines of a team. */
+    readonly withoutGrant: readonly string[];
+    /** Machines that are no longer enrolled, or no longer shared. */
+    readonly gone: readonly string[];
+  }[];
+  /** The teams whose stored row does not read, so that they show nothing. */
+  readonly damagedTeams: readonly string[];
+}
+
+function lackingTeams({ hub, oidc }: Pick<IdentityContext, "hub" | "oidc">) {
+  const shared = new Set(
+    hub
+      .enrollments()
+      .filter((one) => one.status === "active" && one.hostKind === "shared")
+      .map(({ hostId }) => hostId),
+  );
+  const seeing = new Set(
+    oidc?.groupGrants
+      .filter(({ fleetScope }) => fleetScope !== "none")
+      .map(({ group }) => group),
+  );
+  return hub
+    .teams()
+    .map(({ teamId, groups, hostIds }) => ({
+      team: teamId,
+      withoutGrant: groups.filter((group) => !seeing.has(group)),
+      gone: hostIds.filter((hostId) => !shared.has(hostId)),
+    }))
+    .filter(({ withoutGrant, gone }) => withoutGrant.length + gone.length > 0);
 }
 
 export function signInReport(
@@ -91,6 +124,8 @@ export function signInReport(
               isOidcPrincipal(principalId) && !elsewhere.has(principalId),
           ).length,
         },
+        teams: lackingTeams({ hub, oidc }),
+        damagedTeams: hub.damagedTeams(),
       };
     },
   };

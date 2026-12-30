@@ -21,6 +21,8 @@ const CAPABILITIES: readonly string[] = [
   "work.operate",
   "fleet.admin",
   "work.merge",
+  "hub.export",
+  "teams.configure",
 ] satisfies ViewerCapability[];
 const TOKEN_CLASSES = ["human-cli", "human-mcp", "service-read"] as const;
 const REPOSITORY = /^(?=.{3,200}$)[a-z0-9._-]+\/[a-z0-9._-]+$/;
@@ -134,10 +136,24 @@ function tokenClass(input: Input) {
   return found;
 }
 
+/** The words of a repeatable option, or undefined when it was not given. */
+function named<T extends string>(
+  input: Input,
+  field: string,
+  known: (value: unknown) => value is T,
+): readonly T[] | undefined {
+  const value = input[field];
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || !value.length || !value.every(known))
+    throw new InvalidCommand(`invalid ${field}`);
+  return value;
+}
+
 export const viewerCommands: Readonly<
   Record<string, (operations: Administration, input: Input) => unknown>
 > = {
   viewers: (operations) => operations.viewers(),
+  exports: (operations) => operations.exports(),
   "sign-in": (operations) => operations.signIn(),
   allow: (operations, input) =>
     operations.allowViewer({
@@ -152,6 +168,8 @@ export const viewerCommands: Readonly<
       tokenClass: tokenClass(input),
       label: text(input, "label").slice(0, 128),
       lifetimeMs: integer(input, "hours", MAX_HOURS) * HOUR,
+      capabilities: named(input, "capabilities", isCapability),
+      repositories: named(input, "repositories", isRepository),
     }),
   "revoke-viewer": (operations, input) =>
     operations.revokeViewer({

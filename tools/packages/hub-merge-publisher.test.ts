@@ -196,7 +196,7 @@ test("no merge begins while the Hub is being replaced, and one under way goes on
   const openOf = (named: string) =>
     hub.hub
       .rolloutSnapshot()
-      ?.fleet.find((host) => host.enrollment.hostId === named)?.open;
+      ?.fleet.find((host) => host.enrollment.hostId === named)?.openWork.length;
   const open = () => openOf(enrollment.hostId);
   expect(open()).toBe(0);
   // A host that sends a merge is not free to change its packages. One that did

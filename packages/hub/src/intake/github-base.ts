@@ -10,6 +10,7 @@ import {
   githubParkingFrom,
 } from "../../../../plugin/shared/tracker/github/parking.ts";
 import { parseTrackerLabels } from "../../../../plugin/shared/tracker-labels.ts";
+import { type ListedValues, listedValuesOf } from "../core/listed-values.ts";
 import { ok } from "../core/outcome.ts";
 import { object } from "../server/wire.ts";
 import {
@@ -20,8 +21,9 @@ import type {
   GithubRepository,
   ManagedBase,
   PickupMarks,
+  RepositoryPolicy,
 } from "./github-reader-types.ts";
-import { priorityPolicyError } from "./github-priority.ts";
+import { ISSUE_POLICY_PATH, priorityPolicyError } from "./github-priority.ts";
 import { BASE_QUERY } from "./github-queries.ts";
 import {
   providerPolicyOf,
@@ -58,9 +60,6 @@ export const managedBaseOf = (repository: GithubRepository, answer: Json) =>
 /** Git object expression for `.config/jig.yaml` on the repository's base branch. */
 export const issuePolicyRef = ({ baseBranch }: GithubRepository) =>
   `${baseBranch === undefined ? "HEAD" : `refs/heads/${baseBranch}`}:.config/jig.yaml`;
-
-/** Where an issue/base answer holds the `.config/jig.yaml` blob. */
-const ISSUE_POLICY_PATH = ["repository", "priorityPolicy"];
 
 /** Use defaults only for a policy GitHub confirms does not exist. */
 export function issuePolicyBlob(
@@ -176,6 +175,9 @@ const INVALID_POLICY = unread(
   "The repository's .config/jig.yaml hold labels are invalid.",
 );
 
+const listedIn = (policy: ReturnType<typeof locatePolicyDocument>) =>
+  policy.ok ? listedValuesOf(policy.doc) : undefined;
+
 /** Validate a `JigBase` response, distinguishing unreadable/invalid hold policy
  * so callers fail closed and record the invalid-policy state. */
 function validateBaseAnswer(
@@ -187,6 +189,7 @@ function validateBaseAnswer(
       readonly ok: true;
       readonly base: ManagedBase;
       readonly holdLabels: readonly string[];
+      readonly listed: ListedValues | undefined;
     }
   | {
       readonly ok: false;
@@ -254,6 +257,7 @@ function validateBaseAnswer(
       ...fields,
     },
     holdLabels,
+    listed: listedIn(policyDoc),
   };
 }
 
@@ -330,6 +334,7 @@ export async function readBase(
     repository,
     rememberHoldLabels,
     keepPriorities,
+    rememberPolicy,
   }: {
     readonly pages: PageReader;
     readonly repository: GithubRepository;
@@ -338,6 +343,10 @@ export async function readBase(
       observedAtMs: number,
     ) => void;
     readonly keepPriorities: KeepPriorities;
+    readonly rememberPolicy?: (
+      policy: RepositoryPolicy,
+      observedAtMs: number,
+    ) => void;
   },
   visible: (
     answer: SourceAnswer,
@@ -372,6 +381,10 @@ export async function readBase(
     return checked.failure;
   }
   rememberHoldLabels(checked.holdLabels, pages.startedAtMs);
+  const { listed } = checked;
+  const { pickupMarks } = checked.base;
+  if (listed && pickupMarks)
+    rememberPolicy?.({ pickupMarks, listed }, pages.startedAtMs);
   const base = {
     ...checked.base,
     holdLabels: checked.holdLabels,

@@ -6,8 +6,14 @@ import type { GroupGrant } from "../core/viewer/group-access.ts";
 import { uniqueSorted } from "../core/viewer/sorted.ts";
 import { exact, fail, list, path } from "./fields.ts";
 
-// `work.merge` needs the person's GitHub login and `fleet.admin` a decision per
-// person, so no group gives either.
+// `work.merge` needs the person's GitHub login, and the others a decision per
+// person, so no group gives one of them.
+const PER_PERSON: readonly unknown[] = [
+  "work.merge",
+  "fleet.admin",
+  "hub.export",
+  "teams.configure",
+] satisfies ViewerCapability[];
 const CAPABILITIES: readonly string[] = [
   "work.read",
   "work.operate",
@@ -54,9 +60,9 @@ function issuer(value: unknown): string {
 }
 
 function capability(value: unknown): ViewerCapability {
-  if (value === "work.merge" || value === "fleet.admin")
+  if (PER_PERSON.includes(value))
     return fail(
-      `Invalid oidc groupGrants: ${value} is given per person, with allow`,
+      `Invalid oidc groupGrants: ${String(value)} is given per person, with allow`,
     );
   return typeof value === "string" && CAPABILITIES.includes(value)
     ? (value as ViewerCapability)
@@ -75,8 +81,29 @@ function groupGrant(value: unknown): GroupGrant {
   const { group, repositories, capabilities, fleetScope } = value;
   if (typeof group !== "string" || group === "" || group.length > 256)
     return fail("Invalid oidc groupGrants group");
-  if (fleetScope !== "none" && fleetScope !== "all")
+  if (
+    fleetScope !== "none" &&
+    fleetScope !== "all" &&
+    fleetScope !== "team-scoped"
+  )
     return fail("Invalid oidc groupGrants fleetScope");
+  const held = uniqueSorted(
+    list(
+      capabilities,
+      "oidc groupGrants capabilities",
+      CAPABILITIES.length + 2,
+      capability,
+      itself,
+    ),
+  );
+  if (
+    fleetScope === "team-scoped" &&
+    !held.includes("health.read") &&
+    !held.includes("fleet.read")
+  )
+    return fail(
+      "Invalid oidc groupGrants fleetScope: team-scoped needs health.read or fleet.read beside it",
+    );
   return {
     group,
     repositories:
@@ -91,15 +118,7 @@ function groupGrant(value: unknown): GroupGrant {
               itself,
             ),
           ),
-    capabilities: uniqueSorted(
-      list(
-        capabilities,
-        "oidc groupGrants capabilities",
-        CAPABILITIES.length + 2,
-        capability,
-        itself,
-      ),
-    ),
+    capabilities: held,
     fleetScope,
   };
 }
