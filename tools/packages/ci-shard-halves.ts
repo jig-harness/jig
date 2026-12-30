@@ -93,6 +93,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/dispatcher-host-refusal.test.ts": 47,
   "tools/packages/hub-head-changes.test.ts": 2,
   "tools/packages/hub-topics-schema.test.ts": 7,
+  "tools/packages/hub-topic-people.test.ts": 40,
   "tools/packages/hub-postgres-store.test.ts": 32,
   "tools/packages/hub-postgres-store-breaks.test.ts": 76,
   "tools/packages/hub-postgres-recovery.test.ts": 54,

@@ -47,6 +47,7 @@ for a shelf item with version, attach, citation and comment.
 | Topics, members, lead, questions, answers, links, shelf, comments | New tables | Lists join, filter and sort them, and the database itself can refuse a second owner or lead. |
 | Every word somebody wrote | Evidence, by digest | It can be erased. It is read only with its entry. |
 | Timeline and change feed | `event_record`, new family `topic-event` | One entity per topic, one revision per event. The existing key and index serve both reads. |
+| Topic person numbers | Erasable `recovery_evidence` (`topic-person:<num>`, revision 1) bound directly to a fresh 128-bit CSPRNG `person:<32-hex>`, with zero `event_record` or `recovery_entry` rows | Keeps person identifiers out of the permanent log through topic columns, writes zero binding data to the permanent log, survives backup/restore and synchronous standby, never reuses a number even when its joining entry is missing, and lets `#5705` erase the joining entry cleanly. |
 | Text for lists and search, read positions, pauses | A companion file outside log and backup, as [Web Push](../packages/hub/src/push/store.ts) has | Personal or short-lived. It can be rebuilt, except for pauses, their totals and a person's own figures. |
 | Weekly totals of pauses | The same companion file | They must go when the switch is turned off. `period_summary`, the Hub's place for totals, is copied into the permanent log. |
 | Bytes of shelf pages | Files beside the database, named by SHA-256 | See [growth](#growth). |
@@ -65,10 +66,49 @@ evidence object, so one can be erased and the others keep their history. Today a
 write to the log carries one such object. Step 2 widens it to one for each
 question of a call, stored in one transaction. So all five exist or none.
 
-**People** appear as an identifier. For the permanent log it has to be a random
-number that belongs to the person, with the name kept outside the log. Whether
-today's identifiers can be exchanged that way is to be settled in step 2, and no
-writer ships before it is.
+**People** in the topic, decision, task and shelf tables appear as a Hub-local
+128-bit CSPRNG number `person:<32 lowercase hex>` (and sessions in `session_id`
+or `reporter` as `session:<32 lowercase hex>`), never derived from a name,
+address or account. Each person is bound directly to a fresh 128-bit CSPRNG
+number by writing `{ v: 1, personNumber, principalId, salt }` (16 random salt
+bytes) only to erasable `recovery_evidence` under `topic-person:<num>` revision
+1 (`storeEvidence`, zero `recovery_entry` and zero `event_record` rows appended
+at binding time). Because there is no reusable pool of pre-allocated numbers, a
+missing joining entry never causes an existing number to be given to another
+person; a person bound afresh after their own entry is genuinely gone gets a
+new number and has lost access to the old number's topics, whereas an unreadable
+or late joining-entry store refuses and binds nothing. Sign-in writes zero
+evidence; the first lookup after a start reads all live joining entries in one
+prefix read and all `topic-person:` purge markers in one range read. On SQLite,
+the first prefix read after a start checks `recovery_evidence` and its index
+(`PRAGMA integrity_check('recovery_evidence')`, once after it passes) and
+refuses if not whole; while the table or its index is damaged, nobody's number
+is found (including intact people) until it is repaired and restarted. Any
+`topic-person:` entry with corrupted bytes, invalid JSON, a malformed key, a
+non-1 revision, or a doubled binding counts as damaged: intact people keep
+serving, while unbound lookups and new bindings fail (`damaged-joining-entry`)
+until an operator repairs the entry from an intact copy and restarts or removes
+a well-formed number with `removeTopicPerson` (which takes effect without a
+restart and permanently loses that person's topics; a malformed key or non-1
+revision can only be repaired, not removed, and changing the `topic-person:`
+prefix in both row and index alike, changing `instance_id` by hand, or
+rewriting an entry's payload and digest together to a valid one for another
+person stays open, see
+[hub storage](hub-storage/README.md#topic-person-numbers)).
+Reads resolve `principalId` to `person:<32-hex>` outside SQL from the hydrated
+map (re-checking `applied_purge`), keeping all reader query plans on their
+indexes and returning identical empty/absent replies (including
+`{ items: [], more: false }` for bounded readers) when a person has no number or
+was erased. **Note for the first route:** the storage readers hand up raw
+`person:<32-hex>` numbers in their returned rows (`assignee`, `owner`,
+`keptBy`); the first route that exposes those rows must take them out before
+replying. The redo codec parses migrations from step 14 onward directly and
+refuses any non-conforming value in a `/*P*/` column or any unparseable DDL
+statement, while the schema check requires every recorded column from step 14
+onward to carry `/*P*/` or stand on `NON_PERSON_TOPIC_COLUMNS`. This change
+covers what topics write; records from before topics are unchanged and are a
+matter of their own (see
+[hub storage](hub-storage/README.md#topic-person-numbers)).
 
 ## Step 14
 
@@ -365,7 +405,7 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
 | --- | --- | --- |
 | 1 | Step 14, recording and readers; the shelf folder and its backup follow before release 3. No writer. | On SQLite the empty tables are dropped, as [the way back](../packages/hub/src/program/schema-return.ts) does for earlier steps. |
 | 2 | Writers for topics, questions, answers and the lead. `inbox.post` refuses questions. | To 1, which can replay these rows |
-| 3 | Writers for the shelf | To 1, which keeps and backs up the files |
+| 3 | Writers for the shelf | To the pre-release-3 build that carries the shelf folder and its backup, which keeps and backs up the files |
 | 4 | Automatic updates, then sharing and comments | To 3 |
 | 5 | Pauses, behind the switch | To 4; the pause rows and totals are deleted. |
 
@@ -380,10 +420,12 @@ No table is rebuilt and nothing is written twice. `event_record`, `replay` and
   SQLite and 189 to 214 ms on PostgreSQL 18, and start verification (which
   checks whole-number columns of the existing tables on PostgreSQL) took about
   39 ms on SQLite and 227 ms on PostgreSQL 18.
-- **Open for release 2's writers:** nothing specifies yet when a task is
-  `protected` (the ordinary answer check excludes `policy='protected'` for both
-  decisions and tasks), and the writer must refuse any link by which an ordinary
-  answer would close a protected question.
+- **Open for release 2's writers and first routes:** nothing specifies yet when
+  a task is `protected` (the ordinary answer check excludes `policy='protected'`
+  for both decisions and tasks), the writer must refuse any link by which an
+  ordinary answer would close a protected question, and the storage readers
+  hand up raw `person:<32-hex>` numbers in their rows (`assignee`, `owner`,
+  `keptBy`), which the first route must take out before replying.
 
 ## Growth
 
@@ -434,8 +476,9 @@ order.
 
 **Erasing a person** removes, in one recorded act that a restore applies again:
 the evidence objects they wrote (wordings their sessions asked, words with their
-answers, comments, reported messages); the entry that joins their number to
-them; their shelf items, with every version and picture, so a file goes once no
+answers, comments, reported messages); the `recovery_evidence` joining entry (`topic-person:<num>`, revision 1,
+purged via `purge_marker` and `applied_purge` so `<num>` stays with past
+choices, leads to nobody, and is never given to another person); their shelf items, with every version and picture, so a file goes once no
 other version names it; and their rows in the companion file (`later`, `seen`,
 `entry_text`, `own_pause_week`, `chat_message`). A citation of an erased page
 says that the evidence was erased. Their name in other people's words is found

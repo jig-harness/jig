@@ -15,6 +15,7 @@ import {
   validDigest,
   validEvidenceKey,
   validateAppend,
+  validateEvidence,
   validFence,
   validPurgeMarker,
   validTail,
@@ -26,6 +27,7 @@ import type {
   AppendRecoveryEntry,
   HostedRecoveryLog,
   RecoveryCoordinatorPort,
+  RecoveryEvidence,
   RecoveryPurgeMarker,
   RecoveryResult,
   RecoveryFence,
@@ -643,6 +645,61 @@ export function openPostgresRecoveryLog(
         return digestBytes(row.bytes) === row.digest
           ? success({ ...key, ...row })
           : failure("payload-digest-mismatch");
+      });
+    },
+    async readEvidencePrefix(input, prefix) {
+      const expected = { ...input };
+      if (!validText(prefix)) return failure("invalid-input");
+      return fencedRead(expected, async (query) => {
+        const rows = await query<
+          {
+            object_id: string;
+            revision: bigint | number;
+            digest: string;
+            bytes: Uint8Array;
+          }[]
+        >`
+          SELECT e.object_id,e.revision,e.digest,e.bytes FROM public.recovery_evidence AS e
+          WHERE e.instance_id=${expected.instanceId} AND starts_with(e.object_id, ${prefix})
+            AND NOT EXISTS (SELECT 1 FROM public.purge_marker AS m WHERE m.instance_id=e.instance_id
+              AND m.object_id=e.object_id AND m.through_rev>=e.revision)
+          ORDER BY e.object_id COLLATE "C", e.revision
+        `;
+        return success(
+          rows.map((row) => ({
+            objectId: row.object_id,
+            revision: Number(row.revision),
+            digest: row.digest,
+            bytes: row.bytes,
+          })),
+        );
+      });
+    },
+    async storeEvidence(input, evidence: RecoveryEvidence) {
+      const expected = { ...input };
+      const item: RecoveryEvidence = {
+        objectId: evidence.objectId,
+        revision: evidence.revision,
+        digest: evidence.digest,
+        bytes:
+          evidence.bytes instanceof Uint8Array
+            ? new Uint8Array(evidence.bytes)
+            : evidence.bytes,
+      };
+      if (!validFence(expected)) return failure("invalid-input");
+      const invalid = validateEvidence(item);
+      if (invalid) return failure(invalid);
+      return bounded(async (deadline, db) => {
+        const result = await write(db, deadline, async (query) => {
+          const [row] = await query<{ result: string }[]>`
+            SELECT public.recovery_store_evidence(
+              ${expected.instanceId}, ${expected.coordinatorFenceToken}::bigint, ${expected.recoveryEpoch}::bigint,
+              ${item.objectId}, ${item.revision}::bigint, ${item.digest}, ${item.bytes}::bytea
+            ) AS result
+          `;
+          return row?.result;
+        });
+        return result === "ok" ? success(undefined) : refusal(result);
       });
     },
     async readPurgeMarkers(input) {

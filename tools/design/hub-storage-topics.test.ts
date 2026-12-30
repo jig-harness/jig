@@ -41,19 +41,55 @@ test("a schema 14 Hub serves existing work with every topic and shelf table empt
 
     const reads = topicReadOperations(db);
     expect({
-      waiting: reads.waitingTopicAsks("u-alice"),
-      waitingCount: reads.countWaitingTopicAsks("u-alice"),
-      pageAsks: reads.topicPageAsks("u-alice", "t1"),
-      pageCount: reads.countTopicAsks("u-alice", "t1"),
-      timeline: reads.topicPageTimeline("u-alice", "t1"),
-      shelf: reads.topicShelfItems("u-alice", "t1"),
-      subject: reads.openAsksForSubject("u-alice", "repo:r1", "pr:1"),
-      effects: reads.answerEffects("u-alice", "a1"),
-      byNum: reads.topicAskByNumber("u-alice", "t1", "decision", 1),
-      evidence: reads.answerEvidence("u-alice", "a1", 1),
-      openVersion: reads.canOpenShelfVersion("u-alice", "s1", 1),
+      waiting: reads.waitingTopicAsks(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ),
+      waitingCount: reads.countWaitingTopicAsks(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      ),
+      pageAsks: reads.topicPageAsks(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "t1",
+      ),
+      pageCount: reads.countTopicAsks(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "t1",
+      ),
+      timeline: reads.topicPageTimeline(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "t1",
+      ),
+      shelf: reads.topicShelfItems(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "t1",
+      ),
+      subject: reads.openAsksForSubject(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "repo:r1",
+        "pr:1",
+      ),
+      effects: reads.answerEffects(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "a1",
+      ),
+      byNum: reads.topicAskByNumber(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "t1",
+        "decision",
+        1,
+      ),
+      evidence: reads.answerEvidence(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "a1",
+        1,
+      ),
+      openVersion: reads.canOpenShelfVersion(
+        "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "s1",
+        1,
+      ),
       answerable: reads.answerableTopicAsk({
-        actor: "u-alice",
+        actor: "person:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         askId: "a1",
         revision: 1,
         contentDigest: "d1",

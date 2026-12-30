@@ -142,6 +142,19 @@ export interface HostedRecoveryLog extends RecoveryLogPort {
     expected: RecoveryFence,
     key: RecoveryEvidenceKey,
   ): Promise<RecoveryResult<RecoveryEvidence | undefined>>;
+  /** Unpurged evidence rows whose `objectId` begins with `prefix`, ordered by
+   * `(objectId, revision)` in binary/C order. Digest verification is left to
+   * the caller so one damaged row never blocks reading the others. */
+  readEvidencePrefix(
+    expected: RecoveryFence,
+    prefix: string,
+  ): Promise<RecoveryResult<readonly RecoveryEvidence[]>>;
+  /** Stores erasable evidence under the current fence without appending a log
+   * entry. Refuses purged objects and conflicting bytes. */
+  storeEvidence(
+    expected: RecoveryFence,
+    evidence: RecoveryEvidence,
+  ): Promise<RecoveryResult<void>>;
   readPurgeMarkers(
     expected: RecoveryFence,
   ): Promise<RecoveryResult<readonly RecoveryPurgeMarker[]>>;
