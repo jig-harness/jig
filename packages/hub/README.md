@@ -3401,9 +3401,10 @@ bun --no-env-file --no-install main.js token hub.json \
 ```
 
 Repeat `--capability` and `--repository` for more. Without `--capability` the
-token gets everything the viewer has, except what no token takes and
-`teams.configure`, which [sets up teams](../../docs/runbooks/teams-with-an-agent.md)
-and is only in a token that names it.
+token gets everything the viewer has, except what no token takes, `hub.export`
+([an export](#an-export)) and `teams.configure`
+([setting up teams](../../docs/runbooks/teams-with-an-agent.md)), which are only
+in a token that names them.
 
 The command prints a narrow token only after the running Hub has shown that the
 token holds no more than you asked for. A Hub of an earlier version makes a wide
@@ -3447,10 +3448,15 @@ attempt. Damage of an item itself or of its newest attempt still ends the export
 with an error, as it does the Work page.
 
 **Before you go back to an earlier release,** take `hub.export` and
-`teams.configure` out of every grant with `allow`, and revoke the tokens that have
-them, while this release still runs. That release does not know the two rights: a
-person who still has one gets an error at every sign-in, and everybody else can
-work. It leaves the history of exports where it is.
+`teams.configure` out of every grant with `allow` while this release still runs,
+and revoke any live tokens that have them. That release does not know the two
+rights: a person whose grant still holds one gets an error at every sign-in,
+while taking both out with `allow` restores their sign-in, and everybody else
+can work. If a viewer token for that person ever held either right, their list
+of tokens in the dashboard still fails on the earlier release, even after the
+token is revoked or expires; the rest of their dashboard and their other tokens
+go on working, and the list works again after the next update. The earlier
+release leaves the history of exports where it is.
 
 | On the server | What it does |
 | --- | --- |
@@ -3702,9 +3708,13 @@ The Hub needs no new schema for this. To go back to a release without teams,
 first change `team-scoped` to `none` in `groupGrants`: the earlier release
 refuses to start with it. It ignores the stored teams, and they are there again
 after the next update. If somebody holds `teams.configure`, also `allow` them
-again without it first, while this release still runs: the earlier one does not
-know it, and that person's dashboard gets an error at every sign-in. Their other
-tokens go on working, and their token for teams is of no use there.
+again without it and revoke any live token that has it while this release still
+runs: the earlier one does not know that right, so a grant that still holds it
+causes an error at every sign-in. Taking it out with `allow` restores their
+sign-in, but if a viewer token for that person ever held `teams.configure`,
+their list of tokens in the dashboard still fails on the earlier release, even
+after the token is revoked or expires; the rest of their dashboard and their
+other tokens go on working, and the list works again after the next update.
 
 ### Follow the work
 

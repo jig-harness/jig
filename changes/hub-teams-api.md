@@ -11,7 +11,9 @@
   **Consumer action:** advised at machine. Before you give anybody
   `teams.configure`, update their dashboard and their `jig hub`: earlier ones
   refuse the answer of a hub that names it. Before you go back to an earlier hub,
-  `allow` that person again without it.
+  `allow` them without it and revoke live tokens with it; if a token ever held
+  it, even revoked or expired, their dashboard token list fails there until the
+  next update.
 
 ### Changed
 
