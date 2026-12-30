@@ -64,6 +64,25 @@ test("an item settled elsewhere leaves no receipt, and another person's scope se
   view.dispose();
 });
 
+test("the address of a round's card that is gone tells what the Hub reports, to those who may see it", async () => {
+  const inboxId = `round:${pull.workId}:0123abcd`;
+  const { view, set } = await inbox(["work.read"], { ...ready, inboxId }, pull);
+  const reason =
+    "One more round, asked for at 2026-12-27 10:12 UTC, has started.";
+  set([], { ...pull, reason }, {}, inboxId);
+  expect(view.detail.textContent).toContain("no longer in your Inbox");
+  expect(view.detail.textContent).toContain(reason);
+  // It follows what the Hub reports.
+  set([], { ...pull, reason: `${reason} It ended.` }, {}, inboxId);
+  expect(view.detail.textContent).toContain("It ended.");
+  expect(view.detail.querySelector("a.open-work")).not.toBeNull();
+  expect(view.detail.querySelector("button.primary")).toBeNull();
+  set([], { ...pull, workId: "pull:github.com:1002:7", reason }, {}, inboxId);
+  expect(view.detail.textContent).toContain("no longer in your Inbox");
+  expect(view.detail.textContent).not.toContain("One more round");
+  view.dispose();
+});
+
 test("a ready pull request can be merged on its card, by those who may", async () => {
   const may = await inbox(["work.read", "work.merge"], ready, pull);
   await until(() => may.asked.length > 0);

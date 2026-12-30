@@ -934,10 +934,20 @@ approved without `--owner-eligible`, as
 A code lives ten minutes, and five mismatched fingerprints end it. The host
 then holds its enrollment in a private file below `~/.jig/dispatcher/`.
 
+While the Hub is too busy, `join` tries four times before it ends and asks you
+to join again. `join-uncertain` means that the Hub may have enrolled the host,
+or may still do so, but the host has no credential. Revoke the host that the
+message names, also if `hosts` does not list it: that withdraws an approval
+that a request under way could still use. `not-found` means that there was
+nothing to end. Then join again. Do not revoke the host if somebody has done so
+since and approved another computer for it with `--host`: you would end that
+one. If the message says that the credential is saved, run `status` and do not
+join again.
+
 | On the server | What it does |
 | --- | --- |
 | `joins hub.json` | Lists the joins that wait for an answer. |
-| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity. |
+| `approve hub.json <code> ...` | Approves one. `--scope` names a file with less than was asked; `--host` continues a revoked host's identity, and answers `host-conflict` while an earlier approval for that host is unused, also when it ran out. If `hosts` lists the host as revoked, revoke it once more and approve again: nobody works under it then. |
 | `hosts hub.json` | Lists the enrolled and revoked hosts. |
 | `grant hub.json <host> --scope <file>` | Replaces what a host may do. Repeat `--owner-eligible` to keep it. |
 | `revoke hub.json host <host>` | Ends the enrollment, its credentials and an approval that the host has not used yet. The host's open effects then wait for [your decision](#decide-an-effect-that-nothing-settles), also when you revoke it again. |
@@ -3002,7 +3012,8 @@ The Inbox then shows a card that says why the rounds stopped and links to the
 pull request. So it does when a wait expired, or when machines keep finding the
 pull request held or closed. Where GitHub answered for an hour without the
 evidence a round needs, the card says that Jig could not read enough of the pull
-request and since when. A person whose grant allows `work.read` and
+request and since when. Where a conflict waits for a machine or for its update,
+the card says that instead. A person whose grant allows `work.read` and
 `work.operate` on the repository has two answers there, and a service has none:
 
 - **One more round** makes exactly one more round due at the head the card
@@ -3029,6 +3040,10 @@ request and since when. A person whose grant allows `work.read` and
   a change from outside ends has no button: the failed check also fails on the
   base branch, it is outside the change, or a machine refused the head and base
   as moved. Any other card has it only while one more round could start.
+  Work and the pull request's pages say for a day what came of the press: the
+  round waits for a read or for a machine, has started or has ended, what came
+  before it, or that it ended without a start. Whoever may read the pull request sees it, also after a
+  reload.
 - **Stop here** stops the pull request. The Hub starts no more work on it and
   does not merge it. Work shows the stop, and a person releases it there. The
   release alone starts no round beyond the limits, also when somebody had asked
@@ -3378,6 +3393,30 @@ While Jig cannot read it, the round stays with Jig and nobody is told. When its
 reads have failed for ten minutes, Work says so and Health lists the pull
 request. The next full read decides, and a wait other than `evidence` that it
 finds unchanged since an hour or more before reaches a person at once.
+
+### What else can hold a repair round back
+
+| Reason | What ends it | Recovery |
+| --- | --- | --- |
+| `due` | A machine takes the round that is due | goes on |
+| `machines-outdated` | A machine that can check a conflict with an older base commit first takes the round. Whoever runs the machines updates one | goes on |
+| `stop` | A person releases the stop in Work | a person |
+| `hold` | A person releases the hold in Work, or it ends by itself | goes on |
+| `hold-label` | A person takes the hold label off the pull request | a person |
+| `hold-policy` | A person repairs the hold labels in `.config/jig.yaml` | a person |
+| `other-base` | A person sets the old base branch of the pull request again | a person |
+
+What holds a round back for an hour or more, by this table or the one before,
+stands in Work and on the pull request's pages. One sentence says the reason,
+since when, and who can end it and how. The time counts from the read that first
+showed the reason, for one commit and one newest attempt, and it outlasts a
+restart. For up to an hour after the last change of the machines, such as one
+that leaves or an older one that connects, Work and the Inbox can still name
+missing evidence from GitHub where a conflict in fact waits for a machine. A
+hold or a stop is named so only where the pull request asks for something. Where
+the Hub knows why no machine may take the round, such as providers it cannot read
+from `.config/jig.yaml`, the sentence says that instead. A round that runs says
+that itself, and so does a pull request that Jig cannot read.
 
 ### The input of a failed run
 
@@ -4411,9 +4450,78 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   name has none in the Hub. "Is blocked by" links become blockers.
 - **When Jira limits requests**, the Hub waits until the time that Jira names,
   at most an hour at once: Jira counts its longest limit by the hour.
-- **`pickupLabel`** offers an open issue with that label without a command. Leave
-  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
-  offer.
+- **`pickupLabel`** offers an open issue with that label without a command, to a
+  dispatcher that has [settings of its own for the site](#claiming-jira-issues).
+  A dispatcher without them declines each offer.
+
+### Claiming Jira issues
+
+A dispatcher works on a Jira issue only if both sides have settings: the Hub
+`sources.jira`, and the dispatcher a `jira` section in its `publisher.json`, with
+the token of the [write app](#signing-in-to-jira):
+
+```json
+"jira": {
+  "jira.<cloud ID of the site>": {
+    "tokenFile": "/var/lib/jig-jira/<cloudId>-write/token",
+    "accountId": "<ID of the Hub's account>",
+    "projects": {
+      "<numeric project ID>": {
+        "repository": "acme/app",
+        "inProgressStatus": "In Progress"
+      }
+    }
+  }
+}
+```
+
+With either one missing, nothing is written to Jira, and GitHub and Linear issues
+go on as before.
+
+- **Before an agent starts,** the dispatcher assigns the issue to the Hub's
+  account, moves it to `inProgressStatus` and adds a short comment, its
+  marker. It starts the agent only once the issue's history shows the first two,
+  its comments show the marker, and nobody else's change or marker is beside them.
+- **When no agent starts, or the agent refuses,** it takes all three back, each
+  only while it is still its own. Jira cannot change a field on a condition, so a
+  change that somebody makes in the very moment of the undo can be replaced; the
+  history shows that, and the issue's hold names the value.
+- **What it cannot take back** holds the issue: the page says which part and why,
+  and nobody is offered it until a person has looked and released it. If the
+  status or the assignee stays, Jig's comment stays with it. Put them back first,
+  then delete the comment; while it stands, the next dispatcher holds the issue
+  again. If another Hub serves the project too, the comment stops the project
+  there until somebody has
+  [confirmed it](#a-stopped-jira-project). Delete the comment before you confirm.
+- **When a dispatcher is away for longer than its lease,** a few minutes, it may
+  write nothing more to Jira, so its claim stays on the issue, also while its agent
+  still works. No other dispatcher goes on with it. What you see depends on how far
+  the claim got:
+  - The marker stands on the issue: the next dispatcher that is offered it holds it
+    for a person at once, and the page says why.
+  - It ended between the assignment and the marker: nothing tells a dispatcher that
+    Jig made the assignment. Each one refuses the issue as "already assigned to the
+    Hub's own account" in its own log, and after a few tries the Inbox says that no
+    attempts remain, without that reason.
+  - It ended during a write and does not come back: the page says only that its
+    lease ended, and the Inbox can stay empty.
+
+  In each case look first whether the work of that claim goes on or has a pull
+  request. If not, free the issue in Jira: take the assignee out, move it back and
+  delete Jig's comment. Then release it on the page if it is held, and start it
+  again.
+- **When the sign-in ends** in the middle, no agent starts, and what stands is
+  held for a person.
+- **After the merge** no dispatcher moves or comments the Jira issue yet. It keeps
+  the assignee and the status of the claim, and a person closes it.
+- **No automation rule may act as the Hub's account,** and nobody works as it: the
+  Hub takes such a change for another server and
+  [stops the project](#a-stopped-jira-project).
+- **Before you go back to an older version,** take `pickupLabel` out of
+  `sources.jira`, start no Jira issue by hand, and let the open Jira work end. Then
+  take the `jira` section out of each `publisher.json`: a dispatcher of an older
+  version does not start with it. A claim that is still open then stays on its
+  issue, and you clean it up by hand as above.
 
 ### One Linear team for several repositories
 
@@ -4534,10 +4642,7 @@ bun main.js bind-source hub.json confirm example-owner
 
 #### A stopped Jira project
 
-No dispatcher of this release claims a Jira issue, so nothing reports a project
-yet. What follows is what the Hub does with a report.
-
-A dispatcher that claims a Jira issue will look for another server at work in the
+A dispatcher that claims a Jira issue looks for another server at work in the
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
 finds, and the Hub stops that one project. It offers no issue there and refuses a
@@ -4545,7 +4650,9 @@ claim of an offer made before. An attempt that has claimed an issue and not yet
 launched an agent ends without one. That costs the issue no try, unless it is the
 third such end in a row. An agent that is at work goes on, and so do the site's
 other projects. A change by a person, another app or an automation rule stops
-nothing.
+nothing. If the Hub does not take the report in, it stops nothing either. The
+issue is then held for a person, and its reason says what was found and what to
+do.
 
 `list` shows `another-hub` with the project's key, every piece of evidence and a
 `hint`. `doctor` names every piece too. The page's Health shows the first one and
@@ -5057,7 +5164,10 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    `read:jira-work` and `read:jira-user`; a write app also needs
    `write:jira-work`. Its callback is
    `<dashboardOrigin>/sources/jira/callback`. That account gets a role on the
-   served projects only, and administers nothing. For a write app the role must
+   served projects only, and administers nothing. Nobody works in Jira as this
+   account, and no automation rule of yours may act as it: the history then names
+   the Hub's account for a change that no dispatcher made, which looks like
+   another server, and [stops the whole project](#a-stopped-jira-project). For a write app the role must
    not allow deleting issues, or other people's comments, attachments or
    worklogs: Jira cannot take that out of `write:jira-work`, which covers
    creating, editing and deleting alike, so the account's role is what forbids
@@ -5122,7 +5232,7 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    this site with exactly these scopes, that the account does not administer the
    site, that a write app's account may neither delete nor administer in any
    project, and that it reaches the named projects and no other. It asks you to
-   confirm the account. From then on only that account may consent on this
+   confirm the account, and that no automation rule acts as it. From then on only that account may consent on this
    machine. A write app's first consent needs `--account <account ID>`, the one
    that the read app's consent showed.
 5. **The unit and its timer,** one instance for each configuration, and one

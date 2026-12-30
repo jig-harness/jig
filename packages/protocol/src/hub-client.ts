@@ -225,6 +225,16 @@ export function createHubClient(
       { "X-Jig-Recovery-Epoch": String(recoveryEpoch) },
       limits,
     );
+    // A proxy, or a hub out of time, names no request. A paused hub says so.
+    if (
+      response.status >= 500 &&
+      !response.headers.get("x-jig-nonce") &&
+      !bytes.includes("recovery-paused")
+    )
+      throw new EnrollmentFailure(
+        "hub-unreachable",
+        "The hub did not answer in time: it is not signed for this request",
+      );
     return answer(verified(response, bytes, challenge), isReply);
   }
 

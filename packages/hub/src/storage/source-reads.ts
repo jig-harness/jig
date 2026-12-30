@@ -31,6 +31,7 @@ import {
   cutLists,
   keepClosingRead,
 } from "./closing-unread.ts";
+import type { RepairServing } from "./host-load.ts";
 import { completeDeliveryRefresh } from "./delivery-receipts.ts";
 import { canonicalJson, parseStoredJson } from "./records.ts";
 import { checksReported } from "./measurement/checks.ts";
@@ -381,6 +382,7 @@ function commitRead(
   entities: ReadonlySet<string>,
   now: (() => number) | undefined,
   config: ReviewConfig,
+  served: RepairServing | undefined,
 ) {
   const { captured, coverage, reads, links = [], sourceUpdatedAtMs } = input;
   const { partition, target, watermark } = captured;
@@ -444,7 +446,7 @@ function commitRead(
     ...closedByDelta(input, observedAtMs),
   });
   addInvalidation(tx, partition, target, confirmed);
-  observePlaceAfterRead(tx, { partition, item: target }, nowMs, waits);
+  observePlaceAfterRead(tx, { partition, item: target }, nowMs, waits, served);
 }
 
 function isGapReason(value: unknown): value is CoverageGapReason {
@@ -524,8 +526,7 @@ export const offerEvidenceMatches = (
     : currentReadMatches(tx, input)) && !latestGap(tx, input)?.open;
 
 /** Whether something was heard of this item that is still to be read, so that
- * nobody knows yet what changed. Not once a read of it failed: when the next
- * one comes is then open. */
+ * nobody knows yet what changed. Not once a read of it failed: when the next one comes is then open. */
 export function readPending(db: Queries, item: SourceTarget): boolean {
   const watermark = latestWatermark(db, item);
   if (!watermark || sourceEvidenceMatches(db, { ...item, watermark }))
@@ -718,6 +719,8 @@ export function sourceReadOperations<Result>(
   mutate: Mutate<Result>,
   now?: () => number,
   config: ReviewConfig = {},
+  /** Which hosts are there, so a read keeps the reason that Work shows. */
+  served?: RepairServing,
 ) {
   const firstPages = new Map<string, RefreshPage>();
   return {
@@ -763,7 +766,7 @@ export function sourceReadOperations<Result>(
             overtakenEpicWork(tx, read)
           )
             return refuse("stale-evidence");
-          commitRead(tx, read, entities, now, config);
+          commitRead(tx, read, entities, now, config, served);
           return changed;
         },
       );
@@ -802,9 +805,8 @@ export function sourceReadOperations<Result>(
       const size = pageLimit(limit);
       const now = safeInteger(nowMs, "nowMs");
       const from = safeInteger(offset, "page offset");
-      // The cross join keeps SQLite on one fence per target, instead of every
-      // invalidation the partition ever wrote. The entity range
-      // holds every pull request, of which only the newest gap is read whole.
+      // The cross join keeps SQLite on one fence per target, not every
+      // invalidation; the entity range reads only each pull's newest gap.
       return readQuery(() => {
         // Every change to these rows also advances this partition's durable
         // head. Holds can end independently as wall time advances.
@@ -887,8 +889,7 @@ export function sourceReadOperations<Result>(
       });
     },
 
-    /** Record that a target, or the scan of a whole scope, could not be read.
-     * No fact changes. */
+    /** Record that a target, or the scan of a whole scope, could not be read. No fact changes. */
     recordCoverageGap(input: CoverageGapWrite): Result {
       const target = checkedTarget(input);
       const { reason, holdUntilAtMs } = input;
@@ -938,8 +939,7 @@ export function sourceReadOperations<Result>(
     },
 
     /** Record one full readiness read of a pull that did not confirm it,
-     * without writing a coverage gap: a background budget refusal holds no
-     * pending refresh. */
+     * without writing a coverage gap: a background budget refusal holds no pending refresh. */
     recordReadinessAttempt(
       input: CapturedTarget & {
         readonly atMs: number;

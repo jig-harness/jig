@@ -3,6 +3,7 @@ import { expect, test } from "bun:test";
 import type { ViewerAccess } from "../../core/viewer/ports.ts";
 import type { WorkItem } from "../../storage/index.ts";
 import { standInRefusal, standInStep } from "../../storage/launch-payer.ts";
+import { roundEntries } from "./inbox-items.ts";
 import { workRows } from "./work-rows.ts";
 
 const PLACE = "Its due repair round holds one of the repair places.";
@@ -223,6 +224,170 @@ test("an issue with a rest or an asked retry has one sentence about what starts 
   expect(rest).toContain("Choose Dispatch to start it.");
   expect(rest).not.toContain(BY_HAND);
 });
+
+const REFUSALS = [
+  {
+    name: "outdated machines",
+    refusal:
+      "Every machine that serves this repository needs an update before it can take this.",
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "needs an update",
+    whoSays: "whoever runs one",
+    cardSays: "Every machine needs an update",
+  },
+  {
+    name: "unread provider policy",
+    refusal:
+      "The Hub could not read dispatch.allowed_providers from the managed base branch.",
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "base-branch settings",
+    whoSays: "a person",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "invalid .config/jig.yaml (dated next try)",
+    refusal:
+      "The base branch's .config/jig.yaml is invalid. The Hub could not read dispatch.allowed_providers.",
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "base-branch settings",
+    whoSays: "a person",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "invalid .config/jig.yaml (due soon)",
+    refusal:
+      "The base branch's .config/jig.yaml is invalid. The Hub could not read dispatch.allowed_providers.",
+    nextAtMs: null as number | null,
+    workSays: "base-branch settings",
+    whoSays: "a person",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "unknown provider naming needs an update",
+    refusal:
+      'dispatch.allowed_providers names an unknown provider "needs an update".',
+    nextAtMs: 3_600_000,
+    workSays: "unknown provider",
+    whoSays: "needs an update",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "unknown provider naming allowed_providers serves",
+    refusal:
+      'dispatch.allowed_providers names an unknown provider "allowed_providers serves".',
+    nextAtMs: 3_600_000,
+    workSays: "base-branch settings",
+    whoSays: ".config/jig.yaml",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "unknown provider",
+    refusal:
+      'dispatch.allowed_providers names an unknown provider "xxxxxxxxxxxxxxxxxxxxxxxx".',
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "base-branch settings",
+    whoSays: "a person",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "changed provider policy",
+    refusal:
+      "The base branch's dispatch.allowed_providers changed. This offer needs a fresh provider check.",
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "base-branch settings",
+    whoSays: "a person",
+    cardSays: "Jig could not use base-branch settings",
+  },
+  {
+    name: "no allowed runner",
+    refusal:
+      "No runner allowed by dispatch.allowed_providers serves this work.",
+    nextAtMs: 3_600_000 as number | null,
+    workSays: "dispatch.allowed_providers",
+    whoSays: "serves this work",
+    cardSays: "No agent allowed by dispatch.allowed_providers",
+  },
+];
+
+test.each(REFUSALS)(
+  "an unanswered pull request keeps its held-back reason and time beside a next try: $name",
+  ({ refusal, nextAtMs, workSays, whoSays }) => {
+    const reason = rows.rowOf(
+      holder({
+        heldBack: { reason: "due", sinceMs: 0 },
+        order: { evidenceRevision: 1, remaining: 1, baseRefusal: refusal },
+        repair: {
+          rounds: 1,
+          decision: {
+            kind: "round",
+            round: {
+              task: "ci.repair",
+              repo: "acme/web",
+              prNumber: 7,
+              branch: "fix",
+              headSha: "aaaaaaa",
+              baseSha: "bbbbbbb",
+              points: [],
+              checks: [],
+            },
+          },
+          place: "read",
+        },
+        pullJudgment: {
+          reasons: ["evidence"],
+          unansweredSinceMs: 0,
+          unansweredAtMs: 0,
+          notRead: { sinceMs: 60_000, nextAtMs },
+        } as never,
+      }),
+      access,
+      3_600_000,
+    )?.reason;
+    expect(reason).toBeDefined();
+    expect(reason?.length).toBeLessThanOrEqual(256);
+    expect(reason).toStartWith("The forge gave no answer.");
+    expect(reason).toContain(
+      `Jig has not read the pull request since 1970-01-01 00:01 UTC. The next try is due ${nextAtMs === null ? "soon" : "after 1970-01-01 01:00 UTC"}.`,
+    );
+    expect(reason).toContain("since 1970-01-01 00:00 UTC");
+    expect(reason).toContain(workSays);
+    expect(reason).toContain(whoSays);
+  },
+);
+
+test.each(
+  (["due", "machines-outdated"] as const).flatMap((heldReason) =>
+    REFUSALS.map((entry) => ({ heldReason, ...entry })),
+  ),
+)(
+  "the Inbox card names the base refusal instead of blaming machines ($heldReason: $name)",
+  ({ heldReason, refusal, cardSays }) => {
+    const [entry] = roundEntries(
+      holder({
+        heldBack: { reason: heldReason, sinceMs: 0 },
+        order: { evidenceRevision: 1, remaining: 1, baseRefusal: refusal },
+        repair: {
+          rounds: 1,
+          decision: {
+            kind: "person",
+            reason: "wait-expired",
+            waitingFor: "evidence",
+            deadlineAtMs: 3_600_000,
+          },
+          waitSinceMs: 0,
+        },
+      }),
+      "sample/widgets",
+      false,
+    );
+    expect(entry?.item.summary).toContain(cardSays);
+    expect(entry?.item.summary).not.toContain("No machine took");
+    if (!refusal.includes("needs an update"))
+      expect(entry?.item.summary).not.toContain(
+        "Every machine needs an update",
+      );
+  },
+);
 
 test.each([
   { names: "short", length: 5, told: true },

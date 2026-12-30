@@ -25,6 +25,8 @@ export function jiraClaimHandlers(
     const { host } = callingDispatcher(context, request);
     return { ...host, workId, attempt, leaseId };
   };
+  const stopped = ({ payload }: JiraFactsRequest | JiraStopRequest) =>
+    hub.jiraProjectStopped(payload.workId, hub.fence.recoveryEpoch);
   return {
     "jira-claim.facts"(request) {
       const { message } = request;
@@ -35,7 +37,10 @@ export function jiraClaimHandlers(
         message.payload.leaseIds,
       );
       if (!facts.ok) throw requestRefusal(facts.code);
-      return reply(context, message, "jira-claim.facts", facts.value);
+      return reply(context, message, "jira-claim.facts", {
+        ...facts.value,
+        stopped: stopped(message),
+      });
     },
     async "jira-claim.stop"(request) {
       const { message } = request;
@@ -47,10 +52,7 @@ export function jiraClaimHandlers(
       });
       if (!noted.ok) throw requestRefusal(noted.code);
       return reply(context, message, "jira-claim.stop", {
-        stopped: hub.jiraProjectStopped(
-          message.payload.workId,
-          hub.fence.recoveryEpoch,
-        ),
+        stopped: stopped(message),
       });
     },
   };

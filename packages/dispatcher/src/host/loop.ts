@@ -30,6 +30,7 @@ import {
   signatureRetries,
 } from "./hub.ts";
 import { keepLease, pause, untilAnswered } from "./lease.ts";
+import type { ClaimUndoLease } from "./linear-claim.ts";
 import { keepOwnerLeases } from "./owner-chores.ts";
 import { endLeftover } from "./process.ts";
 import type { ResumePublication } from "./publication.ts";
@@ -41,6 +42,7 @@ import { quotaPrivatePaths } from "./quotas.ts";
 import { openSeats } from "./seats.ts";
 import type { Held, Offer, Refused, Slot } from "./slot.ts";
 import { statusReport } from "./status.ts";
+import { endAfterUndo, trackerOfClaim } from "./tracker-port.ts";
 import { hostPreparations } from "./workspace.ts";
 
 const RETRY_MS = 5_000;
@@ -66,6 +68,17 @@ const stillOurs = (renewal: Renewal, nowMs: number) => {
     return true;
   return nowMs < renewal.endsAtMs;
 };
+
+/** How the agent of an earlier process ended, if there was one. */
+const agentEnd = (
+  held: Extract<Held, { phase: "granted" | "launched" }>,
+): Pick<ClaimUndoLease, "afterLaunch" | "refused"> =>
+  held.phase === "launched"
+    ? {
+        afterLaunch: held.refused ? "refusal" : "shutdown",
+        refused: held.refused,
+      }
+    : {};
 
 type Feed = Awaited<ReturnType<HostPorts["hub"]["feed"]>>;
 
@@ -249,8 +262,8 @@ export async function runHost(
     held: Extract<Held, { phase: "granted" | "launched" }>,
   ) {
     const { grant, claim } = held;
-    const linear = ports.linear;
-    if (!claim || !linear || ending.aborted) return;
+    const tracker = trackerOfClaim(ports, grant.workId);
+    if (!claim || !tracker || ending.aborted) return;
     let last: Renewal | undefined;
     const holds = async () => {
       last = await untilAnswered(() => hub.renew(grant), ending).catch(
@@ -258,16 +271,15 @@ export async function runHost(
       );
       return last !== undefined && stillOurs(last, clock.now());
     };
-    const live = () => last !== undefined && stillOurs(last, clock.now());
-    if (!(await holds())) return;
-    const workerEnd =
-      held.phase === "launched" && (held.refused ? "refusal" : "shutdown");
-    const afterLaunch = workerEnd || undefined;
-    return await linear.undoClaim(grant, claim, ending, {
-      holds,
-      live,
-      afterLaunch,
-    });
+    const live = (needsMs = 0) =>
+      last !== undefined && stillOurs(last, clock.now() + needsMs);
+    // In quarantine the Hub renews nothing, which says nothing of the lease.
+    const isOver = () =>
+      last !== undefined && last.status !== "quarantine-active" && !live();
+    // Without the lease nothing is written. What a Jira claim left is told.
+    if (!(await holds()) && !claim.intent) return;
+    const lease = { holds, live, isOver, ...agentEnd(held) };
+    return await tracker.undoClaim(grant, claim, ending, lease, held.offer);
   }
 
   /** Finish what an earlier process left of an attempt, and say how its lease
@@ -281,6 +293,7 @@ export async function runHost(
       const undone = await giveBack(held);
       if (ending.aborted) return undefined;
       if (undone === "worker-exit-pending") return undone;
+      if (undone) return endAfterUndo[undone];
     }
     if (!refused) return leftEnd(held);
     const isTold =

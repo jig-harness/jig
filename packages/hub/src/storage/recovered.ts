@@ -529,16 +529,16 @@ function coordinatorWriter(
 
   /** The independent log creates the partition first. If this process stops
    * before its own commit, the next recovery copies the partition. */
-  function addPartition(partition: string): Promise<Decision> {
-    return write(async (_position, beginDurableWrite) => {
+  function addPartition(partition: string, isLate = () => false) {
+    return write<Decision>(async (_position, beginDurableWrite) => {
+      if (isLate()) return refuse("deadline-passed");
       if (!addedPartitionKind(partition))
         throw new HubStorageError(
           "invalid-input",
           "expected a Hub host, repository or tracker partition",
         );
       if (readHead(db, partition)) return unchanged;
-      // The partition's empty head, before its first entry.
-      const entry = { partition, seq: 0 };
+      const entry = { partition, seq: 0 }; // The head before any entry.
       beginDurableWrite(entry);
       const added = await options.log.addPartition(fence, partition);
       if (!added.ok) return pause(added.code, entry);
@@ -616,8 +616,7 @@ function coordinatorWriter(
   async function stop() {
     if (disposed) return;
     await exclusively(async () => {
-      // A paused run may owe the database an entry of its log, so it has no
-      // clean end.
+      // A paused run may owe the database an entry of its log, so it has no clean end.
       if (hasPaused()) return;
       try {
         store.begin();
@@ -680,8 +679,7 @@ function coordinatorWriter(
   };
 }
 
-/** Open authority over a SQLite file, only after a successful fence advance and
- * complete replay. */
+/** Open authority over a SQLite file, only after a successful fence advance and complete replay. */
 export const recoverHubStorage = (
   config: ListenerStorageConfig,
   options: HubRecoveryOptions,
@@ -743,7 +741,7 @@ export async function recoverStorage(
     );
     const sources = Object.assign(
       intake,
-      sourceReadOperations(read, mutate, now, config),
+      sourceReadOperations(read, mutate, now, config, served),
       Object.assign(
         sourceItemOperations(read),
         Object.assign(
@@ -958,7 +956,9 @@ export async function recoverStorage(
               ) => T,
             ): T {
               return writer.together((gathered) =>
-                build(sourceReadOperations(read, gathered, now, config)),
+                build(
+                  sourceReadOperations(read, gathered, now, config, served),
+                ),
               );
             },
             addPartition: writer.addPartition,

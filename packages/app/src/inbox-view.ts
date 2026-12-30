@@ -2,7 +2,11 @@
 // (escalated writes, publications waiting for approval, handed-off rounds and
 // follow-ups, merge-ready pull requests, then remaining items), apart from
 // structured questions and answers sent from this page.
-import type { ViewerDecision, ViewerInboxItem } from "@jig/protocol/contract";
+import type {
+  ViewerDecision,
+  ViewerInboxItem,
+  ViewerRowUpdate,
+} from "@jig/protocol/contract";
 import { h, link, notice, paint, replaceWithFocus, timestamp } from "./dom.ts";
 import { icon, type IconName } from "./icons.ts";
 import { asksHub, endedText, mayAnswer, stillHeld } from "./hub-question.ts";
@@ -13,6 +17,7 @@ import {
   entryRow,
   evidence,
   inboxRank,
+  leftCard,
   optionField,
   type Origin,
   originOf,
@@ -492,14 +497,24 @@ export class InboxView {
   ): void {
     const item = entry?.item;
     const standing = this.#standing(entry, kept);
-    const key = JSON.stringify([shown, standing, item && drawnFrom(item)]);
+    const left = item ? undefined : this.#leftRow(shown);
+    const key = JSON.stringify([
+      shown,
+      standing,
+      item ? drawnFrom(item) : left?.reason,
+    ]);
     if (key !== this.#cardKey) {
       const reframed =
         item !== undefined && item.inboxId === this.#item?.inboxId;
       this.#cardKey = key;
       this.#optionId = undefined;
       this.detail.hidden = shown === undefined;
-      replaceWithFocus(this.detail, ...this.#card(item, reframed, standing));
+      replaceWithFocus(
+        this.detail,
+        ...(item
+          ? this.#card(item, reframed, standing)
+          : [this.#top, ...leftCard(left)]),
+      );
     }
     this.#item = item;
     paint(this.#top, chosen ? [this.#back] : []);
@@ -636,19 +651,20 @@ export class InboxView {
     return [this.#form(read.decision), this.#send.root, note];
   }
 
+  /** The pull request that a card about its repair rounds named, once the card
+   * is gone, as far as this person may see it. */
+  #leftRow(inboxId: string | undefined): ViewerRowUpdate | undefined {
+    const [, workId = ""] =
+      /^round:(pull:[^:]+:[^:]+:\d+):/.exec(inboxId ?? "") ?? [];
+    return this.#state.view?.rows.get(workId);
+  }
+
   #card(
-    item: ViewerInboxItem | undefined,
+    item: ViewerInboxItem,
     reframed: boolean,
     { kept, may, over }: Standing,
   ): HTMLElement[] {
     const top = this.#top;
-    if (!item)
-      return [
-        top,
-        notice(
-          "This item is no longer in your Inbox. It was settled, or newer evidence replaced it.",
-        ),
-      ];
     const title = titleOf(item);
     const isDecision = item.category === "needs-decision";
     const heading = h("h2", "", revealProse(title));

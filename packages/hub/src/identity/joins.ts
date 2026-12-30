@@ -131,7 +131,7 @@ export function joinHandlers(
       });
     },
 
-    async "join.redeem"({ message }) {
+    async "join.redeem"({ message, passed }) {
       if (!isJoinRedeemRequest(message))
         throw new RequestRefusal("invalid-request");
       const { join, approval } = approvedJoin(context, message);
@@ -143,15 +143,17 @@ export function joinHandlers(
       );
       const credentialId = hex(context);
       const secret = context.random(32).toString("base64url");
-      accepted(await hub.addPartition(hostPartition(hostId)));
+      accepted(await hub.addPartition(hostPartition(hostId), passed));
       const { enrollment } = accepted(
         await hub.redeemJoin({
           joinId: join.joinId,
           boot: message.payload.initialIncarnation,
           credentialId,
           credentialHash: secretHash(secret),
+          isLate: passed,
         }),
       );
+      // The enrollment stands now, so its grant is carried also when late.
       accepted(await hub.propagateGrant(hostId));
       return reply(context, message, "join.redeemed", {
         instanceId: instance.instanceId,

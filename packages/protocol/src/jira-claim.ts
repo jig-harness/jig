@@ -65,6 +65,8 @@ const FACTS_REPLY = closed({
     settled: listOf(EVIDENCE, 0, MAX_SETTLED),
     /** Those of the asked lease IDs that this Hub gave out. */
     knownLeaseIds: listOf(id, 0, MAX_ASKED_LEASES),
+    /** Whether the project is stopped now, by this claim's evidence or any. */
+    stopped: bool,
   }),
 });
 const STOP_REQUEST = closed({

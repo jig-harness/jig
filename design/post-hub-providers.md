@@ -127,6 +127,9 @@ in-flight payer. Broader adoption waits for review of this evidence.
 
 ### Supply the pilot's shared tools
 
+[One repository of shared agent scaffolding](shared-scaffolding.md) designs a smaller first
+version, with rules, skills and reference texts. This section describes the full extension.
+
 The pilot requires a configurable organization repository containing
 skills, agents, commands, policies and pinned, isolated helpers (a script
 or library, in any runtime) associated with each skill. Follow [the extension catalog](hub-protocol/catalog-effects-and-extensions.md)
