@@ -27,6 +27,8 @@ import { hostHandlers } from "./hosts.ts";
 import { joinHandlers } from "./joins.ts";
 import { teamAdministration, teamChanges } from "./team-administration.ts";
 import { teamHandlers } from "./team-handlers.ts";
+import { ownTopicsHandler } from "./own-topics.ts";
+import { topicHandlers } from "./topic-handlers.ts";
 import { viewerAdministration } from "./viewer-administration.ts";
 import { viewerHandlers } from "./viewer-handlers.ts";
 import { signInHandlers } from "./sign-in.ts";
@@ -84,6 +86,10 @@ export async function createHubIdentity({
     viewers,
     mergeOptions,
   );
+  const ownTopics: Readonly<Record<string, HubHandler>> = ownTopicsHandler(
+    context,
+    viewers,
+  );
   return {
     auth: { ...hostAuth(context), ...viewers.auth },
     handlers: {
@@ -105,6 +111,7 @@ export async function createHubIdentity({
         ...auth,
         ...controls,
         ...merges,
+        ...ownTopics,
         ...signInHandlers(context, viewers, signIn),
       },
       feed: {
@@ -112,6 +119,8 @@ export async function createHubIdentity({
         ...controls,
         ...merges,
         ...teamHandlers(context, viewers, changeTeam),
+        ...topicHandlers(context, viewers),
+        ...ownTopics,
       },
     },
     administration: {

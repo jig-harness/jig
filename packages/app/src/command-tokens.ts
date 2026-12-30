@@ -28,7 +28,7 @@ import {
   type ScopeStore,
   withScope,
 } from "./storage-scope.ts";
-import { TOPICS_USED } from "./topics-used.ts";
+import { TopicChoice } from "./topic-choice.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
@@ -36,11 +36,13 @@ const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 type AgentTerms = Listed["forAgent"];
 const PAGES_MAX = 10;
 const FOR_PROGRAM =
-  "A program’s token cannot lead a topic, ask you questions or report your answers.";
+  "A program’s token cannot lead a topic or ask you questions.";
 const FOR_AGENT =
-  "An agent you talk to can lead a topic, ask you questions and report your answers. Never give this token to a program.";
+  "An agent you talk to can lead a topic and ask you questions. Never give this token to a program.";
 const NOT_KNOWN =
   "Jig refused a token for an agent. An older version does not know them. Nothing was made.";
+const TOPIC_GONE =
+  "One of the topics you chose isn’t open to you any more. Nothing was made. Choose again.";
 const NOT_CONFIRMED =
   "Jig did not confirm who this token is for, so you do not see it.";
 
@@ -52,14 +54,21 @@ const sameTerms = (made: AgentTerms, asked: AgentTerms): boolean =>
 
 /** An older Hub refuses a field it does not know, so a request for a program’s
  * token names none. */
-const askedTerms = (terms: AgentTerms) =>
-  terms ? { forAgent: { createTopics: terms.createTopics } } : {};
+const askedTerms = (terms: AgentTerms, topics: readonly string[]) =>
+  terms
+    ? {
+        forAgent: {
+          createTopics: terms.createTopics,
+          ...(topics.length ? { topics: [...topics] } : {}),
+        },
+      }
+    : {};
 
 /** Who a listed token is for, unless an older Hub or front left it out. One for
  * an agent always says so. */
 function termsText(terms: AgentTerms): string {
   if (terms === undefined) return "";
-  if (terms === null) return TOPICS_USED ? "for a program · " : "";
+  if (terms === null) return "for a program · ";
   const { createTopics, namedTopics } = terms;
   const topics = `${namedTopics} named ${namedTopics === 1 ? "topic" : "topics"}`;
   return `for an agent · ${createTopics ? "creates topics" : "creates no topics"} · ${topics} · `;
@@ -114,13 +123,10 @@ export class CommandTokens {
     "label",
     "check-field",
     this.#topics,
-    h(
-      "span",
-      "",
-      "Let it create topics. This opens the topics it creates, and no other topic of yours.",
-    ),
+    h("span", "", "Let it create topics. This opens the topics it creates."),
   );
   readonly #holderText = h("p", "muted");
+  readonly #choice: TopicChoice;
   readonly #issue = button("Create token");
   readonly #status = h("div", "token-status");
   #tokens: readonly Listed[] | undefined;
@@ -133,19 +139,21 @@ export class CommandTokens {
   );
   #epoch: number;
   #live = false;
+  /** The person pressed the button, which takes no focus while it waits. */
+  #submitted = false;
 
   constructor(viewer: LiveViewer, storage?: StorageLike, locks?: LockManager) {
     this.#viewer = viewer;
     this.#storage = storage;
     this.#locks = locks;
     this.#epoch = viewer.state.scopeEpoch;
+    this.#choice = new TopicChoice((signal) => viewer.ownTopics(signal));
     this.#label.type = "text";
     this.#label.required = true;
     this.#label.maxLength = 64;
     this.#topics.type = "checkbox";
     this.#holder.addEventListener("change", () => this.#paintHolder());
     this.#paintHolder();
-    this.#holderField.hidden = this.#holderText.hidden = !TOPICS_USED;
     this.#issue.type = "submit";
     this.#status.tabIndex = -1;
     const form = h(
@@ -158,10 +166,12 @@ export class CommandTokens {
       this.#holderField,
       this.#holderText,
       this.#topicsField,
+      this.#choice.root,
       this.#issue,
     );
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      this.#submitted = true;
       this.#task.run((signal) => this.#create(signal));
     });
     this.root.append(
@@ -206,17 +216,25 @@ export class CommandTokens {
     this.#holderText.textContent = agent ? FOR_AGENT : FOR_PROGRAM;
     this.#topicsField.hidden = !agent;
     if (!agent) this.#topics.checked = false;
+    if (agent) this.#choice.open();
+    else this.#choice.close();
   }
 
   #agentTerms(): AgentTerms {
     return this.#holder.value === "agent"
-      ? { createTopics: this.#topics.checked, namedTopics: 0 }
+      ? {
+          createTopics: this.#topics.checked,
+          namedTopics: this.#choice.chosen.length,
+        }
       : undefined;
   }
 
   dispose(): void {
     this.#task.stop();
+    this.#submitted = false;
     this.#secret = undefined;
+    this.#holder.value = "program";
+    this.#paintHolder();
     this.#status.replaceChildren();
   }
 
@@ -345,6 +363,7 @@ export class CommandTokens {
     const asked: readonly Capability[] =
       this.#access.value === "operate" ? [...READS, "work.operate"] : READS;
     const terms = this.#agentTerms();
+    const { chosen } = this.#choice;
     const clientCorrelationId = `relay-${randomHex(16)}`;
     this.#addPending(clientCorrelationId);
     const locks = this.#locks;
@@ -370,7 +389,7 @@ export class CommandTokens {
                 this.#use.value === "human-mcp" ? "human-mcp" : "human-cli",
               capabilities: asked.filter((name) => granted.includes(name)),
               ttlMs: Number(this.#hours.value) * 3_600_000,
-              ...askedTerms(terms),
+              ...askedTerms(terms, chosen),
             },
             signal,
           );
@@ -386,7 +405,7 @@ export class CommandTokens {
     } catch (error) {
       if (error instanceof ViewerRefusal) {
         this.#removePending(clientCorrelationId);
-        this.#explainRefusal(error, terms);
+        this.#explainRefusal(error, terms, chosen);
         return;
       }
       signal.throwIfAborted();
@@ -400,9 +419,19 @@ export class CommandTokens {
     else await this.#load(signal);
   }
 
-  /** The panel shows every refusal but one: what an older Hub says to a request
-   * for an agent’s token doesn’t name the cause. */
-  #explainRefusal(error: ViewerRefusal, terms: AgentTerms): void {
+  /** The panel shows every refusal but two that don’t name the cause: that of a
+   * topic that closed meanwhile, and what an older Hub says to a request for an
+   * agent’s token. */
+  #explainRefusal(
+    error: ViewerRefusal,
+    terms: AgentTerms,
+    chosen: readonly string[],
+  ): void {
+    if (chosen.length && error.code === "not-found") {
+      this.#notice = TOPIC_GONE;
+      this.#choice.open();
+      return;
+    }
     if (!terms || error.code !== "invalid-request") throw error;
     this.#notice = NOT_KNOWN;
   }
@@ -516,5 +545,9 @@ export class CommandTokens {
       );
     else if (this.#tokens) content.push(notice("No active tokens."));
     replaceWithFocus(this.#status, ...content);
+    if (!this.#submitted || this.#task.busy) return;
+    this.#submitted = false;
+    // The button lost the focus while it was off. What came of it stands here.
+    if (document.activeElement === document.body) this.#status.focus();
   }
 }

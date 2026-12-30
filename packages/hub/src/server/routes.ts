@@ -43,6 +43,7 @@ import { WRITE_ROUTES } from "@jig/protocol/write-check";
 import { ROLLOUT_STATUS_ROUTE } from "@jig/protocol/rolling-upgrade-viewer";
 import {
   BESIDE_ROUTES,
+  isAgentCall,
   TOKEN_ONLY_ROUTES,
   tokenMay,
 } from "@jig/protocol/token-calls";
@@ -52,6 +53,15 @@ import {
   TEAMS_PATH,
   TEAMS_REMOVE_PATH,
 } from "@jig/protocol/teams";
+import {
+  AGENT_TOKEN_NEEDED,
+  DECISION_ASK_PATH,
+  MAX_ASK_BYTES,
+  MAX_TOPIC_WRITE_BYTES,
+  TOPIC_READ_PATH,
+  TOPIC_WRITE_PATH,
+} from "@jig/protocol/topic-calls";
+import { TOPIC_OWN_PATH, TOPIC_OWN_ROUTE } from "@jig/protocol/topic-own";
 import { PUSH_ROUTES } from "@jig/protocol/web-push";
 import {
   MAX_WORKING_SET_BYTES,
@@ -251,6 +261,10 @@ function routeTables(): Record<HubListener, ListenerRoutes> {
   }
   mountBinding(tables, "cli", { name: "token", routes: TOKEN_ONLY_ROUTES });
   mountBinding(tables, "browser", {
+    name: "own-topics",
+    routes: { [TOPIC_OWN_ROUTE.name]: TOPIC_OWN_ROUTE },
+  });
+  mountBinding(tables, "browser", {
     name: "push",
     routes: PUSH_ROUTES,
   });
@@ -359,6 +373,8 @@ const SMALL_PATHS: ReadonlySet<string> = new Set([
   TEAMS_REMOVE_PATH,
   API_DESCRIBE_PATH,
   HEALTH_STALL_PATH,
+  TOPIC_READ_PATH,
+  TOPIC_OWN_PATH,
   "/feed/merge/withdraw",
   "/feed/work/dispatch",
   "/v1/epoch",
@@ -386,6 +402,10 @@ export function bodyLimit(listener: HubListener, path: string): number {
       return MAX_INBOX_POST_BYTES;
     case WORKING_SET_PATH:
       return MAX_WORKING_SET_BYTES;
+    case DECISION_ASK_PATH:
+      return MAX_ASK_BYTES;
+    case TOPIC_WRITE_PATH:
+      return MAX_TOPIC_WRITE_BYTES;
     case TEAMS_PATH:
       return TEAM_BODY_BYTES;
     case "/v1/join":
@@ -458,6 +478,12 @@ function checkContractRequest(
   }
 }
 
+/** Whether the caller's token is one that a person made for an agent. */
+function isForAgent(principal: HubPrincipal): boolean {
+  const access = "session" in principal && principal.session?.access;
+  return !!access && "forAgent" in access && access.forAgent;
+}
+
 export function selectRoute(
   candidates: readonly ListenerRoute[],
   principal: HubPrincipal,
@@ -490,9 +516,14 @@ export function selectRoute(
   checkContractRequest(route, message, compatibleDigests);
   if (
     principal.kind === "bearer" &&
-    !tokenMay(route.contract, principal.capabilities)
+    !tokenMay(route.contract, principal.capabilities, isForAgent(principal))
   )
-    throw new RequestRefusal("outside-scope");
+    throw new RequestRefusal(
+      "outside-scope",
+      undefined,
+      undefined,
+      isAgentCall(route.contract) ? AGENT_TOKEN_NEEDED : undefined,
+    );
   const { capabilities } = route.contract;
   if (
     capabilities &&

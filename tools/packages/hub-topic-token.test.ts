@@ -3,6 +3,7 @@
 // nothing that a token could do before changes. On SQLite, and on PostgreSQL
 // where a test server is given.
 import { strict as assert } from "node:assert";
+import { generateKeyPairSync } from "node:crypto";
 import { copyFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SQL } from "bun";
@@ -10,16 +11,15 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { type SQL as Statement, sql } from "drizzle-orm/sql";
-import { TOPICS_USED } from "../../packages/app/src/topics-used.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { topicReach } from "../../packages/hub/src/core/viewer/topic-reach.ts";
+import { topicMark } from "../../packages/hub/src/identity/topic-mark.ts";
 import type { Queries } from "../../packages/hub/src/storage/connection.ts";
 import {
   openPostgresStorage,
   provisionPostgres,
 } from "../../packages/hub/src/storage/postgres/connection.ts";
 import { viewerOperations } from "../../packages/hub/src/storage/viewers.ts";
-import { apiDescription } from "../../packages/protocol/generated/contract/api-description.ts";
 import { TOKEN_AGENT_HEADER } from "../../packages/protocol/src/contract/entry.ts";
 import { fixture, instance } from "../design/hub-storage-fixture.ts";
 import {
@@ -30,7 +30,6 @@ import {
   type Scratch,
   type TestHub,
 } from "./hub-enrollment-fixture.ts";
-import { ROUTES } from "./hub-viewer-questions.ts";
 import {
   ALICE,
   ask,
@@ -50,6 +49,8 @@ import {
 import { disposableDatabase } from "./postgres-test-database.ts";
 
 const MINE = "topic-of-alice";
+/** Known here, so that the tests can make the marks that the Hub makes. */
+const signingKey = generateKeyPairSync("ed25519").privateKey;
 const OTHERS = "topic-of-bob";
 const ABSENT = "topic-of-nobody";
 const asks = { [TOKEN_AGENT_HEADER]: "1" };
@@ -76,6 +77,7 @@ async function openTopics(engine: string, scratch: Scratch) {
   const lost = new Set<string>();
   const lookedUp: string[] = [];
   const hub = await openHub(scratch, "hub", {
+    signingKey,
     ...(database ? { postgres: { url: database.url.href } } : {}),
     personReachesTopic(principalId, topicId) {
       lookedUp.push(topicId);
@@ -247,12 +249,22 @@ function reachOf(hub: TestHub, asked: string, createdByTokenId?: string) {
     token.sessionHash,
   );
   assert(grant.ok);
+  const markOf = (tokenId: string) =>
+    topicMark({ instance: { ...instance, instanceId: "hub" }, signingKey })(
+      MINE,
+      tokenId,
+    );
   return topicReach({
     token,
-    replaced: hub.hub.replacedBy(token.principalId, asked),
     grant: grant.value,
     nowMs: token.createdAtMs,
-    topic: { topicId: MINE, createdByTokenId, personReaches: true },
+    topic: {
+      marks: [asked, ...hub.hub.replacedBy(token.principalId, asked)].map(
+        markOf,
+      ),
+      createdBy: createdByTokenId && markOf(createdByTokenId),
+      personReaches: true,
+    },
   });
 }
 
@@ -918,17 +930,6 @@ test("a token stored before the change is a program's, and unreadable terms give
     expect(next.status).toBe(200);
     expect(reachOf(hub, next.payload.tokenId, tokenId)).toBe("closed");
   }
-});
-
-/** The design's commands on topics, by the names that their operations get. */
-const ON_TOPICS = /topic|decision|task|shelf/i;
-
-test("no operation offers topics until the dashboard offers the choice", () => {
-  const names = ROUTES.map(({ route }) => route.name);
-  expect(names.length).toBeGreaterThan(20);
-  expect(names.some((name) => ON_TOPICS.test(name))).toBe(TOPICS_USED);
-  const paths = Object.keys(Object(apiDescription).paths);
-  expect(paths.some((path) => ON_TOPICS.test(path))).toBe(TOPICS_USED);
 });
 
 test("only a client that asks is told of the terms", async () => {

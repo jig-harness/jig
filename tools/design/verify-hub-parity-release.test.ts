@@ -22,7 +22,14 @@ const KEPT = [
   "upgrade",
 ];
 /** The harness's own commands, which no captured release had: a tree that lost one fails. */
-const HARNESS_OWN = ["verify", "version", "stdio", "skill"];
+const HARNESS_OWN = [
+  "verify",
+  "version",
+  "stdio",
+  "skill",
+  "topic",
+  "decision",
+];
 
 describe("hub parity release", () => {
   test("a tree that dropped the dispatch, hub, send, ask and worker commands still passes against the captured release", () => {

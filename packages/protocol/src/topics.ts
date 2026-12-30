@@ -1,28 +1,13 @@
 // Closed shapes and schema values for topics, questions, answers, tasks, links.
 import { isParkedDecision, type ParkedDecision } from "./contract/entry.ts";
 import * as S from "./rolling-upgrade/shape.ts";
+import {
+  MAX_ASK_BATCH,
+  MAX_QUESTION_BYTES,
+  TOPIC_VALUES,
+} from "./topic-values.ts";
 
-export const TOPIC_VALUES = {
-  topicStates: ["active", "archived", "frozen", "deleted"],
-  chatModes: ["off", "notice", "full"],
-  roles: ["owner", "may-lead", "member", "asked"],
-  askKinds: ["decision", "task"],
-  askStates: [
-    "open",
-    "answered",
-    "checking",
-    "done",
-    "replaced",
-    "withdrawn",
-    "expired",
-  ],
-  policies: ["ordinary", "protected"],
-  devices: ["phone", "computer", "unstated"],
-  linkKinds: ["blocks", "replaces", "affects"],
-  answerMethods: ["browser", "chat", "reported", "machine"],
-} as const;
-export const MAX_ASK_BATCH = 5;
-export const MAX_QUESTION_BYTES = 8_192;
+export { MAX_ASK_BATCH, MAX_QUESTION_BYTES, TOPIC_VALUES };
 const V = TOPIC_VALUES;
 const OPT = /^[A-Za-z0-9]{1,8}$/;
 const id = S.text(S.IDENTIFIER_PATTERN);

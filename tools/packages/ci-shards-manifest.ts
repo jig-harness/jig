@@ -9,9 +9,9 @@
  * - `boundary`: package boundary checks with Turborepo cache (no PostgreSQL)
  * - `first-run`: an issue from its offer to one draft, also after a kill,
  *   the owners' first run, repairs against a changing base, and the Hub's dispatch, route and
- *   restore checks
+ *   restore checks, and the commands of an agent's topic
  * - `repair-rounds`: review, checks and conflict rounds, the store's cases,
- *   and the full-disk walkthrough
+ *   what an agent writes to a topic, and the full-disk walkthrough
  * - `repair-base`: repairs whose base changes, merge readiness, the PostgreSQL
  *   flush walkthrough, and storage-test parts 2, 6 and 12 in one half
  * - `after-merge`: what follows a merge, kept follow-up waits, the private
@@ -25,7 +25,8 @@
  * - `hub-storage`: the additional storage-test parts (`hub-postgres-storage-7`
  *   through `hub-postgres-storage-10`, kept in one half so two 3-worker runs
  *   never overlap), a host outage and host refusal, the SQLite kept follow-up
- *   kill walkthrough, the Hub program walkthrough, the follow-up deadline, and the PostgreSQL pause walkthrough
+ *   kill walkthrough, the Hub program walkthrough, the follow-up deadline, the PostgreSQL pause
+ *   walkthrough, and which topics a token and a person's page get
  *
  * The storage tests' second run (`hub-postgres-storage-<number>`) keeps three
  * cores busy, so `planPackageHalves` keeps any shard's storage parts in one
@@ -90,6 +91,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-dispatch-program.test.ts",
           "tools/packages/hub-shipped-routes.test.ts",
           "tools/packages/hub-restore-bindings.test.ts",
+          "tools/packages/hub-topic-cli.test.ts",
           "tools/packages/hub-postgres-storage-1.test.ts",
         ],
         requiredCases: {
@@ -141,6 +143,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/hub-restore-bindings.test.ts": [
             "a restore refuses the source that moved since the backup, and stops when a registry gives no answer",
           ],
+          "tools/packages/hub-topic-cli.test.ts": [
+            "a session keeps its topic and asks, and nothing prints the key of its lead",
+          ],
           "tools/packages/hub-postgres-storage-1.test.ts": [
             "every storage test of part 1 passes on PostgreSQL",
           ],
@@ -161,6 +166,9 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/repair-rounds-kills.test.ts",
           "tools/packages/repair-rounds-conflicts.test.ts",
           "tools/packages/repair-rounds-base.test.ts",
+          "tools/packages/hub-topic-writes.test.ts",
+          "tools/packages/hub-topic-access.test.ts",
+          "tools/packages/hub-topic-stops.test.ts",
           "tools/packages/hub-postgres-store.test.ts",
           "tools/packages/hub-postgres-store-breaks.test.ts",
           "tools/packages/followup-kept-kills-postgres.test.ts",
@@ -199,6 +207,15 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           ],
           "tools/packages/followup-kept-kills-postgres.test.ts": [
             "a follow-up whose host is killed on the last try gets it once more, and not for ever (PostgreSQL)",
+          ],
+          "tools/packages/hub-topic-writes.test.ts": [
+            "a rebuild from the log brings back every topic, number and lead",
+          ],
+          "tools/packages/hub-topic-access.test.ts": [
+            "a topic closes to its own token with the person's part in it",
+          ],
+          "tools/packages/hub-topic-stops.test.ts": [
+            "each write ends in one row and one receipt, wherever the Hub stops",
           ],
           "tools/packages/first-run-full-disk.test.ts": [
             "a finished result waits out a full disk, whichever write it refuses, and is published once",
@@ -470,7 +487,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles",
             "topic readers return the exact same rows and order on PostgreSQL as on SQLite",
             "a recovery log served by schema 14 without topic writes replays onto schema 13, and a topic write is refused",
-            "no operation, route, binding or tool offers topics or the shelf",
+            "only the calls of an agent and a person's own list offer topics, and none offers the shelf",
             "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite",
             "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on PostgreSQL",
           ],
@@ -486,7 +503,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "schema-driven check reads migrations without a hand list and fails when a new recorded topic column names a person another way",
             "all 12 topic viewer readers stay on SQLite indexes and return identical absent and hidden replies on SQLite",
             "all 12 topic viewer readers return identical absent and hidden replies on PostgreSQL",
-            "no operation, route, binding or tool offers topics and ADR-0039 records the #5666 question rules",
+            "ADR-0039 and the design record the #5666 question rules",
             "person numbers use CSPRNG randomness (not sequential / first-free) on SQLite",
             "person numbers use CSPRNG randomness (not sequential / first-free) on PostgreSQL",
             "a doubled joining entry for the same person is refused on SQLite",
@@ -534,6 +551,12 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
       "the same with the database in PostgreSQL: flush recovery-log.sqlite-wal",
       "the same with the database in PostgreSQL: commit recovery-log.sqlite",
       "the same with the database in PostgreSQL: a commit whose answer is lost",
+    ],
+    "tools/packages/hub-topic-token.test.ts": [
+      "the recovery log gives back the same answers",
+    ],
+    "tools/packages/hub-topic-own.test.ts": [
+      "a long list is cut short and says so",
     ],
     "tools/packages/hub-program.test.ts": [
       "open Relay, try login and work, stop during a held request and restart",

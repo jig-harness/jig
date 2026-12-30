@@ -1,0 +1,308 @@
+// Scope: how `jig topic` and `jig decision` read their command line. The Hub's
+// own shapes check every value; here is only what a command line adds.
+import { parseArgs } from "node:util";
+import type { TopicCalls } from "@jig/protocol/topic-calls";
+
+const TOPIC_USAGE = `Usage: jig topic <read|write> <what> [options]
+
+  read find [--title <text>] [--after <mark>]
+  read resume <topicId> [--since <revision>]
+  read brief <topicId>
+  read history <topicId> [--after <revision>] [--limit <number>]
+  read question <topicId> <number>
+  write create --title <title> [--file <file>] [--first-decision <number>]
+      [--first-task <number>] [--key <key>]
+  write lead <topicId> --revision <revision> [--key <key>]
+  write brief --lead <name> --revision <revision> --file <file> [--key <key>]
+  write journal --lead <name> --revision <revision> --file <file> [--key <key>]
+
+A topic holds one piece of work: its brief, its history and its questions. It belongs to the
+person who made the token, and only that person sees it. Start with read resume, which is
+short. When you go on, name the revision you last read with --since.
+A find that says "more" has not looked at every topic, even if it found none. Run it again with
+--after and the mark that it gives as "next".
+
+Every write names the revision you read. Create and lead print the name of a lead, such as
+lead-0123456789abcdef. Name it with --lead. Its key stays in a file that only this account can
+open. Taking the lead ends the lead of the session before.
+
+--file takes a file, or - for standard input. A journal entry is plain text of up to 4,000
+characters. A brief is JSON of up to 6,000 characters:
+{"nextAct":"…","owed":"…","running":"…","cautions":"…"}
+
+A topic with its first brief, as a whole:
+  echo '{"nextAct":"Measure the wall","owed":"","running":"","cautions":""}' |
+    jig topic write create --title "Where the shelf goes" --file -
+
+A topic outlives the token that made it. When that token has ended, your person chooses the topic
+for the next one, in Jig under Jig tokens.
+
+Without --key each write gets a new request key. If the outcome is unknown, the command prints
+the key. Run the same command again with it, and the write happens once.
+Leave out passwords and personal details. Each reply is one line of JSON.
+Set JIG_HUB_URL and JIG_HUB_TOKEN. The token has to be one that a person made for an agent.
+The Hub has to run a release that serves topics. Before that release, its administrator lets it
+serve the storage release (schema 14, several texts in one log entry) and takes a backup. After
+the first topic the Hub can go back to that storage release and to none before it.
+`;
+
+/** A question that the Hub takes as it stands. A test sends it. */
+const DECISION_EXAMPLE = `[
+  {
+    "wording": {
+      "schema": "parked-decision/v1",
+      "class": "design",
+      "call": {
+        "id": "Q1",
+        "question": "On which wall does the shelf go?",
+        "options": [
+          { "id": "a", "name": "Left wall", "summary": "Close to the desk.",
+            "pay": ["It hides the switch."], "reversible": true },
+          { "id": "b", "name": "Right wall", "summary": "Free on its whole length.",
+            "pay": ["It is further away."], "reversible": true }
+        ],
+        "recommended": "b",
+        "why": "The switch stays free."
+      },
+      "steps": ["Choose a wall."],
+      "alreadyDone": "Both walls were measured."
+    },
+    "holdsUp": ["Buying the brackets"],
+    "stopped": false,
+    "effects": { "a": "The switch moves first.", "b": "The brackets are bought." }
+  }
+]`;
+
+const DECISION_USAGE = `Usage: jig decision ask --lead <name> --revision <revision> --file <file> [--key <key>]
+
+Asks the topic's owner one to five questions. They get their numbers together, or none does.
+Only the owner answers, signed in to Jig. The Hub may protect a question, whatever you say.
+
+--file takes a file, or - for standard input, with a JSON list of questions. This is a whole one:
+${DECISION_EXAMPLE}
+The question is one line that ends with "?". Give two options or more. "recommended" names one
+of them by its id, and "effects" says for each id what happens then. "holdsUp" is what waits for
+the answer, and "stopped" says whether named work stands still because of it.
+The classes scope, next-item, design and naming are ordinary. A question of any other class is
+protected, and so is one with an option whose "reversible" is false or left out. dueAtMs, device
+("phone" or "computer"), act and combinedOptions may be added beside "effects".
+
+jig topic --help explains --lead, --revision and --key.
+`;
+
+type Payload = Record<string, unknown>;
+export type TopicInvocation =
+  | { readonly kind: "help"; readonly text: string }
+  | { readonly kind: "invalid"; readonly reason: string }
+  | { readonly kind: "person" }
+  | {
+      readonly kind: "call";
+      readonly route: keyof TopicCalls;
+      readonly payload: Payload;
+      /** The name of the kept lead to write with. */
+      readonly lead?: string;
+      /** The file to read, and the field that it fills. */
+      readonly file?: { readonly path: string; readonly field: string };
+    };
+
+const options = {
+  help: { type: "boolean", short: "h" },
+  title: { type: "string" },
+  since: { type: "string" },
+  after: { type: "string" },
+  limit: { type: "string" },
+  "first-decision": { type: "string" },
+  "first-task": { type: "string" },
+  revision: { type: "string" },
+  lead: { type: "string" },
+  file: { type: "string" },
+  key: { type: "string" },
+} as const;
+type Flag = Exclude<keyof typeof options, "help">;
+
+const FIELDS: Partial<Record<Flag, string>> = {
+  title: "title",
+  key: "idempotencyKey",
+  since: "since",
+  after: "after",
+  limit: "limit",
+  revision: "revision",
+  "first-decision": "firstDecision",
+  "first-task": "firstTask",
+};
+
+interface Command {
+  readonly route: keyof TopicCalls;
+  readonly fixed: Payload;
+  readonly words?: readonly string[];
+  readonly needs?: readonly Flag[];
+  readonly may?: readonly Flag[];
+  /** The field that `--file` fills. */
+  readonly file?: string;
+}
+const LED = ["lead", "revision", "file"] as const;
+
+const COMMANDS: Readonly<Record<string, Command>> = {
+  "topic read find": {
+    route: "topic.read",
+    fixed: { view: "find" },
+    may: ["title", "after"],
+  },
+  "topic read resume": {
+    route: "topic.read",
+    fixed: { view: "resume" },
+    words: ["topicId"],
+    may: ["since"],
+  },
+  "topic read brief": {
+    route: "topic.read",
+    fixed: { view: "brief" },
+    words: ["topicId"],
+  },
+  "topic read history": {
+    route: "topic.read",
+    fixed: { view: "history" },
+    words: ["topicId"],
+    may: ["after", "limit"],
+  },
+  "topic read question": {
+    route: "topic.read",
+    fixed: { view: "question" },
+    words: ["topicId", "number"],
+  },
+  "topic write create": {
+    route: "topic.write",
+    fixed: { act: "create" },
+    needs: ["title"],
+    may: ["file", "first-decision", "first-task", "key"],
+    file: "brief",
+  },
+  "topic write lead": {
+    route: "topic.write",
+    fixed: { act: "lead" },
+    words: ["topicId"],
+    needs: ["revision"],
+    may: ["key"],
+  },
+  "topic write brief": {
+    route: "topic.write",
+    fixed: { act: "brief" },
+    needs: LED,
+    may: ["key"],
+    file: "brief",
+  },
+  "topic write journal": {
+    route: "topic.write",
+    fixed: { act: "journal" },
+    needs: LED,
+    may: ["key"],
+    file: "text",
+  },
+  "decision ask": {
+    route: "decision.ask",
+    fixed: {},
+    needs: LED,
+    may: ["key"],
+    file: "questions",
+  },
+};
+
+/** What only the person does, signed in. No command here ever does it. */
+const PERSONS =
+  /^(?:topic (?:write )?(?:share|unshare|done|archive|reopen|freeze|delete|answer)|decision (?:answer|authorize|approve))$/;
+
+const invalid = (reason: string): TopicInvocation => ({
+  kind: "invalid",
+  reason,
+});
+const number = (value: string | undefined): unknown =>
+  value !== undefined && /^\d{1,16}$/.test(value) ? Number(value) : null;
+
+const read = (argv: readonly string[]) =>
+  parseArgs({
+    args: [...argv],
+    options,
+    allowPositionals: true,
+    tokens: true,
+  });
+
+type Parsed = ReturnType<typeof read>;
+
+/** The options that this command misses, or whether something is there that it
+ * does not take. */
+function misfit(
+  { words = [], needs = [], may = [] }: Command,
+  rest: readonly string[],
+  { values, tokens }: Parsed,
+): string | undefined {
+  const missing = needs.filter((flag) => values[flag] === undefined);
+  if (missing.length) return `Give --${missing.join(" and --")} too.`;
+  const given = tokens.flatMap((token) =>
+    token.kind === "option" ? [token.name as Flag] : [],
+  );
+  return rest.length !== words.length ||
+    new Set(given).size !== given.length ||
+    given.some((flag) => !needs.includes(flag) && !may.includes(flag))
+    ? "The command has a missing, extra or repeated argument."
+    : undefined;
+}
+
+function payloadOf(
+  { route, fixed, words = [] }: Command,
+  rest: readonly string[],
+  values: Parsed["values"],
+): Payload {
+  const payload: Payload = { ...fixed };
+  for (const [index, field] of words.entries())
+    payload[field] = field === "number" ? number(rest[index]) : rest[index];
+  for (const [flag, field] of Object.entries(FIELDS)) {
+    const value = values[flag as Flag];
+    if (value !== undefined)
+      payload[field] =
+        flag === "title" ||
+        flag === "key" ||
+        // A search goes on after a mark, a history after a revision.
+        (flag === "after" && fixed.view === "find")
+          ? value
+          : number(value);
+  }
+  if (route !== "topic.read") payload.idempotencyKey ??= crypto.randomUUID();
+  return payload;
+}
+
+export function parseTopicArgs(
+  family: "topic" | "decision",
+  argv: readonly string[],
+): TopicInvocation {
+  const help = family === "topic" ? TOPIC_USAGE : DECISION_USAGE;
+  const see = `See jig ${family} --help.`;
+  let parsed: Parsed;
+  try {
+    parsed = read(argv);
+  } catch {
+    return invalid(`Unknown option or missing option value. ${see}`);
+  }
+  const { values, positionals } = parsed;
+  if (values.help || argv.length === 0 || positionals[0] === "help")
+    return { kind: "help", text: help };
+  const words = [family, ...positionals];
+  if ([2, 3].some((count) => PERSONS.test(words.slice(0, count).join(" "))))
+    return { kind: "person" };
+  const named = family === "topic" ? 3 : 2;
+  const name = words.slice(0, named).join(" ");
+  const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined;
+  if (!command) return invalid(`Unknown command. ${see}`);
+
+  const rest = words.slice(named);
+  const wrong = misfit(command, rest, parsed);
+  if (wrong) return invalid(`${wrong} ${see}`);
+  return {
+    kind: "call",
+    route: command.route,
+    payload: payloadOf(command, rest, values),
+    ...(values.lead === undefined ? {} : { lead: values.lead }),
+    ...(values.file === undefined || command.file === undefined
+      ? {}
+      : { file: { path: values.file, field: command.file } }),
+  };
+}

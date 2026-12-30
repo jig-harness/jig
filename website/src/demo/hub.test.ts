@@ -116,6 +116,7 @@ describe("the demo's hub", () => {
       "host.capacity",
       "push.config",
       "viewer.token.list",
+      "topic.own",
     ] as const)
       await demo.read(kind, {});
   });

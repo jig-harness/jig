@@ -34,26 +34,28 @@ export function withDiscoveredPackageTests(
 /** Seconds of each file on a hosted runner, its own start-up included:
  * 2026-12-28 `main` medians for unsplit files, shared 3-worker estimates from
  * `hub-postgres-storage-plan.ts` for the numbered storage-test parts, and hosted
- * medians / case sums for the split walkthroughs. A half runs whole files, so
+ * medians / case sums for the split walkthroughs. The files of `first-run` and
+ * `repair-rounds` have the medians of the `main` runs 52857671522, 52861659061,
+ * 52869071258, 52872601663 and 52878250771. A half runs whole files, so
  * a file that nears the single-file cap is split over a shared fixture. */
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/first-run.test.ts": 62,
-  "tools/packages/first-run-kills.test.ts": 51,
-  "tools/packages/first-run-waits.test.ts": 48,
-  "tools/packages/first-run-outages.test.ts": 65,
+  "tools/packages/first-run-kills.test.ts": 54,
+  "tools/packages/first-run-waits.test.ts": 50,
+  "tools/packages/first-run-outages.test.ts": 73,
   "tools/packages/first-run-held.test.ts": 65,
-  "tools/packages/first-run-recovery.test.ts": 68,
+  "tools/packages/first-run-recovery.test.ts": 65,
   "tools/packages/first-run-recovery-changes.test.ts": 54,
-  "tools/packages/first-run-owners.test.ts": 34,
-  "tools/packages/first-run-full-disk.test.ts": 43,
+  "tools/packages/first-run-owners.test.ts": 17,
+  "tools/packages/first-run-full-disk.test.ts": 32,
   "tools/packages/first-run-full-disk-controls.test.ts": 39,
-  "tools/packages/repair-rounds.test.ts": 71,
-  "tools/packages/repair-rounds-browser.test.ts": 66,
-  "tools/packages/repair-rounds-lapse.test.ts": 73,
-  "tools/packages/repair-rounds-kills.test.ts": 59,
-  "tools/packages/repair-rounds-conflicts.test.ts": 50,
-  "tools/packages/repair-rounds-base.test.ts": 66,
-  "tools/packages/repair-base.test.ts": 52,
+  "tools/packages/repair-rounds.test.ts": 66,
+  "tools/packages/repair-rounds-browser.test.ts": 60,
+  "tools/packages/repair-rounds-lapse.test.ts": 72,
+  "tools/packages/repair-rounds-kills.test.ts": 54,
+  "tools/packages/repair-rounds-conflicts.test.ts": 41,
+  "tools/packages/repair-rounds-base.test.ts": 60,
+  "tools/packages/repair-base.test.ts": 40,
   "tools/packages/repair-base-held.test.ts": 64,
   "tools/packages/repair-base-refusals.test.ts": 59,
   "tools/packages/repair-base-kills.test.ts": 75,
@@ -69,7 +71,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/followup-kept-refusals.test.ts": 58,
   "tools/packages/followup-kept-refusals-postgres.test.ts": 69,
   "tools/packages/followup-kept-kills.test.ts": 57,
-  "tools/packages/followup-kept-kills-postgres.test.ts": 51,
+  "tools/packages/followup-kept-kills-postgres.test.ts": 50,
   // Normalized median from main runs 52799138075, 52796770750 and 52794637833.
   "tools/packages/host-outage.test.ts": 35,
   "tools/packages/host-outage-kept.test.ts": 71,
@@ -81,7 +83,7 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/hub-sources-program.test.ts": 44,
   "tools/packages/hub-sources-burst-program.test.ts": 54,
   "tools/packages/hub-connector-program.test.ts": 28,
-  "tools/packages/hub-dispatch-program.test.ts": 8,
+  "tools/packages/hub-dispatch-program.test.ts": 10,
   "tools/packages/hub-shipped-routes.test.ts": 3,
   "tools/packages/hub-restore-bindings.test.ts": 4,
   "tools/packages/hub-takeover-program.test.ts": 41,
@@ -97,8 +99,18 @@ const fileSeconds: Readonly<Record<string, number>> = {
   // Divide the original 40-second estimate across the two files by case timings.
   "tools/packages/hub-topic-people.test.ts": 17,
   "tools/packages/hub-topic-people-evidence.test.ts": 23,
-  "tools/packages/hub-postgres-store.test.ts": 32,
-  "tools/packages/hub-postgres-store-breaks.test.ts": 76,
+  // `hub-topic-token` has the median of those five runs. The others ran hosted
+  // once, in run 52880466367; where a file changed after it, by the ratio of
+  // both versions side by side on one machine.
+  "tools/packages/hub-topic-token.test.ts": 18,
+  "tools/packages/hub-topic-access.test.ts": 16,
+  "tools/packages/hub-topic-between.test.ts": 30,
+  "tools/packages/hub-topic-cli.test.ts": 23,
+  "tools/packages/hub-topic-own.test.ts": 10,
+  "tools/packages/hub-topic-stops.test.ts": 13,
+  "tools/packages/hub-topic-writes.test.ts": 39,
+  "tools/packages/hub-postgres-store.test.ts": 28,
+  "tools/packages/hub-postgres-store-breaks.test.ts": 60,
   "tools/packages/hub-postgres-recovery.test.ts": 54,
   ...storagePartEstimatedSeconds,
   "tools/packages/hub-postgres-storage-parts.test.ts": 1,

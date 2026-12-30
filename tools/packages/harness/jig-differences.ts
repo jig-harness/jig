@@ -64,10 +64,13 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
   },
   {
     edit: {
-      line: ["       jig hub ", "       jig hub\n       jig stdio"],
+      line: [
+        "       jig hub ",
+        "       jig hub\n       jig topic\n       jig decision\n       jig stdio",
+      ],
     },
     reason:
-      "the hub's viewer commands and the worker protocol are the harness's own, which read their arguments themselves",
+      "the hub's viewer commands, the topic commands and the worker protocol are the harness's own, which read their arguments themselves",
   },
   {
     edit: { line: ["       jig run ", "       jig run\n       jig skill"] },
@@ -101,11 +104,11 @@ export const JIG_DIFFERENCES: readonly Difference[] = [
     edit: {
       line: [
         "  hub ",
-        "  hub                         Read and control managed work through the private viewer origin.\n  stdio                       Speak the hosted hub's worker protocol on standard input and output.",
+        "  hub                         Read and control managed work through the private viewer origin.\n  topic                       Keep the topic of a session in the Hub: its brief, its history and its questions.\n  decision                    Ask a topic's owner one to five questions.\n  stdio                       Speak the hosted hub's worker protocol on standard input and output.",
       ],
     },
     reason:
-      "the hub's viewer commands and the worker protocol are the harness's own, which read their arguments themselves",
+      "the hub's viewer commands, the topic commands and the worker protocol are the harness's own, which read their arguments themselves",
   },
   {
     edit: {

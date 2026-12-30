@@ -1,0 +1,457 @@
+// Scope: the three calls by which an agent works with a topic: write to it
+// (`topic.write`), ask one to five questions in it (`decision.ask`) and read it
+// (`topic.read`). Only a token that a person made for an agent makes them. An
+// answer, sharing and "done" are a person's, so no message here has them.
+// Outside the frozen Hub 1.0 contract, so an older Hub answers 404. Before a Hub
+// serves these calls, it has to have served the storage release (schema 14, and
+// several texts in one entry of the recovery log), and a backup comes first.
+// After the first topic it can go back to that release and to none before it.
+import {
+  bool,
+  closed,
+  described,
+  either,
+  IDENTIFIER_PATTERN,
+  listOf,
+  literal,
+  nullable,
+  oneOf,
+  type ReadShape,
+  recordOf,
+  safeInt,
+  type ShapeReader,
+  text,
+} from "./rolling-upgrade/shape.ts";
+import { tokenCall } from "./token-call.ts";
+import {
+  MAX_ASK_BATCH,
+  MAX_QUESTION_BYTES,
+  TOPIC_VALUES,
+} from "./topic-values.ts";
+
+export const TOPIC_WRITE_PATH = "/feed/topics/write";
+export const TOPIC_READ_PATH = "/feed/topics/read";
+export const DECISION_ASK_PATH = "/feed/decisions/ask";
+/** The whole request, as the listener takes it. */
+export const MAX_TOPIC_WRITE_BYTES = 32 * 1024;
+export const MAX_ASK_BYTES = 64 * 1024;
+/** What the Hub keeps of the words of one question, and of all in one call:
+ * five wordings of 8 KiB, and 8 KiB for what stands beside them. */
+export const MAX_QUESTION_TEXT_BYTES = 12 * 1024;
+export const MAX_ASK_TEXT_BYTES = 48 * 1024;
+export const MAX_BRIEF_CHARACTERS = 6_000;
+export const MAX_JOURNAL_CHARACTERS = 4_000;
+export const MAX_TITLE_CHARACTERS = 256;
+export const MAX_QUESTIONS_PER_HOUR = 60;
+export const MAX_OPEN_QUESTIONS = 100;
+/** Each write stays in the permanent log, so there is an end to these too. */
+export const MAX_TOPIC_WRITES_PER_HOUR = 240;
+export const MAX_TOPICS_PER_HOUR = 20;
+/** About 250 tokens: the first reply to a session that goes on. */
+export const MAX_RESUME_BYTES = 1_000;
+export const MAX_FOUND_TOPICS = 20;
+export const MAX_HISTORY = 50;
+/** The highest first number that a topic goes on from. */
+const MAX_FIRST_NUMBER = 1_000_000;
+
+/** What a reader gets for a topic that is absent, and for one that is hidden. */
+export const TOPIC_NOT_HERE =
+  "This is not here. Either it does not exist, or it is not shared with you.";
+/** What every other token gets, before any topic is looked up. */
+export const AGENT_TOKEN_NEEDED =
+  "Only a token that a person made for an agent works with topics. That person makes one in Jig, signed in.";
+export const NO_CHANGES = "No changes. Stop here.";
+export const PERSON_REQUIRED = "Person required. Open Jig and sign in.";
+
+const id = text(IDENTIFIER_PATTERN);
+const TOPIC_ID = /^topic_[0-9a-f]{32}$/;
+const LEAD_KEY = /^[A-Za-z0-9_-]{43}$/;
+export const isLeadKey = (value: unknown): value is string =>
+  typeof value === "string" && LEAD_KEY.test(value);
+export const isTopicId = (value: unknown): value is string =>
+  typeof value === "string" && TOPIC_ID.test(value);
+const topicId = text(TOPIC_ID);
+/** Where a search goes on: right after the topic that it names. */
+const findMark = text(/^[0-9]{1,15}\.topic_[0-9a-f]{32}$/);
+const askId = text(/^ask_[0-9a-f]{32}$/);
+const batchId = text(/^batch_[0-9a-f]{32}$/);
+const optionId = text(/^[A-Za-z0-9]{1,8}$/);
+const leadKey = text(LEAD_KEY);
+const positive = safeInt(1);
+const count = safeInt(0);
+const epochMs = safeInt(0, 8_640_000_000_000_000);
+
+/** Words of a person's agent: not blank, and whole characters. */
+const words = (max: number): ShapeReader<string> =>
+  described(
+    (value, at) =>
+      typeof value === "string" &&
+      value.trim() !== "" &&
+      value.length <= max &&
+      value.isWellFormed()
+        ? { ok: true, value }
+        : { ok: false, at },
+    () => ({ type: "string", pattern: "\\S", maxLength: max }),
+  );
+/** The same, where nothing to say is an answer too. */
+const maybeWords = (max: number): ShapeReader<string> =>
+  described(
+    (value, at) =>
+      typeof value === "string" && value.length <= max && value.isWellFormed()
+        ? { ok: true, value }
+        : { ok: false, at },
+    () => ({ type: "string", maxLength: max }),
+  );
+
+const BRIEF_PARTS = {
+  nextAct: maybeWords(MAX_BRIEF_CHARACTERS),
+  owed: maybeWords(MAX_BRIEF_CHARACTERS),
+  running: maybeWords(MAX_BRIEF_CHARACTERS),
+  cautions: maybeWords(MAX_BRIEF_CHARACTERS),
+};
+const briefParts = closed(BRIEF_PARTS);
+export type TopicBrief = ReadShape<typeof briefParts>;
+const brief: ShapeReader<TopicBrief> = described(
+  (value, at) => {
+    const read = briefParts(value, at);
+    if (!read.ok) return read;
+    const { nextAct, owed, running, cautions } = read.value;
+    return [nextAct, owed, running, cautions].join("").length <=
+      MAX_BRIEF_CHARACTERS
+      ? read
+      : { ok: false, at };
+  },
+  () => ({
+    ...briefParts.schema?.(),
+    description: `The four parts together hold at most ${MAX_BRIEF_CHARACTERS} characters`,
+  }),
+);
+export const EMPTY_BRIEF: TopicBrief = {
+  nextAct: "",
+  owed: "",
+  running: "",
+  cautions: "",
+};
+
+/** What every write of the lead names: the revision it read, and its lead. */
+const LED = { topicId, revision: positive, term: positive, leadKey };
+const KEYED = { idempotencyKey: id };
+
+const WRITES = {
+  create: closed(
+    { act: literal("create"), title: words(MAX_TITLE_CHARACTERS), ...KEYED },
+    {
+      brief,
+      firstDecision: safeInt(1, MAX_FIRST_NUMBER),
+      firstTask: safeInt(1, MAX_FIRST_NUMBER),
+    },
+  ),
+  lead: closed({ act: literal("lead"), topicId, revision: positive, ...KEYED }),
+  brief: closed({ act: literal("brief"), brief, ...LED, ...KEYED }),
+  journal: closed({
+    act: literal("journal"),
+    text: words(MAX_JOURNAL_CHARACTERS),
+    ...LED,
+    ...KEYED,
+  }),
+};
+const WRITE = either(WRITES.create, WRITES.lead, WRITES.brief, WRITES.journal);
+export type TopicWrite = ReadShape<typeof WRITE>;
+
+const RECEIPT = { topicId, revision: positive, term: positive };
+const WRITTEN = closed(RECEIPT, { leadKey });
+export type TopicReceipt = ReadShape<typeof WRITTEN>;
+
+const line = words(MAX_QUESTION_BYTES);
+const lines = listOf(line);
+/** `parked-decision/v1`, field by field, so that a refusal names the place. The
+ * Hub adds the rules that no shape can say. */
+const wording = closed(
+  {
+    schema: literal("parked-decision/v1"),
+    class: line,
+    call: closed({
+      id: optionId,
+      question: line,
+      options: listOf(
+        closed(
+          { id: optionId, name: line, summary: line, pay: listOf(line, 1) },
+          {
+            tag: line,
+            keep: lines,
+            rightWhen: line,
+            obligation: line,
+            next: oneOf(["pass", "hold", "person"] as const),
+            /** Left out, it is shown as not stated, and protects the question. */
+            reversible: bool,
+          },
+        ),
+        2,
+        64,
+      ),
+      recommended: optionId,
+      why: line,
+    }),
+    steps: lines,
+    alreadyDone: line,
+  },
+  {
+    facts: listOf(closed({ text: line, source: line })),
+    interplay: listOf(closed({ from: line, to: line, text: line })),
+    sheet: line,
+  },
+);
+const note = words(256);
+const effect = words(512);
+
+/** One question. It goes to the topic's owner. What may be left out is shown as
+ * not stated, and the Hub says whether the question is protected. */
+const QUESTION = {
+  wording,
+  /** What an answer sets free, in the agent's words. */
+  holdsUp: listOf(note, 0, 32),
+  /** Whether named work stands still because of it. */
+  stopped: bool,
+  /** What happens after each option. */
+  effects: recordOf(/^[A-Za-z0-9]{1,8}$/, effect, 64),
+};
+const STATED = {
+  combinedOptions: recordOf(/^[A-Za-z0-9]{1,8}$/, listOf(optionId, 1, 64), 64),
+  /** What it asks of a person. The Hub takes it only to protect more. */
+  act: oneOf([
+    "Merge",
+    "Decide",
+    "Authorize",
+    "Reply",
+    "Do",
+    "Investigate",
+  ] as const),
+  dueAtMs: nullable(epochMs),
+  device: nullable(oneOf(["phone", "computer"] as const)),
+};
+const question = closed(QUESTION, STATED);
+export type AskedQuestion = ReadShape<typeof question>;
+
+const ASK = closed({
+  ...LED,
+  ...KEYED,
+  questions: listOf(question, 1, MAX_ASK_BATCH),
+});
+export type DecisionAsk = ReadShape<typeof ASK>;
+
+const policy = oneOf(TOPIC_VALUES.policies);
+const ASKED = closed({
+  ...RECEIPT,
+  batchId,
+  asked: listOf(closed({ askId, number: positive, policy }), 1, MAX_ASK_BATCH),
+});
+export type AskReceipt = ReadShape<typeof ASKED>;
+
+const READ = either(
+  closed(
+    { view: literal("find") },
+    { title: words(MAX_TITLE_CHARACTERS), after: findMark },
+  ),
+  closed({ view: literal("resume"), topicId }, { since: positive }),
+  closed({ view: literal("brief"), topicId }),
+  closed(
+    { view: literal("history"), topicId },
+    { after: count, limit: safeInt(1, MAX_HISTORY) },
+  ),
+  closed({ view: literal("question"), topicId, number: positive }),
+);
+export type TopicRead = ReadShape<typeof READ>;
+
+/** Null where the words were erased. */
+const kept = nullable(maybeWords(MAX_BRIEF_CHARACTERS));
+const waiting = closed({
+  number: positive,
+  question: kept,
+  stopped: bool,
+  policy,
+  dueAtMs: nullable(epochMs),
+});
+export type WaitingQuestion = ReadShape<typeof waiting>;
+const RESUMED = closed({
+  view: literal("resume"),
+  topicId,
+  revision: positive,
+  title: kept,
+  term: positive,
+  nextAct: kept,
+  /** Whether the next act stands here whole, or only in the brief. */
+  cut: bool,
+  open: count,
+  stopping: count,
+  waiting: listOf(waiting, 0, 3),
+});
+export type ResumedTopic = ReadShape<typeof RESUMED>;
+const UNCHANGED = closed({
+  view: literal("unchanged"),
+  topicId,
+  revision: positive,
+  say: literal(NO_CHANGES),
+});
+const FOUND = closed(
+  {
+    view: literal("find"),
+    topics: listOf(
+      closed({
+        topicId,
+        title: kept,
+        revision: positive,
+        changedAtMs: epochMs,
+      }),
+      0,
+      MAX_FOUND_TOPICS,
+    ),
+    /** Whether there are topics that this search has not looked at. A reply can
+     * be empty and say so, because one search reads a bounded list of titles. */
+    more: bool,
+  },
+  /** With `more`: the `after` with which the same search goes on. */
+  { next: findMark },
+);
+export type FoundTopics = ReadShape<typeof FOUND>;
+const BRIEF = closed({
+  view: literal("brief"),
+  topicId,
+  revision: positive,
+  title: kept,
+  brief: nullable(brief),
+});
+const WHAT = [
+  "created",
+  "lead-taken",
+  "brief-written",
+  "journal",
+  "asked",
+] as const;
+export type TopicEventKind = (typeof WHAT)[number];
+const HISTORY = closed({
+  view: literal("history"),
+  topicId,
+  revision: positive,
+  entries: listOf(
+    closed(
+      {
+        revision: positive,
+        atMs: epochMs,
+        what: oneOf(WHAT),
+        term: positive,
+      },
+      { text: kept, numbers: listOf(positive, 1, MAX_ASK_BATCH) },
+    ),
+    0,
+    MAX_HISTORY,
+  ),
+  more: bool,
+});
+export type TopicHistory = ReadShape<typeof HISTORY>;
+const ONE = closed({
+  view: literal("question"),
+  topicId,
+  revision: positive,
+  askId,
+  number: positive,
+  state: oneOf(TOPIC_VALUES.askStates),
+  policy,
+  askedAtMs: epochMs,
+  stopped: bool,
+  dueAtMs: nullable(epochMs),
+  device: oneOf(TOPIC_VALUES.devices),
+  /** Its words with the options in the order in which a person sees them, and
+   * the Hub's key for each option. Null once they were erased. */
+  words: nullable(
+    closed({
+      wording,
+      holdsUp: QUESTION.holdsUp,
+      effects: QUESTION.effects,
+      combinedOptions: STATED.combinedOptions,
+      act: nullable(STATED.act),
+      optionKeys: recordOf(/^o[1-9][0-9]?$/, optionId, 64),
+    }),
+  ),
+});
+export type OneQuestion = ReadShape<typeof ONE>;
+const SHOWN = either(RESUMED, UNCHANGED, FOUND, BRIEF, HISTORY, ONE);
+export type TopicShown = ReadShape<typeof SHOWN>;
+
+export const TOPIC_ROUTES = {
+  "topic.read": tokenCall(
+    {
+      name: "topic.read",
+      method: "POST",
+      path: TOPIC_READ_PATH,
+      idempotencyClass: "read-idempotent",
+    },
+    READ,
+    SHOWN,
+  ),
+  "topic.write": tokenCall(
+    {
+      name: "topic.write",
+      method: "POST",
+      path: TOPIC_WRITE_PATH,
+      idempotencyClass: "keyed-replay",
+    },
+    WRITE,
+    WRITTEN,
+  ),
+  "decision.ask": tokenCall(
+    {
+      name: "decision.ask",
+      method: "POST",
+      path: DECISION_ASK_PATH,
+      idempotencyClass: "keyed-replay",
+    },
+    ASK,
+    ASKED,
+  ),
+} as const;
+
+interface Message<Name, Payload> {
+  readonly kind: Name;
+  readonly v: 1;
+  readonly id: string;
+  readonly payload: Payload;
+}
+type Reply<Name, Payload> = Message<Name, Payload> & {
+  readonly replyTo: string;
+};
+export type TopicCalls = {
+  "topic.read": {
+    request: Message<"topic.read", TopicRead>;
+    reply: Reply<"topic.read", TopicShown>;
+  };
+  "topic.write": {
+    request: Message<"topic.write", TopicWrite>;
+    reply: Reply<"topic.write", TopicReceipt>;
+  };
+  "decision.ask": {
+    request: Message<"decision.ask", DecisionAsk>;
+    reply: Reply<"decision.ask", AskReceipt>;
+  };
+};
+
+const PAYLOADS = {
+  "topic.read": READ,
+  "topic.write": WRITE,
+  "decision.ask": ASK,
+} as const;
+
+/** Where a payload is not as the call takes it, for a command to say so before
+ * it asks the Hub. The Hub checks the same again. */
+export function topicPayloadProblem(
+  name: keyof TopicCalls,
+  payload: unknown,
+): string | undefined {
+  const act = typeof payload === "object" && Object(payload).act;
+  // The shape of the act that was asked for names the place in it.
+  const shape: ShapeReader<unknown> =
+    name === "topic.write" && Object.hasOwn(WRITES, String(act))
+      ? WRITES[act as keyof typeof WRITES]
+      : PAYLOADS[name];
+  const read = shape(payload, "payload");
+  return read.ok ? undefined : read.at.replace(/^payload\.?/, "") || "payload";
+}

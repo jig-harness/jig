@@ -424,8 +424,8 @@ export function topicReadOperations(db: Queries) {
     },
 
     /** Timeline events of one topic from `event_record` (`topic-event`).
-     * Restricted to `owner` and `may-lead` until `topic-event` marks journal
-     * entries, so no journal entry can reach `member` or `asked` (ADR-0039). */
+     * Only for `owner` and `may-lead`: an event may be a journal entry, and none
+     * of those may reach `member` or `asked` (ADR-0039). */
     topicPageTimeline(
       principal: string,
       topicId: string,

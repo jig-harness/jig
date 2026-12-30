@@ -459,6 +459,8 @@ export class DemoHub {
       page: page(0, this.#seq),
     }),
     "viewer.token.refresh": missing,
+    // Nobody in the sample has had an agent open a topic.
+    "topic.own": () => ({ topics: [], more: false }),
     "work.list": (payload) => this.#list(payload),
     "work.show": ({ workId }) => {
       const item = find(this.#team, workId);

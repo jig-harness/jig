@@ -42,11 +42,11 @@ const agent: ViewerTokenRecord = {
 };
 const named: ViewerTokenRecord = {
   ...plain,
-  forAgent: { createTopics: false, topics: [TOPIC] },
+  forAgent: { createTopics: false, topics: ["mark-of-second"] },
 };
-const by = (createdByTokenId?: string, personReaches = true): TopicFacts => ({
-  topicId: TOPIC,
-  createdByTokenId,
+const by = (creator?: string, personReaches = true): TopicFacts => ({
+  marks: ["second", "first", "oldest"].map((one) => `mark-of-${one}`),
+  createdBy: creator && `mark-of-${creator}`,
   personReaches,
 });
 
@@ -64,7 +64,19 @@ const TABLE: readonly [
   ["created by the person, not by a token", "closed", agent, by()],
   ["named", "named", named, by("other")],
   ["named, and created by its predecessor", "created", named, by("first")],
-  ["not named", "closed", named, { ...by("other"), topicId: "topic-2" }],
+  ["not named", "closed", named, { ...by("other"), marks: ["mark-of-2"] }],
+  [
+    "named for the token it replaced",
+    "named",
+    { ...named, forAgent: { createTopics: false, topics: ["mark-of-first"] } },
+    by("other"),
+  ],
+  [
+    "named by its plain ID, as before there were marks",
+    "closed",
+    { ...named, forAgent: { createTopics: false, topics: [TOPIC] } },
+    by("other"),
+  ],
   ["created, but the person lost it", "closed", agent, by("second", false)],
   ["named, but the person lost it", "closed", named, by("other", false)],
   ["no such topic", "closed", named, undefined],
@@ -106,7 +118,6 @@ test.each(TABLE)("a topic: %s", (_name, reach, token, topic, changed = {}) => {
   expect(
     topicReach({
       token,
-      replaced: ["first", "oldest"],
       grant: { ...grant, ...changed },
       nowMs: NOW,
       topic,

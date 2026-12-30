@@ -75,7 +75,7 @@ export interface HubIdentityOptions {
   readonly claimRules?: ClaimRules | undefined;
   readonly dashboardApprovalHosts?: readonly string[];
   readonly agentQuestions?: boolean;
-  /** Without it no topic can be named for a token. */
+  /** Left out, it is asked of the topics that the Hub stores. */
   readonly personReachesTopic?: PersonReachesTopic | undefined;
   /** Cryptographically random bytes for names, codes and secrets. */
   readonly random: (size: number) => Buffer;
@@ -119,7 +119,9 @@ export function derivedKey(
     | "viewer-cursor"
     | "viewer-feed"
     | "host-cursor"
-    | "review-comment",
+    | "review-comment"
+    | "topics"
+    | "topic-token",
 ) {
   const secret = signingKey.export({ type: "pkcs8", format: "der" });
   return new Uint8Array(

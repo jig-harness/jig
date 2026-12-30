@@ -387,21 +387,57 @@ in its current wording or the one they answered. Previews, manifests, file reads
 and links to a version all make this one test.
 
 **What a token may use** needs no new table. The token's row in `credential`
-holds its terms in one field, `forAgent`: the right to create topics and the
-identifiers of the topics the person named for it. That the field is there is
-the mark of a token for an agent. Without it the token is a program's and
-reaches no topic, and neither does one whose field holds a term that this
-version does not know: it may be a limit. A refresh copies the field to the new
-row, whose `predecessor` names the token it replaced. The first
-`topic-event` of a topic names the token that created it. A topic is open to a
-token when it is among the named ones, or when it was created by this token or
-by one it replaced, directly or through others. Each request also tests that the
-token is live and that its person still has access to the topic. All of these
-rows are in the recovery log, so a restore gives the same answer, also for a
-revoked token.
+holds its terms in one field, `forAgent`: the right to create topics and a mark
+for each topic that the person named for it. A token that has the field is one
+for an agent. Without it the token is a program's and reaches no topic, and
+neither does one whose field holds a term that this version does not know: it
+may be a limit. A refresh copies the field to the new row, whose `predecessor`
+names the token it replaced. The first `topic-event` of a topic holds a mark of
+the token that created it. A mark is a digest of the topic and the token under a
+key that the Hub derives from its signing key. The token's plain identifier in
+the topic's event, or the topic's in the token's row, would lead from the topic
+to a person in the permanent log. The Hub makes the marks again for a token and
+for those it replaced, and compares. A topic is open to a token when the person
+named it for this token or for one it replaced, directly or through others, or
+when one of these created it. A row that holds a plain identifier in place of a
+mark opens nothing. Each request also tests that the token is live and that its
+person still has access to the topic. All of these rows are in the recovery log,
+so a restore gives the same answer, also for a revoked token.
 
-The dashboard's form offers no token for an agent until the first operation on
-topics exists.
+When a token ends, its topics are closed to every agent until the person names
+them for another token. Their page offers them the topics they own, by title
+(`topic.own`). It is the only read that lists topics for a person rather than for
+a token, and no token gets it.
+
+**A read looks twice.** The words come from the recovery log, and waiting for
+them takes time. In that time a topic can get another owner, be frozen or lose
+its person, and the token can end. So each read asks again once it has the
+words: whether the person still has a number, owns the topic, and reaches it
+with this token, and then whether the token or session is live. One topic is then
+answered like one that does not exist, and a list leaves it out.
+
+A list reads only as many rows as it needs. *Find* reads at most 100 titles in
+one call and shows at most 20 topics. When there is more, it gives a mark, the
+time of the last change and the ID of the last topic that it looked at, and the
+next call goes on after that. The mark names no topic that the caller cannot
+open. A topic that changes between two calls moves to the front, before the
+mark.
+
+**A new signing key ends every mark.** No token then opens a topic, neither one
+it created nor one that was named for it, until the person makes a new token and
+names the topic. A receipt is found by a mark too, so a request that is sent
+again after the change counts as a new one: a repeated *create* makes a second
+topic. Before you change the key, let every session finish the write it is in.
+
+**What a write leaves.** Each one adds a `topic-event`, whose revision is the
+topic's `seq` and the cursor of a session. Its receipt in `replay` stands under
+the person's random number, and the request's own key and content only as marks
+under a key of the Hub, because an agent may put words into both. A lead's key
+follows from the topic, the term and the request, so a repeated request gets the
+same key and `topic_lead` holds only its digest. A question or journal entry has
+a text of its own, `topic-text:<sequence>.<place>.<random>`, with the sequence of
+its log entry, which is never given twice. Each text holds random bytes, so its
+digest says nothing about short words.
 
 The right is a field of the token and no capability. A capability counts for
 repositories, a person's grant would have to hold it, and an earlier dashboard

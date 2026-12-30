@@ -621,4 +621,23 @@ export const EVENT_FAMILIES = {
     writers: ["OP-HOST-07", "OP-SRC-03"],
     readers: [],
   },
+  "topic-event": {
+    name: "topic-event",
+    entity:
+      "Topic ID, in the work partition, with one revision for each write to the topic",
+    binding: "The topic ID",
+    body: "One write by a session that leads the topic: what it was (created, lead-taken, brief-written, journal or asked) and the term of the lead. by, in the first revision alone, is a mark of the token that created the topic: a digest of the topic and the token under a key of the Hub, so that the permanent log leads from no topic to a person. textRevision and digest name the brief, text and digest the words of a journal entry, and batchId and numbers the questions of one call. Every word stands only in a text of its own that can be erased. The revision is the cursor with which a session goes on",
+    bodyFields: [
+      "what",
+      "term",
+      "by",
+      "textRevision",
+      "digest",
+      "text",
+      "batchId",
+      "numbers",
+    ],
+    writers: [],
+    readers: [],
+  },
 } as const satisfies Record<string, EventFamily>;

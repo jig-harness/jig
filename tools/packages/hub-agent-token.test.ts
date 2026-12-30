@@ -34,6 +34,7 @@ import {
   type TOKEN_ONLY_ROUTES,
   tokenMay,
 } from "../../packages/protocol/src/token-calls.ts";
+import { TOPIC_ROUTES } from "../../packages/protocol/src/topic-calls.ts";
 import {
   enrollmentScratch,
   openHub,
@@ -513,6 +514,14 @@ test("jig hub reaches every described call", async () => {
       : ["call", name];
     const parsed = parseHubArgs(args);
     if (parsed.kind === "call") reached.add(parsed.route);
+    // `jig hub call` would print a lead's key, so it names their own commands.
+    if (Object.hasOwn(TOPIC_ROUTES, name)) {
+      expect(parsed).toMatchObject({
+        kind: "invalid",
+        error: { payload: { reason: expect.stringContaining("jig topic") } },
+      });
+      reached.add(name);
+    }
   }
   expect([...reached].toSorted()).toEqual(described);
   expect(parseHubArgs(["api"])).toMatchObject({

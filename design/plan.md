@@ -965,8 +965,8 @@ until their owner shares them. The [schema](topics-and-decisions-schema.md) is
 step 14 of the Hub's database. The question-kind classifier and its four
 ordinary kinds (`scope`, `next-item`, `design`, `naming`) are on `main`
 (#5666), and schema 14's tables, readers and Hub-local random person numbers
-(#5702) are in place without a writer; no operation, route, tool or user-facing
-surface is built yet.
+(#5702) are in place. An agent's session keeps a topic and asks up to five
+questions (#5712); answering, waiting and the topic page are open.
 
 First, and without a new table, the Inbox gets the tabs *All*, *Decisions*,
 *Tasks* and *Merges* and takes the place of the Merge page. Then the design's

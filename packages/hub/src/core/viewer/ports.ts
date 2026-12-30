@@ -135,7 +135,8 @@ export interface LiveViewerGrant extends ForgeLogins {
  * without these terms is a program's, and no topic is open to it. */
 export interface AgentTerms {
   readonly createTopics: boolean;
-  /** The topics that the person named for it. */
+  /** The marks of the topics that the person named for it, never their IDs:
+   * this row also names the person, and it stays in the permanent log. */
   readonly topics: readonly string[];
 }
 
@@ -187,9 +188,10 @@ export interface ViewerTokenTransaction {
   /** The grant a token stands on, with the group part of its own session. */
   grantOf(token: ViewerTokenRecord): LiveViewerGrant | undefined;
   token(tokenId: string): ViewerTokenRecord | undefined;
-  /** Whether this person may use the topic now. One that does not exist and one
-   * that is closed to them are the same answer of the same single read. */
-  reachesTopic(topicId: string): boolean;
+  /** The mark of a topic that this person may use now, for the token that keeps
+   * it. One that does not exist and one that is closed to them are the same
+   * answer, undefined, of the same single read. */
+  markOfTopic(topicId: string, tokenId: string): Awaitable<string | undefined>;
   activeCount(nowMs: number): number;
   listAfter(after: string, limit: number): readonly ViewerTokenRecord[];
   spent(operation: "issue" | "refresh", key: string): boolean;
@@ -275,6 +277,8 @@ export interface BearerViewerAccess extends ViewerAccess {
   audience: ViewerAudience;
   tokenId: string;
   tokenHash: string;
+  /** Whether the token's person made it for an agent they talk to. */
+  forAgent: boolean;
 }
 
 /** A viewer as the listener verified it, from a front, a session or a token. */

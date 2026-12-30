@@ -162,11 +162,12 @@ export const shownTerms = ({
 /** The terms of a token that a person makes for an agent. Only their own
  * session gives any, and only for topics that they may use themselves. Behind a
  * trusted front that session has no hash, so ask who issues, never the hash. */
-function agentTermsFor(
+async function agentTermsFor(
   issuer: TokenIssuer,
   { forAgent, tokenClass }: ViewerTokenIssueRequest["payload"],
   transaction: ViewerTokenTransaction,
-): ViewerResult<{ readonly forAgent?: AgentTerms }> {
+  tokenId: string,
+): Promise<ViewerResult<{ readonly forAgent?: AgentTerms }>> {
   if (!forAgent) return succeed({});
   if (
     !("session" in issuer) ||
@@ -179,19 +180,28 @@ function agentTermsFor(
     );
   const topics = uniqueSorted(forAgent.topics ?? []);
   // Every name is looked up, so the time says nothing about which one failed.
-  const open = topics.filter((topicId) => transaction.reachesTopic(topicId));
+  const marks = await Promise.all(
+    topics.map((topicId) => transaction.markOfTopic(topicId, tokenId)),
+  );
+  const open = marks.filter((mark) => mark !== undefined);
   return open.length === topics.length
-    ? succeed({ forAgent: { createTopics: forAgent.createTopics, topics } })
+    ? succeed({
+        forAgent: {
+          createTopics: forAgent.createTopics,
+          topics: uniqueSorted(open),
+        },
+      })
     : refuse("not-found", "One of the named topics is not there for you.");
 }
 
+const newTokenId = () => crypto.randomUUID().replaceAll("-", "");
+
 async function newToken(
-  identity: Omit<ViewerTokenRecord, "tokenId" | "secretHash" | "revokedAtMs">,
+  identity: Omit<ViewerTokenRecord, "secretHash" | "revokedAtMs">,
 ) {
   const secret = hex(crypto.getRandomValues(new Uint8Array(32)));
   const record: ViewerTokenRecord = {
     ...identity,
-    tokenId: crypto.randomUUID().replaceAll("-", ""),
     secretHash: await sha256(secret),
     revokedAtMs: null,
   };
@@ -285,7 +295,13 @@ export function createViewerTokens(
               "invalid-request",
               "The token lifetime must be positive and at most 24 hours.",
             );
-          const terms = agentTermsFor(issuer, payload, transaction);
+          const tokenId = newTokenId();
+          const terms = await agentTermsFor(
+            issuer,
+            payload,
+            transaction,
+            tokenId,
+          );
           if (!terms.ok) return terms;
           if (transaction.spent("issue", payload.idempotencyKey))
             return refuse(
@@ -301,6 +317,7 @@ export function createViewerTokens(
             ("session" in issuer ? issuer.session.authenticatedAtMs : now) +
             SIGN_IN_WINDOW;
           const { secret, record } = await newToken({
+            tokenId,
             tokenClass: payload.tokenClass,
             label: payload.label,
             principalId: ownerOf(issuer),
@@ -394,6 +411,7 @@ export function createViewerTokens(
               "A fresh human sign-in is required to rotate the token.",
             );
           const { secret, record } = await newToken({
+            tokenId: newTokenId(),
             tokenClass: prior.tokenClass,
             label: prior.label,
             principalId: session.principalId,
