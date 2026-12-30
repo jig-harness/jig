@@ -14,6 +14,7 @@ import {
   type JiraClaimEnd,
   type JiraClaimRecord,
 } from "../../packages/dispatcher/src/host/jira-claim.ts";
+import { undoJiraClaim } from "../../packages/dispatcher/src/host/jira-claim-undo.ts";
 import { jiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim-hub.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import * as F from "./hub-jira-fixture.ts";
@@ -23,6 +24,7 @@ import { openJiraHub } from "./hub-jira-fixture.ts";
 import { meetClocks, optionsOf, put, started } from "./hub-jira-offers.ts";
 import { claim } from "./hub-offers-fixture.ts";
 import {
+  dice,
   fetchWithoutConnections,
   ISSUE,
   leaseOf,
@@ -35,6 +37,7 @@ import {
   settingsFor,
   type Site,
   US,
+  wholeHistory,
 } from "./jira-claim-fixture.ts";
 
 const direct = fetchWithoutConnections(fetch);
@@ -177,22 +180,6 @@ test(
   SLOW_MS,
 );
 
-/** Numbers that look random and are the same in every run. */
-function dice(seed: number) {
-  let state = seed * 2_654_435_761;
-  const next = () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 2 ** 32;
-  };
-  return {
-    chance: (part: number) => next() < part,
-    of: <T>(some: readonly T[]): T =>
-      some[Math.floor(next() * some.length)] as T,
-  };
-}
-
 /** Lets some writes lose their answer, before or after Jira applied them, and
  * some requests meet a limit. */
 function trouble(
@@ -214,24 +201,6 @@ function trouble(
   site.at(() =>
     roll.chance(part / 4) ? new Response(null, { status: 429 }) : undefined,
   );
-}
-
-/** Every history entry of the issue, however late Jira shows it. */
-async function wholeHistory(site: Site) {
-  site.advance(86_400_000);
-  const url = `${site.jira.url}ex/jira/${F.CLOUD_ID}/rest/api/3/issue/${ISSUE}/changelog`;
-  site.jira.state.override = undefined;
-  const headers = { Authorization: `Bearer ${F.JIRA_TOKEN}` };
-  const answer = await fetch(url, { headers });
-  const { values } = (await answer.json()) as {
-    values: {
-      id: string;
-      created: string;
-      author?: { accountId: string };
-      items: { fieldId: string }[];
-    }[];
-  };
-  return values;
 }
 
 test(
@@ -391,27 +360,30 @@ async function openHolder() {
   open.defer(() => rmSync(folder, { recursive: true, force: true }));
   const hub = jiraClaimHub(ledger.client, () => ledger.signer);
   const record: JiraClaimRecord = {};
+  const options = {
+    settings: settingsFor(world.jira.url, folder),
+    offer: { repo: REPO },
+    grant: {
+      ...{ ...issue, endsAtMs: now() + 290_000 },
+      ...{ authorityGeneration, grantRevision, evidenceRevision },
+    } as Grant,
+    ...{ hubId: instanceId, hub, ledger, now, record },
+    signal: new AbortController().signal,
+    save: () => undefined,
+    wait: async (ms: number) => world.scratch.advance(ms),
+  };
   const all = open.move();
   return {
     ...{ jira: world.jira, now, ledger, issue },
     /** What a launch and a write name. */
     lease: { ...issue, grantRevision, evidenceRevision },
     /** Another server is found at work in the project. */
-    stop: () =>
-      hub.tell(issue, { reason: "foreign-marker", id: "77001", atMs: now() }),
-    claim: () =>
-      claimJiraIssue({
-        settings: settingsFor(world.jira.url, folder),
-        offer: { repo: REPO },
-        grant: {
-          ...{ ...issue, endsAtMs: now() + 290_000 },
-          ...{ authorityGeneration, grantRevision, evidenceRevision },
-        } as Grant,
-        ...{ hubId: instanceId, hub, ledger, now, record },
-        signal: new AbortController().signal,
-        save: () => undefined,
-        wait: async (ms) => world.scratch.advance(ms),
-      }),
+    stop: async () =>
+      (await hub.tell(issue, {
+        ...{ reason: "foreign-marker", id: "77001", atMs: now() },
+      })) === "taken",
+    claim: () => claimJiraIssue(options),
+    undo: () => undoJiraClaim({ ...options, live: () => true }),
     release: (reason: "refused-before-launch" | "source-ineligible") =>
       world.hub.hub.releaseLease({
         ...{ ...issue, hostId, reason, authorityGeneration, nowMs: now() },
@@ -454,7 +426,7 @@ test(
 );
 
 test(
-  "no agent starts in a project that was stopped during the claim or after it, and the lease comes free",
+  "no agent starts in a project that was stopped during the claim or after it, the claim is taken back, and the lease comes free",
   async () => {
     for (const at of ["never", "PUT assignee", MOVE, "POST comment", "after"]) {
       await using on = await openHolder();
@@ -464,9 +436,16 @@ test(
         return undefined;
       };
       const end = await on.claim();
-      if (end.kind !== "claimed") throw new TypeError(end.reason);
       if (at === "after") isHeard = await on.stop();
       expect({ at, isHeard }).toEqual({ at, isHeard: true });
+      // The claim hears of the stop at its next look, also at the last one.
+      const isClaimed = at === "never" || at === "after";
+      expect({ at, end }).toMatchObject({
+        at,
+        end: isClaimed
+          ? { kind: "claimed" }
+          : { kind: "ended", reason: expect.stringContaining("was stopped") },
+      });
       let agents = 0;
       const start = await on.ledger.perform(on.lease, launch, async () => {
         agents += 1;
@@ -481,6 +460,13 @@ test(
         ...{ state: "not-started", code: "stale-revision", reported: true },
       });
       expect(mayStartLater(start)).toBe(true);
+      // So the attempt gives back what it took, while it holds the lease.
+      expect(await on.undo()).toEqual([]);
+      const { assignee, status: now } =
+        on.jira.issues.get(ISSUE)?.fields ?? assert.fail("no issue");
+      expect({ at, assignee, now }).toMatchObject({
+        ...{ at, assignee: null, now: { id: "1" } },
+      });
       expect(await on.release("source-ineligible")).toMatchObject({
         ok: true,
         value: { exclusivityStillHeld: false },

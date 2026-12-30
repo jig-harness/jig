@@ -7,7 +7,7 @@ import { createServer } from "node:net";
 import {
   rateRefusal,
   throttledRefusal,
-} from "../../packages/dispatcher/src/effects/ledger.ts";
+} from "../../packages/dispatcher/src/effects/rate-refusal.ts";
 import { ProgramFailed } from "../../packages/dispatcher/src/host/process.ts";
 import { jiraClient } from "../../packages/dispatcher/src/publisher/jira.ts";
 import { JiraRefused } from "../../packages/dispatcher/src/publisher/jira-rest.ts";
@@ -196,7 +196,7 @@ test("a claim's reads and writes, each once, and every body is JSON", async () =
         id: "30002",
         createdAtMs: T0 + 2_000,
         author,
-        items: [{ fieldId: "status", from: "1", to: "3" }],
+        items: [{ fieldId: "status", from: "1", fromText: "To Do", to: "3" }],
       },
     ],
   });
