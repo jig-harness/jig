@@ -17,12 +17,12 @@ export const ACCOUNT_STEPS: readonly Step[] = [
   {
     id: "limit",
     title: "Account A reaches its limit",
-    text: "The machine starts nothing new on it until the limit resets, or for an hour if it does not know the time. An agent that is already working goes on. If the provider stops it, that attempt is over and a person can grant another.",
+    text: "The machine starts nothing new on it at least until the limit resets, or for an hour if it does not know the time. An agent that is already working goes on. If the provider stops it, that attempt is over, and the hub offers the issue again.",
   },
   {
     id: "other",
     title: "The next issue goes to account B",
-    text: "The machine takes an account that has room and may do this level of work. If no account has room, an issue with your team's label waits.",
+    text: "The machine takes an account that has room and may do this level of work. Your team can say which accounts may pay, and which only stand in for them. If none can take it, an issue with your team's label waits.",
   },
   {
     id: "rounds",
@@ -52,7 +52,7 @@ export const MEASURES: readonly Measure[] = [
     id: "results",
     name: "Known results",
     title: "Below 30 values there is no figure",
-    text: "A result is known once the pull request is merged or closed, or the agent finished without one. A repair cut short stays unknown. Below 30, the report says “too few” and leaves out the share. Rounds and minutes count on their own.",
+    text: "A result is known once the pull request is merged or closed, or the agent finished or failed without one. A repair cut short stays unknown. Below 30, the report says “too few” and leaves out the share. Rounds and minutes count on their own.",
   },
   {
     id: "merged",
@@ -60,7 +60,7 @@ export const MEASURES: readonly Measure[] = [
     a: "a percentage",
     b: TOO_FEW,
     title: "How much of the work was merged",
-    text: "This is the share of the known results that ended in a merge. An agent that finished and made no pull request lowers the share of its model.",
+    text: "This is the share of the known results that ended in a merge. An agent that finished or failed without a pull request lowers the share of its model.",
   },
   {
     id: "rounds",
@@ -194,9 +194,25 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
         "one whose account has reached its limit, until the time the limit ends",
     },
     {
-      says: "A limit met at work ends the attempt",
+      says: "The wait can be longer than the provider's limit",
       file: HUB,
-      holds: "An agent that meets the limit at work has spent its attempt",
+      holds: "even when the provider's own limit ends sooner",
+    },
+    {
+      says: "After a limit met at work the issue gets its try back",
+      file: "tools/packages/hub-linear-claim-refusal.test.ts",
+      holds:
+        "a budget refusal still gives the state and assignee back and returns the runner budget",
+    },
+    {
+      says: "Every account of a machine may pay unless a list says otherwise",
+      file: HUB,
+      holds: "Without `payer`, any account a machine lists may run work",
+    },
+    {
+      says: "Some accounts can be listed to stand in only",
+      file: HUB,
+      holds: "A stand-in pays only when every own account is at its limit",
     },
     {
       says: "Five rounds, or two without a new commit",
@@ -241,6 +257,11 @@ export const EVIDENCE: Readonly<Record<string, readonly Evidence[]>> = {
       says: "The figures themselves",
       file: "packages/hub/src/storage/measurement/model-performance.ts",
       holds: "const MIN_SAMPLE = 30;",
+    },
+    {
+      says: "Work that failed without a pull request counts as not merged",
+      file: "packages/hub/src/storage/measurement/model-performance.ts",
+      holds: 'row.terminal === "failed") && !Number(row.pending_pull)',
     },
   ],
   learning: [
