@@ -566,6 +566,11 @@ type RowDetails = [
 ];
 
 /** The rows of the repositories bound to this Hub. */
+function withReadyNote(r: string, w: WorkItem, t: number) {
+  const m = MAX_REASON - r.length - Number(!!r);
+  const a = w.pullJudgment?.readyCheckNote?.find((s) => s.length <= m);
+  return a && readinessOf(w, t) === "ready" ? (r ? `${r} ${a}` : a) : r;
+}
 export function workRows({ storage, repositories }: WorkRowOptions) {
   const names = new Map(
     repositories.map(({ repositoryId, repoId }) => [repositoryId, repoId]),
@@ -640,7 +645,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       ...blockersOf(work, nowMs),
     ];
     const epicWork = epicWorkText(item, trackerNames, readable);
-    const reason = rowReason(
+    const base = rowReason(
       work,
       nowMs,
       visibleHostIds,
@@ -649,6 +654,7 @@ export function workRows({ storage, repositories }: WorkRowOptions) {
       lastSentence,
       { epicWork, askedRetry },
     );
+    const reason = withReadyNote(base, work, nowMs);
     // A request to the Hub about this work names the revision it was judged at.
     const evidenceRevision = order?.evidenceRevision ?? item.evidenceRevision;
     const linked = loadedLinks ?? storage.linkedItems(item, scope(access));

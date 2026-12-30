@@ -1,6 +1,7 @@
 // Scope: the measurement operations of a recovered Hub: recording what was
 // measured, keeping its totals, and reading both under a current grant.
 import { sql } from "drizzle-orm/sql";
+import { sweepPlaceWaits } from "../place-waits.ts";
 import { approvalReceiptUpkeep } from "../approval-receipt.ts";
 import {
   changed,
@@ -38,7 +39,7 @@ import { type CycleQuery, readCycleTimes } from "./cycle-times.ts";
 import { cycleUpkeep } from "./cycle-upkeep.ts";
 import { wrote } from "./model.ts";
 import { horizons } from "./periods.ts";
-import { forgetClaims } from "./kept-purge.ts";
+import { forgetKept } from "./kept-purge.ts";
 import { publishNextDay, publishNextMonth } from "./publish.ts";
 import { erasePurged } from "./purge.ts";
 import {
@@ -49,6 +50,7 @@ import {
   readTotals,
 } from "./reads.ts";
 import { readWorkRounds } from "./rounds.ts";
+import { recordStoredRuns } from "./run-record.ts";
 import { readRowRounds, rowRoundsVisibility } from "./row-rounds.ts";
 import { expireTotals, trimEvidence } from "./retention.ts";
 import {
@@ -134,10 +136,12 @@ function upkeep(
   const compactApprovals = approvalReceiptUpkeep();
   const steps = [
     // First, so that nothing which cannot be read keeps what a purge ended.
-    forgetClaims,
+    forgetKept,
     publishNextDay,
     publishNextMonth,
     erasePurged,
+    // Before the reports that no row holds are trimmed.
+    recordStoredRuns,
     chargeUpkeep(),
     withdrawUnlinked,
     trimEvidence,
@@ -145,6 +149,7 @@ function upkeep(
       compactApprovals(tx, partition, horizons(nowMs).evidenceMs),
     expireTotals,
     cycles.advance,
+    sweepPlaceWaits,
   ] as const;
   return {
     /** The partitions that hold measurements. */

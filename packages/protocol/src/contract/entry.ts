@@ -20,6 +20,10 @@ export const FOLLOWUP_WRITES_HEADER = "x-jig-followup-writes";
  * when one is ready to merge. */
 export const PULL_STANDING_HEADER = "x-jig-pull-standing";
 
+/** Token replies can say that a token is for an agent, and what it may do with
+ * topics. An older viewer's closed schema refuses a list that says so. */
+export const TOKEN_AGENT_HEADER = "x-jig-token-agent";
+
 /** HTTP clients opt in before receiving the optional Work timing fields. */
 export const WORK_TIMING_ACCEPT =
   'application/json; profile="urn:jig:work-timing"';

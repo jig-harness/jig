@@ -600,8 +600,8 @@ export function pageFiles(dir: string): string[] {
   );
 }
 
-export const routeOf = (file: string): string =>
-  `/${relative(dist, file).split(sep).join("/")}`.replace(/index\.html$/, "");
+export const routeOf = (file: string, built = dist): string =>
+  `/${relative(built, file).split(sep).join("/")}`.replace(/index\.html$/, "");
 
 async function writeTwins(): Promise<number> {
   if (!existsSync(dist)) {

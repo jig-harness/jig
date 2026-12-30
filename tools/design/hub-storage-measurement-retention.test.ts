@@ -28,6 +28,7 @@ import { approvedBy } from "./hub-storage-read-fixture.ts";
 import { accepted } from "./hub-storage-fixture.ts";
 import {
   type Fixture,
+  imagesOf,
   recoveryFixture,
 } from "./hub-storage-recovery-fixture.ts";
 
@@ -584,6 +585,38 @@ test("a deleted issue that returns to its repository changes nothing", async () 
   expect(await seen("owner/other")).toEqual([
     { state: "Todo", total: 1, count: 1 },
   ]);
+});
+
+test("titles, labels and attempts have no end date, and the log keeps the measurements that left", async () => {
+  using f = recoveryFixture();
+  const m = await startedHub(f);
+  using hub = m.hub;
+  await m.readIssue(ALPHA, {
+    ...closed(moved("entry", NOON)),
+    title: "Sort the widgets",
+    issueLabels: ["ready"],
+  });
+  await m.report(ALPHA, { usage: usageOf(lineOf({ model: "model-gone" })) });
+  const stays = () => [
+    count(f, "source_item", "title='Sort the widgets'"),
+    count(f, "item_facet", "facet='issue-label' AND value_text='ready'"),
+    count(f, "attempt", `work_id='${ALPHA.workId}' AND terminal IS NOT NULL`),
+  ];
+  expect(stays()).toEqual([1, 1, 1]);
+  expect(count(f, "token_line")).toBe(1);
+
+  // Ten years later every total has gone as well.
+  m.clock.ms = DAY_ONE + 3_650 * DAY;
+  await m.settle();
+  expect([count(f, "token_line"), summaries(f, "month")]).toEqual([0, 0]);
+  expect(stays()).toEqual([1, 1, 1]);
+  // Written once and removed once, and the removal names the whole row.
+  const images = await imagesOf(f, hub.fence, "work", ["model-gone"]);
+  expect(images.map((image) => JSON.parse(image))).toMatchObject([
+    { table_name: "token_line", before_row: null },
+    { table_name: "token_line", after_row: null },
+  ]);
+  expect(hub.serving()).toBe(true);
 });
 
 test("the history of an open item and its current report outlive 28 days", async () => {

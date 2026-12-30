@@ -72,6 +72,22 @@ export const RECORDED_TABLES = [
   "rollout_switch",
   "rollout_handover",
   "rollout_audit",
+  "topic",
+  "topic_member",
+  "topic_lead",
+  "ask",
+  "ask_revision",
+  "ask_answer",
+  "ask_link",
+  "ask_cause",
+  "subject_link",
+  "shelf_item",
+  "shelf_banned",
+  "shelf_version",
+  "topic_shelf",
+  "citation",
+  "entry_comment",
+  "topics_used",
 ] as const;
 
 // The schema's own triggers keep `head_change` from the observations above. An

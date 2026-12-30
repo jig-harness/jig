@@ -4,8 +4,8 @@ type: adr
 status: amended
 description: "The overview's acts are writes the person's browser makes as the person, on the path of ADR-0019, widened to the overview's acts, with a confirmation for each, no merge sent by a phone's browser, an optional unlock that keeps the stored token encrypted through WebAuthn's key-derivation extension, and a scoped exception to the outbound-call rule for what a browser cannot record on a host"
 lifecycle: permanent
-version: "1.3"
-last_updated: 2026-12-22
+version: "1.4"
+last_updated: 2026-12-29
 owner: maintainers
 decision_date: 2026-11-17
 supersedes: ~
@@ -327,3 +327,23 @@ checks. It also needs hosts whose agents are verified to be unable to reach the
 dashboard, as publishing from it does. It writes nothing on GitHub or in the
 tracker. Every other browser act keeps its path, the answer to a decision that a
 drive parked included.
+
+### 2026-12-29 — the Hub takes the answer to a topic's ordinary question (v1.4)
+
+Touches the Decision section and the proof about hosts of v1.1 and v1.3. Decided
+and not built yet: the answer to an ordinary question in a
+[topic](../../GLOSSARY.md) will go from the dashboard to the Hub, a new path
+beside the ones above
+([ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)).
+It needs the person's dashboard session and the origin and cross-site request
+checks. These rules of this record do not apply to it:
+
+- **No proof about hosts.** An agent that can reach the dashboard could press the
+  button. It would gain no right by it, since such an answer authorizes nothing
+  and the person can change it. Questions that would authorize something are
+  protected, and the first release takes no answer to them.
+- **No confirmation for each act.** One press sends the answer, with what follows
+  from it on the screen.
+
+It writes nothing on GitHub or in the tracker. Every other browser act keeps its
+path, its confirmation and its proof.

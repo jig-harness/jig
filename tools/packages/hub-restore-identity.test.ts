@@ -150,9 +150,7 @@ test.each([
   await installed[end]();
   const left: object = { ...all, ...ended };
   expect<object>(await installed.access()).toEqual(left);
-  // The host knows the Hub by its address.
-  const port = Number(new URL(installed.hub.pin.hubUrl).port);
-  await installed.hub.restart(port, "restore", installed.putBack);
+  await installed.hub.restart(0, "restore", installed.putBack);
   expect(installed.hub.hub.fence.recoveryEpoch).toBe(1);
   expect<object>(await installed.access()).toEqual(left);
 });

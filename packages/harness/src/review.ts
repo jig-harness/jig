@@ -138,7 +138,7 @@ export function outcomeProblem(
 export function replyProblem(
   targets: ReviewTargets,
   outcomes: readonly (ThreadTarget & { readonly disposition: string })[],
-  replies: readonly ThreadTarget[],
+  replies: readonly (ThreadTarget & { readonly body?: string })[],
 ): string | undefined {
   const assigned = new Set(targets.threads.map(threadKey));
   const replied = replies.map(threadKey);
@@ -146,9 +146,21 @@ export function replyProblem(
     return "a reply names a thread that was not assigned";
   if (new Set(replied).size !== replied.length)
     return "two replies name one thread";
-  return outcomes.some(
-    (o) => o.disposition === "replied" && !replied.includes(threadKey(o)),
+  if (
+    outcomes.some(
+      (o) => o.disposition === "replied" && !replied.includes(threadKey(o)),
+    )
   )
-    ? "a thread is reported as replied without a reply"
+    return "a thread is reported as replied without a reply";
+  const byKey = new Map(replies.map((r) => [threadKey(r), r]));
+  return outcomes.some((o) => {
+    if (o.disposition !== "rejected") return false;
+    const reply = byKey.get(threadKey(o));
+    return (
+      reply === undefined ||
+      (reply.body !== undefined && reply.body.trim().length === 0)
+    );
+  })
+    ? "a thread is reported as rejected without a reply"
     : undefined;
 }

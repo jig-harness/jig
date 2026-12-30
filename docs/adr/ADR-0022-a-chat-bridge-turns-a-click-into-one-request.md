@@ -4,8 +4,8 @@ type: adr
 status: draft
 description: "A team's chat may carry buttons and commands through one resident chat bridge, on the hub or on a host that is not enrolled, which opens an outbound connection and listens on no socket, and turns each interaction into one request through `jig send`'s writers; on the hub a request is posted under the bridge's own forge app identity, naming the person the chat authenticated, and on a host under the host's credential, trusted as `jig send` from it"
 lifecycle: permanent
-version: "1.0"
-last_updated: 2026-11-13
+version: "1.1"
+last_updated: 2026-12-29
 owner: maintainers
 decision_date: 2026-11-13
 supersedes: ~
@@ -165,3 +165,27 @@ records registry's gate holds the `chat-thread`, `chat-link` and
 `chat-request` kinds; `trusted-authors.ts`'s tests refuse a bridge identity
 the base branch does not list; and that the bridge opens no listening
 socket is review's to hold, as ADR-0013's is.
+
+## Amendments
+
+### 2026-12-29 · A linked Jig sign-in answers a question in a topic (v1.1)
+
+Touches the Decision's "A click is one request", which asks for a link between
+the chat user and a forge login. For a question in a [topic](../../GLOSSARY.md)
+on the hub, a link between the chat account and the person's Jig sign-in will be
+enough, without a login at the forge
+([ADR-0039](ADR-0039-topic-membership-gives-access-and-only-a-person-answers.md)).
+This is decided and not built yet.
+
+- **What the click becomes.** An answer that the hub records. It writes nothing
+  on the forge or the tracker, so no right to write to a repository is checked
+  for it. The rules on who may answer are those of ADR-0039, and a question about
+  a repository's work still needs the right to decide there.
+- **What gets a button.** Ordinary questions only. Protected ones get a link.
+- **What stays.** Every other click, with its forge login, its checks and its
+  identity. Nothing merges from the chat.
+- **Still open.** How the chat account is linked to the Jig sign-in, and who
+  sends the message. "Notices stay with the hosts" above says that the hub posts
+  none, and the [design of topics](../../design/topics-and-decisions.md#in-chat)
+  has the hub send this one. Both are settled before the chat step of topics is
+  built.

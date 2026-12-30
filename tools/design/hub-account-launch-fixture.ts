@@ -84,6 +84,12 @@ export async function cappedHub(
     ...(payingAccounts ? { payingAccounts } : {}),
   };
   let hub = await open({ ...f, config }, { now: () => clock.ms });
+  let owned = false;
+  using _unwind = {
+    [Symbol.dispose]() {
+      if (!owned) hub[Symbol.dispose]();
+    },
+  };
   for (const { hostId } of hosts) {
     expect(await hub.addPartition(`host:${hostId}`)).toMatchObject({
       ok: true,
@@ -242,6 +248,7 @@ export async function cappedHub(
     return reply;
   }
 
+  owned = true;
   return {
     get hub() {
       return hub;
@@ -366,6 +373,9 @@ export async function cappedHub(
         },
       });
       expect(reply).toMatchObject({ ok: true });
+    },
+    [Symbol.dispose]() {
+      hub[Symbol.dispose]();
     },
   };
 }

@@ -11,14 +11,10 @@ import { issueNames } from "../../packages/hub/src/program/pickup-input.ts";
 import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { startRounds } from "../../packages/hub/src/program/rounds.ts";
 import { LAPSE_GRACE_MS } from "../../packages/hub/src/storage/lapse.ts";
-import type {
-  AccountBudgetProvider,
-  HostScope,
-} from "../../packages/protocol/src/contract/entry.ts";
-import { openHost, request, signedBy } from "./hub-enrollment-fixture.ts";
+import type { AccountBudgetProvider } from "../../packages/protocol/src/contract/entry.ts";
+import { request, signedBy } from "./hub-enrollment-fixture.ts";
 import {
   claim,
-  feedOf,
   ISSUE,
   openOffers,
   REPO,
@@ -26,47 +22,13 @@ import {
   SCOPE,
   WORK_ID,
 } from "./hub-offers-fixture.ts";
+import { pickupsOf, twoHosts } from "./hub-two-hosts-fixture.ts";
 import { eventually } from "./dispatcher-host-fixture.ts";
 import { REPO_ID } from "./hub-intake-fixture.ts";
 import { baseAnswer, issueAnswer, list } from "./hub-read-fixture.ts";
 import { PARTITION } from "./hub-offers-fixture.ts";
 
 const LEASE_MS = 60_000;
-
-async function twoHosts(
-  secondScope: HostScope = SCOPE,
-  firstSlots = 1,
-  secondSlots = 1,
-) {
-  const offers = await openOffers();
-  const { hub, scratch, reads } = offers;
-  reads.answer("JigIssue", ({ variables }) =>
-    issueAnswer({
-      number: Number(variables.number),
-      url: `https://forge.example/${REPO}/issues/${variables.number}`,
-    }),
-  );
-  const second = openHost(scratch, hub, "second");
-  await offers.host.join({ ...request, scope: SCOPE, totalSlots: firstSlots });
-  await second.join({
-    ...request,
-    scope: secondScope,
-    totalSlots: secondSlots,
-  });
-  const hosts = [
-    { host: offers.host, feed: offers.feed },
-    { host: second, feed: feedOf(second, hub, scratch) },
-  ];
-  const idOf = ({ host }: (typeof hosts)[number]) =>
-    host.state.current().hostId;
-  /** The two hosts in the order: the one an offer went to, the other. */
-  const byOffer = (hostId: string) => {
-    const [first, other] = hosts;
-    if (!first || !other) throw new Error("two hosts");
-    return idOf(first) === hostId ? [first, other] : [other, first];
-  };
-  return { offers, hosts, idOf, byOffer };
-}
 
 test("with two hosts each issue is offered to one host with a free slot", async () => {
   const { offers, hosts, idOf } = await twoHosts();
@@ -461,43 +423,6 @@ test.each([
     expect(asked).toEqual([pull]);
   },
 );
-
-/** The pickup of issues with the label, of which the Hub has read these. */
-async function pickupsOf(
-  {
-    reads,
-    hub,
-    scratch,
-    source,
-    inTurn,
-  }: Awaited<ReturnType<typeof openOffers>>,
-  numbers: readonly number[],
-) {
-  const label = "pickup";
-  reads.answer("JigIssue", ({ variables }) =>
-    issueAnswer({
-      number: Number(variables.number),
-      url: `https://forge.example/${REPO}/issues/${variables.number}`,
-      labels: list([{ name: label }]),
-    }),
-  );
-  for (const number of numbers)
-    expect(
-      await reads.refresher.refresh({
-        partition: PARTITION,
-        target: issueTarget(String(REPO_ID), String(number)),
-      }),
-    ).toEqual({ kind: "refreshed" });
-  const { evaluate } = createPickups({
-    storage: hub.hub,
-    clock: { wallMs: scratch.clock.now, sleep: async () => "elapsed" as const },
-    random: randomBytes,
-    source,
-    label,
-    inTurn,
-  });
-  return () => evaluate(new AbortController().signal);
-}
 
 test("marked issues that wait for an absent host are looked at again", async () => {
   const { offers, hosts } = await twoHosts();

@@ -149,6 +149,7 @@ export const EVENT_FAMILIES = {
       "facts",
       "verdict",
       "roundWait",
+      "openWaits",
     ],
     writers: ["OP-SRC-03"],
     readers: ["OP-VIEW-02", "OP-VIEW-03", "OP-VIEW-04", "OP-VIEW-05"],
@@ -176,7 +177,14 @@ export const EVENT_FAMILIES = {
     entity: "Managed pull, in its repository partition",
     binding: "The pull",
     body: "What only a change from outside ends: the reason, the comparison, and each run waited for with its start. Only the current wait is kept.",
-    bodyFields: ["reason", "headSha", "baseSha", "baseBranch", "waits"],
+    bodyFields: [
+      "reason",
+      "headSha",
+      "baseSha",
+      "baseBranch",
+      "waits",
+      "began",
+    ],
     writers: ["OP-SRC-03"],
     readers: ["OP-VIEW-02", "OP-VIEW-03"],
   },
@@ -551,6 +559,56 @@ export const EVENT_FAMILIES = {
       "replaced",
     ],
     writers: ["OP-HOST-04"],
+    readers: [],
+  },
+  "run-record": {
+    name: "run-record",
+    entity:
+      "Work ID, in the work partition, with the attempt's number as the revision",
+    binding:
+      "A list of the repositories of the work when it was reported, as far as they were known, empty when none was or when they are too many for an index",
+    body: "reports, what each report of a run said: its kind (proposal or terminal), the number of its run inside the attempt (1 for the attempt's own, and 52 bits of a digest of any other name, which is not kept), atMs, when the run ended or when the Hub heard of it if that was earlier, its outcome, stage, billing and coverage, durationMs, model calls, and tokens by model: input, output, cache read, cache write and reasoning, which is a part of the output. longCacheWriteTokens is the part of all cache writes that is kept for longer, one sum for the report. A model stands under its name only if Jig's own catalog of models has it, also with a level of effort; all others stand together as other, as does a stage that is no order of the harness. What was not stated is left out or null, and a sum that no stored number can hold is too-large. A second statement of a run changes nothing but disputed: first when the entry holds the first statement, later when that was gone. more says that there were more reports than the eight a row takes, lost that an earlier row could not be read, and isPartial that a repository of the work was not known. repositories lists those that are too many for the binding. The route, the purpose and the start of the run stay with its launch and its offer. Nothing removes a row by age yet. A purge of a repository removes the reports that ended, or that the Hub heard of, until then, also of work that is about another repository too. A purge of any repository also takes a row that can't be read, and the reports until then of one that nothing gives a repository",
+    bodyFields: ["reports", "more", "lost", "isPartial", "repositories"],
+    writers: ["OP-HOST-07"],
+    readers: [],
+  },
+  "place-wait": {
+    name: "place-wait",
+    entity: "Work ID, in the work partition",
+    binding: "The loop that looks for a host: pickups, rounds or followups",
+    body: "seenMs, the last noted look that found no host with a free slot for the work. The time of the row is the first one. A wait that goes on is noted again after five minutes, and a note speaks for seven. paused says that only paused hosts could take the work since its last offer: the row then has no start, its times are rounded down to five minutes, and no wait is recorded from it. Such a note speaks for twelve minutes, because the rounding takes up to five. The Hub removes this record at the offer of the work, or once its note no longer speaks. repositories lists those that the work was in since the row began, as far as they were known, and it is left out when none was. A purge of one of them removes the row, also the mark of a pause",
+    bodyFields: ["seenMs", "paused", "repositories"],
+    writers: ["OP-HOST-01"],
+    readers: [],
+  },
+  "ended-wait": {
+    name: "ended-wait",
+    entity:
+      "Pull, in its repository partition, or work ID, in the work partition, with one revision for each wait that ended",
+    binding:
+      "A list of the repositories of the pull or the work when the wait ended, and of those that work was in while it waited for a place, as far as they were known, empty when none was or when they are too many for an index",
+    body: "A wait that is over: its reason and sinceMs, when it began. The time of the row is its end. checks is a required check of the pull that had not ended or appeared, or one that failed for a reason outside the change, and base-red a check that also failed on the base branch, both in the repository partition. place is work that no host had a free slot for, in the work partition. It is no such wait while each host that could take the work is paused. Another commit, base commit or check did not end a wait. cut says that the end was not seen, or that a pause of the hosts ended the wait: the row ends where the last look stopped to speak, for place at the last noted look, and what still waited at the next look began anew. No check, branch, commit or person is named, and a wait for a person or a reviewer is never recorded. Nothing removes a row by age yet. A purge of a repository removes the waits that ended until then, and one that began before it leaves no row. A purge of any repository also takes a row that cannot be read or that nothing gives a repository",
+    bodyFields: ["reason", "sinceMs", "cut"],
+    writers: ["OP-SRC-03", "OP-HOST-01"],
+    readers: [],
+  },
+  "review-answers": {
+    name: "review-answers",
+    entity:
+      "Work ID, in the work partition, with the attempt's number as the revision, or a digest of one review comment's thread, in its repository partition",
+    binding:
+      "A list of the repositories of the work when it answered, as far as they were known, empty when none was. For a comment, its repository",
+    body: "In the work partition what one attempt said of the comments of its review round: answers, each with the digest of its thread, the answer (fixed, answered, deferred, person, which leaves it to one, or rejected) and what the Hub knew of the comment by then, raisedBy and seenOn; and hasCommit, whether the round handed in a commit with them. They stand in the order of the digests, not of the offer. An attempt whose host did not say has no row, which means not known. dropped says that something else came with them, which is not kept: a thread that the attempt's own offer did not name, one a second time, or any answer of an attempt that is no review round. The first statement stands, and disputed says that a later one differs. In a repository partition one row for each comment that a read showed, answered or not: raisedBy, person or automatic, and seenOn, a digest of the version it was written on. An app is automatic, and so is an account that the repository's configuration names as its reviewer. What nobody knew is left out. The time of that row is the start of the day on which the comment was raised. lost says that an earlier row could not be read. Both digests are made with a key of the Hub's own, from the repository, the word thread or version, and the thread's ID or the commit. So each is the same in every round, a thread never equals a version, and no ID, commit, login or text is kept. With another signing key a thread looks new. Nothing removes a row by age yet. A purge of a repository removes the answers of the runs that ended until then and the comments up to the day of the purge, and a purge of any repository a row that cannot be read or that nothing gives a repository",
+    bodyFields: [
+      "answers",
+      "hasCommit",
+      "dropped",
+      "disputed",
+      "lost",
+      "raisedBy",
+      "seenOn",
+    ],
+    writers: ["OP-HOST-07", "OP-SRC-03"],
     readers: [],
   },
 } as const satisfies Record<string, EventFamily>;

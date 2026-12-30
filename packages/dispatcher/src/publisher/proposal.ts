@@ -250,7 +250,8 @@ export function readRound(
     patch,
     replies: replies.map((reply) => ({
       ...reply,
-      // Older proposals can explicitly ask to leave a fixed thread open.
+      // Only a fixed thread is resolved; replied, deferred, needs-human and
+      // rejected stay open. Older proposals can also ask to leave fixed open.
       resolve:
         reply.resolve !== false &&
         outcomes.get(reply.threadId)?.disposition === "fixed",

@@ -23,6 +23,12 @@ import {
   waitingDispatch,
 } from "./offers.ts";
 import { type DeclineReason, lastDecline } from "./offer-declines.ts";
+import {
+  type PlaceLook,
+  placeNotes,
+  placeWaitKeeper,
+  settlePlaceWaits,
+} from "./place-waits.ts";
 import { coveredByTakeover } from "./pull-takeover.ts";
 import {
   canonicalJson,
@@ -517,6 +523,10 @@ export function pickupReadOperations(read: Queries, now: () => number) {
   };
 }
 
+const isUnderWay = (db: Queries, workId: string, nowMs: number): boolean =>
+  openAttempt(db, workId).attempt !== undefined ||
+  openOffer(db, workId, nowMs).offer !== undefined;
+
 export function pickupOperations(
   mutate: RecoveryMutation,
   read: Queries,
@@ -524,6 +534,7 @@ export function pickupOperations(
 ) {
   return {
     ...pickupReadOperations(read, now),
+    keepPlaceWaits: placeWaitKeeper(mutate, read, now, isUnderWay),
 
     keepDispatchBaseRefusal(
       { workId, target }: Pick<KeptPickup, "workId" | "target">,
@@ -548,7 +559,11 @@ export function pickupOperations(
 
     /** Keep what one evaluation says of the issues it did not offer now. An
      * issue it does not name is not up for pickup, so it keeps no record. */
-    keepPickups(kept: readonly KeptPickup[], offered: readonly string[]) {
+    keepPickups(
+      kept: readonly KeptPickup[],
+      offered: readonly string[],
+      places: PlaceLook = placeNotes(),
+    ) {
       for (const { workId, target, watermark } of kept) {
         identifier(workId);
         identifier(target);
@@ -570,7 +585,15 @@ export function pickupOperations(
           tx.run(sql`UPDATE work_order SET eligibility=CASE WHEN json_type(eligibility,'$.dispatchBaseRefusal') IS NULL
             THEN '{}' ELSE '' || json_object('dispatchBaseRefusal',json_extract(eligibility,'$.dispatchBaseRefusal')) END
             WHERE ${dropped}`);
-        return moved || gone ? changed : unchanged;
+        const nowMs = safeInteger(now(), "Hub clock");
+        const hasPlaces = settlePlaceWaits(
+          tx,
+          "pickups",
+          places,
+          nowMs,
+          isUnderWay,
+        );
+        return moved || gone || hasPlaces ? changed : unchanged;
       });
     },
   };

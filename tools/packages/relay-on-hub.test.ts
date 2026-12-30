@@ -83,8 +83,7 @@ async function openPage() {
       reason: "restore" | undefined,
       whileStopped: () => Promise<void>,
     ) {
-      const port = Number(new URL(hub.listeners.host.origin).port);
-      await hub.restart(port, reason, whileStopped);
+      await hub.restart(0, reason, whileStopped);
       // Its feed listener has a new port, so the front has to learn it.
       await hangUp();
       front = await listen();
