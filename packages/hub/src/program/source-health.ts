@@ -16,6 +16,10 @@ import {
   namespaceMapping,
   type SourcesConfig,
 } from "./sources-config.ts";
+import {
+  type StoppedProject,
+  stoppedProjectCards,
+} from "./stopped-projects.ts";
 import { inspectTokenRenewals } from "./token-renewal-health.ts";
 
 /** Sources that a health summary may name, as the contract allows. */
@@ -52,6 +56,8 @@ export interface SourceHealthOptions {
   ) => NonNullable<ViewerHealthSummary["sourceReads"]>;
   /** The sign-ins at a source that need a person. */
   readonly signIns?: () => NonNullable<ViewerHealthSummary["sourceReads"]>;
+  /** The Jira projects that wait for the operator. */
+  readonly stopped?: () => readonly StoppedProject[];
 }
 
 export function sourceHealth({
@@ -68,6 +74,7 @@ export function sourceHealth({
   refusedSince,
   reads,
   signIns,
+  stopped = () => [],
 }: SourceHealthOptions) {
   const repositories = config.github?.repositories ?? [];
 
@@ -216,6 +223,7 @@ export function sourceHealth({
     // A sign-in reads for no repository in particular, so whoever sees one hears.
     const sourceReads = [
       ...(seen.size > 0 ? (signIns?.() ?? []) : []),
+      ...stoppedProjectCards(stopped(), seen),
       ...(reads?.(seen) ?? []),
     ].slice(0, MAX_SOURCES);
     return {

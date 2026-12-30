@@ -31,6 +31,7 @@ import {
   typedSources,
   readSourceSecrets,
   type SourceSecrets,
+  jiraSubjects,
   registrySources,
 } from "./sources-config.ts";
 import { breakerRegistry } from "./source-breakers.ts";
@@ -347,6 +348,7 @@ function readBase(value: unknown) {
         manifestDigest: expectedManifestDigest,
       },
       registrySources: registrySources(sources),
+      ...jiraSubjects(sources),
       pickupLabels: typedSources(sources ?? {}).flatMap(
         ({ pickupLabel = [] }) => pickupLabel,
       ),

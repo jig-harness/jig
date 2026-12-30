@@ -34,6 +34,34 @@ test("a refused key and a sign-in that needs a person each keep their own words"
   }
 });
 
+test("each stopped Jira project is told by itself, as something for a person", async () => {
+  const stopped = (key: string) => ({
+    source: "jira",
+    name: `stopped-project ${key}`,
+    state: "refused" as const,
+    readAtMs: null,
+    reason: `${key}-1 shows a claim marker of another server.`,
+  });
+  const view = setup({
+    health: { sourceReads: [stopped("PROJ"), stopped("ELSE")] },
+  });
+  try {
+    await view.settled();
+    const alerts =
+      view.fleet.root.querySelector(".health-alerts")?.textContent ?? "";
+    for (const key of ["PROJ", "ELSE"]) {
+      expect(alerts).toContain(`${key}-1 shows`);
+      expect(view.text()).toContain(
+        `Jira · stopped-project ${key} · Needs a person${key}-1 shows`,
+      );
+    }
+    expect(view.text()).not.toContain("Never read whole");
+    expect(view.text()).not.toContain("Key refused");
+  } finally {
+    view.fleet.dispose();
+  }
+});
+
 test("Health shows whether each source's reads work, how old they are and what deliveries took", async () => {
   const view = setup({
     health: {

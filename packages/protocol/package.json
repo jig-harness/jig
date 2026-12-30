@@ -41,6 +41,7 @@
     "./work-diff": "./src/work-diff.ts",
     "./write-check": "./src/write-check.ts",
     "./sent-text": "./src/sent-text.ts",
+    "./jira-claim": "./src/jira-claim.ts",
     "./work-rounds": "./src/work-rounds.ts",
     "./web-push": "./src/web-push.ts",
     "./working-set": "./src/working-set.ts",

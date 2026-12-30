@@ -314,6 +314,8 @@ export async function openHub(
     readonly githubPickupLabel?: string;
     /** The pickup labels that the storage knows from the configuration. */
     readonly pickupLabels?: readonly string[];
+    /** The IDs of the Jira projects that the storage knows. */
+    readonly jiraProjects?: readonly string[];
     /** Whether the stored claim keys name the source instance. */
     readonly sourceInstanceClaimKeys?: boolean;
     /** The spend caps of metered accounts. */
@@ -357,6 +359,7 @@ export async function openHub(
     pickupLabels: options.pickupLabels ?? [],
     repositories: options.repositories ?? [],
     sourceInstanceClaimKeys: options.sourceInstanceClaimKeys ?? false,
+    ...(options.jiraProjects ? { jiraProjects: options.jiraProjects } : {}),
     ...(options.spendCaps ? { spendCaps: options.spendCaps } : {}),
     ...(options.postgres ? { postgres: options.postgres } : {}),
   };

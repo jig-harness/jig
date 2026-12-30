@@ -58,7 +58,7 @@ const REFUSED = {
   "grant-stale": "grant-stale",
 } as const satisfies Partial<Record<StorageRefusal, string>>;
 
-function requestRefusal(code: StorageRefusal): RequestRefusal {
+export function requestRefusal(code: StorageRefusal): RequestRefusal {
   const known: Partial<Record<StorageRefusal, RefusalCode>> = {
     "not-found": "not-found",
     "already-consumed": "already-consumed",
@@ -92,32 +92,37 @@ function requestRefusal(code: StorageRefusal): RequestRefusal {
 const targetRepository = (target: EffectTarget): string | undefined =>
   "repo" in target ? target.repo : undefined;
 
+/** The enrolled dispatcher behind a request, as the storage knows it. */
+export function callingDispatcher(
+  { hub, now }: Pick<IdentityContext, "hub" | "now">,
+  { principal }: HubRequest,
+) {
+  if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
+  const found = hub.findCredential(principal.credentialId);
+  if (!found?.live) throw new RequestRefusal("credential-revoked");
+  const { enrollment, credential } = found;
+  if (enrollment.role !== "dispatcher")
+    throw new RequestRefusal("outside-scope");
+  return {
+    enrollment,
+    publicKey: credential.publicKey,
+    host: {
+      hostId: enrollment.hostId,
+      boot: principal.incarnation,
+      grantRevision: enrollment.grantRevision,
+      authorityGeneration: principal.authorityGeneration,
+      nowMs: now(),
+    },
+  };
+}
+
 export function effectHandlers(
   context: IdentityContext,
 ): Record<Operation, HubHandler> {
   const { hub, now, dashboardApprovalHosts } = context;
   const writes = unknownWrites(context);
 
-  /** The enrolled dispatcher behind a request, as the storage knows it. */
-  function caller({ principal }: HubRequest) {
-    if (principal.kind !== "host") throw new RequestRefusal("unauthorized");
-    const found = hub.findCredential(principal.credentialId);
-    if (!found?.live) throw new RequestRefusal("credential-revoked");
-    const { enrollment, credential } = found;
-    if (enrollment.role !== "dispatcher")
-      throw new RequestRefusal("outside-scope");
-    return {
-      enrollment,
-      publicKey: credential.publicKey,
-      host: {
-        hostId: enrollment.hostId,
-        boot: principal.incarnation,
-        grantRevision: enrollment.grantRevision,
-        authorityGeneration: principal.authorityGeneration,
-        nowMs: now(),
-      },
-    };
-  }
+  const caller = (request: HubRequest) => callingDispatcher(context, request);
 
   function refused(
     message: { readonly id: string },
