@@ -38,7 +38,7 @@ import {
   spawnDriveIn,
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
-import { lockRow, putLock } from "./state-rows.ts";
+import { lockRow, putLock, runningPassRecorded } from "./state-rows.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -172,6 +172,7 @@ it.skipIf(process.platform !== "linux")(
     const row = await pollUntil(
       () =>
         existsSync(started) &&
+        runningPassRecorded(stateDir, locks.pr.name) &&
         lockRow(stateDir, locks.pr.name) &&
         lockRow(stateDir, locks.worktree.name)
           ? lockRow(stateDir, locks.pr.name)
@@ -261,7 +262,7 @@ it
     });
     const row = await pollUntil(
       () =>
-        existsSync(started)
+        existsSync(started) && runningPassRecorded(stateDir, locks.pr.name)
           ? (lockRow(stateDir, locks.pr.name) ?? undefined)
           : undefined,
       1200,

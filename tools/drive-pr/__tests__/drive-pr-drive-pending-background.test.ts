@@ -35,7 +35,7 @@ import {
   worktreeLockNameFor,
 } from "./drive-loop-harness.ts";
 import { parseLedger } from "../../../packages/harness/src/skills/drive-pr/lib/state/ledger.ts";
-import { lockRow } from "./state-rows.ts";
+import { lockRow, runningPassRecorded } from "./state-rows.ts";
 import { trackedTree } from "./drive-pr-pickup-fixtures.ts";
 
 useDrivePrSuite();
@@ -962,6 +962,7 @@ it
     try {
       // Storage refused before the pass starts would start none.
       await pollUntil(() => existsSync(`${ready}-up`) || undefined, 1200);
+      await pollUntil(() => runningPassRecorded(stateDir, locks.pr.name), 1200);
       const row = lockRow(stateDir, locks.pr.name);
       if (!row) throw new Error("the drive started no pass");
       expect(row.pid).toBe(driver.pid);
