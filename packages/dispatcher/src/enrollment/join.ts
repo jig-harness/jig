@@ -121,7 +121,7 @@ async function awaitApproval(
     try {
       status = await poll(message, challenge);
     } catch (error) {
-      if (unanswered(error)) continue;
+      if (waitsItOut(error)) continue;
       throw error;
     }
     if (status.status === "approved") return status;
@@ -153,14 +153,14 @@ export const waitsItOut = (error: unknown): boolean =>
       error.code,
     ));
 
-/** A hub that proved its key before may have done what it left unanswered. */
-const unanswered = (error: unknown): boolean =>
-  waitsItOut(error) ||
-  (error instanceof EnrollmentFailure && error.code === "unverified-reply") ||
-  (error instanceof HubRefusal && error.code === "internal-defect");
+/** Worth another try soon: a wait for `rate-limited` can be an hour. */
+const isBusy = (error: unknown): boolean =>
+  waitsItOut(error) && (error as HubRefusal).code !== "rate-limited";
 
 /** The hub takes ten joins an hour from one address. */
 const TRIES = 4;
+const UNSURE =
+  /^(hub-unreachable|unverified-reply|hub-busy|recovery-paused|deadline-passed|internal-defect)$/;
 
 /** Start over while the hub is too busy: nobody has seen a code yet. */
 async function untilStarted<T>(clock: HostClock, start: () => Promise<T>) {
@@ -168,8 +168,7 @@ async function untilStarted<T>(clock: HostClock, start: () => Promise<T>) {
     try {
       return await start();
     } catch (error) {
-      const { code } = error as HubRefusal;
-      if (!waitsItOut(error) || code === "rate-limited") throw error;
+      if (!isBusy(error)) throw error;
       if (tried === TRIES) {
         (error as Error).message +=
           ". Nothing was enrolled. Join again in a few minutes";
@@ -309,11 +308,10 @@ export async function joinHub(
           isJoinRedeemedReply,
         )
         .catch((error: unknown) => {
-          if (!unanswered(error)) throw error;
-          sentFor = grant.hostId;
-          if (tried === TRIES) throw error;
+          // Any other refusal is signed, and proves that the hub did nothing.
+          if (UNSURE.test((error as HubRefusal).code)) sentFor = grant.hostId;
+          if (!isBusy(error) || tried === TRIES) throw error;
         });
-      // An approval that the hub still shows as open was not redeemed.
       if (!reply) continue;
       sentFor = grant.hostId;
       const { payload: enrolled } = reply;
@@ -347,11 +345,13 @@ export async function joinHub(
       });
     }
   } catch (error) {
-    const { code } = error as EnrollmentFailure;
-    if (!sentFor || code === "join-denied" || state.read()) throw error;
+    if (!sentFor || (error as HubRefusal).code === "join-denied") throw error;
+    const saved = await Promise.try(state.read).catch(() => undefined);
     throw new EnrollmentFailure(
       "join-uncertain",
-      `The hub may have enrolled this computer as host ${sentFor}, but its credential is not here. Wait ten minutes, because a request under way could still enroll it. Then ask the hub's administrator to revoke host ${sentFor} if it is listed as active, and join again`,
+      saved?.hostId === sentFor
+        ? `The hub enrolled this computer as host ${sentFor} and its credential is saved, but the disk reported a fault. Run status to check it. Do not join again`
+        : `The hub may have enrolled this computer as host ${sentFor}, or may still do so, but its credential is not here. Ask the hub's administrator to revoke host ${sentFor} now, also if it is not listed, then join again`,
       error,
     );
   }

@@ -9,8 +9,10 @@ import {
   joinHub,
   type JoinNotice,
 } from "../../packages/dispatcher/src/enrollment/join.ts";
+import type { Enrollment } from "../../packages/protocol/src/enrollment-file.ts";
 import { openEnrollmentState } from "../../packages/dispatcher/src/enrollment/state.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
+import { RequestRefusal } from "../../packages/hub/src/server/refusal.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   keyFingerprint,
@@ -66,7 +68,12 @@ async function openBusy() {
     else step(ms);
   }
   const log: Partial<HostedRecoveryLog> = {};
-  const on: { redeem?: () => void } = {};
+  const on: {
+    redeem?: () => void;
+    before?: (kind: string) => void;
+    /** The reply is framed, and the Hub has not looked at the time again. */
+    framed?: () => void;
+  } = {};
   const hubScratch = {
     ...scratch,
     clock: {
@@ -83,8 +90,14 @@ async function openBusy() {
       append: (entry) => (log.append ?? inner.append)(entry),
       addPartition: (fence, partition) =>
         (log.addPartition ?? inner.addPartition)(fence, partition),
+      async withCurrentFence(fence, run, use) {
+        const framed = await inner.withCurrentFence(fence, run, use);
+        on.framed?.();
+        return framed;
+      },
     }),
     watched: (kind, handle) => (message) => {
+      on.before?.(kind);
       const answer = handle(message);
       if (kind === "join.redeem") on.redeem?.();
       return answer;
@@ -311,17 +324,18 @@ test("a redemption whose answer is lost tells the person", async () => {
 /** What a proxy says for a Hub that it does not reach. Nobody signed it. */
 const badGateway = () => new Response("Bad Gateway", { status: 502 });
 
-test("a host joins although a proxy answered for the Hub on its status", async () => {
-  await using busy = await openBusy();
-  busy.tap(async (path, send) =>
-    path === "join-status" && busy.count(path) === 1
-      ? badGateway()
-      : await send(),
-  );
-  const { hostId } = await busy.host.join();
-  expect(busy.count("join-status")).toBe(2);
-  await expectJoined(busy, hostId);
-});
+test.each(["epoch", "join", "join-status"] as const)(
+  "a host joins although a proxy answered for the Hub on %s",
+  async (path) => {
+    await using busy = await openBusy();
+    busy.tap(async (asking, send) =>
+      asking === path && busy.count(path) === 1 ? badGateway() : await send(),
+    );
+    const { hostId } = await busy.host.join();
+    expect(busy.count(path)).toBe(2);
+    await expectJoined(busy, hostId);
+  },
+);
 
 test("a redemption that a proxy answered for the Hub tells the person", async () => {
   await using busy = await openBusy();
@@ -346,22 +360,61 @@ test("a secret that cannot be saved tells the person", async () => {
   expect(hub.admin.hosts()).toHaveLength(1);
 });
 
-test("a secret that was saved before its folder failed stays in use", async () => {
-  await using busy = await openBusy();
-  const { host } = busy;
-  const { write } = host.state;
-  Object.assign(host.state, {
-    write(enrollment: Parameters<typeof write>[0]) {
+/** A disk that fails after `write` has kept what it keeps. */
+function failAfter(
+  { host }: Busy,
+  write: (enrollment: Enrollment) => void,
+): Disposable {
+  const { state } = host;
+  const { read, write: real } = state;
+  Object.assign(state, {
+    write(enrollment: Enrollment) {
       write(enrollment);
       throw new Error("the folder was not synced");
     },
   });
-  await expect(host.join()).rejects.toThrow("the folder was not synced");
-  Object.assign(host.state, { write });
-  await expectJoined(busy, host.state.read()?.hostId ?? "");
+  return {
+    [Symbol.dispose]: () => Object.assign(state, { read, write: real }),
+  };
+}
+
+test("a secret that was saved before its folder failed stays in use", async () => {
+  await using busy = await openBusy();
+  const { state } = busy.host;
+  const { write } = state;
+  {
+    using _failing = failAfter(busy, write);
+    const joining = busy.host.join();
+    await expect(joining).rejects.toEqual(refused("join-uncertain"));
+    await expect(joining).rejects.toThrow(/is saved.*do not join again/i);
+  }
+  await expectJoined(busy, state.read()?.hostId ?? "");
 });
 
-test("a redemption that arrives after the person's wait enrolls nobody", async () => {
+test.each([
+  ["is of another sign-up", false],
+  ["cannot be read", true],
+])(
+  "a saved secret that %s does not hide what to revoke",
+  async (_what, unreadable) => {
+    await using busy = await openBusy();
+    const { state } = busy.host;
+    const { write } = state;
+    using _failing = failAfter(busy, (enrollment) => {
+      write({ ...enrollment, hostId: "f".repeat(32) });
+      if (unreadable)
+        state.read = () => {
+          throw new Error("the disk does not answer");
+        };
+    });
+    const joining = busy.host.join();
+    await expect(joining).rejects.toEqual(refused("join-uncertain"));
+    const [enrolled] = busy.active();
+    await expect(joining).rejects.toThrow(`revoke host ${enrolled?.hostId}`);
+  },
+);
+
+test("a redemption that arrives after the person revoked its host enrolls nobody", async () => {
   await using busy = await openBusy();
   const late: Send[] = [];
   busy.tap(async (path, send) => {
@@ -369,14 +422,119 @@ test("a redemption that arrives after the person's wait enrolls nobody", async (
     late.push(send);
     throw new TypeError("connection lost");
   });
-  const joining = busy.host.join();
-  await expect(joining).rejects.toEqual(refused("join-uncertain"));
-  await expect(joining).rejects.toThrow(/wait ten minutes.*revoke host/i);
+  const error: Error = await busy.host.join().then(
+    () => new Error("it joined"),
+    (cause) => cause,
+  );
+  expect(error).toEqual(refused("join-uncertain"));
   expect(late).toHaveLength(4);
-  busy.step(600_000);
-  for (const send of late) expect((await send()).status).not.toBe(200);
+  expect(busy.hub.admin.hosts()).toEqual([]);
+  const [, hostId = ""] =
+    /revoke host (\w+) now, also if it is not listed, then join again/.exec(
+      error.message,
+    ) ?? [];
+  await busy.hub.admin.revokeHost({ hostId, actor: "operator" });
+  busy.tap((_path, send) => send());
+  const joined = await busy.host.join();
+  for (const send of late) expect((await send()).status).toBe(404);
+  await expectJoined(busy, joined.hostId);
+});
+
+test("a redemption that the Hub refused for its rate leaves nothing to revoke", async () => {
+  await using busy = await openBusy();
+  busy.on.before = (kind) => {
+    if (kind === "join.redeem") throw new RequestRefusal("rate-limited");
+  };
+  await expect(busy.host.join()).rejects.toEqual(refused("rate-limited"));
+  expect(busy.count("join-redeem")).toBe(1);
   expect(busy.hub.admin.hosts()).toEqual([]);
 });
+
+test.each(["epoch", "join", "join-status"] as const)(
+  "a host joins although the Hub had no time left to sign its answer to %s",
+  async (path) => {
+    await using busy = await openBusy();
+    const unsigned: unknown[] = [];
+    busy.tap(async (asking, send) => {
+      if (asking !== path || busy.count(path) > 1) return await send();
+      busy.on.framed = () => {
+        delete busy.on.framed;
+        busy.step(TOO_LONG[path]);
+      };
+      const response = await send();
+      unsigned.push([response.status, response.headers.get("x-jig-nonce")]);
+      return response;
+    });
+    const { hostId } = await busy.host.join();
+    expect(unsigned).toEqual([[504, null]]);
+    expect(busy.count(path)).toBe(2);
+    await expectJoined(busy, hostId);
+  },
+);
+
+test("a status that the Hub refused for its rate is asked again", async () => {
+  await using busy = await openBusy();
+  busy.on.before = (kind) => {
+    if (kind === "join.status" && busy.count("join-status") === 1)
+      throw new RequestRefusal("rate-limited");
+  };
+  const { hostId } = await busy.host.join();
+  expect(busy.count("join")).toBe(1);
+  expect(busy.count("join-status")).toBe(2);
+  await expectJoined(busy, hostId);
+});
+
+test("a defect of the Hub at a status ends the sign-up at the first answer", async () => {
+  await using busy = await openBusy();
+  busy.on.before = (kind) => {
+    if (kind === "join.status") throw new RequestRefusal("internal-defect");
+  };
+  await expect(busy.host.join()).rejects.toEqual(refused("internal-defect"));
+  expect(busy.count("join-status")).toBe(1);
+});
+
+/** The Hub's own reply under a signature that is not for it. */
+async function forged(send: Send) {
+  const { body, status, headers } = await send();
+  const changed = new Headers(headers);
+  changed.set("X-Jig-Signature", "A".repeat(86));
+  return new Response(body, { status, headers: changed });
+}
+
+test.each(["epoch", "join", "join-status"] as const)(
+  "a forged reply to %s ends the sign-up at the first answer",
+  async (path) => {
+    await using busy = await openBusy();
+    busy.tap((asking, send) => (asking === path ? forged(send) : send()));
+    await expect(busy.host.join()).rejects.toEqual(refused("unverified-reply"));
+    expect(busy.count(path)).toBe(1);
+  },
+);
+
+test("a forged reply to a redemption tells the person at once", async () => {
+  await using busy = await openBusy();
+  busy.tap((path, send) => (path === "join-redeem" ? forged(send) : send()));
+  await expectUncertain(busy, busy.host.join());
+  expect(busy.count("join-redeem")).toBe(1);
+});
+
+test.each(["epoch", "join"] as const)(
+  "a paused Hub that cannot sign its answer to %s ends the sign-up",
+  async (path) => {
+    await using busy = await openBusy();
+    busy.tap(async (asking, send) => {
+      const response = await send();
+      if (asking !== path) return response;
+      const payload = { code: "recovery-paused", reason: "The hub is paused" };
+      return Response.json(
+        { kind: "error", v: 1, id: "reply", payload },
+        { status: 503 },
+      );
+    });
+    await expect(busy.host.join()).rejects.toEqual(refused("unverified-reply"));
+    expect(busy.count(path)).toBe(1);
+  },
+);
 
 test("two redemptions of one approval at once enroll one host", async () => {
   await using busy = await openBusy();
