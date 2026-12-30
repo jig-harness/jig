@@ -710,7 +710,8 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       });
     },
 
-    /** End a token, and those it replaced that still have their grace. */
+    /** End a token, those it replaced that still have their grace, and those
+     * that a refresh made from it: whoever ends a token wants its holder out. */
     revokeToken(
       principalId: string,
       tokenId: string,
@@ -720,11 +721,16 @@ function tokenDecisions(mutate: RecoveryMutation, clock: () => number) {
       return mutate("directory", [], (tx) => {
         const ended = endedProof(tx, principalId, proof, clock());
         if (ended) return ended;
-        tx.run(sql`WITH RECURSIVE ended(id) AS (
+        tx.run(sql`WITH RECURSIVE older(id) AS (
             VALUES(${tokenId})
-            UNION SELECT predecessor FROM credential JOIN ended ON credential_id=id
-              WHERE p='directory' AND predecessor IS NOT NULL)
-          UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory' AND credential_id IN (SELECT id FROM ended)
+            UNION SELECT predecessor FROM credential JOIN older ON credential_id=id
+              WHERE p='directory' AND predecessor IS NOT NULL),
+          newer(id) AS (
+            VALUES(${tokenId})
+            UNION SELECT credential_id FROM credential JOIN newer ON predecessor=id
+              WHERE p='directory' AND subject=${principalId} AND kind='viewer-token')
+          UPDATE credential SET revoked_ms=${revokedAtMs} WHERE p='directory'
+            AND credential_id IN (SELECT id FROM older UNION SELECT id FROM newer)
             AND subject=${principalId} AND kind='viewer-token' AND revoked_ms IS NULL
             AND (credential_id=${tokenId} OR ${isLive(clock())})`);
         return changed;

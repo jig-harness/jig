@@ -111,9 +111,9 @@ test("the page speaks of programs and agents only once an operation on topics ex
   const form = await openForm(honest);
   // The design's commands on topics: topic, decision, task and shelf.
   const exists = /topic|decision|task|shelf/i.test(
-    Object.keys(apiDescription.paths).join(" "),
+    Object.keys(Object(apiDescription.paths)).join(" "),
   );
-  // Red when an operation is added: turn TOPICS_USED on in command-tokens.ts,
+  // Red when an operation is added: turn TOPICS_USED on in topics-used.ts,
   // and mend the Hub's README, the design chapter and the browser test, which
   // say that the choice is hidden.
   expect(form.holder.closest("label")?.hidden).toBe(!exists);

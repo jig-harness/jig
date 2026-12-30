@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { TOPICS_USED } from "../../packages/app/src/topics-used.ts";
 import { createFront } from "../../packages/front/src/front.ts";
 import { topicReach } from "../../packages/hub/src/core/viewer/topic-reach.ts";
 import { apiDescription } from "../../packages/protocol/generated/contract/api-description.ts";
@@ -348,6 +349,48 @@ describe.each(ENGINES)("on %s", (engine) => {
     expect(hub.hub.replacedBy("front:bob", last)).toEqual([]);
   });
 
+  test("ending a token also ends what a refresh made from it, whoever it is for", async () => {
+    using scratch = enrollmentScratch();
+    await using opened = await openTopics(engine, scratch);
+    const { hub } = opened;
+    const alice = { ...(await browser(hub)), ...asks };
+    const apart = await tokens(hub, alice, "issue", issue("apart", RIGHT));
+    // The first, the middle or the last one of a chain, for an agent and for a
+    // program, ended by the person and by an administrator.
+    for (const [name, terms] of [
+      ["agent", RIGHT],
+      ["program", {}],
+    ] as const)
+      for (const place of [0, 1, 2]) {
+        const key = `${name}-${place}`;
+        const made = await tokens(hub, alice, "issue", issue(key, terms));
+        const chain = [made.payload];
+        for (const step of ["a", "b"]) {
+          const { tokenId } = chain.at(-1) ?? assert.fail("no token");
+          const next = await tokens(
+            hub,
+            alice,
+            "refresh",
+            refreshOf(tokenId, `${key}-${step}`),
+          );
+          expect(next.status).toBe(200);
+          chain.push(next.payload);
+        }
+        const { tokenId } = chain[place] ?? assert.fail("no token");
+        if (place === 1) await hub.admin.revokeToken({ tokenId });
+        else await tokens(hub, alice, "revoke", revokeOf(tokenId));
+        for (const { tokenId: each, token } of chain) {
+          expect(stored(hub, each).revokedAtMs).not.toBeNull();
+          expect(reachOf(hub, each, each)).toBe("closed");
+          expect(await hello(hub, bearer(token), "cli")).toEqual(
+            refused(401, "token-revoked"),
+          );
+        }
+      }
+    // One that was made separately goes on.
+    expect(stored(hub, apart.payload.tokenId).revokedAtMs).toBeNull();
+  });
+
   test("a revocation that races a refresh leaves no token with the right", async () => {
     using scratch = enrollmentScratch();
     await using opened = await openTopics(engine, scratch);
@@ -374,18 +417,16 @@ describe.each(ENGINES)("on %s", (engine) => {
             ? [revoke().then(refresh)]
             : [refresh(), administrator()],
       );
-      expect(stored(hub, tokenId).revokedAtMs).not.toBeNull();
-      // Either the refresh came first and its successor is listed for Alice, or
-      // it was refused. It never succeeds on a token that had ended.
-      if (refreshed.status === 200) {
+      // The refresh came first, and its token ends with the other, or it was
+      // refused. Nothing needs a second revocation.
+      if (refreshed.status !== 200)
+        expect(refreshed.status).toBeGreaterThanOrEqual(401);
+      else {
         const next = refreshed.payload.tokenId;
         expect(stored(hub, tokenId).rotation?.successorId).toBe(next);
-        expect(await listed(hub, alice, next)).toBeDefined();
-        await tokens(hub, alice, "revoke", revokeOf(next));
-        expect(stored(hub, next).revokedAtMs).not.toBeNull();
-        expect(reachOf(hub, next, next)).toBe("closed");
-      } else expect(refreshed.status).toBeGreaterThanOrEqual(401);
-      expect(reachOf(hub, tokenId, tokenId)).toBe("closed");
+        expect(reachOf(hub, next, tokenId)).toBe("closed");
+      }
+      expect(hub.hub.tokensOf(principalOfAlice, 0)).toEqual([]);
       expect(await hello(hub, bearer(made.payload.token), "cli")).toEqual(
         refused(401, "token-revoked"),
       );
@@ -684,13 +725,12 @@ test("a token stored before the change is a program's, and unreadable terms give
 /** The design's commands on topics, by the names that their operations get. */
 const ON_TOPICS = /topic|decision|task|shelf/i;
 
-test("no operation offers topics yet", () => {
+test("no operation offers topics until the dashboard offers the choice", () => {
   const names = ROUTES.map(({ route }) => route.name);
   expect(names.length).toBeGreaterThan(20);
-  expect(names.filter((name) => ON_TOPICS.test(name))).toEqual([]);
-  expect(Object.keys(Object(apiDescription).paths).join(" ")).not.toMatch(
-    ON_TOPICS,
-  );
+  expect(names.some((name) => ON_TOPICS.test(name))).toBe(TOPICS_USED);
+  const paths = Object.keys(Object(apiDescription).paths);
+  expect(paths.some((path) => ON_TOPICS.test(path))).toBe(TOPICS_USED);
 });
 
 test("only a client that asks is told of the terms", async () => {

@@ -28,16 +28,13 @@ import {
   type ScopeStore,
   withScope,
 } from "./storage-scope.ts";
+import { TOPICS_USED } from "./topics-used.ts";
 
 type Capability = ViewerHelloReply["payload"]["capabilities"][number];
 type Listed = ViewerTokenListReply["payload"]["items"][number];
 const READS: readonly Capability[] = ["work.read", "health.read", "fleet.read"];
 type AgentTerms = Listed["forAgent"];
 const PAGES_MAX = 10;
-/** Whether an operation on topics exists. Until then an agent’s token opens
- * nothing more, so the form hides the choice and the list calls no token a
- * program’s. The first such operation takes this constant away. */
-const TOPICS_USED: boolean = false;
 const FOR_PROGRAM =
   "A program’s token cannot lead a topic, ask you questions or report your answers.";
 const FOR_AGENT =

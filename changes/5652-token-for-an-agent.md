@@ -10,3 +10,9 @@ release: minor
   program's: those that exist, those that the server's command makes, and a
   service's. The dashboard does not offer the choice yet, because no operation
   uses topics. **Consumer action:** none.
+
+### Changed
+
+- Revoking a token also ends the tokens that a refresh made from it. This holds
+  for every token. Before, the newer one worked on until somebody revoked it or
+  it ran out. **Consumer action:** none.
