@@ -106,6 +106,7 @@ export class CommandTokens {
     choice("program", "A program"),
     choice("agent", "An agent I talk to"),
   );
+  readonly #holderField = h("label", "facet-field", "Used by", this.#holder);
   readonly #topics = h("input");
   readonly #topicsField = h(
     "label",
@@ -142,6 +143,9 @@ export class CommandTokens {
     this.#topics.type = "checkbox";
     this.#holder.addEventListener("change", () => this.#paintHolder());
     this.#paintHolder();
+    // An agent’s token opens nothing more until there is an operation on topics.
+    // The first one takes this line away; until then every token is a program’s.
+    this.#holderField.hidden = this.#holderText.hidden = true;
     this.#issue.type = "submit";
     this.#status.tabIndex = -1;
     const form = h(
@@ -151,7 +155,7 @@ export class CommandTokens {
       h("label", "facet-field", "For", this.#use),
       h("label", "facet-field", "Access", this.#access),
       h("label", "facet-field", "Lasts", this.#hours),
-      h("label", "facet-field", "Used by", this.#holder),
+      this.#holderField,
       this.#holderText,
       this.#topicsField,
       this.#issue,

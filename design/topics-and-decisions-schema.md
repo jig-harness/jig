@@ -344,6 +344,9 @@ token is live and that its person still has access to the topic. All of these
 rows are in the recovery log, so a restore gives the same answer, also for a
 revoked token.
 
+The dashboard's form offers no token for an agent until the first operation on
+topics exists.
+
 The right is a field of the token and no capability. A capability counts for
 repositories, a person's grant would have to hold it, and an earlier dashboard
 refuses a greeting with one it does not know. A token always holds at least one

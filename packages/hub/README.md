@@ -3484,11 +3484,11 @@ revoke it: it can live for up to 24 hours, though nobody was shown its secret.
 and answers any valid token. `jig hub api` prints it.
 
 This command always makes a token for a program, and cannot make one for an
-agent that a person talks to. Only the person can, in the dashboard: open your
-account, go to *Jig tokens* and set *Used by* to *An agent I talk to*. *Let it
-create topics* then opens the topics that the token creates and no other topic
-of yours. Both are off until you choose them. No operation offers topics yet, so
-until one does, such a token can do what any other token of yours can.
+agent that a person talks to. Only the person can, in the dashboard, and the
+dashboard does not offer it until there is an operation on topics. Then *Used by*
+in *Jig tokens* gets the choice *An agent I talk to*, and *Let it create topics*
+opens the topics that the token creates and no other topic of yours. Both are off
+until you choose them.
 
 A refresh keeps these terms and adds nothing to them. A token that an
 administrator made, a service's token and one from before this choice existed

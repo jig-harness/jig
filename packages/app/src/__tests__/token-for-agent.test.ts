@@ -1,7 +1,9 @@
 // Scope: the form that makes a token for an agent. It asks for nothing until
 // the person turns it on, shows a token only when the Hub confirms its terms,
-// and says so when an older Hub can't.
+// and says so when an older Hub can't. The choice stays hidden until there is an
+// operation on topics; the cases below use it as the person then will.
 import { expect, test } from "bun:test";
+import { apiDescription } from "../../../protocol/generated/contract/api-description.ts";
 import { CommandTokens } from "../command-tokens.ts";
 import { ViewerRefusal } from "../protocol.ts";
 import { until, useDocument } from "./dom.ts";
@@ -77,8 +79,14 @@ async function openForm(made: (asked: unknown) => Terms, revokes = true) {
   /** Whether this browser still has to revoke the token that was asked for. */
   const noted = () =>
     fixture.storage.text.includes(String(sent[0]?.payload.clientCorrelationId));
+  const holderText = () =>
+    holder.closest("label")?.nextElementSibling as
+      | HTMLElement
+      | null
+      | undefined;
   return {
     ...fixture,
+    holderText,
     tokens,
     root,
     holder,
@@ -98,6 +106,19 @@ const honest = (asked: unknown): Terms =>
         namedTopics: 0,
       }
     : null;
+
+test("the form offers the choice only once an operation on topics exists", async () => {
+  const form = await openForm(honest);
+  const exists = /topic/i.test(Object.keys(apiDescription.paths).join(" "));
+  // Red when an operation is added: show the choice, in command-tokens.ts.
+  expect(form.holder.closest("label")?.hidden).toBe(!exists);
+  expect(form.holderText()?.hidden).toBe(!exists);
+  // What is hidden asks for nothing.
+  submit(form.root);
+  await until(() => form.text().includes("shown-once"));
+  expect(form.sent[0]?.payload).not.toHaveProperty("forAgent");
+  form.tokens.dispose();
+});
 
 test("the form asks for no right until it is turned on", async () => {
   const form = await openForm(honest);

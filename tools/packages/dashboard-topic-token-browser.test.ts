@@ -1,6 +1,7 @@
 // Scope: a person makes a token for an agent in Chromium, on a phone and on a
 // desktop, sees it in the list and revokes it. The page is the built dashboard
-// and the Hub is a whole one.
+// and the Hub is a whole one. The page hides the choice until an operation on
+// topics exists, so the test shows it first.
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -62,6 +63,17 @@ test.each(SIZES)(
       await panel.getByText("No active tokens.").waitFor();
       const holder = panel.getByLabel("Used by");
       const topics = panel.getByRole("checkbox");
+      expect(await holder.isVisible()).toBe(false);
+      expect(await topics.isVisible()).toBe(false);
+      if (pictures)
+        await panel.screenshot({ path: join(pictures, `${name}-now.png`) });
+      await panel
+        .locator(
+          "label:has(option[value=agent]), label:has(option[value=agent]) + p",
+        )
+        .evaluateAll((fields) => {
+          for (const field of fields) field.removeAttribute("hidden");
+        });
       expect(await holder.inputValue()).toBe("program");
       expect(await topics.isVisible()).toBe(false);
 
