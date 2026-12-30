@@ -280,7 +280,7 @@ for (const outcome of ["failed", "refused", "aborted"] as const) {
     expect(duplicate).toEqual(refused(409, "budget-exhausted"));
 
     await offers.dispatch();
-    await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+    await hub.restart();
     const second = await feed.poll(null);
     const next = await claimFromListener(offers, second);
     expect(next.attempt).toBe(2);

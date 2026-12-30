@@ -233,10 +233,10 @@ test("an edit between the push and the draft opens one draft after the Hub resta
   const { hub } = attempt.offers;
   expect(await attempt.push()).toMatchObject(done);
   await edit(attempt.offers, { title: "A clearer title" });
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   expect(await attempt.push()).toMatchObject(done);
   expect(await attempt.draft()).toMatchObject(done);
-  await hub.restart(Number(new URL(hub.pin.hubUrl).port));
+  await hub.restart();
   expect(await attempt.draft()).toMatchObject(done);
   expect(attempt.opens()).toBe(1);
 });

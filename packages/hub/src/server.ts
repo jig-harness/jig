@@ -392,6 +392,41 @@ async function bind(
   }
 }
 
+function isNotRunning(error: Error): boolean {
+  return "code" in error && error.code === "ERR_SERVER_NOT_RUNNING";
+}
+
+async function closeReservation(
+  held: NetServer,
+  listener: string,
+): Promise<HubStopOutcome> {
+  return await new Promise((resolve) => {
+    try {
+      held.close((error) => {
+        if (error && !isNotRunning(error)) {
+          resolve(
+            failed(
+              "listener-close-failed",
+              `Could not close the ${listener} listener`,
+              error,
+            ),
+          );
+        } else {
+          resolve({ ok: true, value: undefined });
+        }
+      });
+    } catch (cause) {
+      resolve(
+        failed(
+          "listener-close-failed",
+          `Could not close the ${listener} listener`,
+          cause,
+        ),
+      );
+    }
+  });
+}
+
 async function close(
   server: Server,
   listener: HubListener,
@@ -400,8 +435,15 @@ async function close(
 ): Promise<HubStopOutcome> {
   return await new Promise((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    function finish(outcome: HubStopOutcome) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(outcome);
+    }
     function refused(cause: unknown) {
-      resolve(
+      finish(
         failed(
           "listener-close-failed",
           `Could not close the ${listener} listener`,
@@ -422,28 +464,25 @@ async function close(
         // ends once every connection it handed over has ended.
         server.close(() => undefined);
         server.closeIdleConnections();
-        reservation.close(() => {
-          clearTimeout(timer);
-          resolve({ ok: true, value: undefined });
+        reservation.close((error) => {
+          if (error && !isNotRunning(error)) refused(error);
+          else finish({ ok: true, value: undefined });
         });
-        if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
-        else forceClose();
+        if (!settled) {
+          if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
+          else forceClose();
+        }
         return;
       }
       server.close((error) => {
-        clearTimeout(timer);
-        if (
-          error &&
-          (!("code" in error) || error.code !== "ERR_SERVER_NOT_RUNNING")
-        ) {
-          refused(error);
-        } else {
-          resolve({ ok: true, value: undefined });
-        }
+        if (error && !isNotRunning(error)) refused(error);
+        else finish({ ok: true, value: undefined });
       });
-      server.closeIdleConnections();
-      if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
-      else forceClose();
+      if (!settled) {
+        server.closeIdleConnections();
+        if (drainMs > 0) timer = setTimeout(forceClose, drainMs);
+        else forceClose();
+      }
     } catch (cause) {
       refused(cause);
     }
@@ -514,40 +553,64 @@ export async function startHub(
   let accepting = false;
   const servers = new Map<HubListener, Server>();
   const listeners: Partial<Record<HubListener, URL>> = {};
-  let stopped: Promise<HubStopOutcome> | undefined;
+  const closedReservations = new Set<string>();
+  let stopping: Promise<HubStopOutcome> | undefined;
   function stop(drainMs = 0): Promise<HubStopOutcome> {
     accepting = false;
+    if (stopping) return stopping;
     const reservations = options.reservations ?? {};
-    stopped ??= Promise.all([
-      ...Array.from(servers, ([listener, server]) =>
-        close(server, listener, drainMs, reservations[listener]),
-      ),
-      // A reservation no listener took over still ends with this start.
-      ...Object.entries(reservations)
-        .filter(([listener]) => !servers.has(listener as HubListener))
-        .map(
-          ([, held]) =>
-            new Promise<HubStopOutcome>((done) =>
-              held.close(() => done({ ok: true, value: undefined })),
-            ),
-        ),
-    ]).then((outcomes): HubStopOutcome => {
-      const failures = outcomes.flatMap((outcome) =>
-        outcome.ok ? [] : [outcome.failure],
-      );
-      const [first, ...rest] = failures;
-      if (first === undefined) return { ok: true, value: undefined };
-      if (rest.length === 0) return { ok: false, failure: first };
-      return failed(
-        "listener-close-failed",
-        failures.map(({ reason }) => reason).join("; "),
-        new AggregateError(
-          failures.map(({ cause }) => cause),
-          "Could not close every listener",
-        ),
-      );
-    });
-    return stopped;
+    const openServers = Array.from(servers);
+    const openReservations = Object.entries(reservations).filter(
+      ([listener]) =>
+        !servers.has(listener as HubListener) &&
+        !closedReservations.has(listener),
+    );
+    if (openServers.length === 0 && openReservations.length === 0) {
+      return Promise.resolve({ ok: true, value: undefined });
+    }
+    const attempt = (async (): Promise<HubStopOutcome> => {
+      try {
+        const outcomes = await Promise.all([
+          ...openServers.map(async ([listener, server]) => {
+            const outcome = await close(
+              server,
+              listener,
+              drainMs,
+              reservations[listener],
+            );
+            if (outcome.ok) {
+              servers.delete(listener);
+              closedReservations.add(listener);
+            }
+            return outcome;
+          }),
+          // A reservation no listener took over still ends with this start.
+          ...openReservations.map(async ([listener, held]) => {
+            const outcome = await closeReservation(held, listener);
+            if (outcome.ok) closedReservations.add(listener);
+            return outcome;
+          }),
+        ]);
+        const failures = outcomes.flatMap((outcome) =>
+          outcome.ok ? [] : [outcome.failure],
+        );
+        const [first, ...rest] = failures;
+        if (first === undefined) return { ok: true, value: undefined };
+        if (rest.length === 0) return { ok: false, failure: first };
+        return failed(
+          "listener-close-failed",
+          failures.map(({ reason }) => reason).join("; "),
+          new AggregateError(
+            failures.map(({ cause }) => cause),
+            "Could not close every listener",
+          ),
+        );
+      } finally {
+        stopping = undefined;
+      }
+    })();
+    stopping = attempt;
+    return attempt;
   }
   async function rollback(
     failure: Failure<HubStartupFailureCode>,
