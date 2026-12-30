@@ -16,6 +16,8 @@ export interface TopicRow {
   /** The term of the present lead, and the digest of the key that proves it. */
   readonly term: number;
   readonly keyDigest: string | null;
+  /** The revision up to which the last leading session received answers. */
+  readonly seen: number;
   /** What the first event says of the token that made the topic. */
   readonly createdBy: string | undefined;
 }
@@ -35,6 +37,7 @@ interface Raw {
   readonly changed_ms: bigint;
   readonly term: bigint;
   readonly key_digest: string | null;
+  readonly seen_seq: bigint;
   readonly body: string;
 }
 
@@ -49,6 +52,8 @@ const selected = (topics: SQL) => sql`
     (SELECT MAX(l.term) FROM topic_lead l WHERE l.p=t.p AND l.topic_id=t.topic_id) AS term,
     (SELECT l.key_digest FROM topic_lead l
       WHERE l.p=t.p AND l.topic_id=t.topic_id AND l.ended_ms IS NULL) AS key_digest,
+    (SELECT l.seen_seq FROM topic_lead l
+      WHERE l.p=t.p AND l.topic_id=t.topic_id ORDER BY l.term DESC LIMIT 1) AS seen_seq,
     e.body
   FROM (${topics}) t
   JOIN event_record e ON e.p=t.p AND e.family='topic-event' AND e.entity=t.topic_id AND e.revision=1`;
@@ -64,6 +69,7 @@ function toTopic(row: Raw): TopicRow {
     changedAtMs: storedInteger(row.changed_ms, "topic.changed_ms"),
     term: storedInteger(row.term, "topic_lead.term", 1),
     keyDigest: row.key_digest,
+    seen: storedInteger(row.seen_seq, "topic_lead.seen_seq"),
     createdBy: typeof by === "string" ? by : undefined,
   };
 }

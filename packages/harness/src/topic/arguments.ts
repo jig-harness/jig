@@ -10,6 +10,7 @@ const TOPIC_USAGE = `Usage: jig topic <read|write> <what> [options]
   read brief <topicId>
   read history <topicId> [--after <revision>] [--limit <number>]
   read question <topicId> <number>
+  read answers --lead <name> [--after <revision>]
   write create --title <title> [--file <file>] [--first-decision <number>]
       [--first-task <number>] [--key <key>]
   write lead <topicId> --revision <revision> [--key <key>]
@@ -21,6 +22,10 @@ person who made the token, and only that person sees it. Start with read resume,
 short. When you go on, name the revision you last read with --since.
 A find that says "more" has not looked at every topic, even if it found none. Run it again with
 --after and the mark that it gives as "next".
+
+read answers prints what the person answered and said since you last read it, and then tells the
+Hub that you have it. An answer that "changes" an earlier one takes its place. If "more" is
+true, run it again. Use --after to see answers after a revision without marking them received.
 
 Every write names the revision you read. Create and lead print the name of a lead, such as
 lead-0123456789abcdef. Name it with --lead. Its key stays in a file that only this account can
@@ -76,7 +81,7 @@ const DECISION_EXAMPLE = `[
 const DECISION_USAGE = `Usage: jig decision ask --lead <name> --revision <revision> --file <file> [--key <key>]
 
 Asks the topic's owner one to five questions. They get their numbers together, or none does.
-Only the owner answers, signed in to Jig. The Hub may protect a question, whatever you say.
+Only the owner answers, signed in to Jig. Read the answer with jig topic read answers. The Hub may protect a question, whatever you say.
 
 --file takes a file, or - for standard input, with a JSON list of questions. This is a whole one:
 ${DECISION_EXAMPLE}
@@ -169,6 +174,12 @@ const COMMANDS: Readonly<Record<string, Command>> = {
     route: "topic.read",
     fixed: { view: "question" },
     words: ["topicId", "number"],
+  },
+  "topic read answers": {
+    route: "topic.read",
+    fixed: { view: "answers" },
+    needs: ["lead"],
+    may: ["after"],
   },
   "topic write create": {
     route: "topic.write",

@@ -125,6 +125,11 @@ jig topic read resume topic_0123456789abcdef0123456789abcdef --since 3
   three questions. *Brief*, *history* and *question* are reads of their own.
   *Find* gives up to 20 topics and reads up to 100 titles. If it says `more`,
   run it again with `--after` and the mark in `next`, also when it found none.
+- **Answers come back in order.** `jig topic read answers --lead <name>` prints
+  what the person answered, changed and said since the last time, and then tells
+  the Hub that the session has it. An answer that `changes` an earlier one takes
+  its place. *Resume* counts what is `unread`, also when nothing else changed.
+  An answer moves the topic on, so a write that has not read it is refused.
 - **A person decides.** No command answers a question, shares a topic or marks
   it done. The Hub also says which question needs a signed-in person, whatever
   the agent states.

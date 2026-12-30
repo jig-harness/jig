@@ -5,6 +5,7 @@
 // close to the caller. Words come only from the verified evidence, and an erased
 // text is null.
 import {
+  ANSWERS_UNREAD,
   MAX_FOUND_TOPICS,
   MAX_RESUME_BYTES,
   MAX_TOPIC_MS,
@@ -12,13 +13,10 @@ import {
   type OneQuestion,
   type TopicEventKind,
   type TopicHistory,
-  type TopicShown,
 } from "@jig/protocol/topic-calls";
 import { sql } from "drizzle-orm/sql";
 import { success } from "../recovery-log/integrity.ts";
 import type { RecoveryResult } from "../recovery-log/port.ts";
-import { purgedThrough } from "./purged.ts";
-import { orderTopicOptions } from "../topics/questions.ts";
 import {
   first,
   type Queries,
@@ -27,36 +25,23 @@ import {
   storedInteger,
 } from "./connection.ts";
 import { eventBody } from "./source-events.ts";
+import { countUnheard } from "./topic-answer-reads.ts";
+import { type Shown, topicLook, type TopicReader } from "./topic-look.ts";
 import {
   ownsTopic,
-  reachedTopic,
   reachedTopics,
   stillReached,
-  type TokenReaches,
   type TopicPlace,
   type TopicRow,
 } from "./topic-rows.ts";
-import { topicPersonObject } from "./topic-person-schema.ts";
 import {
   type HeadText,
   headTextObject,
   type JournalText,
   type QuestionText,
   type ReadText,
+  shownWords,
 } from "./topic-texts.ts";
-
-export interface TopicReader {
-  readonly person: string;
-  readonly reaches: TokenReaches;
-}
-type Shown<View extends TopicShown["view"]> = Extract<
-  TopicShown,
-  { readonly view: View }
->;
-/** Undefined for a topic that is not there for this caller. */
-type Answer<View extends TopicShown["view"]> = Promise<
-  RecoveryResult<Shown<View> | undefined>
->;
 
 const TITLE_BYTES = 80;
 const QUESTION_BYTES = 64;
@@ -134,28 +119,7 @@ function placeAfter(mark: string): TopicPlace {
 }
 
 export function topicSessionReads(read: Queries, readText: ReadText) {
-  /** The rows keep the number of an erased person, so that is asked too. */
-  const isErased = (person: string) =>
-    purgedThrough(read, topicPersonObject(person)) > 0;
-
-  const topicFor = ({ person, reaches }: TopicReader, topicId: string) =>
-    readQuery(() =>
-      isErased(person)
-        ? undefined
-        : reachedTopic(read, person, topicId, reaches),
-    );
-
-  /** What `show` makes of the topic, if the caller reaches it before and after. */
-  async function ofTopic<View extends TopicShown["view"]>(
-    reader: TopicReader,
-    topicId: string,
-    show: (topic: TopicRow) => Answer<View>,
-  ): Answer<View> {
-    const topic = topicFor(reader, topicId);
-    if (!topic) return success(undefined);
-    const shown = await show(topic);
-    return shown.ok && !topicFor(reader, topicId) ? success(undefined) : shown;
-  }
+  const { isErased, ofTopic } = topicLook(read);
 
   /** What waits for the person, in the order in which they see it. */
   const waitingOf = (topicId: string) =>
@@ -239,15 +203,17 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
     resumeTopic: (reader: TopicReader, topicId: string, since?: number) =>
       ofTopic<"resume" | "unchanged">(reader, topicId, async (topic) => {
         const { revision, term } = topic;
+        const unread = readQuery(() => countUnheard(read, topicId, topic.seen));
         if (since === revision)
           return success({
             view: "unchanged",
             topicId,
             revision,
-            say: NO_CHANGES,
+            say: unread ? ANSWERS_UNREAD : NO_CHANGES,
+            unread,
           });
         const rows = readQuery(() => waitingOf(topicId));
-        const counts = readQuery(() => countsOf(topicId));
+        const counts = readQuery(() => ({ ...countsOf(topicId), unread }));
         const [head, ...asked] = await Promise.all([
           readText<HeadText>(headOf(topic)),
           ...rows.map((row) => readText<QuestionText>(textOf(row))),
@@ -316,9 +282,11 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
             readonly term: number;
             readonly text?: string;
             readonly digest?: string;
+            readonly number?: number;
             readonly numbers?: number[];
           };
-          const { what, term, text: objectId, digest, numbers } = body;
+          const { what, term, text: objectId, digest, number } = body;
+          const numbers = number === undefined ? body.numbers : [number];
           const text =
             objectId && digest
               ? await readText<JournalText>({ objectId, revision: 1, digest })
@@ -360,7 +328,7 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
           state: row.state,
           device: row.device,
           askedAtMs: storedInteger(row.asked_ms, "ask.asked_ms"),
-          words: text.value ? wordsOf(text.value) : null,
+          words: text.value ? shownWords(text.value) : null,
         });
       }),
 
@@ -381,19 +349,5 @@ export function topicSessionReads(read: Queries, readText: ReadText) {
           });
       }
     },
-  };
-}
-
-function wordsOf({ question, optionKeys }: QuestionText) {
-  const { wording, combinedOptions = {}, act = null } = question;
-  const { options, recommended } = wording.call;
-  const ordered = orderTopicOptions(options, recommended, combinedOptions);
-  return {
-    wording: { ...wording, call: { ...wording.call, options: ordered } },
-    holdsUp: question.holdsUp,
-    effects: question.effects,
-    combinedOptions,
-    act,
-    optionKeys,
   };
 }

@@ -42,6 +42,8 @@ const teamWrite = { teamId: "absent", idempotencyKey: "from-outside" };
 
 /** What each route is asked about hidden work: once or in several forms. */
 const topic = { topicId: `topic_${"0".repeat(32)}` };
+const askId = `ask_${"0".repeat(32)}`;
+const read = { askId, revision: 1, digest: DIGEST };
 const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
   "viewer.hello": () => [{ clientKind: "browser", protocolVersions: [1] }],
   "api.describe": () => [{}],
@@ -182,6 +184,22 @@ const ASKS: Readonly<Record<string, (named: Named) => readonly object[]>> = {
       questions: [question("Q1")],
     },
   ],
+  // hub-decision-answers.test.ts has whoever was asked something.
+  "decision.list": () => [{}, { askId }],
+  "decision.answer": () => [
+    { ...read, answerSeen: 0, option: "o1", idempotencyKey: "other" },
+  ],
+  "decision.tell": () => [
+    {
+      act: "words",
+      text: "Mine",
+      ...read,
+      answerSeen: 0,
+      idempotencyKey: "other",
+    },
+    { act: "explain", ...read, answerSeen: 0, idempotencyKey: "other" },
+  ],
+  "decision.later": () => [{ askId, later: true }],
 };
 
 /** Every route a viewer reaches, on both listeners. */

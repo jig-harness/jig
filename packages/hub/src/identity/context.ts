@@ -18,6 +18,7 @@ import type { GroupGrant } from "../core/viewer/group-access.ts";
 import type { ForgeReader } from "../effects/forge-reading.ts";
 import type { FollowupThreadsRead } from "../program/adoptions.ts";
 import type { OidcSignIn } from "./sign-in.ts";
+import type { DefectPhase } from "../program/defect-log.ts";
 import { digestBytes } from "../recovery-log/integrity.ts";
 import type {
   JoinApproval,
@@ -49,6 +50,10 @@ export interface HubIdentityOptions {
     readonly manifestDigest: string;
   };
   readonly signingKey: KeyObject;
+  /** Where the Hub's own files beside its database begin. */
+  readonly databasePath: string;
+  /** Hears which part of the Hub failed, for the operator's log. */
+  readonly onDefect: (phase: DefectPhase) => void;
   readonly dashboardOrigin: string;
   readonly now: () => number;
   /** Where the Hub reads what became of a push or a pull request. */

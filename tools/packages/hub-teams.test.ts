@@ -119,10 +119,18 @@ const SHOWS: Readonly<Record<string, Shows>> = {
   "topic.read": "nothing",
   "topic.write": "nothing",
   "decision.ask": "nothing",
+  // Nobody asked them anything. hub-decision-answers.test.ts has who was asked.
+  "decision.list": "nothing",
+  "decision.answer": "nothing",
+  "decision.tell": "nothing",
+  "decision.later": "nothing",
 };
 /** What this Hub answers nobody, so its row above says nothing yet. */
 const UNANSWERED = [
+  "decision.answer",
   "decision.ask",
+  "decision.later",
+  "decision.tell",
   "export.page",
   "export.start",
   "health.check",

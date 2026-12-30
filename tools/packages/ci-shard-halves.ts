@@ -33,7 +33,8 @@ export function withDiscoveredPackageTests(
 
 /** Per-file medians from the ten latest green main pushes read December 31,
  * 2026, through run 52914044088. New files use the samples where
- * they were present. Split estimates charge each file its original setup. */
+ * they were present. Split estimates charge each file its original setup.
+ * The new topic files use their planning estimates. */
 const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/after-merge-approval.test.ts": 48.5,
   "tools/packages/after-merge-base.test.ts": 39.48,
@@ -63,6 +64,9 @@ const fileSeconds: Readonly<Record<string, number>> = {
   "tools/packages/host-outage-kept.test.ts": 78.77,
   "tools/packages/host-outage.test.ts": 52.07,
   "tools/packages/hub-connector-program.test.ts": 28.42,
+  "tools/packages/hub-decision-answers.test.ts": 33,
+  "tools/packages/hub-decision-between.test.ts": 12,
+  "tools/packages/hub-decision-list.test.ts": 15,
   "tools/packages/hub-dispatch-program.test.ts": 10.85,
   "tools/packages/hub-first-start.test.ts": 33.7,
   "tools/packages/hub-head-changes.test.ts": 3.18,

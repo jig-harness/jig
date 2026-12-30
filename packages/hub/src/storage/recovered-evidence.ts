@@ -13,6 +13,8 @@ import type {
 } from "./recovered.ts";
 import { requestReasonOperations } from "./request-reason.ts";
 import { effectEvidenceOperations } from "./sent-text.ts";
+import { topicAnswerReads } from "./topic-answer-reads.ts";
+import { topicAnswerOperations } from "./topic-answers.ts";
 import { topicPersonOperations } from "./topic-people.ts";
 import { topicSessionReads } from "./topic-session-reads.ts";
 import { textReader } from "./topic-texts.ts";
@@ -33,6 +35,7 @@ export function recoveredEvidenceOperations(
   now: () => number,
   random: (size: number) => Uint8Array = randomBytes,
 ) {
+  const readText = textReader(read, log, fence, writer.serving);
   return Object.assign(
     effectEvidenceOperations(
       writer.mutate,
@@ -74,7 +77,11 @@ export function recoveredEvidenceOperations(
         random,
       ),
       topicWriteOperations(writer.mutate, now, random),
-      topicSessionReads(read, textReader(read, log, fence, writer.serving)),
+      Object.assign(
+        topicSessionReads(read, readText),
+        topicAnswerOperations(writer.mutate, now, random, read, readText),
+        topicAnswerReads(read, now, readText),
+      ),
     ),
   );
 }

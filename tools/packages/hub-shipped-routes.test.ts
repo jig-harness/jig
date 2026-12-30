@@ -65,6 +65,12 @@ const BESIDE = new Map<string, string>([
   ["feed POST /feed/topics/read", "topic.read"],
   ["feed POST /feed/topics/write", "topic.write"],
   ["feed POST /feed/decisions/ask", "decision.ask"],
+  ...["list", "answer", "tell", "later"].flatMap((name) =>
+    ["feed", "auth"].map((listener): [string, string] => [
+      `${listener} POST /feed/decisions/${name}`,
+      `decision.${name}`,
+    ]),
+  ),
   ["feed POST /feed/export/start", "export.start"],
   ["feed POST /feed/export/page", "export.page"],
   ["host POST /v1/rollout/switch", "rollout.switch"],

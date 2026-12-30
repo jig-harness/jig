@@ -12,8 +12,8 @@ This is an active design. The question-kind classifier and its four ordinary
 kinds (`scope`, `next-item`, `design`, `naming`) are on `main` (#5666), and
 schema 14's storage tables, readers and Hub-local random person numbers (#5702)
 are in place. An agent's session keeps a topic and asks up to five questions with
-`jig topic` and `jig decision ask` (#5712). Nobody can answer in Jig yet, and the
-remaining work still needs the
+`jig topic` and `jig decision ask` (#5712). The Hub takes a person's answer from
+their signed-in page (#5713), which has no card for it yet, and the remaining work still needs the
 [changes to earlier decisions](#what-this-changes-in-earlier-decisions) first.
 It extends the [orchestration notebook](../GLOSSARY.md) and the
 [notebooks planned for the Hub](post-hub-experience.md)

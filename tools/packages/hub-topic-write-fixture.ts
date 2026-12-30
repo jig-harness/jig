@@ -6,6 +6,7 @@ import { copyFileSync, existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { SQL } from "bun";
 import { Database } from "bun:sqlite";
+import type { ConfiguredRepository } from "../../packages/hub/src/storage/connection.ts";
 import type { HostedRecoveryLog } from "../../packages/hub/src/recovery-log/port.ts";
 import { openHub, type Scratch } from "./hub-enrollment-fixture.ts";
 import { terms } from "./hub-viewer-requests.ts";
@@ -24,6 +25,8 @@ const TOPIC_TABLES = [
   "topic_lead",
   "ask",
   "ask_revision",
+  "ask_answer",
+  "entry_comment",
   "topics_used",
 ] as const;
 
@@ -43,7 +46,9 @@ export async function openTopicHub(
   scratch: Scratch,
   options: {
     readonly quarantine?: boolean;
+    readonly repositories?: readonly ConfiguredRepository[];
     readonly wrapLog?: (log: HostedRecoveryLog) => HostedRecoveryLog;
+    readonly onDefect?: (phase: string) => void;
   } = {},
 ) {
   const database =
@@ -104,7 +109,10 @@ export async function openTopicHub(
         state[table] = sorted(await rows(table));
       state.events = sorted(await rows("event_record", "family='topic-event'"));
       state.receipts = sorted(
-        await rows("replay", "operation IN ('topic.write','decision.ask')"),
+        await rows(
+          "replay",
+          "operation LIKE 'topic.%' OR operation LIKE 'decision.%'",
+        ),
       );
       return state;
     },
