@@ -4440,9 +4440,78 @@ reads Jira: it writes no label, comment or status there. Jira stays off until
   name has none in the Hub. "Is blocked by" links become blockers.
 - **When Jira limits requests**, the Hub waits until the time that Jira names,
   at most an hour at once: Jira counts its longest limit by the hour.
-- **`pickupLabel`** offers an open issue with that label without a command. Leave
-  it out for now: the dispatcher cannot claim a Jira issue yet and declines each
-  offer.
+- **`pickupLabel`** offers an open issue with that label without a command, to a
+  dispatcher that has [settings of its own for the site](#claiming-jira-issues).
+  A dispatcher without them declines each offer.
+
+### Claiming Jira issues
+
+A dispatcher works on a Jira issue only if both sides have settings: the Hub
+`sources.jira`, and the dispatcher a `jira` section in its `publisher.json`, with
+the token of the [write app](#signing-in-to-jira):
+
+```json
+"jira": {
+  "jira.<cloud ID of the site>": {
+    "tokenFile": "/var/lib/jig-jira/<cloudId>-write/token",
+    "accountId": "<ID of the Hub's account>",
+    "projects": {
+      "<numeric project ID>": {
+        "repository": "acme/app",
+        "inProgressStatus": "In Progress"
+      }
+    }
+  }
+}
+```
+
+With either one missing, nothing is written to Jira, and GitHub and Linear issues
+go on as before.
+
+- **Before an agent starts,** the dispatcher assigns the issue to the Hub's
+  account, moves it to `inProgressStatus` and adds a short comment, its
+  marker. It starts the agent only once the issue's history shows all three and
+  nobody else's change beside them.
+- **When no agent starts, or the agent refuses,** it takes all three back, each
+  only while it is still its own. Jira cannot change a field on a condition, so a
+  change that somebody makes in the very moment of the undo can be replaced; the
+  history shows that, and the issue's hold names the value.
+- **What it cannot take back** holds the issue: the page says which part and why,
+  and nobody is offered it until a person has looked and released it. If the
+  status or the assignee stays, Jig's comment stays with it. Put them back first,
+  then delete the comment; while it stands, the next dispatcher holds the issue
+  again. If another Hub serves the project too, the comment stops the project
+  there until somebody has
+  [confirmed it](#a-stopped-jira-project). Delete the comment before you confirm.
+- **When a dispatcher is away for longer than its lease,** a few minutes, it may
+  write nothing more to Jira, so its claim stays on the issue, also while its agent
+  still works. No other dispatcher goes on with it. What you see depends on how far
+  the claim got:
+  - The marker stands on the issue: the next dispatcher that is offered it holds it
+    for a person at once, and the page says why.
+  - It ended between the assignment and the marker: nothing tells a dispatcher that
+    Jig made the assignment. Each one refuses the issue as "already assigned to the
+    Hub's own account" in its own log, and after a few tries the Inbox says that no
+    attempts remain, without that reason.
+  - It ended during a write and does not come back: the page says only that its
+    lease ended, and the Inbox can stay empty.
+
+  In each case look first whether the work of that claim goes on or has a pull
+  request. If not, free the issue in Jira: take the assignee out, move it back and
+  delete Jig's comment. Then release it on the page if it is held, and start it
+  again.
+- **When the sign-in ends** in the middle, no agent starts, and what stands is
+  held for a person.
+- **After the merge** no dispatcher moves or comments the Jira issue yet. It keeps
+  the assignee and the status of the claim, and a person closes it.
+- **No automation rule may act as the Hub's account,** and nobody works as it: the
+  Hub takes such a change for another server and
+  [stops the project](#a-stopped-jira-project).
+- **Before you go back to an older version,** take `pickupLabel` out of
+  `sources.jira`, start no Jira issue by hand, and let the open Jira work end. Then
+  take the `jira` section out of each `publisher.json`: a dispatcher of an older
+  version does not start with it. A claim that is still open then stays on its
+  issue, and you clean it up by hand as above.
 
 ### One Linear team for several repositories
 
@@ -4563,10 +4632,7 @@ bun main.js bind-source hub.json confirm example-owner
 
 #### A stopped Jira project
 
-No dispatcher of this release claims a Jira issue, so nothing reports a project
-yet. What follows is what the Hub does with a report.
-
-A dispatcher that claims a Jira issue will look for another server at work in the
+A dispatcher that claims a Jira issue looks for another server at work in the
 project: a claim marker that names a lease this Hub never gave out, or a change
 by the Hub's own account that the dispatcher did not make. It reports what it
 finds, and the Hub stops that one project. It offers no issue there and refuses a
@@ -4574,7 +4640,9 @@ claim of an offer made before. An attempt that has claimed an issue and not yet
 launched an agent ends without one. That costs the issue no try, unless it is the
 third such end in a row. An agent that is at work goes on, and so do the site's
 other projects. A change by a person, another app or an automation rule stops
-nothing.
+nothing. If the Hub does not take the report in, it stops nothing either. The
+issue is then held for a person, and its reason says what was found and what to
+do.
 
 `list` shows `another-hub` with the project's key, every piece of evidence and a
 `hint`. `doctor` names every piece too. The page's Health shows the first one and
@@ -5086,7 +5154,10 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    `read:jira-work` and `read:jira-user`; a write app also needs
    `write:jira-work`. Its callback is
    `<dashboardOrigin>/sources/jira/callback`. That account gets a role on the
-   served projects only, and administers nothing. For a write app the role must
+   served projects only, and administers nothing. Nobody works in Jira as this
+   account, and no automation rule of yours may act as it: the history then names
+   the Hub's account for a change that no dispatcher made, which looks like
+   another server, and [stops the whole project](#a-stopped-jira-project). For a write app the role must
    not allow deleting issues, or other people's comments, attachments or
    worklogs: Jira cannot take that out of `write:jira-work`, which covers
    creating, editing and deleting alike, so the account's role is what forbids
@@ -5151,7 +5222,7 @@ set it up as root on the machine that keeps the sign-in: the Hub's for the
    this site with exactly these scopes, that the account does not administer the
    site, that a write app's account may neither delete nor administer in any
    project, and that it reaches the named projects and no other. It asks you to
-   confirm the account. From then on only that account may consent on this
+   confirm the account, and that no automation rule acts as it. From then on only that account may consent on this
    machine. A write app's first consent needs `--account <account ID>`, the one
    that the read app's consent showed.
 5. **The unit and its timer,** one instance for each configuration, and one

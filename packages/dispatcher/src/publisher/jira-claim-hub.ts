@@ -17,6 +17,8 @@ import {
   type HubClient,
   randomId,
 } from "@jig/protocol/hub-client";
+import { HubRefusal } from "@jig/protocol/enrollment-failure";
+import { PASSING } from "../effects/hub.ts";
 import { swallow } from "../../../../plugin/shared/errors.ts";
 
 /** The lease of the issue that is being claimed. */
@@ -36,12 +38,13 @@ export interface JiraClaimHub {
     leaseIds: readonly string[],
     signal?: AbortSignal,
   ): Promise<JiraFactsReply["payload"] | undefined>;
-  /** Whether the Hub took the evidence in. If not, tell it again. */
+  /** What the Hub did with the evidence. Only after a silence can telling it
+   * again help. */
   tell(
     issue: ClaimedIssue,
     evidence: JiraEvidence,
     signal?: AbortSignal,
-  ): Promise<boolean>;
+  ): Promise<"taken" | "refused" | "silent">;
 }
 
 /** `signer` is asked for each request, because a rotation replaces the key. */
@@ -97,10 +100,11 @@ export function jiraClaimHub(
           isJiraStopReply,
           { deadlineMs: DEADLINE_MS, ...(signal ? { signal } : {}) },
         );
-        return true;
+        return "taken";
       } catch (error) {
         swallow(error, "the Hub did not take the evidence in");
-        return false;
+        const isFinal = error instanceof HubRefusal && !PASSING.has(error.code);
+        return isFinal ? "refused" : "silent";
       }
     },
   };

@@ -19,6 +19,7 @@ import {
   openSlots,
   type Slot,
 } from "../../packages/dispatcher/src/host/slot.ts";
+import { trackerOf } from "../../packages/dispatcher/src/host/tracker-port.ts";
 import { measuredIn } from "../../packages/dispatcher/src/host/usage.ts";
 import {
   attemptWorkspace,
@@ -136,14 +137,18 @@ async function runPickup(
   const root = join(config.attempts, grant.leaseId);
   const files = join(config.unpublished, grant.leaseId);
   mkdirSync(files, { recursive: true, mode: 0o700 });
-  await effects.linear?.claim(offer, grant, signal);
-  const issue = await effects.linear?.readIssue(
+  const tracker = trackerOf(effects, grant.workId);
+  const claim = {};
+  await tracker?.claim(offer, grant, signal, claim, () =>
+    slot.write({ phase: "granted", offer, grant, claim }),
+  );
+  const issue = await tracker?.readIssue(
     grant.workId,
     offer.repo,
     { signal, timeoutMs: 15_000 },
     { openOnly: true },
   );
-  if (!issue) throw new HubFixtureError("Missing Linear issue reader");
+  if (!issue) throw new HubFixtureError("Missing issue reader");
   const ws = attemptWorkspace(
     config.git,
     config.repositories[offer.repo] ?? "",

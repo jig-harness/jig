@@ -286,7 +286,7 @@ export function keepLease(
   let retryMs = RETRY_MS;
   const signatures = signatureRetries();
 
-  const live = () => confirmed && clock.now() < endsAtMs;
+  const live = (needsMs = 0) => confirmed && clock.now() + needsMs < endsAtMs;
   const obstacle = (): "hold" | "hub" | undefined =>
     isHeld ? "hold" : !live() ? "hub" : undefined;
 
