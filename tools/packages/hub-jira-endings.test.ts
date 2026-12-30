@@ -37,8 +37,12 @@ const LEFT = {
   "status and assignee": ["status", "assignee"],
   everything: ["status", "assignee", "marker"],
   "what a person took over": ["others"],
+  // Jira files the status that the claim gives under "To Do".
+  "a status that looks new": ["status", "filed as new"],
+  "a status that looks new, with a way to it": ["filed as new", "a way to it"],
   // Jira refuses the marker of the claim itself.
   "the assignee of a claim without a marker": ["no marker", "assignee"],
+  "the status of a claim without a marker": ["no marker", "status"],
 } as const;
 type Left = keyof typeof LEFT;
 /** What becomes of the word to the Hub that a person has to look. */
@@ -55,6 +59,17 @@ const NEXT = ["the same host", "another host"] as const;
 const CELLS = (Object.keys(LEFT) as Left[]).flatMap((left) =>
   REPORT.flatMap((report) => NEXT.map((next) => ({ left, report, next }))),
 );
+
+/** The workflow in which the configured status is filed under "To Do". Nothing
+ * leads from it back to the first status. */
+function fileAsNew({ jira }: JiraWorld, hasWay: boolean) {
+  const { id, name } = status("indeterminate");
+  const { statusCategory } = status("new");
+  const to = { id, name, statusCategory };
+  const start = { id: "21", name: "Start Progress", to, hasScreen: false };
+  const all = { "1": [start], "3": hasWay ? [start] : [] };
+  jira.state.transitions = all as never;
+}
 
 /** Jira's part, until `free` is called. A claim that gets no marker is refused
  * from its start, and the others once they stand. */
@@ -157,7 +172,10 @@ async function endOf({ left, report, next }: (typeof CELLS)[number]) {
     if (report === "refused for good")
       change("UPDATE work_order SET evidence_rev=evidence_rev+1");
   };
-  const isEarly = left === "the assignee of a claim without a marker";
+  const parts: readonly string[] = LEFT[left];
+  const isEarly = parts.includes("no marker");
+  if (parts.includes("filed as new"))
+    fileAsNew(world, parts.includes("a way to it"));
   let free = isEarly ? hinder(world, left, refuse) : () => undefined;
   let isReady = isEarly;
   const host: Host = openAttempts(
@@ -208,8 +226,8 @@ async function endOf({ left, report, next }: (typeof CELLS)[number]) {
   };
 }
 
-/** A claim whose marker never came leaves an assignment that no later claim can
- * tell from another's (#5672), unless the word itself arrives. A write whose end
+/** A claim whose marker never came leaves an assignment or a status that no later
+ * claim can tell from another's (#5672), unless the word itself arrives. A write whose end
  * is unknown on a machine that stays away (#5671) needs a killed process:
  * `hub-jira-two-hosts.test.ts` has those. */
 const UNTOLD: Record<(typeof NEXT)[number], readonly Report[]> = {
@@ -246,9 +264,11 @@ test.each(NEXT)(
       timers.mockRestore();
     }
     expect(silent.toSorted()).toEqual(
-      UNTOLD[next]
-        .map((report) => `the assignee of a claim without a marker: ${report}`)
-        .toSorted(),
+      ["assignee", "status"].flatMap((part) =>
+        UNTOLD[next]
+          .map((report) => `the ${part} of a claim without a marker: ${report}`)
+          .toSorted(),
+      ),
     );
     // Only where Jira refused nothing, or a person had taken over.
     expect(met.free).toBe(2 * REPORT.length);

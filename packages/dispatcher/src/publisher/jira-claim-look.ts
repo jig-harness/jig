@@ -101,19 +101,24 @@ const isEarlier =
     hubId === own.hubId &&
     leaseId !== own.leaseId;
 
-/** Whether an earlier claim that this Hub knows still has its marker here. */
+/** Whether an earlier claim that this Hub knows still has its marker here. Only
+ * comments that were read to their end can say no. */
 export async function hasEarlierClaim(
   { client, hub, claimed, itemId }: JiraClaimPlace,
   own: Own,
   signal: AbortSignal,
 ): Promise<boolean> {
-  const { entries } = await client.comments(itemId, signal);
+  const { entries, complete } = await client.comments(itemId, signal);
   const found = entries.flatMap(markersOf).filter(isEarlier(own));
-  if (found.length === 0) return false;
-  const leaseIds = found.map(({ leaseId }) => leaseId);
-  const facts = await hub.facts(claimed, leaseIds, signal);
-  if (!facts) throw new Unanswered(HUB_SILENT);
-  return facts.knownLeaseIds.length > 0;
+  if (found.length > 0) {
+    const leaseIds = found.map(({ leaseId }) => leaseId);
+    const facts = await hub.facts(claimed, leaseIds, signal);
+    if (!facts) throw new Unanswered(HUB_SILENT);
+    if (facts.knownLeaseIds.length > 0) return true;
+  }
+  if (!complete)
+    throw new Unanswered("The issue's comments could not be read to their end");
+  return false;
 }
 
 type FieldNow = "claimed" | "old" | "others";

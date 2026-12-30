@@ -325,18 +325,9 @@ export async function claimJiraIssue(
         project.inProgressStatus,
       );
 
-    const [intent, target] = await patiently(async () => {
-      token.lasts();
-      await checkAccount(signal);
-      const issue = await client.readIssue(projectId, itemId, signal);
+    /** The transition for the claim, if the issue may be claimed as it stands. */
+    async function transitionFor(issue: JiraIssue): Promise<JiraTransition> {
       const refusal = refusalOf(issue, accountId);
-      if (
-        refusal &&
-        issue.statusCategory !== "done" &&
-        (issue.assigneeId ?? accountId) === accountId &&
-        (await hasEarlierClaim(place, { accountId, hubId, leaseId }, signal))
-      )
-        throw new ClaimEnded("needs-person", `${refusal}. ${EARLIER_CLAIM}`);
       if (refusal) throw ended(refusal);
       const transition = await offeredTransition();
       // Jira would show no change, so nothing could prove the claim.
@@ -344,6 +335,28 @@ export async function claimJiraIssue(
         throw ended(
           `The Jira issue is already in "${issue.statusName}", the status that Jig would move it to`,
         );
+      return transition;
+    }
+
+    /** The end for an issue that cannot be claimed. What an earlier claim left
+     * there may be why, unless the issue is closed or a person has it. */
+    async function refused(issue: JiraIssue, end: ClaimEnded) {
+      const mayBeLeft =
+        issue.statusCategory !== "done" &&
+        (issue.assigneeId ?? accountId) === accountId;
+      const own = { accountId, hubId, leaseId };
+      return mayBeLeft && (await hasEarlierClaim(place, own, signal))
+        ? new ClaimEnded("needs-person", `${end.message}. ${EARLIER_CLAIM}`)
+        : end;
+    }
+
+    const [intent, target] = await patiently(async () => {
+      token.lasts();
+      await checkAccount(signal);
+      const issue = await client.readIssue(projectId, itemId, signal);
+      const transition = await transitionFor(issue).catch(async (error) => {
+        throw error instanceof ClaimEnded ? await refused(issue, error) : error;
+      });
       const history = await client.history(itemId, signal);
       if (!history.complete)
         throw new NotShown("The issue's history could not be read to its end");

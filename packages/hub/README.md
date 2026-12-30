@@ -4319,7 +4319,7 @@ go on as before.
   then delete the comment; while it stands, the next dispatcher holds the issue
   again. If another Hub serves the project too, the comment stops the project
   there until somebody has
-  [confirmed it](#a-stopped-jira-project). Delete the comment first.
+  [confirmed it](#a-stopped-jira-project). Delete the comment before you confirm.
 - **When a dispatcher is away for longer than its lease,** a few minutes, it may
   write nothing more to Jira, so its claim stays on the issue, also while its agent
   still works. No other dispatcher goes on with it. What you see depends on how far
