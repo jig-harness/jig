@@ -6154,10 +6154,11 @@ A purge does not reach these copies:
   they were read, with every label.
 - **Backups made before the purge.** A restore of one removes the rows again,
   but the backup file keeps them.
-- **The items themselves.** An issue's labels, priority and parent stay in the
-  database as the source last stated them, for as long as the Hub reads that
-  repository. So do its work orders, offers and attempts, whose IDs can name the
-  repository, and the purge's own marker, which has to name it.
+- **The items themselves.** An issue's title, labels, priority and parent stay in
+  the database as the source last stated them, with no end date. They go only
+  when the source no longer has the issue. Its work orders, offers and attempts
+  stay as well, whose IDs can name the repository, and so does the purge's own
+  marker, which has to name it.
 
 ### Limits of the measurements
 

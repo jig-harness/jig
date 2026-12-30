@@ -18,16 +18,12 @@ import {
 } from "./hub-measurement-fixture.ts";
 import {
   type Fixture,
+  imagesOf,
   recoveryFixture,
   runner,
 } from "./hub-storage-recovery-fixture.ts";
 import { onPostgres } from "./hub-storage-fixture.ts";
 import type { issueRead } from "./hub-storage-read-fixture.ts";
-import {
-  EMPTY_RECOVERY_CHECKPOINT,
-  type RecoveryFence,
-} from "../../packages/hub/src/recovery-log/port.ts";
-import { strict as assert } from "node:assert";
 import type { TrustedReadCommit } from "../../packages/hub/src/storage/index.ts";
 
 const NAME = "Zora Quillfeather";
@@ -236,27 +232,6 @@ async function claimedWith(
     row,
     images: await imagesOf(f, hub.fence, "work", ["claim-facts", work.workId]),
   };
-}
-
-/** Every image in the recovery log of the rows that hold these words. */
-async function imagesOf(
-  f: Fixture,
-  fence: RecoveryFence,
-  partition: string,
-  words: readonly string[],
-) {
-  const tail = await f.anchor.readTail({
-    ...fence,
-    partition,
-    localHead: EMPTY_RECOVERY_CHECKPOINT,
-  });
-  assert(tail.ok, "expected the whole log");
-  const decoder = new TextDecoder();
-  return tail.value.entries
-    .map(({ payload }) => decoder.decode(payload))
-    .flatMap((text) => JSON.parse(text) as unknown[])
-    .map((change) => JSON.stringify(change))
-    .filter((change) => words.every((word) => change.includes(word)));
 }
 
 test.each(CASES)("$name", async (each) => {
