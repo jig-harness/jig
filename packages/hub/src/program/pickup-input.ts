@@ -262,6 +262,10 @@ function notForPickupOf(
     : { notForPickup: { mark: found[0], label: found[1] } };
 }
 
+/** Whether these settings let a host pick the issue up. */
+export const mayBePickedUp = (issue: PickupIssue, base: ManagedBase) =>
+  !typeUnread(issue, base) && !notForPickupOf(issue, base).notForPickup;
+
 /** What already happened to the issue as work. */
 function progressOf(
   issue: PickupIssue,

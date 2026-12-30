@@ -13,6 +13,7 @@ import { uniqueSorted } from "./sorted.ts";
 import {
   refuse,
   succeed,
+  type AgentTerms,
   type BearerViewerAccess,
   type LiveViewerGrant,
   type ViewerProof,
@@ -143,7 +144,45 @@ function tokenMetadata(record: ViewerTokenRecord): ViewerTokenMetadata {
     ...(record.clientCorrelationId === undefined
       ? {}
       : { clientCorrelationId: record.clientCorrelationId }),
+    forAgent: shownTerms(record),
   };
+}
+
+/** What a list tells of a token's terms. None is a program's. */
+export const shownTerms = ({
+  forAgent,
+}: Pick<ViewerTokenRecord, "forAgent">) =>
+  forAgent
+    ? {
+        createTopics: forAgent.createTopics,
+        namedTopics: forAgent.topics.length,
+      }
+    : null;
+
+/** The terms of a token that a person makes for an agent. Only their own
+ * session gives any, and only for topics that they may use themselves. Behind a
+ * trusted front that session has no hash, so ask who issues, never the hash. */
+function agentTermsFor(
+  issuer: TokenIssuer,
+  { forAgent, tokenClass }: ViewerTokenIssueRequest["payload"],
+  transaction: ViewerTokenTransaction,
+): ViewerResult<{ readonly forAgent?: AgentTerms }> {
+  if (!forAgent) return succeed({});
+  if (
+    !("session" in issuer) ||
+    transaction.grant.principalKind !== "human" ||
+    tokenClass === "service-read"
+  )
+    return refuse(
+      "outside-scope",
+      "Only a person's own signed-in session makes a token for an agent.",
+    );
+  const topics = uniqueSorted(forAgent.topics ?? []);
+  // Every name is looked up, so the time says nothing about which one failed.
+  const open = topics.filter((topicId) => transaction.reachesTopic(topicId));
+  return open.length === topics.length
+    ? succeed({ forAgent: { createTopics: forAgent.createTopics, topics } })
+    : refuse("not-found", "One of the named topics is not there for you.");
 }
 
 async function newToken(
@@ -246,6 +285,8 @@ export function createViewerTokens(
               "invalid-request",
               "The token lifetime must be positive and at most 24 hours.",
             );
+          const terms = agentTermsFor(issuer, payload, transaction);
+          if (!terms.ok) return terms;
           if (transaction.spent("issue", payload.idempotencyKey))
             return refuse(
               "key-reused",
@@ -276,6 +317,7 @@ export function createViewerTokens(
             ...("session" in issuer && issuer.session.sessionHash
               ? { sessionHash: issuer.session.sessionHash }
               : {}),
+            ...terms.value,
             ...(payload.clientCorrelationId === undefined
               ? {}
               : { clientCorrelationId: payload.clientCorrelationId }),
@@ -363,6 +405,7 @@ export function createViewerTokens(
             renewedUntilMs,
             grantRevision: grant.grantRevision,
             ...(prior.sessionHash ? { sessionHash: prior.sessionHash } : {}),
+            ...(prior.forAgent ? { forAgent: prior.forAgent } : {}),
             ...(payload.clientCorrelationId === undefined
               ? {}
               : { clientCorrelationId: payload.clientCorrelationId }),

@@ -73,6 +73,12 @@
       "description": "Scoped human CLI viewer token issuance request"
     },
     {
+      "path": "accepted/viewer-token-issue-agent.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
+      "expect": "accept",
+      "description": "Token for an agent that the person talks to, with the right to create topics and one named topic"
+    },
+    {
       "path": "accepted/tracker-observed-assignee-omitted.json",
       "schemaRef": "sources.schema.json#/$defs/trackerObservedRequest",
       "expect": "accept",
@@ -1110,6 +1116,12 @@
       "schemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
       "expect": "accept",
       "description": "viewer.token.list paged reply returning token metadata without raw secrets"
+    },
+    {
+      "path": "accepted/viewer-token-list-reply-agent.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenListReply",
+      "expect": "accept",
+      "description": "viewer.token.list reply to a client that asked who each token is for: one for an agent, one for a program"
     },
     {
       "path": "accepted/effect-reserve-pr-ready.json",
@@ -2317,6 +2329,16 @@
         "additionalProperties"
       ],
       "expectedInstancePath": "/payload/reviewAnswers/0"
+    },
+    {
+      "path": "rejected/viewer-token-issue-agent-unknown-term.json",
+      "schemaRef": "identity.schema.json#/$defs/viewerTokenIssueRequest",
+      "expect": "reject",
+      "description": "Rejects a term of an agent token that the contract does not define",
+      "expectedKeywords": [
+        "additionalProperties"
+      ],
+      "expectedInstancePath": "/payload/forAgent"
     }
   ]
 }

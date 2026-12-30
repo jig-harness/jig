@@ -252,7 +252,7 @@ async function confirm(
     [
       `Site: ${who.site}`,
       `Account: ${shown}`,
-      "Is this the account made for the Hub? Type yes to keep this sign-in.",
+      "Is this the account made for the Hub, which no automation rule in Jira acts as? Type yes to keep this sign-in.",
     ].join("\n"),
   );
   const answer = await lines.next(CONFIRM_MS, "The account was not confirmed");

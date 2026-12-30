@@ -15,6 +15,7 @@ import {
   runKey,
   type WorkRows,
 } from "./item-facts.ts";
+import { ROUND_HELD_BACK } from "./held-back.ts";
 import { holdsWork } from "./lapse.ts";
 import {
   agentRunFields,
@@ -43,6 +44,7 @@ const FAMILIES: readonly SourceEventFamily[] = [
   "readiness-attempt",
   "coverage-gap",
   SETTLEMENT_FAMILY,
+  ROUND_HELD_BACK,
   STANDING_WAIT,
   TAKEOVER_FAMILY,
   AWAITED_ISSUE,

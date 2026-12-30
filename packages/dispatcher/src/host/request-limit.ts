@@ -9,6 +9,7 @@ import { ghRunFailure } from "../../../../plugin/shared/outbound/github.ts";
 import {
   gitHubRateLimit,
   gitHubWaitMs,
+  JiraRateLimited,
   LinearRateLimited,
   Unanswered,
 } from "../publisher/problem.ts";
@@ -121,9 +122,11 @@ export async function readGitHub(
   }
 }
 
-/** Why an issue of Linear's could not be read, as the host tells it apart. */
-export const linearReadFailure = (error: unknown): Error =>
-  error instanceof ProgramFailed || error instanceof LinearRateLimited
+/** Why an issue of Linear's or Jira's could not be read, as the host tells it apart. */
+export const trackerReadFailure = (error: unknown): Error =>
+  error instanceof ProgramFailed ||
+  error instanceof LinearRateLimited ||
+  error instanceof JiraRateLimited
     ? error
     : new (error instanceof Unanswered ? AnswerUnreadable : ToolFailed)(
         error instanceof Error ? error.message : String(error),

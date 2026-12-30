@@ -120,6 +120,7 @@ async function viewerDirectory(options: {
     return {
       grant,
       grantOf: () => grant,
+      reachesTopic: () => false,
       token: (id) => {
         const row = records.get(id);
         return row !== undefined && owns(row) ? row : undefined;

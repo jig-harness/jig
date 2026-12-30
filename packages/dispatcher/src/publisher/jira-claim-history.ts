@@ -46,6 +46,8 @@ export interface JiraHistoryEntry {
     readonly fieldId: string;
     readonly from: string | null;
     readonly to: string | null;
+    /** The name of `from`, where Jira gives one. */
+    readonly fromText?: string;
   }[];
 }
 

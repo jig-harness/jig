@@ -55,8 +55,9 @@ export async function withinRequestDeadline<T>(
     timer.unref();
     reject(gone);
   };
+  const passed = () => signal.aborted || performance.now() >= deadlineAt;
   function check(): void {
-    if (performance.now() >= deadlineAt) expire();
+    if (passed()) expire();
     signal.throwIfAborted();
   }
 
@@ -65,7 +66,7 @@ export async function withinRequestDeadline<T>(
   if (socket.destroyed) disconnected();
   try {
     const work = run({
-      deadline: { signal, deadlineAtMs },
+      deadline: { signal, deadlineAtMs, passed },
       check,
       expire,
       outlive: () => (outlives = true),

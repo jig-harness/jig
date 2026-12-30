@@ -1,0 +1,16 @@
+# UNSAFE: issue_comment is privileged + checks out the pull request's head ref
+# + runs code. A commenter on a fork can make its code run with the job's secrets.
+name: review-on-comment
+on: issue_comment
+
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ github.event.issue.number }}/head
+      - name: Install and review
+        env:
+          MODEL_API_KEY: ${{ secrets.MODEL_API_KEY }}
+        run: npm ci && ./tools/review

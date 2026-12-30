@@ -214,11 +214,15 @@ export function openJoins(tx: Queries, recoveryEpoch: number, nowMs: number) {
 }
 
 /** The latest event of every entity of a family. */
-export function latestEvents<T>(tx: Queries, family: EventFamily) {
+export function latestEvents<T>(
+  tx: Queries,
+  family: EventFamily,
+  matching = sql`1=1`,
+) {
   return tx
     .all<{ body: string }>(
       sql`SELECT body FROM event_record AS e WHERE p='directory' AND family=${family}
-        AND revision=(SELECT max(revision) FROM event_record
+        AND ${matching} AND revision=(SELECT max(revision) FROM event_record
           WHERE p='directory' AND family=${family} AND entity=e.entity)
         ORDER BY entity`,
     )

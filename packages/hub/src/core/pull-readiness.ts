@@ -289,6 +289,22 @@ export function headChecks({ policy, checks }: PullReadinessFacts) {
   return { required, reviewers, missing, optional, expectsReviewer: !!pattern };
 }
 
+/** Whether a required check of the head still runs or has not appeared, leaving
+ * aside those of the reviewer. */
+export function awaitsChecks(facts: PullReadinessFacts): boolean {
+  const head = headChecks(facts);
+  const pattern = facts.policy?.reviewerPattern;
+  const ofReviewer = pattern == null ? undefined : new RegExp(pattern, "i");
+  return (
+    !!head &&
+    (head.missing.some((name) => !ofReviewer?.test(name)) ||
+      head.required.some(
+        (check) =>
+          check.status === "pending" && !head.reviewers.includes(check),
+      ))
+  );
+}
+
 function checkResult(facts: PullReadinessFacts): PullJudgment["checks"] {
   const head = headChecks(facts);
   if (!head) return null;

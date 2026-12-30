@@ -2,10 +2,8 @@
 // costs its effect no try, and the next try is admitted; any other refusal
 // spends one, until a person decides.
 import { expect, test } from "bun:test";
-import {
-  MAX_TRIES,
-  rateRefusal,
-} from "../../packages/dispatcher/src/effects/ledger.ts";
+import { MAX_TRIES } from "../../packages/dispatcher/src/effects/ledger.ts";
+import { rateRefusal } from "../../packages/dispatcher/src/effects/rate-refusal.ts";
 import { GitHubRateLimited } from "../../packages/dispatcher/src/publisher/problem.ts";
 import {
   attemptOnHub,

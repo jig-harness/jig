@@ -3,7 +3,7 @@
 // listeners, database and recovery log.
 import { statSync } from "node:fs";
 import { createServer } from "node:net";
-import { HubRefusal } from "../../../packages/protocol/src/enrollment-failure.ts";
+import { EnrollmentFailure } from "../../../packages/protocol/src/enrollment-failure.ts";
 import { type Program, withProgram } from "../hub-program-install.ts";
 import { HubFixtureError } from "../hub-server-data.ts";
 import { sendRequest } from "../hub-server-wire.ts";
@@ -222,7 +222,7 @@ async function past(
       try {
         hosts.push(await gate.send(() => joinHost(program, host, name, slugs)));
       } catch (e) {
-        if (e instanceof HubRefusal && e.code === "deadline-passed") {
+        if (e instanceof EnrollmentFailure && e.code === "join-uncertain") {
           await opt.onSignupDeadline?.(program);
           throw new SignupDeadlineError(e.message);
         }

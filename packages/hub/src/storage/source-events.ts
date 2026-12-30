@@ -30,6 +30,7 @@ export type SourceEventFamily =
   | "pull-readiness"
   | "repair-place-wait"
   | "round-standing-wait"
+  | "round-held-back"
   | "reviewer-health"
   | "pull-settlement"
   | "pull-takeover"
@@ -44,8 +45,12 @@ export type SourceEventFamily =
   | "inventory-deletion"
   | "breaker"
   | "outbound-budget"
+  | typeof PLACE_WAIT
   | typeof ENDED_WAIT
   | typeof REVIEW_ANSWERS;
+
+/** Since when work waits for a host with room. */
+export const PLACE_WAIT = "place-wait";
 
 /** What the Hub keeps for good, beside what it keeps of claims and runs. Only a
  * purge of the repository removes these rows. */

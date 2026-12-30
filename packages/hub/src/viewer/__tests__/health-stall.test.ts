@@ -38,6 +38,7 @@ const request = (access: ViewerAccess): HubRequest => ({
     session: { access, authenticatedAtMs: now },
   },
   deadlineAtMs: now + 100,
+  passed: () => false,
   signal: new AbortController().signal,
   query: "",
   recoveryEpoch: 1,

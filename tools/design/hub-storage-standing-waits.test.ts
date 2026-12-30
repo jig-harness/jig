@@ -2,17 +2,7 @@
 // wait, what ends it, and the one card of all pull requests that wait for one
 // check of a base branch. SQLite and PostgreSQL decide the same.
 import { expect, test } from "bun:test";
-import { createInboxItems } from "../../packages/hub/src/adapters/viewer/inbox-items.ts";
-import type {
-  PullCheck,
-  PullReadinessFacts,
-} from "../../packages/hub/src/core/pull-readiness.ts";
-import type { ViewerAccess } from "../../packages/hub/src/core/viewer/ports.ts";
-import { inspectChangedWork } from "../../packages/hub/src/push/events.ts";
-import {
-  type RecoveredHubStorage,
-  trackerPartition,
-} from "../../packages/hub/src/storage/index.ts";
+import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import { accepted } from "./hub-storage-fixture.ts";
 import {
   approvedBy,
@@ -23,168 +13,19 @@ import {
   sha,
 } from "./hub-storage-read-fixture.ts";
 import { open, recoveryFixture } from "./hub-storage-recovery-fixture.ts";
+import {
+  type Found,
+  MINUTE,
+  openPulls,
+  POLICY,
+  REPO,
+  run,
+} from "./hub-storage-open-pulls-fixture.ts";
 
-const MINUTE = 60_000;
-const POLICY = {
-  revision: null,
-  requiredChecks: [],
-  reviewerApp: null,
-  reviewerPattern: null,
-  reviewWitness: null,
-  holdLabels: [],
-};
 const issue12 = {
   partition: trackerPartition("forge"),
   target: '["repository","12"]',
 };
-const REPO = "owner/repository";
-
-const run = (
-  name: string,
-  status: PullCheck["status"] = "failed",
-  id = `${name}-1`,
-): PullCheck => ({
-  id,
-  kind: "CheckRun",
-  name,
-  app: "github-actions",
-  required: true,
-  status,
-  startedAtMs: 1,
-  reviewSkipped: false,
-});
-
-/** What a read of a pull request finds. */
-interface Found {
-  readonly checks?: readonly PullCheck[];
-  /** The checks that fail on the base branch. */
-  readonly red?: readonly string[];
-  readonly head?: string;
-  readonly base?: string;
-  readonly state?: "open" | "closed";
-  readonly points?: PullReadinessFacts["points"];
-  readonly mergeable?: PullReadinessFacts["mergeable"];
-}
-
-async function openPulls(f: ReturnType<typeof recoveryFixture>) {
-  let nowMs = MINUTE;
-  const now = () => nowMs;
-  let hub: RecoveredHubStorage = await open(f, { now });
-  const known = new Set<number>();
-  const workId = (number: number) => `pull:forge:repository:${number}`;
-  const work = (number = 7) => hub.workItem(workId(number), ["repository"]);
-  return {
-    work,
-    now,
-    async read(number = 7, found: Found = {}) {
-      const { checks = [run("gates")], red = ["gates"], points = [] } = found;
-      const target = {
-        partition: pull.partition,
-        target: `["pull",${number}]`,
-      };
-      expect(
-        await hub.recordTrustedRead(
-          readCommit(
-            hub.captureSourceTarget(target),
-            [
-              pullRead({
-                prNumber: number,
-                observedAtMs: nowMs,
-                headSha: found.head ?? sha("a"),
-                baseSha: found.base ?? sha("b"),
-                state: found.state ?? "open",
-                isDraft: false,
-                pullLabels: [],
-                approvalEvidence: approvedBy([]),
-              }),
-            ],
-            {
-              pullReadiness: {
-                headBranch: {
-                  name: `change-${number}`,
-                  repositoryId: "repository",
-                },
-                points,
-                policy: POLICY,
-                checks,
-                baseChecks: ["gates", "types"].map((name) => ({
-                  kind: "CheckRun",
-                  name,
-                  app: "github-actions",
-                  startedAtMs: 1,
-                  status: red.includes(name) ? "failed" : "passed",
-                })),
-                mergeable: found.mergeable ?? "MERGEABLE",
-                mergeState: "BLOCKED",
-                threadsComplete: true,
-                reviewedHead: false,
-                earlierLine: {},
-              },
-            },
-          ),
-        ),
-      ).toEqual(accepted);
-      if (known.has(number)) return;
-      known.add(number);
-      expect(
-        await hub.takeOverPull({
-          forgeId: "forge",
-          repositoryId: "repository",
-          number,
-          repo: REPO,
-          baseBranch: "main",
-          defaultBranch: "main",
-          actor: "owner",
-        }),
-      ).toMatchObject({ ok: true });
-      // The Hub looks after it only now, so its next read begins the wait.
-      await this.read(number, found);
-    },
-    pass(minutes: number) {
-      nowMs += minutes * MINUTE;
-    },
-    cards: () =>
-      createInboxItems({
-        storage: hub,
-        repositories: [{ repositoryId: "repository", repoId: REPO }],
-      }).items(
-        {
-          repositories: [REPO],
-          visibleHostIds: [],
-          fleetScope: "all",
-        } as unknown as ViewerAccess,
-        ["repository"],
-        nowMs,
-      ).items,
-    pushKeys(number: number) {
-      const item = work(number);
-      if (!item) throw new Error("no work");
-      return inspectChangedWork({
-        work: item,
-        repoId: REPO,
-        serial: 1,
-        nowMs,
-        escalatedReservations: [],
-      }).events.map(({ dedupKey }) => dedupKey);
-    },
-    /** Whether a page that was current until now learns of the pull request. */
-    async wakes(minutes: number) {
-      const place = hub.feedPosition(nowMs);
-      expect(hub.dashboardDeadline(nowMs)).toBeLessThanOrEqual(
-        nowMs + minutes * MINUTE,
-      );
-      nowMs += minutes * MINUTE;
-      return hub.feedChanges(place, nowMs, ["repository"])?.work.has(workId(7));
-    },
-    async reopen(reason: "reconcile" | "restore") {
-      hub[Symbol.dispose]();
-      const fence = await f.anchor.readCoordinator("sample");
-      if (!fence.ok) throw new Error("no fence");
-      hub = await open(f, { now, reason, expectedFence: fence.value });
-    },
-    [Symbol.dispose]: () => hub[Symbol.dispose](),
-  };
-}
 
 test("one check that is red on the base gets one card for every pull request that waits for it", async () => {
   using f = recoveryFixture();

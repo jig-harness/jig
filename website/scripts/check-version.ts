@@ -1,9 +1,11 @@
 // Checks that the pages about installing and using Jig describe the version
 // the site's install command gives, not the one in development: none of them
 // may name the standalone harness, or a command only it has, while the
-// installable version's plugin does not start one. A build that describes the
-// checkout has no such version and passes. Exit 1 lists the pages that ask for
-// it; exit 2 when there is no build, or no such page in it.
+// installable version's plugin does not start one. The claims on Security,
+// Safeguards, and Models and learning must also have been read against that
+// version. A build that describes the checkout has no such version and passes.
+// Exit 1 says what is wrong; exit 2 when there is no build, or no such page in
+// it. A folder as the only argument is checked in place of this website.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +14,7 @@ import rehypeParse from "rehype-parse";
 import { unified } from "unified";
 import { cli } from "../../lib/cli.ts";
 import { installableAt, VERSION_VARIABLE } from "../src/lib/repository.ts";
+import { READ_AT } from "../src/lib/security.ts";
 import { pageFiles, routeOf } from "./markdown-twins.ts";
 
 /** The parts of the site a reader follows to install, configure and use Jig. */
@@ -58,12 +61,36 @@ export const pagesAhead = (pages: ReadonlyMap<string, string>): string[] =>
     .filter((route) => asksForHarness(pages.get(route) ?? ""))
     .sort((a, b) => a.localeCompare(b));
 
-function main(): number {
-  const website = fileURLToPath(new URL("..", import.meta.url));
+/** What keeps a build that describes `tag` from being published, a line each; empty when nothing does. */
+export function problems(
+  tag: string,
+  startsHarness: boolean,
+  pages: ReadonlyMap<string, string>,
+  readAt: readonly string[] = READ_AT,
+): string[] {
+  const ahead = startsHarness ? [] : pagesAhead(pages);
+  return [
+    ...(readAt.includes(tag)
+      ? []
+      : [
+          `check-version: nobody has read Security, Safeguards, and Models and learning against ${tag}. Read these pages against it, correct them, and add it to READ_AT in website/src/lib/security.ts`,
+        ]),
+    ...(ahead.length === 0
+      ? []
+      : [
+          `check-version: ${ahead.length} page(s) ask for the standalone harness, which ${tag}, the version people can install, does not use`,
+          ...ahead,
+        ]),
+  ];
+}
+
+function main(
+  website = process.argv[2] ?? fileURLToPath(new URL("..", import.meta.url)),
+): number {
   const dist = join(website, "dist");
   const pages = new Map(
     (existsSync(dist) ? pageFiles(dist) : []).map((file) => [
-      routeOf(file),
+      routeOf(file, dist),
       readFileSync(file, "utf8"),
     ]),
   );
@@ -81,16 +108,13 @@ function main(): number {
     return 0;
   }
   const { tag, root } = version;
-  const ahead = existsSync(join(root, LAUNCHER)) ? [] : pagesAhead(pages);
-  if (ahead.length > 0) {
-    console.error(
-      `check-version: ${ahead.length} page(s) ask for the standalone harness, which ${tag}, the version people can install, does not use`,
-    );
-    for (const route of ahead) console.error(route);
+  const found = problems(tag, existsSync(join(root, LAUNCHER)), pages);
+  if (found.length > 0) {
+    for (const line of found) console.error(line);
     return 1;
   }
   console.log(`check-version: the user's pages describe ${tag}`);
   return 0;
 }
 
-if (import.meta.main) cli(main);
+if (import.meta.main) cli(() => main());
