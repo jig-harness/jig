@@ -86,6 +86,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "measurement-lineage": 42,
   teams: 40,
   "older-base-conflict": 39,
+  payer: 37,
   clock: 32,
   "closing-unread": 31,
   "merged-hold-inbox": 31,
