@@ -346,10 +346,6 @@ export const SAFEGUARD_EVIDENCE = {
       "Unattended rounds never merge":
         "It never approves, never merges, and never bypasses a hook.",
     }),
-    ...released("plugin/CONFIGURATION.md", {
-      "A team can let a program merge a class of changes":
-        "The dispatcher can merge an eligible pull request through its configured GitHub App.",
-    }),
     ...released("plugin/skills/resolve-conflicts/SKILL.md", {
       "A program looks for each line that either side added":
         "For every text path it takes the lines each side added relative to the merge base, across the whole file, and looks for each in the staged result",
@@ -387,6 +383,10 @@ export const SAFEGUARD_EVIDENCE = {
         "documented coding rules from the trusted base snapshot",
       "Very small changes skip it":
         "fewer than 20 non-test lines changed (Tiers 1–3 only)",
+    }),
+    ...released("plugin/CONFIGURATION.md", {
+      "A team can let a program merge a class of changes":
+        "The dispatcher can merge an eligible pull request through its configured GitHub App.",
     }),
   ] as readonly Evidence[],
   kinds: [
