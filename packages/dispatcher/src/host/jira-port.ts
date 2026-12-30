@@ -24,7 +24,11 @@ import {
   claimJiraIssue,
   jiraRouteOf,
 } from "./jira-claim.ts";
-import { type JiraClaimLeft, undoJiraClaim } from "./jira-claim-undo.ts";
+import {
+  type JiraClaimLeft,
+  tellUntold,
+  undoJiraClaim,
+} from "./jira-claim-undo.ts";
 import type { Grant } from "./hub.ts";
 import { launchBlocksClaimUndo, LinearClaimDeferred } from "./linear-claim.ts";
 import { trackerReadFailure } from "./request-limit.ts";
@@ -218,14 +222,17 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
     held: Parameters<typeof refuse>[0],
     reason: string,
     signal: AbortSignal,
-    canSettle: () => boolean,
+    live: () => boolean,
+    canSettle: boolean,
   ) {
     if (signal.aborted && STOPS.has(signal.reason)) return "unsettled";
+    // The Hub would take the word and hold nothing.
+    if (!live()) return undefined;
     if (await refuse(held, reason, signal)) return "refused";
     // Nobody was told. The next process tells the Hub again. No slot helps once
     // the lease is over, or if this claim wrote nothing: the next claim finds
     // the marker that stands, and asks.
-    return canSettle() ? "unsettled" : undefined;
+    return canSettle && live() ? "unsettled" : undefined;
   }
 
   return {
@@ -269,7 +276,7 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
       unwritten.delete(leaseId);
       const disk = claimOnDisk(slots, leaseId);
       if (!(record.intent || alone) || !offer || !disk) return undefined;
-      const { afterLaunch, live = () => true, holds } = lease ?? {};
+      const { afterLaunch, live = () => true, holds, refused } = lease ?? {};
       if (
         afterLaunch === "shutdown" &&
         launchBlocksClaimUndo(ledger.history(workId, attempt), afterLaunch)
@@ -277,27 +284,35 @@ export function jiraPort(options: JiraPortOptions): TrackerPort {
         return "worker-exit-pending";
       using end = endOfUndo(ended);
       const { signal } = end;
-      const left: readonly JiraClaimLeft[] = await undoJiraClaim({
+      const undo = {
         ...common,
         ...{ offer, grant, hubId, record, signal, live, afterLaunch },
         ...(holds ? { holds } : {}),
         save: () => disk.save(record),
-      });
+      };
+      const left: readonly JiraClaimLeft[] = await undoJiraClaim(undo);
+      const unheard = await tellUntold(undo);
       // The undo has waited for what a killed process or a slow Jira left open.
       await recover();
-      const reason = left.map((part) => part.reason).join(" ") || alone;
+      const words = [unheard ?? [], left.map((part) => part.reason)].flat();
+      const reason = words.join(" ") || alone;
+      // Its words come first: the end that would tell them does not come.
+      const agent = refused
+        ? `The attempt ended with: ${clip(refused.reason, 256)} `
+        : "";
       log(reason ? "claim-left" : "claim-undone", {
         ...about,
         ...(reason ? { reason } : {}),
       });
       // An issue that somebody took over is theirs, and needs no other word.
-      if (!reason || (!alone && left.every(({ isOthers }) => isOthers)))
-        return undefined;
+      const isTheirs = !alone && left.every(({ isOthers }) => isOthers);
+      if (!reason || (isTheirs && !unheard)) return undefined;
       return await askPerson(
         { offer, grant },
-        reason,
+        agent + reason,
         signal,
-        () => !alone && live(),
+        live,
+        !alone,
       );
     },
   };

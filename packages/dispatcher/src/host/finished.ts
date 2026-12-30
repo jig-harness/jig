@@ -364,6 +364,7 @@ export async function finishExecution(
       holds: lease.live,
       live: lease.live,
       afterLaunch: "refusal",
+      refused: answer,
     });
     if (undone) return endAfterUndo[undone];
     const reason = pickupRefusalRelease(answer);

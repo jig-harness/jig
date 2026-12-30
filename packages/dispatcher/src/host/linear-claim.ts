@@ -38,7 +38,7 @@ import {
   RequestLimited,
   SpendCapped,
 } from "./request-limit.ts";
-import type { Offer } from "./slot.ts";
+import type { Offer, Refused } from "./slot.ts";
 
 const RETRY_MS = 2_000;
 const FIRST_BACKOFF_MS = 1_000;
@@ -511,6 +511,8 @@ export interface ClaimUndoLease {
   /** Also for `needsMs` more, where a write needs that long. */
   readonly live: (needsMs?: number) => boolean;
   readonly afterLaunch?: "refusal" | "shutdown" | undefined;
+  /** What the agent said when it refused. */
+  readonly refused?: Pick<Refused, "reason"> | undefined;
 }
 
 /** Whether an attempt may still write to its issue after `ended`, and not

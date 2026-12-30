@@ -378,8 +378,10 @@ async function openHolder() {
     /** What a launch and a write name. */
     lease: { ...issue, grantRevision, evidenceRevision },
     /** Another server is found at work in the project. */
-    stop: () =>
-      hub.tell(issue, { reason: "foreign-marker", id: "77001", atMs: now() }),
+    stop: async () =>
+      (await hub.tell(issue, {
+        ...{ reason: "foreign-marker", id: "77001", atMs: now() },
+      })) === "taken",
     claim: () => claimJiraIssue(options),
     undo: () => undoJiraClaim({ ...options, live: () => true }),
     release: (reason: "refused-before-launch" | "source-ineligible") =>

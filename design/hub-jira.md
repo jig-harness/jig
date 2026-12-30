@@ -320,9 +320,14 @@ what stands is somebody else's.
 - **What stays needs a person,** who is told the part and the reason: Jira's own
   words, somebody's change, or the value that an undo replaced. Beside another
   server's marker or an unexplained change by the Hub's account everything stays,
-  and the Hub hears of it. The issue is held then, and only a person releases it.
+  and the Hub hears of it, also after the lease: it decides whether somebody has
+  had the issue since. After a silence it is told again for two minutes. If it has
+  not taken that in by then, the hold says what was found and that the project is
+  not stopped, also when the claim wrote nothing. The issue is held then, and only
+  a person releases it. If an agent had refused, the hold gives its reason first.
   While the lease holds, a Hub that does not take the hold is told again by
-  the host's next process.
+  the host's next process. After the lease it would hold nothing, so it is not
+  asked.
   An issue that somebody took over is theirs, and needs no other word.
 
 **After a restart.** The next process never goes on with a claim. It settles each

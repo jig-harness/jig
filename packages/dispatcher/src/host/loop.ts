@@ -264,10 +264,11 @@ export async function runHost(
       last !== undefined && stillOurs(last, clock.now() + needsMs);
     // Without the lease nothing is written. What a Jira claim left is told.
     if (!(await holds()) && !claim.intent) return;
+    const refused = held.phase === "launched" ? held.refused : undefined;
     const workerEnd =
-      held.phase === "launched" && (held.refused ? "refusal" : "shutdown");
+      held.phase === "launched" && (refused ? "refusal" : "shutdown");
     const afterLaunch = workerEnd || undefined;
-    const lease: ClaimUndoLease = { holds, live, afterLaunch };
+    const lease: ClaimUndoLease = { holds, live, afterLaunch, refused };
     return await tracker.undoClaim(grant, claim, ending, lease, held.offer);
   }
 

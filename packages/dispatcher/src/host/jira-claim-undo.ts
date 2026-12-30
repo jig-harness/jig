@@ -4,7 +4,6 @@
 // The Hub admits a write of one name once for each attempt, and the claim has
 // used the names. So the claim's record, on disk before each write, stands for
 // the ledger here: what it holds as sent is looked for and never sent again.
-import type { JiraEvidence } from "@jig/protocol/jira-claim";
 import type {
   JiraClaimIntent,
   JiraSentWrite,
@@ -26,6 +25,8 @@ import {
   type JiraClaimOptions,
   type JiraClaimPart,
   jiraRouteOf,
+  keepUntold,
+  tellOnce,
 } from "./jira-claim.ts";
 import { NotShown, patience, SHOWN_WITHIN_MS } from "./jira-claim-wait.ts";
 import { pause } from "./lease.ts";
@@ -130,6 +131,31 @@ const undoOf = (
     ? { field, from: accountId, to: assigneeId }
     : { field, from: targetStatusId, to: statusId };
 
+const FOUND = {
+  "foreign-marker": "another server's claim marker, comment",
+  "unexplained-change":
+    "a change by the Hub's account that no claim made, history entry",
+};
+
+/** Tell the Hub what stops the project, for as long as that can help. Returns
+ * what a person has to hear if it did not take that in: nobody else knows it
+ * once the attempt has ended. */
+export async function tellUntold(
+  options: Parameters<typeof tellOnce>[0] &
+    Pick<JiraUndoOptions, "now" | "wait">,
+): Promise<string | undefined> {
+  const { record, now, signal, wait = pause } = options;
+  const { patiently } = patience({ now, wait, signal, endsAtMs: Infinity });
+  await patiently(async () => {
+    if (await tellOnce(options)) throw new Unanswered("The Hub did not answer");
+  }, now() + SHOWN_WITHIN_MS).catch((error: unknown) => {
+    if (!isReason(error)) throw error;
+  });
+  if (!record.untold) return undefined;
+  const found = record.untold.map(({ reason, id }) => `${FOUND[reason]} ${id}`);
+  return `On this issue Jig found ${found.join(", and ")}. The Hub did not take that in, so this Jira project is not stopped. Take it out of the Hub's sources.jira, look for the other server, and put it back once that is gone.`;
+}
+
 /** Take back what stands of a claim that has no agent. Returns what it had to
  * leave; an empty list says that nothing of the claim stands any more. */
 export async function undoJiraClaim(
@@ -160,20 +186,8 @@ export async function undoJiraClaim(
             },
           ];
     });
-  /** Another server's change may look like ours, so the Hub hears of it. What it
-   * does not hear stays in the record, and is told again by the next undo. */
-  async function tell(evidence: JiraEvidence) {
-    record.untold = evidence;
-    save();
-    if (!(await hub.tell({ workId, attempt, leaseId }, evidence, signal)))
-      return;
-    delete record.untold;
-    save();
-  }
   const parts = PARTS.filter(stands);
   if (!intent) return [];
-  // Under a later lease the Hub would take it for news of that attempt.
-  if (record.untold && live()) await tell(record.untold);
   const all = (error: Error) => [
     ...parts.map((part) => leftOver(part, error)),
     ...replaced(),
@@ -228,7 +242,8 @@ export async function undoJiraClaim(
       const seen = await lookAtClaim(place, claim, sent(), signal);
       const { kind, reason } = seen.verdict;
       if (kind === "project-stops") {
-        if (seen.evidence) await tell(seen.evidence);
+        // Another server's change may look like ours, so the Hub hears of it.
+        if (seen.evidence) keepUntold(options, seen.evidence);
         throw new AllStays(reason);
       }
       if (!seen.isWhole) throw new NotShown(reason);

@@ -151,7 +151,7 @@ test("a report over the wire stops one project until the operator confirms", asy
     id: "77001",
     atMs: on.now() + 1,
   } as const;
-  expect(await on.hub.tell(on.issue, evidence)).toBe(true);
+  expect(await on.hub.tell(on.issue, evidence)).toBe("taken");
   expect(stops).toEqual([true]);
   expect(await on.hub.facts(on.issue, [])).toMatchObject({ stopped: true });
   const rows = jiraRows(await bindings.list());
@@ -208,7 +208,7 @@ test("a report over the wire stops one project until the operator confirms", asy
 
   // The operator reads every piece before the word, and what it settled after.
   const second = { ...evidence, reason: "unexplained-change", id: "77002" };
-  expect(await on.hub.tell(on.issue, second as never)).toBe(true);
+  expect(await on.hub.tell(on.issue, second as never)).toBe("taken");
   const pieces = [
     { ...evidence, issue: "PROJ-1" },
     { ...second, issue: "PROJ-1" },
@@ -247,7 +247,7 @@ test("a report over the wire stops one project until the operator confirms", asy
   assert(known);
   expect(known.stopped).toBe(false);
   expect(known.confirmedAtMs).toBeGreaterThan(evidence.atMs);
-  expect(await on.hub.tell(on.issue, evidence)).toBe(true);
+  expect(await on.hub.tell(on.issue, evidence)).toBe("taken");
   expect(stops).toEqual([true, true, false]);
   expect(cards()).toEqual([]);
 });
@@ -279,10 +279,13 @@ test("a Hub without the operations, or without an answer, leaves the claim to en
       throw new HubRefusal("hub-unreachable", "lost");
     },
   };
-  for (const client of [older, gone]) {
+  for (const [client, said] of [
+    [older, "refused"],
+    [gone, "silent"],
+  ] as const) {
     const hub = jiraClaimHub(client, () => signerOf(enrollment));
     expect(await hub.facts(on.issue, ["1".repeat(32)])).toBeUndefined();
-    expect(await hub.tell(on.issue, evidence)).toBe(false);
+    expect(await hub.tell(on.issue, evidence)).toBe(said);
   }
   expect(refusals).toMatchObject([
     { code: "not-found" },
@@ -290,7 +293,7 @@ test("a Hub without the operations, or without an answer, leaves the claim to en
   ]);
   // Another issue than the one it holds: refused, and nothing is stopped.
   const other = { ...on.issue, workId: on.issue.workId.replace(/1$/, "2") };
-  expect(await on.hub.tell(other, evidence)).toBe(false);
+  expect(await on.hub.tell(other, evidence)).toBe("refused");
   expect(jiraRows(await world.intake.bindings.list())).toMatchObject([
     { state: "served" },
   ]);
@@ -341,7 +344,7 @@ test("the Hub ends a claimed attempt whose project was stopped before its launch
     const evidence = { reason: "foreign-marker", id: "77001" } as const;
     if (isStopped)
       expect(await on.hub.tell(on.issue, { ...evidence, atMs: on.now() })).toBe(
-        true,
+        "taken",
       );
     using ledger = openLedger(
       join(world.scratch.directory, "host"),
@@ -421,7 +424,7 @@ test("a person reads before and after the word that more evidence came than is l
           id: String(77_000 + n),
           atMs,
         }),
-      ).toBe(true);
+      ).toBe("taken");
   };
   const said = async () => {
     const [row] = jiraRows(await bindings.list());

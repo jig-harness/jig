@@ -17,7 +17,10 @@ import {
   claimJiraIssue,
   type JiraClaimRecord,
 } from "../../packages/dispatcher/src/host/jira-claim.ts";
-import { undoJiraClaim } from "../../packages/dispatcher/src/host/jira-claim-undo.ts";
+import {
+  tellUntold,
+  undoJiraClaim,
+} from "../../packages/dispatcher/src/host/jira-claim-undo.ts";
 import type { JiraClaimHub } from "../../packages/dispatcher/src/publisher/jira-claim-hub.ts";
 import {
   parseSettings,
@@ -297,9 +300,9 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
     },
     async tell(_, evidence, signal) {
       signals.add(signal);
-      if (!says.hears()) return false;
+      if (!says.hears()) return "silent";
       told.push(evidence);
-      return true;
+      return "taken";
     },
   };
   const record: JiraClaimRecord = options.record ?? {};
@@ -327,13 +330,17 @@ export function openClaimer(site: Site, options: ClaimerOptions = {}) {
     history: () => ledger.history(workId, attempt),
     claim: () => claimJiraIssue({ ...common, signal: stop.signal }),
     /** With a signal of its own: the attempt may have been told to stop. */
-    undo: (change: Partial<Parameters<typeof undoJiraClaim>[0]> = {}) =>
-      undoJiraClaim({
+    async undo(change: Partial<Parameters<typeof undoJiraClaim>[0]> = {}) {
+      const undo = {
         ...common,
         signal: new AbortController().signal,
         live: (needsMs = 0) => now() + needsMs < endsAtMs,
         ...change,
-      }),
+      };
+      const left = await undoJiraClaim(undo);
+      await tellUntold(undo);
+      return left;
+    },
     [Symbol.dispose]() {
       journal[Symbol.dispose]();
       rmSync(folder, { recursive: true, force: true });

@@ -79,8 +79,8 @@ export interface JiraClaimRecord {
   sent?: readonly JiraSentWrite[];
   /** The marker, likewise; its ID once Jira has shown it. */
   marker?: { readonly commentId?: string };
-  /** What the Hub has not heard yet. */
-  untold?: JiraEvidence;
+  /** What the Hub has not taken in yet. */
+  untold?: readonly JiraEvidence[];
   /** What was done to take each part back. An undo that is `sent` is never
    * sent again, whatever became of it. */
   undo?: Readonly<Partial<Record<JiraClaimPart, "sent" | "done">>>;
@@ -133,6 +133,40 @@ export interface JiraClaimOptions {
   readonly save: () => void;
   /** Ends early when the signal does. */
   readonly wait?: (ms: number, signal: AbortSignal) => Promise<void>;
+}
+
+type Telling = Pick<
+  JiraClaimOptions,
+  "record" | "save" | "hub" | "grant" | "signal"
+>;
+
+/** Tell the Hub once what it has not taken in yet, also after the lease: it
+ * decides whether somebody has had the issue since. Returns whether it was
+ * silent, so that telling it again can help. */
+export async function tellOnce({ record, save, hub, grant, signal }: Telling) {
+  const { workId, attempt, leaseId } = grant;
+  if (!record.untold) return false;
+  const left: JiraEvidence[] = [];
+  let isSilent = false;
+  for (const one of record.untold) {
+    const said = await hub.tell({ workId, attempt, leaseId }, one, signal);
+    if (said !== "taken") left.push(one);
+    if (said === "silent") isSilent = true;
+  }
+  if (left.length > 0) record.untold = left;
+  else delete record.untold;
+  save();
+  return isSilent;
+}
+
+/** Keep it on disk beside what the Hub has not taken in yet. */
+export function keepUntold(
+  { record, save }: Pick<Telling, "record" | "save">,
+  found: JiraEvidence,
+) {
+  const others = record.untold?.filter(({ id }) => id !== found.id) ?? [];
+  record.untold = [...others, found];
+  save();
 }
 
 class ClaimEnded extends ProgramFailed {
@@ -622,14 +656,10 @@ export async function claimJiraIssue(
     evidence: JiraEvidence,
     pauses: readonly number[] = SHOWN_AFTER_MS,
   ): Promise<void> {
-    record.untold = evidence;
-    save();
+    keepUntold(options, evidence);
     for (const ms of [...pauses, undefined]) {
-      if (await hub.tell(claimed, evidence, signal)) {
-        delete record.untold;
-        return save();
-      }
-      if (ms === undefined || !(await waited(ms))) return;
+      const isSilent = await tellOnce(options);
+      if (!isSilent || ms === undefined || !(await waited(ms))) return;
     }
   }
 

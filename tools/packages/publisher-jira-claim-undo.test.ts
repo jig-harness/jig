@@ -352,9 +352,11 @@ test("beside another server nothing is taken back, and the Hub hears of it", asy
   changed.on.says.hears = () => false;
   expect(partsOf(await undo(changed.on))).toEqual([...PARTS]);
   expect(changed.writes()).toEqual([]);
-  expect(changed.on.saved.at(-1)?.untold).toMatchObject({
-    reason: "unexplained-change",
-  });
+  expect(changed.on.saved.at(-1)?.untold).toMatchObject([
+    {
+      reason: "unexplained-change",
+    },
+  ]);
 });
 
 test("a marker that appears between the look and the write is looked at", async () => {
@@ -828,16 +830,29 @@ test("what a person has put back already is not called a failure", async () => {
   });
 });
 
-test("an attempt without its lease reads nothing and tells nothing", async () => {
+test("an attempt without its lease asks Jira nothing, and tells the Hub what it had not taken", async () => {
   await using it = await taken();
   const evidence = { reason: "foreign-marker", id: "9001", atMs: 1 } as const;
-  it.on.record.untold = evidence;
+  it.on.record.untold = [evidence];
   expect(partsOf(await undo(it.on, { live: () => false }))).toEqual([...PARTS]);
   expect(it.asked()).toEqual([]);
-  expect(it.on.told).toEqual([]);
-  // The Hub that still knows the lease hears it before anything is taken back.
+  expect(it.on.told).toEqual([evidence]);
+  expect(it.on.record.untold).toBeUndefined();
   expect(await undo(it.on)).toEqual([]);
   expect(it.on.told).toEqual([evidence]);
+});
+
+test("a second piece of evidence stands beside one that the Hub has not taken in", async () => {
+  await using it = await taken();
+  const first = { reason: "foreign-marker", id: "77001", atMs: 1 } as const;
+  it.on.record.untold = [first];
+  foreignComment(it.site, PERSON, markerText("hub-2", "lease-7"));
+  it.on.says.hears = () => false;
+  await undo(it.on);
+  expect(it.on.record.untold).toMatchObject([first, { id: "9001" }]);
+  it.on.says.hears = () => true;
+  await undo(it.on);
+  expect(it.on.told).toMatchObject([first, { id: "9001" }]);
   expect(it.on.record.untold).toBeUndefined();
 });
 
