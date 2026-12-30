@@ -1030,9 +1030,11 @@ for byte.
   restores from older backups (`applied_purge` and `repeatLostPurges`), and
   database transfers (`transferDatabase`). On PostgreSQL an erased text can no
   longer be read through the log, but its bytes stay in the server's table file
-  and write-ahead log, on the primary and the standby, until the server cleans
-  them up (`VACUUM`, and reuse of the write-ahead log). This holds for every
-  erasable text today, not only for these.
+  and write-ahead log, on the primary and the standby. `VACUUM` only frees their
+  place: they stay until other rows are written over them, or until
+  `VACUUM FULL` rewrites the table. The write-ahead log keeps them until the
+  server overwrites or removes those files; archives and backups keep their own
+  copies. This holds for every erasable text today, not only for these.
 - **Damage to one of five:** A `recovery_evidence` row whose bytes no longer
   match its stored digest fails only reads of that key
   (`payload-digest-mismatch`) on PostgreSQL and single-file SQLite, while replay
