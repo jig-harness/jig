@@ -1,8 +1,11 @@
 // Scope: one Linear issue that a host claims, whose changes the test announces to
 // the Hub and has it read when it wants to.
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
+import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import { drainSourceInvalidations } from "../../packages/hub/src/intake/drain.ts";
+import { createPickups } from "../../packages/hub/src/program/pickups.ts";
 import { trackerPartition } from "../../packages/hub/src/storage/index.ts";
 import {
   makeLinearIssue,
@@ -78,6 +81,19 @@ export async function openClaimWorld(
 }
 
 export type ClaimWorld = Awaited<ReturnType<typeof openClaimWorld>>;
+
+/** What offers issues for pickup by itself, over the Hub of `world`. */
+export function evaluator(world: ClaimWorld) {
+  const source = world.intake.issues;
+  assert(source, "No issue source is configured");
+  return createPickups({
+    storage: world.storage,
+    clock: { wallMs: now, sleep: async () => "elapsed" },
+    source,
+    inTurn: (run) => run(),
+    random: randomBytes,
+  });
+}
 
 /** Run `act` once, right after Linear made the claim's `kind` of write. */
 export function after(

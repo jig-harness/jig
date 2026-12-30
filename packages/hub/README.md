@@ -1845,9 +1845,11 @@ cleared. Start the dispatcher and resume claims. The trial interval and any
 outside consumer's report still apply.
 
 An attempt moves to another runner only while no agent was started for it. When
-no runner can work, a claimed attempt keeps its lease and waits. An agent that
-meets the limit at work has spent its attempt: grant another one with `jig hub
-work retry`.
+no runner can work, a claimed attempt keeps its lease and waits. When an agent
+meets the limit at work, its attempt ends. An issue gets its try back, and the
+Hub offers it again. A repair round counts toward
+[its limits](#repair-the-pull-request), and a follow-up spends one of its three
+tries. The Hub starts the next one by itself while the limits allow it.
 
 Work shows each attempt and repair round with its agent and model, such as
 `Attempt 1 (Codex, gpt-6.2-sol) is running`, to whoever may see the host.
@@ -6289,10 +6291,11 @@ A purge does not reach these copies:
   they were read, with every label.
 - **Backups made before the purge.** A restore of one removes the rows again,
   but the backup file keeps them.
-- **The items themselves.** An issue's labels, priority and parent stay in the
-  database as the source last stated them, for as long as the Hub reads that
-  repository. So do its work orders, offers and attempts, whose IDs can name the
-  repository, and the purge's own marker, which has to name it.
+- **The items themselves.** An issue's title, labels, priority and parent stay in
+  the database as the source last stated them, with no end date. They go only
+  when the source no longer has the issue. Its work orders, offers and attempts
+  stay as well, whose IDs can name the repository, and so does the purge's own
+  marker, which has to name it.
 
 ### Limits of the measurements
 

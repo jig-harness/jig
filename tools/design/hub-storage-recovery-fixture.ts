@@ -293,7 +293,7 @@ export async function imagesOf(
   const decoder = new TextDecoder();
   return tail.value.entries
     .map(({ payload }) => decoder.decode(payload))
-    .flatMap((text) => {
+    .flatMap((text): unknown[] => {
       const changes: unknown = JSON.parse(text);
       assert(Array.isArray(changes), "expected a list of changes");
       return changes;
