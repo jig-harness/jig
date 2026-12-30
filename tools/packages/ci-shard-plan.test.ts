@@ -157,6 +157,7 @@ test("every discovered storage-test part is scheduled without two parts running 
   const shardByPart = [
     "first-run",
     "repair-base",
+    "repair-base",
     "after-merge",
     "program",
     "hub-postgres",
