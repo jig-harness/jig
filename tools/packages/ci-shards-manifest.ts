@@ -443,6 +443,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "SQLite returns to schema 13, 12 and 7 when unused, refuses once topics_used has a row, and PostgreSQL stays forward-only",
             "each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles",
             "topic readers return the exact same rows and order on PostgreSQL as on SQLite",
+            "a recovery log served by schema 14 without topic writes replays onto schema 13, and a topic write is refused",
             "no operation, route, binding or tool offers topics or the shelf",
             "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite",
             "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on PostgreSQL",

@@ -71,9 +71,15 @@ const address = process.env.JIG_HUB_POSTGRES_TEST_URL;
 const root = join(import.meta.dirname, "../..");
 
 import {
+  buildInsert,
+  CHAPTER_REFUSALS,
+  deriveStep14CheckViolations,
+  VALID_CHECK_BASE_ROWS,
+} from "./hub-topics-checks.ts";
+import {
   ALL_SIXTEEN_WRITES,
+  assertReaderResults,
   FILLED_V13_SEED,
-  FORBIDDEN_INSERTS,
   pgDump,
   READER_DATASET,
   runAllReaders,
@@ -84,13 +90,87 @@ import {
   VALID_TWINS,
 } from "./hub-topics-fixture.ts";
 
+const DERIVED_CHECKS = deriveStep14CheckViolations();
+
+async function pgPublicTables(pg: {
+  unsafe: (q: string) => Promise<{ relname: string }[]>;
+}): Promise<string[]> {
+  return (
+    await pg.unsafe(
+      "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname<>'hub_schema' ORDER BY relname",
+    )
+  ).map((r) => r.relname);
+}
+
+async function appendWorkPayload(
+  logPath: string,
+  opId: string,
+  payload: Uint8Array,
+  decidedTransition: string,
+) {
+  using coord = openSqliteRecoveryCoordinator(logPath);
+  const advanced = await coord.advanceFence(
+    {
+      instanceId: instance.instanceId,
+      recoveryEpoch: 0,
+      coordinatorFenceToken: 1,
+    },
+    "reconcile",
+  );
+  expect(advanced.ok).toBe(true);
+  if (!advanced.ok) throw new Error(advanced.code);
+  const fence = advanced.value;
+  using log = openSqliteRecoveryLog(logPath);
+  const appended = await log.append({
+    ...fence,
+    partition: "work",
+    expectedPrevSeq: EMPTY_RECOVERY_CHECKPOINT.seq,
+    expectedPrevDigest: EMPTY_RECOVERY_CHECKPOINT.digest,
+    version: 1,
+    opId,
+    retryKey: null,
+    payloadDigest: digestBytes(payload),
+    payload,
+    decidedTransition,
+  });
+  expect(appended.ok).toBe(true);
+  const replayed = await log.readTail({
+    ...fence,
+    partition: "work",
+    localHead: EMPTY_RECOVERY_CHECKPOINT,
+  });
+  expect(replayed.ok).toBe(true);
+  if (!replayed.ok) throw new Error(replayed.code);
+  const [entry] = replayed.value.entries;
+  if (!entry) throw new Error("missing replayed entry");
+  expect(replayed.value.entries).toHaveLength(1);
+  return entry;
+}
+
 test("SQLite refuses every forbidden topic, decision and shelf insert", () => {
   using db = new Database(":memory:");
   migrateHub(db);
   expect(HUB_SCHEMA_VERSION).toBe(14);
+  expect(DERIVED_CHECKS.checkCount).toBeGreaterThanOrEqual(40);
   db.exec(TOPIC_SEED);
-  for (const [what, statement] of FORBIDDEN_INSERTS) {
-    expect(() => db.exec(statement), `SQLite must refuse ${what}`).toThrow();
+
+  // Prove each template row is accepted on its own before mutating CHECK columns.
+  for (const [table, row] of Object.entries(VALID_CHECK_BASE_ROWS)) {
+    db.exec("SAVEPOINT chk_base");
+    db.exec(buildInsert(table, row));
+    db.exec("ROLLBACK TO chk_base; RELEASE chk_base");
+  }
+  for (const { label, sql: statement } of DERIVED_CHECKS.cases) {
+    let code = "accepted";
+    try {
+      db.exec(statement);
+    } catch (error) {
+      code = String((error as { code?: unknown }).code ?? error);
+    }
+    expect(code, `SQLite must refuse ${label}`).toBe("SQLITE_CONSTRAINT_CHECK");
+  }
+  for (const { label, sql: statement } of CHAPTER_REFUSALS) {
+    expect(() => db.exec(statement), `SQLite must refuse ${label}`).toThrow();
   }
   db.exec(VALID_TWINS);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -123,12 +203,24 @@ test.skipIf(!address)(
     const pg = database.owner;
     await migratePostgresHub(pg);
     await pg.unsafe(TOPIC_SEED).simple();
-    for (const [what, statement] of FORBIDDEN_INSERTS) {
+
+    // Prove each template row is accepted on its own before mutating CHECK columns.
+    for (const [table, row] of Object.entries(VALID_CHECK_BASE_ROWS)) {
+      await pg.unsafe(`BEGIN; ${buildInsert(table, row)}; ROLLBACK;`).simple();
+    }
+    for (const { label, sql: statement } of DERIVED_CHECKS.cases) {
       const code = await pg.unsafe(statement).then(
         () => "accepted",
         (error: { errno?: unknown }) => String(error.errno),
       );
-      expect(code, `PostgreSQL must refuse ${what}`).toMatch(/^23/);
+      expect(code, `PostgreSQL must refuse ${label}`).toBe("23514");
+    }
+    for (const { label, sql: statement, pgCode } of CHAPTER_REFUSALS) {
+      const code = await pg.unsafe(statement).then(
+        () => "accepted",
+        (error: { errno?: unknown }) => String(error.errno),
+      );
+      expect(code, `PostgreSQL must refuse ${label}`).toBe(pgCode);
     }
     await pg.unsafe(VALID_TWINS).simple();
     await requirePostgresHub(pg);
@@ -170,11 +262,7 @@ test.skipIf(!address)(
     const pg = database.owner;
     await migratePostgresHub(pg, { target: 13 });
     await pg.unsafe(FILLED_V13_SEED).simple();
-    const beforeTables = (
-      await pg.unsafe(
-        "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname<>'hub_schema' ORDER BY relname",
-      )
-    ).map((r: { relname: string }) => r.relname);
+    const beforeTables = await pgPublicTables(pg);
     for (const t of TOPIC_TABLES) expect(beforeTables).not.toContain(t);
     const before = await pgDump(pg, beforeTables);
     expect(before.head_change?.length).toBe(1);
@@ -197,7 +285,6 @@ test("every schema 14 table is recorded in the recovery log and replayed identic
   try {
     const logPath = join(dir, "anchor.sqlite");
     createSqliteRecoveryLog(logPath, instance.instanceId);
-    using log = openSqliteRecoveryLog(logPath);
     using srcInit = new Database(":memory:");
     migrateHub(srcInit);
     using src = Database.deserialize(srcInit.serialize(), {
@@ -222,31 +309,12 @@ test("every schema 14 table is recorded in the recovery log and replayed identic
     const payload = take();
     src.exec("COMMIT");
 
-    using coord = openSqliteRecoveryCoordinator(logPath);
-    const advanced = await coord.advanceFence(
-      {
-        instanceId: instance.instanceId,
-        recoveryEpoch: 0,
-        coordinatorFenceToken: 1,
-      },
-      "reconcile",
-    );
-    expect(advanced.ok).toBe(true);
-    if (!advanced.ok) throw new Error(advanced.code);
-    const fence = advanced.value;
-    const appended = await log.append({
-      ...fence,
-      partition: "work",
-      expectedPrevSeq: EMPTY_RECOVERY_CHECKPOINT.seq,
-      expectedPrevDigest: EMPTY_RECOVERY_CHECKPOINT.digest,
-      version: 1,
-      opId: "test-topics-write-1",
-      retryKey: null,
-      payloadDigest: digestBytes(payload),
+    const entry = await appendWorkPayload(
+      logPath,
+      "test-topics-write-1",
       payload,
-      decidedTransition: "test-topics-write",
-    });
-    expect(appended.ok).toBe(true);
+      "test-topics-write",
+    );
 
     // Restore into a fresh v14 SQLite copy from the recovery log alone.
     using dstInit = new Database(":memory:");
@@ -255,16 +323,6 @@ test("every schema 14 table is recorded in the recovery log and replayed identic
       safeIntegers: true,
     });
     dst.exec("PRAGMA foreign_keys = ON");
-    const replayed = await log.readTail({
-      ...fence,
-      partition: "work",
-      localHead: EMPTY_RECOVERY_CHECKPOINT,
-    });
-    expect(replayed.ok).toBe(true);
-    if (!replayed.ok) throw new Error(replayed.code);
-    const [entry] = replayed.value.entries;
-    if (!entry) throw new Error("missing replayed entry");
-    expect(replayed.value.entries).toHaveLength(1);
     recoveryRows(dst).apply("work", entry.payload);
 
     expect(dst.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -291,7 +349,6 @@ test.skipIf(!address)(
     try {
       const logPath = join(dir, "anchor.sqlite");
       createSqliteRecoveryLog(logPath, instance.instanceId);
-      using log = openSqliteRecoveryLog(logPath);
       await using srcDb = await disposableDatabase(
         address ?? "",
         "storage",
@@ -319,42 +376,12 @@ test.skipIf(!address)(
       const payload = take();
       src.db.run(sql`COMMIT`);
 
-      using coord = openSqliteRecoveryCoordinator(logPath);
-      const advanced = await coord.advanceFence(
-        {
-          instanceId: instance.instanceId,
-          recoveryEpoch: 0,
-          coordinatorFenceToken: 1,
-        },
-        "reconcile",
-      );
-      expect(advanced.ok).toBe(true);
-      if (!advanced.ok) throw new Error(advanced.code);
-      const fence = advanced.value;
-      const appended = await log.append({
-        ...fence,
-        partition: "work",
-        expectedPrevSeq: EMPTY_RECOVERY_CHECKPOINT.seq,
-        expectedPrevDigest: EMPTY_RECOVERY_CHECKPOINT.digest,
-        version: 1,
-        opId: "test-topics-pg-1",
-        retryKey: null,
-        payloadDigest: digestBytes(payload),
+      const entry = await appendWorkPayload(
+        logPath,
+        "test-topics-pg-1",
         payload,
-        decidedTransition: "test-topics-pg",
-      });
-      expect(appended.ok).toBe(true);
-
-      const replayed = await log.readTail({
-        ...fence,
-        partition: "work",
-        localHead: EMPTY_RECOVERY_CHECKPOINT,
-      });
-      expect(replayed.ok).toBe(true);
-      if (!replayed.ok) throw new Error(replayed.code);
-      const [entry] = replayed.value.entries;
-      if (!entry) throw new Error("missing replayed entry");
-      expect(replayed.value.entries).toHaveLength(1);
+        "test-topics-pg",
+      );
       dst.db.run(sql`BEGIN`);
       postgresRecoveryRows(dst.db).apply("work", entry.payload);
       dst.db.run(sql`COMMIT`);
@@ -493,138 +520,6 @@ test("SQLite returns to schema 13, 12 and 7 when unused, refuses once topics_use
   }
 });
 
-function assertReaderResults(result: ReturnType<typeof runAllReaders>) {
-  // Ordering with NULLS LAST & blocked/archived exclusion
-  expect(result.ownerWaiting).toEqual([
-    "a-priv",
-    "a-stop-due",
-    "a-stop-nodue",
-    "a-due-early",
-    "a-due-none",
-    "a-protected",
-  ]);
-  expect(result.ownerWaitingCount).toBe(6);
-  expect(result.askedWaiting).toEqual(["a-asked-open"]);
-  expect(result.outsiderWaiting).toEqual([]);
-  expect(result.outsiderWaitingCount).toBe(0);
-
-  // Answer eligibility: owner, assignee, blocked, protected, task, outsider
-  expect(result.answerableOwnerOwn).toBe("a-stop-due");
-  expect(result.answerableOwnerForAsked).toBe("a-asked-open");
-  expect(result.answerableMemberForOther).toBeUndefined();
-  expect(result.answerableBlocked).toBeUndefined();
-  expect(result.answerableProtected).toBeUndefined();
-  expect(result.answerableTask).toBe("a-task");
-  expect(result.answerableOutsider).toBeUndefined();
-
-  // Topic page asks & counts: closed_ms NULLS LAST, asked sees only their own, outsider gets 0
-  expect(result.pageOwner).toEqual([
-    "a-stop-due",
-    "a-stop-nodue",
-    "a-due-early",
-    "a-due-none",
-    "a-blocked",
-    "a-protected",
-    "a-asked-open",
-    "a-task",
-    "a-d41",
-  ]);
-  expect(result.pageOwnerCount).toBe(9);
-  expect(result.pageAsked).toEqual(["a-asked-open", "a-d41"]);
-  expect(result.pageAskedCount).toBe(2);
-  expect(result.pageOutsider).toEqual([]);
-  expect(result.pageOutsiderCount).toBe(0);
-
-  // Timeline (Owner and May lead only until journal events are marked) & topic shelf
-  expect(result.timelineOwner).toEqual([1, 2]);
-  expect(result.timelineLead).toEqual([1, 2]);
-  expect(result.timelineMember).toEqual([]);
-  expect(result.timelineAsked).toEqual([]);
-  expect(result.timelineOutsider).toEqual([]);
-  expect(result.shelfMember).toEqual(["sh-pinned@1", "sh-shared@3"]);
-  expect(result.shelfAsked).toEqual([]);
-  expect(result.shelfOutsider).toEqual([]);
-
-  // Subject links, effects, D41, answer evidence
-  expect(result.subjectOwner).toEqual(["a-priv", "a-stop-due", "a-asked-open"]);
-  expect(result.subjectMember).toEqual(["a-stop-due", "a-asked-open"]);
-  expect(result.subjectAsked).toEqual(["a-asked-open"]);
-  expect(result.subjectOutsider).toEqual([]);
-  expect(result.effectsMember).toEqual([
-    {
-      relation: "affects",
-      peerId: "a-asked-open",
-      optionId: "o1",
-      closes: true,
-    },
-    { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
-    { relation: "blocks", peerId: "a-blocked", optionId: "", closes: false },
-  ]);
-  // Asked cannot probe links of an ask addressed to someone else, nor see peers addressed to others
-  expect(result.effectsAskedOnOwnerAsk).toEqual([]);
-  expect(result.effectsAskedOnOwnAsk).toEqual([
-    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
-  ]);
-  expect(result.effectsMemberOnAskedAsk).toEqual([
-    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
-    {
-      relation: "affects",
-      peerId: "a-stop-due",
-      optionId: "o1",
-      closes: false,
-    },
-  ]);
-  expect(result.effectsOutsider).toEqual([]);
-  expect(result.d41Member).toBe("a-d41");
-  expect(result.d41Asked).toBe("a-d41");
-  expect(result.d41OtherAsked).toBeUndefined();
-  expect(result.d41Outsider).toBeUndefined();
-  expect(result.evidenceAsked).toEqual(["sh-shared@1:o1"]);
-  expect(result.evidenceAskedOldByOwner).toEqual([]);
-  expect(result.evidenceMemberOldByOwner).toEqual(["sh-private@1:"]);
-  expect(result.evidenceAskedCurrentByOwner).toEqual(["sh-pinned@1:"]);
-  expect(result.evidenceOutsider).toEqual([]);
-
-  // Subject link deduplication across roles and cross-topic guard (a.topic_id = sl.topic_id)
-  expect(result.subjectDupAll).toEqual(["a-stop-due", "a-due-early"]);
-  expect(result.subjectDupLimit2).toEqual(["a-stop-due", "a-due-early"]);
-  expect(result.subjectCrossMember).toEqual([]);
-  expect(result.subjectCrossOwner).toEqual([]);
-
-  // Deleted topic hidden across all 9 readers; owner still opens own shelf item; archived stays readable
-  expect(result.deletedPageMember).toEqual([]);
-  expect(result.deletedCountAsked).toBe(0);
-  expect(result.deletedTimelineOwner).toEqual([]);
-  expect(result.deletedShelfMember).toEqual([]);
-  expect(result.deletedSubjectOwner).toEqual([]);
-  expect(result.deletedEffectsOwner).toEqual([]);
-  expect(result.deletedByNumberOwner).toBeUndefined();
-  expect(result.deletedEvidenceAsked).toEqual([]);
-  expect(result.deletedShelfOpenMember).toBeUndefined();
-  expect(result.deletedShelfOpenAsked).toBeUndefined();
-  expect(result.deletedShelfOpenOwner).toBe("m-d1");
-  expect(result.archivedPageOwner).toEqual(["a-arch"]);
-
-  // Ban on still_digest (not just manifest_digest)
-  expect(result.openOwnerStillBanned).toBe(true);
-  expect(result.openMemberStillBanned).toBe(true);
-  expect(result.openOwnerStillClean).toBe(false);
-
-  // Shelf version access matrix
-  expect(result.openOwnerPrivate).toBe("m-x1");
-  expect(result.openMemberSharedV2).toBe("m-s2");
-  expect(result.openMemberSharedV1Cited).toBe("m-s1");
-  expect(result.openMemberPrivateCited).toBe("m-x1");
-  expect(result.openMemberPinnedBanned).toBe(true);
-  expect(result.openAskedCurrentCited).toBe("m-p1");
-  expect(result.openAskedAnsweredCited).toBe("m-s1");
-  expect(result.openAskedOldUnanswered).toBeUndefined();
-  expect(result.openAskedOtherAskCited).toBeUndefined();
-  expect(result.openAskedSharedUncited).toBeUndefined();
-  expect(result.openOutsiderShared).toBeUndefined();
-  expect(result.openOutsiderCited).toBeUndefined();
-}
-
 test("each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles", () => {
   using base = new Database(":memory:");
   migrateHub(base);
@@ -716,6 +611,106 @@ test.skipIf(!address)(
   },
   60_000,
 );
+
+test("a recovery log served by schema 14 without topic writes replays onto schema 13, and a topic write is refused", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "jig-topics-s13-replay-"));
+  try {
+    const logPath = join(dir, "anchor.sqlite");
+    createSqliteRecoveryLog(logPath, instance.instanceId);
+    using log = openSqliteRecoveryLog(logPath);
+    using srcInit = new Database(":memory:");
+    migrateHub(srcInit);
+    using src = Database.deserialize(srcInit.serialize(), {
+      safeIntegers: true,
+    });
+    src.exec("PRAGMA foreign_keys = ON");
+    const lite = drizzle(src);
+    const capture = recoveryRows(src).capture();
+    src.exec("BEGIN");
+    const takeServed = capture("work");
+    lite.run(
+      sql`INSERT INTO work_order VALUES ('work','w-s14','repo:r1#1',1,1,NULL,1000,'{}')`,
+    );
+    const served = takeServed();
+    src.exec("COMMIT");
+
+    using coord = openSqliteRecoveryCoordinator(logPath);
+    const adv = await coord.advanceFence(
+      {
+        instanceId: instance.instanceId,
+        recoveryEpoch: 0,
+        coordinatorFenceToken: 1,
+      },
+      "reconcile",
+    );
+    if (!adv.ok) throw new Error(adv.code);
+    const a1 = await log.append({
+      ...adv.value,
+      partition: "work",
+      expectedPrevSeq: EMPTY_RECOVERY_CHECKPOINT.seq,
+      expectedPrevDigest: EMPTY_RECOVERY_CHECKPOINT.digest,
+      version: 1,
+      opId: "served-s14",
+      retryKey: null,
+      payloadDigest: digestBytes(served),
+      payload: served,
+      decidedTransition: "served-under-schema-14",
+    });
+    if (!a1.ok) throw new Error(a1.code);
+
+    // Schema-13 database replays the non-topic schema-14 log cleanly.
+    using dstInit = seedSqliteVersion(BEFORE_TOPICS);
+    using dst13 = Database.deserialize(dstInit.serialize(), {
+      safeIntegers: true,
+    });
+    dst13.exec("PRAGMA foreign_keys = ON");
+    const tail1 = await log.readTail({
+      ...adv.value,
+      partition: "work",
+      localHead: EMPTY_RECOVERY_CHECKPOINT,
+    });
+    if (!tail1.ok) throw new Error(tail1.code);
+    for (const entry of tail1.value.entries)
+      recoveryRows(dst13).apply("work", entry.payload);
+    expect(dst13.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(
+      dst13.query("SELECT work_id FROM work_order WHERE p='work'").all(),
+    ).toEqual([{ work_id: "w-s14" }]);
+
+    // Once a topic table row enters the log, schema 13 refuses to replay it.
+    src.exec("BEGIN");
+    const takeTopic = capture("work");
+    lite.run(sql`INSERT INTO topics_used VALUES (1,2000)`);
+    const topicPayload = takeTopic();
+    src.exec("COMMIT");
+    const a2 = await log.append({
+      ...adv.value,
+      partition: "work",
+      expectedPrevSeq: a1.value.seq,
+      expectedPrevDigest: a1.value.digest,
+      version: 1,
+      opId: "topic-s14",
+      retryKey: null,
+      payloadDigest: digestBytes(topicPayload),
+      payload: topicPayload,
+      decidedTransition: "topic-write-under-schema-14",
+    });
+    if (!a2.ok) throw new Error(a2.code);
+    const tail2 = await log.readTail({
+      ...adv.value,
+      partition: "work",
+      localHead: { seq: a1.value.seq, digest: a1.value.digest },
+    });
+    if (!tail2.ok) throw new Error(tail2.code);
+    const [topicEntry] = tail2.value.entries;
+    if (!topicEntry) throw new Error("missing topic entry");
+    expect(() =>
+      recoveryRows(dst13).apply("work", topicEntry.payload),
+    ).toThrow();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("no operation, route, binding or tool offers topics or the shelf", () => {
   const forbidden = /\b(topic|topics|shelf)\b/i;
@@ -848,11 +843,7 @@ test.skipIf(!address)(
     const pg = database.owner;
     await migratePostgresHub(pg, { target: 13 });
     await pg.unsafe(FILLED_V13_SEED).simple();
-    const beforeTables = (
-      await pg.unsafe(
-        "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname<>'hub_schema' ORDER BY relname",
-      )
-    ).map((r: { relname: string }) => r.relname);
+    const beforeTables = await pgPublicTables(pg);
     const beforeRows = await pgDump(pg, beforeTables);
 
     const child = Bun.spawnSync(
@@ -883,11 +874,7 @@ test.skipIf(!address)(
     const [afterKillVer] =
       await pg`SELECT version FROM hub_schema WHERE singleton=1`;
     expect(Number(afterKillVer.version)).toBe(13);
-    const afterKillTables = (
-      await pg.unsafe(
-        "SELECT relname FROM pg_class WHERE relnamespace='public'::regnamespace AND relkind='r' AND relname<>'hub_schema' ORDER BY relname",
-      )
-    ).map((r: { relname: string }) => r.relname);
+    const afterKillTables = await pgPublicTables(pg);
     expect(afterKillTables).toEqual(beforeTables);
     expect(await pgDump(pg, beforeTables)).toEqual(beforeRows);
 

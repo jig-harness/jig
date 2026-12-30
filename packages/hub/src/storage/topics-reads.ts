@@ -337,7 +337,7 @@ export function topicReadOperations(db: Queries) {
       const kind = input.kind ?? "decision";
       const kindFilter =
         kind === "task"
-          ? sql`a.kind='task' AND a.state IN ('open','checking')`
+          ? sql`a.kind='task' AND a.policy='ordinary' AND a.state IN ('open','checking')`
           : sql`a.kind='decision' AND a.policy='ordinary' AND a.state IN ('open','answered')`;
       return readQuery(() => {
         const row = first<{ ask_id: string }>(
@@ -495,10 +495,12 @@ export function topicReadOperations(db: Queries) {
       principal: string,
       askId: string,
       optionId = "",
+      limit = 100,
     ): readonly TopicAnswerEffect[] {
       const me = identifier(principal);
       const ask = identifier(askId);
       const option = optionId === "" ? "" : identifier(optionId);
+      const max = safeInteger(limit, "limit", 1);
       return readQuery(() =>
         db
           .all<RawEffectRow>(sql`
@@ -510,7 +512,7 @@ export function topicReadOperations(db: Queries) {
             WHERE l.p='work' AND l.ask_id=${ask}
               AND (l.option_id='' OR l.option_id=${option})
               AND (m.role<>'asked' OR (src.assignee=${me} AND peer.assignee=${me}))
-            ORDER BY l.relation,l.peer_id,l.option_id`)
+            ORDER BY l.relation,l.peer_id,l.option_id LIMIT ${max}`)
           .map((row) => ({
             relation: row.relation,
             peerId: row.peer_id,
@@ -549,10 +551,12 @@ export function topicReadOperations(db: Queries) {
       principal: string,
       askId: string,
       answerNo: number,
+      limit = 100,
     ): readonly TopicAnswerEvidence[] {
       const me = identifier(principal);
       const ask = identifier(askId);
       const no = safeInteger(answerNo, "answerNo", 1);
+      const max = safeInteger(limit, "limit", 1);
       return readQuery(() =>
         db
           .all<RawEvidenceRow>(sql`
@@ -579,7 +583,7 @@ export function topicReadOperations(db: Queries) {
                   )
                 )
               )
-            ORDER BY c.shelf_id,c.version,c.option_id`)
+            ORDER BY c.shelf_id,c.version,c.option_id LIMIT ${max}`)
           .map((row) => ({
             shelfId: row.shelf_id,
             version: storedInteger(row.version, "citation.version", 1),

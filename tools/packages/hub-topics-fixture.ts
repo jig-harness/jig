@@ -1,3 +1,4 @@
+import { expect } from "bun:test";
 // Shared fixtures, refusal cases, filled v13 seeds, and cross-engine snapshot
 // helpers for the schema-14 (topics, decisions, tasks and shelf) tests.
 import { Database } from "bun:sqlite";
@@ -19,96 +20,6 @@ export const TOPIC_SEED = `
   INSERT INTO shelf_item VALUES ('work','sh1','u-owner','nd1',NULL,1);
   INSERT INTO shelf_version VALUES ('work','sh1',1,'page','m1',NULL,64,'tx1',NULL,NULL,0,100,NULL,NULL,NULL,NULL);
 `;
-
-/** Every forbidden insert named in the schema chapter and issue, plus core
- * table CHECKs. Each must be refused on both SQLite and PostgreSQL. */
-export const FORBIDDEN_INSERTS: readonly (readonly [string, string])[] = [
-  [
-    "a second owner in one topic",
-    `INSERT INTO topic_member VALUES ('work','u-second','t1','owner')`,
-  ],
-  [
-    "a second open lead in one topic",
-    `INSERT INTO topic_lead VALUES ('work','t1',2,'u-owner','s2','kd2',0,101,NULL,NULL)`,
-  ],
-  [
-    "a second D41 in one topic",
-    `INSERT INTO ask VALUES ('work','a-dup','t1','decision',41,1,'cdx','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,NULL)`,
-  ],
-  [
-    "a link into another topic (peer in t2)",
-    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a-other','',0)`,
-  ],
-  [
-    "a link into another topic (source in t2)",
-    `INSERT INTO ask_link VALUES ('work','t1','a-other','blocks','a1','',0)`,
-  ],
-  [
-    "an answered question that is withdrawn",
-    `INSERT INTO ask VALUES ('work','a-wd','t1','decision',43,1,'cdx','withdrawn','ordinary',NULL,'b1','phone','u-owner',0,1,1,105,NULL,NULL,106)`,
-  ],
-  [
-    "an answered decision with answer_no=0",
-    `INSERT INTO ask VALUES ('work','a-ans0','t1','decision',44,1,'cdx','answered','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,106)`,
-  ],
-  [
-    "a task with state answered",
-    `INSERT INTO ask VALUES ('work','t-bad','t1','task',2,1,'cdx','answered','ordinary',NULL,'b1','computer','u-owner',0,1,1,105,NULL,NULL,106)`,
-  ],
-  [
-    "a decision with state done",
-    `INSERT INTO ask VALUES ('work','d-bad','t1','decision',45,1,'cdx','done','ordinary',NULL,'b1','phone','u-owner',0,1,1,105,NULL,NULL,106)`,
-  ],
-  [
-    "an open ask with closed_ms set",
-    `INSERT INTO ask VALUES ('work','a-cl','t1','decision',46,1,'cdx','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,106)`,
-  ],
-  [
-    "an answer to a wording that was never asked",
-    `INSERT INTO ask_answer VALUES ('work','a1',1,99,'cd1','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL)`,
-  ],
-  [
-    "an answer with another digest than its wording's",
-    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'wrong-digest','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL)`,
-  ],
-  [
-    "a blocks link that names an option",
-    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a2','opt1',0)`,
-  ],
-  [
-    "a replaces link that names an option",
-    `INSERT INTO ask_link VALUES ('work','t1','a1','replaces','a2','opt1',0)`,
-  ],
-  [
-    "a self-link on ask_link",
-    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a1','',0)`,
-  ],
-  [
-    "a reported answer without reporter",
-    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt1','u-owner',NULL,'reported',NULL,110,NULL,NULL)`,
-  ],
-  [
-    "a browser answer with reporter",
-    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt1','u-owner','s1','browser',NULL,110,NULL,NULL)`,
-  ],
-  [
-    "a topic outside work partition",
-    `INSERT INTO topic VALUES ('directory','t-bad','active','off',1,1,0,0,1,'td',100,NULL)`,
-  ],
-  [
-    "a shelf version both kept and expiring",
-    `INSERT INTO shelf_version VALUES ('work','sh1',2,'page','m2',NULL,64,'tx2',NULL,NULL,0,101,'u-owner',999,NULL,NULL)`,
-  ],
-  [
-    "a removed shelf version without reason",
-    `INSERT INTO shelf_version VALUES ('work','sh1',3,'page','m3',NULL,64,'tx3',NULL,NULL,0,101,NULL,NULL,200,NULL)`,
-  ],
-  [
-    "a topic_lead ended without reason",
-    `INSERT INTO topic_lead VALUES ('work','t1',3,'u-owner','s3','kd3',0,101,102,NULL)`,
-  ],
-  ["a second topics_used singleton", `INSERT INTO topics_used VALUES (2,100)`],
-];
 
 /** Valid companion inserts proving the constraints are not over-broad. */
 export const VALID_TWINS = `
@@ -202,6 +113,7 @@ export const READER_DATASET = `
   INSERT INTO ask VALUES ('work','a-d41','t-active','decision',41,2,'d41-r2','answered','ordinary','o1','b2','phone','u-asked',0,1,1,130,NULL,NULL,250);
   INSERT INTO ask VALUES ('work','a-asked-open','t-active','decision',42,2,'d42-r2','open','ordinary','o1','b2','phone','u-asked',0,1,0,140,400,NULL,NULL);
   INSERT INTO ask VALUES ('work','a-task','t-active','task',1,1,'t1','open','ordinary',NULL,'b2','computer','u-member',0,1,0,150,500,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-protected-task','t-active','task',2,1,'pt1','open','protected',NULL,'b2','computer','u-member',0,1,0,155,600,NULL,NULL);
   -- Ask in archived topic (must not appear in waitingTopicAsks)
   INSERT INTO ask VALUES ('work','a-arch','t-archived','decision',1,1,'da','open','ordinary','o1','b3','phone','u-owner',1,1,0,50,100,NULL,NULL);
   -- Ask in private topic (outsider and u-member must not see)
@@ -264,6 +176,7 @@ export const READER_DATASET = `
   -- Citations:
   -- a-d41 rev 1 (answered by u-asked) cites sh-shared v1 (before from_version!)
   INSERT INTO citation VALUES ('work','a-d41',1,'sh-shared',1,'o1');
+  INSERT INTO citation VALUES ('work','a-d41',1,'sh-shared',1,'o2');
   -- a-asked-open rev 1 (old, NOT current, NOT answered) cites sh-private v1
   INSERT INTO citation VALUES ('work','a-asked-open',1,'sh-private',1,'');
   -- a-asked-open rev 2 (current for u-asked) cites sh-pinned v1
@@ -400,6 +313,14 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
       answerSeen: 0,
       kind: "task",
     }),
+    answerableProtectedTask: reads.answerableTopicAsk({
+      actor: "u-member",
+      askId: "a-protected-task",
+      revision: 1,
+      contentDigest: "pt1",
+      answerSeen: 0,
+      kind: "task",
+    }),
     answerableOutsider: reads.answerableTopicAsk({
       actor: "u-outsider",
       askId: "a-stop-due",
@@ -440,6 +361,7 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
       .map((a) => a.askId),
     subjectOutsider: reads.openAsksForSubject("u-outsider", "repo:r1", "pr:99"),
     effectsMember: reads.answerEffects("u-member", "a-stop-due", "o1"),
+    effectsMemberLimit2: reads.answerEffects("u-member", "a-stop-due", "o1", 2),
     effectsAskedOnOwnerAsk: reads.answerEffects("u-asked", "a-stop-due", "o1"),
     effectsAskedOnOwnAsk: reads.answerEffects("u-asked", "a-asked-open", "o1"),
     effectsMemberOnAskedAsk: reads.answerEffects(
@@ -462,6 +384,9 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
     )?.askId,
     evidenceAsked: reads
       .answerEvidence("u-asked", "a-d41", 1)
+      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceAskedLimit1: reads
+      .answerEvidence("u-asked", "a-d41", 1, 1)
       .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
     evidenceAskedOldByOwner: reads
       .answerEvidence("u-asked", "a-asked-open", 1)
@@ -576,4 +501,148 @@ export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
     openOutsiderShared: reads.canOpenShelfVersion("u-outsider", "sh-shared", 3),
     openOutsiderCited: reads.canOpenShelfVersion("u-outsider", "sh-pinned", 1),
   };
+}
+
+export function assertReaderResults(result: ReturnType<typeof runAllReaders>) {
+  // Ordering with NULLS LAST & blocked/archived exclusion
+  expect(result.ownerWaiting).toEqual([
+    "a-priv",
+    "a-stop-due",
+    "a-stop-nodue",
+    "a-due-early",
+    "a-due-none",
+    "a-protected",
+  ]);
+  expect(result.ownerWaitingCount).toBe(6);
+  expect(result.askedWaiting).toEqual(["a-asked-open"]);
+  expect(result.outsiderWaiting).toEqual([]);
+  expect(result.outsiderWaitingCount).toBe(0);
+
+  // Answer eligibility: owner, assignee, blocked, protected, task, outsider
+  expect(result.answerableOwnerOwn).toBe("a-stop-due");
+  expect(result.answerableOwnerForAsked).toBe("a-asked-open");
+  expect(result.answerableMemberForOther).toBeUndefined();
+  expect(result.answerableBlocked).toBeUndefined();
+  expect(result.answerableProtected).toBeUndefined();
+  expect(result.answerableTask).toBe("a-task");
+  expect(result.answerableProtectedTask).toBeUndefined();
+  expect(result.answerableOutsider).toBeUndefined();
+
+  // Topic page asks & counts: closed_ms NULLS LAST, asked sees only their own, outsider gets 0
+  expect(result.pageOwner).toEqual([
+    "a-stop-due",
+    "a-stop-nodue",
+    "a-due-early",
+    "a-due-none",
+    "a-blocked",
+    "a-protected",
+    "a-asked-open",
+    "a-task",
+    "a-protected-task",
+    "a-d41",
+  ]);
+  expect(result.pageOwnerCount).toBe(10);
+  expect(result.pageAsked).toEqual(["a-asked-open", "a-d41"]);
+  expect(result.pageAskedCount).toBe(2);
+  expect(result.pageOutsider).toEqual([]);
+  expect(result.pageOutsiderCount).toBe(0);
+
+  // Timeline (Owner and May lead only until journal events are marked) & topic shelf
+  expect(result.timelineOwner).toEqual([1, 2]);
+  expect(result.timelineLead).toEqual([1, 2]);
+  expect(result.timelineMember).toEqual([]);
+  expect(result.timelineAsked).toEqual([]);
+  expect(result.timelineOutsider).toEqual([]);
+  expect(result.shelfMember).toEqual(["sh-pinned@1", "sh-shared@3"]);
+  expect(result.shelfAsked).toEqual([]);
+  expect(result.shelfOutsider).toEqual([]);
+
+  // Subject links, effects, D41, answer evidence
+  expect(result.subjectOwner).toEqual(["a-priv", "a-stop-due", "a-asked-open"]);
+  expect(result.subjectMember).toEqual(["a-stop-due", "a-asked-open"]);
+  expect(result.subjectAsked).toEqual(["a-asked-open"]);
+  expect(result.subjectOutsider).toEqual([]);
+  expect(result.effectsMember).toEqual([
+    {
+      relation: "affects",
+      peerId: "a-asked-open",
+      optionId: "o1",
+      closes: true,
+    },
+    { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
+    { relation: "blocks", peerId: "a-blocked", optionId: "", closes: false },
+  ]);
+  expect(result.effectsMemberLimit2).toEqual([
+    {
+      relation: "affects",
+      peerId: "a-asked-open",
+      optionId: "o1",
+      closes: true,
+    },
+    { relation: "affects", peerId: "a-due-none", optionId: "o1", closes: true },
+  ]);
+  // Asked cannot probe links of an ask addressed to someone else, nor see peers addressed to others
+  expect(result.effectsAskedOnOwnerAsk).toEqual([]);
+  expect(result.effectsAskedOnOwnAsk).toEqual([
+    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
+  ]);
+  expect(result.effectsMemberOnAskedAsk).toEqual([
+    { relation: "affects", peerId: "a-d41", optionId: "o1", closes: true },
+    {
+      relation: "affects",
+      peerId: "a-stop-due",
+      optionId: "o1",
+      closes: false,
+    },
+  ]);
+  expect(result.effectsOutsider).toEqual([]);
+  expect(result.d41Member).toBe("a-d41");
+  expect(result.d41Asked).toBe("a-d41");
+  expect(result.d41OtherAsked).toBeUndefined();
+  expect(result.d41Outsider).toBeUndefined();
+  expect(result.evidenceAsked).toEqual(["sh-shared@1:o1", "sh-shared@1:o2"]);
+  expect(result.evidenceAskedLimit1).toEqual(["sh-shared@1:o1"]);
+  expect(result.evidenceAskedOldByOwner).toEqual([]);
+  expect(result.evidenceMemberOldByOwner).toEqual(["sh-private@1:"]);
+  expect(result.evidenceAskedCurrentByOwner).toEqual(["sh-pinned@1:"]);
+  expect(result.evidenceOutsider).toEqual([]);
+
+  // Subject link deduplication across roles and cross-topic guard (a.topic_id = sl.topic_id)
+  expect(result.subjectDupAll).toEqual(["a-stop-due", "a-due-early"]);
+  expect(result.subjectDupLimit2).toEqual(["a-stop-due", "a-due-early"]);
+  expect(result.subjectCrossMember).toEqual([]);
+  expect(result.subjectCrossOwner).toEqual([]);
+
+  // Deleted topic hidden across all 9 readers; owner still opens own shelf item; archived stays readable
+  expect(result.deletedPageMember).toEqual([]);
+  expect(result.deletedCountAsked).toBe(0);
+  expect(result.deletedTimelineOwner).toEqual([]);
+  expect(result.deletedShelfMember).toEqual([]);
+  expect(result.deletedSubjectOwner).toEqual([]);
+  expect(result.deletedEffectsOwner).toEqual([]);
+  expect(result.deletedByNumberOwner).toBeUndefined();
+  expect(result.deletedEvidenceAsked).toEqual([]);
+  expect(result.deletedShelfOpenMember).toBeUndefined();
+  expect(result.deletedShelfOpenAsked).toBeUndefined();
+  expect(result.deletedShelfOpenOwner).toBe("m-d1");
+  expect(result.archivedPageOwner).toEqual(["a-arch"]);
+
+  // Ban on still_digest (not just manifest_digest)
+  expect(result.openOwnerStillBanned).toBe(true);
+  expect(result.openMemberStillBanned).toBe(true);
+  expect(result.openOwnerStillClean).toBe(false);
+
+  // Shelf version access matrix
+  expect(result.openOwnerPrivate).toBe("m-x1");
+  expect(result.openMemberSharedV2).toBe("m-s2");
+  expect(result.openMemberSharedV1Cited).toBe("m-s1");
+  expect(result.openMemberPrivateCited).toBe("m-x1");
+  expect(result.openMemberPinnedBanned).toBe(true);
+  expect(result.openAskedCurrentCited).toBe("m-p1");
+  expect(result.openAskedAnsweredCited).toBe("m-s1");
+  expect(result.openAskedOldUnanswered).toBeUndefined();
+  expect(result.openAskedOtherAskCited).toBeUndefined();
+  expect(result.openAskedSharedUncited).toBeUndefined();
+  expect(result.openOutsiderShared).toBeUndefined();
+  expect(result.openOutsiderCited).toBeUndefined();
 }
