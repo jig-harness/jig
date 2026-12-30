@@ -63,7 +63,9 @@ collection kinds, even when registered with the job.
 If `jig-gc` is missing or could not refresh, make sure the agents' account
 has a working user systemd manager or a running cron service with `crontab`.
 The repository must have `.config/jig.yaml` committed on its default branch
-first.
+first. A working job can still need a registration for this clone. If Jig
+reports that the job belongs to another Jig home, ask the machine owner to
+resolve which home should own the job first.
 In the agents' shell above, run the printed `gc install --yes --repo` command.
 It names the installed harness and the agents' clone by full path. The
 command registers the clone and writes the job. See

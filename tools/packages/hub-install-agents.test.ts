@@ -27,7 +27,7 @@ import type { InstallationRecord } from "../../packages/harness/src/record.ts";
 import { shellQuote } from "../../plugin/shared/cli.ts";
 import { CODEX_NAME } from "../../plugin/shared/agent-harness/codex.ts";
 import { defaultHarness } from "../../plugin/shared/agent-harness/index.ts";
-import { setupAgents } from "../hub-install/agents.ts";
+import { reportHarnessJobs, setupAgents } from "../hub-install/agents.ts";
 import {
   type Ran,
   type Runner,
@@ -210,6 +210,7 @@ function checkPrintedGcCommand(
     throw new Error("No collection install command was printed");
   const source = join(layout.agentsHome, "repository");
   const cron = join(layout.agentsHome, "crontab");
+  const scheduler = join(layout.agentsHome, "scheduler-bin");
   const timer = join(layout.agentsHome, ".config/systemd/user/jig-gc.timer");
   const machine = join(layout.agentsHome, ".jig", "jig.yaml");
   const machineText = () =>
@@ -224,8 +225,8 @@ function checkPrintedGcCommand(
     gid,
     env: {
       HOME: layout.agentsHome,
-      PATH: bin,
-      XDG_RUNTIME_DIR: join(bin, "no-user-manager"),
+      PATH: scheduler,
+      XDG_RUNTIME_DIR: join(scheduler, "no-user-manager"),
     },
   };
   const gitRun = (cwd: string, ...args: string[]) =>
@@ -236,6 +237,7 @@ function checkPrintedGcCommand(
     );
 
   mkdirSync(source);
+  mkdirSync(scheduler);
   gitRun(source, "init", "--initial-branch=main");
   gitRun(source, "config", "user.email", "test@example.invalid");
   gitRun(source, "config", "user.name", "Test");
@@ -251,7 +253,7 @@ function checkPrintedGcCommand(
   rmSync(join(bin, "git"));
   symlinkSync(git, join(bin, "git"));
   writeFileSync(
-    join(bin, "crontab"),
+    join(scheduler, "crontab"),
     `#!/bin/sh
 if [ "$1" = -l ]; then
   [ -f ${shellQuote(cron)} ] || { printf 'no crontab\n' >&2; exit 1; }
@@ -264,7 +266,7 @@ fi
   // The printed command chooses the runtime directory. Stand in for both
   // schedulers so the test cannot change the actual account's jobs.
   writeFileSync(
-    join(bin, "systemctl"),
+    join(scheduler, "systemctl"),
     `#!/bin/sh
 case "$*" in
   '--user show '*) printf 'LoadState=not-found\nUnitFileState=\nActiveState=inactive\n';;
@@ -300,9 +302,14 @@ esac
     "run the printed command with repository configuration",
   );
   expect(readFileSync(machine, "utf8")).toContain(clone);
-  if (lstatSync(timer, { throwIfNoEntry: false }))
-    expect(readFileSync(timer, "utf8")).toContain("[Timer]");
-  else expect(readFileSync(cron, "utf8")).toContain("# jig-gc");
+  const scheduled = lstatSync(timer, { throwIfNoEntry: false })
+    ? readFileSync(
+        join(layout.agentsHome, ".config/systemd/user/jig-gc.service"),
+        "utf8",
+      )
+    : readFileSync(cron, "utf8");
+  expect(scheduled).toContain("--scheduled");
+  expect(scheduled).toContain(`PATH=${bin}:${scheduler}`);
   expect(output).toContain(
     "The repository must have .config/jig.yaml committed on its default branch first.",
   );
@@ -918,4 +925,48 @@ test.each(CODEX_CASES)("%s signs in", async (_label, agents, expired) => {
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test.each([
+  [
+    "skipped (the job belongs to another Jig home)",
+    "resolve which Jig home should own the job",
+  ],
+  [
+    "unchanged (the job runs Jig)",
+    "could not confirm a collection registration for this clone",
+  ],
+  [
+    "refreshed (the job runs Jig)",
+    "could not confirm a collection registration for this clone",
+  ],
+] as const)(
+  "collection registration guidance for %s",
+  (status, explanation) => {
+    using log = spyOn(console, "log").mockImplementation(() => undefined);
+    const ran = { exitCode: 0, stdout: `jig-gc job: ${status}\n`, stderr: "" };
+    const command = "the printed gc command";
+    reportHarnessJobs(ran, join(packageDir, "no-user-manager"), command, false);
+    const output = log.mock.calls.flat().join("\n");
+    expect(output).toContain(explanation);
+    expect(output).toContain(command);
+  },
+);
+
+test("an existing job for a registered clone needs no registration command", () => {
+  using log = spyOn(console, "log").mockImplementation(() => undefined);
+  const ran = {
+    exitCode: 0,
+    stdout: "jig-gc job: unchanged (the job runs Jig)\n",
+    stderr: "",
+  };
+  reportHarnessJobs(
+    ran,
+    join(packageDir, "no-user-manager"),
+    "the printed gc command",
+    true,
+  );
+  expect(log.mock.calls.flat().join("\n")).not.toContain(
+    "the printed gc command",
+  );
 });

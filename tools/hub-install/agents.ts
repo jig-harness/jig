@@ -25,7 +25,9 @@ import {
   harnessNamed,
 } from "../../plugin/shared/agent-harness/index.ts";
 import { shellQuote } from "../../plugin/shared/cli.ts";
+import { USER_CONFIG_FILE } from "../../plugin/shared/config-layers.ts";
 import { swallow } from "../../plugin/shared/errors.ts";
+import { load } from "../../plugin/shared/yaml.ts";
 import { buildName } from "../packages/harness/release.ts";
 import { type Accounts, ensureAccounts } from "./accounts.ts";
 import { type DirectJobInput, resolveSetupJob } from "./agents-job.ts";
@@ -277,24 +279,62 @@ function resolveProgram(name: string, explicit: string | undefined): string {
   return found;
 }
 
-/** Read the old list with the agents' own access, before the harness replaces it. */
+/** Bound reads of private machine files and try them under the agents' identity. */
+function readAgentFile(
+  runner: Runner,
+  path: string,
+  execution: RunOptions,
+): string | undefined {
+  const limit = 1 << 20;
+  if (!lstatSync(path, { throwIfNoEntry: false })) return undefined;
+  const read = runner(["/usr/bin/head", "-c", String(limit + 1), "--", path], {
+    ...execution,
+    timeoutMs: 2_000,
+  });
+  return read.exitCode === 0 && Buffer.byteLength(read.stdout) <= limit
+    ? read.stdout
+    : undefined;
+}
+
+/** Read the old list before the harness replaces it. */
 function previousDependencyDirs(
   runner: Runner,
   path: string,
   execution: RunOptions,
 ): readonly string[] {
-  const limit = 1 << 20;
-  if (!lstatSync(path, { throwIfNoEntry: false })) return [];
-  const read = runner(["/usr/bin/head", "-c", String(limit + 1), "--", path], {
-    ...execution,
-    timeoutMs: 2_000,
-  });
-  if (read.exitCode !== 0 || Buffer.byteLength(read.stdout) > limit) return [];
-  const record = parseRecord(read.stdout);
+  const text = readAgentFile(runner, path, execution);
+  if (text === undefined) return [];
+  const record = parseRecord(text);
   return record.ok ? (record.value.dependencyDirs ?? []) : [];
 }
 
-function reportHarnessJobs(ran: Ran, runtime: string, gcCommand: string): void {
+function hasCollectionRegistration(
+  text: string | undefined,
+  clone: string,
+): boolean {
+  if (text === undefined) return false;
+  try {
+    const config: unknown = load(text);
+    return (
+      isRecord(config) &&
+      isRecord(config.gc) &&
+      Array.isArray(config.gc.repositories) &&
+      config.gc.repositories.some(
+        (entry: unknown) => isRecord(entry) && entry.path === clone,
+      )
+    );
+  } catch (error) {
+    swallow(error, "could not read the agents' collection registration");
+    return false;
+  }
+}
+
+export function reportHarnessJobs(
+  ran: Ran,
+  runtime: string,
+  gcCommand: string,
+  registered: boolean,
+): void {
   // Forward only the machine-file and job status lines. Replace the harness's
   // generic GC retry with the full command for this account and repository.
   const jobs = /^(?:jig: )?(?:jig-(?:gc|clients) job|machine files):.*$/gm;
@@ -325,27 +365,52 @@ function reportHarnessJobs(ran: Ran, runtime: string, gcCommand: string): void {
     console.log(
       "Without a working jig-clients job, the harness has no scheduled agent client update checks.",
     );
-  if (
+  reportCollection(lines, gcCommand, registered);
+}
+
+function reportCollection(
+  lines: readonly string[],
+  command: string,
+  registered: boolean,
+): void {
+  const foreign = lines.some((line) =>
+    /^(?:jig: )?jig-gc job: skipped \(the job belongs to another Jig home\)$/.test(
+      line,
+    ),
+  );
+  const missing =
+    foreign ||
     lines.some((line) =>
       /^(?:jig: )?(?:jig-gc job: (?:skipped \(not installed\)|failed)|machine files: failed)/.test(
         line,
       ),
-    )
-  ) {
+    );
+  const working = lines.some((line) =>
+    /^(?:jig: )?jig-gc job: (?:unchanged|refreshed)/.test(line),
+  );
+  if (!missing && (!working || registered)) return;
+  if (foreign)
+    console.log(
+      "Ask the machine owner to resolve which Jig home should own the job before running the collection command.",
+    );
+  if (missing)
     console.log(
       "Without a working jig-gc job, scheduled harness collection does not run. The dispatcher still cleans up eligible attempt folders.",
     );
+  else
     console.log(
-      "The harness registers no repository collection kinds unless the repository declares gc.kinds.",
+      "The installer could not confirm a collection registration for this clone.",
     );
-    console.log(
-      "Once the agents' account has a working user systemd manager or a running cron service with crontab, run this as jig-agents to register this clone and write the job.",
-    );
-    console.log(
-      "The repository must have .config/jig.yaml committed on its default branch first.",
-    );
-    console.log(`  ${gcCommand}`);
-  }
+  console.log(
+    "The harness registers no repository collection kinds unless the repository declares gc.kinds.",
+  );
+  console.log(
+    "Once the agents' account has a working user systemd manager or a running cron service with crontab, run this as jig-agents to register this clone and write the job.",
+  );
+  console.log(
+    "The repository must have .config/jig.yaml committed on its default branch first.",
+  );
+  console.log(`  ${command}`);
 }
 
 function installHarness(
@@ -405,10 +470,18 @@ function installHarness(
   const shell = `cd ${shellQuote(execution.cwd)} && HOME=${shellQuote(layout.agentsHome)} XDG_RUNTIME_DIR=${runtime} /usr/bin/env -u JIG_HOME`;
   const showCommand = (args: readonly string[]) =>
     `${shell} ${args.map(shellQuote).join(" ")}`;
+  const gcPath = `PATH=${shellQuote(dirname(programs.git))}:"\${PATH:-/usr/bin:/bin}"`;
+  const gcArgs = [program, "gc", "install", "--yes", "--repo", clone];
+  const machineFile = join(layout.agentsHome, ".jig", USER_CONFIG_FILE);
+  const registered = hasCollectionRegistration(
+    readAgentFile(runner, machineFile, execution),
+    clone,
+  );
   reportHarnessJobs(
     ran,
     runtime,
-    showCommand([program, "gc", "install", "--yes", "--repo", clone]),
+    `${shell} ${gcPath} ${gcArgs.map(shellQuote).join(" ")}`,
+    registered,
   );
   console.log(
     "If workspace setup creates dependency directories, the machine owner must name them before offering work. Each name applies to every repository using this machine's agents. Each run of this installer that prepares the agents empties that list.",
