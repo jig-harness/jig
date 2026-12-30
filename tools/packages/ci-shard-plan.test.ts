@@ -170,6 +170,8 @@ test("every discovered storage-test part is scheduled without two parts running 
     "hub-storage",
     "hub-storage",
     "program",
+    "repair-base",
+    "after-merge",
   ];
   expect(parts).toEqual(
     storagePartFiles.map((file, index) => [

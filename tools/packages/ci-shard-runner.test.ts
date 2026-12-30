@@ -337,6 +337,7 @@ test("the hub-storage shard runs parts 7, 8, 9 and 10 in one half and fails exit
   );
   expect(repairBaseStorageHalves).toEqual([
     [
+      "tools/packages/hub-postgres-storage-12.test.ts",
       "tools/packages/hub-postgres-storage-2.test.ts",
       "tools/packages/hub-postgres-storage-6.test.ts",
     ],
@@ -385,6 +386,8 @@ test("the hub-storage shard runs parts 7, 8, 9 and 10 in one half and fails exit
       ["repair-base", "every storage test of part 6 passes on PostgreSQL"],
       ["program", "every storage test of part 4 passes on PostgreSQL"],
       ["program", "every storage test of part 11 passes on PostgreSQL"],
+      ["repair-base", "every storage test of part 12 passes on PostgreSQL"],
+      ["after-merge", "every storage test of part 13 passes on PostgreSQL"],
     ] as const) {
       const failed = runFixture(root, shard, { PROBE_FAIL: name });
       expectSpawnExit(failed, 1);
