@@ -127,3 +127,21 @@ export function hubEffects(
 
 export const refusedWith = (error: unknown, code: string) =>
   error instanceof HubRefusal && error.code === code;
+
+/** The hub says it also when it stored what was asked and only its answer came
+ * too late. */
+export const LATE = "deadline-passed";
+
+/** Refusals and lost answers that say nothing of the effect. */
+export const PASSING = new Set([
+  "hub-unreachable",
+  "unverified-reply",
+  "hub-busy",
+  "rate-limited",
+  "recovery-paused",
+  "quarantine-active",
+  LATE,
+  "withdrawn-before-handoff",
+  "never-reserved",
+  "stale-revision",
+]);

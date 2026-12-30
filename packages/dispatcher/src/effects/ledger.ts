@@ -18,7 +18,7 @@ import {
 } from "@jig/protocol/effect-journal";
 import { HubRefusal } from "@jig/protocol/enrollment-failure";
 import type { SentText } from "@jig/protocol/sent-text";
-import { type EffectHub, hubCode, refusedWith } from "./hub.ts";
+import { type EffectHub, hubCode, LATE, PASSING, refusedWith } from "./hub.ts";
 import {
   type AppliedProof,
   DECIDED,
@@ -142,24 +142,6 @@ export interface LedgerOptions {
 }
 
 const hex = () => randomBytes(16).toString("hex");
-
-/** The hub says it also when it stored what was asked and only its answer came
- * too late. */
-const LATE = "deadline-passed";
-
-/** Refusals and lost answers that say nothing of the effect. */
-const PASSING = new Set([
-  "hub-unreachable",
-  "unverified-reply",
-  "hub-busy",
-  "rate-limited",
-  "recovery-paused",
-  "quarantine-active",
-  LATE,
-  "withdrawn-before-handoff",
-  "never-reserved",
-  "stale-revision",
-]);
 
 /** A transient refusal does not spend the effect's retry budget. */
 const costsNothing = ({ step, code, proof }: EffectTry): boolean =>
