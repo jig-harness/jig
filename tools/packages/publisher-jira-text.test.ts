@@ -126,14 +126,37 @@ test("a comment without a readable time or text is left out, and takes no place"
   expect(await jira.read({ most: 2 })).toEqual([1, 4]);
 });
 
-test("comments that Jira gives without a number are all kept", async () => {
-  const comments = [2, 1].map((one) => ({
-    ...{ created: F.jiraTime(T0 + one), body: document(String(one)) },
-  }));
+test("a blank comment takes no place", async () => {
   await using jira = site([], {
-    onPage: () => said({ startAt: 0, total: 2, comments }),
+    onPage: () =>
+      said({
+        ...{ startAt: 0, total: 60 },
+        comments: upTo(60).map((one) => ({
+          ...{ id: String(100 - one), created: F.jiraTime(T0 - one) },
+          body: document(one <= 50 ? " \n" : String(one)),
+        })),
+      }),
   });
-  expect((await jira.read()).toSorted()).toEqual([1, 2]);
+  expect(await jira.read()).toEqual(upTo(60, 51).toReversed());
+});
+
+test("a list with a comment that has no number is no text, at any page", async () => {
+  for (const nth of [1, 2]) {
+    await using jira = site(upTo(119), {
+      size: 20,
+      onPage: (count) =>
+        count === nth
+          ? said({
+              ...{ startAt: nth === 1 ? 0 : 19, total: 119 },
+              comments: [
+                { created: F.jiraTime(T0), body: document("1") },
+                { id: "2", created: F.jiraTime(T0), body: document("2") },
+              ],
+            })
+          : undefined,
+    });
+    await expect(jira.read()).rejects.toBeInstanceOf(Unanswered);
+  }
 });
 
 test("comments of the same moment stand in the order of their numbers", async () => {

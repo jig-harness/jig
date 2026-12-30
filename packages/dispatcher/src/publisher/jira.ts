@@ -363,7 +363,9 @@ async function newestPage(
   };
   const answer = await read(ask, { path, query, signal });
   const page = pageAfter(answer, "comments", at, undefined);
-  if (!page || (page.rows.length === 0 && !page.isLast))
+  // Without its number nobody could tell whether a comment comes twice.
+  const isWhole = page?.rows.every(({ id }) => textOf(id) !== undefined);
+  if (!page || !isWhole || (page.rows.length === 0 && !page.isLast))
     throw unreadable("the comments");
   return page;
 }
@@ -391,7 +393,7 @@ async function newestComments<Entry>(
     if (count === MOST_PAGES) throw unreadable("the comments");
     const { rows, isLast } = await newestPage(ask, path, at, signal);
     for (const row of rows) {
-      const id = textOf(row.id) ?? `without an ID, ${seen.size}`;
+      const id = String(row.id);
       if (!seen.has(id)) seen.set(id, of(row));
     }
     reachedEnd = isLast;
@@ -483,7 +485,7 @@ export function jiraClient(
           const { id, text, createdAtMs } = commentOf(row);
           const by = json(row.author);
           const accountId = textOf(by.accountId);
-          if (text === null || Number.isNaN(createdAtMs)) return undefined;
+          if (!text?.trim() || Number.isNaN(createdAtMs)) return undefined;
           if (!wants({ accountId, text })) return undefined;
           const author = textOf(by.displayName) ?? "unknown";
           return { id, author, text, createdAtMs };
