@@ -1,4 +1,5 @@
 import { beforeAll, expect, test } from "bun:test";
+import { expectSpawnExit } from "../../lib/test-helpers/expect-spawn-exit.ts";
 import * as storage from "../../packages/hub/src/storage/index.ts";
 import { archiveProblems } from "./hub-replay/archive.ts";
 import {
@@ -505,4 +506,44 @@ test("the text report names each owed issue, fault, stage and failure", () => {
   expect(failed).toContain("first failure after 3 ms");
   expect(failed).toContain("FAIL [evidence] broken");
   expect(failed).toEndWith("FAILED");
+});
+
+test("the replay CLI and host-revocation module load outside bun test without hub-program-install", () => {
+  const probe = [
+    'import { plugin } from "bun";',
+    'import { dirname, relative, resolve } from "node:path";',
+    "const root = process.cwd();",
+    "const loaded = new Set<string>();",
+    "plugin({",
+    '  name: "replay-import-check",',
+    "  setup(build) {",
+    "    build.onResolve({ filter: /.*/ }, (args) => {",
+    '      if (args.path.startsWith(".") && args.importer) {',
+    "        loaded.add(",
+    "          relative(root, resolve(dirname(args.importer), args.path)).replaceAll(",
+    '            "\\\\",',
+    '            "/",',
+    "          ),",
+    "        );",
+    "      }",
+    "      return undefined;",
+    "    });",
+    "  },",
+    "});",
+    'await import("./tools/formal/check-hub-replay.ts");',
+    'const revocation = await import("./tools/formal/hub-replay/revocation.ts");',
+    'if (typeof revocation.replayRevocation !== "function") {',
+    '  throw new Error("replayRevocation missing");',
+    "}",
+    "console.log(JSON.stringify([...loaded].sort()));",
+  ].join("\n");
+  const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", probe], {
+    cwd: root,
+  });
+  expectSpawnExit(run, 0);
+  const loaded = JSON.parse(run.stdout.toString()) as string[];
+  expect(loaded).toContain("tools/packages/hub-enrollment-fixture.ts");
+  expect(loaded).toContain("tools/packages/hub-enrollment-helpers.ts");
+  expect(loaded).not.toContain("tools/packages/hub-program-install.ts");
+  expect(loaded).not.toContain("tools/packages/hub-enrollment-programs.ts");
 });

@@ -34,6 +34,7 @@ import {
   waits,
 } from "./merge-words.ts";
 import { randomHex, ViewerError, ViewerRefusal } from "./protocol.ts";
+import { ciOf } from "./record-presentation.ts";
 import { repoName } from "./repo.ts";
 import { relayHref } from "./routes.ts";
 import { deviceNow, utcText } from "./wall-time.ts";
@@ -74,7 +75,7 @@ function targetKey(target: Target | undefined) {
   );
 }
 
-export function status(item: MergeControl): [string, string] {
+export function status(item: MergeControl, reason?: string): [string, string] {
   const { wish, button } = item;
   if (
     wish?.stage === "ended" &&
@@ -96,7 +97,7 @@ export function status(item: MergeControl): [string, string] {
       [unavailable[item.unavailable], ...waitDetails(item)].join(" "),
     ];
   return button === "merge"
-    ? ["Ready", "Checks and review passed."]
+    ? ["Ready", `${ciOf(reason)} and review passed.`]
     : ["Waiting", waiting(item)];
 }
 
@@ -805,7 +806,7 @@ export class MergeActions {
   #status(): readonly [string, string] {
     if (this.#live && this.#target?.unanswered)
       return ["No answer from the forge", this.#target.unanswered];
-    if (this.#live && this.#item) return status(this.#item);
+    if (this.#live && this.#item) return status(this.#item, this.#reason());
     const offline = this.#stamp
       ? `Can’t reach Jig. Last update on ${this.#stamp}. Merge controls are off.`
       : "Waiting for Jig.";
@@ -833,6 +834,7 @@ export class MergeActions {
     return "checking";
   }
 
+  #reason = () => this.#state.view?.rows.get(this.#item?.workId ?? "")?.reason;
   #paint(): void {
     const key = JSON.stringify([
       this.#item,
@@ -848,6 +850,7 @@ export class MergeActions {
       !!this.#target && mayOperate(this.#state, this.#target.repoId),
       this.#target?.url,
       this.#target?.unanswered,
+      this.#reason(),
     ]);
     if (key === this.#paintKey) return;
     this.#paintKey = key;

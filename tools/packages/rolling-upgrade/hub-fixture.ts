@@ -233,9 +233,7 @@ export async function openRollout({
       whileStopped?: () => void;
     } = {},
   ) {
-    // The hosts know its address.
-    const port = Number(new URL(hub.pin.hubUrl).port);
-    await hub.restart(port, reason, () => {
+    await hub.restart(0, reason, () => {
       Object.assign(running, { hubDigest: packages.hub, cleanStop });
       whileStopped?.();
     });

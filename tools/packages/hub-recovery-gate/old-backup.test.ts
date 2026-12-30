@@ -40,7 +40,7 @@ function backupOf(hub: TestHub, scratch: Scratch) {
   copyDatabase(databasePath, backup);
   return {
     restore: () =>
-      hub.restart(Number(new URL(hub.pin.hubUrl).port), "restore", () => {
+      hub.restart(0, "restore", () => {
         for (const suffix of ["", "-wal", "-shm"])
           rmSync(databasePath + suffix, { force: true });
         copyDatabase(backup, databasePath);
