@@ -10,8 +10,9 @@ The SQL below ran on SQLite after steps 1 to 13, and on PostgreSQL 18 by
 itself. Both refused a second owner, a second lead, a second D41, a link into
 another topic, an answered question that is withdrawn, an answer to a wording
 that was never asked, an answer with another digest than its wording's, and a
-*blocks* link that names an option. To repeat it, run the block under
-[step 14](#step-14) and try each of these inserts. Three things are not measured
+*blocks* link that names an option. To repeat it, turn foreign keys on first (`PRAGMA foreign_keys=ON;` in SQLite,
+which checks foreign keys only when a connection enables them), run the block
+under [step 14](#step-14) and try each of these inserts. Three things are not measured
 yet: the start time on a large database, the size of a recovery log entry (2 kB
 is an estimate), and the step on PostgreSQL after steps 1 to 13.
 

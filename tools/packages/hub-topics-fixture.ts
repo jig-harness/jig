@@ -1,0 +1,471 @@
+// Shared fixtures, refusal cases, filled v13 seeds, and cross-engine snapshot
+// helpers for the schema-14 (topics, decisions, tasks and shelf) tests.
+import { Database } from "bun:sqlite";
+import type { SQL } from "bun";
+import { type SQL as DrizzleSQL, sql } from "drizzle-orm/sql";
+import { migrations } from "../../packages/hub/src/storage/schema.ts";
+import type { topicReadOperations } from "../../packages/hub/src/storage/topics-reads.ts";
+import { HUB_APPLICATION_ID } from "../../packages/hub/src/storage/version.ts";
+
+export const TOPIC_SEED = `
+  INSERT INTO topic VALUES ('work','t1','active','off',1,1,41,1,1,'td1',100,NULL);
+  INSERT INTO topic VALUES ('work','t2','active','off',1,1,1,0,1,'td2',100,NULL);
+  INSERT INTO topic_member VALUES ('work','u-owner','t1','owner');
+  INSERT INTO topic_lead VALUES ('work','t1',1,'u-owner','s1','kd1',0,100,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a1','t1','decision',41,1,'cd1','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,100,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a2','t1','decision',42,1,'cd2','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,101,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-other','t2','decision',1,1,'cd3','open','ordinary',NULL,'b2','phone','u-owner',0,1,0,102,NULL,NULL,NULL);
+  INSERT INTO ask_revision VALUES ('work','a1',1,'cd1','obj1',100);
+  INSERT INTO shelf_item VALUES ('work','sh1','u-owner','nd1',NULL,1);
+  INSERT INTO shelf_version VALUES ('work','sh1',1,'page','m1',NULL,64,'tx1',NULL,NULL,0,100,NULL,NULL,NULL,NULL);
+`;
+
+/** Every forbidden insert named in the schema chapter and issue, plus core
+ * table CHECKs. Each must be refused on both SQLite and PostgreSQL. */
+export const FORBIDDEN_INSERTS: readonly (readonly [string, string])[] = [
+  [
+    "a second owner in one topic",
+    `INSERT INTO topic_member VALUES ('work','u-second','t1','owner')`,
+  ],
+  [
+    "a second open lead in one topic",
+    `INSERT INTO topic_lead VALUES ('work','t1',2,'u-owner','s2','kd2',0,101,NULL,NULL)`,
+  ],
+  [
+    "a second D41 in one topic",
+    `INSERT INTO ask VALUES ('work','a-dup','t1','decision',41,1,'cdx','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,NULL)`,
+  ],
+  [
+    "a link into another topic (peer in t2)",
+    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a-other','',0)`,
+  ],
+  [
+    "a link into another topic (source in t2)",
+    `INSERT INTO ask_link VALUES ('work','t1','a-other','blocks','a1','',0)`,
+  ],
+  [
+    "an answered question that is withdrawn",
+    `INSERT INTO ask VALUES ('work','a-wd','t1','decision',43,1,'cdx','withdrawn','ordinary',NULL,'b1','phone','u-owner',0,1,1,105,NULL,NULL,106)`,
+  ],
+  [
+    "an answered decision with answer_no=0",
+    `INSERT INTO ask VALUES ('work','a-ans0','t1','decision',44,1,'cdx','answered','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,106)`,
+  ],
+  [
+    "a task with state answered",
+    `INSERT INTO ask VALUES ('work','t-bad','t1','task',2,1,'cdx','answered','ordinary',NULL,'b1','computer','u-owner',0,1,1,105,NULL,NULL,106)`,
+  ],
+  [
+    "a decision with state done",
+    `INSERT INTO ask VALUES ('work','d-bad','t1','decision',45,1,'cdx','done','ordinary',NULL,'b1','phone','u-owner',0,1,1,105,NULL,NULL,106)`,
+  ],
+  [
+    "an open ask with closed_ms set",
+    `INSERT INTO ask VALUES ('work','a-cl','t1','decision',46,1,'cdx','open','ordinary',NULL,'b1','phone','u-owner',0,1,0,105,NULL,NULL,106)`,
+  ],
+  [
+    "an answer to a wording that was never asked",
+    `INSERT INTO ask_answer VALUES ('work','a1',1,99,'cd1','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL)`,
+  ],
+  [
+    "an answer with another digest than its wording's",
+    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'wrong-digest','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL)`,
+  ],
+  [
+    "a blocks link that names an option",
+    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a2','opt1',0)`,
+  ],
+  [
+    "a replaces link that names an option",
+    `INSERT INTO ask_link VALUES ('work','t1','a1','replaces','a2','opt1',0)`,
+  ],
+  [
+    "a self-link on ask_link",
+    `INSERT INTO ask_link VALUES ('work','t1','a1','blocks','a1','',0)`,
+  ],
+  [
+    "a reported answer without reporter",
+    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt1','u-owner',NULL,'reported',NULL,110,NULL,NULL)`,
+  ],
+  [
+    "a browser answer with reporter",
+    `INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt1','u-owner','s1','browser',NULL,110,NULL,NULL)`,
+  ],
+  [
+    "a topic outside work partition",
+    `INSERT INTO topic VALUES ('directory','t-bad','active','off',1,1,0,0,1,'td',100,NULL)`,
+  ],
+  [
+    "a shelf version both kept and expiring",
+    `INSERT INTO shelf_version VALUES ('work','sh1',2,'page','m2',NULL,64,'tx2',NULL,NULL,0,101,'u-owner',999,NULL,NULL)`,
+  ],
+  [
+    "a removed shelf version without reason",
+    `INSERT INTO shelf_version VALUES ('work','sh1',3,'page','m3',NULL,64,'tx3',NULL,NULL,0,101,NULL,NULL,200,NULL)`,
+  ],
+  [
+    "a topic_lead ended without reason",
+    `INSERT INTO topic_lead VALUES ('work','t1',3,'u-owner','s3','kd3',0,101,102,NULL)`,
+  ],
+  ["a second topics_used singleton", `INSERT INTO topics_used VALUES (2,100)`],
+];
+
+/** Valid companion inserts proving the constraints are not over-broad. */
+export const VALID_TWINS = `
+  UPDATE topic_lead SET ended_ms=105, ended_why='released' WHERE p='work' AND topic_id='t1' AND term=1;
+  INSERT INTO topic_lead VALUES ('work','t1',2,'u-owner','s2','kd2',0,106,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-t2-41','t2','decision',41,1,'cdx','open','ordinary',NULL,'b2','phone','u-owner',0,1,0,106,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','t-t1-41','t1','task',41,1,'cdx','open','ordinary',NULL,'b1','computer','u-owner',0,1,0,106,NULL,NULL,NULL);
+  INSERT INTO ask_link VALUES ('work','t1','a1','affects','a2','opt1',1);
+  INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt1','u-owner',NULL,'browser',NULL,110,NULL,NULL);
+  INSERT INTO ask_answer VALUES ('work','a1',2,1,'cd1','opt2','u-owner','s2','reported',NULL,111,NULL,NULL);
+`;
+
+export const FILLED_V13_SEED = `
+  INSERT INTO instance_root VALUES (1,'inst-v13',1,'manifest-v13',0);
+  INSERT INTO partition_head VALUES ('directory','directory',2,'op2','d2'),('work','work',3,'op3','d3'),('repo:r1','repo',1,'op4','d4');
+  INSERT INTO access_revision VALUES ('directory','host-1',1,'boot-1','sd1','{"repos":["r1"]}',1000,1);
+  INSERT INTO credential VALUES ('directory','cred-1','host-1','secret-hash','host',NULL,NULL,'{}',2000,NULL);
+  INSERT INTO host_profile VALUES ('directory','host-1','personal','u-alice',4,1,1,'{}');
+  INSERT INTO owner_lease VALUES ('work','repo:r1',1,'lease-1','host-1','boot-1',1,2000,NULL);
+  INSERT INTO work_order VALUES ('work','w1','repo:r1#1',1,1,NULL,1000,'{}');
+  INSERT INTO offer VALUES ('work','off1','host-1','boot-1','w1',1,1,'pending',2000,'{}');
+  INSERT INTO attempt VALUES ('work','w1',1,'host-1','boot-1',1,'lease-a1',2000,NULL,NULL,NULL,1000);
+  INSERT INTO effect VALUES ('work','res-1','w1',1,'${"a".repeat(32)}','launch','{}','dig1',2000,'running','{}',1005);
+  INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body) VALUES ('directory','access','host-1',1,'host-1',1000,'{"ok":true}');
+  INSERT INTO observation(p,source,event_id,revision,binding,observed_ms,coverage,details)
+    VALUES ('repo:r1','forge','pull-1',1,'pull-1',1000,'complete','{"trust":"trusted","observation":{"headSha":"${"b".repeat(40)}","state":"open"}}');
+  INSERT INTO source_item(p,item,source_kind,source_state,repo,pr_number,family_revision,evidence_rev,title,workflow,assignee,author,draft,presence)
+    VALUES ('repo:r1','pull-1','pull','open','r1',1,'{}',1,'Sample PR','open','alice','alice',0,'present');
+  INSERT INTO item_edge VALUES ('repo:r1','pull-1','references','repo:r1','issue-1','forge','1');
+  INSERT INTO item_facet VALUES ('repo:r1','pull-1','label','bug');
+  INSERT INTO replay VALUES ('host-1','OP-HOST-04','k1','work','pd1','op-r1','{"ok":true}',NULL,'msg-1',1000);
+  INSERT INTO merge_wish VALUES ('work','pull-1','req-1','{"pull":"pull-1"}');
+  INSERT INTO rollout_state(p,singleton,generation,state,hub_digest,max_unavailable,revocation_floor)
+    VALUES ('directory',1,0,'idle','${"c".repeat(64)}',1,0);
+  INSERT INTO trimmed_evidence(p,source,event_id,revision,kind,boundary,digest,counted_ms,disputed,lineage)
+    VALUES ('work','host','e1',1,'run','[]','td1',1000,0,'{"run":"r1"}');
+  INSERT INTO charge(p,provider,account_id,charge_id,revision,binding,work_id,occurred_ms,merge_ms,amount_micro,currency,conflicted,boundary)
+    VALUES ('work','openai','acct-1','chg-1',1,'w1','w1',1000,NULL,500,'USD',0,NULL);
+  INSERT INTO token_line(p,source,event_id,revision,ordinal,provider,model,started_ms,ended_ms,input_tokens,output_tokens)
+    VALUES ('repo:r1','forge','pull-1',1,0,'openai','gpt',1000,1010,10,5);
+  INSERT INTO period_summary(p,binding,resolution,start_ms,measure,definition,dimensions,revision,stats)
+    VALUES ('work','w1','day',0,'spend','v1','{}',1,'{"amount":500}');
+`;
+
+export const ALL_SIXTEEN_WRITES: readonly DrizzleSQL[] = [
+  sql`INSERT INTO topics_used VALUES (1,1000)`,
+  sql`INSERT INTO topic VALUES ('work','t1','active','full',1,2,1,1,1,'td1',1000,NULL)`,
+  sql`INSERT INTO topic_member VALUES ('work','u-owner','t1','owner')`,
+  sql`INSERT INTO topic_member VALUES ('work','u-member','t1','member')`,
+  sql`INSERT INTO topic_lead VALUES ('work','t1',1,'u-owner','sess-1','kd1',1,1000,NULL,NULL)`,
+  sql`INSERT INTO ask VALUES ('work','a1','t1','decision',1,1,'cd1','open','ordinary','opt-a','b1','phone','u-owner',1,1,0,1000,2000,3000,NULL)`,
+  sql`INSERT INTO ask VALUES ('work','a2','t1','task',1,1,'cd2','open','ordinary',NULL,'b1','computer','u-member',0,1,0,1001,NULL,NULL,NULL)`,
+  sql`INSERT INTO ask_revision VALUES ('work','a1',1,'cd1','ev-obj-1',1000)`,
+  sql`INSERT INTO ask_answer VALUES ('work','a1',1,1,'cd1','opt-a','u-owner',NULL,'browser','ans-d1',1100,NULL,NULL)`,
+  sql`INSERT INTO ask_link VALUES ('work','t1','a1','affects','a2','opt-a',1)`,
+  sql`INSERT INTO ask_cause VALUES ('work','a2','answer','a1',1,1100,NULL)`,
+  sql`INSERT INTO subject_link VALUES ('work','t1','a1','repo:r1','pr:42','about','merged')`,
+  sql`INSERT INTO shelf_item VALUES ('work','sh1','u-owner','nd1','sd1',1)`,
+  sql`INSERT INTO shelf_banned VALUES ('work','sha256:secret',1200)`,
+  sql`INSERT INTO shelf_version VALUES ('work','sh1',1,'page','sha256:m1','sha256:st1',4096,'tx1','sess-1',NULL,0,1000,'u-owner',NULL,NULL,NULL)`,
+  sql`INSERT INTO topic_shelf VALUES ('work','t1','sh1',1,1,1050)`,
+  sql`INSERT INTO citation VALUES ('work','a1',1,'sh1',1,'opt-a')`,
+  sql`INSERT INTO entry_comment VALUES ('work','c1','t1','a1',1,'u-member','sess-2',1,1,'cmtd1',1150,NULL)`,
+];
+
+export const READER_DATASET = `
+  INSERT INTO partition_head VALUES ('directory','directory',0,NULL,NULL),('work','work',0,NULL,NULL);
+  INSERT INTO topics_used VALUES (1,100);
+  INSERT INTO topic VALUES ('work','t-active','active','off',1,3,42,1,1,'td1',100,NULL);
+  INSERT INTO topic VALUES ('work','t-archived','archived','off',1,1,1,0,1,'td2',100,NULL);
+  INSERT INTO topic VALUES ('work','t-private','active','off',1,1,1,0,1,'td3',100,NULL);
+
+  INSERT INTO topic_member VALUES ('work','u-owner','t-active','owner');
+  INSERT INTO topic_member VALUES ('work','u-lead','t-active','may-lead');
+  INSERT INTO topic_member VALUES ('work','u-member','t-active','member');
+  INSERT INTO topic_member VALUES ('work','u-asked','t-active','asked');
+  INSERT INTO topic_member VALUES ('work','u-owner','t-archived','owner');
+  INSERT INTO topic_member VALUES ('work','u-owner','t-private','owner');
+
+  -- Asks in t-active: mix of stopped, due_ms (null & non-null), closed_ms, blocked, protected, task
+  INSERT INTO ask VALUES ('work','a-stop-due','t-active','decision',1,1,'d1','open','ordinary','o1','b1','phone','u-owner',1,1,0,100,300,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-stop-nodue','t-active','decision',2,1,'d2','open','ordinary','o1','b1','phone','u-owner',1,1,0,90,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-due-early','t-active','decision',3,1,'d3','open','ordinary','o1','b1','phone','u-owner',0,1,0,110,200,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-due-none','t-active','decision',4,1,'d4','open','ordinary','o1','b1','phone','u-owner',0,1,0,95,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-blocked','t-active','decision',5,1,'d5','open','ordinary','o1','b1','phone','u-owner',1,1,0,80,100,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-protected','t-active','decision',6,1,'d6','open','protected','o1','b1','computer','u-owner',0,1,0,120,NULL,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-d41','t-active','decision',41,2,'d41-r2','answered','ordinary','o1','b2','phone','u-asked',0,1,1,130,NULL,NULL,250);
+  INSERT INTO ask VALUES ('work','a-asked-open','t-active','decision',42,2,'d42-r2','open','ordinary','o1','b2','phone','u-asked',0,1,0,140,400,NULL,NULL);
+  INSERT INTO ask VALUES ('work','a-task','t-active','task',1,1,'t1','open','ordinary',NULL,'b2','computer','u-member',0,1,0,150,500,NULL,NULL);
+  -- Ask in archived topic (must not appear in waitingTopicAsks)
+  INSERT INTO ask VALUES ('work','a-arch','t-archived','decision',1,1,'da','open','ordinary','o1','b3','phone','u-owner',1,1,0,50,100,NULL,NULL);
+  -- Ask in private topic (outsider and u-member must not see)
+  INSERT INTO ask VALUES ('work','a-priv','t-private','decision',1,1,'dp','open','ordinary','o1','b4','phone','u-owner',1,1,0,50,100,NULL,NULL);
+
+  INSERT INTO ask_revision VALUES ('work','a-d41',1,'d41-r1','obj-d41-1',130);
+  INSERT INTO ask_revision VALUES ('work','a-d41',2,'d41-r2','obj-d41-2',135);
+  INSERT INTO ask_revision VALUES ('work','a-asked-open',1,'d42-r1','obj-d42-1',140);
+  INSERT INTO ask_revision VALUES ('work','a-asked-open',2,'d42-r2','obj-d42-2',145);
+  INSERT INTO ask_revision VALUES ('work','a-stop-due',1,'d1','obj-1',100);
+
+  INSERT INTO ask_answer VALUES ('work','a-d41',1,1,'d41-r1','o1','u-asked',NULL,'browser',NULL,250,NULL,NULL);
+
+  -- a-stop-due blocks a-blocked, and affects a-due-none on option o1
+  INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','blocks','a-blocked','',0);
+  INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','affects','a-due-none','o1',1);
+  INSERT INTO ask_link VALUES ('work','t-active','a-stop-due','affects','a-asked-open','o1',1);
+
+  -- Subject link on merged PR
+  INSERT INTO subject_link VALUES ('work','t-active','a-stop-due','repo:r1','pr:99','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-asked-open','repo:r1','pr:99','holds-up','merged');
+  INSERT INTO subject_link VALUES ('work','t-active','a-d41','repo:r1','pr:99','about','merged');
+  INSERT INTO subject_link VALUES ('work','t-private','a-priv','repo:r1','pr:99','about','merged');
+
+  -- Shelf items and versions
+  INSERT INTO shelf_item VALUES ('work','sh-shared','u-owner','nd-s',NULL,3);
+  INSERT INTO shelf_item VALUES ('work','sh-pinned','u-owner','nd-p',NULL,1);
+  INSERT INTO shelf_item VALUES ('work','sh-private','u-owner','nd-x',NULL,1);
+  INSERT INTO shelf_version VALUES ('work','sh-shared',1,'page','m-s1',NULL,100,'t-s1',NULL,NULL,0,100,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-shared',2,'page','m-s2',NULL,200,'t-s2',NULL,NULL,0,110,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-shared',3,'page','m-s3',NULL,300,'t-s3',NULL,NULL,0,120,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-pinned',1,'picture','m-p1',NULL,400,'t-p1',NULL,NULL,0,105,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_version VALUES ('work','sh-private',1,'pdf','m-x1',NULL,500,'t-x1',NULL,NULL,0,106,NULL,NULL,NULL,NULL);
+  INSERT INTO shelf_banned VALUES ('work','m-p1',150);
+
+  -- Shared into t-active starting from version 2 (version 1 stays private unless cited)
+  INSERT INTO topic_shelf VALUES ('work','t-active','sh-shared',2,0,200);
+  INSERT INTO topic_shelf VALUES ('work','t-active','sh-pinned',1,1,150);
+
+  -- Citations:
+  -- a-d41 rev 1 (answered by u-asked) cites sh-shared v1 (before from_version!)
+  INSERT INTO citation VALUES ('work','a-d41',1,'sh-shared',1,'o1');
+  -- a-asked-open rev 1 (old, NOT current, NOT answered) cites sh-private v1
+  INSERT INTO citation VALUES ('work','a-asked-open',1,'sh-private',1,'');
+  -- a-asked-open rev 2 (current for u-asked) cites sh-pinned v1
+  INSERT INTO citation VALUES ('work','a-asked-open',2,'sh-pinned',1,'');
+  -- a-stop-due rev 1 (assigned to u-owner, NOT u-asked) cites sh-shared v2
+  INSERT INTO citation VALUES ('work','a-stop-due',1,'sh-shared',2,'');
+
+  -- Timeline events
+  INSERT INTO event_record(p,family,entity,revision,binding,occurred_ms,body)
+    VALUES ('work','topic-event','t-active',1,'t-active',100,'{"kind":"created"}'),
+           ('work','topic-event','t-active',2,'t-active',110,'{"kind":"asked"}'),
+           ('work','topic-event','t-private',1,'t-private',100,'{"kind":"created"}');
+`;
+
+export function seedSqliteVersion(version: number): Database {
+  const db = new Database(":memory:");
+  db.exec("PRAGMA foreign_keys = ON");
+  for (const step of migrations.slice(0, version)) db.exec(step);
+  db.exec(`PRAGMA main.application_id = ${HUB_APPLICATION_ID}`);
+  db.exec(`PRAGMA main.user_version = ${version}`);
+  return db;
+}
+
+export function sqliteTableNames(db: Database): string[] {
+  return db
+    .query<{ name: string }, []>(
+      "SELECT name FROM main.sqlite_schema WHERE type='table' AND name NOT GLOB 'sqlite_*' ORDER BY name",
+    )
+    .all()
+    .map(({ name }) => name);
+}
+
+export function sqliteDump(
+  db: Database,
+  tables: readonly string[],
+): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const table of tables) {
+    const cols = db
+      .query<{ name: string }, [string]>(
+        "SELECT name FROM pragma_table_info(?) ORDER BY cid",
+      )
+      .all(table)
+      .map(({ name }) => `"${name}"`)
+      .join(",");
+    out[table] = db
+      .query(
+        `SELECT json_array(${cols}) AS row FROM "${table}" ORDER BY ${cols}`,
+      )
+      .all()
+      .map((r) => (r as { row: string }).row);
+  }
+  return out;
+}
+
+export async function pgDump(
+  sqlClient: SQL,
+  tables: readonly string[],
+): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+  for (const table of tables) {
+    const cols = (
+      await sqlClient.unsafe(
+        `SELECT a.attname AS name FROM pg_attribute a
+         WHERE a.attrelid='${table}'::regclass AND a.attnum>0 AND NOT a.attisdropped AND a.attname<>'rowid'
+         ORDER BY a.attnum`,
+      )
+    ).map((r: { name: string }) => r.name);
+    const select = cols.map((c: string) => `"${c}"`).join(",");
+    const rows = await sqlClient.unsafe(
+      `SELECT ${select} FROM "${table}" ORDER BY ${select}`,
+    );
+    out[table] = rows.map((row: Record<string, unknown>) =>
+      JSON.stringify(
+        cols.map((c: string) => {
+          const v = row[c];
+          return typeof v === "bigint" ? Number(v) : v;
+        }),
+      ),
+    );
+  }
+  return out;
+}
+
+export function runAllReaders(reads: ReturnType<typeof topicReadOperations>) {
+  return {
+    ownerWaiting: reads.waitingTopicAsks("u-owner").map((a) => a.askId),
+    ownerWaitingCount: reads.countWaitingTopicAsks("u-owner"),
+    askedWaiting: reads.waitingTopicAsks("u-asked").map((a) => a.askId),
+    outsiderWaiting: reads.waitingTopicAsks("u-outsider"),
+    outsiderWaitingCount: reads.countWaitingTopicAsks("u-outsider"),
+    answerableOwnerOwn: reads.answerableTopicAsk({
+      actor: "u-owner",
+      askId: "a-stop-due",
+      revision: 1,
+      contentDigest: "d1",
+      answerSeen: 0,
+    }),
+    answerableOwnerForAsked: reads.answerableTopicAsk({
+      actor: "u-owner",
+      askId: "a-asked-open",
+      revision: 2,
+      contentDigest: "d42-r2",
+      answerSeen: 0,
+    }),
+    answerableMemberForOther: reads.answerableTopicAsk({
+      actor: "u-member",
+      askId: "a-stop-due",
+      revision: 1,
+      contentDigest: "d1",
+      answerSeen: 0,
+    }),
+    answerableBlocked: reads.answerableTopicAsk({
+      actor: "u-owner",
+      askId: "a-blocked",
+      revision: 1,
+      contentDigest: "d5",
+      answerSeen: 0,
+    }),
+    answerableProtected: reads.answerableTopicAsk({
+      actor: "u-owner",
+      askId: "a-protected",
+      revision: 1,
+      contentDigest: "d6",
+      answerSeen: 0,
+    }),
+    answerableTask: reads.answerableTopicAsk({
+      actor: "u-member",
+      askId: "a-task",
+      revision: 1,
+      contentDigest: "t1",
+      answerSeen: 0,
+      kind: "task",
+    }),
+    answerableOutsider: reads.answerableTopicAsk({
+      actor: "u-outsider",
+      askId: "a-stop-due",
+      revision: 1,
+      contentDigest: "d1",
+      answerSeen: 0,
+    }),
+    pageOwner: reads.topicPageAsks("u-owner", "t-active").map((a) => a.askId),
+    pageOwnerCount: reads.countTopicAsks("u-owner", "t-active"),
+    pageAsked: reads.topicPageAsks("u-asked", "t-active").map((a) => a.askId),
+    pageAskedCount: reads.countTopicAsks("u-asked", "t-active"),
+    pageOutsider: reads.topicPageAsks("u-outsider", "t-active"),
+    pageOutsiderCount: reads.countTopicAsks("u-outsider", "t-active"),
+    timelineMember: reads
+      .topicPageTimeline("u-member", "t-active", 0)
+      .map((e) => e.revision),
+    timelineAsked: reads.topicPageTimeline("u-asked", "t-active", 0),
+    timelineOutsider: reads.topicPageTimeline("u-outsider", "t-active", 0),
+    shelfMember: reads
+      .topicShelfItems("u-member", "t-active")
+      .map((s) => `${s.shelfId}@${s.latest}`),
+    shelfAsked: reads.topicShelfItems("u-asked", "t-active"),
+    shelfOutsider: reads.topicShelfItems("u-outsider", "t-active"),
+    subjectOwner: reads
+      .openAsksForSubject("u-owner", "repo:r1", "pr:99")
+      .map((a) => a.askId),
+    subjectMember: reads
+      .openAsksForSubject("u-member", "repo:r1", "pr:99")
+      .map((a) => a.askId),
+    subjectAsked: reads
+      .openAsksForSubject("u-asked", "repo:r1", "pr:99")
+      .map((a) => a.askId),
+    subjectOutsider: reads.openAsksForSubject("u-outsider", "repo:r1", "pr:99"),
+    effectsMember: reads.answerEffects("u-member", "a-stop-due", "o1"),
+    effectsAsked: reads.answerEffects("u-asked", "a-stop-due", "o1"),
+    effectsOutsider: reads.answerEffects("u-outsider", "a-stop-due", "o1"),
+    d41Member: reads.topicAskByNumber("u-member", "t-active", "decision", 41)
+      ?.askId,
+    d41Asked: reads.topicAskByNumber("u-asked", "t-active", "decision", 41)
+      ?.askId,
+    d41OtherAsked: reads.topicAskByNumber("u-asked", "t-active", "decision", 1)
+      ?.askId,
+    d41Outsider: reads.topicAskByNumber(
+      "u-outsider",
+      "t-active",
+      "decision",
+      41,
+    )?.askId,
+    evidenceAsked: reads
+      .answerEvidence("u-asked", "a-d41", 1)
+      .map((e) => `${e.shelfId}@${e.version}:${e.optionId}`),
+    evidenceOutsider: reads.answerEvidence("u-outsider", "a-d41", 1),
+    // canOpenShelfVersion matrix
+    openOwnerPrivate: reads.canOpenShelfVersion("u-owner", "sh-private", 1)
+      ?.manifestDigest,
+    openMemberSharedV2: reads.canOpenShelfVersion("u-member", "sh-shared", 2)
+      ?.manifestDigest,
+    openMemberSharedV1Cited: reads.canOpenShelfVersion(
+      "u-member",
+      "sh-shared",
+      1,
+    )?.manifestDigest,
+    openMemberPrivateCited: reads.canOpenShelfVersion(
+      "u-member",
+      "sh-private",
+      1,
+    )?.manifestDigest,
+    openMemberPinnedBanned: reads.canOpenShelfVersion(
+      "u-member",
+      "sh-pinned",
+      1,
+    )?.banned,
+    openAskedCurrentCited: reads.canOpenShelfVersion("u-asked", "sh-pinned", 1)
+      ?.manifestDigest,
+    openAskedAnsweredCited: reads.canOpenShelfVersion("u-asked", "sh-shared", 1)
+      ?.manifestDigest,
+    openAskedOldUnanswered: reads.canOpenShelfVersion(
+      "u-asked",
+      "sh-private",
+      1,
+    ),
+    openAskedOtherAskCited: reads.canOpenShelfVersion(
+      "u-asked",
+      "sh-shared",
+      2,
+    ),
+    openAskedSharedUncited: reads.canOpenShelfVersion(
+      "u-asked",
+      "sh-shared",
+      3,
+    ),
+    openOutsiderShared: reads.canOpenShelfVersion("u-outsider", "sh-shared", 3),
+    openOutsiderCited: reads.canOpenShelfVersion("u-outsider", "sh-pinned", 1),
+  };
+}

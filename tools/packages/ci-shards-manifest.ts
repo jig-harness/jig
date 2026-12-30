@@ -392,6 +392,7 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
           "tools/packages/recovery-log/hub-start.test.ts",
           "tools/packages/hub-postgres-schema.test.ts",
           "tools/packages/hub-head-changes.test.ts",
+          "tools/packages/hub-topics-schema.test.ts",
         ],
         requiredCases: {
           "tools/packages/recovery-log/postgres-checkpoint.test.ts": [
@@ -431,6 +432,20 @@ export const PACKAGE_SHARDS: readonly PackageShard[] = [
             "replaying the log makes the changes again, and the log leaves them out",
             "PostgreSQL keeps the same changes",
             "two PostgreSQL transactions at once keep the changes of both",
+          ],
+          "tools/packages/hub-topics-schema.test.ts": [
+            "SQLite refuses every forbidden topic, decision and shelf insert",
+            "PostgreSQL refuses every forbidden topic, decision and shelf insert",
+            "upgrading a filled schema 13 SQLite database keeps every earlier row byte for byte",
+            "upgrading a filled schema 13 PostgreSQL database keeps every earlier row byte for byte",
+            "every schema 14 table is recorded in the recovery log and replayed identically on SQLite",
+            "every schema 14 table is recorded in the recovery log and replayed identically on PostgreSQL",
+            "SQLite returns to schema 13, 12 and 7 when unused, refuses once topics_used has a row, and PostgreSQL stays forward-only",
+            "each topic reader uses its index on SQLite without ANALYZE and enforces membership and roles",
+            "topic readers return the exact same rows and order on PostgreSQL as on SQLite",
+            "no operation, route, binding or tool offers topics or the shelf",
+            "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on SQLite",
+            "SIGKILL in the middle of step 14 leaves schema 13 intact and a retry finishes on PostgreSQL",
           ],
         },
       },

@@ -61,7 +61,8 @@ export const SLOW_RUNNER_TARGET_SECONDS = 130;
  * 2026-12-29.
  * `jira-stop` and `jira-stop-full-list` share their parent's hosted time from
  * job 162700568928 on 2026-12-29 (115.3 s, normalized to 1.0x) by their 50/50
- * PostgreSQL split. Unmeasured files default to `DEFAULT_SECONDS`. */
+ * PostgreSQL split. `topics` is scaled from a local PostgreSQL 18 run beside
+ * `source-links`, `source` and `source-instance`. Unmeasured files default to `DEFAULT_SECONDS`. */
 export const SECONDS: Readonly<Record<string, number>> = {
   "jira-awaited": 90,
   "claim-purge": 84,
@@ -140,6 +141,7 @@ export const SECONDS: Readonly<Record<string, number>> = {
   "disk-flush": 3,
   "feed-admitted": 3,
   source: 3,
+  topics: 3,
   "source-links": 2,
   "consume-reads": 1,
   "first-start": 1,
