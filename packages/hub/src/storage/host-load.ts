@@ -51,7 +51,13 @@ export interface HostLoad {
         "availableSlots" | "activeAttempts" | "usableSlots" | "stageSlots"
       >
     | undefined;
+  /** A person paused it, so it takes no work. An older host doesn't say so. */
+  readonly isPaused: boolean;
 }
+
+/** What a paused host says that it is limited by: "draining" while the work it
+ * holds still runs. */
+const PAUSED: ReadonlySet<string | undefined> = new Set(["paused", "draining"]);
 
 type Host = Pick<
   StoredEnrollment,
@@ -210,6 +216,7 @@ function loadOf(
   );
   const waiting = pending.filter((offer) => claimable(db, offer, nowMs));
   return {
+    isPaused: PAUSED.has(status?.payload.limitedBy),
     ready: hostGrantMatches(db, "work", { hostId, boot, grantRevision, nowMs }),
     held: attempts.held,
     running: attempts.running,

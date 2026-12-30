@@ -1,3 +1,4 @@
+import { type PlaceNotes, placeNotes } from "../storage/place-waits.ts";
 import { reviewerHoldMessage } from "../storage/reviewer-health.ts";
 import { observeLoopPass } from "../adapters/loop-stalls.ts";
 // Scope: offers made without a command. After a decision that could matter, and
@@ -415,6 +416,7 @@ export function createPickups(options: PickupOptions) {
     base: ManagedBase,
     wait: EligibilityResult["nextWaits"][string] | undefined,
     pickupPosition: number | undefined,
+    places: PlaceNotes,
   ) {
     const { issue, names } = candidate;
     const { repository, number, ...own } = names.resolve(issue.item);
@@ -458,6 +460,7 @@ export function createPickups(options: PickupOptions) {
         return offered;
       },
       retries,
+      places,
     );
   }
 
@@ -495,6 +498,7 @@ export function createPickups(options: PickupOptions) {
     choice: HostChoices,
     answers: Answers,
     waits: ReadonlySet<string>,
+    places: PlaceNotes,
   ): Promise<{ dueAtMs: number | null; failed: boolean }> {
     const looked = look(choice);
     const holds = reviewerHolds(answers.bases);
@@ -538,6 +542,7 @@ export function createPickups(options: PickupOptions) {
         base,
         result.nextWaits[workId],
         positions.get(workId),
+        places,
       );
       // A slot frees without a decision of the Hub, so this looks again.
       if (typeof ok === "string") {
@@ -583,7 +588,11 @@ export function createPickups(options: PickupOptions) {
             record: { ...entry.record, pickupPosition },
           }));
     });
-    const stored = await storage.keepPickups([...kept, ...refused], offered);
+    const stored = await storage.keepPickups(
+      [...kept, ...refused],
+      offered,
+      places,
+    );
     const { active, endsAtMs } = looked.meta.quarantine;
     return {
       dueAtMs: active ? endsAtMs : result.nextDeadlineMs,
@@ -609,8 +618,13 @@ export function createPickups(options: PickupOptions) {
   }
 
   /** Evaluate every marked issue once. Answers when to do it again if nothing
-   * is decided until then. */
-  async function evaluate(signal: AbortSignal): Promise<number | null> {
+   * is decided until then. The decision also keeps which dispatches wait for a
+   * place. */
+  async function evaluate(
+    signal: AbortSignal,
+    /** What the look at the dispatches found already. */
+    places: PlaceNotes = placeNotes(),
+  ): Promise<number | null> {
     retries?.begins("pickups");
     confirmation.begins(signal);
     const choice = hostChoice(storage, clock.wallMs());
@@ -663,7 +677,7 @@ export function createPickups(options: PickupOptions) {
     const bases = await readBases(wanted, signal);
     if (signal.aborted) return null;
     const answers = { ...before, bases, holdLabels: readHoldLabels() };
-    const { dueAtMs, failed } = await decide(choice, answers, waits);
+    const { dueAtMs, failed } = await decide(choice, answers, waits, places);
     await retries?.passed("pickups");
     const again =
       unsure || pending || failed || choice.awaited
@@ -728,8 +742,9 @@ export function startPickups(
   async function evaluateWaiting(from: IssueSource) {
     await storage.endQuestions();
     const held = await readHeld(signal);
-    const retry = await reofferDispatches(options, from, signal);
-    const due = await evaluate(signal);
+    const places = placeNotes();
+    const retry = await reofferDispatches(options, from, signal, places);
+    const due = await evaluate(signal, places);
     return earlier(earlier(due, retry), held);
   }
 
