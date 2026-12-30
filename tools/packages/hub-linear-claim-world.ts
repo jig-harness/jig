@@ -1,5 +1,6 @@
 // Scope: one Linear issue that a host claims, whose changes the test announces to
 // the Hub and has it read when it wants to.
+import { strict as assert } from "node:assert";
 import { expect } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -84,7 +85,7 @@ export type ClaimWorld = Awaited<ReturnType<typeof openClaimWorld>>;
 /** What offers issues for pickup by itself, over the Hub of `world`. */
 export function evaluator(world: ClaimWorld) {
   const source = world.intake.issues;
-  if (!source) throw new Error("No issue source is configured");
+  assert(source, "No issue source is configured");
   return createPickups({
     storage: world.storage,
     clock: { wallMs: now, sleep: async () => "elapsed" },
